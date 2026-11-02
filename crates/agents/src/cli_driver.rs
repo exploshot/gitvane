@@ -4,7 +4,10 @@ use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
+use shared_errors::{
+    AgentRunError, AgentStreamEnding, AgentStreamField, AgentStreamRecord, AgentStreamRejection,
+    AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, Result,
+};
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::{
@@ -19,7 +22,6 @@ pub const CODEX_CLI_VERSION: &str = "0.114.0";
 pub const MAX_CLI_STREAM_EVENT_BYTES: usize = 1_048_576;
 pub const MAX_CLI_STREAM_RECORDS: usize = 10_000;
 pub const MAX_CLI_STREAM_BYTES: usize = 16_777_216;
-const UNKNOWN_CLI_EVENT_REASON: &str = "unknown agent CLI event sha256:";
 pub const MAX_GUEST_ENVIRONMENT_ENTRIES: usize = 8;
 pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
@@ -72,66 +74,118 @@ pub fn validate_guest_run_input(input: &AgentRunInput) -> Result<()> {
     guest_stdin(input).map(|_| ())
 }
 
-fn stream_rejected() -> Error {
-    rejected(AgentToolingRejection::StreamRejected)
+fn stream_rejected(cause: AgentStreamRejection) -> Error {
+    rejected(AgentToolingRejection::StreamRejected { cause })
 }
 
-fn cli_event_sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+fn field_rejected(record: AgentStreamRecord, field: AgentStreamField) -> Error {
+    stream_rejected(AgentStreamRejection::Field { record, field })
+}
+
+fn out_of_range(record: AgentStreamRecord, field: AgentStreamField) -> Error {
+    stream_rejected(AgentStreamRejection::OutOfRange { record, field })
+}
+
+fn ending_rejected(ending: AgentStreamEnding) -> Error {
+    stream_rejected(AgentStreamRejection::Ending { ending })
+}
+
+fn stream_limit() -> Error {
+    stream_rejected(AgentStreamRejection::StreamLimit)
+}
+
+fn session_missing() -> Error {
+    stream_rejected(AgentStreamRejection::SessionMissing)
 }
 
 fn unknown_event(bytes: &[u8]) -> Error {
-    Error::Validation { reason: format!("{UNKNOWN_CLI_EVENT_REASON}{}", cli_event_sha256(bytes)) }
+    stream_rejected(AgentStreamRejection::UnknownEvent {
+        sha256: CliEventDigest::new(Sha256::digest(bytes).into()),
+    })
 }
 
-pub fn unknown_cli_event_sha256(error: &Error, bytes: &[u8]) -> Option<String> {
-    let sha256 = cli_event_sha256(bytes);
-    matches!(
-        error,
-        Error::Validation { reason }
-            if reason.strip_prefix(UNKNOWN_CLI_EVENT_REASON) == Some(sha256.as_str())
-    )
-    .then_some(sha256)
-}
-
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
-    value.get(name).and_then(Value::as_str).ok_or_else(stream_rejected)
+fn field<'a>(
+    value: &'a Value,
+    record: AgentStreamRecord,
+    name: AgentStreamField,
+) -> Result<&'a str> {
+    value.get(name.as_str()).and_then(Value::as_str).ok_or_else(|| field_rejected(record, name))
 }
 
 fn event_value(bytes: &[u8]) -> Result<Value> {
     if bytes.is_empty() || bytes.len() > MAX_CLI_STREAM_EVENT_BYTES {
-        return Err(stream_rejected());
+        return Err(stream_rejected(AgentStreamRejection::RecordSize));
     }
-    serde_json::from_slice(bytes).map_err(|_| stream_rejected())
+    serde_json::from_slice(bytes).map_err(|_| stream_rejected(AgentStreamRejection::RecordNotJson))
 }
 
-fn usage_tokens(value: &Value, name: &str) -> Result<Option<u64>> {
-    let tokens =
-        value.get(name).map(|value| value.as_u64().ok_or_else(stream_rejected)).transpose()?;
+fn record_type(value: &Value) -> Result<&str> {
+    field(value, AgentStreamRecord::Unclassified, AgentStreamField::Type)
+}
+
+fn record_of(bytes: &[u8]) -> Result<AgentStreamRecord> {
+    Ok(AgentStreamRecord::classify(record_type(&event_value(bytes)?)?))
+}
+
+fn record_rejected(
+    bytes: &[u8],
+    cause: impl FnOnce(AgentStreamRecord) -> AgentStreamRejection,
+) -> Error {
+    match record_of(bytes) {
+        Ok(record) => stream_rejected(cause(record)),
+        Err(error) => error,
+    }
+}
+
+fn transition_rejected(bytes: &[u8], transition: AgentStreamTransition) -> Error {
+    record_rejected(bytes, |record| AgentStreamRejection::Transition { record, transition })
+}
+
+fn event_count_rejected(bytes: &[u8]) -> Error {
+    record_rejected(bytes, |record| AgentStreamRejection::EventCount { record })
+}
+
+fn usage_tokens(
+    value: &Value,
+    record: AgentStreamRecord,
+    name: AgentStreamField,
+) -> Result<Option<u64>> {
+    let tokens = value
+        .get(name.as_str())
+        .map(|value| value.as_u64().ok_or_else(|| field_rejected(record, name)))
+        .transpose()?;
     if tokens.is_some_and(|count| count > MAX_AGENT_RUN_TOKENS) {
-        return Err(stream_rejected());
+        return Err(out_of_range(record, name));
     }
     Ok(tokens)
 }
 
-fn add_usage_tokens(left: Option<u64>, right: Option<u64>) -> Result<Option<u64>> {
+fn add_usage_tokens(
+    left: Option<u64>,
+    right: Option<u64>,
+    record: AgentStreamRecord,
+    name: AgentStreamField,
+) -> Result<Option<u64>> {
     match (left, right) {
-        (Some(left), Some(right)) => Ok(Some(left.checked_add(right).ok_or_else(stream_rejected)?)),
+        (Some(left), Some(right)) => {
+            Ok(Some(left.checked_add(right).ok_or_else(|| out_of_range(record, name))?))
+        }
         (Some(tokens), None) | (None, Some(tokens)) => Ok(Some(tokens)),
         (None, None) => Ok(None),
     }
 }
 
-fn usage_cost(value: &Value) -> Result<Option<u64>> {
-    let Some(cost) = value.get("total_cost_usd") else {
+fn usage_cost(value: &Value, record: AgentStreamRecord) -> Result<Option<u64>> {
+    let name = AgentStreamField::TotalCostUsd;
+    let Some(cost) = value.get(name.as_str()) else {
         return Ok(None);
     };
-    let amount = cost.as_f64().ok_or_else(stream_rejected)?;
+    let amount = cost.as_f64().ok_or_else(|| field_rejected(record, name))?;
     if !amount.is_finite()
         || amount < 0.0
         || amount > MAX_AGENT_RUN_COST_MICROS_USD as f64 / USD_MICROS
     {
-        return Err(stream_rejected());
+        return Err(out_of_range(record, name));
     }
     Ok(Some((amount * USD_MICROS).round() as u64))
 }
@@ -141,73 +195,95 @@ pub fn reported_usage_from_cli_output(
     bytes: &[u8],
 ) -> Result<Option<AgentRunUsage>> {
     if bytes.len() > MAX_CLI_STREAM_BYTES {
-        return Err(stream_rejected());
+        return Err(stream_limit());
     }
     let mut usage: Option<AgentRunUsage> = None;
     let mut records = 0_usize;
     for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-        records = records.checked_add(1).ok_or_else(stream_rejected)?;
+        records = records.checked_add(1).ok_or_else(stream_limit)?;
         if records > MAX_CLI_STREAM_RECORDS {
-            return Err(stream_rejected());
+            return Err(stream_limit());
         }
         let value = event_value(line)?;
+        let record = AgentStreamRecord::classify(record_type(&value)?);
         let terminal = matches!(
-            (tool, value.get("type").and_then(Value::as_str)),
-            (shared_types::account_registry::AccountToolKind::ClaudeCode, Some("result"))
-                | (
-                    shared_types::account_registry::AccountToolKind::Codex,
-                    Some("turn.completed" | "turn.failed")
-                )
+            (tool, record),
+            (
+                shared_types::account_registry::AccountToolKind::ClaudeCode,
+                AgentStreamRecord::Result
+            ) | (
+                shared_types::account_registry::AccountToolKind::Codex,
+                AgentStreamRecord::TurnCompleted | AgentStreamRecord::TurnFailed
+            )
         );
         if !terminal {
             continue;
         }
-        let Some(tokens) = value.get("usage") else {
-            if value.get("total_cost_usd").is_none() {
+        let Some(tokens) = value.get(AgentStreamField::Usage.as_str()) else {
+            if value.get(AgentStreamField::TotalCostUsd.as_str()).is_none() {
                 continue;
             }
-            return Err(stream_rejected());
+            return Err(field_rejected(record, AgentStreamField::Usage));
         };
         if !tokens.is_object() {
-            return Err(stream_rejected());
+            return Err(field_rejected(record, AgentStreamField::Usage));
         }
         let cache_name = match tool {
             shared_types::account_registry::AccountToolKind::ClaudeCode => {
-                "cache_read_input_tokens"
+                AgentStreamField::CacheReadInputTokens
             }
-            shared_types::account_registry::AccountToolKind::Codex => "cached_input_tokens",
+            shared_types::account_registry::AccountToolKind::Codex => {
+                AgentStreamField::CachedInputTokens
+            }
         };
         let next = AgentRunUsage {
-            input_tokens: usage_tokens(tokens, "input_tokens")?,
-            output_tokens: usage_tokens(tokens, "output_tokens")?,
-            cached_input_tokens: usage_tokens(tokens, cache_name)?,
-            cache_creation_input_tokens: usage_tokens(tokens, "cache_creation_input_tokens")?,
-            cost_micros_usd: usage_cost(&value)?,
+            input_tokens: usage_tokens(tokens, record, AgentStreamField::InputTokens)?,
+            output_tokens: usage_tokens(tokens, record, AgentStreamField::OutputTokens)?,
+            cached_input_tokens: usage_tokens(tokens, record, cache_name)?,
+            cache_creation_input_tokens: usage_tokens(
+                tokens,
+                record,
+                AgentStreamField::CacheCreationInputTokens,
+            )?,
+            cost_micros_usd: usage_cost(&value, record)?,
         };
         let combined = match usage {
             Some(previous) => AgentRunUsage {
-                input_tokens: add_usage_tokens(previous.input_tokens, next.input_tokens)?,
-                output_tokens: add_usage_tokens(previous.output_tokens, next.output_tokens)?,
+                input_tokens: add_usage_tokens(
+                    previous.input_tokens,
+                    next.input_tokens,
+                    record,
+                    AgentStreamField::InputTokens,
+                )?,
+                output_tokens: add_usage_tokens(
+                    previous.output_tokens,
+                    next.output_tokens,
+                    record,
+                    AgentStreamField::OutputTokens,
+                )?,
                 cached_input_tokens: add_usage_tokens(
                     previous.cached_input_tokens,
                     next.cached_input_tokens,
+                    record,
+                    cache_name,
                 )?,
                 cache_creation_input_tokens: add_usage_tokens(
                     previous.cache_creation_input_tokens,
                     next.cache_creation_input_tokens,
+                    record,
+                    AgentStreamField::CacheCreationInputTokens,
                 )?,
-                cost_micros_usd: match (previous.cost_micros_usd, next.cost_micros_usd) {
-                    (Some(left), Some(right)) => {
-                        Some(left.checked_add(right).ok_or_else(stream_rejected)?)
-                    }
-                    (Some(amount), None) | (None, Some(amount)) => Some(amount),
-                    (None, None) => None,
-                },
+                cost_micros_usd: add_usage_tokens(
+                    previous.cost_micros_usd,
+                    next.cost_micros_usd,
+                    record,
+                    AgentStreamField::TotalCostUsd,
+                )?,
             },
             None => next,
         };
         if !combined.valid() {
-            return Err(stream_rejected());
+            return Err(out_of_range(record, AgentStreamField::Usage));
         }
         usage = Some(combined);
     }
@@ -230,11 +306,13 @@ pub fn limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>>
             continue;
         }
         let value = event_value(line)?;
-        if field(&value, "type")? != "system" || field(&value, "subtype")? != "api_retry" {
-            return Err(stream_rejected());
+        let record = AgentStreamRecord::classify(record_type(&value)?);
+        if record != AgentStreamRecord::System
+            || field(&value, record, AgentStreamField::Subtype)? != "api_retry"
+        {
+            return Err(field_rejected(record, AgentStreamField::Subtype));
         }
-        let status =
-            value.get("error_status").and_then(Value::as_u64).ok_or_else(stream_rejected)?;
+        let status = error_status(&value)?;
         if let Some(limited) = claude_api_retry_signal(status)? {
             signal = Some(limited);
         }
@@ -242,8 +320,16 @@ pub fn limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>>
     Ok(signal)
 }
 
+fn error_status(value: &Value) -> Result<u64> {
+    value
+        .get(AgentStreamField::ErrorStatus.as_str())
+        .and_then(Value::as_u64)
+        .ok_or_else(|| field_rejected(AgentStreamRecord::System, AgentStreamField::ErrorStatus))
+}
+
 pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>> {
-    let value = serde_json::from_slice::<Value>(bytes).map_err(|_| stream_rejected())?;
+    let value = serde_json::from_slice::<Value>(bytes)
+        .map_err(|_| stream_rejected(AgentStreamRejection::RecordNotJson))?;
     let (kind, source) = match value.get("type").and_then(Value::as_str) {
         Some("result") if !claude_result(&value, bytes)?.0 => {
             match value.get("error_status").and_then(Value::as_u64) {
@@ -251,7 +337,7 @@ pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<Limi
                 _ => (None, CLAUDE_SOURCE),
             }
         }
-        Some("turn.failed" | "error") => {
+        Some("turn.failed") => {
             let model = ModelField::new(CODEX_SOURCE.to_owned())?;
             if !matches!(
                 codex_record(&model, bytes)?,
@@ -287,10 +373,21 @@ pub fn limited_session_from_cli_output(
     for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
         stream.push_line(line)?;
     }
-    if !stream.started || !stream.terminal || stream.successful || stream.failed {
-        return Err(stream_rejected());
+    let ending = if !stream.started {
+        Some(AgentStreamEnding::NotStarted)
+    } else if stream.failed {
+        Some(AgentStreamEnding::AfterRejection)
+    } else if !stream.terminal {
+        Some(AgentStreamEnding::WithoutTerminal)
+    } else if stream.successful {
+        Some(AgentStreamEnding::Successful)
+    } else {
+        None
+    };
+    if let Some(ending) = ending {
+        return Err(ending_rejected(ending));
     }
-    stream.expected_session.ok_or_else(stream_rejected)
+    stream.expected_session.ok_or_else(session_missing)
 }
 
 pub fn completed_session_from_cli_output(
@@ -311,7 +408,7 @@ pub fn completed_session_from_cli_output(
         stream.push_line(line)?;
     }
     stream.finish()?;
-    stream.expected_session.ok_or_else(stream_rejected)
+    stream.expected_session.ok_or_else(session_missing)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,16 +418,26 @@ pub enum CliRecordRetention {
     Discardable,
 }
 
-fn claude_reply_text(value: &Value) -> Result<Option<&str>> {
-    let content = value
-        .get("message")
+fn claude_content(value: &Value, record: AgentStreamRecord) -> Result<&Vec<Value>> {
+    value
+        .get(AgentStreamField::Message.as_str())
         .and_then(|message| message.get("content"))
         .and_then(Value::as_array)
-        .ok_or_else(stream_rejected)?;
+        .ok_or_else(|| field_rejected(record, AgentStreamField::Message))
+}
+
+fn codex_item(value: &Value, record: AgentStreamRecord) -> Result<&Value> {
+    value
+        .get(AgentStreamField::Item.as_str())
+        .ok_or_else(|| field_rejected(record, AgentStreamField::Item))
+}
+
+fn claude_reply_text(value: &Value) -> Result<Option<&str>> {
+    let record = AgentStreamRecord::Assistant;
     let mut reply = None;
-    for block in content {
-        if field(block, "type")? == CLAUDE_TEXT_BLOCK {
-            reply = Some(field(block, "text")?);
+    for block in claude_content(value, record)? {
+        if field(block, record, AgentStreamField::Type)? == CLAUDE_TEXT_BLOCK {
+            reply = Some(field(block, record, AgentStreamField::Text)?);
         }
     }
     Ok(reply)
@@ -339,11 +446,13 @@ fn claude_reply_text(value: &Value) -> Result<Option<&str>> {
 pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
     let value = event_value(bytes)?;
     let unused_model = ModelField::new(CODEX_SOURCE.to_owned())?;
-    match field(&value, "type")? {
+    let kind = record_type(&value)?;
+    let record = AgentStreamRecord::classify(kind);
+    match kind {
         phase @ ("item.started" | "item.updated" | "item.completed") => {
             codex_record(&unused_model, bytes)?;
-            let item = value.get("item").ok_or_else(stream_rejected)?;
-            Ok(match (phase, field(item, "type")?) {
+            let item = codex_item(&value, record)?;
+            Ok(match (phase, field(item, record, AgentStreamField::Type)?) {
                 ("item.completed", CODEX_AGENT_MESSAGE) => CliRecordRetention::FinalMessage,
                 ("item.completed", "error") => CliRecordRetention::Required,
                 _ => CliRecordRetention::Discardable,
@@ -379,26 +488,35 @@ impl CliRecordSequence {
 
     pub fn push(&mut self, bytes: &[u8]) -> Result<CliRecordRetention> {
         if self.terminal {
-            return Err(stream_rejected());
+            return Err(transition_rejected(bytes, AgentStreamTransition::AfterTerminal));
         }
-        let record_count = self.record_count.checked_add(1).ok_or_else(stream_rejected)?;
-        let byte_count = self.byte_count.checked_add(bytes.len()).ok_or_else(stream_rejected)?;
+        let record_count = self.record_count.checked_add(1).ok_or_else(stream_limit)?;
+        let byte_count = self.byte_count.checked_add(bytes.len()).ok_or_else(stream_limit)?;
         if record_count > MAX_CLI_STREAM_RECORDS || byte_count > MAX_CLI_STREAM_BYTES {
             return Err(rejected(AgentToolingRejection::LimitExceeded));
         }
         let value = event_value(bytes)?;
-        let kind = field(&value, "type")?;
-        let start = kind == "thread.started"
-            || (kind == "system" && value.get("subtype").and_then(Value::as_str) == Some("init"));
+        let record = AgentStreamRecord::classify(record_type(&value)?);
+        let start = record == AgentStreamRecord::ThreadStarted
+            || (record == AgentStreamRecord::System
+                && value.get(AgentStreamField::Subtype.as_str()).and_then(Value::as_str)
+                    == Some("init"));
         if self.started == start {
-            return Err(stream_rejected());
+            let transition = if start {
+                AgentStreamTransition::RepeatedStart
+            } else {
+                AgentStreamTransition::BeforeStart
+            };
+            return Err(stream_rejected(AgentStreamRejection::Transition { record, transition }));
         }
         let retention = cli_record_retention(bytes)?;
         self.started = true;
-        self.terminal = matches!(kind, "turn.completed" | "turn.failed" | "error" | "result")
-            || (kind == "item.completed"
-                && value.get("item").and_then(|item| item.get("type")).and_then(Value::as_str)
-                    == Some("error"));
+        self.terminal = matches!(
+            record,
+            AgentStreamRecord::TurnCompleted
+                | AgentStreamRecord::TurnFailed
+                | AgentStreamRecord::Result
+        );
         self.record_count = record_count;
         self.byte_count = byte_count;
         Ok(retention)
@@ -423,11 +541,12 @@ pub fn final_agent_reply(output: &str) -> Result<String> {
     let mut completed = false;
     for line in lines.filter(|line| line.starts_with(JSON_OBJECT_START)) {
         let value = event_value(line.as_bytes())?;
-        match field(&value, "type")? {
+        match record_type(&value)? {
             "item.completed" => {
-                let item = value.get("item").ok_or_else(stream_rejected)?;
-                if field(item, "type")? == CODEX_AGENT_MESSAGE {
-                    reply = Some(field(item, "text")?.to_owned());
+                let record = AgentStreamRecord::ItemCompleted;
+                let item = codex_item(&value, record)?;
+                if field(item, record, AgentStreamField::Type)? == CODEX_AGENT_MESSAGE {
+                    reply = Some(field(item, record, AgentStreamField::Text)?.to_owned());
                 }
             }
             "assistant" => {
@@ -439,24 +558,29 @@ pub fn final_agent_reply(output: &str) -> Result<String> {
                 completed = true;
                 break;
             }
-            "turn.failed" | "error" => break,
+            "turn.failed" => break,
             "result" => {
-                completed = value.get("is_error").and_then(Value::as_bool) == Some(false);
+                completed = value.get(AgentStreamField::IsError.as_str()).and_then(Value::as_bool)
+                    == Some(false);
                 break;
             }
             _ => {}
         }
     }
     if !completed {
-        return Err(stream_rejected());
+        return Err(ending_rejected(AgentStreamEnding::WithoutCompletedTurn));
     }
-    reply.ok_or_else(stream_rejected)
+    reply.ok_or_else(|| ending_rejected(AgentStreamEnding::WithoutReply))
 }
 
 fn claude_result(value: &Value, bytes: &[u8]) -> Result<(bool, CliSessionId)> {
-    let is_error = value.get("is_error").and_then(Value::as_bool).ok_or_else(stream_rejected)?;
-    let session = CliSessionId::new(field(value, "session_id")?.to_owned())?;
-    let success = match field(value, "subtype")? {
+    let record = AgentStreamRecord::Result;
+    let is_error = value
+        .get(AgentStreamField::IsError.as_str())
+        .and_then(Value::as_bool)
+        .ok_or_else(|| field_rejected(record, AgentStreamField::IsError))?;
+    let session = CliSessionId::new(field(value, record, AgentStreamField::SessionId)?.to_owned())?;
+    let success = match field(value, record, AgentStreamField::Subtype)? {
         "success" => !is_error,
         "error_during_execution"
         | "error_max_turns"
@@ -469,7 +593,9 @@ fn claude_result(value: &Value, bytes: &[u8]) -> Result<(bool, CliSessionId)> {
         "error_during_execution"
         | "error_max_turns"
         | "error_max_budget_usd"
-        | "error_max_structured_output_retries" => return Err(stream_rejected()),
+        | "error_max_structured_output_retries" => {
+            return Err(field_rejected(record, AgentStreamField::IsError));
+        }
         _ => return Err(unknown_event(bytes)),
     };
     Ok((success, session))
@@ -492,7 +618,9 @@ fn tool_use(server: &str, tool: &str) -> Result<AgentStreamEvent> {
 
 fn claude_tool(name: &str) -> Result<AgentStreamEvent> {
     if let Some(rest) = name.strip_prefix("mcp__") {
-        let (server, tool) = rest.split_once("__").ok_or_else(stream_rejected)?;
+        let (server, tool) = rest
+            .split_once("__")
+            .ok_or_else(|| field_rejected(AgentStreamRecord::Assistant, AgentStreamField::Name))?;
         tool_use(server, tool)
     } else {
         tool_use(CLAUDE_BUILTIN_SERVER, name)
@@ -504,23 +632,28 @@ fn claude_record(
     bytes: &[u8],
 ) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
     let value = event_value(bytes)?;
+    let kind = record_type(&value)?;
+    let record = AgentStreamRecord::classify(kind);
     let mut terminal_session = None;
-    let events = match field(&value, "type")? {
-        "system" => match field(&value, "subtype")? {
+    let events = match kind {
+        "system" => match field(&value, record, AgentStreamField::Subtype)? {
             "init" => {
-                if field(&value, "model")? != model_id.as_str() {
+                if field(&value, record, AgentStreamField::Model)? != model_id.as_str() {
                     return Err(rejected(AgentToolingRejection::ModelUnavailable));
                 }
-                if field(&value, "claude_code_version")? != CLAUDE_CODE_CLI_VERSION {
+                if field(&value, record, AgentStreamField::ClaudeCodeVersion)?
+                    != CLAUDE_CODE_CLI_VERSION
+                {
                     return Err(rejected(AgentToolingRejection::ProtocolRejected));
                 }
-                Ok(vec![started(model_id, CLAUDE_CODE_CLI_VERSION, field(&value, "session_id")?)?])
+                Ok(vec![started(
+                    model_id,
+                    CLAUDE_CODE_CLI_VERSION,
+                    field(&value, record, AgentStreamField::SessionId)?,
+                )?])
             }
             "api_retry" => {
-                let status = value
-                    .get("error_status")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(stream_rejected)?;
+                let status = error_status(&value)?;
                 Ok(claude_api_retry_signal(status)?
                     .map(AgentStreamEvent::Limit)
                     .into_iter()
@@ -529,17 +662,12 @@ fn claude_record(
             _ => Err(unknown_event(bytes)),
         },
         "assistant" => {
-            let content = value
-                .get("message")
-                .and_then(|message| message.get("content"))
-                .and_then(Value::as_array)
-                .ok_or_else(stream_rejected)?;
             let mut tools = Vec::new();
-            for block in content {
-                match field(block, "type")? {
+            for block in claude_content(&value, record)? {
+                match field(block, record, AgentStreamField::Type)? {
                     "text" | "thinking" => {}
                     "tool_use" => {
-                        tools.push(claude_tool(field(block, "name")?)?);
+                        tools.push(claude_tool(field(block, record, AgentStreamField::Name)?)?);
                     }
                     _ => return Err(unknown_event(bytes)),
                 }
@@ -547,13 +675,8 @@ fn claude_record(
             Ok(tools)
         }
         "user" => {
-            let content = value
-                .get("message")
-                .and_then(|message| message.get("content"))
-                .and_then(Value::as_array)
-                .ok_or_else(stream_rejected)?;
-            for block in content {
-                match field(block, "type")? {
+            for block in claude_content(&value, record)? {
+                match field(block, record, AgentStreamField::Type)? {
                     "text" | "tool_result" => {}
                     _ => return Err(unknown_event(bytes)),
                 }
@@ -572,31 +695,34 @@ fn claude_record(
 
 fn codex_record(model_id: &ModelField, bytes: &[u8]) -> Result<Option<AgentStreamEvent>> {
     let value = event_value(bytes)?;
-    match field(&value, "type")? {
-        "thread.started" => {
-            Ok(Some(started(model_id, CODEX_CLI_VERSION, field(&value, "thread_id")?)?))
-        }
-        "turn.started" => Ok(None),
+    let kind = record_type(&value)?;
+    let record = AgentStreamRecord::classify(kind);
+    match kind {
+        "thread.started" => Ok(Some(started(
+            model_id,
+            CODEX_CLI_VERSION,
+            field(&value, record, AgentStreamField::ThreadId)?,
+        )?)),
+        "turn.started" | "error" => Ok(None),
         "turn.completed" => Ok(Some(AgentStreamEvent::Completed { success: true })),
-        "turn.failed" | "error" => Ok(Some(AgentStreamEvent::Completed { success: false })),
+        "turn.failed" => Ok(Some(AgentStreamEvent::Completed { success: false })),
         phase @ ("item.started" | "item.updated" | "item.completed") => {
-            let item = value.get("item").ok_or_else(stream_rejected)?;
-            let kind = field(item, "type")?;
+            let item = codex_item(&value, record)?;
+            let kind = field(item, record, AgentStreamField::Type)?;
             match kind {
-                "mcp_tool_call" if phase == "item.started" => {
-                    Ok(Some(tool_use(field(item, "server")?, field(item, "tool")?)?))
-                }
+                "mcp_tool_call" if phase == "item.started" => Ok(Some(tool_use(
+                    field(item, record, AgentStreamField::Server)?,
+                    field(item, record, AgentStreamField::Tool)?,
+                )?)),
                 "command_execution" | "web_search" if phase == "item.started" => {
                     Ok(Some(tool_use(CODEX_BUILTIN_SERVER, kind)?))
                 }
-                "collab_tool_call" if phase == "item.started" => {
-                    Ok(Some(tool_use(CODEX_BUILTIN_SERVER, field(item, "tool")?)?))
-                }
+                "collab_tool_call" if phase == "item.started" => Ok(Some(tool_use(
+                    CODEX_BUILTIN_SERVER,
+                    field(item, record, AgentStreamField::Tool)?,
+                )?)),
                 "file_change" if phase == "item.completed" => {
                     Ok(Some(tool_use(CODEX_BUILTIN_SERVER, kind)?))
-                }
-                "error" if phase == "item.completed" => {
-                    Ok(Some(AgentStreamEvent::Completed { success: false }))
                 }
                 "mcp_tool_call" | "command_execution" | "file_change" | "agent_message"
                 | "reasoning" | "collab_tool_call" | "web_search" | "todo_list" | "error" => {
@@ -822,9 +948,9 @@ impl AgentCliDriver for ClaudeCodeDriver {
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
         let (mut events, _) = claude_record(&self.model_id, bytes)?;
         if events.len() != 1 {
-            return Err(stream_rejected());
+            return Err(event_count_rejected(bytes));
         }
-        events.pop().ok_or_else(stream_rejected)
+        events.pop().ok_or_else(|| event_count_rejected(bytes))
     }
 
     fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
@@ -931,7 +1057,7 @@ impl AgentCliDriver for CodexDriver {
     }
 
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
-        codex_record(&self.model_id, bytes)?.ok_or_else(stream_rejected)
+        codex_record(&self.model_id, bytes)?.ok_or_else(|| event_count_rejected(bytes))
     }
 
     fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
@@ -981,8 +1107,17 @@ impl<'a> AgentCliStream<'a> {
         if self.cancelled {
             return Err(rejected(AgentToolingRejection::Cancelled));
         }
-        if self.terminal || self.failed || self.waiting_for_account {
-            return Err(stream_rejected());
+        let blocked = if self.failed {
+            Some(AgentStreamTransition::AfterRejection)
+        } else if self.terminal {
+            Some(AgentStreamTransition::AfterTerminal)
+        } else if self.waiting_for_account {
+            Some(AgentStreamTransition::WhileWaitingForAccount)
+        } else {
+            None
+        };
+        if let Some(transition) = blocked {
+            return Err(transition_rejected(bytes, transition));
         }
         let result = (|| {
             let record_count = self
@@ -1025,12 +1160,20 @@ impl<'a> AgentCliStream<'a> {
                         self.terminal = true;
                         self.successful = *success;
                     }
-                    _ if !self.started || self.terminal => return Err(stream_rejected()),
+                    _ if !self.started => {
+                        return Err(transition_rejected(bytes, AgentStreamTransition::BeforeStart));
+                    }
+                    _ if self.terminal => {
+                        return Err(transition_rejected(
+                            bytes,
+                            AgentStreamTransition::AfterTerminal,
+                        ));
+                    }
                     _ => {}
                 }
             }
             if !self.started {
-                return Err(stream_rejected());
+                return Err(transition_rejected(bytes, AgentStreamTransition::BeforeStart));
             }
             Ok(events)
         })();
@@ -1054,7 +1197,7 @@ impl<'a> AgentCliStream<'a> {
         }) else {
             return Ok(PoolSwitchOutcome::Continue(events));
         };
-        let session_id = self.expected_session.as_ref().ok_or_else(stream_rejected)?.clone();
+        let session_id = self.expected_session.as_ref().ok_or_else(session_missing)?.clone();
         let admission = lease.limited(package, signal)?;
         let PoolAdmission::Leased(next) = admission else {
             self.waiting_for_account = true;
@@ -1090,12 +1233,12 @@ impl<'a> AgentCliStream<'a> {
         request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
     ) -> Result<PoolSwitchOutcome> {
         if !self.waiting_for_account {
-            return Err(stream_rejected());
+            return Err(stream_rejected(AgentStreamRejection::ResumeWithoutLimit));
         }
         let PoolAdmission::Leased(next) = lease.resume(package)? else {
             return Ok(PoolSwitchOutcome::Waiting(Vec::new()));
         };
-        let session_id = self.expected_session.as_ref().ok_or_else(stream_rejected)?.clone();
+        let session_id = self.expected_session.as_ref().ok_or_else(session_missing)?.clone();
         let command = match resume_for_account(
             self.driver,
             &session_id,
@@ -1128,9 +1271,17 @@ impl<'a> AgentCliStream<'a> {
         if self.cancelled {
             return Err(rejected(AgentToolingRejection::Cancelled));
         }
-        if self.failed || !self.started || !self.terminal || !self.successful {
-            return Err(stream_rejected());
-        }
-        Ok(())
+        let ending = if self.failed {
+            AgentStreamEnding::AfterRejection
+        } else if !self.started {
+            AgentStreamEnding::NotStarted
+        } else if !self.terminal {
+            AgentStreamEnding::WithoutTerminal
+        } else if !self.successful {
+            AgentStreamEnding::Unsuccessful
+        } else {
+            return Ok(());
+        };
+        Err(ending_rejected(ending))
     }
 }

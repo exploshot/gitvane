@@ -38,7 +38,8 @@ use git_engine::{
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
-    AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
+    AgentStreamRejection, AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal,
+    MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
@@ -7028,13 +7029,18 @@ fn append_within_text_budget(stdout: &mut Vec<u8>, reserved: usize, bytes: &[u8]
     Ok(())
 }
 
-fn cli_record_cause(error: &Error, record: &[u8]) -> AgentRunOutputInvalidCause {
-    if let Error::AgentTooling { reason } = error {
-        return AgentRunOutputInvalidCause::CliRecordRejected { rejection: *reason };
-    }
-    match agents::unknown_cli_event_sha256(error, record) {
-        Some(sha256) => AgentRunOutputInvalidCause::CliEventUnknown { sha256 },
-        None => AgentRunOutputInvalidCause::CliRecordMalformed,
+fn cli_record_cause(error: &Error) -> AgentRunOutputInvalidCause {
+    match error {
+        Error::AgentTooling {
+            reason:
+                AgentToolingRejection::StreamRejected {
+                    cause: AgentStreamRejection::UnknownEvent { sha256 },
+                },
+        } => AgentRunOutputInvalidCause::CliEventUnknown { sha256: sha256.to_string() },
+        Error::AgentTooling { reason } => {
+            AgentRunOutputInvalidCause::CliRecordRejected { rejection: *reason }
+        }
+        _ => AgentRunOutputInvalidCause::CliRecordMalformed,
     }
 }
 
@@ -7049,7 +7055,7 @@ fn retain_cli_record(
     if line.is_empty() {
         return Ok(());
     }
-    match sequence.push(line).map_err(|error| cli_record_cause(&error, line))? {
+    match sequence.push(line).map_err(|error| cli_record_cause(&error))? {
         agents::CliRecordRetention::Discardable => Ok(()),
         agents::CliRecordRetention::Required => append_within_text_budget(stdout, reserved, record),
         agents::CliRecordRetention::FinalMessage => {
@@ -7766,7 +7772,7 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
         AgentToolingRejection::ModelUnavailable => RunFailure::ModelUnavailable,
         AgentToolingRejection::LimitExceeded => RunFailure::ToolLimitExceeded,
         AgentToolingRejection::ProtocolRejected => RunFailure::ToolProtocolRejected,
-        AgentToolingRejection::StreamRejected => RunFailure::ToolStreamRejected,
+        AgentToolingRejection::StreamRejected { .. } => RunFailure::ToolStreamRejected,
         AgentToolingRejection::ServerActivationRejected => RunFailure::ToolServerActivationRejected,
         AgentToolingRejection::ServerLaunchRejected => RunFailure::ToolServerLaunchRejected,
     }

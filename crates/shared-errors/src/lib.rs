@@ -16,7 +16,10 @@ pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestFi
 mod agent_history;
 pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;
-pub use agent_tooling::AgentToolingRejection;
+pub use agent_tooling::{
+    AgentStreamEnding, AgentStreamField, AgentStreamRecord, AgentStreamRejection,
+    AgentStreamTransition, AgentToolingRejection, CLI_EVENT_DIGEST_BYTES, CliEventDigest,
+};
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{

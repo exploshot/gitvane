@@ -12,7 +12,7 @@ export const IPC_ERROR_CODES = [
   'flow_unwired_outcome', 'flow_unreachable', 'flow_unbounded_cycle',
   'flow_yaml', 'flow_simulation_choice', 'flow_simulation_limit',
   'flow_not_found', 'flow_version_not_found', 'flow_duplicate_id',
-  'flow_package', 'flow_execution_not_found', 'flow_checkpoint', 'flow_execution_changed', 'flow_execution_unavailable',
+  'flow_package', 'flow_execution_not_found', 'flow_checkpoint', 'flow_execution_changed', 'flow_execution_unavailable', 'flow_agent_run_failed',
   'preview_draft_stale', 'preview_proposal_stale',
   'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
   'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',

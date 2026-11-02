@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
-    AgentToolingRejection, BranchRemovalRejection, Error, HistoryIndexRetry,
+    AgentStreamRejection, AgentToolingRejection, BranchRemovalRejection, Error, HistoryIndexRetry,
     PreviewSourceUnavailableReason, StashMutationRefusal, SubmoduleRemovalRefusal,
     SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
@@ -323,7 +323,10 @@ fn agent_tooling_errors_keep_distinct_ipc_codes_and_refusals() {
         (AgentToolingRejection::ModelUnavailable, IpcErrorCode::AgentToolingModelUnavailable),
         (AgentToolingRejection::LimitExceeded, IpcErrorCode::AgentToolingLimitExceeded),
         (AgentToolingRejection::ProtocolRejected, IpcErrorCode::AgentToolingProtocolRejected),
-        (AgentToolingRejection::StreamRejected, IpcErrorCode::AgentToolingStreamRejected),
+        (
+            AgentToolingRejection::StreamRejected { cause: AgentStreamRejection::RecordNotJson },
+            IpcErrorCode::AgentToolingStreamRejected,
+        ),
         (
             AgentToolingRejection::ServerActivationRejected,
             IpcErrorCode::AgentToolingServerActivationRejected,

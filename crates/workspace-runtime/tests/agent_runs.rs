@@ -2559,7 +2559,7 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
 
 #[tokio::test]
 async fn micro_vm_run_resolves_guest_launch_without_host_cli() {
-    let launch = launch_without_explicit_profile();
+    let launch = launch_without_explicit_profile().with_installed_guest_image();
     let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
     let population = cases.len();
     assert!(population > 0);
@@ -2641,6 +2641,33 @@ async fn local_task_without_guest_image_or_override_refuses_with_missing_guest_i
     assert_eq!(
         services.isolation_status_for(RunKind::LocalTask, None).expect("local task status"),
         (None, Some(MicroVmRefusal::MissingGuestImage))
+    );
+}
+
+#[tokio::test]
+async fn invalid_external_override_refuses_without_an_available_runner() {
+    let fixture = fixture_with_launch(launch_without_explicit_profile()).await;
+    let mut services = fixture.services.with_live_launch_config();
+    services.set_micro_vm_refusal(Some(MicroVmRefusal::MissingGuestImage));
+    store::put_local_task_launch_override(
+        fixture.store.as_ref(),
+        &store::LocalTaskLaunchOverride {
+            program: fixture.path.join("missing-program"),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: None,
+            guest_arguments: Vec::new(),
+            guest_environment_names: Vec::new(),
+        },
+    )
+    .expect("invalid external override");
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("invalid override status"),
+        (None, Some(MicroVmRefusal::InvalidGuestProtocol))
     );
 }
 
@@ -7773,7 +7800,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
 
 #[tokio::test]
 async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() {
-    let launch = process_config(PROCESS_ARGUMENT);
+    let launch = process_config(PROCESS_ARGUMENT).with_installed_guest_image();
     assert_eq!(
         launch.resolve_guest_run(AgentCli::Codex).expect("Codex guest").profile.program,
         GUEST_PROGRAM

@@ -67,6 +67,8 @@ const MICRO_VM_ISOLATION_UNAVAILABLE: &str = "agent run microVM isolation unavai
 const TEST_LOCAL_TASK_PROFILE_MARKER_ENV: &str = "GITVANE_TEST_LOCAL_TASK_PROFILE_MARKER";
 #[cfg(feature = "test-support")]
 const TEST_LOCAL_TASK_PROFILE_MARKER_FILE: &str = "test-local-task-profile";
+#[cfg(feature = "test-support")]
+const TEST_LOCAL_TASK_GUEST_MARKER_FILE: &str = "test-local-task-guest-profile";
 
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PROFILE: &str = "gitvane";
@@ -474,6 +476,14 @@ async fn initialize_agent_runs(
             _ => services.resolved_guest_run_launch(shared_types::AgentCli::Codex)?.profile.program,
         };
         std::fs::write(app_data_dir.join(TEST_LOCAL_TASK_PROFILE_MARKER_FILE), resolution)
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        let guest_profile = match services.resolved_guest_run_launch(shared_types::AgentCli::Codex)
+        {
+            Ok(launch) => launch.profile.program,
+            Err(Error::MicroVmRefused { reason, .. }) => reason.to_string(),
+            Err(error) => return Err(error),
+        };
+        std::fs::write(app_data_dir.join(TEST_LOCAL_TASK_GUEST_MARKER_FILE), guest_profile)
             .map_err(|error| Error::Ipc { detail: error.to_string() })?;
     }
     services.reconcile().await?;

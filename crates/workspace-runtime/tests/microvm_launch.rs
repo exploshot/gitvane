@@ -233,6 +233,11 @@ fn trusted_profile() -> RunLaunchConfig {
 fn default_local_task_profile_without_export() {
     if std::env::var_os(DEFAULT_PROFILE_CHILD_ENVIRONMENT).is_some() {
         let config = RunLaunchConfig::from_host_environment();
+        assert!(matches!(
+            config.resolve_guest_run(AgentCli::Codex),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        ));
+        let config = config.with_installed_guest_image();
         let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
         let population = cases.len();
         assert!(population > 0);
@@ -345,7 +350,7 @@ fn guest_launch_uses_typed_cli_without_host_profile() {
     let population = cases.len();
     assert!(population > 0);
     for (cli, expected_guest) in cases {
-        let config = RunLaunchConfig::default();
+        let config = RunLaunchConfig::default().with_installed_guest_image();
         assert_eq!(
             config.resolve_guest_run(cli).expect("guest launch").profile.program,
             expected_guest
@@ -376,7 +381,7 @@ fn guest_launch_uses_typed_cli_without_host_profile() {
 #[test]
 fn configured_guest_launch_survives_removed_host_cli() {
     if let Some(guest_profile) = std::env::var_os(CONFIGURED_PROFILE_CHILD_ENVIRONMENT) {
-        let config = RunLaunchConfig::from_host_environment();
+        let config = RunLaunchConfig::from_host_environment().with_installed_guest_image();
         let guest = config.resolve_guest_run(AgentCli::Codex).expect("configured guest launch");
         assert_eq!(guest.profile.program, GUEST_PROGRAM);
         let expected_environment = if guest_profile.is_empty() {

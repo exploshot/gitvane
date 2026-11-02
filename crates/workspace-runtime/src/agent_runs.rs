@@ -835,6 +835,7 @@ pub struct RunServices {
     queue_lifetime: Arc<()>,
     command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
     launch: Arc<Mutex<RunLaunchConfig>>,
+    reload_launch_from_store: bool,
     backend: Arc<watch::Sender<IsolationBackend>>,
     micro_vm_redetector: Option<Arc<MicroVmRedetector>>,
     redetect_lock: Arc<Mutex<()>>,
@@ -915,7 +916,24 @@ enum ReconcileScope {
 
 impl RunServices {
     fn current_launch(&self) -> Result<RunLaunchConfig> {
-        self.launch.lock().map(|launch| launch.clone()).map_err(|_| persistence())
+        let launch = if self.reload_launch_from_store {
+            RunLaunchConfig::from_store_and_host_environment(self.store.as_ref())?
+        } else {
+            self.launch.lock().map(|launch| launch.clone()).map_err(|_| persistence())?
+        };
+        let backend = self.backend.borrow();
+        if backend.micro_vm_refusal.is_none()
+            && backend.runner_for(IsolationClass::MicroVm).is_some()
+        {
+            Ok(launch.with_installed_guest_image())
+        } else {
+            Ok(launch)
+        }
+    }
+
+    pub fn with_live_launch_config(mut self) -> Self {
+        self.reload_launch_from_store = true;
+        self
     }
 
     pub fn set_local_task_launch_override(
@@ -1062,6 +1080,7 @@ impl RunServices {
             queue_lifetime: Arc::new(()),
             command_run_ids: None,
             launch: Arc::new(Mutex::new(launch)),
+            reload_launch_from_store: false,
             backend: Arc::new(watch::channel(backend).0),
             micro_vm_redetector: None,
             redetect_lock: Arc::new(Mutex::new(())),
@@ -1153,6 +1172,7 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_launch_for_test(mut self, launch: RunLaunchConfig) -> Self {
         self.launch = Arc::new(Mutex::new(launch));
+        self.reload_launch_from_store = false;
         self
     }
 
@@ -2510,16 +2530,16 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        match self.select_runner(IsolationClass::OsSandbox) {
+        match self.current_launch()?.resolve_configured_local_task() {
             Ok(_) => {}
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
                 return Err(micro_vm_refusal);
             }
             Err(error) => return Err(error),
         }
-        match self.current_launch()?.resolve_configured_local_task() {
+        match self.select_runner(IsolationClass::OsSandbox) {
             Ok(_) => Ok(IsolationClass::OsSandbox),
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
                 Err(micro_vm_refusal)
             }
             Err(error) => Err(error),

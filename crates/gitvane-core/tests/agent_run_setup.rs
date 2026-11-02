@@ -658,6 +658,27 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
             }
         })
     ));
+    store::put_local_task_launch_override(
+        store.as_ref(),
+        &store::LocalTaskLaunchOverride {
+            program: directory.path().join("missing-program"),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: None,
+            guest_arguments: Vec::new(),
+            guest_environment_names: Vec::new(),
+        },
+    )
+    .expect("invalid override stored");
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("invalid override status"),
+        (None, Some(MicroVmRefusal::InvalidGuestProtocol))
+    );
+    store::clear_local_task_launch_override(store.as_ref()).expect("clear invalid override");
     std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
     std::fs::write(directory.path().join("guest-image/manifest.json"), b"invalid manifest")
         .expect("guest manifest");
@@ -717,6 +738,34 @@ fn fresh_run_services_resolve_default_local_task_profile_without_override() {
         assert_eq!(
             ready.isolation_status_for(RunKind::LocalTask, None).expect("default status"),
             (Some(IsolationClass::MicroVm), None)
+        );
+
+        let configured_profile = store::LocalTaskLaunchOverride {
+            program: std::env::current_exe().expect("host executable"),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: Some("codex".to_owned()),
+            guest_arguments: vec!["--review".to_owned()],
+            guest_environment_names: Vec::new(),
+        };
+        store::put_local_task_launch_override(store.as_ref(), &configured_profile)
+            .expect("external override write");
+        assert_eq!(
+            ready
+                .resolved_guest_run_launch(AgentCli::Codex)
+                .expect("live override")
+                .profile
+                .arguments,
+            vec!["--review"]
+        );
+        store::clear_local_task_launch_override(store.as_ref()).expect("external override clear");
+        assert!(
+            ready
+                .resolved_guest_run_launch(AgentCli::Codex)
+                .expect("restored default")
+                .profile
+                .arguments
+                .is_empty()
         );
 
         let invalid_profile = store::LocalTaskLaunchOverride {

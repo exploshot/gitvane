@@ -519,7 +519,8 @@ pub fn initialize_run_services(
         )?
     }
     .with_mcp_host(mcp_host)
-    .with_history_root(app_data_dir.to_path_buf());
+    .with_history_root(app_data_dir.to_path_buf())
+    .with_live_launch_config();
     if let Some(bus) = bus {
         services = services.with_bus(bus);
     }

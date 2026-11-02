@@ -49,6 +49,7 @@ static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 pub struct RunLaunchConfig {
     profiles: BTreeMap<String, Arc<WorkerProcessProfile>>,
     guest_profiles: BTreeMap<String, GuestLaunchProfile>,
+    installed_guest_profiles: Option<[GuestLaunchProfile; 2]>,
     local_task_refs: BTreeSet<String>,
     invalid: bool,
 }
@@ -118,6 +119,7 @@ impl RunLaunchConfig {
                 Self {
                     profiles: BTreeMap::new(),
                     guest_profiles: BTreeMap::new(),
+                    installed_guest_profiles: None,
                     local_task_refs: BTreeSet::new(),
                     invalid: true,
                 }
@@ -190,19 +192,30 @@ impl RunLaunchConfig {
             let host = self.profiles.get(LOCAL_TASK_PROFILE).ok_or_else(invalid_profile)?;
             (self.resolve_guest(LOCAL_TASK_PROFILE)?, host.environment().to_vec())
         } else {
-            (
-                GuestLaunchProfile {
-                    program: program.to_owned(),
-                    arguments: Vec::new(),
-                    environment_names: Vec::new(),
-                },
-                Vec::new(),
-            )
+            let profiles = self
+                .installed_guest_profiles
+                .as_ref()
+                .ok_or_else(|| local_task_error(MicroVmRefusal::MissingLaunchProfile))?;
+            let profile = match cli {
+                AgentCli::Codex => &profiles[0],
+                AgentCli::ClaudeCode => &profiles[1],
+            };
+            (profile.clone(), Vec::new())
         };
         if profile.program != program {
             return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
         }
         Ok(GuestRunLaunch { profile, environment, limits: worker_limits() })
+    }
+
+    pub fn with_installed_guest_image(mut self) -> Self {
+        self.installed_guest_profiles =
+            Some([AgentCli::Codex, AgentCli::ClaudeCode].map(|cli| GuestLaunchProfile {
+                program: guest_program(cli).to_owned(),
+                arguments: Vec::new(),
+                environment_names: Vec::new(),
+            }));
+        self
     }
 
     pub fn register_local_task_ref(&mut self, task_ref: String) -> Result<()> {

@@ -71,6 +71,7 @@ const DEFAULT_CODEX_CLI_MODE: u32 = 0o755;
 const UNCONTROLLED_CLI_MARKER: &str = "uncontrolled-cli-started";
 const DEFAULT_PROFILE_MARKER_ENV: &str = "GITVANE_TEST_LOCAL_TASK_PROFILE_MARKER";
 const DEFAULT_PROFILE_MARKER_FILE: &str = "test-local-task-profile";
+const DEFAULT_GUEST_MARKER_FILE: &str = "test-local-task-guest-profile";
 const ABSENT_GUEST_MANIFEST_DIGEST: &str = "absent-guest-image";
 struct Running(Child);
 impl Drop for Running {
@@ -819,6 +820,14 @@ async fn daemon_local_task_resolution(root: &Path, install_guest_image: bool) ->
     })
     .await
     .expect("run host ready timeout");
+    let guest_profile = std::fs::read_to_string(data.join(DEFAULT_GUEST_MARKER_FILE))
+        .expect("resolved daemon guest profile");
+    let expected_guest = if install_guest_image {
+        "codex".to_owned()
+    } else {
+        shared_errors::MicroVmRefusal::MissingLaunchProfile.to_string()
+    };
+    assert_eq!(guest_profile, expected_guest);
     std::fs::read_to_string(data.join(DEFAULT_PROFILE_MARKER_FILE))
         .expect("resolved daemon local-task launch")
 }

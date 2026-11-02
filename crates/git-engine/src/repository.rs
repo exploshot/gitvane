@@ -1853,6 +1853,22 @@ pub(crate) fn open_repository_directory(
     Ok(repository)
 }
 
+#[cfg(unix)]
+pub(crate) fn open_worktree_admin_repository(
+    path: &Path,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let repository = Repository::open_bare(path).map_err(|error| git_err(operation, error))?;
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref() {
+            validate_bound_repository(&repository, binding, path)?;
+        }
+        Ok(())
+    })?;
+    Ok(repository)
+}
+
 pub(crate) fn open_captured_repository(
     repository_id: &str,
     operation: &'static str,

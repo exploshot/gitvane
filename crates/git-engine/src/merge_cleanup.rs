@@ -5,15 +5,13 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
-use crate::command_failure::bounded_failure_detail;
+use crate::command_failure::full_failure_detail;
 use crate::git_environment::{GitEnvironmentPolicy, configured_hooks_path};
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 #[cfg(unix)]
 use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
-#[cfg(not(unix))]
-use crate::staged_directory_removal::remove_snapshot_directory;
 #[cfg(unix)]
 use crate::staged_directory_removal::{
     QuarantineReconciliation, SnapshotRemovalPhase, StagedQuarantineIdentity,
@@ -22,6 +20,8 @@ use crate::staged_directory_removal::{
     remove_snapshot_directory_recorded_with,
 };
 use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind};
+#[cfg(not(unix))]
+use crate::staged_directory_removal::{record_snapshot_directory, remove_snapshot_directory};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
     remove_staged_directory_until_done, remove_staged_directory_without_checkout,
@@ -76,6 +76,10 @@ const STAGING_NONCE_BYTES: usize = 16;
 const FINDER_FILE: &str = ".DS_Store";
 const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
+const WORKTREE_GIT_METADATA: &str = ".git";
+const INDEX_STAGE_NORMAL: i32 = 0;
+#[cfg(unix)]
+const GIT_PATH_SEPARATOR: u8 = b'/';
 #[cfg(unix)]
 const QUARANTINE_RECORD_VERSION: u8 = 2;
 #[cfg(unix)]
@@ -627,7 +631,7 @@ fn linked_worktree_is_dirty(
     if !output.status.success() {
         return Err(Error::Git {
             operation: OPERATION,
-            detail: bounded_failure_detail(&output.stdout, &output.stderr),
+            detail: full_failure_detail(&output.stdout, &output.stderr),
         });
     }
     Ok(!output.stdout.is_empty())
@@ -677,10 +681,11 @@ fn check_cleanup_worktree(
 }
 
 fn partial_failure(path: &str, branch_name: &str, detail: String) -> Error {
-    Error::WorktreeRemovalPartiallySucceeded {
-        worktree_path: path.to_owned(),
-        branch_name: branch_name.to_owned(),
-        detail,
+    Error::Git {
+        operation: OPERATION,
+        detail: format!(
+            "cleanup of worktree '{path}' and branch '{branch_name}' did not complete: {detail}"
+        ),
     }
 }
 
@@ -713,7 +718,6 @@ fn reference_transaction_hook_exists(
     }
 }
 
-#[cfg(unix)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeCleanupMovePhase {
     StagingCreated,
@@ -941,15 +945,54 @@ fn files_equal(left: &std::path::Path, right: &std::path::Path) -> Result<bool, 
 }
 
 fn verify_snapshot_checkout(
+    linked: &Repository,
     recovery: &std::path::Path,
     snapshot: &std::path::Path,
     entries: &[SnapshotEntry],
     branch_name: &str,
+    allow_ignored: bool,
 ) -> Result<(), Error> {
-    let expected: std::collections::BTreeMap<_, _> =
-        entries.iter().map(|entry| (entry.relative.as_path(), entry.kind)).collect();
-    if expected.len() != entries.len() {
-        return Err(refused(branch_name, SNAPSHOT_CHANGED));
+    let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
+    let ignored = |relative: &std::path::Path, kind: SnapshotKind| -> Result<bool, Error> {
+        if !allow_ignored || relative == std::path::Path::new(WORKTREE_GIT_METADATA) {
+            return Ok(false);
+        }
+        let tracked = if matches!(kind, SnapshotKind::Directory) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+
+                let bytes = relative.as_os_str().as_bytes();
+                index.iter().any(|entry| {
+                    entry.path.as_slice() == bytes
+                        || (entry.path.starts_with(bytes)
+                            && entry.path.get(bytes.len()) == Some(&GIT_PATH_SEPARATOR))
+                })
+            }
+            #[cfg(not(unix))]
+            {
+                index.iter().any(|entry| match std::str::from_utf8(&entry.path) {
+                    Ok(path) => std::path::Path::new(path).starts_with(relative),
+                    Err(_) => true,
+                })
+            }
+        } else {
+            index.get_path(relative, INDEX_STAGE_NORMAL).is_some()
+        };
+        if tracked {
+            return Ok(false);
+        }
+        linked.status_should_ignore(relative).map_err(|error| git_err(OPERATION, error))
+    };
+    let mut expected = std::collections::BTreeMap::new();
+    let mut recorded_paths = std::collections::BTreeSet::new();
+    for entry in entries {
+        if !recorded_paths.insert(entry.relative.as_path()) {
+            return Err(refused(branch_name, SNAPSHOT_CHANGED));
+        }
+        if !ignored(&entry.relative, entry.kind)? {
+            expected.insert(entry.relative.as_path(), entry.kind);
+        }
     }
     let mut directories = vec![recovery.to_path_buf()];
     let mut actual = std::collections::BTreeSet::new();
@@ -964,11 +1007,23 @@ fn verify_snapshot_checkout(
                 .strip_prefix(recovery)
                 .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
                 .to_path_buf();
+            let metadata = std::fs::symlink_metadata(&path)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            let kind = if metadata.is_dir() {
+                SnapshotKind::Directory
+            } else if metadata.is_file() {
+                SnapshotKind::File
+            } else if metadata.file_type().is_symlink() {
+                SnapshotKind::Symlink
+            } else {
+                return Err(refused(branch_name, SNAPSHOT_CHANGED));
+            };
+            if ignored(&relative, kind)? {
+                continue;
+            }
             let recorded = expected
                 .get(relative.as_path())
                 .ok_or_else(|| refused(branch_name, SNAPSHOT_CHANGED))?;
-            let metadata = std::fs::symlink_metadata(&path)
-                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
             let snapshot_path = snapshot.join(&relative);
             let equal = match *recorded {
                 SnapshotKind::Directory if metadata.is_dir() => {
@@ -2553,7 +2608,7 @@ fn recreate_branch(
     } else {
         Err(Error::Git {
             operation: OPERATION,
-            detail: bounded_failure_detail(&output.stdout, &output.stderr),
+            detail: full_failure_detail(&output.stdout, &output.stderr),
         })
     }
 }
@@ -2688,17 +2743,9 @@ pub fn cleanup_branch(
     condition: &BranchCleanupCondition,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeCleanup, Error> {
-    #[cfg(unix)]
-    {
-        cleanup_branch_inner(repo_path, candidate, condition, environment, |_, _| Ok(()))
-    }
-    #[cfg(not(unix))]
-    {
-        cleanup_branch_inner(repo_path, candidate, condition, environment)
-    }
+    cleanup_branch_inner(repo_path, candidate, condition, environment, |_, _| Ok(()))
 }
 
-#[cfg(unix)]
 pub fn cleanup_branch_with_recovery_move(
     repo_path: &str,
     candidate: &MergeCleanupCandidate,
@@ -2714,10 +2761,7 @@ fn cleanup_branch_inner(
     candidate: &MergeCleanupCandidate,
     condition: &BranchCleanupCondition,
     environment: GitEnvironmentPolicy,
-    #[cfg(unix)] after_move_phase: impl FnMut(
-        MergeCleanupMovePhase,
-        &std::path::Path,
-    ) -> std::io::Result<()>,
+    after_move_phase: impl FnMut(MergeCleanupMovePhase, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<MergeCleanup, Error> {
     let repo = open_repository(repo_path)?;
     let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
@@ -2780,6 +2824,11 @@ fn cleanup_branch_inner(
                 BranchHygieneVerdict::Landed { .. } | BranchHygieneVerdict::Superseded { .. }
             ) {
                 return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));
+            }
+            if crate::branch_hygiene::protected_worktree_base_branches(repo_path)?
+                .contains(&candidate.branch_name)
+            {
+                return Err(refused(&candidate.branch_name, BASE_BRANCH));
             }
         }
     }
@@ -2944,6 +2993,16 @@ fn cleanup_branch_inner(
             return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
         }
         let removal = (|| -> Result<(), Error> {
+            #[cfg(not(unix))]
+            {
+                let mut after_move_phase = after_move_phase;
+                let directory = recovery
+                    .parent()
+                    .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?;
+                after_move_phase(MergeCleanupMovePhase::RecoveryMoved, directory).map_err(
+                    |error| Error::Git { operation: OPERATION, detail: error.to_string() },
+                )?;
+            }
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
             check_cleanup_worktree(&linked, path, environment, allow_ignored)?;
             match std::fs::symlink_metadata(path) {
@@ -2953,7 +3012,14 @@ fn cleanup_branch_inner(
                     return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
                 }
             }
-            verify_snapshot_checkout(&recovery, &backup, &entries, &candidate.branch_name)?;
+            verify_snapshot_checkout(
+                &linked,
+                &recovery,
+                &backup,
+                &entries,
+                &candidate.branch_name,
+                allow_ignored,
+            )?;
             Ok(())
         })();
         if let Err(error) = removal {
@@ -2981,18 +3047,69 @@ fn cleanup_branch_inner(
                     .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?,
             )
             .map_err(|cleanup_error| {
-                partial_failure(path, &candidate.branch_name, cleanup_error.to_string())
+                partial_failure(
+                    path,
+                    &candidate.branch_name,
+                    format!("{error}; staging cleanup failed: {cleanup_error}"),
+                )
             })?;
             return Err(error);
         }
         let removal = (|| -> Result<(), Error> {
+            let deletion_entries =
+                if allow_ignored {
+                    #[cfg(unix)]
+                    let current =
+                        {
+                            use std::os::unix::fs::MetadataExt;
+
+                            let directory = recovery
+                                .parent()
+                                .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?;
+                            let directory_metadata =
+                                std::fs::symlink_metadata(directory).map_err(|error| {
+                                    Error::Git { operation: OPERATION, detail: error.to_string() }
+                                })?;
+                            let recovery_metadata =
+                                std::fs::symlink_metadata(&recovery).map_err(|error| {
+                                    Error::Git { operation: OPERATION, detail: error.to_string() }
+                                })?;
+                            record_staged_checkout_snapshot(
+                                directory,
+                                RECOVERY_CHECKOUT,
+                                (directory_metadata.dev(), directory_metadata.ino()),
+                                (recovery_metadata.dev(), recovery_metadata.ino()),
+                            )
+                            .map_err(|error| Error::Git {
+                                operation: OPERATION,
+                                detail: error.to_string(),
+                            })?
+                        };
+                    #[cfg(not(unix))]
+                    let current = record_snapshot_directory(&recovery).map_err(|error| {
+                        Error::Git { operation: OPERATION, detail: error.to_string() }
+                    })?;
+                    verify_snapshot_checkout(
+                        &linked,
+                        &recovery,
+                        &backup,
+                        &entries,
+                        &candidate.branch_name,
+                        allow_ignored,
+                    )?;
+                    current
+                } else {
+                    entries.clone()
+                };
             #[cfg(unix)]
-            let removed =
-                remove_merge_cleanup_snapshot_with(&recovery, Some(&backup), &entries, |_, _| {
-                    Ok(())
-                });
+            let removed = remove_merge_cleanup_snapshot_with(
+                &recovery,
+                Some(&backup),
+                &deletion_entries,
+                |_, _| Ok(()),
+            );
             #[cfg(not(unix))]
-            let removed = remove_snapshot_directory(&recovery, &entries);
+            let removed = remove_snapshot_directory(&recovery, &deletion_entries);
             removed.map_err(|error| {
                 if error.kind() == std::io::ErrorKind::InvalidData {
                     refused(&candidate.branch_name, SNAPSHOT_CHANGED)
@@ -3067,7 +3184,11 @@ fn cleanup_branch_inner(
                 }
                 Err(Error::Git {
                     operation: OPERATION,
-                    detail: bounded_failure_detail(&output.stdout, &output.stderr),
+                    detail: format!(
+                        "{UPDATE_REF} exited {}: {}",
+                        output.status,
+                        full_failure_detail(&output.stdout, &output.stderr)
+                    ),
                 })
             }
         });
@@ -3084,7 +3205,11 @@ fn cleanup_branch_inner(
             )?;
             #[cfg(unix)]
             finish_merge_cleanup_stage(&repo, stage_dir).map_err(|cleanup_error| {
-                partial_failure(path, &candidate.branch_name, cleanup_error.to_string())
+                partial_failure(
+                    path,
+                    &candidate.branch_name,
+                    format!("{error}; staging cleanup failed: {cleanup_error}"),
+                )
             })?;
             #[cfg(not(unix))]
             let _ = stage_dir;

@@ -83,6 +83,64 @@ fn cleanup_plan_skips_a_worktree_with_a_repository_lease() {
     }));
 }
 
+#[tokio::test]
+async fn cleanup_plan_protects_a_worktree_base_during_dry_run() {
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        health: None,
+        entries: vec![entry(
+            "integration",
+            false,
+            Some(binding(BranchWorktreeCleanliness::Clean, false)),
+        )],
+    };
+    assert_eq!(report.entries.len(), 1);
+    let protected = HashSet::from(["integration".to_owned()]);
+    let no_leases = HashSet::new();
+    let run = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
+        &report,
+        true,
+        true,
+        workspace_runtime::branch_hygiene::CleanupGuard {
+            fresh_grace: Duration::ZERO,
+            leased_paths: Some(&no_leases),
+            protected_branches: &protected,
+        },
+        |_| Ok(0),
+        |_| async { Err::<shared_types::MergeCleanup, ()>(()) },
+    )
+    .await;
+    assert!(run.failures.is_empty());
+    assert!(run.actions.len() >= 2);
+    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "integration" && reason == &BranchCleanupSkipReason::DependentWorktree)));
+}
+
+#[test]
+fn cleanup_plan_gives_an_outcome_to_an_unclassified_branch() {
+    let mut unknown = entry("unknown", false, None);
+    unknown.verdict = BranchHygieneVerdict::Unclassified {
+        reason: shared_types::BranchUnclassifiedReason::ClassificationRefused {
+            message: "unavailable".to_owned(),
+        },
+    };
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        health: None,
+        entries: vec![unknown],
+    };
+    assert_eq!(report.entries.len(), 1);
+    let plan = cleanup_plan(&report, false);
+    assert_eq!(plan.len(), 2);
+    assert!(plan.contains(&BranchCleanupDecision::Skip {
+        branch_name: "unknown".to_owned(),
+        reason: BranchCleanupSkipReason::NotLanded,
+    }));
+}
+
 fn entry(
     branch_name: &str,
     is_head: bool,
@@ -257,10 +315,9 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
         false,
         |_| Ok(0),
         |_| async { Err::<shared_types::MergeCleanup, ()>(()) },
-        |_| None,
     )
     .await;
-    assert!(dry.error.is_none());
+    assert!(dry.failures.is_empty());
     assert!(dry.actions.len() >= 8);
     let mut mutations = Vec::new();
     let run = workspace_runtime::branch_hygiene::execute_cleanup(
@@ -279,10 +336,9 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
                 })
             }
         },
-        |_| None,
     )
     .await;
-    assert!(run.error.is_none());
+    assert!(run.failures.is_empty());
     assert_eq!(mutations.len(), 2);
     assert!(mutations.iter().all(|operation| matches!(
         operation,
@@ -335,7 +391,11 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
         base_ref_name: "refs/heads/main".to_owned(),
         base_tip_oid: "base-tip".to_owned(),
         health: None,
-        entries: vec![entry("first", false, None), entry("second", false, None)],
+        entries: vec![
+            entry("first", false, None),
+            entry("second", false, None),
+            entry("third", false, None),
+        ],
     };
     assert!(report.entries.len() >= 2);
     let mut calls = 0;
@@ -348,10 +408,10 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
             calls += 1;
             let index = calls;
             async move {
-                if index == 1 {
+                if index != 2 {
                     Ok(shared_types::MergeCleanup {
                         branch_deleted: true,
-                        worktree_removed: Some("/tmp/worktree".to_owned()),
+                        worktree_removed: None,
                         skipped_reason: None,
                         cleanup_recovery: Vec::new(),
                     })
@@ -360,14 +420,15 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
                 }
             }
         },
-        |_| None,
     )
     .await;
-    assert_eq!(calls, 2);
-    assert_eq!(run.error, Some("hard failure"));
+    assert_eq!(calls, 3);
+    assert_eq!(run.failures.len(), 1);
+    assert_eq!(run.failures[0].branch_name, "second");
+    assert_eq!(run.failures[0].error, "hard failure");
     assert!(run.actions.len() >= 2);
-    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedWorktree { worktree_path } if worktree_path == "/tmp/worktree")));
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "first")));
+    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "third")));
 }
 
 #[tokio::test]
@@ -405,13 +466,14 @@ async fn cleanup_records_a_refusal_and_processes_the_next_branch() {
                 }
             }
         },
-        |error| Some(BranchCleanupSkipReason::Refused((*error).to_owned())),
     )
     .await;
     assert_eq!(calls, 2);
-    assert!(run.error.is_none());
+    assert_eq!(run.failures.len(), 1);
+    assert_eq!(run.failures[0].branch_name, "refused");
+    assert_eq!(run.failures[0].worktree_path.as_deref(), Some("/tmp/worktree"));
+    assert_eq!(run.failures[0].error, "tip moved");
     assert!(run.actions.len() >= 2);
-    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "refused" && reason == &BranchCleanupSkipReason::Refused("tip moved".to_owned()))));
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "next")));
     assert!(!run.worktree_logical_bytes.contains_key("/tmp/worktree"));
 }
@@ -466,10 +528,9 @@ async fn cleanup_removes_unmeasurable_worktree_and_independent_candidate() {
                 })
             }
         },
-        |_| None,
     )
     .await;
-    assert!(run.error.is_none());
+    assert!(run.failures.is_empty());
     assert_eq!(mutations.len(), 2);
     assert!(mutations.iter().any(|operation| matches!(operation, workspace_runtime::mutations::MutationOperation::CleanupBranch { candidate, condition: git_engine::BranchCleanupCondition::Hygiene { include_ignored: false, .. } } if candidate.branch_name == "unreadable")));
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedWorktree { worktree_path } if worktree_path == "/tmp/unreadable-worktree")));
@@ -655,10 +716,9 @@ async fn ignored_only_landed_worktree_needs_opt_in_and_previews_secret_path() {
         false,
         |_| Ok(0),
         |_| async { Err::<shared_types::MergeCleanup, ()>(()) },
-        |_| None,
     )
     .await;
-    assert!(dry.error.is_none());
+    assert!(dry.failures.is_empty());
     assert!(!dry.actions.is_empty());
     assert!(dry.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "topic" && reason == &BranchCleanupSkipReason::Ignored(vec![".env".to_owned()]))));
     assert!(ignored_path.is_file());

@@ -893,9 +893,10 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
     };
     let live_result = binding.execute(live.clone(), Cancellation::default()).await.unwrap();
     assert!(live_result.matches(&live.params));
-    let RepositoryResult::LiveControl(LiveResult::Flow(FlowResult::Execution(live_execution))) =
-        live_result
-    else {
+    let RepositoryResult::LiveControl(LiveResult::Flow(live_result)) = live_result else {
+        panic!("live flow get result");
+    };
+    let FlowResult::Execution(live_execution) = *live_result else {
         panic!("live flow get result");
     };
     assert_eq!(live_execution.id, execution_id);

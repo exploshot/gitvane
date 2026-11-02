@@ -166,7 +166,7 @@ pub enum LiveResult {
     UserLayerBuilt(UserLayerStatus),
     UserLayerActivated(UserLayerStatus),
     UserLayerRemoved,
-    Flow(FlowResult),
+    Flow(Box<FlowResult>),
 }
 
 impl LiveResult {

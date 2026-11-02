@@ -35,6 +35,8 @@ use store::{
 use crate::sql_support::{open_in, scratch};
 
 const REPLACE_DRAFT_SQL: &str = "UPDATE flow_definitions SET draft_json = ? WHERE id = ?";
+const _: [(); 1] =
+    [(); (FLOW_EXECUTION_PAGE_SIZE * MAX_EXECUTION_JSON_BYTES <= MAX_RESPONSE_BYTES / 2) as usize];
 
 #[cfg(unix)]
 type FlowLockWait<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>;
@@ -157,7 +159,6 @@ fn execution(
 
 #[test]
 fn execution_history_paginates_beyond_one_page() {
-    assert!(FLOW_EXECUTION_PAGE_SIZE * MAX_EXECUTION_JSON_BYTES <= MAX_RESPONSE_BYTES / 2);
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let flow = definition();

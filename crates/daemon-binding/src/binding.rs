@@ -1653,7 +1653,7 @@ impl DaemonReadBinding {
             let RepositoryResult::Flow(result) = result else {
                 return Err(refusal(SESSION_REFUSED));
             };
-            return Ok(RepositoryResult::LiveControl(LiveResult::Flow(result)));
+            return Ok(RepositoryResult::LiveControl(LiveResult::Flow(Box::new(result))));
         }
         self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
     }

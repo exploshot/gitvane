@@ -16,7 +16,7 @@ use tokio::sync::{Notify, mpsc};
 
 use agents::conflict_delivery::{
     ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, STAGED_CONFLICT_BUNDLE_PATH_ENV,
-    describe_conflict_bundle,
+    describe_conflict_bundle, guest_stdin_bytes,
 };
 use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
@@ -996,6 +996,7 @@ const GUEST_REQUEST_SETUP_MODE: u8 = 2;
 const GUEST_REQUEST_AGENT_OVERLAY_MODE: u8 = 3;
 const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
 const GUEST_CLI_REQUEST_MAGIC: &[u8] = b"GVT2";
+const GUEST_BUNDLE_REQUEST_MAGIC: &[u8] = b"GVT3";
 const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"printf x";
 const GUEST_IO_SCRIPT: &[u8] = include_bytes!("../../../../tools/benchmarks/microvm/guest_io.py");
 const GUEST_ACK_FRAME_BYTES: usize = 8;
@@ -2457,8 +2458,9 @@ impl Read for FakeDoorbellStream {
 
 impl Write for FakeDoorbellStream {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.cli_request = bytes.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX)
-            == Some(GUEST_CLI_REQUEST_MAGIC);
+        let command = bytes.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX);
+        self.cli_request =
+            command == Some(GUEST_CLI_REQUEST_MAGIC) || command == Some(GUEST_BUNDLE_REQUEST_MAGIC);
         if self.fail_cancel_write.load(Ordering::Acquire) && bytes == b"\0\0\0\x04CAN1" {
             return Err(std::io::Error::other("cancellation send refused"));
         }
@@ -5633,6 +5635,11 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
 }
 
 fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> GuestCommandSpec {
+    let input = AgentRunInput::new(
+        BoundedText::new(CONTAINED_TASK.to_owned()).expect("task text"),
+        Vec::new(),
+    )
+    .expect("task input");
     GuestCommandSpec {
         program,
         arguments: vec!["exec".to_owned()],
@@ -5640,13 +5647,9 @@ fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> 
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect(),
-        stdin: Vec::new(),
+        stdin: guest_stdin_bytes(&input).expect("guest stdin"),
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
-        input: AgentRunInput::new(
-            BoundedText::new(CONTAINED_TASK.to_owned()).expect("task text"),
-            Vec::new(),
-        )
-        .expect("task input"),
+        input,
         resume_session: None,
     }
 }

@@ -193,13 +193,14 @@ pub async fn run_scoped(
         Arc::new(agents::SystemLeaseClock::default()),
     )
     .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
     let runs = RunServices::new_isolated_no_accounts(
         local.scope(),
         store,
         GitScheduler::new(Default::default())?,
         Arc::new(leases),
         DEFAULT_RUN_CAPACITY,
-        RunLaunchConfig::from_host_environment(),
+        launch,
     )?;
     run_with_services(command, &service, Some(&runs)).await
 }

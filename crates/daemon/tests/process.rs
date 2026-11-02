@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "../../workspace-runtime/tests/support/installed_guest_image.rs"]
+mod installed_guest_image;
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use diesel::connection::SimpleConnection;
@@ -32,7 +34,6 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
-use workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE;
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -48,7 +49,6 @@ const FENCED_RUN_SEED: u8 = 92;
 const FENCED_CODE: &str = "agent_run_lease_fenced";
 const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
 const TEST_DIRECT_RUNNER_ENABLED: &str = "1";
-const AGENT_RUNNER_PROFILES_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
 const TASK_REF: &str = "daemon-fixture";
 const SHELL_PROGRAM: &str = "/bin/sh";
@@ -66,6 +66,13 @@ const MIGRATION_APP_DATA_DIRECTORY_MODE: u32 = 0o700;
 const MIGRATION_LOCK_FILE_MODE: u32 = 0o600;
 const FIXTURE_AUTHOR_NAME: &str = "Fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
+const DEFAULT_CODEX_CLI: &[u8] = b"#!/bin/sh\n: > \"$HOME/uncontrolled-cli-started\"\nexit 0\n";
+const DEFAULT_CODEX_CLI_MODE: u32 = 0o755;
+const UNCONTROLLED_CLI_MARKER: &str = "uncontrolled-cli-started";
+const DEFAULT_PROFILE_MARKER_ENV: &str = "GITVANE_TEST_LOCAL_TASK_PROFILE_MARKER";
+const DEFAULT_PROFILE_MARKER_FILE: &str = "test-local-task-profile";
+const DEFAULT_GUEST_MARKER_FILE: &str = "test-local-task-guest-profile";
+const ABSENT_GUEST_MANIFEST_DIGEST: &str = "absent-guest-image";
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -564,22 +571,24 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
         Box::pin(async {
             let root = setup();
             let data = root.path().join("app-data");
-            let profiles = std::collections::BTreeMap::from([(
-                LOCAL_TASK_PROFILE,
-                serde_json::json!({
-                    "program": SHELL_PROGRAM,
-                    "arguments": ["-c", SHELL_SCRIPT],
-                    "environment_allowlist": []
-                }),
-            )]);
+            let store = store::open_app_sql_store(&data).unwrap();
+            store::put_local_task_launch_override(
+                &store,
+                &store::LocalTaskLaunchOverride {
+                    program: std::path::PathBuf::from(SHELL_PROGRAM),
+                    arguments: vec!["-c".to_owned(), SHELL_SCRIPT.to_owned()],
+                    environment_allowlist: Vec::new(),
+                    guest_program: None,
+                    guest_arguments: Vec::new(),
+                    guest_environment_names: Vec::new(),
+                },
+            )
+            .unwrap();
+            drop(store);
             let mut daemon = Running(
                 daemon_command(root.path(), None)
                     .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
                     .env(TEST_DIRECT_RUNNER_ENVIRONMENT, TEST_DIRECT_RUNNER_ENABLED)
-                    .env(
-                        AGENT_RUNNER_PROFILES_ENVIRONMENT,
-                        serde_json::to_string(&profiles).unwrap(),
-                    )
                     .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).unwrap())
                     .spawn()
                     .unwrap(),
@@ -730,6 +739,97 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
     )
     .await
     .expect("daemon run lifecycle deadline");
+}
+
+#[tokio::test]
+async fn daemon_resolves_installed_guest_default_without_override() {
+    let root = setup();
+    assert_eq!(daemon_local_task_resolution(root.path(), true).await, "codex");
+    assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
+}
+
+#[tokio::test]
+async fn daemon_without_guest_image_resolves_typed_refusal() {
+    let root = setup();
+    assert_eq!(
+        daemon_local_task_resolution(root.path(), false).await,
+        shared_errors::MicroVmRefusal::MissingGuestImage.to_string()
+    );
+    assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
+}
+
+async fn daemon_local_task_resolution(root: &Path, install_guest_image: bool) -> String {
+    let data = root.join("app-data");
+    let resources = root.join("resources");
+    std::fs::create_dir_all(&resources).expect("resources");
+    let digest = if install_guest_image {
+        let digest = installed_guest_image::install(&resources, &data);
+        assert_eq!(
+            installed_guest_image::locate(&resources, &data, &digest).manifest_digest(),
+            digest
+        );
+        digest
+    } else {
+        ABSENT_GUEST_MANIFEST_DIGEST.to_owned()
+    };
+    let store = store::open_app_sql_store(&data).expect("app store");
+    assert!(store::load_local_task_launch_override(&store).expect("local task override").is_none());
+    drop(store);
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).expect("CLI directory");
+    let cli = bin.join("codex");
+    std::fs::write(&cli, DEFAULT_CODEX_CLI).expect("CLI executable");
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(DEFAULT_CODEX_CLI_MODE))
+        .expect("CLI permissions");
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("parent PATH")));
+    let path = std::env::join_paths(paths).expect("daemon PATH");
+    let mut command = daemon_command(root, None);
+    command
+        .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
+        .env(RESOURCE_DIRECTORY_ENV, &resources)
+        .env(DEFAULT_PROFILE_MARKER_ENV, "1")
+        .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).expect("refs"))
+        .env("PATH", path)
+        .env(gitvane_daemon::TEST_GUEST_MANIFEST_DIGEST_ENV, &digest)
+        .env_remove("GITVANE_AGENT_RUNNER_PROFILES");
+    let mut daemon = Running(command.spawn().expect("daemon process"));
+    let stdout = daemon.0.stdout.take().expect("daemon stdout");
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).expect("ready line");
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready)
+            .await
+            .expect("ready timeout")
+            .expect("ready task")
+            .trim(),
+        "GitVane daemon ready"
+    );
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let reply = gv_remote(root, &["agent", "run", "list"]).await;
+            if reply["status"] == "success" {
+                break;
+            }
+            assert_eq!(reply["code"], "agent_run_host_starting", "{reply}");
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("run host ready timeout");
+    let guest_profile = std::fs::read_to_string(data.join(DEFAULT_GUEST_MARKER_FILE))
+        .expect("resolved daemon guest profile");
+    let expected_guest = if install_guest_image {
+        "codex".to_owned()
+    } else {
+        shared_errors::MicroVmRefusal::MissingLaunchProfile.to_string()
+    };
+    assert_eq!(guest_profile, expected_guest);
+    std::fs::read_to_string(data.join(DEFAULT_PROFILE_MARKER_FILE))
+        .expect("resolved daemon local-task launch")
 }
 
 #[tokio::test]

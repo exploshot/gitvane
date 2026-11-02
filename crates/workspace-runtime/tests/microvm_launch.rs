@@ -9,7 +9,7 @@ use agents::{
 use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentRunError, Error, GuestImageProbeFailure, InvalidRequestSite, MicroVmRefusal,
-    MicroVmSessionId,
+    MicroVmSessionId, MicroVmStage,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::{
@@ -34,7 +34,7 @@ use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
 use tokio::time::timeout;
 use workspace_runtime::agent_run_launch::{
-    LOCAL_TASK_PROFILE, RunLaunchConfig, login_shell_directories_in,
+    LOCAL_TASK_PROFILE, RunLaunchConfig, login_shell_directories_in, set_local_task_launch_override,
 };
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
@@ -50,6 +50,9 @@ const CONFIGURED_PROFILE_CHILD_ENVIRONMENT: &str = "GITVANE_TEST_CONFIGURED_PROF
 const CONFIGURED_PROFILE_PASS_MARKER: &str = "configured guest launch passed";
 const CONFIGURED_PROFILE_TEST_NAME: &str =
     "microvm_launch::configured_guest_launch_survives_removed_host_cli";
+const DEFAULT_PROFILE_CHILD_ENVIRONMENT: &str = "GITVANE_TEST_DEFAULT_PROFILE_CHILD";
+const DEFAULT_PROFILE_TEST_NAME: &str = "microvm_launch::default_local_task_profile_without_export";
+const DEFAULT_PROFILE_PASS_MARKER: &str = "default local task launch passed";
 const GUEST_ARGUMENT: &str = "--review";
 const GUEST_PROGRAM: &str = "codex";
 const GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
@@ -228,18 +231,133 @@ fn trusted_profile() -> RunLaunchConfig {
 }
 
 #[test]
+fn default_local_task_profile_without_export() {
+    if std::env::var_os(DEFAULT_PROFILE_CHILD_ENVIRONMENT).is_some() {
+        let config = RunLaunchConfig::from_host_environment();
+        assert!(matches!(
+            config.resolve_guest_run(AgentCli::Codex),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        ));
+        let config = config.with_installed_guest_image();
+        let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
+        let population = cases.len();
+        assert!(population > 0);
+        for (cli, program) in cases {
+            assert_eq!(
+                config.resolve_guest_run(cli).expect("guest default").profile.program,
+                program
+            );
+        }
+        println!("{DEFAULT_PROFILE_PASS_MARKER}");
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .arg("--exact")
+        .arg(DEFAULT_PROFILE_TEST_NAME)
+        .arg("--nocapture")
+        .env_remove(RUNNER_PROFILES_ENVIRONMENT)
+        .env(DEFAULT_PROFILE_CHILD_ENVIRONMENT, "1")
+        .output()
+        .expect("default profile test process");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains(DEFAULT_PROFILE_PASS_MARKER));
+}
+
+#[test]
+fn persisted_local_task_profile_and_invalid_override() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut profile = store::LocalTaskLaunchOverride {
+        program: PathBuf::from(HOST_PROGRAM),
+        arguments: Vec::new(),
+        environment_allowlist: Vec::new(),
+        guest_program: Some(GUEST_PROGRAM.to_owned()),
+        guest_arguments: Vec::new(),
+        guest_environment_names: Vec::new(),
+    };
+    set_local_task_launch_override(&store, Some(profile.clone())).expect("persisted profile");
+    drop(store);
+    let store = open_app_sql_store(directory.path()).expect("reopened store");
+    let launch = RunLaunchConfig::from_store_and_host_environment(&store).expect("launch config");
+    assert_eq!(
+        launch.resolve_configured_local_task().expect("persisted host launch").profile.executable(),
+        std::path::Path::new(HOST_PROGRAM)
+    );
+    assert_eq!(
+        launch.resolve_guest_run(AgentCli::Codex).expect("persisted guest launch").profile.program,
+        GUEST_PROGRAM
+    );
+
+    profile.program = directory.path().join("missing-program");
+    assert!(matches!(
+        set_local_task_launch_override(&store, Some(profile.clone())),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert_eq!(
+        store::load_local_task_launch_override(&store)
+            .expect("unchanged override")
+            .expect("saved override")
+            .program,
+        PathBuf::from(HOST_PROGRAM)
+    );
+    store::put_local_task_launch_override(&store, &profile).expect("invalid override stored");
+    let invalid = RunLaunchConfig::from_store_and_host_environment(&store).expect("launch config");
+    assert!(matches!(
+        invalid.resolve_configured_local_task(),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert!(matches!(
+        invalid.resolve_guest_run(AgentCli::Codex),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    set_local_task_launch_override(&store, None).expect("cleared profile");
+    assert!(store::load_local_task_launch_override(&store).expect("cleared override").is_none());
+}
+
+#[test]
+fn configured_local_task_profile_removed_after_startup_is_typed_refusal() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let program = directory.path().join("removed-host-cli");
+    fs::write(&program, b"#!/bin/sh\n").expect("host CLI");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("host CLI permissions");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    store::put_local_task_launch_override(
+        &store,
+        &store::LocalTaskLaunchOverride {
+            program: program.clone(),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: None,
+            guest_arguments: Vec::new(),
+            guest_environment_names: Vec::new(),
+        },
+    )
+    .expect("persisted profile");
+    let config = RunLaunchConfig::from_store_and_host_environment(&store).expect("launch config");
+    fs::remove_file(&program).expect("remove host CLI");
+    assert!(matches!(
+        config.resolve_configured_local_task(),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::MissingLaunchProfile
+        })
+    ));
+}
+
+#[test]
 fn guest_launch_uses_typed_cli_without_host_profile() {
     let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
     let population = cases.len();
     assert!(population > 0);
     for (cli, expected_guest) in cases {
-        let config = RunLaunchConfig::default();
+        let config = RunLaunchConfig::default().with_installed_guest_image();
         assert_eq!(
             config.resolve_guest_run(cli).expect("guest launch").profile.program,
             expected_guest
         );
         assert!(matches!(
-            config.resolve_explicit_local_task(),
+            config.resolve_configured_local_task(),
             Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
         ));
     }
@@ -264,7 +382,7 @@ fn guest_launch_uses_typed_cli_without_host_profile() {
 #[test]
 fn configured_guest_launch_survives_removed_host_cli() {
     if let Some(guest_profile) = std::env::var_os(CONFIGURED_PROFILE_CHILD_ENVIRONMENT) {
-        let config = RunLaunchConfig::from_host_environment();
+        let config = RunLaunchConfig::from_host_environment().with_installed_guest_image();
         let guest = config.resolve_guest_run(AgentCli::Codex).expect("configured guest launch");
         assert_eq!(guest.profile.program, GUEST_PROGRAM);
         let expected_environment = if guest_profile.is_empty() {
@@ -277,11 +395,10 @@ fn configured_guest_launch_survives_removed_host_cli() {
             if guest_profile.is_empty() { Vec::new() } else { vec![HOST_ENVIRONMENT.to_owned()] };
         assert_eq!(guest.profile.environment_names, expected_names);
         assert!(matches!(
-            config.resolve_explicit_local_task(),
-            Err(Error::AgentRun {
-                reason: AgentRunError::InvalidRequest {
-                    site: InvalidRequestSite::CliProfileInvalid
-                }
+            config.resolve_configured_local_task(),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::MissingLaunchProfile
             })
         ));
         println!("{CONFIGURED_PROFILE_PASS_MARKER}");
@@ -522,6 +639,43 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
 
 #[tokio::test]
 async fn fake_micro_vm_starts_resumes_and_cancels() {
+    let mut launch = trusted_profile();
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            vec![GUEST_ARGUMENT.to_owned()],
+            vec![GUEST_ENVIRONMENT.to_owned()],
+        )
+        .expect("guest profile");
+    assert_micro_vm_lifecycle(
+        launch,
+        agents::GuestLaunchProfile {
+            program: GUEST_PROGRAM.to_owned(),
+            arguments: vec![GUEST_ARGUMENT.to_owned()],
+            environment_names: vec![GUEST_ENVIRONMENT.to_owned()],
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn default_micro_vm_starts_resumes_and_cancels_without_host_profile() {
+    assert_micro_vm_lifecycle(
+        RunLaunchConfig::default(),
+        agents::GuestLaunchProfile {
+            program: GUEST_PROGRAM.to_owned(),
+            arguments: Vec::new(),
+            environment_names: Vec::new(),
+        },
+    )
+    .await;
+}
+
+async fn assert_micro_vm_lifecycle(
+    mut launch: RunLaunchConfig,
+    expected_launch: agents::GuestLaunchProfile,
+) {
     let scratch = tempfile::tempdir().expect("scratch");
     let path = scratch.path().join("repository");
     let repository = git2::Repository::init(&path).expect("repository");
@@ -543,16 +697,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
     let leases = Arc::new(
         LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
     );
-    let mut launch = trusted_profile();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
-    launch
-        .insert_guest(
-            LOCAL_TASK_PROFILE.to_owned(),
-            GUEST_PROGRAM.to_owned(),
-            vec![GUEST_ARGUMENT.to_owned()],
-            vec![GUEST_ENVIRONMENT.to_owned()],
-        )
-        .expect("guest profile");
     let runner = Arc::new(FakeVmRunner::default());
     let runner_trait: Arc<dyn AgentRunner> = runner.clone();
     let services = RunServices::new(
@@ -591,11 +736,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
     assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
     assert_eq!(
         runner.guest_launches.lock().expect("guest launches").as_slice(),
-        &[agents::GuestLaunchProfile {
-            program: GUEST_PROGRAM.to_owned(),
-            arguments: vec![GUEST_ARGUMENT.to_owned()],
-            environment_names: vec![GUEST_ENVIRONMENT.to_owned()],
-        }]
+        &[expected_launch]
     );
     assert!(matches!(
         services.get_session_description(started.run_id).await,

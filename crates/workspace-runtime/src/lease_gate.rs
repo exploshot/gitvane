@@ -134,11 +134,25 @@ struct Guard {
     reservation: RepositoryMutationPermit,
     permit: RepositoryLocalLeasePermit,
 }
+struct CleanupMutationGuard {
+    admission: Arc<RepositoryAdmission>,
+    reservation: RepositoryMutationPermit,
+    lock: CleanupDirectoryLock,
+    barrier: RepositoryLeaseAcquisitionBarrier,
+}
 struct CleanupDirectoryLock {
     file: File,
     released: bool,
 }
 impl CleanupDirectoryLock {
+    fn new(file: File) -> Self {
+        Self { file, released: false }
+    }
+
+    fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
+        self.file.metadata()
+    }
+
     fn release(mut self) -> Result<(), Error> {
         flock(&self.file, FlockOperation::Unlock)
             .map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
@@ -151,15 +165,9 @@ impl Drop for CleanupDirectoryLock {
         if !self.released
             && let Err(error) = flock(&self.file, FlockOperation::Unlock)
         {
-            eprintln!("cleanup directory unlock failed: {error}");
+            eprintln!("repository cleanup directory unlock failed: {error}");
         }
     }
-}
-struct CleanupMutationGuard {
-    admission: Arc<RepositoryAdmission>,
-    reservation: RepositoryMutationPermit,
-    lock: CleanupDirectoryLock,
-    barrier: RepositoryLeaseAcquisitionBarrier,
 }
 
 impl MutationGuard for CleanupMutationGuard {
@@ -328,8 +336,8 @@ impl MutationAdmission for LeaseMutationAdmission {
             Err(Errno::WOULDBLOCK) => return Err(Error::AgentLeaseAdvisoryBusy),
             Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
         }
-        let lock = CleanupDirectoryLock { file: lock, released: false };
-        let locked = lock.file.metadata().map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let lock = CleanupDirectoryLock::new(lock);
+        let locked = lock.metadata().map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
         let current =
             std::fs::metadata(path).map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
         if locked.dev() != current.dev() || locked.ino() != current.ino() {

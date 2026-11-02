@@ -14,9 +14,9 @@ use store::sql_schema::{
     durable_worktree_view_state, flow_definitions, flow_execution_agent_runs, flow_executions,
     flow_simulations, flow_versions, local_agent_review_reports, local_agent_review_suggestions,
     local_check_definitions, local_check_runs, local_pull_request_projection,
-    mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
-    mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
-    model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
+    local_task_launch_profile, mcp_approval_boundaries, mcp_approval_policy_digests,
+    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
+    microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
     pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
     preview_settings, preview_vm_ownership, provider_account, provider_account_team,
     provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
@@ -457,6 +457,17 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, Vec<u8>)>(&mut connection)
         .expect("durable_app_settings projection");
     assert!(durable_app_settings_rows.is_empty());
+    covered += 1;
+    let local_task_launch_profile_rows = local_task_launch_profile::table
+        .select((
+            local_task_launch_profile::singleton,
+            local_task_launch_profile::version,
+            local_task_launch_profile::payload,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(i32, i32, Vec<u8>)>(&mut connection)
+        .expect("local task launch profile projection");
+    assert!(local_task_launch_profile_rows.is_empty());
     covered += 1;
     let durable_authorized_repositories_rows = durable_authorized_repositories::table
         .select((

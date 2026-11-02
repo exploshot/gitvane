@@ -189,6 +189,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_run_commands::read_agent_artifact_chunk,
             agent_run_commands::get_model_provider_snapshot,
             agent_run_commands::get_agent_settings_status,
+            agent_run_commands::set_local_task_launch_override,
             user_layer_commands::get_user_layer_status,
             user_layer_commands::build_user_layer,
             user_layer_commands::activate_user_layer,

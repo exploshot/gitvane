@@ -57,6 +57,7 @@ async setPoolHistoryRetention(settings: PoolHistoryRetentionSettings) : Promise<
 async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
 async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSettingsStatus() : Promise<Result<AgentSettingsStatus, IpcError>> {
+async setLocalTaskLaunchOverride(profileJson: string | null) : Promise<Result<null, IpcError>> {
 async getUserLayerStatus() : Promise<Result<UserLayerStatus[], IpcError>> {
 async buildUserLayer(request: UserLayerBuildRequest) : Promise<Result<UserLayerStatus, IpcError>> {
 async activateUserLayer(name: string) : Promise<Result<UserLayerStatus, IpcError>> {

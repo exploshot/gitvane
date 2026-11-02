@@ -525,9 +525,15 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
     fs::remove_dir_all(&retired).unwrap();
     drop(install_lock);
     let deadline = Instant::now() + STARTUP_TIMEOUT;
-    while fs::read_link(&process_executable).unwrap() != new_executable {
+    loop {
+        match fs::read_link(&process_executable) {
+            Ok(path) if path == new_executable => break,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => panic!("direct gv executable inspection failed: {error}"),
+        }
         assert!(Instant::now() < deadline, "direct gv did not move to the current release");
-        assert!(running.try_wait().unwrap().is_none());
+        assert!(running.try_wait().unwrap().is_none(), "direct gv exited before reexec");
         std::thread::sleep(STARTUP_POLL_INTERVAL);
     }
     assert!(!try_exclusive(&new));

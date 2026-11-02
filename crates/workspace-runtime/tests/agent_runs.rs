@@ -7465,7 +7465,6 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
-    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let registry =
         AccountRegistry::new(vec![profile.clone()], Vec::new(), Vec::new()).expect("registry");
     let pool = Arc::new(
@@ -7581,6 +7580,12 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
     );
+    drop(fixture);
+    let mut fixture = microvm_fixture().await;
+    fixture.services = fixture.services.with_runner_for_test(Arc::new(RecordingLaneRunner {
+        dispatches: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let subscription_profile =
         AccountProfile { credential: AccountCredentialReference::SubscriptionProfile, ..profile };
     let registry = AccountRegistry::new(vec![subscription_profile], Vec::new(), Vec::new())

@@ -29,7 +29,7 @@ use workspace_runtime::agent_run_remote::{self, AgentRunResult, PERSISTENT_AGENT
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
-use workspace_runtime::flow_service::FlowService;
+use workspace_runtime::flow_service::{FlowService, reconcile_execution};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::mutations::MutationOperation;
@@ -1074,6 +1074,13 @@ impl DaemonReadBinding {
         match self.preview_mapping_store.as_ref() {
             Some(store) => store.get().await,
             None => Err(Error::Validation { reason: SETTINGS_STORE_UNAVAILABLE.to_owned() }),
+        }
+    }
+
+    async fn flow_store(&self) -> Result<Arc<SqlStore>> {
+        match self.preview_mapping_store.as_ref() {
+            Some(store) => store.get().await,
+            None => Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable }),
         }
     }
 
@@ -2863,70 +2870,112 @@ impl ReadHandler for DaemonReadBinding {
             }
             RepositoryOperation::Flow(operation) => {
                 stop.checkpoint()?;
-                let host = self.agent_run_host.as_ref().ok_or_else(|| Error::AgentRun {
-                    reason: AgentRunError::IsolationUnavailable {
-                        required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
-                        micro_vm_refusal: None,
-                    },
-                })?;
-                let (runs, store) = host.current()?;
-                let guest =
-                    self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
-                        Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
-                    });
-                let runner = Arc::new(
-                    LiveFlowRunner::new(runs, Arc::clone(&store), guest)
-                        .with_repository_scope(Arc::clone(&self.scope)),
-                );
-                let service = FlowService::new(Arc::clone(&store), runner);
                 let result = match operation {
-                    FlowOperation::Start { flow_id, version, mut package, definition } => {
-                        package.repository_path.clone_from(&grant.repository_path);
-                        FlowResult::Execution(
-                            service.start_remote(flow_id, version, package, definition).await?,
-                        )
-                    }
                     FlowOperation::Get { id } => {
+                        let store = self.flow_store().await?;
                         require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.get(id).await?)
+                        FlowResult::Execution(reconcile_execution(&store, id).await?)
                     }
                     FlowOperation::List { flow_id } => {
+                        let store = self.flow_store().await?;
                         let listed = store.list_flow_executions(flow_id).await?;
                         let mut executions = Vec::new();
                         for execution in listed {
                             if execution.package.repository_path == grant.repository_path {
-                                executions.push(service.get(execution.id).await?);
+                                executions.push(reconcile_execution(&store, execution.id).await?);
                             }
                         }
                         FlowResult::List(executions)
                     }
                     FlowOperation::ForRun { run_id } => {
                         shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+                        let store = self.flow_store().await?;
                         let execution = store.get_flow_execution_for_run(run_id).await?;
                         let execution = match execution {
                             Some(execution) => {
                                 require_flow_grant(&execution, &grant)?;
-                                Some(service.get(execution.id).await?)
+                                Some(reconcile_execution(&store, execution.id).await?)
                             }
                             None => None,
                         };
                         FlowResult::ForRun(execution)
                     }
-                    FlowOperation::Approve { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.approve_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Reject { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.reject_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Resume { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.resume_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Stop { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.stop_remote(id, expected_revision).await?)
+                    operation => {
+                        let host = self.agent_run_host.as_ref().ok_or_else(|| Error::AgentRun {
+                            reason: AgentRunError::IsolationUnavailable {
+                                required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+                                micro_vm_refusal: None,
+                            },
+                        })?;
+                        let (runs, store) = host.current()?;
+                        let guest =
+                            self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(
+                                |backend| {
+                                    Arc::new(BackendGuest::new(Arc::clone(backend)))
+                                        as Arc<dyn LocalCheckGuest>
+                                },
+                            );
+                        let runner = Arc::new(
+                            LiveFlowRunner::new(runs, Arc::clone(&store), guest)
+                                .with_repository_scope(Arc::clone(&self.scope)),
+                        );
+                        let service = FlowService::new(Arc::clone(&store), runner);
+                        match operation {
+                            FlowOperation::Start { flow_id, version, mut package, definition } => {
+                                package.repository_path.clone_from(&grant.repository_path);
+                                let definition = definition.ok_or(Error::Flow {
+                                    reason: shared_errors::FlowRejection::Identity,
+                                })?;
+                                FlowResult::Execution(
+                                    service
+                                        .start_remote(flow_id, version, package, Some(definition))
+                                        .await?,
+                                )
+                            }
+                            FlowOperation::Approve { id, expected_revision } => {
+                                require_flow_grant(
+                                    &store.get_flow_execution(id.clone()).await?,
+                                    &grant,
+                                )?;
+                                FlowResult::Execution(
+                                    service.approve_remote(id, expected_revision).await?,
+                                )
+                            }
+                            FlowOperation::Reject { id, expected_revision } => {
+                                require_flow_grant(
+                                    &store.get_flow_execution(id.clone()).await?,
+                                    &grant,
+                                )?;
+                                FlowResult::Execution(
+                                    service.reject_remote(id, expected_revision).await?,
+                                )
+                            }
+                            FlowOperation::Resume { id, expected_revision } => {
+                                require_flow_grant(
+                                    &store.get_flow_execution(id.clone()).await?,
+                                    &grant,
+                                )?;
+                                FlowResult::Execution(
+                                    service.resume_remote(id, expected_revision).await?,
+                                )
+                            }
+                            FlowOperation::Stop { id, expected_revision } => {
+                                require_flow_grant(
+                                    &store.get_flow_execution(id.clone()).await?,
+                                    &grant,
+                                )?;
+                                FlowResult::Execution(
+                                    service.stop_remote(id, expected_revision).await?,
+                                )
+                            }
+                            FlowOperation::Get { .. }
+                            | FlowOperation::List { .. }
+                            | FlowOperation::ForRun { .. } => {
+                                return Err(Error::Flow {
+                                    reason: shared_errors::FlowRejection::Checkpoint,
+                                });
+                            }
+                        }
                     }
                 };
                 return Ok(RepositoryResult::Flow(result));

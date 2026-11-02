@@ -14,6 +14,7 @@ const SUBMODULE_PATH: &str = "vendor/library";
 const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
 const PENDING_FRAME_GRANT: &str = "grant-pending-frame-123456789";
 const PENDING_FRAME_LEASE: &str = "0123456789abcdef0123456789abcdef";
+const REMOTE_BUILTIN_VERSION: u32 = 2;
 
 #[tokio::test]
 async fn revocation_of_pending_frame_keeps_terminal_sequence_contiguous() {
@@ -662,7 +663,8 @@ async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store(
     .unwrap();
     let host = Arc::new(AgentRunHost::new());
     host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
-    let binding = binding.with_agent_run_host(host);
+    let binding =
+        binding.with_agent_run_host(host).with_preview_mapping_storage(Ok(Arc::clone(&store)));
     let flow_id = "locally-saved-flow-without-remote-start".to_owned();
     let mut local_definition = workspace_runtime::flows::built_in_definition();
     local_definition.id.clone_from(&flow_id);
@@ -687,6 +689,17 @@ async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store(
         panic!("daemon flow history result");
     };
     assert_eq!(executions.len(), 0);
+    let source_directory = tempfile::tempdir().unwrap();
+    let source = store::open_peer_sql_store(source_directory.path()).unwrap();
+    workspace_runtime::flows::ensure_builtin(&source).await.unwrap();
+    let mut local_builtin = workspace_runtime::flows::built_in_definition();
+    local_builtin.name = "Locally saved built-in version two".to_owned();
+    source.save_flow_draft(local_builtin.clone()).await.unwrap();
+    let saved = source
+        .save_flow_version(local_builtin.id.clone(), workspace_runtime::flows::validate)
+        .await
+        .unwrap();
+    assert_eq!(saved.number, REMOTE_BUILTIN_VERSION);
     let request = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
@@ -697,7 +710,7 @@ async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store(
         method: RpcMethod::RepositoryMutation,
         params: RepositoryOperation::Flow(FlowOperation::Start {
             flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
-            version: 1,
+            version: saved.number,
             package: FlowPackage {
                 repository_path: "/untrusted/client/path".to_owned(),
                 title: "Implement issue".to_owned(),
@@ -705,10 +718,21 @@ async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store(
                 target_branch: "main".to_owned(),
                 plan: Some(vec!["Change code".to_owned()]),
             },
-            definition: None,
+            definition: Some(Box::new(saved.definition.clone())),
         }),
     };
     assert_eq!(binding.resolve_grant(&request).unwrap(), request.grant_id);
+    let mut omitted = request.clone();
+    if let RepositoryOperation::Flow(FlowOperation::Start { definition, .. }) = &mut omitted.params
+    {
+        *definition = None;
+    } else {
+        panic!("daemon flow start request");
+    }
+    assert!(matches!(
+        binding.execute(omitted, Cancellation::default()).await,
+        Err(Error::Flow { reason: shared_errors::FlowRejection::Identity })
+    ));
     let result = binding.execute(request, Cancellation::default()).await.unwrap();
     let RepositoryResult::Flow(FlowResult::Execution(execution)) = result else {
         panic!("daemon flow execution result");
@@ -717,6 +741,11 @@ async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store(
     assert_eq!(execution.package.repository_path, canonical.to_str().unwrap());
     assert_eq!(execution.state, shared_types::flow::FlowExecutionState::Running);
     assert_eq!(execution.revision, 0);
+    assert_eq!(execution.version, REMOTE_BUILTIN_VERSION);
+    assert_eq!(execution.definition, saved.definition);
+    let catalog = store.get_flow(execution.flow_id.clone()).await.unwrap();
+    assert_eq!(catalog.versions.len(), 1);
+    assert_eq!(catalog.versions[0].number, REMOTE_BUILTIN_VERSION);
     let persisted = store.get_flow_execution(execution.id.clone()).await.unwrap();
     assert_eq!(persisted.id, execution.id);
     assert!(!persisted.nodes.is_empty());
@@ -737,6 +766,76 @@ async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store(
         binding.execute(read, Cancellation::default()).await,
         Err(Error::RepositoryNotInSession { .. })
     ));
+}
+
+#[tokio::test]
+async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-flow-history-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    workspace_runtime::flows::ensure_builtin(&store).await.unwrap();
+    let definition = workspace_runtime::flows::built_in_definition();
+    let execution_id = shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex();
+    let run_id = shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex();
+    let package = FlowPackage {
+        repository_path: std::fs::canonicalize(root.path()).unwrap().to_str().unwrap().to_owned(),
+        title: "Stored flow".to_owned(),
+        brief: "Read during host recovery".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Read history".to_owned()]),
+    };
+    let mut execution =
+        workspace_runtime::flow_execution::start(execution_id.clone(), 1, definition, package, 1)
+            .unwrap();
+    let worker = execution.nodes.iter_mut().find(|node| node.node_id == "implement").unwrap();
+    worker.agent_run_ids.push(run_id.clone());
+    store.create_flow_execution(execution).await.unwrap();
+    let host = Arc::new(AgentRunHost::new());
+    host.unavailable(&Error::Validation { reason: "host initialization failed".to_owned() })
+        .unwrap();
+    assert!(matches!(host.current(), Err(Error::AgentRunHostUnavailable { .. })));
+    let binding =
+        binding.with_agent_run_host(host).with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let read = |sequence: u64, operation| RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(sequence).unwrap(),
+        grant_id: grant.clone(),
+        method: RpcMethod::RepositoryRead,
+        params: RepositoryOperation::Flow(operation),
+    };
+    let get = binding
+        .execute(read(1, FlowOperation::Get { id: execution_id.clone() }), Cancellation::default())
+        .await
+        .unwrap();
+    let RepositoryResult::Flow(FlowResult::Execution(found)) = get else {
+        panic!("stored flow get result");
+    };
+    assert_eq!(found.id, execution_id);
+    let list = binding
+        .execute(
+            read(2, FlowOperation::List { flow_id: found.flow_id.clone() }),
+            Cancellation::default(),
+        )
+        .await
+        .unwrap();
+    let RepositoryResult::Flow(FlowResult::List(listed)) = list else {
+        panic!("stored flow list result");
+    };
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, execution_id);
+    let for_run = binding
+        .execute(read(3, FlowOperation::ForRun { run_id }), Cancellation::default())
+        .await
+        .unwrap();
+    let RepositoryResult::Flow(FlowResult::ForRun(Some(linked))) = for_run else {
+        panic!("stored flow for-run result");
+    };
+    assert_eq!(linked.id, execution_id);
 }
 
 struct PendingFlowCancellation {
@@ -882,7 +981,7 @@ async fn flow_start_refuses_invalid_packages_without_synchronizing_definitions()
 }
 
 #[tokio::test]
-async fn flow_start_refuses_supplied_builtin_definitions_without_catalog_changes() {
+async fn flow_start_refuses_conflicting_builtin_definition_without_catalog_changes() {
     assert_remote_flow_start_refusal(true).await;
 }
 
@@ -925,7 +1024,7 @@ async fn assert_remote_flow_start_refusal(forge_builtin: bool) {
         method: RpcMethod::RepositoryMutation,
         params: RepositoryOperation::Flow(FlowOperation::Start {
             flow_id: flow_id.clone(),
-            version: if forge_builtin { 2 } else { 1 },
+            version: 1,
             package: FlowPackage {
                 repository_path: "/untrusted/client/path".to_owned(),
                 title: if forge_builtin { "Valid package".to_owned() } else { String::new() },
@@ -938,7 +1037,10 @@ async fn assert_remote_flow_start_refusal(forge_builtin: bool) {
     };
     let error = binding.execute(request, Cancellation::default()).await.unwrap_err();
     if forge_builtin {
-        assert!(matches!(error, Error::Flow { reason: shared_errors::FlowRejection::Identity }));
+        assert!(matches!(
+            error,
+            Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged }
+        ));
         let retained = store.get_flow(flow_id).await.unwrap();
         assert_eq!(retained.versions.len(), original.versions.len());
         assert_eq!(retained.versions[0].definition, canonical);

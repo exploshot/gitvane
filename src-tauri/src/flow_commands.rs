@@ -68,9 +68,9 @@ pub(crate) async fn remote_flow_definition(
     store: &store::SqlStore,
     flow_id: &str,
     version: u32,
-) -> Result<Option<Box<FlowDefinition>>, Error> {
+) -> Result<Box<FlowDefinition>, Error> {
     if flow_id == flows::BUILTIN_FLOW_ID {
-        return Ok(None);
+        flows::ensure_builtin(store).await?;
     }
     let record = store.get_flow(flow_id.to_owned()).await?;
     if record.summary.archived {
@@ -81,7 +81,7 @@ pub(crate) async fn remote_flow_definition(
         .into_iter()
         .find(|entry| entry.number == version)
         .ok_or(Error::Flow { reason: FlowRejection::VersionNotFound })?;
-    Ok(Some(Box::new(selected.definition)))
+    Ok(Box::new(selected.definition))
 }
 
 #[tauri::command]
@@ -106,7 +106,7 @@ pub(crate) async fn start_flow_execution_with_window<R: Runtime>(
     window: Window<R>,
 ) -> Result<FlowExecution, IpcError> {
     let definition = if remote_routing::is_remote(&flow_package.repository_path)? {
-        remote_flow_definition(&store, &flow_id, version).await?
+        Some(remote_flow_definition(&store, &flow_id, version).await?)
     } else {
         None
     };

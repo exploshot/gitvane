@@ -81,6 +81,7 @@ const TYPED_FAILURE_REQUEST_ID: u64 = 1;
 const LEASE_COMMAND: &str = "list_agent_worktree_leases";
 const FLOW_COMMAND: &str = "start_flow_execution";
 const FLOW_TEST_WORKERS: usize = 1;
+const FLOW_SECOND_VERSION: u32 = 2;
 const STASHES_COMMAND: &str = "list_stashes";
 const BRANCHES_COMMAND: &str = "list_branches";
 const STAGE_COMMAND: &str = "stage_file";
@@ -208,14 +209,20 @@ impl Script {
                 let operation = self.scripted(operation);
                 Ok(RepositoryResult::Transport(self.transport(operation, cancellation).await))
             }
-            RepositoryOperation::Flow(FlowOperation::Start { version, package, .. }) => {
+            RepositoryOperation::Flow(FlowOperation::Start {
+                version,
+                package,
+                definition,
+                ..
+            }) => {
                 self.record(FLOW_COMMAND);
                 let mut package = package;
                 package.repository_path = WORKTREE_PATH.to_owned();
+                let definition = definition.ok_or(Error::RemoteTransport { reason: UNSCRIPTED })?;
                 let execution = workspace_runtime::flow_execution::start(
                     LEASE_ID.to_owned(),
                     version,
-                    workspace_runtime::flows::built_in_definition(),
+                    *definition,
                     package,
                     1,
                 )?;
@@ -782,7 +789,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
+async fn desktop_flow_start_uses_saved_builtin_version_two_and_preserves_endpoint() {
     let harness = Harness::new(1).await;
     let app = tauri::test::mock_app();
     let window = tauri::WindowBuilder::new(&app, MAIN).build().unwrap();
@@ -790,6 +797,15 @@ async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
     windows.insert(MAIN.to_owned(), harness.main.clone()).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(store::open_peer_sql_store(directory.path()).unwrap());
+    workspace_runtime::flows::ensure_builtin(&store).await.unwrap();
+    let mut definition = workspace_runtime::flows::built_in_definition();
+    definition.name = "Locally saved built-in version two".to_owned();
+    store.save_flow_draft(definition.clone()).await.unwrap();
+    let saved = store
+        .save_flow_version(definition.id.clone(), workspace_runtime::flows::validate)
+        .await
+        .unwrap();
+    assert_eq!(saved.number, FLOW_SECOND_VERSION);
     let leases = Arc::new(
         agents::LeaseService::new(FLOW_TEST_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
             .unwrap(),
@@ -818,7 +834,7 @@ async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
     };
     let execution = crate::flow_commands::start_flow_execution_with_window(
         workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
-        1,
+        FLOW_SECOND_VERSION,
         package,
         app.state::<Arc<store::SqlStore>>(),
         app.state::<Arc<workspace_runtime::agent_runs::RunServices>>(),
@@ -827,6 +843,8 @@ async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
     .await
     .unwrap();
     assert_eq!(execution.package.repository_path, harness.endpoint);
+    assert_eq!(execution.version, FLOW_SECOND_VERSION);
+    assert_eq!(execution.definition, saved.definition);
     assert_eq!(harness.observed(0).len(), 1);
     assert_eq!(harness.observed(0), vec![FLOW_COMMAND]);
     harness.finish().await;

@@ -375,10 +375,7 @@ impl FlowService {
         package: FlowPackage,
         definition: Option<Box<FlowDefinition>>,
     ) -> Result<FlowExecution> {
-        if definition
-            .as_ref()
-            .is_some_and(|definition| definition.id != flow_id || flow_id == flows::BUILTIN_FLOW_ID)
-        {
+        if definition.as_ref().is_some_and(|definition| definition.id != flow_id) {
             return Err(rejected(FlowRejection::Identity));
         }
         let repository_missing = match self.runner.admit_repository(&package.repository_path) {

@@ -11,7 +11,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const EXECUTABLE_NAME: &str = "gv";
@@ -41,21 +41,6 @@ fn try_exclusive(release: &Path) -> bool {
     let directory: OwnedFd =
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()).unwrap();
     flock(&directory, FlockOperation::NonBlockingLockExclusive).is_ok()
-}
-
-fn output_when_executable_ready(command: &mut Command) -> std::io::Result<Output> {
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    loop {
-        match command.output() {
-            Ok(output) => return Ok(output),
-            Err(error)
-                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
-            {
-                std::thread::sleep(STARTUP_POLL_INTERVAL);
-            }
-            Err(error) => return Err(error),
-        }
-    }
 }
 
 #[test]
@@ -100,17 +85,27 @@ fn missing_release_directory_is_a_typed_error() {
 
 #[test]
 fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
-    let binary = Path::new(env!("CARGO_BIN_EXE_gv"));
-    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("searchable");
     fs::create_dir(&directory).unwrap();
     let executable = directory.join(EXECUTABLE_NAME);
-    fs::copy(binary, &executable).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_gv"), &executable).unwrap();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o111)).unwrap();
     let held = hold_release(&executable).unwrap();
     let mut command = Command::new(&executable);
     command.arg("--help").env("GITVANE_DATA_DIR", root.path().join("data"));
-    let output = output_when_executable_ready(&mut command);
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let output = loop {
+        match command.output() {
+            Ok(output) => break Ok(output),
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(STARTUP_POLL_INTERVAL);
+            }
+            Err(error) => break Err(error),
+        }
+    };
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
     let output = output.unwrap();
     assert!(held.is_none());
@@ -221,7 +216,7 @@ fn launcher_preserves_occupied_fd_63() {
 
 #[test]
 fn native_launcher_runs_without_python_on_path() {
-    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tempfile::tempdir().unwrap();
     let releases = root.path().join(".gv-releases");
     let current = releases.join("build");
     std::fs::create_dir_all(&current).unwrap();
@@ -270,8 +265,7 @@ fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
         .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
     assert_eq!(resolve_running_executable(&retired).unwrap(), vanished);
     assert!(!releases.join(HELPER_NAME).exists());
-    let output =
-        output_when_executable_ready(&mut Command::new(alias.join(LAUNCHER_NAME))).unwrap();
+    let output = Command::new(alias.join(LAUNCHER_NAME)).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }
@@ -344,7 +338,7 @@ fn launcher_waits_for_rollback_to_restore_current() {
 
 #[test]
 fn native_launcher_accepts_relative_and_nested_current_targets() {
-    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tempfile::tempdir().unwrap();
     let releases = root.path().join(RELEASES_NAME);
     let release = releases.join("nested").join("build");
     fs::create_dir_all(&release).unwrap();
@@ -525,15 +519,9 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
     fs::remove_dir_all(&retired).unwrap();
     drop(install_lock);
     let deadline = Instant::now() + STARTUP_TIMEOUT;
-    loop {
-        match fs::read_link(&process_executable) {
-            Ok(path) if path == new_executable => break,
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => panic!("direct gv executable inspection failed: {error}"),
-        }
+    while fs::read_link(&process_executable).unwrap() != new_executable {
         assert!(Instant::now() < deadline, "direct gv did not move to the current release");
-        assert!(running.try_wait().unwrap().is_none(), "direct gv exited before reexec");
+        assert!(running.try_wait().unwrap().is_none());
         std::thread::sleep(STARTUP_POLL_INTERVAL);
     }
     assert!(!try_exclusive(&new));

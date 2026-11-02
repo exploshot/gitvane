@@ -168,6 +168,8 @@ async fn remote_flow_rejects_mismatched_result_after_transport() {
 async fn remote_flow_start_requires_local_custom_definition() {
     const MISSING_FLOW_ID: &str = "missing-custom-flow";
     const FLOW_VERSION: &str = "1";
+    const SECOND_FLOW_VERSION: &str = "2";
+    const SECOND_FLOW_NUMBER: u32 = 2;
 
     let directory = tempfile::tempdir().expect("flow data directory");
     let package = serde_json::to_string(&FlowPackage {
@@ -215,8 +217,42 @@ async fn remote_flow_start_requires_local_custom_definition() {
     assert_eq!(builtin_operations.len(), 1);
     assert!(matches!(
         &builtin_operations[0],
-        RepositoryOperation::Flow(FlowOperation::Start { flow_id, definition: None, .. })
+        RepositoryOperation::Flow(FlowOperation::Start { flow_id, definition: Some(definition), .. })
             if flow_id == workspace_runtime::flows::BUILTIN_FLOW_ID
+                && **definition == workspace_runtime::flows::built_in_definition()
+    ));
+    let local = store::open_app_sql_store(directory.path()).expect("open local flow store");
+    let mut second = workspace_runtime::flows::built_in_definition();
+    second.name = "Locally saved built-in version two".to_owned();
+    local.save_flow_draft(second.clone()).await.expect("save second draft");
+    let saved = local
+        .save_flow_version(second.id.clone(), workspace_runtime::flows::validate)
+        .await
+        .expect("save second version");
+    assert_eq!(saved.number, SECOND_FLOW_NUMBER);
+    local.close().await.expect("close local flow store");
+    let (_, second_operations) = remote_flow_command(
+        directory.path(),
+        &[
+            "flow",
+            "run",
+            "start",
+            workspace_runtime::flows::BUILTIN_FLOW_ID,
+            "--version",
+            SECOND_FLOW_VERSION,
+            "--package",
+            &package,
+        ],
+    )
+    .await;
+    assert_eq!(second_operations.len(), 1);
+    assert!(matches!(
+        &second_operations[0],
+        RepositoryOperation::Flow(FlowOperation::Start {
+            version: SECOND_FLOW_NUMBER,
+            definition: Some(definition),
+            ..
+        }) if **definition == saved.definition
     ));
     assert!(missing_operations.is_empty());
 }

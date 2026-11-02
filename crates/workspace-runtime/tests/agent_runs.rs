@@ -3101,27 +3101,6 @@ async fn wait_for_state(
     .expect("state deadline")
 }
 
-async fn wait_for_queued_failure(
-    services: &RunServices,
-    run_id: AgentRunId,
-) -> shared_types::agent_runtime::AgentRun {
-    let changes = services.state_notifications_for_test();
-    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
-        loop {
-            let notified = changes.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let run = services.get(run_id).await.expect("run state");
-            if run.state != RunState::Queued {
-                break run;
-            }
-            notified.await;
-        }
-    })
-    .await
-    .expect("queued failure deadline")
-}
-
 async fn wait_for_removed_completion(
     services: &RunServices,
     run_id: AgentRunId,
@@ -7486,6 +7465,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
+    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let registry =
         AccountRegistry::new(vec![profile.clone()], Vec::new(), Vec::new()).expect("registry");
     let pool = Arc::new(
@@ -7601,12 +7581,6 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
     );
-    drop(fixture);
-    let mut fixture = microvm_fixture().await;
-    fixture.services = fixture.services.with_runner_for_test(Arc::new(RecordingLaneRunner {
-        dispatches: Arc::new(Mutex::new(Vec::new())),
-    }));
-    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let subscription_profile =
         AccountProfile { credential: AccountCredentialReference::SubscriptionProfile, ..profile };
     let registry = AccountRegistry::new(vec![subscription_profile], Vec::new(), Vec::new())
@@ -7739,11 +7713,10 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     assert_eq!(fixture.services.get(oversized_id).await.expect("terminal run"), failed);
     let queued = fixture
         .services
-        .admit_queued_and_wake_for_test(queued_oversized)
+        .admit_queued_for_test(queued_oversized)
         .await
         .expect("queued oversized run");
-    let queued_failed = wait_for_queued_failure(&fixture.services, queued.run_id).await;
-    assert_eq!(queued_failed.state, RunState::Failed);
+    let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(queued_failed.failure, Some(RunFailure::InvalidRequest));
     assert_account_available(&subscription_pool);
     std::fs::remove_dir(&profile_directory).expect("remove subscription profile directory");
@@ -7767,10 +7740,8 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     let mut legacy = request(&fixture.path);
     legacy.kind = RunKind::Reviewer;
     legacy.required_isolation = IsolationClass::MicroVm;
-    let queued =
-        fixture.services.admit_queued_and_wake_for_test(legacy).await.expect("legacy queued run");
-    let failed = wait_for_queued_failure(&fixture.services, queued.run_id).await;
-    assert_eq!(failed.state, RunState::Failed);
+    let queued = fixture.services.admit_queued_for_test(legacy).await.expect("legacy queued run");
+    let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::ModelRequired));
     tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
     let settled = fixture.services.get(queued.run_id).await.expect("terminal run");

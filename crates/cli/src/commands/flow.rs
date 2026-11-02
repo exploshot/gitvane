@@ -493,7 +493,7 @@ async fn run_remote_execution(
                         flow_id: id,
                         version,
                         package: parse_package(&package)?,
-                        definition,
+                        definition: Some(definition),
                     },
                     FLOW_RUN_START,
                 )
@@ -536,14 +536,11 @@ async fn run_remote_execution(
     Failure::settle(result, target.close().await)
 }
 
-async fn remote_saved_definition(
-    id: &str,
-    version: u32,
-) -> Result<Option<Box<FlowDefinition>>, Error> {
-    if id == flows::BUILTIN_FLOW_ID {
-        return Ok(None);
-    }
+async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
     let store = connection()?;
+    if id == flows::BUILTIN_FLOW_ID {
+        flows::ensure_builtin(&store).await?;
+    }
     let record = store.get_flow(id.to_owned()).await?;
     if record.summary.archived {
         return Err(flow_error(FlowRejection::Checkpoint));
@@ -553,7 +550,7 @@ async fn remote_saved_definition(
         .into_iter()
         .find(|entry| entry.number == version)
         .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))?;
-    Ok(Some(Box::new(selected.definition)))
+    Ok(Box::new(selected.definition))
 }
 
 async fn run_remote(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Failure> {

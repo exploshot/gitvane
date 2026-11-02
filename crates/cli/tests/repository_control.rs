@@ -798,7 +798,52 @@ fn every_settings_key_round_trips_through_get() {
         assert_eq!(text.stdout, format!("{expected_text}\n").as_bytes(), "{key}");
     }
     assert_eq!(exercised.len(), keys.len());
-    assert!(exercised.len() >= 43);
+    assert!(exercised.len() >= 45);
+    assert!(exercised.contains("app.agents.codexModel"));
+    assert!(exercised.contains("app.agents.claudeCodeModel"));
+}
+
+fn assert_agent_model_setting(data: &Path, path: &str, key: &str, value: &str) {
+    let set = json(data, &["--repo", path, "--json", "settings", "set", key, value]);
+    assert_eq!(set["status"], "success", "{key}: {set}");
+
+    let get = json(data, &["--repo", path, "--json", "settings", "get", key]);
+    assert_eq!(get["status"], "success", "{key}: {get}");
+    assert_eq!(get["result"], value, "{key}: {get}");
+
+    let invalid = json(data, &["--repo", path, "--json", "settings", "set", key, " "]);
+    assert_eq!(invalid["status"], "failure", "{key}: {invalid}");
+    assert_eq!(invalid["code"], "validation", "{key}: {invalid}");
+    assert_eq!(invalid["class"], "invalid_input", "{key}: {invalid}");
+    assert_eq!(
+        invalid["message"], "validation rejected input: invalid settings value",
+        "{key}: {invalid}"
+    );
+
+    let unchanged = json(data, &["--repo", path, "--json", "settings", "get", key]);
+    assert_eq!(unchanged["result"], value, "{key}: {unchanged}");
+
+    let reset = json(data, &["--repo", path, "--json", "settings", "set", key, "default"]);
+    assert_eq!(reset["status"], "success", "{key}: {reset}");
+
+    let cleared = json(data, &["--repo", path, "--json", "settings", "get", key]);
+    assert_eq!(cleared["status"], "success", "{key}: {cleared}");
+    assert!(cleared["result"].is_null(), "{key}: {cleared}");
+}
+
+#[test]
+fn agent_model_settings_validate_and_clear_both_cli_models() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+
+    assert_agent_model_setting(data.path(), path, "app.agents.codexModel", "gpt-test-model");
+    assert_agent_model_setting(
+        data.path(),
+        path,
+        "app.agents.claudeCodeModel",
+        "claude-test-model",
+    );
 }
 
 #[test]

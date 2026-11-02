@@ -322,6 +322,7 @@ async fn serve_claimed(
     })()
     .map_err(owned_runtime::lifecycle)?;
     let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
+    let store_config_directory = runtime.config.path.clone();
     let run_host = Arc::new(AgentRunHost::new());
     let run_host_task = tokio::spawn(recover_agent_run_host(
         Arc::clone(&run_host),
@@ -341,10 +342,11 @@ async fn serve_claimed(
         Ok(binding) => binding
             .with_worker_host(workers)
             .with_transport_credentials(credentials)
-            .with_preview_mapping_opener(|| {
-                workspace_runtime::app_data::app_data_dir()
-                    .and_then(|data_dir| store::try_open_peer_sql_store(&data_dir))
-                    .map(Arc::new)
+            .with_preview_mapping_opener(move || {
+                let data_dir = workspace_runtime::app_data::run_data_directory(owned, || {
+                    runtime_data_directory(&store_config_directory)
+                })?;
+                store::try_open_peer_sql_store(&data_dir).map(Arc::new)
             })
             .with_agent_run_host(run_host),
         Err(primary) => {

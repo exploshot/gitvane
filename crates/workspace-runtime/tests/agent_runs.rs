@@ -7465,6 +7465,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
+    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let registry =
         AccountRegistry::new(vec![profile.clone()], Vec::new(), Vec::new()).expect("registry");
     let pool = Arc::new(
@@ -7580,12 +7581,6 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
     );
-    drop(fixture);
-    let mut fixture = microvm_fixture().await;
-    fixture.services = fixture.services.with_runner_for_test(Arc::new(RecordingLaneRunner {
-        dispatches: Arc::new(Mutex::new(Vec::new())),
-    }));
-    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let subscription_profile =
         AccountProfile { credential: AccountCredentialReference::SubscriptionProfile, ..profile };
     let registry = AccountRegistry::new(vec![subscription_profile], Vec::new(), Vec::new())
@@ -7718,7 +7713,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     assert_eq!(fixture.services.get(oversized_id).await.expect("terminal run"), failed);
     let queued = fixture
         .services
-        .admit_queued_and_dispatch_for_test(queued_oversized)
+        .admit_queued_for_test(queued_oversized)
         .await
         .expect("queued oversized run");
     let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
@@ -7745,11 +7740,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     let mut legacy = request(&fixture.path);
     legacy.kind = RunKind::Reviewer;
     legacy.required_isolation = IsolationClass::MicroVm;
-    let queued = fixture
-        .services
-        .admit_queued_and_dispatch_for_test(legacy)
-        .await
-        .expect("legacy queued run");
+    let queued = fixture.services.admit_queued_for_test(legacy).await.expect("legacy queued run");
     let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::ModelRequired));
     tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;

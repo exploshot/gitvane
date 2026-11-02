@@ -774,7 +774,8 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
     let session = welcome("session-flow-history-0001");
     binding.session_opened(&session).unwrap();
     let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
-    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let data_directory = root.path().join("data");
+    let store = Arc::new(store::open_app_sql_store(&data_directory).unwrap());
     workspace_runtime::flows::ensure_builtin(&store).await.unwrap();
     let definition = workspace_runtime::flows::built_in_definition();
     let execution_id = shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex();
@@ -796,8 +797,9 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
     host.unavailable(&Error::Validation { reason: "host initialization failed".to_owned() })
         .unwrap();
     assert!(matches!(host.current(), Err(Error::AgentRunHostUnavailable { .. })));
-    let binding =
-        binding.with_agent_run_host(host).with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let binding = binding.with_agent_run_host(host).with_preview_mapping_opener(move || {
+        store::try_open_peer_sql_store(&data_directory).map(Arc::new)
+    });
     let read = |sequence: u64, operation| RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,

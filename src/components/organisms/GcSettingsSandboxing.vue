@@ -6,7 +6,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
-import { AGENT_NETWORK_OPTIONS, GUEST_LAYER_COPY as layerCopy, GUEST_LAYER_ROWS, isLaunchProfileRefusal, sandboxFallbackReason, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_SETTINGS_COPY as copy } from '@/constants/settings'
+import { AGENT_NETWORK_OPTIONS, GUEST_LAYER_COPY as layerCopy, GUEST_LAYER_ROWS, isLocalTaskLaunchRefusal, sandboxFallbackReason, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_SETTINGS_COPY as copy } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcSettingsUserLayers from '@/components/organisms/GcSettingsUserLayers.vue'
@@ -45,8 +45,8 @@ const fallback = computed(() => {
   return reason === undefined ? null : sandboxFallbackReason(reason)
 })
 const effectiveDescription = computed(() => {
-  const reason = settings.agentStatus?.fallbackReason
-  if (reason && isLaunchProfileRefusal(reason)) return undefined
+  const status = settings.agentStatus
+  if (status && isLocalTaskLaunchRefusal(status)) return undefined
   if (fallback.value) return settings.agentStatus?.effectiveBackend === 'osSandbox'
     ? copy.fallbackSummary(fallback.value) : fallback.value
   return settings.agentStatus?.effectiveBackend === 'osSandbox' ? copy.osSandboxHint : undefined

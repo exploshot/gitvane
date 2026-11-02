@@ -158,14 +158,17 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 
-  it('shows a missing guest image as the fallback reason', async () => {
+  it('sends a missing guest image without a local-task backend to the message centre', async () => {
     commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null,
       fallbackReason: 'missingGuestImage', mcpEndpointEnabled: false, mcpEndpointAddress: null,
     } })
     const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('The packaged guest image is unavailable.')
+    expect(wrapper.text()).toContain('Unavailable')
+    expect(wrapper.text()).not.toContain('The packaged guest image is unavailable.')
+    expect(useMessagesStore().items.some(item =>
+      item.text === 'The packaged guest image is unavailable.')).toBe(true)
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 

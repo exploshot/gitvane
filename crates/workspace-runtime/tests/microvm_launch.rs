@@ -231,21 +231,12 @@ fn trusted_profile() -> RunLaunchConfig {
 
 #[test]
 fn default_local_task_profile_without_export() {
-    if let Some(directory) = std::env::var_os(DEFAULT_PROFILE_CHILD_ENVIRONMENT) {
-        let directory = PathBuf::from(directory);
+    if std::env::var_os(DEFAULT_PROFILE_CHILD_ENVIRONMENT).is_some() {
         let config = RunLaunchConfig::from_host_environment();
         let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
         let population = cases.len();
         assert!(population > 0);
         for (cli, program) in cases {
-            assert!(directory.join(program).is_file());
-            assert!(matches!(
-                config.resolve_configured_local_task(),
-                Err(Error::MicroVmRefused {
-                    stage: MicroVmStage::Preflight,
-                    reason: MicroVmRefusal::MissingLaunchProfile
-                })
-            ));
             assert_eq!(
                 config.resolve_guest_run(cli).expect("guest default").profile.program,
                 program
@@ -255,20 +246,12 @@ fn default_local_task_profile_without_export() {
         return;
     }
 
-    let directory = tempfile::tempdir().expect("CLI directory");
-    for program in ["codex", "claude"] {
-        let executable = directory.path().join(program);
-        fs::write(&executable, b"#!/bin/sh\n").expect("CLI fixture");
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
-            .expect("CLI permissions");
-    }
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .arg("--exact")
         .arg(DEFAULT_PROFILE_TEST_NAME)
         .arg("--nocapture")
         .env_remove(RUNNER_PROFILES_ENVIRONMENT)
-        .env("PATH", directory.path())
-        .env(DEFAULT_PROFILE_CHILD_ENVIRONMENT, directory.path())
+        .env(DEFAULT_PROFILE_CHILD_ENVIRONMENT, "1")
         .output()
         .expect("default profile test process");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

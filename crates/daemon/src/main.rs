@@ -467,12 +467,14 @@ async fn initialize_agent_runs(
     let services = Arc::new(services.as_ref().clone().with_granted_scope());
     #[cfg(feature = "test-support")]
     if std::env::var_os(TEST_LOCAL_TASK_PROFILE_MARKER_ENV).is_some() {
-        let profile = services.resolved_guest_run_launch(shared_types::AgentCli::Codex)?;
-        std::fs::write(
-            app_data_dir.join(TEST_LOCAL_TASK_PROFILE_MARKER_FILE),
-            profile.profile.program,
-        )
-        .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        let resolution = match services
+            .isolation_status_for(shared_types::agent_runtime::RunKind::LocalTask, None)?
+        {
+            (None, Some(refusal)) => refusal.to_string(),
+            _ => services.resolved_guest_run_launch(shared_types::AgentCli::Codex)?.profile.program,
+        };
+        std::fs::write(app_data_dir.join(TEST_LOCAL_TASK_PROFILE_MARKER_FILE), resolution)
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
     }
     services.reconcile().await?;
     report_micro_vm_refusal(&services);

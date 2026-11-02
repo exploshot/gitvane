@@ -2601,7 +2601,7 @@ async fn os_sandbox_refuses_run_without_host_cli() {
     let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
     assert!(matches!(
         services.effective_isolation(),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
@@ -2622,6 +2622,26 @@ async fn os_sandbox_refuses_run_without_host_cli() {
         fixture.store.get_agent_run(run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
     ));
+}
+
+#[tokio::test]
+async fn local_task_without_guest_image_or_override_refuses_with_missing_guest_image() {
+    let fixture = fixture_with_launch(launch_without_explicit_profile()).await;
+    let mut services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
+    services.set_micro_vm_refusal(Some(MicroVmRefusal::MissingGuestImage));
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                micro_vm_refusal: Some(MicroVmRefusal::MissingGuestImage),
+                ..
+            }
+        })
+    ));
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("local task status"),
+        (None, Some(MicroVmRefusal::MissingGuestImage))
+    );
 }
 
 #[tokio::test]

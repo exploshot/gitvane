@@ -2517,8 +2517,13 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         }
-        self.current_launch()?.resolve_configured_local_task()?;
-        Ok(IsolationClass::OsSandbox)
+        match self.current_launch()?.resolve_configured_local_task() {
+            Ok(_) => Ok(IsolationClass::OsSandbox),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
+                Err(micro_vm_refusal)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub fn local_reviewer_available(&self) -> Result<bool> {

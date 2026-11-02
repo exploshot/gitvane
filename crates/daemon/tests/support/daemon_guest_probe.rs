@@ -1,4 +1,4 @@
-use gitvane_core::agent_run_setup::RunServiceIsolationProbe;
+use gitvane_core::agent_run_setup::{RunServiceIsolationProbe, guest_image_installed};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::path::Path;
 use std::sync::Arc;
@@ -14,6 +14,9 @@ impl RunServiceIsolationProbe for InstalledFixtureProbe {
     }
 
     fn locate_bundle(&self, resources: &Path, app_data: &Path) -> Result<Option<MicroVmBundle>> {
+        if !guest_image_installed(app_data)? {
+            return Ok(None);
+        }
         let limits = configured_resource_limits()?;
         #[cfg(target_os = "linux")]
         let bundle = {

@@ -266,10 +266,17 @@ export function sandboxFallbackReason(reason: AgentSettingsStatus['fallbackReaso
   return SANDBOX_UNKNOWN_FALLBACK_REASON
 }
 
-export function isLaunchProfileRefusal(reason: AgentSettingsStatus['fallbackReason']): boolean {
+function isLaunchProfileRefusal(reason: AgentSettingsStatus['fallbackReason']): boolean {
   if (reason === 'missingLaunchProfile' || reason === 'invalidGuestProtocol') return true
   return reason !== null && typeof reason === 'object'
     && ('launchPathDiscoveryFailed' in reason || 'launchExecutableUnreadable' in reason)
+}
+
+export function isLocalTaskLaunchRefusal(
+  status: Pick<AgentSettingsStatus, 'effectiveBackend' | 'fallbackReason'>,
+): boolean {
+  if (isLaunchProfileRefusal(status.fallbackReason)) return true
+  return status.fallbackReason === 'missingGuestImage' && status.effectiveBackend === null
 }
 
 export const GUEST_LAYER_ROWS = [

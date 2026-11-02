@@ -71,6 +71,7 @@ const DEFAULT_CODEX_CLI_MODE: u32 = 0o755;
 const UNCONTROLLED_CLI_MARKER: &str = "uncontrolled-cli-started";
 const DEFAULT_PROFILE_MARKER_ENV: &str = "GITVANE_TEST_LOCAL_TASK_PROFILE_MARKER";
 const DEFAULT_PROFILE_MARKER_FILE: &str = "test-local-task-profile";
+const ABSENT_GUEST_MANIFEST_DIGEST: &str = "absent-guest-image";
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -742,15 +743,38 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
 #[tokio::test]
 async fn daemon_resolves_installed_guest_default_without_override() {
     let root = setup();
-    let data = root.path().join("app-data");
-    let resources = root.path().join("resources");
+    assert_eq!(daemon_local_task_resolution(root.path(), true).await, "codex");
+    assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
+}
+
+#[tokio::test]
+async fn daemon_without_guest_image_resolves_typed_refusal() {
+    let root = setup();
+    assert_eq!(
+        daemon_local_task_resolution(root.path(), false).await,
+        shared_errors::MicroVmRefusal::MissingGuestImage.to_string()
+    );
+    assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
+}
+
+async fn daemon_local_task_resolution(root: &Path, install_guest_image: bool) -> String {
+    let data = root.join("app-data");
+    let resources = root.join("resources");
     std::fs::create_dir_all(&resources).expect("resources");
-    let digest = installed_guest_image::install(&resources, &data);
-    assert_eq!(installed_guest_image::locate(&resources, &data, &digest).manifest_digest(), digest);
+    let digest = if install_guest_image {
+        let digest = installed_guest_image::install(&resources, &data);
+        assert_eq!(
+            installed_guest_image::locate(&resources, &data, &digest).manifest_digest(),
+            digest
+        );
+        digest
+    } else {
+        ABSENT_GUEST_MANIFEST_DIGEST.to_owned()
+    };
     let store = store::open_app_sql_store(&data).expect("app store");
     assert!(store::load_local_task_launch_override(&store).expect("local task override").is_none());
     drop(store);
-    let bin = root.path().join("bin");
+    let bin = root.join("bin");
     std::fs::create_dir(&bin).expect("CLI directory");
     let cli = bin.join("codex");
     std::fs::write(&cli, DEFAULT_CODEX_CLI).expect("CLI executable");
@@ -759,18 +783,16 @@ async fn daemon_resolves_installed_guest_default_without_override() {
     let mut paths = vec![bin];
     paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("parent PATH")));
     let path = std::env::join_paths(paths).expect("daemon PATH");
-    let mut daemon = Running(
-        daemon_command(root.path(), None)
-            .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
-            .env(RESOURCE_DIRECTORY_ENV, &resources)
-            .env(gitvane_daemon::TEST_GUEST_MANIFEST_DIGEST_ENV, &digest)
-            .env(DEFAULT_PROFILE_MARKER_ENV, "1")
-            .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).expect("refs"))
-            .env("PATH", path)
-            .env_remove("GITVANE_AGENT_RUNNER_PROFILES")
-            .spawn()
-            .expect("daemon process"),
-    );
+    let mut command = daemon_command(root, None);
+    command
+        .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
+        .env(RESOURCE_DIRECTORY_ENV, &resources)
+        .env(DEFAULT_PROFILE_MARKER_ENV, "1")
+        .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).expect("refs"))
+        .env("PATH", path)
+        .env(gitvane_daemon::TEST_GUEST_MANIFEST_DIGEST_ENV, &digest)
+        .env_remove("GITVANE_AGENT_RUNNER_PROFILES");
+    let mut daemon = Running(command.spawn().expect("daemon process"));
     let stdout = daemon.0.stdout.take().expect("daemon stdout");
     let ready = tokio::task::spawn_blocking(move || {
         let mut line = String::new();
@@ -787,7 +809,7 @@ async fn daemon_resolves_installed_guest_default_without_override() {
     );
     tokio::time::timeout(DEADLINE, async {
         loop {
-            let reply = gv_remote(root.path(), &["agent", "run", "list"]).await;
+            let reply = gv_remote(root, &["agent", "run", "list"]).await;
             if reply["status"] == "success" {
                 break;
             }
@@ -797,13 +819,8 @@ async fn daemon_resolves_installed_guest_default_without_override() {
     })
     .await
     .expect("run host ready timeout");
-    assert_eq!(
-        std::fs::read_to_string(data.join(DEFAULT_PROFILE_MARKER_FILE))
-            .expect("resolved daemon guest profile"),
-        "codex"
-    );
-    assert!(cli.is_file());
-    assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
+    std::fs::read_to_string(data.join(DEFAULT_PROFILE_MARKER_FILE))
+        .expect("resolved daemon local-task launch")
 }
 
 #[tokio::test]

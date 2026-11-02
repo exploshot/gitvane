@@ -79,6 +79,7 @@ const ENV_ABOUT: &str = "Inspect and manage agent environment snapshots";
 const LAUNCH_PROFILE_ABOUT: &str = "Set or clear the local-task launch override";
 const LAUNCH_PROFILE_SET_ABOUT: &str = "Set the local-task launch override from JSON";
 const LAUNCH_PROFILE_CLEAR_ABOUT: &str = "Clear the local-task launch override";
+const LAUNCH_PROFILE_JSON_HELP: &str = "JSON local-task launch override";
 const LAUNCH_PROFILE_SET_COMMAND: &str = "agent.launch-profile.set";
 const LAUNCH_PROFILE_CLEAR_COMMAND: &str = "agent.launch-profile.clear";
 const LAUNCH_PROFILE_SET_TEXT: &str = "local-task launch override saved\n";
@@ -216,7 +217,7 @@ pub enum AgentCommand {
 pub enum LocalTaskLaunchCommand {
     #[command(about = LAUNCH_PROFILE_SET_ABOUT)]
     Set {
-        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON local-task launch override")]
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = LAUNCH_PROFILE_JSON_HELP)]
         profile: String,
     },
     #[command(about = LAUNCH_PROFILE_CLEAR_ABOUT)]

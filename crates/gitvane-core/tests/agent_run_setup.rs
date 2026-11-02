@@ -32,8 +32,6 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -63,10 +61,6 @@ const EXPIRED_ACCESS_TOKEN: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGku
 const FRESH_LOCAL_TASK_CHILD: &str = "GITVANE_FRESH_LOCAL_TASK_CHILD";
 #[cfg(unix)]
 const FRESH_LOCAL_TASK_DIGEST: &str = "GITVANE_FRESH_LOCAL_TASK_DIGEST";
-#[cfg(unix)]
-const FRESH_LOCAL_TASK_CLI: &[u8] = b"#!/bin/sh\nexit 0\n";
-#[cfg(unix)]
-const FRESH_LOCAL_TASK_CLI_MODE: u32 = 0o755;
 
 struct SelectionRefreshTransport {
     status: StatusCode,
@@ -655,6 +649,15 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
         services.isolation_status_for(RunKind::LocalTask, None).expect("missing image status"),
         (None, Some(MicroVmRefusal::MissingGuestImage))
     );
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                micro_vm_refusal: Some(MicroVmRefusal::MissingGuestImage),
+                ..
+            }
+        })
+    ));
     std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
     std::fs::write(directory.path().join("guest-image/manifest.json"), b"invalid manifest")
         .expect("guest manifest");
@@ -736,12 +739,6 @@ fn fresh_run_services_resolve_default_local_task_profile_without_override() {
     }
 
     let directory = tempfile::tempdir().expect("temporary directory");
-    let bin = directory.path().join("bin");
-    std::fs::create_dir(&bin).expect("CLI directory");
-    let cli = bin.join("codex");
-    std::fs::write(&cli, FRESH_LOCAL_TASK_CLI).expect("CLI executable");
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(FRESH_LOCAL_TASK_CLI_MODE))
-        .expect("CLI permissions");
     let resources = directory.path().join("resources");
     std::fs::create_dir(&resources).expect("resources directory");
     let digest = installed_guest_image::install(&resources, directory.path());
@@ -749,7 +746,6 @@ fn fresh_run_services_resolve_default_local_task_profile_without_override() {
         .args(["--exact", "fresh_run_services_resolve_default_local_task_profile_without_override"])
         .env(FRESH_LOCAL_TASK_CHILD, directory.path())
         .env(FRESH_LOCAL_TASK_DIGEST, digest)
-        .env("PATH", &bin)
         .env("HOME", directory.path())
         .env_remove("GITVANE_AGENT_RUNNER_PROFILES")
         .env_remove("GITVANE_AGENT_LOCAL_TASK_REFS")
@@ -984,10 +980,6 @@ async fn unusable_packaged_resources_do_not_advertise_worker() {
         let effective = match services.effective_isolation() {
             Ok(backend) => Some(backend),
             Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
-            Err(Error::MicroVmRefused {
-                reason: shared_errors::MicroVmRefusal::MissingLaunchProfile,
-                ..
-            }) => None,
             Err(error) => panic!("unexpected isolation error: {error}"),
         };
         outcomes.push((

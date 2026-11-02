@@ -37,7 +37,7 @@ fn rejects(definition: &shared_types::flow::FlowDefinition, reason: FlowRejectio
 }
 
 #[tokio::test]
-async fn remote_version_sync_is_atomic_and_idempotent() {
+async fn remote_version_sync_requires_atomic_execution_admission() {
     let directory = tempfile::tempdir().expect("flow store directory");
     let source = store::open_app_sql_store(&directory.path().join("source")).expect("source store");
     let target = store::open_app_sql_store(&directory.path().join("target")).expect("target store");
@@ -53,18 +53,61 @@ async fn remote_version_sync_is_atomic_and_idempotent() {
     assert_eq!(record.versions.len(), 2);
     let first = record.versions[0].clone();
     let second = record.versions[1].clone();
-    let (first_saved, second_saved) = tokio::join!(
-        target.synchronize_remote_flow_version(first.clone(), validate),
-        target.synchronize_remote_flow_version(second.clone(), validate),
+    let first_execution = flow_execution::start(
+        "remote-first".to_owned(),
+        first.number,
+        first.definition.clone(),
+        package(),
+        1,
+    )
+    .expect("first remote execution");
+    let second_execution = flow_execution::start(
+        "remote-second".to_owned(),
+        second.number,
+        second.definition.clone(),
+        package(),
+        2,
+    )
+    .expect("second remote execution");
+    let (first_admitted, second_admitted) = tokio::join!(
+        target.admit_flow_execution(first_execution.clone(), true, validate),
+        target.admit_flow_execution(second_execution.clone(), true, validate),
     );
-    first_saved.expect("first version");
-    second_saved.expect("second version");
-    target.synchronize_remote_flow_version(first, validate).await.expect("idempotent version");
-    let mut conflicting = second;
-    conflicting.definition.name = "Conflicting remote version".to_owned();
+    assert_eq!(first_admitted.expect("first admission"), first_execution);
+    assert_eq!(second_admitted.expect("second admission"), second_execution);
+    let repeated = flow_execution::start(
+        "remote-repeated".to_owned(),
+        first.number,
+        first.definition,
+        package(),
+        3,
+    )
+    .expect("repeated remote version");
+    target
+        .admit_flow_execution(repeated.clone(), true, validate)
+        .await
+        .expect("idempotent version");
+    assert_eq!(
+        target.get_flow_execution(repeated.id.clone()).await.expect("repeated admission"),
+        repeated
+    );
+    let mut conflicting = second.definition;
+    conflicting.name = "Conflicting remote version".to_owned();
+    let refused = flow_execution::start(
+        "remote-conflicting".to_owned(),
+        second.number,
+        conflicting,
+        package(),
+        4,
+    )
+    .expect("conflicting remote execution");
     assert_flow_rejection(
-        target.synchronize_remote_flow_version(conflicting, validate).await,
+        target.admit_flow_execution(refused.clone(), true, validate).await,
         FlowRejection::ExecutionChanged,
+    );
+    assert_flow_rejection(
+        target.get_flow_execution(refused.id).await,
+        FlowRejection::ExecutionNotFound,
     );
     let copied = target.get_flow(definition.id).await.expect("target record");
     assert_eq!(copied.versions.len(), record.versions.len());

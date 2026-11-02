@@ -282,16 +282,6 @@ pub fn save_flow_version(
     })
 }
 
-pub fn synchronize_remote_flow_version(
-    connection: &mut SqliteConnection,
-    version: &FlowVersion,
-    validate: fn(&FlowDefinition) -> Result<()>,
-) -> Result<()> {
-    write_transaction(connection, REMOTE_VERSION_OPERATION, VERSION_TABLE, |connection| {
-        synchronize_remote_flow_version_in_transaction(connection, version, validate)
-    })
-}
-
 pub(crate) fn synchronize_remote_flow_version_in_transaction(
     connection: &mut SqliteConnection,
     version: &FlowVersion,
@@ -417,15 +407,6 @@ impl SqlStore {
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowVersion> {
         self.call(move |connection| save_flow_version(connection, &id, validate)).await
-    }
-
-    pub async fn synchronize_remote_flow_version(
-        &self,
-        version: FlowVersion,
-        validate: fn(&FlowDefinition) -> Result<()>,
-    ) -> Result<()> {
-        self.call(move |connection| synchronize_remote_flow_version(connection, &version, validate))
-            .await
     }
 
     pub async fn set_flow_archived(&self, id: String, archived: bool) -> Result<FlowSummary> {

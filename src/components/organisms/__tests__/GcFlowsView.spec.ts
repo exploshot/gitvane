@@ -1,6 +1,7 @@
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations'
+import { useFlowExecutionsStore } from '@/stores/flowExecutions'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -606,6 +607,41 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('.flow-tab-inspector').exists()).toBe(false)
     expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-ui="flow.empty-run"]').exists()).toBe(false)
+  })
+
+  it('shows empty remote history before the locally saved flow first runs there', async () => {
+    const repositoryPath = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.listFlowExecutions.mockRejectedValue(new FlowApiError({
+      code: 'flow_not_found', message: 'The remote flow has no history',
+    }))
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath, targetBranch: 'main' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(mocks.listFlowExecutions).toHaveBeenCalledWith(saved.summary.id, repositoryPath)
+    expect(useFlowExecutionsStore().executionList).toEqual({ phase: 'available', executions: [] })
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.noExecution)
+    expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeUndefined()
+    expect(useMessagesStore().items.some(item => item.text.includes(FLOW_COPY.executionUnavailable))).toBe(false)
+  })
+
+  it('keeps a missing local flow history unavailable', async () => {
+    mocks.listFlowExecutions.mockRejectedValue(new FlowApiError({
+      code: 'flow_not_found', message: 'The flow is missing',
+    }))
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(useFlowExecutionsStore().executionList).toEqual({
+      phase: 'unavailable', reason: FLOW_COPY.executionUnavailable,
+    })
+    expect(useMessagesStore().items.some(item => item.text.includes(FLOW_COPY.executionUnavailable))).toBe(true)
   })
 
   it('hides the selected execution when the filter has no matching rows', async () => {

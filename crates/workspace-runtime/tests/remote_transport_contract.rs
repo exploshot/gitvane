@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use shared_types::flow::FlowPackage;
+use shared_types::flow::{FlowExecutionState, FlowPackage};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 use shared_types::{FetchRequest, PushRequest};
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
@@ -97,6 +97,61 @@ fn flow_start_result_requires_requested_package_fields() {
     mismatched(FlowPackage { brief: "Different change".to_owned(), ..package.clone() });
     mismatched(FlowPackage { target_branch: "other".to_owned(), ..package.clone() });
     mismatched(FlowPackage { plan: Some(vec!["Different plan".to_owned()]), ..package });
+}
+
+#[test]
+fn flow_decision_results_require_a_new_revision_and_valid_outcome() {
+    let definition = workspace_runtime::flows::built_in_definition();
+    let package = FlowPackage {
+        repository_path: "/remote/repository".to_owned(),
+        title: "Implement issue".to_owned(),
+        brief: "Change code".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: None,
+    };
+    let mut execution = workspace_runtime::flow_execution::start(
+        "execution-id".to_owned(),
+        definition.version,
+        definition,
+        package,
+        1,
+    )
+    .unwrap();
+    let expected_revision = execution.revision;
+    let approve = FlowOperation::Approve { id: execution.id.clone(), expected_revision };
+    let reject = FlowOperation::Reject { id: execution.id.clone(), expected_revision };
+    let resume = FlowOperation::Resume { id: execution.id.clone(), expected_revision };
+    let stop = FlowOperation::Stop { id: execution.id.clone(), expected_revision };
+    let result = FlowResult::Execution(execution.clone());
+    assert!(!result.matches(&approve, "/remote/repository"));
+    assert!(!result.matches(&reject, "/remote/repository"));
+    assert!(!result.matches(&resume, "/remote/repository"));
+    assert!(!result.matches(&stop, "/remote/repository"));
+    execution.revision += 1;
+    let running = FlowResult::Execution(execution.clone());
+    assert!(running.matches(&approve, "/remote/repository"));
+    assert!(running.matches(&reject, "/remote/repository"));
+    assert!(running.matches(&resume, "/remote/repository"));
+    assert!(!running.matches(&stop, "/remote/repository"));
+    assert!(!RepositoryResult::Flow(running).matches(&RepositoryOperation::Flow(stop.clone())));
+    execution.state = FlowExecutionState::Stopped;
+    let stopped = FlowResult::Execution(execution.clone());
+    assert!(stopped.matches(&stop, "/remote/repository"));
+    assert!(!stopped.matches(&approve, "/remote/repository"));
+    assert!(!stopped.matches(&reject, "/remote/repository"));
+    assert!(!stopped.matches(&resume, "/remote/repository"));
+    execution.state = FlowExecutionState::Rejected;
+    let rejected = FlowResult::Execution(execution.clone());
+    assert!(rejected.matches(&reject, "/remote/repository"));
+    assert!(!rejected.matches(&approve, "/remote/repository"));
+    assert!(!rejected.matches(&resume, "/remote/repository"));
+    assert!(!rejected.matches(&stop, "/remote/repository"));
+    execution.state = FlowExecutionState::Unavailable;
+    execution.revision = expected_revision;
+    let unavailable = FlowResult::Execution(execution);
+    assert!(unavailable.matches(&stop, "/remote/repository"));
+    assert!(unavailable.matches(&resume, "/remote/repository"));
+    assert!(!unavailable.matches(&reject, "/remote/repository"));
 }
 
 #[test]

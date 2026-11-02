@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowPackage};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,14 +93,41 @@ impl FlowResult {
                     && execution.package.target_branch == package.target_branch
                     && execution.package.plan == package.plan
             }
+            (Self::Execution(execution), FlowOperation::Get { id }) => execution.id == *id,
             (
                 Self::Execution(execution),
-                FlowOperation::Get { id }
-                | FlowOperation::Approve { id, .. }
-                | FlowOperation::Reject { id, .. }
-                | FlowOperation::Resume { id, .. }
-                | FlowOperation::Stop { id, .. },
-            ) => execution.id == *id,
+                FlowOperation::Approve { id, expected_revision }
+                | FlowOperation::Resume { id, expected_revision },
+            ) => {
+                execution.id == *id
+                    && (execution.revision > *expected_revision
+                        || (execution.revision == *expected_revision
+                            && execution.state == FlowExecutionState::Unavailable))
+                    && !matches!(
+                        execution.state,
+                        FlowExecutionState::Interrupted
+                            | FlowExecutionState::Rejected
+                            | FlowExecutionState::Stopped
+                    )
+            }
+            (Self::Execution(execution), FlowOperation::Reject { id, expected_revision }) => {
+                execution.id == *id
+                    && execution.revision > *expected_revision
+                    && !matches!(
+                        execution.state,
+                        FlowExecutionState::Interrupted | FlowExecutionState::Stopped
+                    )
+            }
+            (Self::Execution(execution), FlowOperation::Stop { id, expected_revision }) => {
+                execution.id == *id
+                    && matches!(
+                        execution.state,
+                        FlowExecutionState::Stopped | FlowExecutionState::Unavailable
+                    )
+                    && (execution.revision > *expected_revision
+                        || (execution.revision == *expected_revision
+                            && execution.state == FlowExecutionState::Unavailable))
+            }
             (Self::List(executions), FlowOperation::List { flow_id }) => {
                 executions.iter().all(|execution| execution.flow_id == *flow_id)
             }

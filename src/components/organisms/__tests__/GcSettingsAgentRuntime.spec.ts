@@ -5,6 +5,7 @@ import GcSettingsAgents from '@/components/organisms/GcSettingsAgents.vue'
 import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
 import { AGENT_SETTINGS_COPY } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({
   getAgentSettingsStatus: vi.fn(), saveAppSettings: vi.fn(),
@@ -157,14 +158,17 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 
-  it('shows a missing guest image as the fallback reason', async () => {
+  it('sends a missing guest image without a local-task backend to the message centre', async () => {
     commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null,
       fallbackReason: 'missingGuestImage', mcpEndpointEnabled: false, mcpEndpointAddress: null,
     } })
     const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('The packaged guest image is unavailable.')
+    expect(wrapper.text()).toContain('Unavailable')
+    expect(wrapper.text()).not.toContain('The packaged guest image is unavailable.')
+    expect(useMessagesStore().items.some(item =>
+      item.text === 'The packaged guest image is unavailable.')).toBe(true)
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 
@@ -180,7 +184,7 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).not.toContain('[object Object]')
   })
 
-  it('shows an unreadable CLI fallback without claiming the OS sandbox is active', async () => {
+  it('sends an unreadable CLI refusal to the message centre', async () => {
     commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
       codexInstalled: false, claudeCodeInstalled: false, effectiveBackend: null,
       fallbackReason: { launchExecutableUnreadable: 'notADirectory' },
@@ -188,11 +192,14 @@ describe('agent runtime settings', () => {
     } })
     const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('The selected agent CLI cannot be read.')
+    expect(wrapper.text()).toContain('Unavailable')
+    expect(wrapper.text()).not.toContain('The selected agent CLI cannot be read.')
+    expect(useMessagesStore().items.some(item =>
+      item.text === 'The selected agent CLI cannot be read.')).toBe(true)
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 
-  it('shows a CLI path discovery failure', async () => {
+  it('sends a CLI path discovery failure to the message centre', async () => {
     commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
       codexInstalled: false, claudeCodeInstalled: false, effectiveBackend: null,
       fallbackReason: { launchPathDiscoveryFailed: 'timedOut' },
@@ -200,7 +207,10 @@ describe('agent runtime settings', () => {
     } })
     const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('The selected agent CLI path could not be discovered.')
+    expect(wrapper.text()).toContain('Unavailable')
+    expect(wrapper.text()).not.toContain('The selected agent CLI path could not be discovered.')
+    expect(useMessagesStore().items.some(item =>
+      item.text === 'The selected agent CLI path could not be discovered.')).toBe(true)
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 
@@ -216,7 +226,7 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).not.toContain('MicroVM isolation is unavailable on this host.')
   })
 
-  it('shows a guest profile CLI mismatch', async () => {
+  it('sends a guest profile CLI mismatch to the message centre', async () => {
     commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
       fallbackReason: 'invalidGuestProtocol',
@@ -224,7 +234,10 @@ describe('agent runtime settings', () => {
     } })
     const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('The guest launch profile does not match the selected agent CLI.')
+    expect(wrapper.text()).toContain('Unavailable')
+    expect(wrapper.text()).not.toContain('The guest launch profile does not match the selected agent CLI.')
+    expect(useMessagesStore().items.some(item =>
+      item.text === 'The guest launch profile does not match the selected agent CLI.')).toBe(true)
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 })

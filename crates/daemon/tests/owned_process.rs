@@ -137,15 +137,19 @@ async fn owned_daemon_reads_started_flow_from_its_runtime_store() {
     let listed = client
         .request(
             grant,
-            RepositoryOperation::Flow(FlowOperation::List { flow_id: started.flow_id.clone() }),
+            RepositoryOperation::Flow(FlowOperation::List {
+                flow_id: started.flow_id.clone(),
+                offset: 0,
+            }),
         )
         .await
         .unwrap();
     let RpcResponse::Success(listed) = listed else { panic!("owned flow list failed") };
-    let RepositoryResult::Flow(FlowResult::List(executions)) = listed.result else {
+    let RepositoryResult::Flow(FlowResult::List { executions, next_offset }) = listed.result else {
         panic!("owned flow list result")
     };
     assert_eq!(executions.len(), 1);
+    assert_eq!(next_offset, None);
     assert_eq!(executions[0].id, started.id);
     assert!(fixture.root.join(OWNED_DATA_DIRECTORY).join(store::SQL_DATABASE_FILE_NAME).exists());
 }

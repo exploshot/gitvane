@@ -482,7 +482,19 @@ async fn run_remote_execution(
     let target = Target::open(global).await?;
     let result = async {
         let (operation, name) = match command {
-            FlowRunCommand::List { flow_id } => (FlowOperation::List { flow_id }, FLOW_RUN_LIST),
+            FlowRunCommand::List { flow_id } => {
+                let executions = remote_list_executions(&target, flow_id).await?;
+                let text = executions
+                    .iter()
+                    .map(|execution| {
+                        format!(
+                            "{}\t{:?}\tr{}\n",
+                            execution.id, execution.state, execution.revision
+                        )
+                    })
+                    .collect::<String>();
+                return Output::new(FLOW_RUN_LIST, &executions, text);
+            }
             FlowRunCommand::ForRun { run_id } => {
                 (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN)
             }
@@ -514,18 +526,7 @@ async fn run_remote_execution(
         };
         target.flow(operation).await.and_then(|response| match response {
             FlowResult::Execution(execution) => execution_output(name, &execution),
-            FlowResult::List(executions) => {
-                let text = executions
-                    .iter()
-                    .map(|execution| {
-                        format!(
-                            "{}\t{:?}\tr{}\n",
-                            execution.id, execution.state, execution.revision
-                        )
-                    })
-                    .collect::<String>();
-                Output::new(name, &executions, text)
-            }
+            FlowResult::List { .. } => Err(crate::reply::result_mismatch(FLOW_RUN_LIST)),
             FlowResult::ForRun(Some(execution)) => execution_output(name, &execution),
             FlowResult::ForRun(None) => {
                 Output::new(name, &Option::<FlowExecution>::None, String::new())
@@ -534,6 +535,26 @@ async fn run_remote_execution(
     }
     .await;
     Failure::settle(result, target.close().await)
+}
+
+async fn remote_list_executions(
+    target: &Target,
+    flow_id: String,
+) -> Result<Vec<FlowExecution>, Failure> {
+    let mut offset = 0;
+    let mut executions = Vec::new();
+    loop {
+        let response =
+            target.flow(FlowOperation::List { flow_id: flow_id.clone(), offset }).await?;
+        let FlowResult::List { executions: page, next_offset } = response else {
+            return Err(crate::reply::result_mismatch(FLOW_RUN_LIST));
+        };
+        executions.extend(page);
+        let Some(next) = next_offset else {
+            return Ok(executions);
+        };
+        offset = next;
+    }
 }
 
 async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {

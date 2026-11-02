@@ -233,14 +233,23 @@ pub async fn list_flow_executions(
     repo_path: Option<String>,
     window: Window,
 ) -> Result<Vec<FlowExecution>, IpcError> {
-    if let Some(result) =
-        remote_flow(repo_path.as_deref(), FlowOperation::List { flow_id: flow_id.clone() }, &window)
-            .await?
+    let mut offset = 0;
+    let mut executions = Vec::new();
+    while let Some(result) = remote_flow(
+        repo_path.as_deref(),
+        FlowOperation::List { flow_id: flow_id.clone(), offset },
+        &window,
+    )
+    .await?
     {
-        return match result {
-            FlowResult::List(executions) => Ok(executions),
-            _ => Err(Error::RemoteTransport { reason: REMOTE_FLOW_RESULT }.into()),
+        let FlowResult::List { executions: page, next_offset } = result else {
+            return Err(Error::RemoteTransport { reason: REMOTE_FLOW_RESULT }.into());
         };
+        executions.extend(page);
+        let Some(next) = next_offset else {
+            return Ok(executions);
+        };
+        offset = next;
     }
     list_flow_executions_shared(store.as_ref(), flow_id).await.map_err(IpcError::from)
 }

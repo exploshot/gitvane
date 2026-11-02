@@ -296,7 +296,7 @@ fn flow_remote_result_must_match_requested_operation() {
         package: package.clone(),
         definition: None,
     };
-    let list = FlowOperation::List { flow_id: flow_id.clone() };
+    let list = FlowOperation::List { flow_id: flow_id.clone(), offset: 0 };
     let for_run = FlowOperation::ForRun { run_id: LINKED_RUN_ID.to_owned() };
     let result = FlowResult::Execution(execution.clone());
     let repository_path = execution.package.repository_path.clone();
@@ -352,12 +352,36 @@ fn flow_remote_result_must_match_requested_operation() {
         &repository_path
     ));
     assert!(!result.matches(&list, &repository_path));
+    assert!(!FlowResult::List { executions: vec![execution.clone()], next_offset: None }.matches(
+        &FlowOperation::List { flow_id: OTHER_FLOW_ID.to_owned(), offset: 0 },
+        &repository_path
+    ));
     assert!(
-        !FlowResult::List(vec![execution.clone()])
-            .matches(&FlowOperation::List { flow_id: OTHER_FLOW_ID.to_owned() }, &repository_path)
+        FlowResult::List { executions: vec![execution.clone()], next_offset: None }
+            .matches(&list, &repository_path)
     );
-    assert!(FlowResult::List(vec![execution.clone()]).matches(&list, &repository_path));
-    assert!(!FlowResult::List(vec![execution.clone()]).matches(&list, OTHER_REPOSITORY_PATH));
+    assert!(
+        !FlowResult::List { executions: vec![execution.clone()], next_offset: None }
+            .matches(&list, OTHER_REPOSITORY_PATH)
+    );
+    assert!(
+        FlowResult::List {
+            executions: vec![execution.clone()],
+            next_offset: Some(store::FLOW_EXECUTION_PAGE_SIZE as u64),
+        }
+        .matches(&list, &repository_path)
+    );
+    assert!(
+        !FlowResult::List { executions: vec![execution.clone()], next_offset: Some(0) }
+            .matches(&list, &repository_path)
+    );
+    assert!(
+        !FlowResult::List {
+            executions: vec![execution.clone()],
+            next_offset: Some(store::FLOW_EXECUTION_PAGE_SIZE as u64 + 1),
+        }
+        .matches(&list, &repository_path)
+    );
     assert!(
         !FlowResult::ForRun(Some(execution.clone()))
             .matches(&FlowOperation::ForRun { run_id: OTHER_RUN_ID.to_owned() }, &repository_path)

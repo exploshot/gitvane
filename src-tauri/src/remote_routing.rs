@@ -108,7 +108,7 @@ pub(crate) async fn flow(
         FlowResult::Execution(execution) => {
             execution.package.repository_path = repo_path.to_owned()
         }
-        FlowResult::List(executions) => {
+        FlowResult::List { executions, .. } => {
             for execution in executions {
                 execution.package.repository_path = repo_path.to_owned();
             }

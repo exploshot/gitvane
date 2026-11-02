@@ -1,3 +1,4 @@
+use crate::flow_remote::{FlowOperation, FlowResult};
 use crate::guest_layers::GuestLayerStatus;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
@@ -5,7 +6,7 @@ use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_connect::RemoteConnectIntent;
-use shared_types::remote_protocol::{RemoteCloneJobId, RpcMethod, RpcOperation};
+use shared_types::remote_protocol::{RemoteCloneJobId, RemoteGrantId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::WorkerOutputFrame;
 use shared_types::user_guest_layer::{UserLayerBuildRequest, UserLayerStatus};
 use std::collections::VecDeque;
@@ -91,6 +92,7 @@ pub enum LiveOperation {
     UserLayerBuild { request: UserLayerBuildRequest },
     UserLayerActivate { name: String },
     UserLayerRemove { name: String },
+    Flow { grant_id: RemoteGrantId, repository_path: String, operation: FlowOperation },
 }
 
 impl RpcOperation for LiveOperation {
@@ -104,6 +106,7 @@ impl RpcOperation for LiveOperation {
             | Self::WorkerOutput { .. }
             | Self::LayerStatus
             | Self::UserLayerStatus => false,
+            Self::Flow { operation, .. } => operation.interrupted_outcome_unknown(),
             Self::StartLocal { .. }
             | Self::StartRemote { .. }
             | Self::CancelClone { .. }
@@ -163,10 +166,16 @@ pub enum LiveResult {
     UserLayerBuilt(UserLayerStatus),
     UserLayerActivated(UserLayerStatus),
     UserLayerRemoved,
+    Flow(FlowResult),
 }
 
 impl LiveResult {
     pub fn matches(&self, operation: &LiveOperation) -> bool {
+        if let (Self::Flow(result), LiveOperation::Flow { repository_path, operation, .. }) =
+            (self, operation)
+        {
+            return result.matches(operation, repository_path);
+        }
         matches!(
             (self, operation),
             (

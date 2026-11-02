@@ -31,6 +31,7 @@ use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::{FlowService, reconcile_execution};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
@@ -1626,11 +1627,34 @@ impl DaemonReadBinding {
     async fn execute_live_control(
         &self,
         request: RpcRequest<RepositoryOperation>,
+        cancellation: Cancellation,
     ) -> Result<RepositoryResult> {
         self.host_session(&request)?;
         let RepositoryOperation::LiveControl(operation) = request.params else {
             return Err(refusal(SESSION_REFUSED));
         };
+        if let LiveOperation::Flow { grant_id, repository_path, operation } = operation {
+            let bound = self.capture_grant(&request.session_id, &request.incarnation, &grant_id)?;
+            if bound.grant.repository_path != repository_path {
+                return Err(Error::RepositoryNotInSession { path: None });
+            }
+            let method = operation.method();
+            let repository_request = RpcRequest {
+                jsonrpc: request.jsonrpc,
+                protocol_version: request.protocol_version,
+                session_id: request.session_id,
+                incarnation: request.incarnation,
+                id: request.id,
+                grant_id,
+                method,
+                params: RepositoryOperation::Flow(operation),
+            };
+            let result = Box::pin(self.execute(repository_request, cancellation)).await?;
+            let RepositoryResult::Flow(result) = result else {
+                return Err(refusal(SESSION_REFUSED));
+            };
+            return Ok(RepositoryResult::LiveControl(LiveResult::Flow(result)));
+        }
         self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
     }
 
@@ -2722,7 +2746,7 @@ impl ReadHandler for DaemonReadBinding {
             return self.execute_host_clone(request, cancellation).await;
         }
         if matches!(request.params, RepositoryOperation::LiveControl(_)) {
-            return self.execute_live_control(request).await;
+            return self.execute_live_control(request, cancellation).await;
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
@@ -2876,16 +2900,27 @@ impl ReadHandler for DaemonReadBinding {
                         require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
                         FlowResult::Execution(reconcile_execution(&store, id).await?)
                     }
-                    FlowOperation::List { flow_id } => {
+                    FlowOperation::List { flow_id, offset } => {
                         let store = self.flow_store().await?;
-                        let listed = store.list_flow_executions(flow_id).await?;
+                        let listed = store.list_flow_executions_page(flow_id, offset).await?;
+                        let listed_len = listed.len();
                         let mut executions = Vec::new();
                         for execution in listed {
                             if execution.package.repository_path == grant.repository_path {
                                 executions.push(reconcile_execution(&store, execution.id).await?);
                             }
                         }
-                        FlowResult::List(executions)
+                        let next_offset = if listed_len == store::FLOW_EXECUTION_PAGE_SIZE {
+                            let listed_len = u64::try_from(listed_len).map_err(|_| {
+                                Error::Flow { reason: shared_errors::FlowRejection::Size }
+                            })?;
+                            Some(offset.checked_add(listed_len).ok_or(Error::Flow {
+                                reason: shared_errors::FlowRejection::Size,
+                            })?)
+                        } else {
+                            None
+                        };
+                        FlowResult::List { executions, next_offset }
                     }
                     FlowOperation::ForRun { run_id } => {
                         shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;

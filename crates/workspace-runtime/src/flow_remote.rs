@@ -16,6 +16,7 @@ pub enum FlowOperation {
     },
     List {
         flow_id: String,
+        offset: u64,
     },
     ForRun {
         run_id: String,
@@ -59,7 +60,7 @@ impl RpcOperation for FlowOperation {
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FlowResult {
     Execution(FlowExecution),
-    List(Vec<FlowExecution>),
+    List { executions: Vec<FlowExecution>, next_offset: Option<u64> },
     ForRun(Option<FlowExecution>),
 }
 
@@ -72,7 +73,7 @@ impl FlowResult {
             Self::Execution(execution) | Self::ForRun(Some(execution)) => {
                 execution.package.repository_path == repository_path
             }
-            Self::List(executions) => executions
+            Self::List { executions, .. } => executions
                 .iter()
                 .all(|execution| execution.package.repository_path == repository_path),
             Self::ForRun(None) => true,
@@ -128,8 +129,14 @@ impl FlowResult {
                         || (execution.revision == *expected_revision
                             && execution.state == FlowExecutionState::Unavailable))
             }
-            (Self::List(executions), FlowOperation::List { flow_id }) => {
-                executions.iter().all(|execution| execution.flow_id == *flow_id)
+            (Self::List { executions, next_offset }, FlowOperation::List { flow_id, offset }) => {
+                executions.len() <= store::FLOW_EXECUTION_PAGE_SIZE
+                    && next_offset.is_none_or(|next| {
+                        next > *offset
+                            && next - *offset <= store::FLOW_EXECUTION_PAGE_SIZE as u64
+                            && next - *offset >= executions.len() as u64
+                    })
+                    && executions.iter().all(|execution| execution.flow_id == *flow_id)
             }
             (Self::ForRun(Some(execution)), FlowOperation::ForRun { run_id }) => execution
                 .nodes

@@ -14,8 +14,8 @@ const EXECUTION_GET_OPERATION: &str = "flow_execution_get";
 const EXECUTION_LIST_OPERATION: &str = "flow_execution_list";
 const EXECUTION_RECOVERY_LIST_OPERATION: &str = "flow_execution_recovery_list";
 const EXECUTION_UPDATE_OPERATION: &str = "flow_execution_update";
-const MAX_EXECUTION_JSON_BYTES: usize = 1_000_000;
-pub const FLOW_EXECUTION_PAGE_SIZE: usize = 100;
+pub const MAX_EXECUTION_JSON_BYTES: usize = 1_000_000;
+pub const FLOW_EXECUTION_PAGE_SIZE: usize = 16;
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = flow_executions)]

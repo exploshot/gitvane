@@ -681,13 +681,19 @@ async fn flow_start_and_unknown_flow_history_list_empty_on_the_daemon_store() {
         id: RequestId::new(1).unwrap(),
         grant_id: grant.clone(),
         method: RpcMethod::RepositoryRead,
-        params: RepositoryOperation::Flow(FlowOperation::List { flow_id: flow_id.clone() }),
+        params: RepositoryOperation::Flow(FlowOperation::List {
+            flow_id: flow_id.clone(),
+            offset: 0,
+        }),
     };
     let listed = binding.execute(list, Cancellation::default()).await.unwrap();
-    let RepositoryResult::Flow(FlowResult::List(remote_history)) = listed else {
+    let RepositoryResult::Flow(FlowResult::List { executions: remote_history, next_offset }) =
+        listed
+    else {
         panic!("remote flow list result");
     };
     assert!(remote_history.is_empty());
+    assert_eq!(next_offset, None);
     assert!(matches!(
         workspace_runtime::flow_service::list_flow_executions(&store, flow_id).await,
         Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
@@ -790,12 +796,30 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
         target_branch: "main".to_owned(),
         plan: Some(vec!["Read history".to_owned()]),
     };
-    let mut execution =
-        workspace_runtime::flow_execution::start(execution_id.clone(), 1, definition, package, 1)
-            .unwrap();
+    let mut execution = workspace_runtime::flow_execution::start(
+        execution_id.clone(),
+        1,
+        definition.clone(),
+        package.clone(),
+        1,
+    )
+    .unwrap();
     let worker = execution.nodes.iter_mut().find(|node| node.node_id == "implement").unwrap();
     worker.agent_run_ids.push(run_id.clone());
     store.create_flow_execution(execution).await.unwrap();
+    for index in 0..store::FLOW_EXECUTION_PAGE_SIZE {
+        let created_at_ms = i64::try_from(index).unwrap() + 2;
+        let id = shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex();
+        let execution = workspace_runtime::flow_execution::start(
+            id,
+            1,
+            definition.clone(),
+            package.clone(),
+            created_at_ms,
+        )
+        .unwrap();
+        store.create_flow_execution(execution).await.unwrap();
+    }
     let host = Arc::new(AgentRunHost::new());
     host.unavailable(&Error::Validation { reason: "host initialization failed".to_owned() })
         .unwrap();
@@ -823,18 +847,69 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
     assert_eq!(found.id, execution_id);
     let list = binding
         .execute(
-            read(2, FlowOperation::List { flow_id: found.flow_id.clone() }),
+            read(2, FlowOperation::List { flow_id: found.flow_id.clone(), offset: 0 }),
             Cancellation::default(),
         )
         .await
         .unwrap();
-    let RepositoryResult::Flow(FlowResult::List(listed)) = list else {
+    let RepositoryResult::Flow(FlowResult::List { executions: listed, next_offset }) = list else {
         panic!("stored flow list result");
     };
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, execution_id);
+    assert_eq!(listed.len(), store::FLOW_EXECUTION_PAGE_SIZE);
+    assert_eq!(next_offset, Some(store::FLOW_EXECUTION_PAGE_SIZE as u64));
+    let second = binding
+        .execute(
+            read(
+                3,
+                FlowOperation::List {
+                    flow_id: found.flow_id.clone(),
+                    offset: next_offset.unwrap(),
+                },
+            ),
+            Cancellation::default(),
+        )
+        .await
+        .unwrap();
+    let RepositoryResult::Flow(FlowResult::List { executions: second, next_offset }) = second
+    else {
+        panic!("stored flow second page result");
+    };
+    assert_eq!(second.len(), 1);
+    assert_eq!(next_offset, None);
+    assert_eq!(second[0].id, execution_id);
+    let live = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(5).unwrap(),
+        grant_id: binding.host_grant(&session.session_id).unwrap(),
+        method: RpcMethod::HostLiveControl,
+        params: RepositoryOperation::LiveControl(LiveOperation::Flow {
+            grant_id: grant.clone(),
+            repository_path: package.repository_path.clone(),
+            operation: FlowOperation::Get { id: execution_id.clone() },
+        }),
+    };
+    let live_result = binding.execute(live.clone(), Cancellation::default()).await.unwrap();
+    assert!(live_result.matches(&live.params));
+    let RepositoryResult::LiveControl(LiveResult::Flow(FlowResult::Execution(live_execution))) =
+        live_result
+    else {
+        panic!("live flow get result");
+    };
+    assert_eq!(live_execution.id, execution_id);
+    let mut invalid_live = live;
+    if let RepositoryOperation::LiveControl(LiveOperation::Flow { grant_id, .. }) =
+        &mut invalid_live.params
+    {
+        *grant_id = RemoteGrantId::try_from("missing-grant-00000001".to_owned()).unwrap();
+    } else {
+        panic!("live flow request");
+    }
+    assert!(binding.execute(invalid_live, Cancellation::default()).await.is_err());
     let for_run = binding
-        .execute(read(3, FlowOperation::ForRun { run_id }), Cancellation::default())
+        .execute(read(4, FlowOperation::ForRun { run_id }), Cancellation::default())
         .await
         .unwrap();
     let RepositoryResult::Flow(FlowResult::ForRun(Some(linked))) = for_run else {

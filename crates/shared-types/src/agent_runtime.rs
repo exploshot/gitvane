@@ -325,6 +325,9 @@ pub enum RunFailure {
     },
     RunnerLost,
     RunnerFailed,
+    RunnerExitCode {
+        code: i32,
+    },
     EgressSocketStalled,
     LimitAttemptsExhausted,
     StopUnconfirmed,

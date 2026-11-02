@@ -86,6 +86,9 @@ fn cancelled() -> Error {
 }
 
 fn run_failure_code(failure: &RunFailure) -> Result<String> {
+    if let RunFailure::RunnerExitCode { code } = failure {
+        return Ok(format!("runnerExitCode: {code}"));
+    }
     match serde_json::to_value(failure).map_err(|_| unavailable())? {
         serde_json::Value::String(code) => Ok(code),
         serde_json::Value::Object(fields) => {
@@ -103,6 +106,14 @@ pub fn failed_run_error(run: &AgentRun) -> Result<Error> {
             failure: run_failure_code(failure)?,
         },
     })
+}
+
+pub fn plan_review_error(run: &AgentRun, error: Error) -> Result<Error> {
+    if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
+        failed_run_error(run)
+    } else {
+        Ok(error)
+    }
 }
 
 enum LiveCancellation {
@@ -493,15 +504,21 @@ impl LiveFlowRunner {
         )?;
         let run_id = request.run_id;
         progress.ensure_active()?;
-        let output = self
+        let reviewed = self
             .await_live(
                 progress,
                 LocalReviewer::review(self.runs.as_ref(), request),
                 LiveCancellation::Agent(run_id),
             )
-            .await?;
-        let Some(output) = output else {
-            return Err(self.unreviewed_run_error(run_id).await?);
+            .await;
+        let output = match reviewed {
+            Ok(Some(output)) => output,
+            Ok(None) => return Err(self.unreviewed_run_error(run_id).await?),
+            Err(error @ Error::AgentRun { reason: AgentRunError::NoOutput { .. } }) => {
+                let run = self.runs.get(run_id).await?;
+                return Err(plan_review_error(&run, error)?);
+            }
+            Err(error) => return Err(error),
         };
         let plan = output
             .lines()

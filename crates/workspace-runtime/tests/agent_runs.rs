@@ -95,7 +95,7 @@ use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_
 use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
 };
-use workspace_runtime::flow_live::LiveFlowRunner;
+use workspace_runtime::flow_live::{LiveFlowRunner, plan_review_error};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -187,6 +187,9 @@ const NON_TRANSIENT_RETRY_WINDOW: Duration = Duration::from_millis(300);
 const EGRESS_TEST_HOST: &str = "api.example.test";
 const EGRESS_DENIAL_SEQUENCE: u64 = 1;
 const EGRESS_EXIT_SEQUENCE: u64 = 2;
+const FAILURE_STDOUT_SEQUENCE: u64 = 1;
+const FAILURE_STDERR_SEQUENCE: u64 = 2;
+const FAILURE_EXIT_SEQUENCE: u64 = 3;
 const PROCESS_PROGRAM: &str = "/bin/sh";
 const PROCESS_ARGUMENT: &str = "read -r task || :; trap 'exit 0' TERM; while :; do sleep 1; done";
 const SHORT_PROCESS_ARGUMENT: &str = "read -r task || :; exit 0";
@@ -3913,15 +3916,22 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
         .expect("control deadline")
         .expect("guest control");
     sender
+        .send(SessionEvent::Stdout {
+            sequence: FAILURE_STDOUT_SEQUENCE,
+            bytes: GUEST_PARTIAL_OUTPUT.as_bytes().to_vec().try_into().expect("stdout bytes"),
+        })
+        .await
+        .expect("stdout event");
+    sender
         .send(SessionEvent::Stderr {
-            sequence: EGRESS_DENIAL_SEQUENCE,
+            sequence: FAILURE_STDERR_SEQUENCE,
             bytes: stderr_input.as_bytes().to_vec().try_into().expect("stderr bytes"),
         })
         .await
         .expect("stderr event");
     sender
         .send(SessionEvent::Exited {
-            sequence: EGRESS_EXIT_SEQUENCE,
+            sequence: FAILURE_EXIT_SEQUENCE,
             outcome: GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
         })
         .await
@@ -3935,20 +3945,38 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(services.get(running.run_id).await.expect("held run").state, RunState::Running);
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
-    assert_eq!(failed.failure, Some(RunFailure::RunnerFailed));
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::RunnerExitCode { code: DOORBELL_FAILURE_EXIT_CODE })
+    );
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
     let detail = history
         .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
         .await
         .expect("failed run detail");
-    assert!(detail.artifacts.len() >= 2);
+    assert!(detail.artifacts.len() >= 3);
+    let stdout: Vec<_> =
+        detail.artifacts.iter().filter(|artifact| artifact.kind == "run-output-1").collect();
     let stderr: Vec<_> =
         detail.artifacts.iter().filter(|artifact| artifact.kind == "cli-stderr-tail-1").collect();
     let serial: Vec<_> =
         detail.artifacts.iter().filter(|artifact| artifact.kind == "guest-serial-tail-1").collect();
+    assert_eq!(stdout.len(), 1);
     assert_eq!(stderr.len(), 1);
     assert_eq!(serial.len(), 1);
+    let stdout_chunk = history
+        .artifact_chunk(stdout[0].id.clone(), 0, GUEST_PARTIAL_OUTPUT.len() as u32 + 1)
+        .await
+        .expect("CLI stdout artifact");
+    assert!(
+        String::from_utf8(stdout_chunk.bytes)
+            .expect("CLI stdout text")
+            .starts_with(GUEST_PARTIAL_OUTPUT)
+    );
+    let failure_step = detail.steps.iter().find(|step| step.kind == RunStepKind::GuestExit);
+    assert!(failure_step.is_some());
+    assert_eq!(failure_step.expect("guest exit step").failure.as_ref(), failed.failure.as_ref());
     let stderr_chunk = history
         .artifact_chunk(stderr[0].id.clone(), 0, stderr_expected.len() as u32 + 1)
         .await
@@ -4404,7 +4432,10 @@ async fn subscription_inbox_wake_reaches_driver(
     first_release.notify_one();
     if check == WakeCheck::NonzeroStopVerdict {
         let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
-        assert_eq!(failed.failure, Some(RunFailure::RunnerFailed));
+        assert_eq!(
+            failed.failure,
+            Some(RunFailure::RunnerExitCode { code: i32::from(FAILED_EXIT_CODE) })
+        );
         let output = fixture
             .services
             .read_validated_output(running.run_id)
@@ -6153,7 +6184,9 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             Some(RunFailure::InboxRelayExited)
         }
         Some(DoorbellFailure::RelayWriteFailsThenGuestExits(_, _)) => None,
-        Some(DoorbellFailure::TerminalArtifactBlocked(_)) => Some(RunFailure::RunnerFailed),
+        Some(DoorbellFailure::TerminalArtifactBlocked(_)) => {
+            Some(RunFailure::RunnerExitCode { code: DOORBELL_FAILURE_EXIT_CODE })
+        }
         Some(DoorbellFailure::SuccessfulArtifactBlocked(_)) => None,
         _ => None,
     };
@@ -6563,10 +6596,19 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             }
         }
         if expect_no_output && !read_while_running {
-            assert!(matches!(
-                services.read_validated_output(running.run_id).await,
-                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-            ));
+            let error = services
+                .read_validated_output(running.run_id)
+                .await
+                .expect_err("empty failed output");
+            assert!(matches!(&error, Error::AgentRun { reason: AgentRunError::NoOutput { .. } }));
+            let surfaced = plan_review_error(&failed, error).expect("plan run lookup");
+            assert_eq!(surfaced.code(), "agent_run_failed");
+            let Error::AgentRun { reason: AgentRunError::RunFailed { run_id, failure } } = surfaced
+            else {
+                panic!("expected failed run cause");
+            };
+            assert_eq!(run_id, running.run_id.to_hex());
+            assert!(!failure.is_empty());
         }
         if expect_corrupt_output {
             assert!(matches!(

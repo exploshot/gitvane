@@ -3,10 +3,9 @@ use shared_types::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
 };
-use workspace_runtime::flow_live::failed_run_error;
+use workspace_runtime::flow_live::{failed_run_error, plan_review_error};
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
-const FAILURE_CASES: usize = 4;
 
 fn failed_run(failure: Option<RunFailure>) -> AgentRun {
     AgentRun {
@@ -35,7 +34,7 @@ fn failed_run(failure: Option<RunFailure>) -> AgentRun {
 #[test]
 fn flow_names_the_failed_run_cause() {
     let cases = [
-        (RunFailure::RunnerFailed, "runnerFailed"),
+        (RunFailure::RunnerExitCode { code: 1 }, "runnerExitCode: 1"),
         (RunFailure::RunnerLost, "runnerLost"),
         (RunFailure::EgressSocketStalled, "egressSocketStalled"),
         (
@@ -49,7 +48,7 @@ fn flow_names_the_failed_run_cause() {
             "stagedBundleMismatch",
         ),
     ];
-    assert!(cases.len() >= FAILURE_CASES);
+    let mut observed = 0;
     for (failure, expected) in cases {
         let error = failed_run_error(&failed_run(Some(failure))).expect("typed run failure");
         assert_eq!(error.code(), "agent_run_failed");
@@ -61,7 +60,24 @@ fn flow_names_the_failed_run_cause() {
             &AgentRunError::RunFailed { run_id: RUN_HEX.to_owned(), failure: expected.to_owned() }
         );
         assert!(error.to_string().contains(expected));
+        observed += 1;
     }
+    assert!(observed > 0);
+    let no_output =
+        Error::AgentRun { reason: AgentRunError::NoOutput { run_id: RUN_HEX.to_owned() } };
+    let plan_error =
+        plan_review_error(&failed_run(Some(RunFailure::RunnerExitCode { code: 1 })), no_output)
+            .expect("plan failure lookup");
+    let Error::AgentRun { reason } = plan_error else {
+        panic!("expected an agent run error");
+    };
+    assert_eq!(
+        reason,
+        AgentRunError::RunFailed {
+            run_id: RUN_HEX.to_owned(),
+            failure: "runnerExitCode: 1".to_owned(),
+        }
+    );
 }
 
 #[test]

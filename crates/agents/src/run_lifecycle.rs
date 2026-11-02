@@ -249,9 +249,10 @@ impl RunnerExitEvidence {
             Self::MicroVm(GuestExit::SubscriptionRefreshFailed) => {
                 RunFailure::SubscriptionRefreshFailed
             }
-            Self::MicroVm(
-                GuestExit::Code { .. } | GuestExit::Signal { .. } | GuestExit::Refused { .. },
-            ) => RunFailure::RunnerFailed,
+            Self::MicroVm(GuestExit::Code { code }) => RunFailure::RunnerExitCode { code },
+            Self::MicroVm(GuestExit::Signal { .. } | GuestExit::Refused { .. }) => {
+                RunFailure::RunnerFailed
+            }
             Self::MicroVm(GuestExit::Lost) | Self::Process(_) => RunFailure::RunnerLost,
         }
     }
@@ -1477,6 +1478,9 @@ pub fn apply_run_transition(
         (Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
+        (Running, RunTransition::Failed(RunFailure::RunnerExitCode { .. })) => {
+            (Failed, RunStepKind::GuestExit)
+        }
         (
             Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked
             | WaitingForAccount,

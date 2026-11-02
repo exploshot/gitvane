@@ -1448,6 +1448,11 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
             step,
             vec![
                 AgentArtifactWriteInput {
+                    kind: HISTORY_OUTPUT_KIND.to_owned(),
+                    bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                    created_at_ms: failed.run.updated_at_ms,
+                },
+                AgentArtifactWriteInput {
                     kind: HISTORY_STDERR_KIND.to_owned(),
                     bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
                     created_at_ms: failed.run.updated_at_ms,
@@ -1474,10 +1479,10 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         .expect("protected artifact overflow page");
     assert!(next.next_artifact_id.is_none());
     detail.artifacts.extend(next.artifacts);
-    assert_eq!(detail.artifacts.len(), capacity + 2);
+    assert_eq!(detail.artifacts.len(), capacity + 3);
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_OUTPUT_KIND).count(),
-        output_ids.len()
+        output_ids.len() + 1
     );
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND).count(),

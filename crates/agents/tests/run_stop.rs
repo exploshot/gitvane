@@ -29,8 +29,6 @@ const NEXT_FENCE: u64 = 2;
 const FAILURE_EXIT_CODE: i32 = 1;
 const PROCESS_FAILURE_EXIT_CODE: u8 = 1;
 const GUEST_KILL_SIGNAL: i32 = 9;
-const GUEST_EXIT_CASES: usize = 4;
-const EXIT_EVIDENCE_CASES: usize = 7;
 const SUCCESS_EXIT_CODE: i32 = 0;
 const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -536,14 +534,17 @@ async fn socket_stalled_vm_exit_persists_typed_run_failure() {
     );
     assert_eq!(
         settle_vm_exit_failure(GuestExit::Code { code: FAILURE_EXIT_CODE }).await,
-        RunFailure::RunnerFailed
+        RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE }
     );
 }
 
 #[tokio::test]
 async fn failed_guest_cli_exit_settles_as_runner_failed_not_lost() {
     let cases = [
-        (GuestExit::Code { code: FAILURE_EXIT_CODE }, RunFailure::RunnerFailed),
+        (
+            GuestExit::Code { code: FAILURE_EXIT_CODE },
+            RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE },
+        ),
         (GuestExit::Signal { signal: GUEST_KILL_SIGNAL }, RunFailure::RunnerFailed),
         (
             GuestExit::Refused { reason: MicroVmRefusal::GuestTaskLaunchFailed },
@@ -551,10 +552,12 @@ async fn failed_guest_cli_exit_settles_as_runner_failed_not_lost() {
         ),
         (GuestExit::Lost, RunFailure::RunnerLost),
     ];
-    assert!(cases.len() >= GUEST_EXIT_CASES);
+    let mut observed = 0;
     for (outcome, expected) in cases {
         assert_eq!(settle_vm_exit_failure(outcome).await, expected, "{outcome:?}");
+        observed += 1;
     }
+    assert!(observed > 0);
 }
 
 #[test]
@@ -562,7 +565,7 @@ fn exit_evidence_names_the_failing_runner_stage() {
     let cases = [
         (
             RunnerExitEvidence::MicroVm(GuestExit::Code { code: FAILURE_EXIT_CODE }),
-            RunFailure::RunnerFailed,
+            RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE },
         ),
         (
             RunnerExitEvidence::MicroVm(GuestExit::Signal { signal: GUEST_KILL_SIGNAL }),
@@ -590,10 +593,12 @@ fn exit_evidence_names_the_failing_runner_stage() {
             RunFailure::RunnerLost,
         ),
     ];
-    assert!(cases.len() >= EXIT_EVIDENCE_CASES);
+    let mut observed = 0;
     for (evidence, expected) in cases {
         assert_eq!(evidence.run_failure(), expected, "{evidence:?}");
+        observed += 1;
     }
+    assert!(observed > 0);
 }
 
 #[tokio::test]

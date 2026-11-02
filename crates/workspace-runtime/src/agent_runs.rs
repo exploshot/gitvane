@@ -696,6 +696,17 @@ async fn failure_artifacts(
         return Ok(None);
     };
     let mut artifacts = Vec::new();
+    let output = slot.value.lock().await;
+    if let Some(Ok(output)) = output.as_ref()
+        && !output.text().as_str().is_empty()
+    {
+        artifacts.push(AgentArtifactWriteInput {
+            kind: slot.artifact_kind.clone(),
+            bytes: output.text().as_str().as_bytes().to_vec(),
+            created_at_ms: now_ms()?,
+        });
+    }
+    drop(output);
     let stderr = slot.stderr_tail.lock().await.clone();
     if !stderr.is_empty() {
         let mut text = String::new();
@@ -3740,7 +3751,9 @@ impl RunServices {
                     let (output, raw_cli_output) = match result {
                         Ok((output, observed, terminal, raw_cli_output)) => {
                             *slot.limit_signals.lock().await = Some((observed, terminal));
-                            if let (Ok(output), Some(root)) = (&output, &slot.artifact_root) {
+                            if let (Ok(output), Some(root)) = (&output, &slot.artifact_root)
+                                && output.terminal() != RunTerminal::Failed
+                            {
                                 let persistence = async {
                                     crate::agent_history::AgentHistoryService::new(
                                         Arc::clone(&artifact_store),

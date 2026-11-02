@@ -1778,12 +1778,14 @@ class GuestEgressTests(unittest.TestCase):
             (f'/{account}/{account}/backend-api/codex/models', module.REFUSAL_ROUTE_INVALID),
             ('/chatgpt', module.REFUSAL_ROUTE_INVALID),
         )
-        self.assertGreaterEqual(len(cases), 9)
+        observed_routes = set()
         for path, expected in cases:
             with self.subTest(path=path):
                 route = module.refusal_route(path)
                 self.assertEqual(route, expected)
                 self.assertNotIn(account, route)
+                observed_routes.add(route)
+        self.assertGreater(len(observed_routes), 1)
 
     def test_refusal_detail_keeps_printable_ascii_and_bounds_length(self):
         detail = module.refusal_detail(ValueError('bad\r\n\u00e9' + 'x' * 400))

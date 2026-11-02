@@ -5,7 +5,7 @@ import {
 } from '@/constants/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 
-const EXPECTED_RUN_FAILURES = 46
+const EXPECTED_RUN_FAILURES = 47
 const STAGED_MISMATCH_PATH = '/worktree/.gitvane-conflict-bundle.json'
 const STAGED_MISMATCH_EXPECTED_SHA256 = '1'.repeat(64)
 const STAGED_MISMATCH_ACTUAL_SHA256 = '2'.repeat(64)
@@ -64,6 +64,7 @@ const EXPECTED_FAILURE_TEXT = {
   inboxProtocolRejected: ['running', 'inboxProtocolRejected'],
   runnerLost: ['running', 'runnerLost'],
   runnerFailed: ['running', 'runnerFailed'],
+  runnerExitCode: ['running', 'runnerFailed'],
   egressSocketStalled: ['running', 'egressSocketStalled'],
   limitAttemptsExhausted: ['running', 'limitAttemptsExhausted'],
   stopUnconfirmed: ['stopping', 'stopUnconfirmed'],
@@ -191,6 +192,11 @@ describe('agent run failure text', () => {
       if (code === 'stagedBundleMismatch') {
         expect(agentRunFailureText(STAGED_MISMATCH_FAILURE, 'failed'), code)
           .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${STAGED_MISMATCH_TEXT}`)
+        continue
+      }
+      if (code === 'runnerExitCode') {
+        expect(agentRunFailureText({ runnerExitCode: { code: 1 } }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.runnerExitCode(1)}`)
         continue
       }
       expect(agentRunFailureText(code as AgentRun['failure'], 'failed'), code)

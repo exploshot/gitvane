@@ -104,11 +104,7 @@ fn unknown_event(bytes: &[u8]) -> Error {
     })
 }
 
-fn field<'a>(
-    value: &'a Value,
-    record: AgentStreamRecord,
-    name: AgentStreamField,
-) -> Result<&'a str> {
+fn field(value: &Value, record: AgentStreamRecord, name: AgentStreamField) -> Result<&str> {
     value.get(name.as_str()).and_then(Value::as_str).ok_or_else(|| field_rejected(record, name))
 }
 

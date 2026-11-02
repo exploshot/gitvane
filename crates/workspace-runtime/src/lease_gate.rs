@@ -137,8 +137,37 @@ struct Guard {
 struct CleanupMutationGuard {
     admission: Arc<RepositoryAdmission>,
     reservation: RepositoryMutationPermit,
-    lock: File,
+    lock: CleanupDirectoryLock,
     barrier: RepositoryLeaseAcquisitionBarrier,
+}
+struct CleanupDirectoryLock {
+    file: File,
+    released: bool,
+}
+impl CleanupDirectoryLock {
+    fn new(file: File) -> Self {
+        Self { file, released: false }
+    }
+
+    fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
+        self.file.metadata()
+    }
+
+    fn release(mut self) -> Result<(), Error> {
+        flock(&self.file, FlockOperation::Unlock)
+            .map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        self.released = true;
+        Ok(())
+    }
+}
+impl Drop for CleanupDirectoryLock {
+    fn drop(&mut self) {
+        if !self.released
+            && let Err(error) = flock(&self.file, FlockOperation::Unlock)
+        {
+            eprintln!("repository cleanup directory unlock failed: {error}");
+        }
+    }
 }
 
 impl MutationGuard for CleanupMutationGuard {
@@ -148,8 +177,7 @@ impl MutationGuard for CleanupMutationGuard {
 
     fn release(self: Box<Self>) -> Result<(), Error> {
         let CleanupMutationGuard { lock, barrier, reservation, .. } = *self;
-        let directory = flock(&lock, FlockOperation::Unlock)
-            .map_err(|_| Error::RepositoryLeaseStateUnavailable);
+        let directory = lock.release();
         let lease = barrier.release().map_err(|_| Error::RepositoryLeaseStateUnavailable);
         drop(reservation);
         directory.and(lease)
@@ -308,6 +336,7 @@ impl MutationAdmission for LeaseMutationAdmission {
             Err(Errno::WOULDBLOCK) => return Err(Error::AgentLeaseAdvisoryBusy),
             Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
         }
+        let lock = CleanupDirectoryLock::new(lock);
         let locked = lock.metadata().map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
         let current =
             std::fs::metadata(path).map_err(|_| Error::RepositoryLeaseStateUnavailable)?;

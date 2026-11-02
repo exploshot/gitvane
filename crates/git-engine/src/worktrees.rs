@@ -1226,10 +1226,11 @@ fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
 pub(crate) fn cleanup_target_is_live(
     repo: &Repository,
     checkout: Option<&Path>,
+    branch_name: Option<&str>,
 ) -> Result<bool, Error> {
     let names = repo.worktrees().map_err(|error| git_err(REMOVE_OPERATION, error))?;
     let mut registered_names = HashSet::new();
-    let mut matched = checkout.is_none();
+    let mut matched = checkout.is_none() && branch_name.is_some();
     for name in names.iter() {
         let name = name
             .map_err(|error| git_err(REMOVE_OPERATION, error))?
@@ -1241,8 +1242,19 @@ pub(crate) fn cleanup_target_is_live(
         if checkout.is_some_and(|checkout| checkout != path) {
             continue;
         }
-        matched = true;
         let record = worktree_record(repo, &registration)?;
+        if checkout.is_none()
+            && branch_name.is_some_and(|branch| record.branch_name.as_deref() != Some(branch))
+        {
+            if record.branch_name.is_none() && record.unavailable_reason.is_some() {
+                return Ok(false);
+            }
+            continue;
+        }
+        matched = true;
+        if branch_name.is_some_and(|branch| record.branch_name.as_deref() != Some(branch)) {
+            return Ok(false);
+        }
         if record.unavailable_reason.is_some() || record.branch_name.is_none() {
             return Ok(false);
         }

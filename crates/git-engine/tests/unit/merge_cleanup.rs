@@ -2343,7 +2343,7 @@ fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
 
 #[cfg(unix)]
 #[test]
-fn remove_with_branch_keeps_unrecorded_missing_worktree_reservations() {
+fn remove_with_branch_ignores_unrelated_missing_worktree_reservations() {
     let (fixture, unrelated, request) = attached_cleanup_removal_fixture();
     std::fs::write(&fixture.pointer, b"{").expect("corrupt pointer");
     let commit = fixture.repo.head().expect("HEAD").peel_to_commit().expect("commit");
@@ -2358,18 +2358,21 @@ fn remove_with_branch_keeps_unrecorded_missing_worktree_reservations() {
     let tip = commit.id();
     let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
 
-    let error = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-        .expect_err("cleanup proof cannot exempt an ordinary missing worktree");
+    let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
+        .expect("unrelated missing worktree does not block branch removal");
 
-    assert!(matches!(error, shared_errors::Error::WorktreeRemovalPartiallySucceeded { detail, .. }
-        if detail.contains("worktree reservation state could not be verified")
-            && detail.contains("Missing")));
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert_eq!(
+        result.cleanup_recovery[0].status,
+        shared_types::StagedPathStatus::RequiresAttention
+    );
     assert!(!unrelated.exists());
+    assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_err());
     assert_eq!(
         fixture
             .repo
-            .find_branch("unrelated", git2::BranchType::Local)
-            .expect("preserved target branch")
+            .find_branch("unrecorded", git2::BranchType::Local)
+            .expect("unrelated missing branch")
             .get()
             .target(),
         Some(tip)

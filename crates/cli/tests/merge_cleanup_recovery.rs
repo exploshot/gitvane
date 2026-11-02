@@ -361,8 +361,11 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
     let affected = add_worktree(&fixture, AFFECTED_BRANCH);
     create_contained_branch(&fixture, UNRELATED_BRANCH);
     let unrelated = add_worktree(&fixture, UNRELATED_BRANCH);
+    create_contained_branch(&fixture, STALE_CHECKOUT);
+    let missing = add_worktree(&fixture, STALE_CHECKOUT);
+    std::fs::remove_dir_all(&missing).unwrap();
     let worktree_population = fixture.repo.worktrees().unwrap().len();
-    assert!(worktree_population >= 2);
+    assert!(worktree_population >= 3);
     let report = json(&fixture, &fixture.path, &["branch", "hygiene"]);
     let entries = report["result"]["entries"].as_array().unwrap();
     assert!(entries.len() >= worktree_population);
@@ -430,8 +433,10 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
     assert!(pointer.is_file());
     assert!(fixture.repo.find_branch(AFFECTED_BRANCH, BranchType::Local).is_ok());
     assert!(fixture.repo.find_branch(UNRELATED_BRANCH, BranchType::Local).is_err());
+    assert!(fixture.repo.find_branch(STALE_CHECKOUT, BranchType::Local).is_ok());
     assert!(!unrelated.exists());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), worktree_population - 1);
+    assert!(fixture.repo.find_worktree(STALE_CHECKOUT).is_ok());
 }
 
 #[test]
@@ -452,9 +457,12 @@ fn unknown_cleanup_scope_reports_recovery_and_allows_both_worktree_removal_modes
         configure_integration_base(&fixture);
         create_contained_branch(&fixture, LANDED_BRANCH);
         let worktree = add_worktree(&fixture, LANDED_BRANCH);
+        create_contained_branch(&fixture, STALE_CHECKOUT);
+        let missing = add_worktree(&fixture, STALE_CHECKOUT);
+        std::fs::remove_dir_all(&missing).unwrap();
         let pointer = unknown_scope_pointer(&fixture);
         let registrations = fixture.repo.worktrees().unwrap().len();
-        assert!(registrations >= 1);
+        assert!(registrations >= 2);
         let mut arguments = vec!["worktree", "remove", worktree.to_str().unwrap()];
         if with_branch {
             arguments.push("--with-branch");
@@ -469,6 +477,8 @@ fn unknown_cleanup_scope_reports_recovery_and_allows_both_worktree_removal_modes
             fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_ok(),
             !with_branch
         );
+        assert!(fixture.repo.find_worktree(STALE_CHECKOUT).is_ok());
+        assert!(fixture.repo.find_branch(STALE_CHECKOUT, BranchType::Local).is_ok());
         removed += 1;
     }
     assert_eq!(removed, 2);
@@ -481,9 +491,12 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
     create_contained_branch(&fixture, LANDED_BRANCH);
     let worktree = add_worktree(&fixture, LANDED_BRANCH);
     create_contained_branch(&fixture, SECOND_LANDED_BRANCH);
+    create_contained_branch(&fixture, STALE_CHECKOUT);
+    let missing = add_worktree(&fixture, STALE_CHECKOUT);
+    std::fs::remove_dir_all(&missing).unwrap();
     let pointer = unknown_scope_pointer(&fixture);
     let registrations = fixture.repo.worktrees().unwrap().len();
-    assert!(registrations >= 1);
+    assert!(registrations >= 2);
     let branches = [LANDED_BRANCH, SECOND_LANDED_BRANCH];
     let report = json(&fixture, &fixture.path, &["branch", "hygiene"]);
     let base_ref = report["result"]["baseRefName"].as_str().unwrap();
@@ -504,7 +517,7 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
     let result = &reply["result"];
     assert_recovery(result, &pointer, &fixture.path);
     let removed = result["removed"].as_array().unwrap();
-    assert_eq!(removed.len(), branches.len() + registrations);
+    assert_eq!(removed.len(), branches.len() + 1);
     for branch in branches {
         assert!(
             removed
@@ -513,22 +526,17 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
         );
         assert!(fixture.repo.find_branch(branch, BranchType::Local).is_err());
     }
-    assert_eq!(
-        result["skipped"],
-        serde_json::json!([{
-            "branchName": base_branch,
-            "code": "base",
-            "reason": "base",
-            "skipReason": "base"
-        }]),
-        "{reply}"
-    );
     let skipped = result["skipped"].as_array().unwrap();
-    for candidate in candidates {
-        assert!(
-            !skipped.iter().any(|skip| skip["branchName"] == candidate["branchName"]),
-            "{reply}"
-        );
+    assert!(skipped.len() >= 2);
+    assert!(skipped.iter().any(|skip| {
+        skip["branchName"] == base_branch
+            && skip["code"] == "base"
+            && skip["reason"] == "base"
+            && skip["skipReason"] == "base"
+    }));
+    assert!(skipped.iter().any(|skip| skip["branchName"] == STALE_CHECKOUT));
+    for branch in branches {
+        assert!(!skipped.iter().any(|skip| skip["branchName"] == branch), "{reply}");
     }
     assert_eq!(result["report"]["baseRefName"], base_ref);
     assert_eq!(result["report"]["baseTipOid"], base_tip.to_string());
@@ -537,4 +545,6 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
     assert!(fixture.path.join(common::TRACKED).is_file());
     assert!(!worktree.exists());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations - 1);
+    assert!(fixture.repo.find_worktree(STALE_CHECKOUT).is_ok());
+    assert!(fixture.repo.find_branch(STALE_CHECKOUT, BranchType::Local).is_ok());
 }

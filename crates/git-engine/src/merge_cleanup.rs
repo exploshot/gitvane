@@ -1915,7 +1915,9 @@ impl MergeCleanupRecovery {
             if same_checkout || same_branch || unknown_branch {
                 return Err(error.clone());
             }
-            if !scope.validated && !crate::worktrees::cleanup_target_is_live(repo, checkout)? {
+            if !scope.validated
+                && !crate::worktrees::cleanup_target_is_live(repo, checkout, branch_name)?
+            {
                 return Err(error.clone());
             }
         }

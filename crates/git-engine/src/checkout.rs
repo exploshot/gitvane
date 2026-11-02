@@ -275,6 +275,15 @@ fn delete_branch_internal(
         for worktree in &worktrees {
             if let Some(reason) = &worktree.unavailable_reason {
                 #[cfg(unix)]
+                if recovery.is_some()
+                    && worktree
+                        .branch_name
+                        .as_deref()
+                        .is_some_and(|branch| branch != request.branch_name)
+                {
+                    continue;
+                }
+                #[cfg(unix)]
                 if *reason == shared_types::WorktreeUnavailableReason::Missing
                     && let Some(recovery) = recovery
                     && let Some(branch_name) = &worktree.branch_name

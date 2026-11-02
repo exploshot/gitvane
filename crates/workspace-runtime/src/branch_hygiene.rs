@@ -84,6 +84,7 @@ pub enum BranchCleanupSkipReason {
     StatusUnavailable,
     MultipleWorktrees,
     TipUnavailable,
+    Refused(String),
 }
 
 impl fmt::Display for BranchCleanupSkipReason {
@@ -103,6 +104,7 @@ impl fmt::Display for BranchCleanupSkipReason {
             Self::StatusUnavailable => "status unavailable",
             Self::MultipleWorktrees => "multiple worktrees",
             Self::TipUnavailable => "tip unavailable",
+            Self::Refused(reason) => reason,
         };
         formatter.write_str(reason)
     }
@@ -125,6 +127,7 @@ impl BranchCleanupSkipReason {
             Self::StatusUnavailable => "statusUnavailable",
             Self::MultipleWorktrees => "multipleWorktrees",
             Self::TipUnavailable => "tipUnavailable",
+            Self::Refused(_) => "refused",
         }
     }
 }

@@ -12,6 +12,10 @@ use shared_types::{
     CommitNode, CommitRange, ContextTargetState, HistoryIndexStatus, MessageAvailability,
     MessageWarning, Signature,
 };
+use workspace_runtime::branch_hygiene::{
+    BranchCleanupPreparation, DEFAULT_FRESH_GRACE, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS,
+    MIN_STALE_AFTER_DAYS,
+};
 use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -88,18 +92,35 @@ fn owner_gap_read_accepts_typed_repository_loss_with_valid_reason() {
 
 #[test]
 fn non_indexed_remote_reads_preserve_their_typed_results() {
+    let report = shared_types::BranchHygieneReport {
+        base_ref: "HEAD".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "tip".to_owned(),
+        entries: Vec::new(),
+        health: None,
+    };
     let cases = [
         (
             ReadOperation::BranchHygiene {
                 base_ref: "HEAD".to_owned(),
-                stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+                stale_after_days: DEFAULT_STALE_AFTER_DAYS,
             },
-            ReadResult::BranchHygiene(shared_types::BranchHygieneReport {
+            ReadResult::BranchHygiene(report.clone()),
+        ),
+        (
+            ReadOperation::PrepareBranchCleanup {
                 base_ref: "HEAD".to_owned(),
-                base_ref_name: "refs/heads/main".to_owned(),
-                base_tip_oid: "tip".to_owned(),
-                entries: Vec::new(),
-                health: None,
+                stale_after_days: DEFAULT_STALE_AFTER_DAYS,
+                include_ignored: true,
+                fresh_grace: DEFAULT_FRESH_GRACE,
+                leased_paths: std::collections::HashSet::new(),
+                dry_run: true,
+            },
+            ReadResult::PrepareBranchCleanup(BranchCleanupPreparation {
+                report,
+                decisions: Vec::new(),
+                worktree_logical_bytes: std::collections::HashMap::new(),
+                measurement_errors: std::collections::HashMap::new(),
             }),
         ),
         (
@@ -114,6 +135,14 @@ fn non_indexed_remote_reads_preserve_their_typed_results() {
     for (request, response) in cases {
         assert!(response.validate_indexed_history(&request).is_ok());
         assert!(ReadResult::Tags(Vec::new()).validate_indexed_history(&request).is_err());
+        let remote_request = request.remote_history_request().unwrap();
+        assert_eq!(
+            serde_json::to_value(&remote_request).unwrap(),
+            serde_json::to_value(&request).unwrap()
+        );
+        let expected_response = serde_json::to_value(&response).unwrap();
+        let settled = response.settle_remote_history(&request).unwrap();
+        assert_eq!(serde_json::to_value(&settled).unwrap(), expected_response);
     }
 }
 
@@ -756,6 +785,33 @@ fn five_index_operations_round_trip_with_real_populated_payloads_and_decimal_env
 }
 #[test]
 fn indexed_request_limits_and_unknown_or_duplicate_fields_are_refused() {
+    let thresholds = [
+        (MIN_STALE_AFTER_DAYS - 1, false),
+        (MIN_STALE_AFTER_DAYS, true),
+        (DEFAULT_STALE_AFTER_DAYS, true),
+        (MAX_STALE_AFTER_DAYS, true),
+        (MAX_STALE_AFTER_DAYS + 1, false),
+    ];
+    let mut observed_thresholds = Vec::new();
+    for (stale_after_days, valid) in thresholds {
+        let operations = [
+            ReadOperation::BranchHygiene { base_ref: "HEAD".to_owned(), stale_after_days },
+            ReadOperation::PrepareBranchCleanup {
+                base_ref: "HEAD".to_owned(),
+                stale_after_days,
+                include_ignored: true,
+                fresh_grace: DEFAULT_FRESH_GRACE,
+                leased_paths: std::collections::HashSet::new(),
+                dry_run: true,
+            },
+        ];
+        for operation in operations {
+            assert_eq!(operation.validate_indexed_history().is_ok(), valid);
+            assert_eq!(operation.remote_history_request().is_ok(), valid);
+            observed_thresholds.push((operation.command_name(), stale_after_days));
+        }
+    }
+    assert_eq!(observed_thresholds.len(), 10);
     let raw = [
         r#"{"operation":"commitRange","parameters":{"snapshot":"snapshot","start":0,"count":0}}"#,
         r#"{"operation":"commitRange","parameters":{"snapshot":"snapshot","start":0,"count":5001}}"#,

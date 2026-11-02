@@ -106,6 +106,7 @@ pub use agent_worktrees::{
     remove_clean_agent_worktree, validate_agent_worktree_directory,
 };
 pub use branch_fast_forward::fast_forward_branch;
+pub use branch_hygiene::protected_worktree_base_branches;
 pub use branch_integration::{
     abort_branch_integration_merge, abort_branch_integration_rebase,
     continue_branch_integration_merge, continue_branch_integration_rebase,
@@ -213,15 +214,15 @@ pub use merge::{
     structurally_resolved_merge_paths,
 };
 pub use merge_cleanup::{
-    BranchCleanupCondition, MergeCleanupCandidate, cleanup_branch, cleanup_merged_branch,
-    clear_merge_cleanup_record, merge_cleanup_candidate, read_merge_cleanup_record,
-    record_merge_cleanup, validate_merge_cleanup_branch,
+    BranchCleanupCondition, MergeCleanupCandidate, MergeCleanupMovePhase, cleanup_branch,
+    cleanup_branch_with_recovery_move, cleanup_merged_branch, clear_merge_cleanup_record,
+    merge_cleanup_candidate, read_merge_cleanup_record, record_merge_cleanup,
+    validate_merge_cleanup_branch,
 };
 #[cfg(unix)]
 pub use merge_cleanup::{
-    MergeCleanupMovePhase, cleanup_branch_with_recovery_move, merge_cleanup_journal_path,
-    move_merge_cleanup_recovery_with, recovery_checkout_with, remove_merge_cleanup_snapshot_with,
-    stage_merge_cleanup_worktree_with,
+    merge_cleanup_journal_path, move_merge_cleanup_recovery_with, recovery_checkout_with,
+    remove_merge_cleanup_snapshot_with, stage_merge_cleanup_worktree_with,
 };
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,

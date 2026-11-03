@@ -1633,9 +1633,13 @@ impl RunServices {
             }
         };
         if let Some(cause) = invalid_cause {
-            let artifacts =
-                failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
-                    .await?;
+            let artifacts = failure_artifacts(
+                &entry.output_slot,
+                entry.handle.as_ref(),
+                current.run.run_id,
+                &HashMap::new(),
+            )
+            .await?;
             self.terminal_transition_with_artifacts(
                 current,
                 RunTransition::Failed(RunFailure::OutputInvalid { cause }),

@@ -21,7 +21,6 @@ const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
-const CLI_NAME: &str = "gv";
 const LAUNCH_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
 const LAUNCH_EXEC_POLL_INTERVAL: Duration = Duration::from_millis(10);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;

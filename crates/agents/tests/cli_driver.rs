@@ -10,7 +10,7 @@ use agents::{
     MAX_CLI_STREAM_RECORDS, ModelAccount, PoolAdmission, PoolPackage, PoolSwitchOutcome,
     cli_record_retention, completed_session_from_cli_output, final_agent_reply,
     limited_session_from_cli_output, reported_usage_from_cli_output,
-    terminal_limit_signal_from_cli_output,
+    terminal_limit_signal_from_cli_output, unknown_cli_event_sha256,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -1293,6 +1293,17 @@ fn compacted_cli_sequence_rejects_unknown_first_record_with_digest() -> Result<(
     assert!(!message.contains("cli-event-secret"));
     assert!(!message.contains("future.event"));
     Ok(())
+}
+
+#[test]
+fn unknown_first_cli_record_retains_its_digest() {
+    let record = UNKNOWN_FIXTURE.trim().as_bytes();
+    let sha256: String = Sha256::digest(record).iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut sequence = CliRecordSequence::new();
+    let error = sequence.push(record).expect_err("unknown first record");
+    assert_eq!(unknown_cli_event_sha256(&error, record), Some(sha256.clone()));
+    assert!(error.to_string().contains(&sha256));
+    assert!(!error.to_string().contains("cli-event-secret"));
 }
 
 #[test]

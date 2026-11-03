@@ -95,7 +95,17 @@ pub enum AgentRunError {
     RandomUnavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentRunOutputInvalidCause {
     #[error("output exceeds the text budget")]
     TextBudget,
@@ -110,7 +120,10 @@ pub enum AgentRunOutputInvalidCause {
     #[error("a CLI record is malformed")]
     CliRecordMalformed,
     #[error("guest output was truncated by {dropped_bytes} bytes")]
-    GuestOutputTruncated { dropped_bytes: u64 },
+    GuestOutputTruncated {
+        #[serde(rename = "droppedBytes")]
+        dropped_bytes: u64,
+    },
     #[error("guest output exceeded the frame limit")]
     FrameLimitExceeded,
     #[error("egress to {host} was denied")]

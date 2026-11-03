@@ -3,7 +3,9 @@ use crate::agent_tooling::{valid_tool_oid, valid_tool_text};
 use crate::{AgentProposalDraftRef, Worktree};
 use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, AgentRunRequestField, Error, Result};
+use shared_errors::{
+    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, Error, Result,
+};
 use specta::Type;
 use std::fmt;
 use std::marker::PhantomData;
@@ -325,6 +327,9 @@ pub enum RunFailure {
     },
     RunnerLost,
     RunnerFailed,
+    OutputInvalid {
+        cause: Box<AgentRunOutputInvalidCause>,
+    },
     EgressSocketStalled,
     LimitAttemptsExhausted,
     StopUnconfirmed,
@@ -942,6 +947,7 @@ pub struct AgentRunEvent {
     pub state: RunState,
     pub revision: u64,
     pub sequence: u64,
+    pub failure: Option<RunFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

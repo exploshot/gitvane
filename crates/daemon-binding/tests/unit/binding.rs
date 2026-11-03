@@ -456,6 +456,7 @@ use std::time::Duration;
 use workspace_runtime::repository_scope::{GrantSource, repository_identity_from_directory};
 const DEADLINE: Duration = Duration::from_secs(10);
 const FLOW_STOP_RPC_DEADLINE: Duration = Duration::from_secs(5);
+const SESSION_CLOSE_QUIET: Duration = Duration::from_millis(300);
 const FLOW_STOP_COMPLETED_OUTCOME: &str = "completed";
 const REVOCATION_WAIT: Duration = Duration::from_millis(50);
 const CLONE_FIXTURE_URL: &str = "https://127.0.0.1:1/repo.git";
@@ -1095,8 +1096,11 @@ async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
         cancellation_started: Notify::new(),
         release: Notify::new(),
     });
-    let runner =
-        Arc::new(GrantedFlowRunner { inner: blocked.clone(), bound, _operation: operation });
+    let runner = Arc::new(DaemonFlowRunner {
+        inner: blocked.clone(),
+        lifecycle: Arc::clone(&binding.lifecycle),
+        operation,
+    });
     let service = FlowService::new(Arc::clone(&store), runner);
     let execution = service
         .start_remote(
@@ -1133,6 +1137,60 @@ async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
     assert_eq!(
         store.get_flow_execution(execution.id).await.unwrap().state,
         shared_types::flow::FlowExecutionState::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn closing_the_client_session_keeps_an_admitted_flow_running() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-flow-detached-driver");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let bound = binding.capture_grant(&session.session_id, &session.incarnation, &grant).unwrap();
+    let operation = GrantOperation::begin(Arc::clone(&bound.grant)).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let blocked = Arc::new(PendingFlowCancellation {
+        entered: Notify::new(),
+        cancellation_started: Notify::new(),
+        release: Notify::new(),
+    });
+    let runner = Arc::new(DaemonFlowRunner {
+        inner: blocked.clone(),
+        lifecycle: Arc::clone(&binding.lifecycle),
+        operation,
+    });
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let execution = service
+        .start_remote(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: std::fs::canonicalize(root.path())
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+                title: "Implement issue".to_owned(),
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    drop(service);
+    tokio::time::timeout(DEADLINE, blocked.entered.notified()).await.unwrap();
+    drop(bound);
+    binding.close_session(&session.session_id).unwrap();
+    assert!(
+        tokio::time::timeout(SESSION_CLOSE_QUIET, blocked.cancellation_started.notified())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        store.get_flow_execution(execution.id).await.unwrap().state,
+        shared_types::flow::FlowExecutionState::Running
     );
 }
 

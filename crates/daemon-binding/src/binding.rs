@@ -267,6 +267,7 @@ struct Grant {
     operations: AtomicUsize,
     operations_drained: Notify,
     revoked: Cancellation,
+    withdrawn: Cancellation,
     label: Option<ProtocolText>,
 }
 
@@ -302,25 +303,26 @@ impl Drop for GrantOperation {
     }
 }
 
-struct GrantedFlowRunner {
+struct DaemonFlowRunner {
     inner: Arc<dyn FlowNodeRunner>,
-    bound: BoundRepository,
-    _operation: GrantOperation,
+    lifecycle: Arc<Lifecycle>,
+    operation: GrantOperation,
 }
 
-impl FlowNodeRunner for GrantedFlowRunner {
+impl FlowNodeRunner for DaemonFlowRunner {
     fn admit_repository(&self, repository_path: &str) -> Result<()> {
-        self.bound.checkpoint()?;
+        if self.cancel_requested() {
+            return Err(grant_unavailable());
+        }
         self.inner.admit_repository(repository_path)
     }
 
     fn cancel_requested(&self) -> bool {
-        !self.bound.session.active.load(Ordering::Acquire)
-            || !self.bound.grant.active.load(Ordering::Acquire)
+        self.lifecycle.closed.load(Ordering::Acquire) || self.operation.grant.withdrawn.requested()
     }
 
     fn revoked<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        Box::pin(self.bound.revoked())
+        Box::pin(self.operation.grant.withdrawn.cancelled())
     }
 
     fn execute<'a>(
@@ -1436,6 +1438,7 @@ impl DaemonReadBinding {
             operations: AtomicUsize::new(0),
             operations_drained: Notify::new(),
             revoked: Cancellation::default(),
+            withdrawn: Cancellation::default(),
             label: None,
         });
         grants.insert(id.clone(), Arc::clone(&grant));
@@ -1459,6 +1462,7 @@ impl DaemonReadBinding {
             let mut grants = lock(&session.grants)?;
             ensure_active(&session)?;
             let Some(grant) = grants.get(grant_id).cloned() else { return Ok(false) };
+            grant.withdrawn.request();
             let workers = cancel_workers(&session, Some(grant_id), Some(&grant));
             grants.remove(grant_id);
             (grant, workers?)
@@ -1780,7 +1784,7 @@ impl DaemonReadBinding {
                     self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
                         Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
                     });
-                let runner = Arc::new(GrantedFlowRunner {
+                let runner = Arc::new(DaemonFlowRunner {
                     inner: Arc::new(
                         LiveFlowRunner::new(runs, Arc::clone(&store), guest)
                             .with_repository_admission(
@@ -1788,11 +1792,8 @@ impl DaemonReadBinding {
                                 Arc::clone(&grant.admission),
                             ),
                     ),
-                    bound: BoundRepository {
-                        session: Arc::clone(&session),
-                        grant: Arc::clone(&grant),
-                    },
-                    _operation: GrantOperation::begin(Arc::clone(&grant))?,
+                    lifecycle: Arc::clone(&self.lifecycle),
+                    operation: GrantOperation::begin(Arc::clone(&grant))?,
                 });
                 let service = FlowService::new(Arc::clone(&store), runner);
                 match operation {
@@ -2760,6 +2761,7 @@ impl ReadHandler for DaemonReadBinding {
                         operations: AtomicUsize::new(0),
                         operations_drained: Notify::new(),
                         revoked: Cancellation::default(),
+                        withdrawn: Cancellation::default(),
                         label: Some(label.clone()),
                     }),
                 )

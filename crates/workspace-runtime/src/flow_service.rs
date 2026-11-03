@@ -328,13 +328,13 @@ impl FlowService {
         }
     }
 
-    async fn unavailable_execution(&self, id: String) -> Result<FlowExecution> {
+    async fn unavailable_execution(&self, id: String, cause: &Error) -> Result<FlowExecution> {
         let mut execution = self.store.get_flow_execution(id).await?;
         if execution.state == FlowExecutionState::Unavailable {
             return Ok(execution);
         }
         let expected_revision = execution.revision;
-        flow_execution::unavailable(&mut execution, now_ms()?)?;
+        flow_execution::unavailable_because(&mut execution, cause, now_ms()?)?;
         self.store.update_flow_execution(execution, expected_revision).await
     }
 
@@ -345,21 +345,22 @@ impl FlowService {
     ) -> Result<FlowExecution> {
         match driven {
             Ok(()) => Ok(execution),
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
-                self.unavailable_execution(execution.id).await
-            }
-            Err(Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
+            Err(
+                error
+                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
+            ) => self.unavailable_execution(execution.id, &error).await,
+            Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                 if self.runner.cancel_requested() {
-                    return self.unavailable_execution(execution.id).await;
+                    return self.unavailable_execution(execution.id, &error).await;
                 }
                 match self.runner.admit_repository(&execution.package.repository_path) {
                     Ok(()) => Err(rejected(FlowRejection::ExecutionChanged)),
                     Err(
-                        Error::RepositoryPathUnavailable { .. }
+                        cause @ (Error::RepositoryPathUnavailable { .. }
                         | Error::RepositoryNotFound { .. }
                         | Error::RepositoryNotInSession { .. }
-                        | Error::RemoteGrantRevoked,
-                    ) => self.unavailable_execution(execution.id).await,
+                        | Error::RemoteGrantRevoked),
+                    ) => self.unavailable_execution(execution.id, &cause).await,
                     Err(error) => Err(error),
                 }
             }
@@ -367,7 +368,7 @@ impl FlowService {
                 tracing::error!(%error, execution_id = %execution.id, "{REMOTE_FLOW_FAILED}");
                 let persisted = self.store.get_flow_execution(execution.id).await?;
                 if persisted.state == FlowExecutionState::Running {
-                    self.unavailable_execution(persisted.id).await
+                    self.unavailable_execution(persisted.id, &error).await
                 } else {
                     Err(error)
                 }
@@ -630,8 +631,11 @@ impl FlowService {
         }
         match self.runner.admit_repository(&pending.package.repository_path) {
             Ok(()) => {}
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
-                return self.unavailable_execution(id).await;
+            Err(
+                error
+                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
+            ) => {
+                return self.unavailable_execution(id, &error).await;
             }
             Err(error) => return Err(error),
         }
@@ -792,8 +796,11 @@ impl FlowService {
         }
         match self.runner.admit_repository(&execution.package.repository_path) {
             Ok(()) => {}
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
-                return self.unavailable_execution(execution.id).await;
+            Err(
+                error
+                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
+            ) => {
+                return self.unavailable_execution(execution.id, &error).await;
             }
             Err(error) => return Err(error),
         }

@@ -653,8 +653,27 @@ pub fn stop(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
 }
 
 pub fn unavailable(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
-    if execution.state == FlowExecutionState::Unavailable {
+    if !settles_unavailable(execution)? {
         return Ok(());
+    }
+    execution.state = FlowExecutionState::Unavailable;
+    change_node(execution, FlowNodeState::Failed, None, now_ms)
+}
+
+pub fn unavailable_because(
+    execution: &mut FlowExecution,
+    cause: &Error,
+    now_ms: i64,
+) -> Result<()> {
+    if !settles_unavailable(execution)? {
+        return Ok(());
+    }
+    fail_node(execution, cause, now_ms)
+}
+
+fn settles_unavailable(execution: &FlowExecution) -> Result<bool> {
+    if execution.state == FlowExecutionState::Unavailable {
+        return Ok(false);
     }
     if matches!(
         execution.state,
@@ -662,8 +681,7 @@ pub fn unavailable(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
     ) {
         return Err(rejected(FlowRejection::Checkpoint));
     }
-    execution.state = FlowExecutionState::Unavailable;
-    change_node(execution, FlowNodeState::Failed, None, now_ms)
+    Ok(true)
 }
 
 pub fn interrupt(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {

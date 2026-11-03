@@ -11,6 +11,7 @@ pub struct Programme {
     pub revision: i64,
     pub content_hash: String,
     pub repository_ids: Vec<String>,
+    pub agent_questions_enabled: bool,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }
@@ -185,6 +186,26 @@ pub struct ProgrammeQuestion {
     pub recommendation_note: Option<String>,
     pub required: bool,
     pub content_hash: String,
+    pub source: ProgrammeQuestionSource,
+    pub rule_id: Option<String>,
+    pub state: ProgrammeQuestionState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgrammeQuestionSource {
+    Rule,
+    Manual,
+    Agent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgrammeQuestionState {
+    Open,
+    Suggested,
+    Answered,
+    Withdrawn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -240,4 +261,87 @@ pub struct ProgrammeSnapshot {
     pub approvals: Vec<ProgrammeApproval>,
     pub read_marks: Vec<ProgrammeReadMark>,
     pub build_window: Option<ProgrammeBuildWindow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeQuestionCount {
+    pub pr_id: Option<String>,
+    pub open_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeQuestionList {
+    pub questions: Vec<ProgrammeQuestion>,
+    pub counts: Vec<ProgrammeQuestionCount>,
+    pub revision: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeQuestionMutation {
+    pub question: ProgrammeQuestion,
+    pub decision: Option<ProgrammeDecision>,
+    pub revision: i64,
+    pub pr_content_hash: Option<String>,
+    pub repository_state: Option<ProgrammeRepositoryState>,
+    pub counts: Vec<ProgrammeQuestionCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeAskRequest {
+    pub programme_id: String,
+    pub pr_id: Option<String>,
+    pub prompt: String,
+    pub options: Vec<String>,
+    pub recommended_option_index: Option<u32>,
+    pub recommendation_note: Option<String>,
+    pub required: bool,
+    pub expected_revision: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeAnswerRequest {
+    pub programme_id: String,
+    pub pr_id: Option<String>,
+    pub question_id: String,
+    pub option_id: String,
+    pub note: Option<String>,
+    pub expected_revision: i64,
+    pub expected_question_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeQuestionTransitionRequest {
+    pub programme_id: String,
+    pub pr_id: Option<String>,
+    pub question_id: String,
+    pub expected_revision: i64,
+    pub expected_question_hash: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgrammeSuggestionResolution {
+    Accept,
+    Dismiss,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeSuggestionResolutionRequest {
+    pub transition: ProgrammeQuestionTransitionRequest,
+    pub resolution: ProgrammeSuggestionResolution,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeAgentQuestionsRequest {
+    pub programme_id: String,
+    pub enabled: bool,
+    pub expected_revision: i64,
 }

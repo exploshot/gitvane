@@ -114,6 +114,8 @@ mod pr_parity;
 mod pr_review_tab;
 #[path = "../preview.rs"]
 mod preview;
+#[path = "../programme.rs"]
+mod programme;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
 #[path = "../provider_review.rs"]

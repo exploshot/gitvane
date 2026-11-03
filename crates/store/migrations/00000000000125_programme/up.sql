@@ -79,11 +79,10 @@ CREATE TABLE programme_approval (
 ) STRICT;
 
 CREATE TABLE programme_read_mark (
-    pr_id TEXT NOT NULL REFERENCES programme_pr(id) ON DELETE CASCADE,
+    pr_id TEXT NOT NULL PRIMARY KEY REFERENCES programme_pr(id) ON DELETE CASCADE,
     read_content_hash TEXT NOT NULL,
     read_by TEXT NOT NULL,
-    read_at_ms INTEGER NOT NULL CHECK (read_at_ms >= 0),
-    PRIMARY KEY (pr_id, read_by)
+    read_at_ms INTEGER NOT NULL CHECK (read_at_ms >= 0)
 ) STRICT;
 
 CREATE TABLE programme_build_window (

@@ -1321,6 +1321,7 @@ diesel::table! {
         repository_ids_json -> Text,
         created_at_ms -> BigInt,
         updated_at_ms -> BigInt,
+        agent_questions_enabled -> Integer,
     }
 }
 
@@ -1379,6 +1380,9 @@ diesel::table! {
         recommendation_note -> Nullable<Text>,
         required -> Integer,
         content_hash -> Text,
+        source -> Text,
+        rule_id -> Nullable<Text>,
+        state -> Text,
     }
 }
 

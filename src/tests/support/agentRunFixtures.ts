@@ -29,7 +29,7 @@ export function agentRun(patch: Partial<AgentRun> = {}): AgentRun {
 }
 
 export function agentEvent(patch: Partial<AgentRunEvent> = {}): AgentRunEvent {
-  return { runId: AGENT_TEST_RUN_ID, state: 'paused', revision: 5, sequence: 1, ...patch }
+  return { runId: AGENT_TEST_RUN_ID, state: 'paused', revision: 5, sequence: 1, failure: null, ...patch }
 }
 
 export function agentReplay(patch: Partial<AgentRunReplay> = {}): AgentRunReplay {

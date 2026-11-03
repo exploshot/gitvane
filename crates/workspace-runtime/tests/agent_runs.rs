@@ -131,6 +131,8 @@ const GUEST_SERIAL_STOP_TAIL: &[u8] = b"guest teardown trace\n";
 const GUEST_PARTIAL_OUTPUT: &str = "partial guest output\n";
 const GUEST_MALFORMED_DIAGNOSTIC_OUTPUT: &str = "{\"type\":\"turn.failed\", malformed\n";
 const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
+const RETAINED_TRANSPORT_CAUSE: &str = "relay transport cause\n";
+const RETAINED_GUEST_OUTPUT_CAUSE: &str = "guest output cause\n";
 const GUEST_TURN_FAILED_OUTPUT: &str =
     "{\"type\":\"turn.failed\",\"error\":{\"message\":\"workspace routing discovery failed\"}}\n";
 const GUEST_TURN_FAILED_MESSAGE: &str = "workspace routing discovery failed";
@@ -762,6 +764,7 @@ enum DoorbellFailure {
     TamperedArtifact(Arc<AtomicUsize>),
     ReadBeforeStop(Arc<AtomicUsize>),
     PermanentAndExit(Arc<AtomicUsize>),
+    PermanentWithOverlayResidue(Arc<AtomicUsize>, Arc<AtomicBool>, bool),
     PermanentStopOnce(Arc<AtomicUsize>, Arc<AtomicUsize>),
     Malformed(Arc<AtomicUsize>),
 }
@@ -894,8 +897,15 @@ impl MicroVmBackendHandle for DoorbellGuest {
             Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))
         );
         let event_sender = self._event_sender.clone();
+        let recorded_exit = Arc::clone(&self.recorded_exit);
         let stop_failures = match &self.send_failure {
             Some(DoorbellFailure::PermanentStopOnce(_, failures)) => Some(Arc::clone(failures)),
+            _ => None,
+        };
+        let overlay_residue = match self.send_failure.as_ref() {
+            Some(DoorbellFailure::PermanentWithOverlayResidue(_, residue, exit_on_stop)) => {
+                Some((Arc::clone(residue), *exit_on_stop))
+            }
             _ => None,
         };
         Box::pin(async move {
@@ -908,6 +918,22 @@ impl MicroVmBackendHandle for DoorbellGuest {
             }
             if guest_exit_closed_output {
                 assert!(event_sender.is_closed());
+            }
+            if let Some((residue, exit_on_stop)) = overlay_residue {
+                residue.store(true, Ordering::Release);
+                if exit_on_stop {
+                    *recorded_exit.lock().expect("recorded exit") = Some(GuestExit::Lost);
+                    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                        GuestExit::Lost,
+                    )));
+                }
+                return Err(Error::MicroVmTeardown {
+                    session_id: session_id.clone(),
+                    residue: vec![shared_types::microvm::TeardownResidue {
+                        kind: shared_types::microvm::ResidueKind::Overlay,
+                        identifier: session_id.to_string(),
+                    }],
+                });
             }
             if output_during_stop {
                 event_sender
@@ -1344,7 +1370,8 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     DoorbellFailure::Permanent(attempts)
                     | DoorbellFailure::ArtifactBlocked(attempts)
                     | DoorbellFailure::OutputDuringStop(attempts)
-                    | DoorbellFailure::PermanentStopOnce(attempts, _),
+                    | DoorbellFailure::PermanentStopOnce(attempts, _)
+                    | DoorbellFailure::PermanentWithOverlayResidue(attempts, _, _),
                 ) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
                     return Err(Error::MicroVmRefused {
@@ -1500,6 +1527,53 @@ struct DoorbellRunner {
     revisions: mpsc::Sender<u64>,
     send_failure: Option<DoorbellFailure>,
     control: Option<mpsc::Sender<(mpsc::Sender<SessionEvent>, watch::Sender<RunnerLiveness>)>>,
+}
+
+struct RecoveringDoorbellRunner {
+    runner: DoorbellRunner,
+    recoveries: Arc<AtomicUsize>,
+    overlay_residue: Arc<AtomicBool>,
+}
+
+impl AgentRunner for RecoveringDoorbellRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.runner.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.runner.start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.runner.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.runner.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        let overlay_residue = Arc::clone(&self.overlay_residue);
+        Box::pin(async move {
+            assert!(overlay_residue.load(Ordering::Acquire));
+            Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
+    }
+
+    fn complete_recovery(&self, _proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        let recoveries = Arc::clone(&self.recoveries);
+        let overlay_residue = Arc::clone(&self.overlay_residue);
+        Box::pin(async move {
+            assert!(overlay_residue.swap(false, Ordering::AcqRel));
+            recoveries.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })
+    }
 }
 
 struct CompletedAuthorRunner;
@@ -6410,6 +6484,242 @@ async fn inbox_poll_failure_fails_running_guest() {
 }
 
 #[tokio::test]
+async fn disappeared_guest_with_overlay_residue_settles_inbox_failure() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let recoveries = Arc::new(AtomicUsize::new(0));
+    let overlay_residue = Arc::new(AtomicBool::new(false));
+    let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let services = fixture
+        .services
+        .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+        .with_bus(bus.clone())
+        .with_before_inbox_observe_for_test(Arc::clone(&gate))
+        .with_runner_for_test(Arc::new(RecoveringDoorbellRunner {
+            runner: DoorbellRunner {
+                revisions,
+                send_failure: Some(DoorbellFailure::PermanentWithOverlayResidue(
+                    Arc::new(AtomicUsize::new(0)),
+                    Arc::clone(&overlay_residue),
+                    true,
+                )),
+                control: None,
+            },
+            recoveries: Arc::clone(&recoveries),
+            overlay_residue: Arc::clone(&overlay_residue),
+        }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    bus.fail_next_pending_delivery_read_for_test();
+    gate.release.notify_one();
+    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::InboxDeliveryFailed));
+    assert_eq!(recoveries.load(Ordering::Acquire), 1);
+    assert!(!overlay_residue.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn live_guest_with_overlay_residue_is_never_confirmed_stopped() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let recoveries = Arc::new(AtomicUsize::new(0));
+    let overlay_residue = Arc::new(AtomicBool::new(false));
+    let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let services = fixture
+        .services
+        .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+        .with_bus(bus.clone())
+        .with_before_inbox_observe_for_test(Arc::clone(&gate))
+        .with_runner_for_test(Arc::new(RecoveringDoorbellRunner {
+            runner: DoorbellRunner {
+                revisions,
+                send_failure: Some(DoorbellFailure::PermanentWithOverlayResidue(
+                    Arc::new(AtomicUsize::new(0)),
+                    Arc::clone(&overlay_residue),
+                    false,
+                )),
+                control: None,
+            },
+            recoveries: Arc::clone(&recoveries),
+            overlay_residue: Arc::clone(&overlay_residue),
+        }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    bus.fail_next_pending_delivery_read_for_test();
+    gate.release.notify_one();
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        while !services.terminal_recovery_pending_for_test(running.run_id).await {
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("unconfirmed stop pending recovery");
+    assert_eq!(
+        services.get(running.run_id).await.expect("live guest state").state,
+        RunState::RecoveryBlocked
+    );
+    assert!(overlay_residue.load(Ordering::Acquire));
+    assert_eq!(recoveries.load(Ordering::Acquire), 0);
+}
+
+#[tokio::test]
+async fn blocked_guest_reads_retained_bounded_output() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let observe = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let stop = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let services = fixture
+        .services
+        .with_history_root(fixture._scratch.path().to_path_buf())
+        .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+        .with_bus(bus.clone())
+        .with_before_inbox_observe_for_test(Arc::clone(&observe))
+        .with_before_inbox_stop_for_test(Arc::clone(&stop))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            send_failure: None,
+            control: None,
+        }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, observe.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    bus.fail_next_pending_delivery_read_for_test();
+    observe.release.notify_one();
+    tokio::time::timeout(LIVE_STATE_DEADLINE, stop.reached.notified())
+        .await
+        .expect("blocked before stop");
+    let history =
+        AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
+    history
+        .record_artifact(
+            running.run_id,
+            None,
+            format!("run-output-{}", running.attempt.value()),
+            GUEST_PARTIAL_OUTPUT.as_bytes().to_vec(),
+            running.updated_at_ms,
+        )
+        .await
+        .expect("retained output artifact");
+    services.forget_output_slot_for_test(running.run_id).await;
+    let output = services.read_validated_output(running.run_id).await.expect("blocked output");
+    assert_eq!(output.text().as_str(), GUEST_PARTIAL_OUTPUT);
+    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+    stop.release.notify_one();
+}
+
+#[tokio::test]
+async fn blocked_guest_reads_all_retained_causes_in_order() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let observe = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let stop = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let services = fixture
+        .services
+        .with_history_root(fixture._scratch.path().to_path_buf())
+        .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+        .with_bus(bus.clone())
+        .with_before_inbox_observe_for_test(Arc::clone(&observe))
+        .with_before_inbox_stop_for_test(Arc::clone(&stop))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            send_failure: None,
+            control: None,
+        }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, observe.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    bus.fail_next_pending_delivery_read_for_test();
+    observe.release.notify_one();
+    tokio::time::timeout(LIVE_STATE_DEADLINE, stop.reached.notified())
+        .await
+        .expect("blocked before stop");
+    let history =
+        AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
+    for (kind, bytes) in [
+        ("cli-stderr-tail", GUEST_STDERR_OUTPUT),
+        ("relay-transport-cause", RETAINED_TRANSPORT_CAUSE),
+        ("guest-output-cause", RETAINED_GUEST_OUTPUT_CAUSE),
+    ] {
+        history
+            .record_artifact(
+                running.run_id,
+                None,
+                format!("{kind}-{}", running.attempt.value()),
+                bytes.as_bytes().to_vec(),
+                running.updated_at_ms,
+            )
+            .await
+            .expect("retained cause artifact");
+    }
+    services.forget_output_slot_for_test(running.run_id).await;
+    let output = services.read_validated_output(running.run_id).await.expect("retained causes");
+    assert_eq!(
+        output.text().as_str(),
+        format!("{GUEST_STDERR_OUTPUT}{RETAINED_TRANSPORT_CAUSE}{RETAINED_GUEST_OUTPUT_CAUSE}")
+    );
+    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+    stop.release.notify_one();
+}
+
+#[tokio::test]
 async fn runner_liveness_error_keeps_terminal_observation_failure() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
@@ -7290,6 +7600,27 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
             .await
             .expect("failed run detail");
+        if matches!(
+            send_failure.as_ref(),
+            Some(DoorbellFailure::HostBusFails(_, _) | DoorbellFailure::ChannelFails(_, _))
+        ) {
+            let causes: Vec<_> = detail
+                .artifacts
+                .iter()
+                .filter(|artifact| artifact.kind.starts_with("relay-transport-cause-"))
+                .collect();
+            assert_eq!(causes.len(), 1);
+            let chunk = history
+                .artifact_chunk(
+                    causes[0].id.clone(),
+                    0,
+                    causes[0].size_bytes.try_into().expect("bounded cause"),
+                )
+                .await
+                .expect("transport cause artifact");
+            assert!(!chunk.bytes.is_empty());
+            assert!(chunk.eof);
+        }
         let serial_artifacts: Vec<_> = detail
             .artifacts
             .iter()

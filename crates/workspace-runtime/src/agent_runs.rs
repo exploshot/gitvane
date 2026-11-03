@@ -104,6 +104,8 @@ const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
+const RELAY_TRANSPORT_ARTIFACT_KIND: &str = "relay-transport-cause";
+const GUEST_OUTPUT_CAUSE_ARTIFACT_KIND: &str = "guest-output-cause";
 const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_USAGE_FIELD: &str = "usage";
@@ -180,6 +182,7 @@ struct McpHostExitSignal {
     relay_closed: Arc<RelayExitSignal>,
     setup_failed: AtomicBool,
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
+    transport_cause: Arc<AsyncMutex<Option<Vec<u8>>>>,
     diagnostic: AsyncMutex<Option<CliExitDiagnostic>>,
     diagnostic_ready: AtomicBool,
     diagnostic_notify: Notify,
@@ -197,6 +200,10 @@ impl McpHostExitSignal {
         self.setup_failed.store(true, Ordering::Release);
         self.mark(false);
     }
+}
+
+async fn retain_mcp_transport_cause(signal: &McpHostExitSignal, error: &Error) {
+    *signal.transport_cause.lock().await = Some(error.to_string().into_bytes());
 }
 
 enum InboxWorkerOutcome {
@@ -665,6 +672,9 @@ struct OutputSlot {
     artifact_capacity: AtomicBool,
     serial_artifact_kind: String,
     stderr_artifact_kind: String,
+    transport_artifact_kind: String,
+    output_cause_artifact_kind: String,
+    transport_cause: Arc<AsyncMutex<Option<Vec<u8>>>>,
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
@@ -766,6 +776,36 @@ async fn failure_artifacts(
             persisted_digests,
             AgentArtifactWriteInput {
                 kind: slot.stderr_artifact_kind.clone(),
+                bytes: output.text().as_str().as_bytes().to_vec(),
+                created_at_ms: now_ms()?,
+            },
+        );
+    }
+    if let Some(cause) = slot.transport_cause.lock().await.clone() {
+        let output = bounded_failed_output(run_id, &[], &cause, 0, true, false, false)?;
+        push_changed_failure_artifact(
+            &mut artifacts,
+            persisted_digests,
+            AgentArtifactWriteInput {
+                kind: slot.transport_artifact_kind.clone(),
+                bytes: output.text().as_str().as_bytes().to_vec(),
+                created_at_ms: now_ms()?,
+            },
+        );
+    }
+    let output_cause = slot
+        .value
+        .lock()
+        .await
+        .as_ref()
+        .and_then(|value| value.as_ref().err().map(|error| error.to_string().into_bytes()));
+    if let Some(cause) = output_cause {
+        let output = bounded_failed_output(run_id, &[], &cause, 0, true, false, false)?;
+        push_changed_failure_artifact(
+            &mut artifacts,
+            persisted_digests,
+            AgentArtifactWriteInput {
+                kind: slot.output_cause_artifact_kind.clone(),
                 bytes: output.text().as_str().as_bytes().to_vec(),
                 created_at_ms: now_ms()?,
             },
@@ -919,6 +959,7 @@ pub struct RunServices {
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     terminal_recovery: Arc<AsyncMutex<HashMap<AgentRunId, RunFailure>>>,
+    terminal_recovery_errors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     pending_terminal_settlements: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, PendingRecoveryProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
@@ -1166,6 +1207,7 @@ impl RunServices {
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             abandoned_authors: Arc::new(AsyncMutex::new(HashSet::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashMap::new())),
+            terminal_recovery_errors: Arc::new(AsyncMutex::new(HashSet::new())),
             pending_terminal_settlements: Arc::new(AsyncMutex::new(HashSet::new())),
             pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -1372,6 +1414,11 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub async fn terminal_recovery_pending_for_test(&self, run_id: AgentRunId) -> bool {
         self.terminal_recovery.lock().await.contains_key(&run_id)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn forget_output_slot_for_test(&self, run_id: AgentRunId) {
+        self.outputs.lock().await.remove(&run_id);
     }
 
     #[cfg(feature = "test-support")]
@@ -1636,7 +1683,10 @@ impl RunServices {
                     )
                     .await
                 {
-                    Ok(_) => break,
+                    Ok(_) => {
+                        eprintln!("agent inbox terminal recovery pending: {failure:?}");
+                        break;
+                    }
                     Err(error) if attempt + 1 == TERMINAL_TRANSITION_RETRIES => return Err(error),
                     Err(error) => {
                         eprintln!("agent run recovery transition retry: {error}");
@@ -1664,9 +1714,13 @@ impl RunServices {
             )
             .await?;
         if !stop.confirmed() {
-            return Err(run_error(AgentRunError::StopUnconfirmed {
-                run_id: intent.run.run_id.to_hex(),
-            }));
+            entry
+                .lifecycle
+                .recover_unconfirmed_stop(&intent, entry.handle.as_ref())
+                .await?
+                .ok_or_else(|| {
+                    run_error(AgentRunError::StopUnconfirmed { run_id: intent.run.run_id.to_hex() })
+                })?;
         }
         entry.output_slot.stop_output.store(true, Ordering::Release);
         entry.output_slot.stop_output_notify.notify_waiters();
@@ -1778,7 +1832,7 @@ impl RunServices {
                 };
                 match self.fail_running_inbox_delivery(&current, entry, failure.clone()).await {
                     Ok(_) => self.queue_notify.notify_one(),
-                    Err(error) => eprintln!("agent inbox terminal recovery failed: {error}"),
+                    Err(error) => self.log_inbox_recovery_error_once(run_id, &error).await,
                 }
                 continue;
             }
@@ -1815,6 +1869,7 @@ impl RunServices {
                 entries.remove(&run_id);
                 self.outputs.lock().await.remove(&run_id);
                 self.terminal_recovery.lock().await.remove(&run_id);
+                self.terminal_recovery_errors.lock().await.remove(&run_id);
                 self.settlement_notify.notify_waiters();
                 #[cfg(feature = "test-support")]
                 self.state_notify.notify_waiters();
@@ -1834,13 +1889,14 @@ impl RunServices {
                 };
                 match self.fail_running_inbox_delivery(&current, entry, failure).await {
                     Ok(_) => self.queue_notify.notify_one(),
-                    Err(error) => eprintln!("agent inbox terminal recovery failed: {error}"),
+                    Err(error) => self.log_inbox_recovery_error_once(run_id, &error).await,
                 }
                 continue;
             }
             match retire_limit_error(self, &mut entries, &current, failure).await {
                 Ok(()) => {
                     self.terminal_recovery.lock().await.remove(&run_id);
+                    self.terminal_recovery_errors.lock().await.remove(&run_id);
                     self.queue_notify.notify_one();
                 }
                 Err(error) => eprintln!("agent run terminal recovery failed: {error}"),
@@ -1849,6 +1905,12 @@ impl RunServices {
         match first_error {
             Some(error) => Err(error),
             None => Ok(()),
+        }
+    }
+
+    async fn log_inbox_recovery_error_once(&self, run_id: AgentRunId, error: &Error) {
+        if self.terminal_recovery_errors.lock().await.insert(run_id) {
+            eprintln!("agent inbox terminal recovery failed: {error}");
         }
     }
 
@@ -3619,12 +3681,14 @@ impl RunServices {
             Ok((running, handle, host_mcp, permit)) => {
                 let handle = Arc::new(handle);
                 let stderr_tail = Arc::new(AsyncMutex::new(Vec::new()));
+                let transport_cause = Arc::new(AsyncMutex::new(None));
                 let mcp_host_exit = Arc::new(McpHostExitSignal {
                     ended: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
                     relay_closed: Arc::new(RelayExitSignal::default()),
                     setup_failed: AtomicBool::new(false),
                     stderr_tail: Arc::clone(&stderr_tail),
+                    transport_cause: Arc::clone(&transport_cause),
                     diagnostic: AsyncMutex::new(None),
                     diagnostic_ready: AtomicBool::new(false),
                     diagnostic_notify: Notify::new(),
@@ -3783,10 +3847,12 @@ impl RunServices {
                             let fence = match RepositoryLeaseFence::new(mcp_grant.fence()) {
                                 Ok(fence) => fence,
                                 Err(_) => {
-                                    mcp_host_exit.mark_setup_failed();
-                                    return Err(Error::AgentTooling {
+                                    let error = Error::AgentTooling {
                                         reason: AgentToolingRejection::StaleGrant,
-                                    });
+                                    };
+                                    retain_mcp_transport_cause(&mcp_host_exit, &error).await;
+                                    mcp_host_exit.mark_setup_failed();
+                                    return Err(error);
                                 }
                             };
                             let channel = tokio::select! {
@@ -3795,6 +3861,7 @@ impl RunServices {
                                 result = mcp_handle.open_host_mcp_channel(fence) => match result {
                                     Ok(channel) => channel,
                                     Err(error) => {
+                                        retain_mcp_transport_cause(&mcp_host_exit, &error).await;
                                         mcp_host_exit.mark_setup_failed();
                                         return Err(error);
                                     }
@@ -3808,6 +3875,9 @@ impl RunServices {
                                     Arc::clone(&mcp_host_exit.relay_closed),
                                 )
                                 .await;
+                            if let Err(error) = &result {
+                                retain_mcp_transport_cause(&mcp_host_exit, error).await;
+                            }
                             if !relay_closed(&mcp_host_exit) {
                                 mcp_host_exit.mark(false);
                             } else {
@@ -3848,6 +3918,7 @@ impl RunServices {
                         }
                         .await;
                         if let Err(error) = result {
+                            retain_mcp_transport_cause(&mcp_host_exit, &error).await;
                             eprintln!("agent MCP host stopped: {error}");
                         }
                     });
@@ -3871,6 +3942,15 @@ impl RunServices {
                         "{CLI_STDERR_ARTIFACT_KIND}-{}",
                         running.run.attempt.value()
                     ),
+                    transport_artifact_kind: format!(
+                        "{RELAY_TRANSPORT_ARTIFACT_KIND}-{}",
+                        running.run.attempt.value()
+                    ),
+                    output_cause_artifact_kind: format!(
+                        "{GUEST_OUTPUT_CAUSE_ARTIFACT_KIND}-{}",
+                        running.run.attempt.value()
+                    ),
+                    transport_cause,
                     stderr_tail,
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
@@ -5428,7 +5508,7 @@ impl RunServices {
             }
         };
         let Some(slot) = slot else {
-            return self.read_failed_output_or_reference(run_id).await;
+            return self.read_retained_output_or_reference(run_id).await;
         };
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.read_after_selection {
@@ -5444,13 +5524,19 @@ impl RunServices {
                 let finished = slot.finished.load(Ordering::Acquire);
                 drop(value);
                 let _dispatch = self.dispatch_lock.lock().await;
-                let failed = self.store.get_agent_run(run_id).await?.run.state == RunState::Failed;
+                let terminal = matches!(
+                    self.store.get_agent_run(run_id).await?.run.state,
+                    RunState::Completed
+                        | RunState::Failed
+                        | RunState::Cancelled
+                        | RunState::RecoveryBlocked
+                );
                 drop(_dispatch);
-                if finished && failed {
-                    return self.read_failed_output_or_reference(run_id).await;
+                if finished && terminal {
+                    return self.read_retained_output_or_reference(run_id).await;
                 }
                 if slot.consumed.load(Ordering::Acquire) {
-                    return self.read_failed_output_or_reference(run_id).await;
+                    return self.read_retained_output_or_reference(run_id).await;
                 }
                 notified.await;
                 continue;
@@ -5463,7 +5549,7 @@ impl RunServices {
                 if slot.consumed.load(Ordering::Acquire) {
                     drop(value);
                     drop(_dispatch);
-                    return self.read_failed_output_or_reference(run_id).await;
+                    return self.read_retained_output_or_reference(run_id).await;
                 }
                 continue;
             }
@@ -5484,7 +5570,7 @@ impl RunServices {
             {
                 drop(value);
                 drop(_dispatch);
-                return self.read_failed_output_or_reference(run_id).await;
+                return self.read_retained_output_or_reference(run_id).await;
             }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
@@ -5559,17 +5645,33 @@ impl RunServices {
             }
             self.queue_notify.notify_one();
             drop(_dispatch);
-            if current_state == RunState::Failed && result.is_err() {
-                return self.read_failed_output_or_reference(run_id).await;
+            if matches!(
+                current_state,
+                RunState::Completed
+                    | RunState::Failed
+                    | RunState::Cancelled
+                    | RunState::RecoveryBlocked
+            ) && result.is_err()
+            {
+                return self.read_retained_output_or_reference(run_id).await;
             }
             return result;
         }
     }
 
-    async fn read_failed_output_or_reference(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
+    async fn read_retained_output_or_reference(
+        &self,
+        run_id: AgentRunId,
+    ) -> Result<AgentRunOutput> {
         let _dispatch = self.dispatch_lock.lock().await;
         let run = self.store.get_agent_run(run_id).await?.run;
-        if run.state != RunState::Failed {
+        if !matches!(
+            run.state,
+            RunState::Completed
+                | RunState::Failed
+                | RunState::Cancelled
+                | RunState::RecoveryBlocked
+        ) {
             return Err(run_error(AgentRunError::ArtifactReferenceRequired {
                 run_id: run_id.to_hex(),
             }));
@@ -5583,10 +5685,60 @@ impl RunServices {
             return Err(no_output());
         };
         let history = AgentHistoryService::new(Arc::clone(&self.store), root);
-        let Some(text) = history.run_output_text(run_id).await? else {
-            return Err(no_output());
+        let kinds = [
+            format!("{CLI_STDERR_ARTIFACT_KIND}-{}", run.attempt.value()),
+            format!("{RELAY_TRANSPORT_ARTIFACT_KIND}-{}", run.attempt.value()),
+            format!("{GUEST_OUTPUT_CAUSE_ARTIFACT_KIND}-{}", run.attempt.value()),
+        ];
+        let mut candidates = vec![None; kinds.len()];
+        let mut cursor = None;
+        loop {
+            let detail = history.detail(run_id, None, cursor, AGENT_RUN_PAGE_LIMIT).await?;
+            for artifact in detail.artifacts {
+                if let Some(index) = kinds.iter().position(|kind| artifact.kind == *kind) {
+                    if candidates[index].replace(artifact).is_some() {
+                        return Err(persistence());
+                    }
+                }
+            }
+            match detail.next_artifact_id {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let mut text = match history.run_output_text(run_id).await? {
+            Some(text) => text,
+            None => String::new(),
         };
-        bounded_failed_output(run_id, text.as_bytes(), &[], 0, false, false, false)
+        for artifact in candidates.into_iter().flatten() {
+            if artifact.size_bytes > u64::from(RUN_OUTPUT_ARTIFACT_READ_BYTES) {
+                return Err(persistence());
+            }
+            let chunk = history
+                .artifact_chunk(artifact.id.clone(), 0, RUN_OUTPUT_ARTIFACT_READ_BYTES)
+                .await?;
+            if !chunk.eof || chunk.bytes.len() as u64 != artifact.size_bytes {
+                return Err(persistence());
+            }
+            let cause = String::from_utf8(chunk.bytes).map_err(|_| persistence())?;
+            if !cause.is_empty() {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&cause);
+            }
+        }
+        if text.is_empty() {
+            return Err(no_output());
+        }
+        let output = bounded_failed_output(run_id, text.as_bytes(), &[], 0, true, false, false)?;
+        let terminal = match run.state {
+            RunState::Completed => RunTerminal::Completed,
+            RunState::Cancelled => RunTerminal::Cancelled,
+            RunState::Failed | RunState::RecoveryBlocked => RunTerminal::Failed,
+            _ => return Err(persistence()),
+        };
+        AgentRunOutput::new(output.text().clone(), Vec::new(), terminal)
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {

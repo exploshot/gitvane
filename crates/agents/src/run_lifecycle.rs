@@ -2767,6 +2767,40 @@ impl RunLifecycle {
         self.stop_with_fence(&current, permit, handle).await
     }
 
+    pub async fn recover_unconfirmed_stop(
+        &self,
+        record: &AgentRunRecord,
+        handle: &RunHandle,
+    ) -> Result<Option<RunnerStopReport>> {
+        if matches!(handle.inspect_micro_vm().await?, RunnerLiveness::Alive) {
+            return Ok(None);
+        }
+        let fence = record.lease_fence.ok_or_else(persistence)?;
+        let fence = RepositoryLeaseFence::new(fence).map_err(|_| persistence())?;
+        let Some(proof) =
+            self.runner.recover_lost(record.run.run_id, record.run.attempt, fence).await?.filter(
+                |proof| proof.matches_attempt(record.run.run_id, record.run.attempt, fence),
+            )
+        else {
+            return Ok(None);
+        };
+        self.runner.complete_recovery(proof).await?;
+        if let Some(stop_proven) = &handle.stop_proven {
+            stop_proven.send_replace(true);
+        }
+        self.wait_publication(record, handle).await?;
+        let report = RunnerStopReport {
+            run_id: record.run.run_id,
+            attempt: record.run.attempt,
+            verdict: RunnerStopVerdict::Fenced,
+            publication_settled: true,
+            teardown: None,
+            unconfirmed_residue: Vec::new(),
+        };
+        *handle.settled_stop.lock().await = Some(report.clone());
+        Ok(Some(report))
+    }
+
     pub async fn settle<P: RepositoryLeasePermit>(
         &self,
         run_id: AgentRunId,

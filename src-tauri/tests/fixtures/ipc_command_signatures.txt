@@ -24,6 +24,9 @@ async validateFlow(definition: FlowDefinition) : Promise<Result<null, IpcError>>
 async parseFlowYaml(yaml: string) : Promise<Result<FlowDefinition, IpcError>> {
 async renderFlowYaml(definition: FlowDefinition) : Promise<Result<string, IpcError>> {
 async simulateFlow(id: string, choices: { [key in string]: string }) : Promise<Result<FlowSimulation, IpcError>> {
+async programmeApprove(programmeId: string, prKey: string, expectedRevision: number, approvedContentHash: string) : Promise<Result<ProgrammeApprovalReceipt, IpcError>> {
+async programmeQueuedBuilds(programmeId: string) : Promise<Result<ProgrammeQueuedBuild[], IpcError>> {
+async programmeApprovalStates(programmeId: string) : Promise<Result<ProgrammePrApprovalState[], IpcError>> {
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {

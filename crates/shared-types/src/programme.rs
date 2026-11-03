@@ -245,7 +245,12 @@ pub struct ProgrammeSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum ProgrammeBuildState {
-    Queued { waiting_on_pr_ids: Vec<String>, waiting_on_checks: bool },
+    Queued {
+        #[serde(rename = "waitingOnPrIds")]
+        waiting_on_pr_ids: Vec<String>,
+        #[serde(rename = "waitingOnChecks")]
+        waiting_on_checks: bool,
+    },
     Ready,
 }
 

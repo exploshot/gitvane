@@ -232,7 +232,7 @@ pub fn pr_content_hash(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Stri
             )
         })
         .collect();
-    dependencies.sort_by(|left, right| left.cmp(right));
+    dependencies.sort();
     dependencies.dedup();
     let checks: Vec<_> = pr
         .verify_checks

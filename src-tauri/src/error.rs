@@ -25,6 +25,7 @@ pub enum IpcErrorCode {
     ProgrammeDuplicateQuestion,
     ProgrammeRandomUnavailable,
     ProgrammeInvalidClock,
+    ProgrammeCrossRepositoryStack,
     MergeCleanupValidation,
     MergeCleanupRecovery,
     PreviewDraftStale,

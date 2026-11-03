@@ -9,9 +9,12 @@ use shared_types::programme::{
     ProgrammeVerifyCheck, ProgrammeVerifyLocation, ProgrammeVerifyOutcome, ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use store::{
     MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
-    save_programme, save_programme_if_revision, sql_schema,
+    pr_content_hash, question_content_hash, save_programme, save_programme_if_revision, sql_schema,
+    with_programme_revision_guard,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -88,7 +91,7 @@ fn fixture() -> ProgrammeSnapshot {
     second.status = ProgrammePrStatus::NotStarted;
     second.steps.clear();
     second.verify_checks.clear();
-    ProgrammeSnapshot {
+    let mut snapshot = ProgrammeSnapshot {
         programme: Programme {
             id: PROGRAMME_ID.to_owned(),
             title: "Release programme".to_owned(),
@@ -171,7 +174,23 @@ fn fixture() -> ProgrammeSnapshot {
             days: vec![1, 2, 3],
             enabled: true,
         }),
+    };
+    for question in &mut snapshot.questions {
+        question.content_hash = question_content_hash(question).expect("question hash");
     }
+    snapshot.decisions[0].question_content_hash = snapshot.questions[1].content_hash.clone();
+    for id in [FIRST_PR_ID, SECOND_PR_ID] {
+        let content_hash = pr_content_hash(&snapshot, id).expect("material hash");
+        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("fixture PR");
+        pr.content_hash = content_hash.clone();
+        for approval in snapshot.approvals.iter_mut().filter(|entry| entry.pr_id == id) {
+            approval.approved_content_hash = content_hash.clone();
+        }
+        for mark in snapshot.read_marks.iter_mut().filter(|entry| entry.pr_id == id) {
+            mark.read_content_hash = content_hash.clone();
+        }
+    }
+    snapshot
 }
 
 fn round_trip() -> (ProgrammeSnapshot, ProgrammeSnapshot) {
@@ -293,6 +312,12 @@ fn duplicate_dependency_edges_collapse_by_identity_and_kind() {
     let store = open_app_sql_store(directory.path()).expect("store");
     let mut snapshot = fixture();
     snapshot.dependencies.push(snapshot.dependencies[0].clone());
+    let hash = pr_content_hash(&snapshot, FIRST_PR_ID).expect("material hash");
+    snapshot.prs[0].content_hash = hash.clone();
+    snapshot.approvals[0].approved_content_hash = hash.clone();
+    snapshot.read_marks[0].read_content_hash = hash;
+    let hash = pr_content_hash(&snapshot, SECOND_PR_ID).expect("material hash");
+    snapshot.prs[1].content_hash = hash;
     save_programme(&store, snapshot).expect("save duplicate edges");
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.dependencies.len(), 1);
@@ -309,6 +334,46 @@ fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
     assert!(save_programme(&store, invalid).is_err());
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded, expected);
+}
+
+#[test]
+fn material_edit_with_old_hash_cannot_preserve_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let expected = fixture();
+    assert_eq!(expected.prs.len(), 2);
+    save_programme(&store, expected.clone()).expect("first save");
+    let mut attempted = 0;
+    for edit in ["title", "step", "check", "question", "dependency", "decision"] {
+        attempted += 1;
+        let mut changed = expected.clone();
+        changed.programme.revision += 1;
+        match edit {
+            "title" => changed.prs[0].title.push_str(" revised"),
+            "step" => changed.prs[0].steps[0].label.push_str(" revised"),
+            "check" => changed.prs[0].verify_checks[0].label.push_str(" revised"),
+            "question" => changed.questions[1].prompt.push_str(" revised"),
+            "dependency" => changed.dependencies[0].evidence = Some("revised".to_owned()),
+            "decision" => changed.decisions[0].note = Some("revised".to_owned()),
+            _ => unreachable!(),
+        }
+        assert!(save_programme_if_revision(&store, changed, expected.programme.revision).is_err());
+    }
+    assert!(attempted > 0);
+    assert_eq!(attempted, 6);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, expected);
+}
+
+#[test]
+fn question_edit_requires_its_own_new_hash() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    assert_eq!(snapshot.questions.len(), 2);
+    snapshot.questions[1].prompt.push_str(" revised");
+    snapshot.prs[0].content_hash = pr_content_hash(&snapshot, FIRST_PR_ID).expect("new PR hash");
+    assert!(save_programme(&store, snapshot).is_err());
 }
 
 #[test]
@@ -330,6 +395,39 @@ fn programme_revision_compare_and_swap_refuses_stale_write() {
         .expect("current revision accepted");
     let saved = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(saved.programme.revision, next.programme.revision);
+}
+
+#[test]
+fn guarded_merge_work_never_runs_at_a_stale_revision() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let snapshot = fixture();
+    save_programme(&store, snapshot.clone()).expect("save");
+    let ran = Arc::new(AtomicBool::new(false));
+    let stale_ran = Arc::clone(&ran);
+    let stale = with_programme_revision_guard(
+        &store,
+        PROGRAMME_ID.to_owned(),
+        snapshot.programme.revision - 1,
+        move || {
+            stale_ran.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+    );
+    assert!(matches!(stale, Err(Error::Programme { reason: ProgrammeRejection::Stale })));
+    assert!(!ran.load(Ordering::SeqCst));
+    let current_ran = Arc::clone(&ran);
+    with_programme_revision_guard(
+        &store,
+        PROGRAMME_ID.to_owned(),
+        snapshot.programme.revision,
+        move || {
+            current_ran.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+    )
+    .expect("current revision");
+    assert!(ran.load(Ordering::SeqCst));
 }
 
 #[test]

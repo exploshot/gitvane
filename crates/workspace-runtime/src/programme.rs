@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::flow::{FlowExecution, FlowPackage, ProgrammeFlowApproval};
 use shared_types::programme::{
@@ -17,7 +18,6 @@ use crate::flows;
 use crate::unix_millis;
 
 const LOCAL_APPROVER: &str = "local";
-const SHA256_HEX_LENGTH: usize = 64;
 
 fn rejected(reason: ProgrammeRejection) -> Error {
     Error::Programme { reason }
@@ -97,6 +97,9 @@ fn current_decisions(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Vec<St
     for question in
         snapshot.questions.iter().filter(|question| question.pr_id.as_deref() == Some(pr_id))
     {
+        if question.content_hash != store::question_content_hash(question)? {
+            return Err(rejected(ProgrammeRejection::Stale));
+        }
         let decision = snapshot.decisions.iter().find(|decision| {
             decision.question_id == question.id
                 && decision.question_content_hash == question.content_hash
@@ -160,6 +163,7 @@ pub fn approval_state(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Progr
     };
     let decision_ids = current_decisions(snapshot, pr_id);
     if approval.approved_content_hash == pr.content_hash
+        && pr.content_hash == store::pr_content_hash(snapshot, pr_id)?
         && decision_ids.is_ok_and(|ids| ids == approval.decision_ids)
     {
         Ok(ProgrammeApprovalState::Approved)
@@ -245,7 +249,9 @@ pub fn approve_snapshot(
         return Err(rejected(ProgrammeRejection::Stale));
     }
     let pr = pr_by_key(snapshot, pr_key)?;
-    if pr.content_hash != expected_content_hash {
+    if pr.content_hash != expected_content_hash
+        || pr.content_hash != store::pr_content_hash(snapshot, &pr.id)?
+    {
         return Err(rejected(ProgrammeRejection::Stale));
     }
     if pr.status == ProgrammePrStatus::Merged {
@@ -276,64 +282,6 @@ pub fn approve_snapshot(
     Ok(ProgrammeApprovalReceipt { approval, programme_revision, build_state })
 }
 
-pub fn change_content_hash(
-    store: &store::SqlStore,
-    programme_id: &str,
-    pr_id: &str,
-    expected_revision: i64,
-    content_hash: &str,
-) -> Result<ProgrammeSnapshot> {
-    let mut snapshot = snapshot(store, programme_id)?;
-    let changed = change_content_hash_snapshot(
-        &mut snapshot,
-        pr_id,
-        expected_revision,
-        content_hash,
-        now_ms()?,
-    )?;
-    if changed {
-        store::save_programme_if_revision(store, snapshot.clone(), expected_revision)?;
-    }
-    Ok(snapshot)
-}
-
-pub fn change_content_hash_snapshot(
-    snapshot: &mut ProgrammeSnapshot,
-    pr_id: &str,
-    expected_revision: i64,
-    content_hash: &str,
-    updated_at_ms: i64,
-) -> Result<bool> {
-    if content_hash.len() != SHA256_HEX_LENGTH
-        || !content_hash.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    {
-        return Err(rejected(ProgrammeRejection::Stale));
-    }
-    if snapshot.programme.revision != expected_revision {
-        return Err(rejected(ProgrammeRejection::Stale));
-    }
-    let pr = snapshot
-        .prs
-        .iter_mut()
-        .find(|pr| pr.id == pr_id)
-        .ok_or_else(|| rejected(ProgrammeRejection::PrNotFound))?;
-    if pr.status == ProgrammePrStatus::Merged {
-        return Err(rejected(ProgrammeRejection::AlreadyMerged));
-    }
-    if pr.content_hash == content_hash {
-        return Ok(false);
-    }
-    pr.content_hash = content_hash.to_owned();
-    pr.updated_at_ms = updated_at_ms;
-    snapshot.programme.revision = snapshot
-        .programme
-        .revision
-        .checked_add(1)
-        .ok_or_else(|| rejected(ProgrammeRejection::Stale))?;
-    snapshot.programme.updated_at_ms = updated_at_ms;
-    Ok(true)
-}
-
 pub async fn require_current_approval(
     store: &store::SqlStore,
     gate: &ProgrammeFlowApproval,
@@ -354,6 +302,86 @@ pub async fn require_current_approval(
     Ok(())
 }
 
+pub async fn repository_memberships(
+    store: &store::SqlStore,
+    repository_path: &str,
+) -> Result<Vec<(String, String)>> {
+    let metadata = git_engine::repository_metadata(repository_path)?;
+    let common = metadata
+        .common()
+        .to_str()
+        .ok_or_else(|| rejected(ProgrammeRejection::RepositoryUnavailable))?;
+    let path = store::LocalDirectoryPath::parse(common)
+        .map_err(|_| rejected(ProgrammeRejection::RepositoryUnavailable))?;
+    let Some(repository) = store.find_repository_by_canonical_git_dir(path).await? else {
+        if store::list_programmes(store)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        return Err(rejected(ProgrammeRejection::RepositoryUnavailable));
+    };
+    store::programme_prs_for_repository(store, repository.id.as_str())
+}
+
+pub async fn require_flow_package(store: &store::SqlStore, package: &FlowPackage) -> Result<()> {
+    if package.programme_approval.is_none() && store::list_programmes(store)?.is_empty() {
+        return Ok(());
+    }
+    let memberships = repository_memberships(store, &package.repository_path).await?;
+    match &package.programme_approval {
+        Some(gate) => {
+            if !memberships.iter().any(|(programme_id, pr_id)| {
+                programme_id == &gate.programme_id && pr_id == &gate.pr_id
+            }) {
+                return Err(rejected(ProgrammeRejection::ApprovalRequired));
+            }
+            require_current_approval(store, gate, &package.repository_path).await?;
+            let snapshot = snapshot(store, &gate.programme_id)?;
+            let pr = approval_gate(&snapshot, gate)?;
+            if matches!(pr.status, ProgrammePrStatus::InProgress | ProgrammePrStatus::ReadyMerge) {
+                return Err(rejected(ProgrammeRejection::BuildBlocked));
+            }
+            Ok(())
+        }
+        None if memberships.is_empty() => Ok(()),
+        None => Err(rejected(ProgrammeRejection::ApprovalRequired)),
+    }
+}
+
+pub async fn merge_guard(
+    store: &store::SqlStore,
+    repository_path: &str,
+    local_pr_id: &str,
+) -> Result<Option<(String, i64)>> {
+    let memberships = repository_memberships(store, repository_path).await?;
+    if memberships.is_empty() {
+        return Ok(None);
+    }
+    let mut match_entry = None;
+    for (programme_id, pr_id) in &memberships {
+        if programme_local_pr_id(programme_id, pr_id)? == local_pr_id {
+            if match_entry.is_some() {
+                return Err(rejected(ProgrammeRejection::ApprovalRequired));
+            }
+            match_entry = Some((programme_id, pr_id));
+        }
+    }
+    let (programme_id, pr_id) =
+        match_entry.ok_or_else(|| rejected(ProgrammeRejection::ApprovalRequired))?;
+    let snapshot = snapshot(store, programme_id)?;
+    let pr = snapshot
+        .prs
+        .iter()
+        .find(|pr| pr.id == *pr_id)
+        .ok_or_else(|| rejected(ProgrammeRejection::PrNotFound))?;
+    let gate = ProgrammeFlowApproval {
+        programme_id: programme_id.clone(),
+        pr_id: pr_id.clone(),
+        approved_content_hash: pr.content_hash.clone(),
+    };
+    approval_gate(&snapshot, &gate)?;
+    Ok(Some((programme_id.clone(), snapshot.programme.revision)))
+}
+
 pub fn approval_gate<'a>(
     snapshot: &'a ProgrammeSnapshot,
     gate: &ProgrammeFlowApproval,
@@ -371,7 +399,7 @@ pub fn approval_gate<'a>(
     {
         return Err(rejected(ProgrammeRejection::ApprovalRequired));
     }
-    if matches!(pr.status, ProgrammePrStatus::Merged | ProgrammePrStatus::ReadyMerge) {
+    if pr.status == ProgrammePrStatus::Merged {
         return Err(rejected(ProgrammeRejection::AlreadyMerged));
     }
     if pr.repository_state != ProgrammeRepositoryState::Available {
@@ -381,6 +409,35 @@ pub fn approval_gate<'a>(
         return Err(rejected(ProgrammeRejection::BuildBlocked));
     }
     Ok(pr)
+}
+
+pub fn require_flow_merge_identity(gate: &ProgrammeFlowApproval, local_pr_id: &str) -> Result<()> {
+    if programme_local_pr_id(&gate.programme_id, &gate.pr_id)? != local_pr_id {
+        return Err(rejected(ProgrammeRejection::ApprovalRequired));
+    }
+    Ok(())
+}
+
+pub fn programme_local_pr_id(programme_id: &str, pr_id: &str) -> Result<String> {
+    let binding = serde_json::to_vec(&(programme_id, pr_id))
+        .map_err(|_| rejected(ProgrammeRejection::BuildUnavailable))?;
+    Ok(format!("{:x}", Sha256::digest(binding)))
+}
+
+pub fn ready_build_gate(
+    store: &store::SqlStore,
+    programme_id: &str,
+    pr_key: &str,
+) -> Result<ProgrammeFlowApproval> {
+    let snapshot = snapshot(store, programme_id)?;
+    let pr = pr_by_key(&snapshot, pr_key)?;
+    let gate = ProgrammeFlowApproval {
+        programme_id: programme_id.to_owned(),
+        pr_id: pr.id.clone(),
+        approved_content_hash: pr.content_hash.clone(),
+    };
+    approval_gate(&snapshot, &gate)?;
+    Ok(gate)
 }
 
 pub async fn start_ready_build(
@@ -394,7 +451,7 @@ pub async fn start_ready_build(
     require_current_approval(&store, &gate, &repository_path).await?;
     let snapshot = snapshot(&store, &gate.programme_id)?;
     let pr = approval_gate(&snapshot, &gate)?;
-    if pr.status == ProgrammePrStatus::InProgress {
+    if matches!(pr.status, ProgrammePrStatus::InProgress | ProgrammePrStatus::ReadyMerge) {
         return Err(rejected(ProgrammeRejection::BuildBlocked));
     }
     let flow_id = match configured_flow_id {
@@ -413,9 +470,9 @@ pub async fn start_ready_build(
     let package = FlowPackage {
         repository_path,
         title: pr.title.clone(),
-        brief,
+        brief: brief.clone(),
         target_branch,
-        plan: None,
+        plan: Some(vec![brief]),
         programme_approval: Some(gate),
     };
     FlowService::new(store, runner).start(flow_id, flow.summary.latest_version, package).await

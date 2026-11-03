@@ -9,6 +9,7 @@ use shared_types::flow::{
 };
 use tauri::{AppHandle, Runtime, State};
 use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::flow_execution::FlowNodeRunner;
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::{
     FlowService, get_flow_execution_for_run as lookup_flow_execution_for_run,
@@ -21,18 +22,25 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::repository_scope;
 use crate::local_check_commands::local_check_backend;
 
+pub(crate) fn live_flow_runner<R: Runtime>(
+    store: &State<'_, Arc<store::SqlStore>>,
+    services: &State<'_, Arc<RunServices>>,
+    app: &AppHandle<R>,
+) -> Arc<dyn FlowNodeRunner> {
+    let guest =
+        local_check_backend(app).map(|backend| Arc::new(backend) as Arc<dyn LocalCheckGuest>);
+    Arc::new(
+        LiveFlowRunner::new(Arc::clone(services.inner()), Arc::clone(store.inner()), guest)
+            .with_repository_scope(crate::ipc::dispatch::repository_scope_handle()),
+    )
+}
+
 fn flow_service<R: Runtime>(
     store: &State<'_, Arc<store::SqlStore>>,
     services: &State<'_, Arc<RunServices>>,
     app: &AppHandle<R>,
 ) -> FlowService {
-    let guest =
-        local_check_backend(app).map(|backend| Arc::new(backend) as Arc<dyn LocalCheckGuest>);
-    let runner = Arc::new(
-        LiveFlowRunner::new(Arc::clone(services.inner()), Arc::clone(store.inner()), guest)
-            .with_repository_scope(crate::ipc::dispatch::repository_scope_handle()),
-    );
-    FlowService::new(Arc::clone(store.inner()), runner)
+    FlowService::new(Arc::clone(store.inner()), live_flow_runner(store, services, app))
 }
 
 #[tauri::command]

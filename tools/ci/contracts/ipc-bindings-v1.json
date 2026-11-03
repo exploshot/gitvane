@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "259ce7c821bd6ee777cec9d50ea05c566f94b99c",
-  "commandCount": 426,
+  "commandCount": 427,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -32,6 +32,7 @@
     "programme_approve",
     "programme_queued_builds",
     "programme_approval_states",
+    "programme_start_ready_build",
     "send_bus_message",
     "get_gui_bus_principal",
     "get_bus_mailbox_mode",

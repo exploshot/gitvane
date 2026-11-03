@@ -52,7 +52,7 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
         pinned_rank: None,
     };
     store.upsert_repository(repository).await.expect("repository");
-    let snapshot = ProgrammeSnapshot {
+    let mut snapshot = ProgrammeSnapshot {
         programme: Programme {
             id: "programme-1".to_owned(),
             title: "Fixture".to_owned(),
@@ -96,6 +96,8 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
         build_window: None,
     };
     assert_eq!(snapshot.prs.len(), 1);
+    let material_hash = store::pr_content_hash(&snapshot, "pr-1").expect("material hash");
+    snapshot.prs[0].content_hash = material_hash.clone();
     store::save_programme(&store, snapshot).expect("seed programme");
     store.close().await.expect("close store");
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
@@ -107,7 +109,7 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
             "--revision",
             "1",
             "--content-hash",
-            HASH,
+            &material_hash,
             "--json",
         ])
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
@@ -115,10 +117,10 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
         .expect("run gv programme approve");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("CLI JSON");
-    assert_eq!(reply["result"]["approval"]["approvedContentHash"], HASH);
+    assert_eq!(reply["result"]["approval"]["approvedContentHash"], material_hash);
     assert_eq!(reply["result"]["programmeRevision"], 2);
     let store = store::open_app_sql_store(directory.path()).expect("reopen store");
     let saved = store::load_programme(&store, "programme-1").expect("load").expect("programme");
     assert_eq!(saved.approvals.len(), 1);
-    assert_eq!(saved.approvals[0].approved_content_hash, HASH);
+    assert_eq!(saved.approvals[0].approved_content_hash, material_hash);
 }

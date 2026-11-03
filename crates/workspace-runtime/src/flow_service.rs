@@ -248,6 +248,7 @@ impl FlowService {
         version: u32,
         package: FlowPackage,
     ) -> Result<FlowExecution> {
+        crate::programme::require_flow_package(self.store.as_ref(), &package).await?;
         let repository_missing = match self.runner.admit_repository(&package.repository_path) {
             Ok(()) => false,
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,

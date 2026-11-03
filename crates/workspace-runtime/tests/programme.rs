@@ -1,14 +1,24 @@
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
 use shared_errors::{Error, ProgrammeRejection};
-use shared_types::flow::{FlowPackage, ProgrammeFlowApproval};
+use shared_types::flow::{
+    FlowExecution, FlowExecutionState, FlowNode, FlowPackage, ProgrammeFlowApproval,
+};
 use shared_types::programme::{
     Programme, ProgrammeApprovalState, ProgrammeBuildState, ProgrammeCiStatus, ProgrammeDependency,
     ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus,
     ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeRepositoryState, ProgrammeSize,
     ProgrammeSnapshot,
 };
+use store::pr_content_hash;
+use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::programme::{
-    approval_gate, approval_state, approve_snapshot, build_state, change_content_hash_snapshot,
-    queued_builds,
+    approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
+    programme_local_pr_id, queued_builds, require_flow_merge_identity, start_ready_build,
 };
 
 const PROGRAMME_ID: &str = "programme-1";
@@ -18,7 +28,6 @@ const FIRST_KEY: &str = "GV-1";
 const SECOND_KEY: &str = "GV-2";
 const FIRST_HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECOND_HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const CHANGED_HASH: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
 fn pr(id: &str, key: &str, repository_id: &str, content_hash: &str) -> ProgrammePr {
     ProgrammePr {
@@ -44,7 +53,7 @@ fn pr(id: &str, key: &str, repository_id: &str, content_hash: &str) -> Programme
 }
 
 fn fixture() -> ProgrammeSnapshot {
-    ProgrammeSnapshot {
+    let mut snapshot = ProgrammeSnapshot {
         programme: Programme {
             id: PROGRAMME_ID.to_owned(),
             title: "Release".to_owned(),
@@ -70,7 +79,32 @@ fn fixture() -> ProgrammeSnapshot {
         approvals: Vec::new(),
         read_marks: Vec::new(),
         build_window: None,
+    };
+    refresh_hashes(&mut snapshot);
+    snapshot
+}
+
+fn refresh_hashes(snapshot: &mut ProgrammeSnapshot) {
+    for question in &mut snapshot.questions {
+        question.content_hash = store::question_content_hash(question).expect("question hash");
     }
+    let ids: Vec<_> = snapshot.prs.iter().map(|pr| pr.id.clone()).collect();
+    for id in ids {
+        let hash = pr_content_hash(snapshot, &id).expect("material hash");
+        snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("fixture PR").content_hash = hash;
+    }
+}
+
+fn approve_current(
+    snapshot: &mut ProgrammeSnapshot,
+    key: &str,
+    revision: i64,
+    at: i64,
+) -> shared_errors::Result<shared_types::programme::ProgrammeApprovalReceipt> {
+    refresh_hashes(snapshot);
+    let pr = snapshot.prs.iter().find(|pr| pr.key == key).expect("fixture PR");
+    let hash = pr.content_hash.clone();
+    approve_snapshot(snapshot, key, revision, &hash, at)
 }
 
 fn dependency(from: &str, to: &str, kind: ProgrammeDependencyKind) -> ProgrammeDependency {
@@ -87,8 +121,8 @@ fn dependency(from: &str, to: &str, kind: ProgrammeDependencyKind) -> ProgrammeD
 fn approval_records_exact_hash_and_queues_ready_pr() {
     let mut snapshot = fixture();
     assert_eq!(snapshot.prs.len(), 2);
-    let receipt = approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2).expect("approve");
-    assert_eq!(receipt.approval.approved_content_hash, SECOND_HASH);
+    let receipt = approve_current(&mut snapshot, SECOND_KEY, 1, 2).expect("approve");
+    assert_eq!(receipt.approval.approved_content_hash, snapshot.prs[1].content_hash);
     assert_eq!(receipt.programme_revision, 2);
     assert_eq!(receipt.build_state, ProgrammeBuildState::Ready);
     assert_eq!(snapshot.approvals.len(), 1);
@@ -99,10 +133,11 @@ fn approval_records_exact_hash_and_queues_ready_pr() {
 #[test]
 fn changed_content_drops_approval_and_refuses_old_hash() {
     let mut snapshot = fixture();
-    approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2).expect("approve");
-    let changed = change_content_hash_snapshot(&mut snapshot, SECOND_ID, 2, CHANGED_HASH, 3)
-        .expect("change content");
-    assert!(changed);
+    approve_current(&mut snapshot, SECOND_KEY, 1, 2).expect("approve");
+    let old_hash = snapshot.prs[1].content_hash.clone();
+    snapshot.prs[1].title = "Changed plan".to_owned();
+    refresh_hashes(&mut snapshot);
+    snapshot.programme.revision = 3;
     assert_eq!(snapshot.prs.len(), 2);
     assert_eq!(snapshot.approvals.len(), 1);
     assert_eq!(
@@ -111,7 +146,7 @@ fn changed_content_drops_approval_and_refuses_old_hash() {
     );
     assert_eq!(queued_builds(&snapshot).expect("queue").len(), 0);
     assert_eq!(snapshot.programme.revision, 3);
-    let result = approve_snapshot(&mut snapshot, SECOND_KEY, 3, SECOND_HASH, 4);
+    let result = approve_snapshot(&mut snapshot, SECOND_KEY, 3, &old_hash, 4);
     assert!(matches!(result, Err(Error::Programme { reason: ProgrammeRejection::Stale })));
 }
 
@@ -120,7 +155,7 @@ fn blocked_stack_pr_stays_queued() {
     let mut snapshot = fixture();
     snapshot.dependencies.push(dependency(FIRST_ID, SECOND_ID, ProgrammeDependencyKind::Stack));
     assert_eq!(snapshot.dependencies.len(), 1);
-    let receipt = approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2).expect("approve");
+    let receipt = approve_current(&mut snapshot, SECOND_KEY, 1, 2).expect("approve");
     assert_eq!(
         receipt.build_state,
         ProgrammeBuildState::Queued {
@@ -137,7 +172,7 @@ fn blocking_cycle_refuses_approval_with_typed_error() {
     snapshot.dependencies.push(dependency(FIRST_ID, SECOND_ID, ProgrammeDependencyKind::Stack));
     snapshot.dependencies.push(dependency(SECOND_ID, FIRST_ID, ProgrammeDependencyKind::Stack));
     assert_eq!(snapshot.dependencies.len(), 2);
-    let result = approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2);
+    let result = approve_current(&mut snapshot, SECOND_KEY, 1, 2);
     assert!(matches!(result, Err(Error::Programme { reason: ProgrammeRejection::BlockingCycle })));
     assert_eq!(snapshot.approvals.len(), 0);
 }
@@ -171,7 +206,7 @@ fn cross_repository_stack_refuses_with_typed_error() {
     snapshot.dependencies.push(dependency(FIRST_ID, SECOND_ID, ProgrammeDependencyKind::Stack));
     assert_eq!(snapshot.prs.len(), 2);
     assert_eq!(snapshot.dependencies.len(), 1);
-    let result = approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2);
+    let result = approve_current(&mut snapshot, SECOND_KEY, 1, 2);
     assert!(matches!(
         result,
         Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack })
@@ -193,7 +228,7 @@ fn unanswered_required_question_refuses_approval() {
         content_hash: FIRST_HASH.to_owned(),
     });
     assert_eq!(snapshot.questions.len(), 1);
-    let result = approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2);
+    let result = approve_current(&mut snapshot, SECOND_KEY, 1, 2);
     assert!(matches!(result, Err(Error::Programme { reason: ProgrammeRejection::QuestionsOpen })));
     assert_eq!(snapshot.approvals.len(), 0);
 }
@@ -205,7 +240,7 @@ fn missing_repository_is_a_typed_unavailable_state() {
         reason: shared_types::repository_unavailable::RepositoryUnavailableReason::Missing,
     };
     assert_eq!(snapshot.prs.len(), 2);
-    let result = approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2);
+    let result = approve_current(&mut snapshot, SECOND_KEY, 1, 2);
     assert!(matches!(
         result,
         Err(Error::Programme { reason: ProgrammeRejection::RepositoryUnavailable })
@@ -217,7 +252,7 @@ fn failed_ci_keeps_approved_pr_queued() {
     let mut snapshot = fixture();
     snapshot.prs[1].ci = ProgrammeCiStatus::Red;
     assert_eq!(snapshot.prs.len(), 2);
-    let receipt = approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2).expect("approve");
+    let receipt = approve_current(&mut snapshot, SECOND_KEY, 1, 2).expect("approve");
     assert_eq!(
         receipt.build_state,
         ProgrammeBuildState::Queued { waiting_on_pr_ids: Vec::new(), waiting_on_checks: true }
@@ -231,17 +266,22 @@ fn flow_gate_rechecks_current_approval_after_content_change() {
     let gate = ProgrammeFlowApproval {
         programme_id: PROGRAMME_ID.to_owned(),
         pr_id: SECOND_ID.to_owned(),
-        approved_content_hash: SECOND_HASH.to_owned(),
+        approved_content_hash: snapshot.prs[1].content_hash.clone(),
     };
     assert_eq!(snapshot.prs.len(), 2);
     assert!(matches!(
         approval_gate(&snapshot, &gate),
         Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
     ));
-    approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2).expect("approve");
+    approve_current(&mut snapshot, SECOND_KEY, 1, 2).expect("approve");
     assert_eq!(approval_gate(&snapshot, &gate).expect("current approval").id, SECOND_ID);
-    change_content_hash_snapshot(&mut snapshot, SECOND_ID, 2, CHANGED_HASH, 3)
-        .expect("change content");
+    snapshot.prs[1].steps.push(shared_types::programme::ProgrammeStep {
+        id: "step-1".to_owned(),
+        label: "Changed implementation".to_owned(),
+        done: false,
+        evidence: None,
+    });
+    refresh_hashes(&mut snapshot);
     assert!(matches!(
         approval_gate(&snapshot, &gate),
         Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
@@ -253,11 +293,11 @@ fn flow_gate_refuses_blocked_dependency() {
     let mut snapshot = fixture();
     snapshot.dependencies.push(dependency(FIRST_ID, SECOND_ID, ProgrammeDependencyKind::Stack));
     assert_eq!(snapshot.dependencies.len(), 1);
-    approve_snapshot(&mut snapshot, SECOND_KEY, 1, SECOND_HASH, 2).expect("approve");
+    approve_current(&mut snapshot, SECOND_KEY, 1, 2).expect("approve");
     let gate = ProgrammeFlowApproval {
         programme_id: PROGRAMME_ID.to_owned(),
         pr_id: SECOND_ID.to_owned(),
-        approved_content_hash: SECOND_HASH.to_owned(),
+        approved_content_hash: snapshot.prs[1].content_hash.clone(),
     };
     assert!(matches!(
         approval_gate(&snapshot, &gate),
@@ -267,10 +307,11 @@ fn flow_gate_refuses_blocked_dependency() {
 
 #[test]
 fn flow_package_preserves_programme_gate_on_wire() {
+    let snapshot = fixture();
     let gate = ProgrammeFlowApproval {
         programme_id: PROGRAMME_ID.to_owned(),
         pr_id: SECOND_ID.to_owned(),
-        approved_content_hash: SECOND_HASH.to_owned(),
+        approved_content_hash: snapshot.prs[1].content_hash.clone(),
     };
     let package = FlowPackage {
         repository_path: "/workspace/repository".to_owned(),
@@ -283,4 +324,128 @@ fn flow_package_preserves_programme_gate_on_wire() {
     let wire = serde_json::to_vec(&package).expect("flow package JSON");
     let restored: FlowPackage = serde_json::from_slice(&wire).expect("flow package");
     assert_eq!(restored.programme_approval, Some(gate));
+}
+
+#[test]
+fn one_programme_approval_cannot_merge_another_local_pr() {
+    let snapshot = fixture();
+    assert_eq!(snapshot.prs.len(), 2);
+    let gate = ProgrammeFlowApproval {
+        programme_id: PROGRAMME_ID.to_owned(),
+        pr_id: SECOND_ID.to_owned(),
+        approved_content_hash: snapshot.prs[1].content_hash.clone(),
+    };
+    let other = programme_local_pr_id(PROGRAMME_ID, FIRST_ID).expect("other PR binding");
+    assert!(matches!(
+        require_flow_merge_identity(&gate, &other),
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+    let bound = programme_local_pr_id(PROGRAMME_ID, SECOND_ID).expect("local PR binding");
+    require_flow_merge_identity(&gate, &bound).expect("same PR");
+}
+
+struct ProgrammeFlowRunner {
+    outcomes: Mutex<VecDeque<&'static str>>,
+}
+
+impl FlowNodeRunner for ProgrammeFlowRunner {
+    fn execute<'a>(
+        &'a self,
+        _node: &'a FlowNode,
+        _execution: &'a mut FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            let outcome = self.outcomes.lock().expect("outcomes").pop_front().expect("outcome");
+            Ok(FlowNodeResult::new(outcome))
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn ready_approval_enters_the_persisted_flow_execution() {
+    const REPOSITORY_ID: &str = "11111111111111111111111111111111";
+    let directory = tempfile::tempdir().expect("directory");
+    let repository_path = directory.path().join("repository");
+    let git = git2::Repository::init(&repository_path).expect("repository");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    let repository = store::RepositoryRecord {
+        id: store::RecordId::parse(REPOSITORY_ID).expect("repository ID"),
+        canonical_git_dir: store::LocalDirectoryPath::parse(
+            git.path().canonicalize().expect("Git directory").to_str().expect("Git directory path"),
+        )
+        .expect("local directory"),
+        display_name: "Fixture".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    store.upsert_repository(repository).await.expect("repository record");
+    let mut snapshot = fixture();
+    snapshot.prs.remove(0);
+    snapshot.programme.repository_ids = vec![REPOSITORY_ID.to_owned()];
+    snapshot.prs[0].repository_id = REPOSITORY_ID.to_owned();
+    refresh_hashes(&mut snapshot);
+    let hash = snapshot.prs[0].content_hash.clone();
+    store::save_programme(&store, snapshot).expect("programme");
+    let receipt = workspace_runtime::programme::approve(&store, PROGRAMME_ID, SECOND_KEY, 1, &hash)
+        .expect("approval");
+    assert_eq!(receipt.build_state, ProgrammeBuildState::Ready);
+    let gate = ProgrammeFlowApproval {
+        programme_id: PROGRAMME_ID.to_owned(),
+        pr_id: SECOND_ID.to_owned(),
+        approved_content_hash: hash,
+    };
+    let runner = Arc::new(ProgrammeFlowRunner {
+        outcomes: Mutex::new(VecDeque::from([
+            "completed",
+            "completed",
+            "accepted",
+            "completed",
+            "passed",
+            "cleanup",
+        ])),
+    });
+    let path = repository_path.to_str().expect("repository path").to_owned();
+    let other = programme_local_pr_id(PROGRAMME_ID, FIRST_ID).expect("other PR binding");
+    assert!(matches!(
+        merge_guard(&store, &path, &other).await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+    let bound = programme_local_pr_id(PROGRAMME_ID, SECOND_ID).expect("local PR binding");
+    assert_eq!(
+        merge_guard(&store, &path, &bound).await.expect("merge guard"),
+        Some((PROGRAMME_ID.to_owned(), receipt.programme_revision))
+    );
+    let ungated = FlowPackage {
+        repository_path: path.clone(),
+        title: "Unapproved".to_owned(),
+        brief: "Unapproved flow".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Unapproved flow".to_owned()]),
+        programme_approval: None,
+    };
+    let refusal =
+        FlowService::new(Arc::clone(&store), Arc::clone(&runner) as Arc<dyn FlowNodeRunner>)
+            .start(workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(), 1, ungated)
+            .await;
+    assert!(matches!(
+        refusal,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+    let execution =
+        start_ready_build(Arc::clone(&store), runner, gate.clone(), path, "main".to_owned(), None)
+            .await
+            .expect("flow execution");
+    assert_eq!(execution.state, FlowExecutionState::WaitingReview);
+    assert_eq!(execution.package.programme_approval, Some(gate));
+    let persisted = store.get_flow_execution(execution.id.clone()).await.expect("stored flow");
+    assert_eq!(persisted, execution);
 }

@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use diesel::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::programme::{
     Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
@@ -175,6 +176,73 @@ fn id_ok(value: &str) -> bool {
 fn hash_ok(value: &str) -> bool {
     value.len() == SHA256_HEX_BYTES
         && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+pub fn question_content_hash(question: &ProgrammeQuestion) -> Result<String> {
+    let material = serde_json::to_vec(&(
+        &question.prompt,
+        &question.options,
+        &question.recommended_option_id,
+        &question.recommendation_note,
+        question.required,
+    ))
+    .map_err(|_| invalid())?;
+    Ok(format!("{:x}", Sha256::digest(material)))
+}
+
+pub fn pr_content_hash(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<String> {
+    let pr = snapshot.prs.iter().find(|pr| pr.id == pr_id).ok_or_else(invalid)?;
+    let mut questions: Vec<_> = snapshot
+        .questions
+        .iter()
+        .filter(|question| question.pr_id.as_deref() == Some(pr_id))
+        .map(|question| {
+            (
+                &question.id,
+                &question.prompt,
+                &question.options,
+                &question.recommended_option_id,
+                &question.recommendation_note,
+                question.required,
+            )
+        })
+        .collect();
+    questions.sort_by(|left, right| left.0.cmp(right.0));
+    let mut decisions: Vec<_> = snapshot
+        .decisions
+        .iter()
+        .filter(|decision| {
+            snapshot.questions.iter().any(|question| {
+                question.id == decision.question_id && question.pr_id.as_deref() == Some(pr_id)
+            })
+        })
+        .map(|decision| (&decision.question_id, &decision.option_id, &decision.note))
+        .collect();
+    decisions.sort_by(|left, right| left.0.cmp(right.0));
+    let mut dependencies: Vec<_> = snapshot
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.from_pr_id == pr_id || dependency.to_pr_id == pr_id)
+        .map(|dependency| {
+            (
+                &dependency.from_pr_id,
+                &dependency.to_pr_id,
+                dependency_text(dependency.kind),
+                &dependency.evidence,
+            )
+        })
+        .collect();
+    dependencies.sort_by(|left, right| left.cmp(right));
+    dependencies.dedup();
+    let checks: Vec<_> = pr
+        .verify_checks
+        .iter()
+        .map(|check| (&check.id, &check.label, check.where_to_run))
+        .collect();
+    let material =
+        serde_json::to_vec(&(&pr.title, &pr.steps, checks, questions, decisions, dependencies))
+            .map_err(|_| invalid())?;
+    Ok(format!("{:x}", Sha256::digest(material)))
 }
 
 fn status_text(value: ProgrammePrStatus) -> &'static str {
@@ -354,6 +422,11 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             }
         }
     }
+    for pr in &snapshot.prs {
+        if pr.content_hash != pr_content_hash(snapshot, &pr.id)? {
+            return Err(invalid());
+        }
+    }
     for dependency in &snapshot.dependencies {
         if dependency.programme_id != programme.id
             || !pr_ids.contains(dependency.from_pr_id.as_str())
@@ -371,6 +444,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || question.pr_id.as_ref().is_some_and(|id| !pr_ids.contains(id.as_str()))
             || !text_ok(&question.prompt, MAX_TEXT_BYTES)
             || !hash_ok(&question.content_hash)
+            || question.content_hash != question_content_hash(question)?
             || question.options.len() > MAX_PROGRAMME_ENTRIES
         {
             return Err(invalid());
@@ -770,6 +844,19 @@ fn save_programme_with_revision(
                 if current != Some(expected_revision) {
                     return Err(Error::Programme { reason: ProgrammeRejection::Stale });
                 }
+                if expected_revision.checked_add(1) != Some(snapshot.programme.revision) {
+                    return Err(Error::Programme { reason: ProgrammeRejection::Stale });
+                }
+            } else {
+                let current: Option<i64> = programme::table
+                    .find(&snapshot.programme.id)
+                    .select(programme::revision)
+                    .first(connection)
+                    .optional()
+                    .map_err(|error| map_backend_error(SAVE, "programme", error))?;
+                if current.is_some_and(|revision| snapshot.programme.revision <= revision) {
+                    return Err(Error::Programme { reason: ProgrammeRejection::Stale });
+                }
             }
             diesel::delete(programme::table.filter(programme::id.eq(&snapshot.programme.id)))
                 .execute(connection)
@@ -835,6 +922,58 @@ fn save_programme_with_revision(
                     .map_err(|error| map_backend_error(SAVE, "programme_build_window", error))?;
             }
             Ok(())
+        })
+    })
+}
+
+pub fn programme_prs_for_repository(
+    store: &SqlStore,
+    repository_id: &str,
+) -> Result<Vec<(String, String)>> {
+    if !id_ok(repository_id) {
+        return Err(invalid());
+    }
+    let repository_id = repository_id.to_owned();
+    store.call_blocking(move |connection| {
+        let ids = programme_pr::table
+            .filter(programme_pr::repository_id.eq(repository_id))
+            .order(programme_pr::id.asc())
+            .limit(PROGRAMME_QUERY_LIMIT)
+            .select((programme_pr::programme_id, programme_pr::id))
+            .load::<(String, String)>(connection)
+            .map_err(|error| map_backend_error(LOAD, "programme_pr", error))?;
+        if ids.len() > MAX_PROGRAMME_ENTRIES {
+            return Err(invalid());
+        }
+        Ok(ids)
+    })
+}
+
+pub fn with_programme_revision_guard<T, F>(
+    store: &SqlStore,
+    programme_id: String,
+    expected_revision: i64,
+    work: F,
+) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    if !id_ok(&programme_id) {
+        return Err(invalid());
+    }
+    store.call_blocking(move |connection| {
+        write_transaction(connection, SAVE, "programme", |connection| {
+            let current: Option<i64> = programme::table
+                .find(&programme_id)
+                .select(programme::revision)
+                .first(connection)
+                .optional()
+                .map_err(|error| map_backend_error(LOAD, "programme", error))?;
+            if current != Some(expected_revision) {
+                return Err(Error::Programme { reason: ProgrammeRejection::Stale });
+            }
+            work()
         })
     })
 }

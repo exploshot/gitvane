@@ -160,6 +160,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             programme_commands::programme_approve,
             programme_commands::programme_queued_builds,
             programme_commands::programme_approval_states,
+            programme_commands::programme_start_ready_build,
             agent_bus_commands::send_bus_message,
             agent_bus_commands::get_gui_bus_principal,
             agent_bus_commands::get_bus_mailbox_mode,

@@ -44,6 +44,7 @@ const ROLE_LABEL: &str = "\nRole: ";
 const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const DEFAULT_PROVIDER: &str = "auto";
+const PROGRAMME_FLOW_TASK_COUNT: usize = 1;
 const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
@@ -546,6 +547,13 @@ impl LiveFlowRunner {
         if concurrency == 0 || execution.plan.is_empty() {
             return Err(unavailable());
         }
+        if execution.package.programme_approval.is_some()
+            && execution.plan.len() != PROGRAMME_FLOW_TASK_COUNT
+        {
+            return Err(shared_errors::Error::Programme {
+                reason: shared_errors::ProgrammeRejection::ApprovalRequired,
+            });
+        }
         let base = self.with_repository(execution, || {
             git_engine::resolve_revision(
                 &execution.package.repository_path,
@@ -681,6 +689,12 @@ impl LiveFlowRunner {
         let artifact = artifact?;
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
+                let id = match &execution.package.programme_approval {
+                    Some(gate) => {
+                        crate::programme::programme_local_pr_id(&gate.programme_id, &gate.pr_id)?
+                    }
+                    None => id,
+                };
                 let request = git_engine::CreateLocalPullRequestRequest {
                     id: git_engine::LocalPullRequestId::parse(&id)?,
                     title,
@@ -702,6 +716,9 @@ impl LiveFlowRunner {
                 id
             }
             RuntimeAuthorArtifact::Revision { id, expected_revision_oid, head_oid } => {
+                if let Some(gate) = &execution.package.programme_approval {
+                    crate::programme::require_flow_merge_identity(gate, &id)?;
+                }
                 let request = AdvanceLocalPullRequestHeadRequest {
                     id: git_engine::LocalPullRequestId::parse(&id)?,
                     expected_revision_oid,
@@ -882,6 +899,14 @@ impl LiveFlowRunner {
             git_engine::repository_identity(&execution.package.repository_path)
         })?;
         let pull_requests = self.pull_requests(execution)?;
+        if let Some(gate) = &execution.package.programme_approval {
+            if pull_requests.len() != PROGRAMME_FLOW_TASK_COUNT {
+                return Err(shared_errors::Error::Programme {
+                    reason: shared_errors::ProgrammeRejection::ApprovalRequired,
+                });
+            }
+            crate::programme::require_flow_merge_identity(gate, pull_requests[0].id.as_str())?;
+        }
         let first = pull_requests.first().ok_or_else(unavailable)?;
         let mut expected_start = first.base_oid.clone();
         let mut open_seen = false;
@@ -938,7 +963,7 @@ impl LiveFlowRunner {
                                     request,
                                     local_review_quality::ScopedMergeTarget {
                                         expected_target_oid: &target_oid,
-                                        scope,
+                                        scope: Arc::clone(scope),
                                     },
                                     git_engine::GitEnvironmentPolicy::ScrubInherited,
                                     || {

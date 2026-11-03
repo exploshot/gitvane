@@ -12,7 +12,7 @@ use shared_types::programme::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
-    refresh_programme_content_hashes, save_programme, sql_schema,
+    refresh_programme_content_hashes, save_programme, save_programme_at_revision, sql_schema,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};

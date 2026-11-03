@@ -357,6 +357,37 @@ fn fresh_migrations_preserve_read_mark_and_allow_two_users() {
 }
 
 #[test]
+fn read_mark_down_migration_rejects_multiple_users_without_data_loss() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    let mut second = snapshot.read_marks[0].clone();
+    second.read_by = "reviewer-2".to_owned();
+    snapshot.read_marks.push(second);
+    save_programme(&store, snapshot.clone()).expect("save both users");
+    drop(store);
+    let mut connection = open_in(directory.path());
+    let before: i64 = sql_schema::programme_read_mark::table
+        .count()
+        .get_result(&mut connection)
+        .expect("marks before rollback");
+    assert_eq!(before, 2);
+    assert!(connection.revert_last_migration(MIGRATIONS).is_err());
+    let applied = crate::sql_support::applied_migration_versions(&mut connection);
+    assert_eq!(applied.last().map(String::as_str), Some(READ_MARK_VERSION));
+    let after: i64 = sql_schema::programme_read_mark::table
+        .count()
+        .get_result(&mut connection)
+        .expect("marks after rollback");
+    assert_eq!(after, before);
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("reopened store");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.read_marks.len(), 2);
+    assert_eq!(loaded.read_marks, snapshot.read_marks);
+}
+
+#[test]
 fn multiline_decision_notes_and_evidence_round_trip() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");

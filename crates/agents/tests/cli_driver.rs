@@ -1392,6 +1392,7 @@ fn replay(fixture: &str) -> Result<Vec<AgentStreamEvent>> {
 #[test]
 fn codex_0_157_plan_stream_replays_to_a_completed_reply() -> Result<()> {
     let fixtures = [CODEX_0_157_PLAN_FIXTURE, CODEX_0_157_WARNING_FIXTURE];
+    assert!(!fixtures.is_empty());
     assert!(fixtures.iter().all(|fixture| fixture.lines().count() > 1));
     let model = model(CODEX_MODEL)?;
     for fixture in fixtures {

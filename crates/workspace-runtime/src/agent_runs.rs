@@ -7906,7 +7906,7 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
         AgentToolingRejection::ModelUnavailable => RunFailure::ModelUnavailable,
         AgentToolingRejection::LimitExceeded => RunFailure::ToolLimitExceeded,
         AgentToolingRejection::ProtocolRejected => RunFailure::ToolProtocolRejected,
-        AgentToolingRejection::StreamRejected => RunFailure::ToolStreamRejected,
+        AgentToolingRejection::StreamRejected { .. } => RunFailure::ToolStreamRejected,
         AgentToolingRejection::ServerActivationRejected => RunFailure::ToolServerActivationRejected,
         AgentToolingRejection::ServerLaunchRejected => RunFailure::ToolServerLaunchRejected,
     }

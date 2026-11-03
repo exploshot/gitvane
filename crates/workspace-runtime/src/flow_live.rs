@@ -31,8 +31,8 @@ use crate::flow_execution::{
 };
 use crate::flows::MAX_FLOW_AGENTS;
 use crate::local_agent_review::{
-    LocalReviewer, complete_local_agent_review, complete_local_agent_review_with_repository_scope,
-    prepare_local_agent_review,
+    LocalReviewer, agent_run_failed, complete_local_agent_review,
+    complete_local_agent_review_with_repository_scope, prepare_local_agent_review,
 };
 use crate::local_checks::{LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate};
 use crate::local_review_quality;
@@ -404,9 +404,10 @@ impl LiveFlowRunner {
                     RunState::Completed if run.disposition != WorktreeDisposition::Active => {
                         return Err(unavailable());
                     }
-                    RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked => {
-                        return Err(unavailable());
+                    RunState::Failed | RunState::RecoveryBlocked => {
+                        return Err(agent_run_failed(&run)?);
                     }
+                    RunState::Cancelled => return Err(unavailable()),
                     _ => tokio::time::sleep(RUN_POLL).await,
                 }
             }
@@ -750,17 +751,14 @@ impl LiveFlowRunner {
                     LiveCancellation::Agent(run_request.run_id),
                 )
                 .await;
-            let reviewed = match reviewed {
-                Ok(reviewed) => Ok(reviewed),
-                Err(error)
-                    if matches!(
-                        &error,
-                        Error::Flow { reason: FlowRejection::ExecutionChanged }
-                    ) =>
-                {
-                    return Err(error);
+            let run_settled = match &reviewed {
+                Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
+                    return Err(error.clone());
                 }
-                Err(error) => Err(error),
+                Err(error @ Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }) => {
+                    Err(error.clone())
+                }
+                _ => Ok(()),
             };
             match self
                 .await_live(
@@ -793,7 +791,10 @@ impl LiveFlowRunner {
                     }
                     feedback.push(serde_json::to_string(&report).map_err(|_| unavailable())?);
                 }
-                LocalAgentReviewOutcome::Unavailable(_) => return Err(unavailable()),
+                LocalAgentReviewOutcome::Unavailable(_) => {
+                    run_settled?;
+                    return Err(unavailable());
+                }
             }
         }
         result.review_verdict = Some(format!("{}: {}", result.outcome, feedback.join("\n")));

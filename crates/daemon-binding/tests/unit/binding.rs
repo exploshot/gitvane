@@ -1048,6 +1048,95 @@ async fn flow_stop_rpc_returns_after_driver_cleanup_is_persisted() {
 }
 
 #[tokio::test]
+async fn flow_dispatch_refuses_replaced_repository_admission() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-flow-replaced-repository");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    std::fs::rename(root.path().join(".git"), root.path().join(".git-parked")).unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    let mut read = request(&session, grant.clone(), 1);
+    read.params = RepositoryOperation::Flow(FlowOperation::Get { id: "missing".to_owned() });
+    assert!(matches!(
+        binding.execute(read, Cancellation::default()).await,
+        Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotInSession { .. })
+    ));
+    let mut start = request(&session, grant, 2);
+    start.method = RpcMethod::RepositoryMutation;
+    start.params = RepositoryOperation::Flow(FlowOperation::Start {
+        flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+        version: 1,
+        package: FlowPackage {
+            repository_path: root.path().to_str().unwrap().to_owned(),
+            title: "Implement issue".to_owned(),
+            brief: "Change code".to_owned(),
+            target_branch: "main".to_owned(),
+            plan: Some(vec!["Change code".to_owned()]),
+        },
+        definition: Some(Box::new(workspace_runtime::flows::built_in_definition())),
+    });
+    assert!(matches!(
+        binding.execute(start, Cancellation::default()).await,
+        Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[tokio::test]
+async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-flow-revocation-driver");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let bound = binding.capture_grant(&session.session_id, &session.incarnation, &grant).unwrap();
+    let operation = GrantOperation::begin(Arc::clone(&bound.grant)).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let blocked = Arc::new(PendingFlowCancellation {
+        entered: Notify::new(),
+        cancellation_started: Notify::new(),
+        release: Notify::new(),
+    });
+    let runner =
+        Arc::new(GrantedFlowRunner { inner: blocked.clone(), bound, _operation: operation });
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let execution = service
+        .start_remote(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: std::fs::canonicalize(root.path())
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+                title: "Implement issue".to_owned(),
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    drop(service);
+    tokio::time::timeout(DEADLINE, blocked.entered.notified()).await.unwrap();
+    let revoker = binding.clone();
+    let session_id = session.session_id.clone();
+    let revoking = tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant).await });
+    tokio::time::timeout(DEADLINE, blocked.cancellation_started.notified()).await.unwrap();
+    assert!(!revoking.is_finished());
+    assert_eq!(
+        store.get_flow_execution(execution.id.clone()).await.unwrap().state,
+        shared_types::flow::FlowExecutionState::Running
+    );
+    blocked.release.notify_one();
+    assert!(tokio::time::timeout(DEADLINE, revoking).await.unwrap().unwrap().unwrap());
+    assert_eq!(
+        store.get_flow_execution(execution.id).await.unwrap().state,
+        shared_types::flow::FlowExecutionState::Unavailable
+    );
+}
+
+#[tokio::test]
 async fn flow_start_refuses_invalid_packages_without_synchronizing_definitions() {
     assert_remote_flow_start_refusal(false).await;
 }

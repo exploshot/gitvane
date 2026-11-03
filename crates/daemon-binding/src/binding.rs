@@ -11,7 +11,7 @@ use agents::{OwnedProcess, start_owned_process_with_start_check};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
 use shared_types::AgentWorktreeLease;
-use shared_types::flow::FlowExecution;
+use shared_types::flow::{FlowExecution, FlowNode};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
@@ -27,6 +27,7 @@ use workspace_runtime::agent_leases::{
 };
 use workspace_runtime::agent_run_remote::{self, AgentRunResult, PERSISTENT_AGENT_RUN_HOST};
 use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::{FlowService, reconcile_execution};
@@ -55,6 +56,7 @@ use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
@@ -297,6 +299,58 @@ impl Drop for GrantOperation {
     fn drop(&mut self) {
         self.grant.operations.fetch_sub(1, Ordering::SeqCst);
         self.grant.operations_drained.notify_waiters();
+    }
+}
+
+struct GrantedFlowRunner {
+    inner: Arc<dyn FlowNodeRunner>,
+    bound: BoundRepository,
+    _operation: GrantOperation,
+}
+
+impl FlowNodeRunner for GrantedFlowRunner {
+    fn admit_repository(&self, repository_path: &str) -> Result<()> {
+        self.bound.checkpoint()?;
+        self.inner.admit_repository(repository_path)
+    }
+
+    fn cancel_requested(&self) -> bool {
+        !self.bound.session.active.load(Ordering::Acquire)
+            || !self.bound.grant.active.load(Ordering::Acquire)
+    }
+
+    fn revoked<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(self.bound.revoked())
+    }
+
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            self.admit_repository(&execution.package.repository_path)?;
+            self.inner.execute(node, execution, progress).await
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.admit_repository(&execution.package.repository_path)?;
+            self.inner.integrate(execution, progress).await
+        })
+    }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        self.inner.cleanup_stopped(execution)
     }
 }
 
@@ -1665,6 +1719,7 @@ impl DaemonReadBinding {
     ) -> Result<RepositoryResult> {
         let (session, grant) = self.grant(&request)?;
         let _operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
+        self.scope.validate_repository_admission(&grant.admission)?;
         let stop =
             RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
         let RepositoryOperation::Flow(operation) = request.params else {
@@ -1725,10 +1780,20 @@ impl DaemonReadBinding {
                     self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
                         Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
                     });
-                let runner = Arc::new(
-                    LiveFlowRunner::new(runs, Arc::clone(&store), guest)
-                        .with_repository_scope(Arc::clone(&self.scope)),
-                );
+                let runner = Arc::new(GrantedFlowRunner {
+                    inner: Arc::new(
+                        LiveFlowRunner::new(runs, Arc::clone(&store), guest)
+                            .with_repository_admission(
+                                Arc::clone(&self.scope),
+                                Arc::clone(&grant.admission),
+                            ),
+                    ),
+                    bound: BoundRepository {
+                        session: Arc::clone(&session),
+                        grant: Arc::clone(&grant),
+                    },
+                    _operation: GrantOperation::begin(Arc::clone(&grant))?,
+                });
                 let service = FlowService::new(Arc::clone(&store), runner);
                 match operation {
                     FlowOperation::Start { flow_id, version, mut package, definition } => {

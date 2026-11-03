@@ -150,7 +150,7 @@ impl StoreProgress {
 
 impl FlowProgress for StoreProgress {
     fn cancel_requested(&self) -> bool {
-        *self.cancellation.borrow()
+        *self.cancellation.borrow() || self.runner.cancel_requested()
     }
 
     fn ensure_active(&self) -> Result<()> {
@@ -163,14 +163,19 @@ impl FlowProgress for StoreProgress {
     fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
             let mut cancellation = self.cancellation.clone();
-            loop {
-                let requested = *cancellation.borrow_and_update();
-                if requested {
-                    break;
-                }
-                if cancellation.changed().await.is_err() {
-                    break;
-                }
+            tokio::select! {
+                _ = self.runner.revoked() => {}
+                _ = async {
+                    loop {
+                        let requested = *cancellation.borrow_and_update();
+                        if requested {
+                            break;
+                        }
+                        if cancellation.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                } => {}
             }
         })
     }
@@ -344,7 +349,19 @@ impl FlowService {
                 self.unavailable_execution(execution.id).await
             }
             Err(Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
-                Err(rejected(FlowRejection::ExecutionChanged))
+                if self.runner.cancel_requested() {
+                    return self.unavailable_execution(execution.id).await;
+                }
+                match self.runner.admit_repository(&execution.package.repository_path) {
+                    Ok(()) => Err(rejected(FlowRejection::ExecutionChanged)),
+                    Err(
+                        Error::RepositoryPathUnavailable { .. }
+                        | Error::RepositoryNotFound { .. }
+                        | Error::RepositoryNotInSession { .. }
+                        | Error::RemoteGrantRevoked,
+                    ) => self.unavailable_execution(execution.id).await,
+                    Err(error) => Err(error),
+                }
             }
             Err(error) if self.admission.is_some() => {
                 tracing::error!(%error, execution_id = %execution.id, "{REMOTE_FLOW_FAILED}");

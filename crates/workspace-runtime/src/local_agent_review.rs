@@ -1,5 +1,5 @@
 use crate::agent_runs::RunServices;
-use crate::repository_scope::RepositoryScope;
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
@@ -354,7 +354,7 @@ pub async fn complete_local_agent_review(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
 ) -> Result<LocalAgentReviewOutcome> {
-    complete_local_agent_review_inner(store, prepared, reviewed, None).await
+    complete_local_agent_review_inner(store, prepared, reviewed, None, None).await
 }
 
 pub async fn complete_local_agent_review_with_repository_scope(
@@ -362,8 +362,9 @@ pub async fn complete_local_agent_review_with_repository_scope(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
     scope: &RepositoryScope,
+    admission: Option<&RepositoryAdmission>,
 ) -> Result<LocalAgentReviewOutcome> {
-    complete_local_agent_review_inner(store, prepared, reviewed, Some(scope)).await
+    complete_local_agent_review_inner(store, prepared, reviewed, Some(scope), admission).await
 }
 
 async fn complete_local_agent_review_inner(
@@ -371,6 +372,7 @@ async fn complete_local_agent_review_inner(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
     scope: Option<&RepositoryScope>,
+    admission: Option<&RepositoryAdmission>,
 ) -> Result<LocalAgentReviewOutcome> {
     let PreparedLocalAgentReview { request, files, run_request } = prepared;
     let raw = match reviewed {
@@ -399,7 +401,14 @@ async fn complete_local_agent_review_inner(
     };
     let pinned = match scope {
         Some(scope) => {
-            let admission = scope.admit(Path::new(&request.repository_path))?;
+            let path = Path::new(&request.repository_path);
+            let admission = match admission {
+                Some(admission) if admission.canonical() == path => admission.clone(),
+                Some(_) => {
+                    return Err(Error::RepositoryNotInSession { path: Some(path.to_path_buf()) });
+                }
+                None => scope.admit(path)?,
+            };
             scope.with_valid_admission(&admission, || admission.with_binding(|| Ok(pinned())))?
         }
         None => pinned(),

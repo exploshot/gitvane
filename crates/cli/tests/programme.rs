@@ -51,6 +51,7 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
         last_opened_at: 1,
         pinned_rank: None,
     };
+    std::fs::create_dir(directory.path().join(".git")).expect("Git directory");
     store.upsert_repository(repository).await.expect("repository");
     let mut snapshot = ProgrammeSnapshot {
         programme: Programme {
@@ -59,6 +60,7 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
             revision: 1,
             content_hash: HASH.to_owned(),
             repository_ids: vec![REPOSITORY_ID.to_owned()],
+            agent_questions_enabled: false,
             created_at_ms: 1,
             updated_at_ms: 1,
         },
@@ -123,4 +125,54 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
     let saved = store::load_programme(&store, "programme-1").expect("load").expect("programme");
     assert_eq!(saved.approvals.len(), 1);
     assert_eq!(saved.approvals[0].approved_content_hash, material_hash);
+}
+#[test]
+fn programme_ask_parses_options_and_revision() {
+    let cli = Cli::try_parse_from([
+        "gv",
+        "programme",
+        "ask",
+        "programme-1",
+        "GV-1",
+        "--prompt",
+        "Which path?",
+        "--option",
+        "Ship",
+        "--option",
+        "Wait",
+        "--recommend",
+        "2",
+        "--revision",
+        "3",
+    ])
+    .expect("parse programme ask");
+    let Command::Programme {
+        command: ProgrammeCommand::Ask { pr_key, options, recommend, revision, .. },
+    } = cli.command
+    else {
+        panic!("expected programme ask");
+    };
+    assert_eq!(pr_key.as_deref(), Some("GV-1"));
+    assert_eq!(options.len(), 2);
+    assert_eq!(recommend, Some(2));
+    assert_eq!(revision, 3);
+}
+
+#[test]
+fn programme_answer_requires_question_hash() {
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "programme",
+            "answer",
+            "programme-1",
+            "GV-1",
+            "question-1",
+            "--option",
+            "option-1",
+            "--revision",
+            "3",
+        ])
+        .is_err()
+    );
 }

@@ -60,6 +60,7 @@ fn fixture() -> ProgrammeSnapshot {
             revision: 1,
             content_hash: FIRST_HASH.to_owned(),
             repository_ids: vec!["repo-1".to_owned(), "repo-2".to_owned()],
+            agent_questions_enabled: false,
             created_at_ms: 1,
             updated_at_ms: 1,
         },
@@ -226,6 +227,9 @@ fn unanswered_required_question_refuses_approval() {
         recommendation_note: None,
         required: true,
         content_hash: FIRST_HASH.to_owned(),
+        source: shared_types::programme::ProgrammeQuestionSource::Manual,
+        rule_id: None,
+        state: shared_types::programme::ProgrammeQuestionState::Open,
     });
     assert_eq!(snapshot.questions.len(), 1);
     let result = approve_current(&mut snapshot, SECOND_KEY, 1, 2);

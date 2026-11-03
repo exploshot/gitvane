@@ -1,10 +1,6 @@
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ProgrammeRejection {
-    #[error("programme was not found")]
-    NotFound,
-    #[error("programme PR was not found or its key is ambiguous")]
-    PrNotFound,
-    #[error("programme revision or PR content changed")]
+    #[error("programme PR content changed")]
     Stale,
     #[error("programme approval has unanswered required questions")]
     QuestionsOpen,
@@ -14,8 +10,6 @@ pub enum ProgrammeRejection {
     BuildBlocked,
     #[error("programme blocking dependencies contain a cycle")]
     BlockingCycle,
-    #[error("programme stack dependency crosses repositories")]
-    CrossRepositoryStack,
     #[error("programme dependency is invalid")]
     InvalidDependency,
     #[error("programme PR is already merged")]
@@ -26,4 +20,32 @@ pub enum ProgrammeRejection {
     BuildUnavailable,
     #[error("programme timestamp is unavailable")]
     TimestampUnavailable,
+    #[error("programme was not found")]
+    NotFound,
+    #[error("pull request was not found in the programme")]
+    PullRequestNotFound,
+    #[error("pull request key identifies more than one programme PR")]
+    AmbiguousPullRequestKey,
+    #[error("question was not found in the selected scope")]
+    QuestionNotFound,
+    #[error("programme revision changed")]
+    StaleRevision,
+    #[error("question changed")]
+    StaleQuestionHash,
+    #[error("question input is invalid")]
+    InvalidQuestion,
+    #[error("selected option is invalid")]
+    InvalidOption,
+    #[error("question state does not permit this action")]
+    InvalidState,
+    #[error("agent suggestions are disabled for this programme")]
+    AgentSuggestionsDisabled,
+    #[error("question already exists")]
+    DuplicateQuestion,
+    #[error("question identifier generation failed")]
+    RandomUnavailable,
+    #[error("question timestamp is invalid")]
+    InvalidClock,
+    #[error("stack dependencies must stay within one repository")]
+    CrossRepositoryStack,
 }

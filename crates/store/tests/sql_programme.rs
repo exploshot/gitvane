@@ -4,16 +4,17 @@ use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
     Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
     ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeReadMark,
-    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
-    ProgrammeVerifyCheck, ProgrammeVerifyLocation, ProgrammeVerifyOutcome, ProviderPrIdentity,
+    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeQuestionSource,
+    ProgrammeQuestionState, ProgrammeReadMark, ProgrammeRepositoryState, ProgrammeSize,
+    ProgrammeSnapshot, ProgrammeStep, ProgrammeVerifyCheck, ProgrammeVerifyLocation,
+    ProgrammeVerifyOutcome, ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use store::{
     MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
-    pr_content_hash, question_content_hash, save_programme, save_programme_if_revision, sql_schema,
+    pr_content_hash, question_content_hash, save_programme, save_programme_at_revision, sql_schema,
     with_programme_revision_guard,
 };
 
@@ -23,6 +24,7 @@ const PROGRAMME_ID: &str = "programme-1";
 const FIRST_PR_ID: &str = "pr-1";
 const SECOND_PR_ID: &str = "pr-2";
 const VERSION: &str = "00000000000125";
+const QUESTION_VERSION: &str = "00000000000126";
 const TABLES: [&str; 9] = [
     "programme",
     "programme_group",
@@ -98,6 +100,7 @@ fn fixture() -> ProgrammeSnapshot {
             revision: 3,
             content_hash: hash('a'),
             repository_ids: vec!["missing-repository".to_owned()],
+            agent_questions_enabled: false,
             created_at_ms: 1,
             updated_at_ms: 2,
         },
@@ -129,6 +132,9 @@ fn fixture() -> ProgrammeSnapshot {
                 recommendation_note: None,
                 required: false,
                 content_hash: hash('e'),
+                source: ProgrammeQuestionSource::Manual,
+                rule_id: None,
+                state: ProgrammeQuestionState::Open,
             },
             ProgrammeQuestion {
                 id: "question-1".to_owned(),
@@ -143,6 +149,9 @@ fn fixture() -> ProgrammeSnapshot {
                 recommendation_note: Some("Ready".to_owned()),
                 required: true,
                 content_hash: hash('c'),
+                source: ProgrammeQuestionSource::Manual,
+                rule_id: None,
+                state: ProgrammeQuestionState::Answered,
             },
         ],
         decisions: vec![ProgrammeDecision {
@@ -289,6 +298,9 @@ fn programme_migration_up_and_down_restores_the_table_set() {
     assert!(after_up.len() > TABLES.len());
     let present = TABLES.iter().filter(|table| after_up.iter().any(|name| name == *table)).count();
     assert_eq!(present, TABLES.len());
+    let question_reverted =
+        connection.revert_last_migration(MIGRATIONS).expect("revert question migration");
+    assert_eq!(question_reverted.to_string(), QUESTION_VERSION);
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert programme migration");
     assert_eq!(reverted.to_string(), VERSION);
@@ -300,6 +312,9 @@ fn programme_migration_up_and_down_restores_the_table_set() {
     assert!(offenders.is_empty(), "programme tables survived down migration: {offenders:?}");
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply programme migration");
     assert_eq!(reapplied.to_string(), VERSION);
+    let question_reapplied =
+        connection.run_next_migration(MIGRATIONS).expect("reapply question migration");
+    assert_eq!(question_reapplied.to_string(), QUESTION_VERSION);
     let restored = user_table_names(&mut connection);
     assert_eq!(restored.len(), after_up.len());
     let present = TABLES.iter().filter(|table| restored.iter().any(|name| name == *table)).count();
@@ -357,7 +372,7 @@ fn material_edit_with_old_hash_cannot_preserve_approval() {
             "decision" => changed.decisions[0].note = Some("revised".to_owned()),
             _ => unreachable!(),
         }
-        assert!(save_programme_if_revision(&store, changed, expected.programme.revision).is_err());
+        assert!(save_programme_at_revision(&store, changed, expected.programme.revision).is_err());
     }
     assert!(attempted > 0);
     assert_eq!(attempted, 6);
@@ -385,13 +400,13 @@ fn programme_revision_compare_and_swap_refuses_stale_write() {
     let mut next = initial.clone();
     next.programme.revision += 1;
     assert!(matches!(
-        save_programme_if_revision(&store, next.clone(), initial.programme.revision - 1),
-        Err(Error::Programme { reason: ProgrammeRejection::Stale })
+        save_programme_at_revision(&store, next.clone(), initial.programme.revision - 1),
+        Err(Error::Programme { reason: ProgrammeRejection::StaleRevision })
     ));
     let unchanged = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(unchanged.programme.revision, initial.programme.revision);
     assert_eq!(unchanged.prs.len(), 2);
-    save_programme_if_revision(&store, next.clone(), initial.programme.revision)
+    save_programme_at_revision(&store, next.clone(), initial.programme.revision)
         .expect("current revision accepted");
     let saved = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(saved.programme.revision, next.programme.revision);
@@ -414,7 +429,7 @@ fn guarded_merge_work_never_runs_at_a_stale_revision() {
             Ok(())
         },
     );
-    assert!(matches!(stale, Err(Error::Programme { reason: ProgrammeRejection::Stale })));
+    assert!(matches!(stale, Err(Error::Programme { reason: ProgrammeRejection::StaleRevision })));
     assert!(!ran.load(Ordering::SeqCst));
     let current_ran = Arc::clone(&ran);
     with_programme_revision_guard(
@@ -431,10 +446,86 @@ fn guarded_merge_work_never_runs_at_a_stale_revision() {
 }
 
 #[test]
+fn cross_repository_stack_is_refused_but_other_dependency_kinds_are_saved() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.programme.repository_ids.push("other-repository".to_owned());
+    snapshot.prs[1].repository_id = "other-repository".to_owned();
+    snapshot.dependencies[0].kind = ProgrammeDependencyKind::Production;
+    save_programme(&store, snapshot.clone()).expect("cross-repository production dependency");
+    snapshot.dependencies[0].kind = ProgrammeDependencyKind::Relates;
+    save_programme(&store, snapshot.clone()).expect("cross-repository related dependency");
+    let mut invalid = snapshot.clone();
+    invalid.dependencies[0].kind = ProgrammeDependencyKind::Stack;
+    assert!(matches!(
+        save_programme(&store, invalid),
+        Err(shared_errors::Error::Programme {
+            reason: shared_errors::ProgrammeRejection::CrossRepositoryStack,
+        })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.dependencies.len(), 1);
+    assert_eq!(loaded, snapshot);
+}
+
+#[test]
+fn programme_repository_becomes_unavailable_when_its_git_directory_disappears() {
+    let directory = scratch();
+    let git_directory = directory.path().join("repository.git");
+    std::fs::create_dir(&git_directory).expect("git directory");
+    let mut connection = open_in(directory.path());
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir
+                .eq(git_directory.to_str().expect("git directory path")),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture()).expect("save");
+    let present = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(present.prs.len(), 2);
+    assert!(
+        present.prs.iter().all(|pr| pr.repository_state == ProgrammeRepositoryState::Available)
+    );
+    std::fs::remove_dir(&git_directory).expect("remove git directory");
+    let missing = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
+    assert_eq!(missing.prs.len(), 2);
+    assert!(missing.prs.iter().all(|pr| pr.repository_state == missing_repository()));
+}
+
+#[test]
 fn delete_programme_cascades_to_its_children() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     save_programme(&store, fixture()).expect("save");
     assert!(delete_programme(&store, PROGRAMME_ID).expect("delete"));
     assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}
+
+#[test]
+fn programme_revision_compare_and_save_refuses_stale_writes() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let snapshot = fixture();
+    save_programme(&store, snapshot.clone()).expect("save");
+    let mut updated = snapshot.clone();
+    updated.programme.revision = 4;
+    save_programme_at_revision(&store, updated.clone(), 3).expect("compare and save");
+    let mut stale = snapshot;
+    stale.programme.revision = 5;
+    assert!(matches!(
+        save_programme_at_revision(&store, stale, 3),
+        Err(shared_errors::Error::Programme {
+            reason: shared_errors::ProgrammeRejection::StaleRevision,
+        })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.programme.revision, 4);
 }

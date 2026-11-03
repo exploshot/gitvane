@@ -8,8 +8,8 @@ use shared_types::flow::{FlowExecution, FlowPackage, ProgrammeFlowApproval};
 use shared_types::programme::{
     ProgrammeApproval, ProgrammeApprovalReceipt, ProgrammeApprovalState, ProgrammeBuildState,
     ProgrammeCiStatus, ProgrammeDependencyKind, ProgrammePr, ProgrammePrApprovalState,
-    ProgrammePrStatus, ProgrammeQueuedBuild, ProgrammeRepositoryState, ProgrammeSnapshot,
-    ProgrammeVerifyOutcome,
+    ProgrammePrStatus, ProgrammeQuestionState, ProgrammeQueuedBuild, ProgrammeRepositoryState,
+    ProgrammeSnapshot, ProgrammeVerifyOutcome,
 };
 
 use crate::flow_execution::FlowNodeRunner;
@@ -33,9 +33,9 @@ fn snapshot(store: &store::SqlStore, id: &str) -> Result<ProgrammeSnapshot> {
 
 fn pr_by_key<'a>(snapshot: &'a ProgrammeSnapshot, key: &str) -> Result<&'a ProgrammePr> {
     let mut matches = snapshot.prs.iter().filter(|pr| pr.key == key);
-    let pr = matches.next().ok_or_else(|| rejected(ProgrammeRejection::PrNotFound))?;
+    let pr = matches.next().ok_or_else(|| rejected(ProgrammeRejection::PullRequestNotFound))?;
     if matches.next().is_some() {
-        return Err(rejected(ProgrammeRejection::PrNotFound));
+        return Err(rejected(ProgrammeRejection::AmbiguousPullRequestKey));
     }
     Ok(pr)
 }
@@ -94,9 +94,13 @@ fn validate_blocking_graph(snapshot: &ProgrammeSnapshot) -> Result<()> {
 
 fn current_decisions(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Vec<String>> {
     let mut decision_ids = Vec::new();
-    for question in
-        snapshot.questions.iter().filter(|question| question.pr_id.as_deref() == Some(pr_id))
-    {
+    for question in snapshot.questions.iter().filter(|question| {
+        question.pr_id.as_deref() == Some(pr_id)
+            && matches!(
+                question.state,
+                ProgrammeQuestionState::Open | ProgrammeQuestionState::Answered
+            )
+    }) {
         if question.content_hash != store::question_content_hash(question)? {
             return Err(rejected(ProgrammeRejection::Stale));
         }
@@ -121,7 +125,7 @@ pub fn build_state(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Programm
         .prs
         .iter()
         .find(|pr| pr.id == pr_id)
-        .ok_or_else(|| rejected(ProgrammeRejection::PrNotFound))?;
+        .ok_or_else(|| rejected(ProgrammeRejection::PullRequestNotFound))?;
     let mut waiting_on_pr_ids = Vec::new();
     let mut seen = HashSet::new();
     for dependency in snapshot.dependencies.iter().filter(|edge| edge.to_pr_id == pr_id) {
@@ -157,7 +161,7 @@ pub fn approval_state(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Progr
         .prs
         .iter()
         .find(|pr| pr.id == pr_id)
-        .ok_or_else(|| rejected(ProgrammeRejection::PrNotFound))?;
+        .ok_or_else(|| rejected(ProgrammeRejection::PullRequestNotFound))?;
     let Some(approval) = snapshot.approvals.iter().find(|approval| approval.pr_id == pr_id) else {
         return Ok(ProgrammeApprovalState::Pending);
     };
@@ -234,7 +238,7 @@ pub fn approve(
         expected_content_hash,
         now_ms()?,
     )?;
-    store::save_programme_if_revision(store, snapshot, expected_revision)?;
+    store::save_programme_at_revision(store, snapshot, expected_revision)?;
     Ok(receipt)
 }
 
@@ -246,7 +250,7 @@ pub fn approve_snapshot(
     approved_at_ms: i64,
 ) -> Result<ProgrammeApprovalReceipt> {
     if snapshot.programme.revision != expected_revision {
-        return Err(rejected(ProgrammeRejection::Stale));
+        return Err(rejected(ProgrammeRejection::StaleRevision));
     }
     let pr = pr_by_key(snapshot, pr_key)?;
     if pr.content_hash != expected_content_hash
@@ -372,7 +376,7 @@ pub async fn merge_guard(
         .prs
         .iter()
         .find(|pr| pr.id == *pr_id)
-        .ok_or_else(|| rejected(ProgrammeRejection::PrNotFound))?;
+        .ok_or_else(|| rejected(ProgrammeRejection::PullRequestNotFound))?;
     let gate = ProgrammeFlowApproval {
         programme_id: programme_id.clone(),
         pr_id: pr_id.clone(),
@@ -393,7 +397,7 @@ pub fn approval_gate<'a>(
         .prs
         .iter()
         .find(|pr| pr.id == gate.pr_id)
-        .ok_or_else(|| rejected(ProgrammeRejection::PrNotFound))?;
+        .ok_or_else(|| rejected(ProgrammeRejection::PullRequestNotFound))?;
     if pr.content_hash != gate.approved_content_hash
         || approval_state(snapshot, &pr.id)? != ProgrammeApprovalState::Approved
     {

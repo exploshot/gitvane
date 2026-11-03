@@ -151,7 +151,7 @@ const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
-const PROGRAMME_ABOUT: &str = "Manage programme PR approvals";
+const PROGRAMME_ABOUT: &str = "Manage programme questions, decisions and PR approvals";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]

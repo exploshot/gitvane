@@ -1,7 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
-use shared_errors::{Error, ProgrammeRejection, Result};
+use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
     ProgrammeAnswerRequest, ProgrammeAskRequest, ProgrammeQuestionTransitionRequest,
     ProgrammeSuggestionResolution, ProgrammeSuggestionResolutionRequest,
@@ -82,7 +82,7 @@ fn refused(reason: ProgrammeRejection) -> Error {
     Error::Programme { reason }
 }
 
-fn now_ms() -> Result<i64> {
+fn now_ms() -> Result<i64, Error> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| refused(ProgrammeRejection::InvalidClock))?;
@@ -93,7 +93,7 @@ fn scope_id(
     store: &store::SqlStore,
     programme_id: &str,
     key: Option<&str>,
-) -> Result<Option<String>> {
+) -> Result<Option<String>, Error> {
     match key {
         Some(key) => programme_questions::resolve_pr_key(store, programme_id, key).map(Some),
         None => Ok(None),

@@ -6,7 +6,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_errors::AgentHistoryRejection;
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{AgentRunError, AgentRunOutputInvalidCause, Error};
 use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRetentionPolicy};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
@@ -25,7 +25,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000124";
+const LATEST_VERSION: &str = "00000000000126";
 const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
@@ -859,6 +859,42 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
         owner_instance_id: None,
         ended_at_ms: None,
     }
+}
+
+#[tokio::test]
+async fn failed_run_event_replays_the_typed_output_cause() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let initial = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let run_id = initial.run.run_id;
+    store.insert_agent_run(initial.clone()).await.expect("insert run");
+    let (mut failed, mut step) =
+        advance(&initial, RunState::Failed, RunStepKind::Reconcile, FIRST_TRANSITION_SEQUENCE);
+    let failure = RunFailure::OutputInvalid {
+        cause: Box::new(AgentRunOutputInvalidCause::CliRecordTooLarge),
+    };
+    failed.run.failure = Some(failure.clone());
+    step.failure = Some(failure.clone());
+    step.state = RunStepState::Failed;
+    store
+        .transition_agent_run(run_id, initial.run.revision, failed, step)
+        .await
+        .expect("failed transition");
+    let stored = store.get_agent_run(run_id).await.expect("stored failed run");
+    assert_eq!(stored.run.failure, Some(failure.clone()));
+    let detail = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failed run detail");
+    assert_eq!(detail.steps.len(), 2);
+    assert_eq!(detail.steps[1].failure, Some(failure.clone()));
+    let events = store
+        .agent_run_events_since(REPOSITORY.to_owned(), 0, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("replayed events");
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].state, RunState::Failed);
+    assert_eq!(events[1].failure, Some(failure));
 }
 
 #[test]

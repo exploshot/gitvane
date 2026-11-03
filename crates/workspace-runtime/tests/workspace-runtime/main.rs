@@ -118,6 +118,8 @@ mod pr_flow_insights;
 mod preview;
 #[path = "../preview_configuration.rs"]
 mod preview_configuration;
+#[path = "../programme_questions.rs"]
+mod programme_questions;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../read_lane_isolation.rs"]

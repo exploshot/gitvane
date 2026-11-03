@@ -1,8 +1,10 @@
 use shared_errors::{
-    AgentRunError, AgentRunRequestField, ERROR_CODES, Error, ErrorClass, RunHostUnavailableReason,
+    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, ERROR_CODES, Error,
+    ErrorClass, RunHostUnavailableReason,
 };
 
 const EXPECTED_RUN_ERRORS: usize = 45;
+const DROPPED_OUTPUT_BYTES: u64 = 17;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -175,7 +177,10 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             ErrorClass::NotFound,
         ),
         (
-            AgentRunError::OutputInvalid { run_id: "run".into() },
+            AgentRunError::OutputInvalid {
+                run_id: "run".into(),
+                cause: Box::new(AgentRunOutputInvalidCause::TextBudget),
+            },
             "agent_run_output_invalid",
             ErrorClass::Refused,
         ),
@@ -226,4 +231,19 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
         assert!(codes.insert(error.code()));
     }
     assert_eq!(codes.len(), EXPECTED_RUN_ERRORS);
+}
+
+#[test]
+fn invalid_output_refusal_names_its_cause() {
+    let cause =
+        AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes: DROPPED_OUTPUT_BYTES };
+    let error = Error::AgentRun {
+        reason: AgentRunError::OutputInvalid {
+            run_id: "run".into(),
+            cause: Box::new(cause.clone()),
+        },
+    };
+    let message = error.to_string();
+    assert!(message.starts_with("agent run refused: "));
+    assert!(message.ends_with(&cause.to_string()));
 }

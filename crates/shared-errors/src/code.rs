@@ -175,6 +175,20 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::Programme { reason: crate::ProgrammeRejection::NotFound } => "programme_not_found", NotFound,
+    Error::Programme { reason: crate::ProgrammeRejection::PullRequestNotFound } => "programme_pr_not_found", NotFound,
+    Error::Programme { reason: crate::ProgrammeRejection::AmbiguousPullRequestKey } => "programme_pr_key_ambiguous", Conflict,
+    Error::Programme { reason: crate::ProgrammeRejection::QuestionNotFound } => "programme_question_not_found", NotFound,
+    Error::Programme { reason: crate::ProgrammeRejection::StaleRevision } => "programme_stale_revision", Conflict,
+    Error::Programme { reason: crate::ProgrammeRejection::StaleQuestionHash } => "programme_stale_question_hash", Conflict,
+    Error::Programme { reason: crate::ProgrammeRejection::InvalidQuestion } => "programme_invalid_question", InvalidInput,
+    Error::Programme { reason: crate::ProgrammeRejection::InvalidOption } => "programme_invalid_option", InvalidInput,
+    Error::Programme { reason: crate::ProgrammeRejection::InvalidState } => "programme_invalid_state", Conflict,
+    Error::Programme { reason: crate::ProgrammeRejection::AgentSuggestionsDisabled } => "programme_agent_suggestions_disabled", Refused,
+    Error::Programme { reason: crate::ProgrammeRejection::DuplicateQuestion } => "programme_duplicate_question", Conflict,
+    Error::Programme { reason: crate::ProgrammeRejection::RandomUnavailable } => "programme_random_unavailable", Unavailable,
+    Error::Programme { reason: crate::ProgrammeRejection::InvalidClock } => "programme_invalid_clock", InvalidInput,
+    Error::Programme { reason: crate::ProgrammeRejection::CrossRepositoryStack } => "programme_cross_repository_stack", Refused,
     Error::ModelProviderLoginUnavailable => "model_provider_login_unavailable", Unavailable,
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,

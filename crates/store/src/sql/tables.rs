@@ -112,7 +112,26 @@ pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
 pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
 pub const PREVIEW_MAPPING_TABLE: &str = "preview_mapping";
 pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const SQL_TABLE_NAMES: [&str; 111] = [
+pub const PROGRAMME_TABLE: &str = "programme";
+pub const PROGRAMME_GROUP_TABLE: &str = "programme_group";
+pub const PROGRAMME_PR_TABLE: &str = "programme_pr";
+pub const PROGRAMME_DEPENDENCY_TABLE: &str = "programme_dependency";
+pub const PROGRAMME_QUESTION_TABLE: &str = "programme_question";
+pub const PROGRAMME_DECISION_TABLE: &str = "programme_decision";
+pub const PROGRAMME_APPROVAL_TABLE: &str = "programme_approval";
+pub const PROGRAMME_READ_MARK_TABLE: &str = "programme_read_mark";
+pub const PROGRAMME_BUILD_WINDOW_TABLE: &str = "programme_build_window";
+
+pub const SQL_TABLE_NAMES: [&str; 120] = [
+    PROGRAMME_TABLE,
+    PROGRAMME_GROUP_TABLE,
+    PROGRAMME_PR_TABLE,
+    PROGRAMME_DEPENDENCY_TABLE,
+    PROGRAMME_QUESTION_TABLE,
+    PROGRAMME_DECISION_TABLE,
+    PROGRAMME_APPROVAL_TABLE,
+    PROGRAMME_READ_MARK_TABLE,
+    PROGRAMME_BUILD_WINDOW_TABLE,
     FLOW_EXECUTIONS_TABLE,
     FLOW_EXECUTION_AGENT_RUNS_TABLE,
     PREVIEW_SETTINGS_TABLE,

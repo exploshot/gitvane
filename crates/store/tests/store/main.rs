@@ -183,6 +183,8 @@ mod sql_pr_inbox_filters;
 mod sql_pr_query_account_scope;
 #[path = "../sql_preview.rs"]
 mod sql_preview;
+#[path = "../sql_programme.rs"]
+mod sql_programme;
 #[path = "../sql_provider_account_bounds.rs"]
 mod sql_provider_account_bounds;
 #[path = "../sql_provider_repository_keys.rs"]

@@ -13,7 +13,7 @@ export const IPC_ERROR_CODES = [
   'flow_unwired_outcome', 'flow_unreachable', 'flow_unbounded_cycle',
   'flow_yaml', 'flow_simulation_choice', 'flow_simulation_limit',
   'flow_not_found', 'flow_version_not_found', 'flow_duplicate_id',
-  'flow_package', 'flow_execution_not_found', 'flow_checkpoint', 'flow_execution_changed', 'flow_execution_unavailable',
+  'flow_package', 'flow_execution_not_found', 'flow_checkpoint', 'flow_execution_changed', 'flow_execution_unavailable', 'flow_agent_run_failed',
   'programme_not_found', 'programme_pr_not_found', 'programme_stale', 'programme_questions_open',
   'programme_approval_required', 'programme_build_blocked', 'programme_blocking_cycle',
   'programme_cross_repository_stack', 'programme_invalid_dependency', 'programme_already_merged',

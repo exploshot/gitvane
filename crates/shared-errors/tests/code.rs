@@ -177,6 +177,22 @@ fn stale_preview_proposal_has_a_distinct_conflict_code() {
     assert_eq!(error.class(), ErrorClass::Conflict);
 }
 
+const FLOW_AGENT_RUN_ID: &str = "091143ba42f83e15521072c6cd6f0f53";
+const FLOW_AGENT_RUN_FAILURE: &str = "sessionUnavailable";
+
+#[test]
+fn flow_agent_run_failure_names_the_run_and_its_failure_code() {
+    let error = Error::Flow {
+        reason: FlowRejection::AgentRunFailed {
+            run_id: FLOW_AGENT_RUN_ID.to_owned(),
+            failure: FLOW_AGENT_RUN_FAILURE.to_owned(),
+        },
+    };
+    let rendered = error.to_string();
+    assert!(rendered.contains(FLOW_AGENT_RUN_ID));
+    assert!(rendered.contains(FLOW_AGENT_RUN_FAILURE));
+}
+
 #[test]
 fn flow_execution_failures_have_typed_codes_and_classes() {
     let cases = [
@@ -187,6 +203,14 @@ fn flow_execution_failures_have_typed_codes_and_classes() {
         (
             FlowRejection::ExecutionUnavailable,
             "flow_execution_unavailable",
+            ErrorClass::Unavailable,
+        ),
+        (
+            FlowRejection::AgentRunFailed {
+                run_id: FLOW_AGENT_RUN_ID.to_owned(),
+                failure: FLOW_AGENT_RUN_FAILURE.to_owned(),
+            },
+            "flow_agent_run_failed",
             ErrorClass::Unavailable,
         ),
     ];

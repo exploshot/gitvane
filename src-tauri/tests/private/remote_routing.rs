@@ -2011,6 +2011,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_checkpoint", IpcErrorCode::FlowCheckpoint),
         ("flow_execution_changed", IpcErrorCode::FlowExecutionChanged),
         ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
+        ("flow_agent_run_failed", IpcErrorCode::FlowAgentRunFailed),
         ("programme_not_found", IpcErrorCode::ProgrammeNotFound),
         ("programme_pr_not_found", IpcErrorCode::ProgrammePrNotFound),
         ("programme_stale", IpcErrorCode::ProgrammeStale),
@@ -2474,7 +2475,7 @@ fn agent_history_failures_keep_their_typed_desktop_codes() {
 
 #[test]
 fn every_agent_tooling_rejection_round_trips_to_its_desktop_code() {
-    use shared_errors::{AgentToolingRejection, Error};
+    use shared_errors::{AgentStreamRejection, AgentToolingRejection, Error};
     use shared_types::ipc_refusal::{IpcAgentToolingRefusal, IpcRefusal};
 
     let reasons = [
@@ -2488,7 +2489,7 @@ fn every_agent_tooling_rejection_round_trips_to_its_desktop_code() {
         AgentToolingRejection::ModelUnavailable,
         AgentToolingRejection::LimitExceeded,
         AgentToolingRejection::ProtocolRejected,
-        AgentToolingRejection::StreamRejected,
+        AgentToolingRejection::StreamRejected { cause: AgentStreamRejection::RecordNotJson },
         AgentToolingRejection::ServerActivationRejected,
         AgentToolingRejection::ServerLaunchRejected,
     ];
@@ -2508,7 +2509,9 @@ fn every_agent_tooling_rejection_round_trips_to_its_desktop_code() {
             AgentToolingRejection::ModelUnavailable => IpcErrorCode::AgentToolingModelUnavailable,
             AgentToolingRejection::LimitExceeded => IpcErrorCode::AgentToolingLimitExceeded,
             AgentToolingRejection::ProtocolRejected => IpcErrorCode::AgentToolingProtocolRejected,
-            AgentToolingRejection::StreamRejected => IpcErrorCode::AgentToolingStreamRejected,
+            AgentToolingRejection::StreamRejected { .. } => {
+                IpcErrorCode::AgentToolingStreamRejected
+            }
             AgentToolingRejection::ServerActivationRejected => {
                 IpcErrorCode::AgentToolingServerActivationRejected
             }

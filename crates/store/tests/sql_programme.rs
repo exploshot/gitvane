@@ -1,0 +1,320 @@
+use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
+use shared_types::programme::{
+    Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
+    ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
+    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeReadMark,
+    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
+    ProgrammeVerifyCheck, ProgrammeVerifyLocation, ProgrammeVerifyOutcome, ProviderPrIdentity,
+};
+use shared_types::repository_unavailable::RepositoryUnavailableReason;
+use store::{
+    MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
+    save_programme, sql_schema,
+};
+
+use crate::sql_support::{open_in, scratch, user_table_names};
+
+const PROGRAMME_ID: &str = "programme-1";
+const FIRST_PR_ID: &str = "pr-1";
+const SECOND_PR_ID: &str = "pr-2";
+const VERSION: &str = "00000000000125";
+const TABLES: [&str; 9] = [
+    "programme",
+    "programme_group",
+    "programme_pr",
+    "programme_dependency",
+    "programme_question",
+    "programme_decision",
+    "programme_approval",
+    "programme_read_mark",
+    "programme_build_window",
+];
+const HASH_LENGTH: usize = 64;
+
+fn hash(character: char) -> String {
+    character.to_string().repeat(HASH_LENGTH)
+}
+
+fn missing_repository() -> ProgrammeRepositoryState {
+    ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing }
+}
+
+fn fixture() -> ProgrammeSnapshot {
+    let first = ProgrammePr {
+        id: FIRST_PR_ID.to_owned(),
+        programme_id: PROGRAMME_ID.to_owned(),
+        key: "NGG-1".to_owned(),
+        source: ProgrammePrSource::Provider {
+            identity: ProviderPrIdentity {
+                provider_account_id: "account-1".to_owned(),
+                repository_remote_id: "remote-repo-1".to_owned(),
+                remote_pull_request_id: "remote-pr-1".to_owned(),
+            },
+        },
+        repository_id: "missing-repository".to_owned(),
+        repository_state: missing_repository(),
+        group_id: "group-1".to_owned(),
+        title: "First change".to_owned(),
+        stack_id: Some("stack-1".to_owned()),
+        stack_position: Some(0),
+        status: ProgrammePrStatus::WaitsYou,
+        ci: ProgrammeCiStatus::Running,
+        content_hash: hash('b'),
+        steps: vec![ProgrammeStep {
+            id: "step-1".to_owned(),
+            label: "Implement".to_owned(),
+            done: false,
+            evidence: None,
+        }],
+        verify_checks: vec![ProgrammeVerifyCheck {
+            id: "check-1".to_owned(),
+            label: "Run tests".to_owned(),
+            where_to_run: ProgrammeVerifyLocation::PrCi,
+            outcome: ProgrammeVerifyOutcome::Planned,
+            evidence: None,
+            observed_at_ms: None,
+        }],
+        size: ProgrammeSize::M,
+        estimated_minutes: Some(30),
+        updated_at_ms: 2,
+    };
+    let mut second = first.clone();
+    second.id = SECOND_PR_ID.to_owned();
+    second.key = "local-branch".to_owned();
+    second.source = ProgrammePrSource::Local { branch_ref: "refs/heads/local-branch".to_owned() };
+    second.content_hash = hash('d');
+    second.status = ProgrammePrStatus::NotStarted;
+    second.steps.clear();
+    second.verify_checks.clear();
+    ProgrammeSnapshot {
+        programme: Programme {
+            id: PROGRAMME_ID.to_owned(),
+            title: "Release programme".to_owned(),
+            revision: 3,
+            content_hash: hash('a'),
+            repository_ids: vec!["missing-repository".to_owned()],
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        },
+        groups: vec![ProgrammeGroup {
+            id: "group-1".to_owned(),
+            programme_id: PROGRAMME_ID.to_owned(),
+            label: "Foundation".to_owned(),
+            order: 0,
+        }],
+        prs: vec![first, second],
+        dependencies: vec![ProgrammeDependency {
+            programme_id: PROGRAMME_ID.to_owned(),
+            from_pr_id: FIRST_PR_ID.to_owned(),
+            to_pr_id: SECOND_PR_ID.to_owned(),
+            kind: ProgrammeDependencyKind::Stack,
+            evidence: Some("reviewed".to_owned()),
+        }],
+        questions: vec![
+            ProgrammeQuestion {
+                id: "programme-question".to_owned(),
+                programme_id: PROGRAMME_ID.to_owned(),
+                pr_id: None,
+                prompt: "Release now?".to_owned(),
+                options: vec![ProgrammeQuestionOption {
+                    id: "later".to_owned(),
+                    label: "Later".to_owned(),
+                }],
+                recommended_option_id: None,
+                recommendation_note: None,
+                required: false,
+                content_hash: hash('e'),
+            },
+            ProgrammeQuestion {
+                id: "question-1".to_owned(),
+                programme_id: PROGRAMME_ID.to_owned(),
+                pr_id: Some(FIRST_PR_ID.to_owned()),
+                prompt: "Ship this?".to_owned(),
+                options: vec![ProgrammeQuestionOption {
+                    id: "yes".to_owned(),
+                    label: "Yes".to_owned(),
+                }],
+                recommended_option_id: Some("yes".to_owned()),
+                recommendation_note: Some("Ready".to_owned()),
+                required: true,
+                content_hash: hash('c'),
+            },
+        ],
+        decisions: vec![ProgrammeDecision {
+            question_id: "question-1".to_owned(),
+            option_id: "yes".to_owned(),
+            note: Some("Approved".to_owned()),
+            answered_by: "reviewer".to_owned(),
+            answered_at_ms: 3,
+            question_content_hash: hash('c'),
+        }],
+        approvals: vec![ProgrammeApproval {
+            pr_id: FIRST_PR_ID.to_owned(),
+            approved_content_hash: hash('b'),
+            approved_by: "reviewer".to_owned(),
+            approved_at_ms: 4,
+            decision_ids: vec!["question-1".to_owned()],
+        }],
+        read_marks: vec![ProgrammeReadMark {
+            pr_id: FIRST_PR_ID.to_owned(),
+            read_content_hash: hash('b'),
+            read_by: "reviewer".to_owned(),
+            read_at_ms: 5,
+        }],
+        build_window: Some(ProgrammeBuildWindow {
+            programme_id: PROGRAMME_ID.to_owned(),
+            zone: "Europe/Berlin".to_owned(),
+            local_start: "23:00".to_owned(),
+            local_end: None,
+            days: vec![1, 2, 3],
+            enabled: true,
+        }),
+    }
+}
+
+fn round_trip() -> (ProgrammeSnapshot, ProgrammeSnapshot) {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let expected = fixture();
+    save_programme(&store, expected.clone()).expect("save programme");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load programme").expect("programme");
+    (expected, loaded)
+}
+
+#[test]
+fn programme_round_trip() {
+    let (expected, loaded) = round_trip();
+    assert_eq!(loaded.programme, expected.programme);
+}
+
+#[test]
+fn programme_list_round_trip() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let snapshot = fixture();
+    save_programme(&store, snapshot.clone()).expect("save");
+    let listed = list_programmes(&store).expect("list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0], snapshot.programme);
+}
+
+#[test]
+fn programme_group_round_trip() {
+    let (expected, loaded) = round_trip();
+    assert_eq!(loaded.groups.len(), 1);
+    assert_eq!(loaded.groups, expected.groups);
+}
+
+#[test]
+fn programme_pr_round_trip_with_missing_repository_state() {
+    let (expected, loaded) = round_trip();
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs, expected.prs);
+    assert!(loaded.prs.iter().all(|pr| pr.repository_state == missing_repository()));
+}
+
+#[test]
+fn programme_dependency_round_trip() {
+    let (expected, loaded) = round_trip();
+    assert_eq!(loaded.dependencies.len(), 1);
+    assert_eq!(loaded.dependencies, expected.dependencies);
+}
+
+#[test]
+fn programme_question_round_trip() {
+    let (expected, loaded) = round_trip();
+    assert_eq!(loaded.questions.len(), 2);
+    assert_eq!(loaded.questions, expected.questions);
+}
+
+#[test]
+fn programme_decision_round_trip() {
+    let (expected, loaded) = round_trip();
+    assert_eq!(loaded.decisions.len(), 1);
+    assert_eq!(loaded.decisions, expected.decisions);
+}
+
+#[test]
+fn programme_approval_round_trip() {
+    let (expected, loaded) = round_trip();
+    assert_eq!(loaded.approvals.len(), 1);
+    assert_eq!(loaded.approvals, expected.approvals);
+}
+
+#[test]
+fn programme_read_mark_round_trip() {
+    let (expected, loaded) = round_trip();
+    assert_eq!(loaded.read_marks.len(), 1);
+    assert_eq!(loaded.read_marks, expected.read_marks);
+}
+
+#[test]
+fn programme_build_window_round_trip() {
+    let (expected, loaded) = round_trip();
+    assert!(loaded.build_window.is_some());
+    assert_eq!(loaded.build_window, expected.build_window);
+}
+
+#[test]
+fn programme_migration_up_and_down_restores_the_table_set() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture()).expect("save before down migration");
+    drop(store);
+    let mut connection = open_in(directory.path());
+    let rows: i64 = sql_schema::programme::table.count().get_result(&mut connection).expect("rows");
+    assert_eq!(rows, 1);
+    let after_up = user_table_names(&mut connection);
+    assert!(after_up.len() > TABLES.len());
+    let present = TABLES.iter().filter(|table| after_up.iter().any(|name| name == *table)).count();
+    assert_eq!(present, TABLES.len());
+    let reverted =
+        connection.revert_last_migration(MIGRATIONS).expect("revert programme migration");
+    assert_eq!(reverted.to_string(), VERSION);
+    let after_down = user_table_names(&mut connection);
+    assert_eq!(after_down.len() + TABLES.len(), after_up.len());
+    let offenders: Vec<&&str> =
+        TABLES.iter().filter(|table| after_down.iter().any(|name| name == *table)).collect();
+    assert!(!after_down.is_empty());
+    assert!(offenders.is_empty(), "programme tables survived down migration: {offenders:?}");
+    let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply programme migration");
+    assert_eq!(reapplied.to_string(), VERSION);
+    let restored = user_table_names(&mut connection);
+    assert_eq!(restored.len(), after_up.len());
+    let present = TABLES.iter().filter(|table| restored.iter().any(|name| name == *table)).count();
+    assert_eq!(present, TABLES.len());
+}
+
+#[test]
+fn duplicate_dependency_edges_collapse_by_identity_and_kind() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.dependencies.push(snapshot.dependencies[0].clone());
+    save_programme(&store, snapshot).expect("save duplicate edges");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.dependencies.len(), 1);
+}
+
+#[test]
+fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let expected = fixture();
+    save_programme(&store, expected.clone()).expect("first save");
+    let mut invalid = expected.clone();
+    invalid.dependencies[0].to_pr_id = "other-programme-pr".to_owned();
+    assert!(save_programme(&store, invalid).is_err());
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, expected);
+}
+
+#[test]
+fn delete_programme_cascades_to_its_children() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture()).expect("save");
+    assert!(delete_programme(&store, PROGRAMME_ID).expect("delete"));
+    assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}

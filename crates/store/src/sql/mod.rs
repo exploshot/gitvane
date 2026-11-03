@@ -30,6 +30,7 @@ pub mod network_mount;
 mod open;
 mod pool_history_retention;
 mod presets;
+pub mod programme;
 pub mod provider_account_teams;
 pub mod pull_request_cache;
 pub mod pull_request_inbox;
@@ -131,6 +132,7 @@ pub use presets::{
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PresetSeedOutcome, default_presets, preset_id,
 };
+pub use programme::{delete_programme, list_programmes, load_programme, save_programme};
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
     find_provider_account_team_refresh, replace_provider_account_teams,

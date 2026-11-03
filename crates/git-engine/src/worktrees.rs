@@ -1648,7 +1648,7 @@ fn remove_worktree_internal(
     #[cfg(unix)]
     {
         if let Some(branch) = _branch_to_delete {
-            recovery.check_target(&repo, None, Some(branch))?;
+            recovery.check_target(&repo, Some(worktree.path()), Some(branch))?;
         }
         recovery.check_target(&repo, Some(worktree.path()), record.branch_name.as_deref())?;
     }

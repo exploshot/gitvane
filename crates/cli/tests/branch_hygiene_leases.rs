@@ -234,13 +234,15 @@ fn gui_host_disappearing_after_discovery_is_stale() {
     let data_dir = directory(landed.fixture.temp.path(), "vanishing-gui-host", PRIVATE_MODE);
     std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), b"").unwrap();
     let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
-    let listener = std::os::unix::net::UnixListener::bind(data_dir.join(SOCKET_BASENAME)).unwrap();
+    let socket = data_dir.join(SOCKET_BASENAME);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let serving = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut request = Vec::new();
         stream.read_to_end(&mut request).unwrap();
         let request: Value = serde_json::from_slice(&request).unwrap();
         assert_eq!(request["method"], "ping");
+        std::fs::remove_file(socket).unwrap();
         stream.write_all(HOST_ALIVE_RESPONSE).unwrap();
         drop(listener);
     });
@@ -248,6 +250,8 @@ fn gui_host_disappearing_after_discovery_is_stale() {
     let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
     serving.join().unwrap();
 
+    assert!(!data_dir.join(SOCKET_BASENAME).exists());
+    assert!(data_dir.join(OWNER_MARKER_BASENAME).is_file());
     assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
     assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
     assert!(reply.get("result").is_none(), "{reply}");

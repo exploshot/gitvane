@@ -318,11 +318,8 @@ fn pinned_pull_request(
         .map_err(|_| LocalAgentReviewAvailability::PullRequestUnavailable)?;
     let opened = git_engine::open_local_pull_request(repository_path, &id)
         .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?;
-    let record = match opened {
-        OpenLocalPullRequestOutcome::Found(record) => record,
-        OpenLocalPullRequestOutcome::Missing | OpenLocalPullRequestOutcome::Refused(_) => {
-            return Err(LocalAgentReviewAvailability::PullRequestUnavailable);
-        }
+    let OpenLocalPullRequestOutcome::Found(record) = opened else {
+        return Err(LocalAgentReviewAvailability::PullRequestUnavailable);
     };
     if record.revision_oid != expected_revision {
         return Err(LocalAgentReviewAvailability::RevisionChanged);

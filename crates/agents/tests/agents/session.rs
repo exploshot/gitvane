@@ -3919,7 +3919,7 @@ impl Fixture {
             exit_notify: Arc::clone(&exit_notify),
             launch_gate: Arc::clone(&launch_gate),
             worktree_path: worktree.canonical_path.clone(),
-            checkout_path: checkout.clone(),
+            checkout_path: checkout,
             mounted_root: Arc::clone(&mounted_root),
             mounted_path: Arc::clone(&mounted_path),
             doorbell_requests: Arc::clone(&doorbell_requests),
@@ -6266,7 +6266,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             .to_vec(),
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: input.clone(),
-        resume_session: Some(session_id.clone()),
+        resume_session: Some(session_id),
     };
     let expected = agents::microvm::task_protocol::encode_cli_request(
         &expected_command,

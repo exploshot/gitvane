@@ -170,7 +170,11 @@ fn recover_abandoned_guest_setup_merges(worktree: &Path) -> Result<(), Error> {
         if metadata.st_dev != bound.st_dev || metadata.st_ino != bound.st_ino {
             return Err(stage_error(&stage, "stage identity changed"));
         }
-        let identity = (metadata.st_dev as u64, metadata.st_ino);
+        #[cfg(target_os = "linux")]
+        let device = metadata.st_dev;
+        #[cfg(not(target_os = "linux"))]
+        let device = metadata.st_dev as u64;
+        let identity = (device, metadata.st_ino);
         crate::staged_directory_removal::remove_staged_directory_tree_no_follow(&stage, identity)
             .map_err(|error| {
             let path = error

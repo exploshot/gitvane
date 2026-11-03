@@ -1188,7 +1188,7 @@ impl AgentRunner for DirectProcessRunner {
                     .map_err(WorkerError::Operation)
             });
             let exit_store = Arc::clone(&store);
-            let exit_runtime = runtime.clone();
+            let exit_runtime = runtime;
             let exit_recorder: ProcessExitRecorder = Arc::new(move || {
                 let initial_write = if fail_first_exit_recording {
                     Err(run_error(AgentRunError::Persistence))

@@ -624,7 +624,7 @@ impl LinuxBackend {
                 let console_tail = Arc::new(ConsoleTail::new(session_id.clone()));
                 console_tail.record(&previous_console)?;
                 driver = LinuxDriver {
-                    session_id: session_id.clone(),
+                    session_id,
                     console_tail,
                     restore_failure: None,
                     output_readers: Mutex::new(Vec::new()),

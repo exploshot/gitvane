@@ -2368,7 +2368,7 @@ async fn submodule_update_fetches_from_admitted_source_after_alias_is_retargeted
             submodule_path: SUBMODULE_PATH.to_owned(),
         },
     );
-    let executor = binding.clone();
+    let executor = binding;
     let mutation =
         tokio::spawn(async move { executor.execute(request, Cancellation::default()).await });
     tokio::time::timeout(DEADLINE, async {
@@ -2483,7 +2483,7 @@ async fn revocation_drains_an_admitted_save_before_returning() {
     })
     .await
     .unwrap();
-    let revoker = binding.clone();
+    let revoker = binding;
     let session_id = session.session_id.clone();
     let mut revocation =
         tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant).await });
@@ -2619,7 +2619,7 @@ async fn queued_remote_mutation_cannot_inherit_a_reenrolled_original_grant() {
     });
     started.await.unwrap();
     let job = job_id(&binding.session(&session.session_id).unwrap(), "1");
-    let current = binding.clone();
+    let current = binding;
     let pending = mutation_request(
         &session,
         grant,

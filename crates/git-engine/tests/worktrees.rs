@@ -5338,7 +5338,7 @@ fn batch_states_include_multiple_linked_worktrees_once_each() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("second worktree must be created");
-    let paths = vec![first.worktree.path.clone(), second.worktree.path.clone()];
+    let paths = vec![first.worktree.path, second.worktree.path];
     let registered_population = fixture.repo.worktrees().expect("worktrees must enumerate").len();
     assert_eq!(registered_population, paths.len());
     let states = git_engine::get_worktree_states(repo_path(&fixture), &paths)

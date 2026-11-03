@@ -49,8 +49,8 @@ use shared_types::agent_bus::{
 };
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunPage,
-    AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunOutputTruncation,
+    AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
     AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, BoundedText, CliExitDiagnostic,
     IsolationClass, MAX_CLI_EXIT_DIAGNOSTIC_BYTES, RelayExitSignal, RunAttempt, RunFailure,
     RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
@@ -5655,9 +5655,7 @@ impl RunServices {
         let Some(text) = history.run_output_text(run_id).await? else {
             return Err(no_output());
         };
-        let text = BoundedText::new(text)
-            .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))?;
-        AgentRunOutput::new(text, Vec::new(), RunTerminal::Failed)
+        bounded_failed_output(run_id, text, 0)
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
@@ -7316,6 +7314,74 @@ pub async fn record_egress_allowed(
 
 type OutputCheck = std::result::Result<(), AgentRunOutputInvalidCause>;
 
+fn append_output_tail(
+    run_id: AgentRunId,
+    tail: &mut Vec<u8>,
+    bytes: &[u8],
+    dropped: &mut u64,
+) -> Result<()> {
+    tail.extend_from_slice(bytes);
+    if tail.len() > MAX_AGENT_RUN_TEXT_BYTES {
+        let excess = tail.len() - MAX_AGENT_RUN_TEXT_BYTES;
+        tail.drain(..excess);
+        let excess = u64::try_from(excess)
+            .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?;
+        *dropped = dropped
+            .checked_add(excess)
+            .ok_or_else(|| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?;
+    }
+    Ok(())
+}
+
+fn aligned_cli_tail(tail: &[u8], dropped: u64) -> (&[u8], u64) {
+    if dropped == 0 {
+        return (tail, 0);
+    }
+    match tail.iter().position(|byte| *byte == b'\n') {
+        Some(position) => (&tail[position + 1..], (position + 1) as u64),
+        None => (&[], tail.len() as u64),
+    }
+}
+
+fn bounded_failed_output(
+    run_id: AgentRunId,
+    text: String,
+    mut dropped: u64,
+) -> Result<AgentRunOutput> {
+    let mut replaced_control_characters = 0_u64;
+    let sanitized: String = text
+        .chars()
+        .map(|character| {
+            if character.is_control() && !matches!(character, '\n' | '\t') {
+                replaced_control_characters += 1;
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    let mut start = sanitized.len().saturating_sub(MAX_AGENT_RUN_TEXT_BYTES);
+    while !sanitized.is_char_boundary(start) {
+        start += 1;
+    }
+    dropped = dropped
+        .checked_add(
+            u64::try_from(start)
+                .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?,
+        )
+        .ok_or_else(|| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?;
+    let text = BoundedText::new(sanitized[start..].to_owned())
+        .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))?;
+    let mut output = AgentRunOutput::new(text, Vec::new(), RunTerminal::Failed)?;
+    if dropped > 0 || replaced_control_characters > 0 {
+        output = output.with_truncation(AgentRunOutputTruncation {
+            dropped_bytes: dropped,
+            replaced_control_characters,
+        });
+    }
+    Ok(output)
+}
+
 fn output_invalid(run_id: AgentRunId, cause: AgentRunOutputInvalidCause) -> Error {
     run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex(), cause: Box::new(cause) })
 }
@@ -7600,6 +7666,10 @@ async fn validate_runner_output_until_stop(
     } = stop_signals;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
+    let mut stdout_tail = Vec::new();
+    let mut stderr_tail = Vec::new();
+    let mut stdout_tail_dropped = 0_u64;
+    let mut stderr_tail_dropped = 0_u64;
     let mut cli_records = CliRecordBuffer::new();
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
@@ -7660,6 +7730,12 @@ async fn validate_runner_output_until_stop(
         };
         match frame {
             RunnerOutputFrame::Stdout(chunk) => {
+                append_output_tail(
+                    run_id,
+                    &mut stdout_tail,
+                    chunk.as_slice(),
+                    &mut stdout_tail_dropped,
+                )?;
                 if let Some(signal) = capture.diagnostic_signal {
                     diagnostic_lines.extend_from_slice(chunk.as_slice());
                     if let Some(last_line_end) =
@@ -7690,6 +7766,12 @@ async fn validate_runner_output_until_stop(
                 observe_cause(&mut invalid, retained);
             }
             RunnerOutputFrame::Stderr(chunk) => {
+                append_output_tail(
+                    run_id,
+                    &mut stderr_tail,
+                    chunk.as_slice(),
+                    &mut stderr_tail_dropped,
+                )?;
                 if strict_cli_records
                     && stdout
                         .len()
@@ -7772,10 +7854,35 @@ async fn validate_runner_output_until_stop(
         }
     };
     observe_cause(&mut invalid, cli_records.finish(&mut stdout, stderr.len(), interrupted));
+    let terminal = if interrupted { RunTerminal::Failed } else { terminal };
+    if terminal == RunTerminal::Failed
+        && matches!(
+            invalid,
+            Some(AgentRunOutputInvalidCause::TextBudget | AgentRunOutputInvalidCause::StderrBudget)
+        )
+    {
+        let (stdout_tail, stdout_alignment) = if strict_cli_records {
+            aligned_cli_tail(&stdout_tail, stdout_tail_dropped)
+        } else {
+            (&stdout_tail[..], 0)
+        };
+        let stdout_tail = String::from_utf8_lossy(stdout_tail);
+        let stderr_tail = String::from_utf8_lossy(&stderr_tail);
+        let text = if strict_cli_records {
+            redact_cli_metadata(run_id, &stdout_tail, true)?
+                + &redact_cli_metadata(run_id, &stderr_tail, false)?
+        } else {
+            stdout_tail.into_owned() + &stderr_tail
+        };
+        let dropped = stdout_tail_dropped
+            .checked_add(stderr_tail_dropped)
+            .and_then(|count| count.checked_add(stdout_alignment))
+            .ok_or_else(|| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?;
+        return Ok((Ok(bounded_failed_output(run_id, text, dropped)?), None, None, None));
+    }
     if let Some(cause) = invalid {
         return Ok((Err(output_invalid(run_id, cause)), None, None, None));
     }
-    let terminal = if interrupted { RunTerminal::Failed } else { terminal };
     let stdout = String::from_utf8(stdout)
         .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::StdoutNotUtf8))?;
     let stderr = String::from_utf8(stderr)
@@ -7801,9 +7908,13 @@ async fn validate_runner_output_until_stop(
     } else {
         stdout + &stderr
     };
-    let output = BoundedText::new(text)
-        .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))
-        .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
+    let output = if terminal == RunTerminal::Failed {
+        bounded_failed_output(run_id, text, 0)
+    } else {
+        BoundedText::new(text)
+            .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))
+            .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal))
+    };
     Ok((output, observed, terminal_signal, raw_cli_output))
 }
 

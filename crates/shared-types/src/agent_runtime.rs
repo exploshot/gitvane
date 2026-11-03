@@ -701,12 +701,21 @@ pub enum RunTerminal {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunOutputTruncation {
+    pub dropped_bytes: u64,
+    pub replaced_control_characters: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunOutput")]
 pub struct AgentRunOutput {
     text: BoundedText,
     proposals: Vec<AgentProposalDraftRef>,
     terminal: RunTerminal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    truncation: Option<AgentRunOutputTruncation>,
 }
 
 #[derive(Deserialize)]
@@ -716,6 +725,8 @@ struct WireAgentRunOutput {
     #[serde(deserialize_with = "de_proposals")]
     proposals: Vec<AgentProposalDraftRef>,
     terminal: RunTerminal,
+    #[serde(default)]
+    truncation: Option<AgentRunOutputTruncation>,
 }
 
 impl AgentRunOutput {
@@ -727,7 +738,7 @@ impl AgentRunOutput {
         if proposals.len() > MAX_AGENT_PROPOSAL_DRAFT_REFS {
             return Err(invalid_request());
         }
-        Ok(Self { text, proposals, terminal })
+        Ok(Self { text, proposals, terminal, truncation: None })
     }
 
     pub fn text(&self) -> &BoundedText {
@@ -741,13 +752,24 @@ impl AgentRunOutput {
     pub fn terminal(&self) -> RunTerminal {
         self.terminal
     }
+
+    pub fn with_truncation(mut self, truncation: AgentRunOutputTruncation) -> Self {
+        self.truncation = Some(truncation);
+        self
+    }
+
+    pub fn truncation(&self) -> Option<AgentRunOutputTruncation> {
+        self.truncation
+    }
 }
 
 impl TryFrom<WireAgentRunOutput> for AgentRunOutput {
     type Error = Error;
 
     fn try_from(wire: WireAgentRunOutput) -> Result<Self> {
-        Self::new(wire.text, wire.proposals, wire.terminal)
+        let mut output = Self::new(wire.text, wire.proposals, wire.terminal)?;
+        output.truncation = wire.truncation;
+        Ok(output)
     }
 }
 

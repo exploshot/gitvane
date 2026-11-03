@@ -72,6 +72,7 @@ const FIRST_RUN_BYTE: u8 = 1;
 const SECOND_RUN_BYTE: u8 = 2;
 const THIRD_RUN_BYTE: u8 = 3;
 const EXIT_CODE: i32 = 0;
+const FAILED_EXIT_CODE: i32 = 1;
 const INITIAL_ATTEMPT: u64 = 1;
 const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
 const INITIAL_EVENT_CURSOR: u64 = 0;
@@ -1377,6 +1378,45 @@ async fn slow_stream_ingestion_rejects_output_above_constant_bound() {
         invalid_cause(validate_runner_output(handle.run_id(), &mut stream).await),
         AgentRunOutputInvalidCause::TextBudget
     );
+}
+
+#[tokio::test]
+async fn failed_run_keeps_bounded_tail_and_typed_truncation() {
+    let cause = b"fatal: index.lock\x07 denied";
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &vec![b'a'; MAX_AGENT_RUN_TEXT_BYTES]),
+        stderr_frame(SECOND_SEQUENCE, cause),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert!(output.text().as_str().len() <= MAX_AGENT_RUN_TEXT_BYTES);
+    assert!(output.text().as_str().ends_with("fatal: index.lock  denied"));
+    let truncation = output.truncation().expect("typed truncation");
+    assert_eq!(truncation.dropped_bytes, cause.len() as u64);
+    assert_eq!(truncation.replaced_control_characters, 1);
+}
+
+#[tokio::test]
+async fn failed_run_replaces_disallowed_control_without_losing_terminal() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, CONTROL_CHARACTER_OUTPUT),
+        SessionEvent::Exited {
+            sequence: SECOND_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "bell output");
+    let truncation = output.truncation().expect("typed sanitization");
+    assert_eq!(truncation.dropped_bytes, 0);
+    assert_eq!(truncation.replaced_control_characters, 1);
 }
 
 #[tokio::test]

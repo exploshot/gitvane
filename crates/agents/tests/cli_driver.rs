@@ -847,6 +847,12 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "-c".to_owned(),
             "features.apps=false".to_owned(),
             "-c".to_owned(),
+            format!(
+                "sandbox_workspace_write.writable_roots=[\"{}/{}\"]",
+                agents::microvm::protocol::SHARE_MOUNT_POINT,
+                git_engine::MICROVM_WORKTREE_GIT_DIRECTORY
+            ),
+            "-c".to_owned(),
             "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),

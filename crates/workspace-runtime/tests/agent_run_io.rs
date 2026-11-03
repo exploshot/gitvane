@@ -85,6 +85,7 @@ const INVALID_UTF8_BYTES: &[u8] = &[0xff, 0xfe];
 const CONTROL_CHARACTER_OUTPUT: &[u8] = b"bell\x07output";
 const CONTROL_CHARACTER_MARKER: &str = "bell";
 const UNREDACTABLE_STDERR_LINE: &[u8] = b"WARN resuming session_id=550e8400\n";
+const PLAIN_SESSION_STDOUT_LINE: &[u8] = b"resuming session_id=550e8400 after pause\n";
 const UNKNOWN_ITEM_RECORD: &str =
     "{\"type\":\"item.started\",\"item\":{\"id\":\"item_bogus\",\"type\":\"bogus_item\"}}";
 const UNKNOWN_ITEM_MARKER: &str = "bogus_item";
@@ -1810,6 +1811,46 @@ async fn first_observed_cause_is_kept() {
     ])
     .await;
     assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
+async fn guest_protocol_error_after_truncation_reports_truncation() {
+    let output = validate_frames(vec![
+        SessionEvent::OutputTruncated {
+            sequence: FIRST_SEQUENCE,
+            dropped_bytes: DROPPED_OUTPUT_BYTES,
+        },
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(
+        invalid_cause(output),
+        AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes: DROPPED_OUTPUT_BYTES }
+    );
+    assert!(message.contains(&DROPPED_OUTPUT_BYTES.to_string()));
+}
+
+#[tokio::test]
+async fn guest_protocol_error_after_frame_limit_reports_frame_limit() {
+    let output = validate_frames(vec![
+        SessionEvent::OutputFrameLimitExceeded { sequence: FIRST_SEQUENCE },
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+    ])
+    .await;
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
+async fn plain_text_session_line_passes_through_without_strict_records() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, PLAIN_SESSION_STDOUT_LINE),
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await
+    .expect("plain text output");
+    assert_eq!(output.text().as_str().as_bytes(), PLAIN_SESSION_STDOUT_LINE);
+    assert_eq!(output.terminal(), RunTerminal::Completed);
 }
 
 #[tokio::test]

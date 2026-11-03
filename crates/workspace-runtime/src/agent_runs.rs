@@ -7255,7 +7255,18 @@ impl CliRecordBuffer {
     }
 }
 
-fn redact_cli_metadata(run_id: AgentRunId, text: &str, remove_usage: bool) -> Result<String> {
+#[derive(Clone, Copy)]
+enum PlainTextLines {
+    Reject,
+    PassThrough,
+}
+
+fn redact_cli_metadata(
+    run_id: AgentRunId,
+    text: &str,
+    remove_usage: bool,
+    plain_text: PlainTextLines,
+) -> Result<String> {
     let mut redacted = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let record = line.trim_end_matches('\n');
@@ -7267,9 +7278,14 @@ fn redact_cli_metadata(run_id: AgentRunId, text: &str, remove_usage: bool) -> Re
         }
         let redaction_failed =
             || output_invalid(run_id, AgentRunOutputInvalidCause::SessionRedactionFailed);
-        let mut value: serde_json::Value =
-            serde_json::from_str(record).map_err(|_| redaction_failed())?;
-        let object = value.as_object_mut().ok_or_else(redaction_failed)?;
+        let mut object = match (serde_json::from_str::<serde_json::Value>(record), plain_text) {
+            (Ok(serde_json::Value::Object(object)), _) => object,
+            (_, PlainTextLines::PassThrough) => {
+                redacted.push_str(line);
+                continue;
+            }
+            (_, PlainTextLines::Reject) => return Err(redaction_failed()),
+        };
         let mut removed = false;
         for field in CLI_SESSION_FIELDS {
             removed |= object.remove(field).is_some();
@@ -7278,7 +7294,7 @@ fn redact_cli_metadata(run_id: AgentRunId, text: &str, remove_usage: bool) -> Re
             removed |= object.remove(CLI_USAGE_FIELD).is_some();
         }
         if removed {
-            redacted.push_str(&serde_json::to_string(&value).map_err(|_| redaction_failed())?);
+            redacted.push_str(&serde_json::to_string(&object).map_err(|_| redaction_failed())?);
             if line.ends_with('\n') {
                 redacted.push('\n');
             }
@@ -7401,6 +7417,9 @@ async fn validate_runner_output_until_stop(
                 }));
             }
             Some(Err(error)) => {
+                if let Some(cause) = invalid {
+                    return Err(output_invalid(run_id, cause));
+                }
                 if (!stdout.is_empty() || !stderr.is_empty())
                     && output_stop_observed(stop_output, await_stop_on_interruption).await
                 {
@@ -7536,9 +7555,10 @@ async fn validate_runner_output_until_stop(
     };
     let raw_cli_output = (strict_cli_records && !interrupted).then(|| stdout.as_bytes().to_vec());
     let text = if strict_cli_records {
-        redact_cli_metadata(run_id, &stdout, true)? + &redact_cli_metadata(run_id, &stderr, false)?
+        redact_cli_metadata(run_id, &stdout, true, PlainTextLines::Reject)?
+            + &redact_cli_metadata(run_id, &stderr, false, PlainTextLines::Reject)?
     } else {
-        redact_cli_metadata(run_id, &stdout, false)? + &stderr
+        redact_cli_metadata(run_id, &stdout, false, PlainTextLines::PassThrough)? + &stderr
     };
     let output = BoundedText::new(text)
         .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))

@@ -12,6 +12,8 @@ pub enum ProgrammeRejection {
     UnknownEndpoint { pr_id: String },
     #[error("programme.self_edge")]
     SelfEdge { pr_id: String },
+    #[error("programme.duplicate_dependency_id")]
+    DuplicateDependencyId { edge_id: String },
     #[error("programme.cross_repository_stack")]
     CrossRepositoryStack { from_pr_id: String, to_pr_id: String },
     #[error("programme.invalid_stack_relation")]

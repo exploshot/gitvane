@@ -225,6 +225,11 @@ fn programme_rejections_have_distinct_registered_codes_and_classes() {
             ErrorClass::InvalidInput,
         ),
         (
+            ProgrammeRejection::DuplicateDependencyId { edge_id: "edge".into() },
+            "programme_duplicate_dependency_id",
+            ErrorClass::Conflict,
+        ),
+        (
             ProgrammeRejection::CrossRepositoryStack {
                 from_pr_id: "a".into(),
                 to_pr_id: "b".into(),

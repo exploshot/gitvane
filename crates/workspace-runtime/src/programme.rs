@@ -5,9 +5,9 @@ use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::programme::{
     ProgrammeAnalysis, ProgrammeBlockingCycle, ProgrammeBoardGroup, ProgrammeBucket,
     ProgrammeCiStatus, ProgrammeCriticalPath, ProgrammeDependency, ProgrammeDependencyKind,
-    ProgrammeGraphSnapshot, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeRankReason,
-    ProgrammeRankedPr, ProgrammeRepositoryState, ProgrammeSnapshot, ProgrammeUnavailableRepository,
-    ProgrammeVerifyOutcome,
+    ProgrammeGraphSnapshot, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion,
+    ProgrammeQuestionState, ProgrammeRankReason, ProgrammeRankedPr, ProgrammeRepositoryState,
+    ProgrammeSnapshot, ProgrammeUnavailableRepository, ProgrammeVerifyOutcome,
 };
 
 const TOP_FIVE: usize = 5;
@@ -39,8 +39,15 @@ fn stable_identity(pr: &ProgrammePr) -> (u8, &str, &str, &str) {
 
 fn edge_order(
     edge: &ProgrammeDependency,
-) -> (&str, &str, ProgrammeDependencyKind, bool, Option<&str>) {
-    (&edge.from_pr_id, &edge.to_pr_id, edge.kind, edge.evidence.is_none(), edge.evidence.as_deref())
+) -> (&str, &str, ProgrammeDependencyKind, bool, Option<&str>, &str) {
+    (
+        &edge.from_pr_id,
+        &edge.to_pr_id,
+        edge.kind,
+        edge.evidence.is_none(),
+        edge.evidence.as_deref(),
+        &edge.id,
+    )
 }
 
 struct Graph<'a> {
@@ -85,9 +92,15 @@ impl<'a> Graph<'a> {
                 && left.to_pr_id == right.to_pr_id
                 && left.kind == right.kind
         });
+        let mut edge_ids = BTreeSet::new();
         let mut outgoing = vec![Vec::new(); snapshot.prs.len()];
         let mut incoming = vec![Vec::new(); snapshot.prs.len()];
         for (edge_index, edge) in edges.iter().enumerate() {
+            if edge.id.is_empty() || !edge_ids.insert(edge.id.as_str()) {
+                return Err(rejected(ProgrammeRejection::DuplicateDependencyId {
+                    edge_id: edge.id.clone(),
+                }));
+            }
             let from = index.get(edge.from_pr_id.as_str()).copied().ok_or_else(|| {
                 rejected(ProgrammeRejection::UnknownEndpoint { pr_id: edge.from_pr_id.clone() })
             })?;
@@ -205,7 +218,7 @@ impl<'a> Graph<'a> {
                 cyclic_components.insert(component_id);
             }
         }
-        let edges: Vec<_> = self
+        let edge_ids: Vec<_> = self
             .edges
             .iter()
             .filter(|edge| edge.kind != ProgrammeDependencyKind::Relates)
@@ -215,9 +228,9 @@ impl<'a> Graph<'a> {
                 component[from] == component[to]
                     && component[from].is_some_and(|id| cyclic_components.contains(&id))
             })
-            .cloned()
+            .map(|edge| edge.id.clone())
             .collect();
-        if edges.is_empty() { None } else { Some(ProgrammeBlockingCycle { edges }) }
+        if edge_ids.is_empty() { None } else { Some(ProgrammeBlockingCycle { edge_ids }) }
     }
 
     fn critical_path(&self, order: &[usize]) -> Result<ProgrammeCriticalPath> {
@@ -251,13 +264,13 @@ impl<'a> Graph<'a> {
             cursor = previous[index];
         }
         path.reverse();
-        let edges = path
+        let edge_ids = path
             .windows(2)
             .filter_map(|pair| {
                 self.outgoing[pair[0]]
                     .iter()
                     .find(|edge_index| self.to(**edge_index) == pair[1])
-                    .map(|edge_index| self.edges[*edge_index].clone())
+                    .map(|edge_index| self.edges[*edge_index].id.clone())
             })
             .collect();
         let unknown_minute_pr_ids = path
@@ -268,7 +281,7 @@ impl<'a> Graph<'a> {
         let total = end.map_or(0, |index| minutes[index]);
         Ok(ProgrammeCriticalPath {
             pr_ids: path.iter().map(|index| self.prs[*index].id.clone()).collect(),
-            edges,
+            edge_ids,
             minutes: total,
             unknown_minute_pr_ids,
         })
@@ -291,20 +304,31 @@ impl<'a> Graph<'a> {
     }
 }
 
+fn active_question(question: &ProgrammeQuestion, pr: &ProgrammePr) -> bool {
+    matches!(question.state, ProgrammeQuestionState::Open | ProgrammeQuestionState::Answered)
+        && question.pr_id.as_deref().is_none_or(|id| id == pr.id.as_str())
+}
+
+fn current_decision<'a>(
+    snapshot: &'a ProgrammeSnapshot,
+    question: &ProgrammeQuestion,
+) -> Option<&'a shared_types::programme::ProgrammeDecision> {
+    if question.state != ProgrammeQuestionState::Answered {
+        return None;
+    }
+    snapshot.decisions.iter().find(|decision| {
+        decision.question_id == question.id
+            && decision.question_content_hash == question.content_hash
+            && question.options.iter().any(|option| option.id == decision.option_id)
+    })
+}
+
 fn unanswered(snapshot: &ProgrammeSnapshot, pr: &ProgrammePr) -> bool {
     snapshot
         .questions
         .iter()
-        .filter(|question| {
-            question.required && question.pr_id.as_deref().is_none_or(|id| id == pr.id.as_str())
-        })
-        .any(|question| {
-            !snapshot.decisions.iter().any(|decision| {
-                decision.question_id == question.id
-                    && decision.question_content_hash == question.content_hash
-                    && question.options.iter().any(|option| option.id == decision.option_id)
-            })
-        })
+        .filter(|question| active_question(question, pr) && question.required)
+        .any(|question| current_decision(snapshot, question).is_none())
 }
 
 fn approved(snapshot: &ProgrammeSnapshot, pr: &ProgrammePr) -> bool {
@@ -312,14 +336,36 @@ fn approved(snapshot: &ProgrammeSnapshot, pr: &ProgrammePr) -> bool {
         && snapshot.approvals.iter().any(|approval| {
             approval.pr_id == pr.id
                 && approval.approved_content_hash == pr.content_hash
-                && snapshot
-                    .questions
-                    .iter()
-                    .filter(|question| {
-                        question.required
-                            && question.pr_id.as_deref().is_none_or(|id| id == pr.id.as_str())
+                && snapshot.questions.iter().filter(|question| active_question(question, pr)).all(
+                    |question| match current_decision(snapshot, question) {
+                        Some(decision) => approval.decisions.iter().any(|binding| {
+                            binding.question_id == decision.question_id
+                                && binding.option_id == decision.option_id
+                                && binding.note == decision.note
+                                && binding.question_content_hash == decision.question_content_hash
+                        }),
+                        None => {
+                            question.state == ProgrammeQuestionState::Open
+                                && !question.required
+                                && !approval
+                                    .decisions
+                                    .iter()
+                                    .any(|binding| binding.question_id == question.id)
+                        }
+                    },
+                )
+                && approval.decisions.iter().all(|binding| {
+                    snapshot.questions.iter().any(|question| {
+                        active_question(question, pr)
+                            && current_decision(snapshot, question).is_some_and(|decision| {
+                                binding.question_id == decision.question_id
+                                    && binding.option_id == decision.option_id
+                                    && binding.note == decision.note
+                                    && binding.question_content_hash
+                                        == decision.question_content_hash
+                            })
                     })
-                    .all(|question| approval.decision_ids.contains(&question.id))
+                })
         })
 }
 
@@ -346,7 +392,10 @@ fn bucket(snapshot: &ProgrammeSnapshot, graph: &Graph<'_>, index: usize) -> Prog
         ProgrammeBucket::InProgress
     } else if pr.status == ProgrammePrStatus::WaitsYou || unanswered(snapshot, pr) {
         ProgrammeBucket::NeedsAnswer
-    } else if blocked_by_pr(graph, index, None) || failed(pr) {
+    } else if !matches!(pr.repository_state, ProgrammeRepositoryState::Available)
+        || blocked_by_pr(graph, index, None)
+        || failed(pr)
+    {
         ProgrammeBucket::Waiting
     } else if !approved(snapshot, pr) {
         ProgrammeBucket::NeedsApproval
@@ -366,6 +415,7 @@ fn eligible_after(
     let pr = &graph.prs[index];
     pr.status != ProgrammePrStatus::InProgress
         && pr.status != ProgrammePrStatus::WaitsYou
+        && matches!(pr.repository_state, ProgrammeRepositoryState::Available)
         && !failed(pr)
         && !blocked_by_pr(graph, index, Some(parent))
         && approved(snapshot, pr)

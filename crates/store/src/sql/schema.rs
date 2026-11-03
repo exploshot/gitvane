@@ -1365,6 +1365,7 @@ diesel::table! {
         to_pr_id -> Text,
         kind -> Text,
         evidence -> Nullable<Text>,
+        id -> Text,
     }
 }
 
@@ -1379,6 +1380,9 @@ diesel::table! {
         recommendation_note -> Nullable<Text>,
         required -> Integer,
         content_hash -> Text,
+        source -> Text,
+        rule_id -> Nullable<Text>,
+        state -> Text,
     }
 }
 
@@ -1399,7 +1403,7 @@ diesel::table! {
         approved_content_hash -> Text,
         approved_by -> Text,
         approved_at_ms -> BigInt,
-        decision_ids_json -> Text,
+        decisions_json -> Text,
     }
 }
 

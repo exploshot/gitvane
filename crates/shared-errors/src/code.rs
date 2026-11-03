@@ -181,6 +181,7 @@ define_error_codes! {
     Error::Programme { reason: ProgrammeRejection::UnknownGroup { .. } } => "programme_unknown_group", InvalidInput,
     Error::Programme { reason: ProgrammeRejection::UnknownEndpoint { .. } } => "programme_unknown_endpoint", InvalidInput,
     Error::Programme { reason: ProgrammeRejection::SelfEdge { .. } } => "programme_self_edge", InvalidInput,
+    Error::Programme { reason: ProgrammeRejection::DuplicateDependencyId { .. } } => "programme_duplicate_dependency_id", Conflict,
     Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack { .. } } => "programme_cross_repository_stack", Refused,
     Error::Programme { reason: ProgrammeRejection::InvalidStackRelation { .. } } => "programme_invalid_stack_relation", Refused,
     Error::Programme { reason: ProgrammeRejection::UnknownWorkContext { .. } } => "programme_unknown_work_context", NotFound,

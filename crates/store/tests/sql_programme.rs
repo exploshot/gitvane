@@ -1,9 +1,11 @@
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
+use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
-    Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
-    ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeReadMark,
+    Programme, ProgrammeApproval, ProgrammeApprovedDecision, ProgrammeBuildWindow,
+    ProgrammeCiStatus, ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind,
+    ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion,
+    ProgrammeQuestionOption, ProgrammeQuestionSource, ProgrammeQuestionState, ProgrammeReadMark,
     ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
     ProgrammeVerifyCheck, ProgrammeVerifyLocation, ProgrammeVerifyOutcome, ProviderPrIdentity,
 };
@@ -19,6 +21,7 @@ const PROGRAMME_ID: &str = "programme-1";
 const FIRST_PR_ID: &str = "pr-1";
 const SECOND_PR_ID: &str = "pr-2";
 const VERSION: &str = "00000000000125";
+const CONTRACT_VERSION: &str = "00000000000126";
 const TABLES: [&str; 9] = [
     "programme",
     "programme_group",
@@ -85,6 +88,7 @@ fn fixture() -> ProgrammeSnapshot {
     second.source = ProgrammePrSource::Local { branch_ref: "refs/heads/local-branch".to_owned() };
     second.content_hash = hash('d');
     second.status = ProgrammePrStatus::NotStarted;
+    second.stack_position = Some(1);
     second.steps.clear();
     second.verify_checks.clear();
     ProgrammeSnapshot {
@@ -105,6 +109,7 @@ fn fixture() -> ProgrammeSnapshot {
         }],
         prs: vec![first, second],
         dependencies: vec![ProgrammeDependency {
+            id: "edge-1".to_owned(),
             programme_id: PROGRAMME_ID.to_owned(),
             from_pr_id: FIRST_PR_ID.to_owned(),
             to_pr_id: SECOND_PR_ID.to_owned(),
@@ -125,6 +130,9 @@ fn fixture() -> ProgrammeSnapshot {
                 recommendation_note: None,
                 required: false,
                 content_hash: hash('e'),
+                source: ProgrammeQuestionSource::Manual,
+                rule_id: None,
+                state: ProgrammeQuestionState::Open,
             },
             ProgrammeQuestion {
                 id: "question-1".to_owned(),
@@ -139,6 +147,9 @@ fn fixture() -> ProgrammeSnapshot {
                 recommendation_note: Some("Ready".to_owned()),
                 required: true,
                 content_hash: hash('c'),
+                source: ProgrammeQuestionSource::Rule,
+                rule_id: Some("scope".to_owned()),
+                state: ProgrammeQuestionState::Answered,
             },
         ],
         decisions: vec![ProgrammeDecision {
@@ -154,7 +165,12 @@ fn fixture() -> ProgrammeSnapshot {
             approved_content_hash: hash('b'),
             approved_by: "reviewer".to_owned(),
             approved_at_ms: 4,
-            decision_ids: vec!["question-1".to_owned()],
+            decisions: vec![ProgrammeApprovedDecision {
+                question_id: "question-1".to_owned(),
+                option_id: "yes".to_owned(),
+                note: Some("Approved".to_owned()),
+                question_content_hash: hash('c'),
+            }],
         }],
         read_marks: vec![ProgrammeReadMark {
             pr_id: FIRST_PR_ID.to_owned(),
@@ -269,6 +285,8 @@ fn programme_migration_up_and_down_restores_the_table_set() {
     assert!(after_up.len() > TABLES.len());
     let present = TABLES.iter().filter(|table| after_up.iter().any(|name| name == *table)).count();
     assert_eq!(present, TABLES.len());
+    let contract_reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
+    assert_eq!(contract_reverted.to_string(), CONTRACT_VERSION);
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert programme migration");
     assert_eq!(reverted.to_string(), VERSION);
@@ -280,6 +298,8 @@ fn programme_migration_up_and_down_restores_the_table_set() {
     assert!(offenders.is_empty(), "programme tables survived down migration: {offenders:?}");
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply programme migration");
     assert_eq!(reapplied.to_string(), VERSION);
+    let contract_reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply contract");
+    assert_eq!(contract_reapplied.to_string(), CONTRACT_VERSION);
     let restored = user_table_names(&mut connection);
     assert_eq!(restored.len(), after_up.len());
     let present = TABLES.iter().filter(|table| restored.iter().any(|name| name == *table)).count();
@@ -317,4 +337,46 @@ fn delete_programme_cascades_to_its_children() {
     save_programme(&store, fixture()).expect("save");
     assert!(delete_programme(&store, PROGRAMME_ID).expect("delete"));
     assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}
+
+#[test]
+fn save_refuses_cross_repository_stack_without_changing_saved_data() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let expected = fixture();
+    save_programme(&store, expected.clone()).expect("save");
+    let mut invalid = expected.clone();
+    invalid.programme.repository_ids.push("other-repository".to_owned());
+    invalid.prs[1].repository_id = "other-repository".to_owned();
+    assert!(matches!(
+        save_programme(&store, invalid),
+        Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack { .. } })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, expected);
+}
+
+#[test]
+fn repository_row_with_missing_checkout_is_unavailable() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture()).expect("save");
+    drop(store);
+    let mut connection = open_in(directory.path());
+    let absent = directory.path().join("absent-checkout").to_string_lossy().into_owned();
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir.eq(absent),
+            sql_schema::repository::display_name.eq("Missing"),
+            sql_schema::repository::last_opened_at.eq(0_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("reopen");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert!(loaded.prs.iter().all(|pr| pr.repository_state == missing_repository()));
 }

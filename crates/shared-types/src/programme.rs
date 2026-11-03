@@ -159,6 +159,7 @@ pub enum ProgrammeDependencyKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProgrammeDependency {
+    pub id: String,
     pub programme_id: String,
     pub from_pr_id: String,
     pub to_pr_id: String,
@@ -173,6 +174,23 @@ pub struct ProgrammeQuestionOption {
     pub label: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgrammeQuestionSource {
+    Rule,
+    Manual,
+    Agent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgrammeQuestionState {
+    Open,
+    Suggested,
+    Answered,
+    Withdrawn,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProgrammeQuestion {
@@ -185,6 +203,9 @@ pub struct ProgrammeQuestion {
     pub recommendation_note: Option<String>,
     pub required: bool,
     pub content_hash: String,
+    pub source: ProgrammeQuestionSource,
+    pub rule_id: Option<String>,
+    pub state: ProgrammeQuestionState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -200,12 +221,21 @@ pub struct ProgrammeDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeApprovedDecision {
+    pub question_id: String,
+    pub option_id: String,
+    pub note: Option<String>,
+    pub question_content_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProgrammeApproval {
     pub pr_id: String,
     pub approved_content_hash: String,
     pub approved_by: String,
     pub approved_at_ms: i64,
-    pub decision_ids: Vec<String>,
+    pub decisions: Vec<ProgrammeApprovedDecision>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -283,7 +313,7 @@ pub struct ProgrammeRankedPr {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProgrammeCriticalPath {
     pub pr_ids: Vec<String>,
-    pub edges: Vec<ProgrammeDependency>,
+    pub edge_ids: Vec<String>,
     pub minutes: i64,
     pub unknown_minute_pr_ids: Vec<String>,
 }
@@ -291,7 +321,7 @@ pub struct ProgrammeCriticalPath {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProgrammeBlockingCycle {
-    pub edges: Vec<ProgrammeDependency>,
+    pub edge_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

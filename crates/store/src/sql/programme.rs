@@ -1,13 +1,15 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 
 use diesel::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::programme::{
-    Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
-    ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeReadMark,
+    Programme, ProgrammeApproval, ProgrammeApprovedDecision, ProgrammeBuildWindow,
+    ProgrammeCiStatus, ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind,
+    ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion,
+    ProgrammeQuestionOption, ProgrammeQuestionSource, ProgrammeQuestionState, ProgrammeReadMark,
     ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
     ProgrammeVerifyCheck, ProviderPrIdentity,
 };
@@ -88,6 +90,7 @@ struct DependencyRow {
     to_pr_id: String,
     kind: String,
     evidence: Option<String>,
+    id: String,
 }
 
 #[derive(Queryable, Selectable, Insertable)]
@@ -102,6 +105,9 @@ struct QuestionRow {
     recommendation_note: Option<String>,
     required: i32,
     content_hash: String,
+    source: String,
+    rule_id: Option<String>,
+    state: String,
 }
 
 #[derive(Queryable, Selectable, Insertable)]
@@ -122,7 +128,7 @@ struct ApprovalRow {
     approved_content_hash: String,
     approved_by: String,
     approved_at_ms: i64,
-    decision_ids_json: String,
+    decisions_json: String,
 }
 
 #[derive(Queryable, Selectable, Insertable)]
@@ -147,6 +153,28 @@ struct BuildWindowRow {
 
 fn invalid() -> Error {
     Error::Validation { reason: INVALID.to_owned() }
+}
+
+fn rejected(reason: ProgrammeRejection) -> Error {
+    Error::Programme { reason }
+}
+
+fn repository_state(path: Option<&str>) -> ProgrammeRepositoryState {
+    let reason = match path {
+        None => RepositoryUnavailableReason::Missing,
+        Some(path) => match std::fs::metadata(path) {
+            Ok(metadata) if metadata.is_dir() => return ProgrammeRepositoryState::Available,
+            Ok(_) => RepositoryUnavailableReason::InvalidRepository,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                RepositoryUnavailableReason::Missing
+            }
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                RepositoryUnavailableReason::PermissionDenied
+            }
+            Err(_) => RepositoryUnavailableReason::InvalidRepository,
+        },
+    };
+    ProgrammeRepositoryState::Unavailable { reason }
 }
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {
@@ -255,6 +283,42 @@ fn dependency_from(value: &str) -> Result<ProgrammeDependencyKind> {
     }
 }
 
+fn question_source_text(value: ProgrammeQuestionSource) -> &'static str {
+    match value {
+        ProgrammeQuestionSource::Rule => "rule",
+        ProgrammeQuestionSource::Manual => "manual",
+        ProgrammeQuestionSource::Agent => "agent",
+    }
+}
+
+fn question_source_from(value: &str) -> Result<ProgrammeQuestionSource> {
+    match value {
+        "rule" => Ok(ProgrammeQuestionSource::Rule),
+        "manual" => Ok(ProgrammeQuestionSource::Manual),
+        "agent" => Ok(ProgrammeQuestionSource::Agent),
+        _ => Err(invalid()),
+    }
+}
+
+fn question_state_text(value: ProgrammeQuestionState) -> &'static str {
+    match value {
+        ProgrammeQuestionState::Open => "open",
+        ProgrammeQuestionState::Suggested => "suggested",
+        ProgrammeQuestionState::Answered => "answered",
+        ProgrammeQuestionState::Withdrawn => "withdrawn",
+    }
+}
+
+fn question_state_from(value: &str) -> Result<ProgrammeQuestionState> {
+    match value {
+        "open" => Ok(ProgrammeQuestionState::Open),
+        "suggested" => Ok(ProgrammeQuestionState::Suggested),
+        "answered" => Ok(ProgrammeQuestionState::Answered),
+        "withdrawn" => Ok(ProgrammeQuestionState::Withdrawn),
+        _ => Err(invalid()),
+    }
+}
+
 fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     let programme = &snapshot.programme;
     if !id_ok(&programme.id)
@@ -291,13 +355,13 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             return Err(invalid());
         }
     }
-    let mut pr_ids = HashSet::new();
+    let mut pr_ids = HashMap::new();
     let mut provider_sources = HashSet::new();
     let mut local_sources = HashSet::new();
     for pr in &snapshot.prs {
         if pr.programme_id != programme.id
             || !id_ok(&pr.id)
-            || !pr_ids.insert(pr.id.as_str())
+            || pr_ids.insert(pr.id.as_str(), pr).is_some()
             || !group_ids.contains(pr.group_id.as_str())
             || !id_ok(&pr.repository_id)
             || !repository_ids.contains(pr.repository_id.as_str())
@@ -354,13 +418,44 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             }
         }
     }
+    let mut dependency_ids = HashMap::new();
     for dependency in &snapshot.dependencies {
         if dependency.programme_id != programme.id
-            || !pr_ids.contains(dependency.from_pr_id.as_str())
-            || !pr_ids.contains(dependency.to_pr_id.as_str())
+            || !id_ok(&dependency.id)
+            || !pr_ids.contains_key(dependency.from_pr_id.as_str())
+            || !pr_ids.contains_key(dependency.to_pr_id.as_str())
             || dependency.from_pr_id == dependency.to_pr_id
         {
             return Err(invalid());
+        }
+        let identity =
+            (dependency.from_pr_id.as_str(), dependency.to_pr_id.as_str(), dependency.kind);
+        if dependency_ids
+            .insert(dependency.id.as_str(), identity)
+            .is_some_and(|prior| prior != identity)
+        {
+            return Err(rejected(ProgrammeRejection::DuplicateDependencyId {
+                edge_id: dependency.id.clone(),
+            }));
+        }
+        if dependency.kind == ProgrammeDependencyKind::Stack {
+            let from = pr_ids[dependency.from_pr_id.as_str()];
+            let to = pr_ids[dependency.to_pr_id.as_str()];
+            if from.repository_id != to.repository_id {
+                return Err(rejected(ProgrammeRejection::CrossRepositoryStack {
+                    from_pr_id: from.id.clone(),
+                    to_pr_id: to.id.clone(),
+                }));
+            }
+            if from.stack_id.is_none()
+                || from.stack_id != to.stack_id
+                || !matches!((from.stack_position, to.stack_position), (Some(a), Some(b)) if a < b)
+            {
+                return Err(rejected(ProgrammeRejection::InvalidStackRelation {
+                    from_pr_id: from.id.clone(),
+                    to_pr_id: to.id.clone(),
+                }));
+            }
         }
     }
     let mut question_ids = HashSet::new();
@@ -368,10 +463,20 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
         if question.programme_id != programme.id
             || !id_ok(&question.id)
             || !question_ids.insert(question.id.as_str())
-            || question.pr_id.as_ref().is_some_and(|id| !pr_ids.contains(id.as_str()))
+            || question.pr_id.as_ref().is_some_and(|id| !pr_ids.contains_key(id.as_str()))
             || !text_ok(&question.prompt, MAX_TEXT_BYTES)
             || !hash_ok(&question.content_hash)
             || question.options.len() > MAX_PROGRAMME_ENTRIES
+            || match question.source {
+                ProgrammeQuestionSource::Rule => {
+                    !question.rule_id.as_ref().is_some_and(|id| id_ok(id))
+                }
+                ProgrammeQuestionSource::Manual | ProgrammeQuestionSource::Agent => {
+                    question.rule_id.is_some()
+                }
+            }
+            || (question.state == ProgrammeQuestionState::Suggested
+                && question.source != ProgrammeQuestionSource::Agent)
         {
             return Err(invalid());
         }
@@ -410,20 +515,30 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     }
     let mut approval_ids = HashSet::new();
     for approval in &snapshot.approvals {
-        if !pr_ids.contains(approval.pr_id.as_str())
+        if !pr_ids.contains_key(approval.pr_id.as_str())
             || !approval_ids.insert(approval.pr_id.as_str())
             || !id_ok(&approval.approved_by)
             || !hash_ok(&approval.approved_content_hash)
             || approval.approved_at_ms < 0
-            || approval.decision_ids.len() > MAX_PROGRAMME_ENTRIES
-            || approval.decision_ids.iter().any(|id| !decision_ids.contains(id.as_str()))
+            || approval.decisions.len() > MAX_PROGRAMME_ENTRIES
         {
             return Err(invalid());
+        }
+        let mut approval_question_ids = HashSet::new();
+        for binding in &approval.decisions {
+            if !id_ok(&binding.question_id)
+                || !id_ok(&binding.option_id)
+                || !hash_ok(&binding.question_content_hash)
+                || !approval_question_ids.insert(binding.question_id.as_str())
+                || binding.note.as_ref().is_some_and(|note| note.len() > MAX_TEXT_BYTES)
+            {
+                return Err(invalid());
+            }
         }
     }
     let mut mark_ids = HashSet::new();
     for mark in &snapshot.read_marks {
-        if !pr_ids.contains(mark.pr_id.as_str())
+        if !pr_ids.contains_key(mark.pr_id.as_str())
             || !mark_ids.insert(mark.pr_id.as_str())
             || !id_ok(&mark.read_by)
             || !hash_ok(&mark.read_content_hash)
@@ -588,6 +703,7 @@ impl From<ProgrammeDependency> for DependencyRow {
             to_pr_id: value.to_pr_id,
             kind: dependency_text(value.kind).to_owned(),
             evidence: value.evidence,
+            id: value.id,
         }
     }
 }
@@ -597,6 +713,7 @@ impl TryFrom<DependencyRow> for ProgrammeDependency {
 
     fn try_from(value: DependencyRow) -> Result<Self> {
         Ok(Self {
+            id: value.id,
             programme_id: value.programme_id,
             from_pr_id: value.from_pr_id,
             to_pr_id: value.to_pr_id,
@@ -618,6 +735,9 @@ impl QuestionRow {
             recommendation_note: value.recommendation_note,
             required: i32::from(value.required),
             content_hash: value.content_hash,
+            source: question_source_text(value.source).to_owned(),
+            rule_id: value.rule_id,
+            state: question_state_text(value.state).to_owned(),
         })
     }
 
@@ -637,6 +757,9 @@ impl QuestionRow {
             recommendation_note: self.recommendation_note,
             required,
             content_hash: self.content_hash,
+            source: question_source_from(&self.source)?,
+            rule_id: self.rule_id,
+            state: question_state_from(&self.state)?,
         })
     }
 }
@@ -674,7 +797,7 @@ impl ApprovalRow {
             approved_content_hash: value.approved_content_hash,
             approved_by: value.approved_by,
             approved_at_ms: value.approved_at_ms,
-            decision_ids_json: encode(&value.decision_ids)?,
+            decisions_json: encode(&value.decisions)?,
         })
     }
 
@@ -684,7 +807,7 @@ impl ApprovalRow {
             approved_content_hash: self.approved_content_hash,
             approved_by: self.approved_by,
             approved_at_ms: self.approved_at_ms,
-            decision_ids: decode::<Vec<String>>(&self.decision_ids_json)?,
+            decisions: decode::<Vec<ProgrammeApprovedDecision>>(&self.decisions_json)?,
         })
     }
 }
@@ -763,9 +886,28 @@ pub fn save_programme(store: &SqlStore, snapshot: ProgrammeSnapshot) -> Result<(
                     .execute(connection)
                     .map_err(|error| map_backend_error(SAVE, "programme_pr", error))?;
             }
-            let mut dependency_ids = HashSet::new();
-            for dependency in snapshot.dependencies {
-                if !dependency_ids.insert((
+            let mut dependencies = snapshot.dependencies;
+            dependencies.sort_by(|left, right| {
+                (
+                    &left.from_pr_id,
+                    &left.to_pr_id,
+                    left.kind,
+                    left.evidence.is_none(),
+                    &left.evidence,
+                    &left.id,
+                )
+                    .cmp(&(
+                        &right.from_pr_id,
+                        &right.to_pr_id,
+                        right.kind,
+                        right.evidence.is_none(),
+                        &right.evidence,
+                        &right.id,
+                    ))
+            });
+            let mut dependency_identities = HashSet::new();
+            for dependency in dependencies {
+                if !dependency_identities.insert((
                     dependency.from_pr_id.clone(),
                     dependency.to_pr_id.clone(),
                     dependency_text(dependency.kind),
@@ -844,20 +986,13 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
             .map_err(|error| map_backend_error(LOAD, "programme_pr", error))?;
         let mut prs = Vec::with_capacity(pr_rows.len());
         for pr in pr_rows {
-            let repository_exists: Option<String> = repository::table
+            let repository_path: Option<String> = repository::table
                 .find(&pr.repository_id)
-                .select(repository::id)
+                .select(repository::canonical_git_dir)
                 .first(connection)
                 .optional()
                 .map_err(|error| map_backend_error(LOAD, "repository", error))?;
-            let repository_state = if repository_exists.is_some() {
-                ProgrammeRepositoryState::Available
-            } else {
-                ProgrammeRepositoryState::Unavailable {
-                    reason: RepositoryUnavailableReason::Missing,
-                }
-            };
-            prs.push(pr.into_pr(repository_state)?);
+            prs.push(pr.into_pr(repository_state(repository_path.as_deref()))?);
         }
         let dependencies = programme_dependency::table
             .filter(programme_dependency::programme_id.eq(&id))

@@ -1,8 +1,9 @@
 use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
-    Programme, ProgrammeApproval, ProgrammeBucket, ProgrammeBuildWindow, ProgrammeCiStatus,
-    ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr,
-    ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption,
+    Programme, ProgrammeApproval, ProgrammeApprovedDecision, ProgrammeBucket, ProgrammeBuildWindow,
+    ProgrammeCiStatus, ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind,
+    ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion,
+    ProgrammeQuestionOption, ProgrammeQuestionSource, ProgrammeQuestionState,
     ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProviderPrIdentity,
 };
 use workspace_runtime::programme::analyse_programme;
@@ -72,6 +73,7 @@ fn snapshot(prs: Vec<ProgrammePr>) -> ProgrammeSnapshot {
 
 fn edge(from: &str, to: &str, kind: ProgrammeDependencyKind) -> ProgrammeDependency {
     ProgrammeDependency {
+        id: format!("{from}-{to}-{kind:?}"),
         programme_id: "programme".to_owned(),
         from_pr_id: from.to_owned(),
         to_pr_id: to.to_owned(),
@@ -86,7 +88,7 @@ fn approve(snapshot: &mut ProgrammeSnapshot, id: &str) {
         approved_content_hash: "hash".to_owned(),
         approved_by: "reviewer".to_owned(),
         approved_at_ms: 0,
-        decision_ids: Vec::new(),
+        decisions: Vec::new(),
     });
 }
 
@@ -119,6 +121,9 @@ fn groups_every_status_and_unanswered_required_question() {
         recommendation_note: None,
         required: true,
         content_hash: "question-hash".to_owned(),
+        source: ProgrammeQuestionSource::Rule,
+        rule_id: Some("scope".to_owned()),
+        state: ProgrammeQuestionState::Open,
     });
     approve(&mut data, "ready");
     let analysis = analyse_programme(&data, None).expect("analysis");
@@ -147,6 +152,9 @@ fn current_decision_clears_question_but_stale_decision_does_not() {
         recommendation_note: None,
         required: true,
         content_hash: "new-hash".to_owned(),
+        source: ProgrammeQuestionSource::Manual,
+        rule_id: None,
+        state: ProgrammeQuestionState::Answered,
     });
     data.decisions.push(ProgrammeDecision {
         question_id: "question-id".to_owned(),
@@ -176,9 +184,8 @@ fn blocking_cycle_reports_only_involved_edges() {
     ];
     let analysis = analyse_programme(&data, None).expect("analysis");
     let cycle = analysis.graph.blocking_cycle.expect("typed cycle");
-    assert_eq!(cycle.edges.len(), 2);
-    assert_eq!(cycle.edges[0].from_pr_id, "a");
-    assert_eq!(cycle.edges[1].from_pr_id, "b");
+    assert_eq!(cycle.edge_ids.len(), 2);
+    assert_eq!(cycle.edge_ids, ["a-b-Production", "b-a-Production"]);
     assert!(analysis.graph.critical_path.is_none());
     assert_eq!(analysis.graph.blocking_edges.len(), 3);
     assert_eq!(analysis.graph.relates_edges.len(), 1);
@@ -377,7 +384,8 @@ fn critical_path_counts_minutes_and_flags_unknown_nodes() {
     let path = analysis.graph.critical_path.expect("path");
     assert_eq!(path.pr_ids.len(), 3);
     assert_eq!(path.pr_ids, ["a", "b", "c"]);
-    assert_eq!(path.edges.len(), 2);
+    assert_eq!(path.edge_ids.len(), 2);
+    assert_eq!(path.edge_ids, ["a-b-Production", "b-c-Production"]);
     assert_eq!(path.minutes, 60);
     assert_eq!(path.unknown_minute_pr_ids, ["b"]);
 }
@@ -391,9 +399,97 @@ fn missing_repository_remains_typed_and_preserves_prs() {
     let analysis = analyse_programme(&data, None).expect("analysis");
     assert_eq!(analysis.graph.nodes.len(), 1);
     assert_eq!(analysis.unavailable_repositories.len(), 1);
+    assert_eq!(analysis.board.len(), 5);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::Waiting), vec!["a"]);
+    assert!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild).is_empty());
     assert_eq!(analysis.unavailable_repositories[0].repository_id, "repository");
     assert_eq!(
         analysis.unavailable_repositories[0].reason,
         shared_types::repository_unavailable::RepositoryUnavailableReason::Missing
     );
+}
+
+#[test]
+fn suggested_and_withdrawn_questions_do_not_block() {
+    let mut data = snapshot(vec![pr("a", ProgrammePrStatus::NotStarted)]);
+    approve(&mut data, "a");
+    data.questions.push(ProgrammeQuestion {
+        id: "suggestion".to_owned(),
+        programme_id: "programme".to_owned(),
+        pr_id: Some("a".to_owned()),
+        prompt: "Suggestion?".to_owned(),
+        options: vec![ProgrammeQuestionOption { id: "yes".to_owned(), label: "Yes".to_owned() }],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: "suggestion-hash".to_owned(),
+        source: ProgrammeQuestionSource::Agent,
+        rule_id: None,
+        state: ProgrammeQuestionState::Suggested,
+    });
+    data.questions.push(ProgrammeQuestion {
+        id: "withdrawn".to_owned(),
+        programme_id: "programme".to_owned(),
+        pr_id: Some("a".to_owned()),
+        prompt: "Old rule?".to_owned(),
+        options: vec![ProgrammeQuestionOption { id: "yes".to_owned(), label: "Yes".to_owned() }],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: "withdrawn-hash".to_owned(),
+        source: ProgrammeQuestionSource::Rule,
+        rule_id: Some("old-rule".to_owned()),
+        state: ProgrammeQuestionState::Withdrawn,
+    });
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), vec!["a"]);
+    data.questions[0].state = ProgrammeQuestionState::Open;
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsAnswer), vec!["a"]);
+}
+
+#[test]
+fn changed_selected_answer_or_note_invalidates_approval() {
+    let mut data = snapshot(vec![pr("a", ProgrammePrStatus::NotStarted)]);
+    data.questions.push(ProgrammeQuestion {
+        id: "question".to_owned(),
+        programme_id: "programme".to_owned(),
+        pr_id: Some("a".to_owned()),
+        prompt: "Which?".to_owned(),
+        options: vec![
+            ProgrammeQuestionOption { id: "yes".to_owned(), label: "Yes".to_owned() },
+            ProgrammeQuestionOption { id: "no".to_owned(), label: "No".to_owned() },
+        ],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: "question-hash".to_owned(),
+        source: ProgrammeQuestionSource::Manual,
+        rule_id: None,
+        state: ProgrammeQuestionState::Answered,
+    });
+    data.decisions.push(ProgrammeDecision {
+        question_id: "question".to_owned(),
+        option_id: "yes".to_owned(),
+        note: Some("first".to_owned()),
+        answered_by: "reviewer".to_owned(),
+        answered_at_ms: 0,
+        question_content_hash: "question-hash".to_owned(),
+    });
+    data.approvals.push(ProgrammeApproval {
+        pr_id: "a".to_owned(),
+        approved_content_hash: "hash".to_owned(),
+        approved_by: "reviewer".to_owned(),
+        approved_at_ms: 0,
+        decisions: vec![ProgrammeApprovedDecision {
+            question_id: "question".to_owned(),
+            option_id: "yes".to_owned(),
+            note: Some("first".to_owned()),
+            question_content_hash: "question-hash".to_owned(),
+        }],
+    });
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), vec!["a"]);
+    data.decisions[0].option_id = "no".to_owned();
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), vec!["a"]);
+    data.decisions[0].option_id = "yes".to_owned();
+    data.decisions[0].note = Some("changed".to_owned());
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), vec!["a"]);
 }

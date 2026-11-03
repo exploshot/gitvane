@@ -224,7 +224,7 @@ impl<'a> Graph<'a> {
         let mut minutes = vec![0i64; self.prs.len()];
         let mut previous = vec![None; self.prs.len()];
         for &node in order {
-            let own = self.prs[node].estimated_minutes.map_or(0, |value| value);
+            let own: i64 = self.prs[node].estimated_minutes.into_iter().sum();
             let best_predecessor = self.incoming[node]
                 .iter()
                 .map(|edge_index| self.from(*edge_index))

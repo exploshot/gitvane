@@ -52,7 +52,9 @@ use shared_types::agent_tooling::{
 use shared_types::conflict_agent::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
 };
-use shared_types::flow::{FlowExecutionState, FlowNodeState, FlowPackage};
+use shared_types::flow::{
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType, FlowPackage,
+};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, GuestArchitecture, GuestExit, MicroVmState, SessionDescription,
     SessionEvent, TeardownReport,
@@ -95,7 +97,8 @@ use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_
 use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
 };
-use workspace_runtime::flow_live::{LiveFlowRunner, plan_review_error};
+use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_live::{LiveFlowRunner, idle_without_result, plan_review_error};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -13573,4 +13576,331 @@ async fn ownership_reports_repository_with_invalid_git_metadata_as_unavailable()
         AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path: path }
             if path == repository_path
     ));
+}
+
+const IDLE_AUTHOR_FILE: &str = "idle-author.txt";
+const IDLE_AUTHOR_CONTENT: &str = "idle author change\n";
+const IDLE_FLOW_TARGET: &str = "refs/heads/flow-idle-target";
+const IDLE_FLOW_TARGET_NAME: &str = "flow-idle-target";
+const IDLE_FLOW_TASK: &str = "Change the idle author fixture";
+const IDLE_FLOW_BRIEF: &str = "Exercise an author that settles idle";
+const IDLE_IMPLEMENT_NODE: &str = "implement";
+const IDLE_REPAIR_NODE: &str = "repair";
+const IDLE_REVIEW_NODE: &str = "review";
+const IDLE_REVIEW_OUTCOME: &str = "accepted";
+
+struct IdleAuthorRunner {
+    deliver: bool,
+    dispatches: Arc<AtomicUsize>,
+}
+
+impl AgentRunner for IdleAuthorRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let deliver = self.deliver;
+        let dispatches = Arc::clone(&self.dispatches);
+        Box::pin(async move {
+            assert!(matches!(context.lane_launch, Some(LaneLaunch::Subscription(_))));
+            dispatches.fetch_add(1, Ordering::AcqRel);
+            if deliver {
+                commit_idle_author_change(&context.worktree.canonical_path);
+            }
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let (revisions, mut received_revisions) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            tokio::spawn(async move { while received_revisions.recv().await.is_some() {} });
+            let guest = DoorbellGuest {
+                run_id: context.run_id,
+                fence: context.lease_fence,
+                status: status.clone(),
+                events: Mutex::new(Some(events)),
+                _event_sender: sender.clone(),
+                revisions,
+                send_failure: None,
+                serial_stopped: Arc::new(AtomicBool::new(false)),
+                recorded_exit: Arc::new(Mutex::new(None)),
+            };
+            tokio::spawn(async move {
+                for (sequence, record) in [
+                    (WAKE_STARTED_SEQUENCE, CODEX_STARTED_RECORD),
+                    (WAKE_COMPLETED_SEQUENCE, CODEX_COMPLETED_RECORD),
+                ] {
+                    sender
+                        .send(SessionEvent::Stdout {
+                            sequence,
+                            bytes: format!("{record}\n")
+                                .into_bytes()
+                                .try_into()
+                                .expect("record bytes"),
+                        })
+                        .await
+                        .expect("record event");
+                }
+                sender
+                    .send(SessionEvent::Exited {
+                        sequence: WAKE_EXIT_SEQUENCE,
+                        outcome: GuestExit::Code { code: i32::from(SUCCESS_EXIT_CODE) },
+                    })
+                    .await
+                    .expect("exit event");
+                status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                    GuestExit::Code { code: i32::from(SUCCESS_EXIT_CODE) },
+                )));
+            });
+            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+struct IdleAuthorFlowRunner {
+    live: Arc<LiveFlowRunner>,
+}
+
+impl FlowNodeRunner for IdleAuthorFlowRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult, Error>> + Send + 'a>> {
+        if node.kind == FlowNodeType::AgentsReview {
+            return Box::pin(async { Ok(FlowNodeResult::new(IDLE_REVIEW_OUTCOME)) });
+        }
+        self.live.execute(node, execution, progress)
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
+        self.live.integrate(execution, progress)
+    }
+}
+
+fn commit_idle_author_change(path: &Path) {
+    let repository = Repository::open(path).expect("author worktree");
+    std::fs::write(path.join(IDLE_AUTHOR_FILE), IDLE_AUTHOR_CONTENT).expect("author change");
+    let mut index = repository.index().expect("author index");
+    index.add_path(Path::new(IDLE_AUTHOR_FILE)).expect("stage author change");
+    index.write().expect("write author index");
+    let tree =
+        repository.find_tree(index.write_tree().expect("author tree ID")).expect("author tree");
+    let parent = repository.head().expect("author HEAD").peel_to_commit().expect("author parent");
+    let signature = Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, "author change", &tree, &[&parent])
+        .expect("author commit");
+}
+
+struct IdleAuthorFlow {
+    _scratch: tempfile::TempDir,
+    _scope: Arc<RepositoryScope>,
+    _scheduler: GitScheduler,
+    services: Arc<RunServices>,
+    repository_path: String,
+    execution: FlowExecution,
+    dispatches: usize,
+}
+
+async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
+    let Fixture { _scratch, path, scope, services, scheduler, store } = microvm_fixture().await;
+    let repository = Repository::open(&path).expect("fixture repository");
+    let head = repository.head().expect("fixture HEAD").peel_to_commit().expect("fixture head");
+    repository.branch(IDLE_FLOW_TARGET_NAME, &head, false).expect("flow target branch");
+    let mut settings = shared_types::AppSettings::default();
+    settings.agents.feature_cli = AgentCli::Codex;
+    settings.agents.codex_model =
+        Some(ModelField::new(API_MODEL_ID.to_owned()).expect("configured model"));
+    store::put_app_settings(store.as_ref(), &settings).expect("save author model");
+    let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let profile = AccountProfile {
+        id: account_id.clone(),
+        tool: AccountToolKind::Codex,
+        label: MODEL_FAMILY.to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled: true,
+        concurrency_cap: MODEL_ACCOUNT_CAP,
+        created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+    };
+    let profile_root = _scratch.path().join(WAKE_PROFILE_DIRECTORY);
+    std::fs::create_dir_all(profile_root.join(profile.directory_name()))
+        .expect("profile directory");
+    let registry =
+        AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("account registry");
+    let pool = Arc::new(
+        AccountPool::new(
+            &registry,
+            vec![ModelAccount {
+                id: account_id.clone(),
+                credential_id: account_id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }],
+            Arc::new(agents::SystemAccountPoolClock),
+        )
+        .expect("account pool"),
+    );
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![Box::new(SubscriptionLane)],
+            profile_root,
+        )
+        .expect("lane dispatcher"),
+    );
+    let dispatches = Arc::new(AtomicUsize::new(0));
+    let services = Arc::new(
+        services
+            .with_runner_for_test(Arc::new(IdleAuthorRunner {
+                deliver,
+                dispatches: Arc::clone(&dispatches),
+            }))
+            .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+            .with_lane_dispatcher(dispatcher)
+            .with_bus(BusService::new(store.bus().expect("bus store"))),
+    );
+    let live = Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), None));
+    let flow = FlowService::new(Arc::clone(&store), Arc::new(IdleAuthorFlowRunner { live }));
+    let repository_path = path.to_str().expect("repository path").to_owned();
+    let execution = tokio::time::timeout(
+        TEST_OPERATION_DEADLINE,
+        flow.start(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: repository_path.clone(),
+                title: AUTHOR_TITLE.to_owned(),
+                brief: IDLE_FLOW_BRIEF.to_owned(),
+                target_branch: IDLE_FLOW_TARGET.to_owned(),
+                plan: Some(vec![IDLE_FLOW_TASK.to_owned()]),
+            },
+        ),
+    )
+    .await
+    .expect("idle author flow settles well before the run wait")
+    .expect("idle author flow");
+    IdleAuthorFlow {
+        _scratch,
+        _scope: scope,
+        _scheduler: scheduler,
+        services,
+        repository_path,
+        execution,
+        dispatches: dispatches.load(Ordering::Acquire),
+    }
+}
+
+async fn idle_author_runs(flow: &IdleAuthorFlow) -> Vec<AgentRun> {
+    let runs = flow
+        .services
+        .list(flow.repository_path.clone(), None, PAGE_LIMIT)
+        .await
+        .expect("flow runs");
+    runs.rows().iter().filter(|run| run.kind == RunKind::Author).cloned().collect()
+}
+
+#[tokio::test]
+async fn idle_author_without_result_fails_implement_and_routes_to_repair() {
+    let flow = idle_author_flow(false).await;
+    let authors = idle_author_runs(&flow).await;
+    assert!(!authors.is_empty());
+    assert_eq!(authors.len(), flow.dispatches);
+    for author in &authors {
+        assert_eq!(author.state, RunState::Cancelled);
+        assert_eq!(author.disposition, WorktreeDisposition::Removed);
+    }
+    let failures: Vec<_> = flow
+        .execution
+        .events
+        .iter()
+        .filter(|event| {
+            event.node_id == IDLE_IMPLEMENT_NODE && event.state == FlowNodeState::Failed
+        })
+        .collect();
+    assert!(!flow.execution.events.is_empty());
+    assert_eq!(failures.len(), authors.len());
+    for author in &authors {
+        let expected = idle_without_result(author.run_id).to_string();
+        assert!(expected.contains(&author.run_id.to_hex()));
+        assert_eq!(
+            failures
+                .iter()
+                .filter(|event| event.outcome.as_deref() == Some(expected.as_str()))
+                .count(),
+            1
+        );
+    }
+    assert!(failures.iter().all(|event| event.refusal.is_some()));
+    let repairs =
+        flow.execution.events.iter().filter(|event| event.node_id == IDLE_REPAIR_NODE).count();
+    assert!(repairs >= authors.len());
+    assert!(!flow.execution.events.iter().any(|event| event.node_id == IDLE_REVIEW_NODE));
+    assert_eq!(flow.execution.state, FlowExecutionState::NeedsAttention);
+    let implement = flow
+        .execution
+        .nodes
+        .iter()
+        .find(|entry| entry.node_id == IDLE_IMPLEMENT_NODE)
+        .expect("implement node");
+    assert!(implement.local_pull_request_ids.is_empty());
+}
+
+#[tokio::test]
+async fn idle_author_with_delivery_completes_implement() {
+    let flow = idle_author_flow(true).await;
+    let authors = idle_author_runs(&flow).await;
+    assert_eq!(authors.len(), 1);
+    assert_eq!(flow.dispatches, authors.len());
+    assert_eq!(authors[0].state, RunState::Cancelled);
+    assert_eq!(authors[0].disposition, WorktreeDisposition::Removed);
+    assert_eq!(flow.execution.state, FlowExecutionState::WaitingReview);
+    assert!(!flow.execution.events.is_empty());
+    assert!(!flow.execution.events.iter().any(|event| {
+        event.node_id == IDLE_IMPLEMENT_NODE && event.state == FlowNodeState::Failed
+    }));
+    let implement = flow
+        .execution
+        .nodes
+        .iter()
+        .find(|entry| entry.node_id == IDLE_IMPLEMENT_NODE)
+        .expect("implement node");
+    assert_eq!(implement.agent_run_ids, vec![authors[0].run_id.to_hex()]);
+    assert_eq!(implement.local_pull_request_ids.len(), implement.agent_run_ids.len());
+    let id = LocalPullRequestId::parse(&implement.local_pull_request_ids[0])
+        .expect("local pull request ID");
+    let OpenLocalPullRequestOutcome::Found(pull_request) =
+        open_local_pull_request(&flow.repository_path, &id).expect("open delivered pull request")
+    else {
+        panic!("delivered pull request missing");
+    };
+    let repository = Repository::open(&flow.repository_path).expect("flow repository");
+    let head = repository
+        .find_commit(git2::Oid::from_str(&pull_request.head_oid).expect("head OID"))
+        .expect("delivered head");
+    assert!(head.tree().expect("delivered tree").get_name(IDLE_AUTHOR_FILE).is_some());
 }

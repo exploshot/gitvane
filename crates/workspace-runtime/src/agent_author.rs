@@ -237,7 +237,9 @@ pub fn author_artifact(
     record: &AgentRunRecord,
     git: &impl AuthorGit,
 ) -> Result<AuthorArtifact> {
-    if record.run.kind != RunKind::Author || record.run.state != RunState::Completed {
+    if record.run.kind != RunKind::Author
+        || !matches!(record.run.state, RunState::Completed | RunState::Idle)
+    {
         return Err(unavailable());
     }
     let task = parse_author_task(&record.task_ref)?.ok_or_else(unavailable)?;

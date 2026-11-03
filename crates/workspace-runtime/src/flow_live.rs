@@ -23,11 +23,13 @@ use shared_types::{
 
 use tokio::sync::watch;
 
-use crate::agent_author::AuthorArtifact as RuntimeAuthorArtifact;
+use crate::agent_author::{
+    AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason,
+};
 use crate::agent_runs::RunServices;
 use crate::flow_execution::{
     FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED,
-    OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED,
+    OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED, OUTCOME_TASK_COMPLETED,
 };
 use crate::flows::MAX_FLOW_AGENTS;
 use crate::local_agent_review::{
@@ -47,6 +49,7 @@ const DEFAULT_PROVIDER: &str = "auto";
 const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
+const AUTHOR_IDLE_WITHOUT_RESULT: &str = "idleWithoutResult";
 
 fn untrusted_prompt_data(value: &str) -> String {
     serde_json::Value::String(value.to_owned()).to_string()
@@ -73,8 +76,79 @@ pub fn flow_author_prompt(brief: &str, role: &str, task: &str, feedback: Option<
 fn author_terminal(state: RunState) -> bool {
     matches!(
         state,
-        RunState::Completed | RunState::Cancelled | RunState::Failed | RunState::RecoveryBlocked
+        RunState::Completed
+            | RunState::Idle
+            | RunState::Cancelled
+            | RunState::Failed
+            | RunState::RecoveryBlocked
     )
+}
+
+fn author_released(run: &AgentRun) -> bool {
+    author_terminal(run.state)
+        && run.state != RunState::Idle
+        && !(run.state == RunState::Completed && run.disposition == WorktreeDisposition::Active)
+}
+
+pub fn idle_without_result(run_id: AgentRunId) -> Error {
+    Error::Flow {
+        reason: FlowRejection::AgentRunFailed {
+            run_id: run_id.to_hex(),
+            failure: AUTHOR_IDLE_WITHOUT_RESULT.to_owned(),
+        },
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuthorSettlement {
+    Completed,
+    Idle,
+}
+
+enum AuthorOutcome {
+    Delivered { run_id: AgentRunId, local_pull_request_id: String },
+    IdleWithoutResult { run_id: AgentRunId },
+}
+
+struct AuthorRound {
+    next: usize,
+    latest: Vec<Option<String>>,
+}
+
+fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound> {
+    let entry =
+        execution.nodes.iter().find(|entry| entry.node_id == node_id).ok_or_else(unavailable)?;
+    let count = execution.plan.len();
+    let task_attempts = execution
+        .events
+        .iter()
+        .filter(|event| {
+            event.node_id == node_id && event.outcome.as_deref() == Some(OUTCOME_TASK_COMPLETED)
+        })
+        .map(|event| event.attempt)
+        .collect::<Vec<_>>();
+    if task_attempts.len() != entry.local_pull_request_ids.len()
+        || entry.agent_run_ids.len() != entry.local_pull_request_ids.len()
+    {
+        return Err(unavailable());
+    }
+    let mut latest = vec![None; count];
+    let mut cursor = 0;
+    let mut group = None;
+    for (attempt, id) in task_attempts.into_iter().zip(&entry.local_pull_request_ids) {
+        if group != Some(attempt) {
+            group = Some(attempt);
+            if cursor == count {
+                cursor = 0;
+            }
+        }
+        *latest.get_mut(cursor).ok_or_else(unavailable)? = Some(id.clone());
+        cursor += 1;
+    }
+    if group != Some(entry.attempts) && cursor == count {
+        cursor = 0;
+    }
+    Ok(AuthorRound { next: cursor, latest })
 }
 
 fn unavailable() -> Error {
@@ -397,10 +471,7 @@ impl LiveFlowRunner {
                     }
                     Err(error) => return Err(error),
                 };
-                if author_terminal(run.state)
-                    && !(run.state == RunState::Completed
-                        && run.disposition == WorktreeDisposition::Active)
-                {
+                if author_released(&run) {
                     if run.state == RunState::Completed {
                         self.runs.wait_for_author_settlement(run_id).await?;
                     }
@@ -411,11 +482,7 @@ impl LiveFlowRunner {
                     continue;
                 }
                 match self.runs.cancel(run_id, run.revision).await {
-                    Ok(settled)
-                        if author_terminal(settled.state)
-                            && !(settled.state == RunState::Completed
-                                && settled.disposition == WorktreeDisposition::Active) =>
-                    {
+                    Ok(settled) if author_released(&settled) => {
                         if settled.state == RunState::Completed {
                             self.runs.wait_for_author_settlement(run_id).await?;
                         }
@@ -449,7 +516,11 @@ impl LiveFlowRunner {
         Ok(())
     }
 
-    async fn wait_for_author(&self, run_id: AgentRunId, progress: &dyn FlowProgress) -> Result<()> {
+    async fn wait_for_author(
+        &self,
+        run_id: AgentRunId,
+        progress: &dyn FlowProgress,
+    ) -> Result<AuthorSettlement> {
         let waiting = tokio::time::timeout(RUN_WAIT, async {
             loop {
                 let run = self.runs.get(run_id).await?;
@@ -458,8 +529,9 @@ impl LiveFlowRunner {
                         if run.disposition == WorktreeDisposition::CleanRemovable =>
                     {
                         self.runs.wait_for_author_settlement(run_id).await?;
-                        return Ok(());
+                        return Ok(AuthorSettlement::Completed);
                     }
+                    RunState::Idle => return Ok(AuthorSettlement::Idle),
                     RunState::Completed if run.disposition != WorktreeDisposition::Active => {
                         return Err(unavailable());
                     }
@@ -663,33 +735,7 @@ impl LiveFlowRunner {
                 &execution.package.target_branch,
             )
         })?;
-        let entry = execution
-            .nodes
-            .iter()
-            .find(|entry| entry.node_id == node.id)
-            .ok_or_else(unavailable)?;
-        let preceding_attempts = entry.attempts.checked_sub(1).ok_or_else(unavailable)?;
-        let preceding_count = usize::try_from(preceding_attempts)
-            .map_err(|_| unavailable())?
-            .checked_mul(execution.plan.len())
-            .ok_or_else(unavailable)?;
-        let completed = entry
-            .local_pull_request_ids
-            .len()
-            .checked_sub(preceding_count)
-            .ok_or_else(unavailable)?;
-        if completed > execution.plan.len()
-            || entry.agent_run_ids.len() != entry.local_pull_request_ids.len()
-        {
-            return Err(unavailable());
-        }
-        let previous_ids = if preceding_count == 0 {
-            Vec::new()
-        } else {
-            entry.local_pull_request_ids[preceding_count - execution.plan.len()..preceding_count]
-                .to_vec()
-        };
-        let previous = self.open_pull_requests(execution, &previous_ids)?;
+        let round = author_round(execution, &node.id)?;
         let feedback = execution
             .nodes
             .iter()
@@ -702,10 +748,18 @@ impl LiveFlowRunner {
             .cloned();
         let mut requests = Vec::new();
         let mut submissions = Vec::new();
-        for index in completed..execution.plan.len() {
+        for index in round.next..execution.plan.len() {
             progress.ensure_active()?;
             let task = execution.plan.get(index).ok_or_else(unavailable)?;
-            let prior = previous.get(index);
+            let prior = match round.latest.get(index).ok_or_else(unavailable)? {
+                Some(id) => Some(
+                    self.open_pull_requests(execution, std::slice::from_ref(id))?
+                        .into_iter()
+                        .next()
+                        .ok_or_else(unavailable)?,
+                ),
+                None => None,
+            };
             let task_ref = match prior {
                 Some(prior) => format!(
                     "local-pr:{}:{}:{}",
@@ -731,7 +785,14 @@ impl LiveFlowRunner {
             .buffered(usize::try_from(concurrency).map_err(|_| unavailable())?);
         while let Some(result) = work.next().await {
             let (run_id, local_pull_request_id) = match result {
-                Ok(result) => result,
+                Ok(AuthorOutcome::Delivered { run_id, local_pull_request_id }) => {
+                    (run_id, local_pull_request_id)
+                }
+                Ok(AuthorOutcome::IdleWithoutResult { run_id }) => {
+                    drop(work);
+                    self.cancel_authors(&submissions).await?;
+                    return Ok(FlowNodeResult::failed(idle_without_result(run_id)));
+                }
                 Err(error) => {
                     drop(work);
                     if let Err(cleanup_error) = self.cancel_authors(&submissions).await {
@@ -765,7 +826,7 @@ impl LiveFlowRunner {
         run_id: AgentRunId,
         request: AgentRunRequest,
         submitted: watch::Sender<bool>,
-    ) -> Result<(AgentRunId, String)> {
+    ) -> Result<AuthorOutcome> {
         let runs = Arc::clone(&self.runs);
         let submission = tokio::spawn(async move {
             let admitted = Box::pin(runs.submit_external(request)).await;
@@ -780,7 +841,7 @@ impl LiveFlowRunner {
         .await?;
         let waited = self.wait_for_author(run_id, progress).await;
         self.ensure_author_active(run_id, progress).await?;
-        waited?;
+        let settlement = waited?;
         let artifact = self
             .await_live(
                 progress,
@@ -790,6 +851,18 @@ impl LiveFlowRunner {
             .await;
         self.ensure_author_active(run_id, progress).await?;
         let artifact = artifact?;
+        if settlement == AuthorSettlement::Idle
+            && matches!(
+                artifact,
+                RuntimeAuthorArtifact::Unavailable {
+                    reason: AuthorArtifactUnavailableReason::WorktreeMissing
+                        | AuthorArtifactUnavailableReason::WorktreeChanged
+                }
+            )
+        {
+            self.release_idle_author(run_id).await?;
+            return Ok(AuthorOutcome::IdleWithoutResult { run_id });
+        }
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
                 let request = git_engine::CreateLocalPullRequestRequest {
@@ -832,8 +905,23 @@ impl LiveFlowRunner {
             }
             RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
         };
+        if settlement == AuthorSettlement::Idle {
+            self.cancel_author(run_id).await?;
+        }
         self.ensure_author_active(run_id, progress).await?;
-        Ok((run_id, local_pull_request_id))
+        Ok(AuthorOutcome::Delivered { run_id, local_pull_request_id })
+    }
+
+    async fn release_idle_author(&self, run_id: AgentRunId) -> Result<()> {
+        let run = self.runs.get(run_id).await?;
+        if run.state != RunState::Idle {
+            return Err(unavailable());
+        }
+        let settled = self.runs.cancel(run_id, run.revision).await?;
+        if settled.state != RunState::Cancelled {
+            return Err(unavailable());
+        }
+        Ok(())
     }
 
     async fn review(

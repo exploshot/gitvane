@@ -4560,6 +4560,7 @@ impl RunServices {
                                                 )
                                             ) =>
                                     {
+                                        services.paused_proofs.lock().await.insert(run_id, report);
                                         match services
                                             .terminal_transition(
                                                 &current,
@@ -4568,7 +4569,10 @@ impl RunServices {
                                             .await
                                         {
                                             Ok(_) => store.get_agent_run(run_id).await,
-                                            Err(error) => Err(error),
+                                            Err(error) => {
+                                                services.paused_proofs.lock().await.remove(&run_id);
+                                                Err(error)
+                                            }
                                         }
                                     }
                                     Ok(report) if report.confirmed() => match report.verdict() {

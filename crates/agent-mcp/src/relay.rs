@@ -4,17 +4,16 @@ use agents::microvm::session::McpHostChannel;
 use serde::Deserialize;
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
 use shared_types::AgentRunId;
+pub use shared_types::agent_runtime::RelayExitSignal;
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
 
 pub const MAX_RELAY_LINE_BYTES: usize = 65_536;
 pub const RELAY_READ_BYTES: usize = 4096;
 pub const RELAY_READ_TIMEOUT: Duration = Duration::from_secs(5);
-
 fn rejected() -> Error {
     Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected }
 }
@@ -54,12 +53,12 @@ pub struct RelayReader<C> {
     pending: Vec<u8>,
     rejection_evidence: Option<Vec<u8>>,
     closed: bool,
-    exit_signal: Option<Arc<AtomicBool>>,
+    exit_signal: Option<Arc<RelayExitSignal>>,
 }
 
 pub struct RelaySender<C> {
     channel: Arc<C>,
-    exit_signal: Option<Arc<AtomicBool>>,
+    exit_signal: Option<Arc<RelayExitSignal>>,
 }
 
 #[derive(Default)]
@@ -103,7 +102,7 @@ impl<C: RelayChannel> RelayReader<C> {
         }
     }
 
-    pub fn with_exit_signal(mut self, exit_signal: Option<Arc<AtomicBool>>) -> Self {
+    pub fn with_exit_signal(mut self, exit_signal: Option<Arc<RelayExitSignal>>) -> Self {
         self.exit_signal = exit_signal;
         self
     }
@@ -130,7 +129,7 @@ impl<C: RelayChannel> RelayReader<C> {
     fn mark_closed(&mut self) {
         self.closed = true;
         if let Some(signal) = &self.exit_signal {
-            signal.store(true, Ordering::Release);
+            signal.mark_eof();
         }
     }
 
@@ -201,7 +200,7 @@ impl<C: RelayChannel> RelaySender<C> {
             Ok(()) => Ok(()),
             Err(error) => {
                 if let Some(signal) = &self.exit_signal {
-                    signal.store(true, Ordering::Release);
+                    signal.mark_write_error();
                 }
                 Err(error)
             }

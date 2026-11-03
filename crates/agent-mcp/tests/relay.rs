@@ -1,5 +1,6 @@
 use agent_mcp::relay::{
-    RELAY_READ_TIMEOUT, RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer,
+    RELAY_READ_TIMEOUT, RelayAuthenticator, RelayChannel, RelayExitSignal, RelayReader,
+    RelayResponseBuffer,
 };
 use agent_mcp::server::{
     GitVaneToolServer, MAX_RAW_MESSAGE_DEPTH, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority,
@@ -11,13 +12,13 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::BusMcpTool;
+use shared_types::agent_runtime::RelayEndReason;
 use shared_types::agent_tooling::{
     GitVaneTool, MAX_TOOL_CALL_ELAPSED_MS, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput,
     ToolCallOutput, ToolCallRecord, ToolDecision, ToolDecisionSource, ToolPatch, ToolResult,
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
 
@@ -39,6 +40,7 @@ struct FakeChannel {
     nonce: [u8; 32],
     reads: Arc<Mutex<VecDeque<Vec<u8>>>>,
     writes: Arc<Mutex<Vec<Vec<u8>>>>,
+    write_failure: bool,
 }
 
 impl FakeChannel {
@@ -51,7 +53,13 @@ impl FakeChannel {
                 bytes.chunks(agent_mcp::relay::RELAY_READ_BYTES).map(<[u8]>::to_vec).collect(),
             )),
             writes: Arc::new(Mutex::new(Vec::new())),
+            write_failure: false,
         }
+    }
+
+    fn with_write_failure(mut self) -> Self {
+        self.write_failure = true;
+        self
     }
 
     async fn replies(&self) -> Vec<Value> {
@@ -77,6 +85,9 @@ impl RelayChannel for FakeChannel {
     }
 
     async fn write(&self, bytes: &[u8]) -> Result<()> {
+        if self.write_failure {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected });
+        }
         self.writes.lock().await.push(bytes.to_vec());
         Ok(())
     }
@@ -366,7 +377,7 @@ async fn relay_rejects_replayed_nonce() {
 #[tokio::test]
 async fn relay_eof_before_hello_signals_exit() {
     let authenticator = RelayAuthenticator::new();
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(RelayExitSignal::default());
     let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), Vec::new()))
         .with_exit_signal(Some(Arc::clone(&exited)));
     assert!(!reader.closed());
@@ -374,9 +385,9 @@ async fn relay_eof_before_hello_signals_exit() {
         authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
     );
     assert!(reader.closed());
-    assert!(exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
 
-    exited.store(false, Ordering::Release);
+    let exited = Arc::new(RelayExitSignal::default());
     let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), br#"{"runId":"#.to_vec()))
         .with_exit_signal(Some(Arc::clone(&exited)));
     assert!(!reader.closed());
@@ -384,12 +395,21 @@ async fn relay_eof_before_hello_signals_exit() {
         authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
     );
     assert!(reader.closed());
-    assert!(exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
+}
+
+#[tokio::test]
+async fn relay_write_error_records_a_distinct_cause() {
+    let exited = Arc::new(RelayExitSignal::default());
+    let reader = RelayReader::new(FakeChannel::new(run(), vm(), Vec::new()).with_write_failure())
+        .with_exit_signal(Some(Arc::clone(&exited)));
+    assert!(reader.sender().send(b"doorbell").await.is_err());
+    assert_eq!(exited.reason(), Some(RelayEndReason::WriteError));
 }
 
 #[tokio::test]
 async fn server_reports_relay_exit_on_empty_hello_eof() {
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(RelayExitSignal::default());
     let result = server(
         FakeAuthority::new(ToolDecision::Allowed),
         FakeExecutor::default(),
@@ -405,7 +425,7 @@ async fn server_reports_relay_exit_on_empty_hello_eof() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
-    assert!(exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
 }
 
 #[tokio::test]
@@ -1224,7 +1244,7 @@ async fn incomplete_inbound_line_is_audited_before_protocol_rejection() {
 
 #[tokio::test]
 async fn rejected_relay_hello_does_not_report_relay_exit() {
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(RelayExitSignal::default());
     let result = server(
         FakeAuthority::new(ToolDecision::Allowed),
         FakeExecutor::default(),
@@ -1244,12 +1264,12 @@ async fn rejected_relay_hello_does_not_report_relay_exit() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
-    assert!(!exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), None);
 }
 
 #[tokio::test]
 async fn channel_eof_after_partial_relay_hello_reports_relay_exit() {
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(RelayExitSignal::default());
     let result = server(
         FakeAuthority::new(ToolDecision::Allowed),
         FakeExecutor::default(),
@@ -1265,7 +1285,7 @@ async fn channel_eof_after_partial_relay_hello_reports_relay_exit() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
-    assert!(exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
 }
 
 #[tokio::test]

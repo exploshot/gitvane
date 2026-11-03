@@ -223,10 +223,14 @@ fn encode_failure(value: &Option<RunFailure>) -> Result<Option<String>> {
         .transpose()
 }
 
+const LEGACY_INBOX_RELAY_EXITED: &str = "inboxRelayExited";
+
 fn decode_failure(value: Option<String>) -> Result<Option<RunFailure>> {
     value
         .map(|encoded| {
-            if encoded.starts_with('{') {
+            if encoded == LEGACY_INBOX_RELAY_EXITED {
+                Ok(RunFailure::InboxRelayExited { reason: None })
+            } else if encoded.starts_with('{') {
                 serde_json::from_str(&encoded).map_err(|_| persistence())
             } else {
                 decode(encoded)

@@ -1,7 +1,8 @@
 use crate::elapsed_milliseconds::elapsed_milliseconds;
 use crate::inbox::{BusDoorbell, doorbell_message};
 use crate::relay::{
-    RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer, RelaySender,
+    RelayAuthenticator, RelayChannel, RelayExitSignal, RelayReader, RelayResponseBuffer,
+    RelaySender,
 };
 use crate::rpc::success as json_rpc_success;
 use agents::RepositoryLeaseFence;
@@ -32,7 +33,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf};
@@ -452,7 +453,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         &self,
         channel: C,
         grant: RunToolGrant,
-        relay_exited: Arc<AtomicBool>,
+        relay_exited: Arc<RelayExitSignal>,
     ) -> Result<()> {
         self.serve_channel_inner(channel, grant, Some(relay_exited)).await
     }
@@ -469,7 +470,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         &self,
         channel: C,
         grant: RunToolGrant,
-        relay_exited: Option<Arc<AtomicBool>>,
+        relay_exited: Option<Arc<RelayExitSignal>>,
     ) -> Result<()> {
         let fence = RepositoryLeaseFence::new(grant.fence())
             .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;

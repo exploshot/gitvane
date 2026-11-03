@@ -269,13 +269,14 @@ export const AGENT_RUN_COPY = {
   worktreeChanged: 'The run worktree changed.',
   sessionUnavailable: 'CLI session unavailable',
   inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
+  inboxRelayExited: 'The agent inbox relay ended while the agent was still running.',
+  agentCliExited: 'The agent CLI exited with code',
   inboxProtocolRejected: 'The agent inbox rejected an invalid protocol frame.',
   admission: 'The run was not admitted.',
   isolationUnavailable: 'Required isolation could not be established for this run.',
   leaseOccupied: 'The worktree is leased by another task.',
   leaseFenced: 'The run lost its worktree lease.',
   inboxRelayUnavailable: 'The agent inbox relay is unavailable.',
-  inboxRelayExited: 'The agent inbox relay exited.',
   userLayerBaseIncompatible: 'The user layer is incompatible with the base image.',
   runnerLost: 'The agent runner was lost.',
   runnerFailed: 'The agent runner failed.',
@@ -408,7 +409,7 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   toolLimitExceeded: 'running', toolProtocolRejected: 'running', toolStreamRejected: 'running',
   toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
   sessionUnavailable: 'session', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
-  inboxRelayExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
+  inboxRelayExited: 'running', agentCliExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
   runnerFailed: 'running', runnerExitCode: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
   stopUnconfirmed: 'stopping', persistence: 'saving',
 }
@@ -417,8 +418,7 @@ export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CO
 export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRun['state']): string | null {
   const cause = agentRunUnavailableReason(failure)
   if (cause === null) return null
-  const code = typeof failure === 'object' && failure !== null
-    ? Object.keys(failure)[0] : String(failure)
+  const code = agentRunFailureCode(failure) ?? ''
   const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
     ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[code]
   return stage === undefined ? cause : AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
@@ -428,6 +428,17 @@ export type AgentRecordedLogPhase = 'loading' | 'ready' | 'unavailable' | 'empty
 
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
+  const value: unknown = failure
+  if (typeof value === 'object' && value !== null) {
+    if ('agentCliExited' in value && typeof value.agentCliExited === 'object' && value.agentCliExited !== null) {
+      const exit = value.agentCliExited as Record<string, unknown>
+      const code = typeof exit.code === 'number' && Number.isInteger(exit.code) && exit.code !== 0 ? exit.code : null
+      const diagnostic = typeof exit.diagnostic === 'string' ? exit.diagnostic : null
+      if (code === null) return AGENT_RUN_COPY.runFailed
+      return `${AGENT_RUN_COPY.agentCliExited} ${code}${diagnostic ? `: ${diagnostic}` : '.'}`
+    }
+    if ('inboxRelayExited' in value) return AGENT_RUN_COPY.inboxRelayExited
+  }
   if (typeof failure === 'object' && 'stagedBundleMismatch' in failure) {
     const mismatch = failure.stagedBundleMismatch
     return `${AGENT_RUN_COPY.stagedBundleMismatch}: ${mismatch.path}; expected SHA-256 ${mismatch.expectedSha256} (${mismatch.expectedBytes} bytes), actual SHA-256 ${mismatch.actualSha256} (${mismatch.actualBytes} bytes).`
@@ -483,4 +494,14 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'persistence': return AGENT_RUN_COPY.persistence
     default: return AGENT_RUN_COPY.runFailed
   }
+}
+
+export function agentRunFailureCode(failure: AgentRun['failure']): string | null {
+  if (failure === null) return null
+  const value: unknown = failure
+  if (typeof value === 'object' && value !== null) {
+    const [code] = Object.keys(value)
+    if (code !== undefined) return code
+  }
+  return String(failure)
 }

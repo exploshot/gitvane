@@ -122,6 +122,10 @@ const RETENTION_SET_ABOUT: &str = "Set model pool history retention from JSON";
 const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
 const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
+const AGENT_CLI_EXITED_LABEL: &str = "agent-cli-exited";
+const CLI_EXIT_DIAGNOSTIC_LABEL: &str = "diagnostic";
+const RELAY_END_LABEL: &str = "relay-end";
+const INBOX_RELAY_EXITED_LABEL: &str = "inbox-relay-exited";
 const EGRESS_DENIED_OVERFLOW_LABEL: &str = "egress-denied-overflow";
 const EGRESS_ALLOWED_OVERFLOW_LABEL: &str = "egress-allowed-overflow";
 const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
@@ -1524,6 +1528,28 @@ fn run_detail_line(detail: &AgentRunDetail) -> String {
 
 fn detail_text(detail: &AgentRunDetail) -> String {
     let mut lines = vec![run_detail_line(detail)];
+    match detail.run.failure.as_ref() {
+        Some(shared_types::agent_runtime::RunFailure::AgentCliExited {
+            code,
+            diagnostic,
+            relay_reason,
+        }) => {
+            lines.push(format!("{AGENT_CLI_EXITED_LABEL}\t{code}"));
+            if let Some(diagnostic) = diagnostic {
+                lines.push(format!("{CLI_EXIT_DIAGNOSTIC_LABEL}\t{}", field(diagnostic.as_str())));
+            }
+            if let Some(reason) = relay_reason {
+                lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
+            }
+        }
+        Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
+            lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());
+            if let Some(reason) = reason {
+                lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
+            }
+        }
+        _ => {}
+    }
     if detail.egress_denial_overflow > 0 {
         lines.push(format!("{EGRESS_DENIED_OVERFLOW_LABEL}\t{}", detail.egress_denial_overflow));
     }

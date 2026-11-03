@@ -42,8 +42,8 @@ use shared_types::agent_bus::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
-    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunFailure,
-    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
+    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RelayEndReason, RunAttempt,
+    RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
     AgentRole, CliSessionId, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
@@ -109,11 +109,13 @@ use workspace_runtime::repository_scope::{
 
 const AGENT_WORKERS: usize = 4;
 const DOORBELL_FAILURE_EXIT_CODE: i32 = 2;
+const GUEST_CLI_EXIT_CODE: i32 = 1;
 const DOORBELL_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const INBOX_RELAY_TEST_BIND_ATTEMPT: usize = 2;
 const RELAY_SLOW_FIRST_ATTEMPT: Duration = Duration::from_secs(25);
 const RELAY_CLOSE_SETTLEMENT_WAIT: Duration = Duration::from_secs(6);
+const RELAY_TERMINAL_BEFORE_CLOSE_DELAY: Duration = Duration::from_secs(2);
 const RELAY_ATTACH_TEST_BYTES: &[u8] = b"hello\n";
 const MCP_TEST_READ_TIMEOUTS: usize = 3;
 const MCP_TEST_TIMEOUT_DELAY: Duration = Duration::from_millis(1);
@@ -124,8 +126,19 @@ const CORRUPT_OUTPUT_DROPPED_BYTES: u64 = 1;
 const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
 const GUEST_SERIAL_STOP_TAIL: &[u8] = b"guest teardown trace\n";
 const GUEST_PARTIAL_OUTPUT: &str = "partial guest output\n";
+const GUEST_MALFORMED_DIAGNOSTIC_OUTPUT: &str = "{\"type\":\"turn.failed\", malformed\n";
 const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
+const GUEST_TURN_FAILED_OUTPUT: &str =
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"workspace routing discovery failed\"}}\n";
+const GUEST_TURN_FAILED_MESSAGE: &str = "workspace routing discovery failed";
+const GUEST_LAST_TURN_FAILED_OUTPUT: &str =
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"guest session closed\"}}\n";
+const GUEST_LAST_TURN_FAILED_MESSAGE: &str = "guest session closed";
+const GUEST_FAILURE_STDERR_SEQUENCE: u64 = CORRUPT_OUTPUT_SEQUENCE + 1;
+const GUEST_LAST_FAILURE_STDERR_SEQUENCE: u64 = GUEST_FAILURE_STDERR_SEQUENCE + 1;
 const CLI_STDERR_SESSION_SECRET: &str = "secret";
+const CLI_DIAGNOSTIC_REDACTED_FIELD: &str = "[redacted]";
+const CLI_DIAGNOSTIC_SENSITIVE_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const CLI_STDERR_SESSION_LINES: &str = concat!(
     "failed session_id=secret while opening stream\n",
     r#"{"thread_id":"secret","message":"bridge refused","detail":{"session_id":"secret","note":"retry thread_id=secret after pause"}}"#,
@@ -705,8 +718,10 @@ enum DoorbellFailure {
     RelayExitsAfterDelivery(Arc<AtomicUsize>, Arc<Notify>),
     RelayClosesCleanly(Arc<Notify>, Arc<Notify>),
     RelayClosesWithVmError(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
+    RelayClosesWithVmErrorBeforeOutputTerminal(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
     RelayTerminalBeforeClose(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
     RelayClosesWhileGuestRemainsAlive(Arc<Notify>),
+    RelayWriteFailsWhileGuestRemainsAlive(Arc<Notify>),
     RelayClosesNearDeadline(
         Arc<AtomicUsize>,
         Arc<Mutex<Option<tokio::time::Instant>>>,
@@ -733,6 +748,8 @@ enum DoorbellFailure {
     SuccessfulArtifactBlocked(Arc<AtomicUsize>),
     CorruptOutput(Arc<AtomicUsize>),
     PartialOutput(Arc<AtomicUsize>),
+    MalformedDiagnostic(Arc<AtomicUsize>),
+    MalformedStderrDiagnostic(Arc<AtomicUsize>),
     OutputDuringStop(Arc<AtomicUsize>),
     StderrDuringStop(Arc<AtomicUsize>),
     PartialOutputStreamError(Arc<AtomicUsize>),
@@ -851,6 +868,8 @@ impl MicroVmBackendHandle for DoorbellGuest {
             self.send_failure.as_ref(),
             Some(
                 DoorbellFailure::PartialOutput(_)
+                    | DoorbellFailure::MalformedDiagnostic(_)
+                    | DoorbellFailure::MalformedStderrDiagnostic(_)
                     | DoorbellFailure::OutputDuringStop(_)
                     | DoorbellFailure::StderrDuringStop(_)
             )
@@ -859,6 +878,10 @@ impl MicroVmBackendHandle for DoorbellGuest {
             matches!(self.send_failure.as_ref(), Some(DoorbellFailure::OutputDuringStop(_)));
         let stderr_during_stop =
             matches!(self.send_failure.as_ref(), Some(DoorbellFailure::StderrDuringStop(_)));
+        let guest_exit_closed_output = matches!(
+            self.send_failure.as_ref(),
+            Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))
+        );
         let event_sender = self._event_sender.clone();
         let stop_failures = match &self.send_failure {
             Some(DoorbellFailure::PermanentStopOnce(_, failures)) => Some(Arc::clone(failures)),
@@ -871,6 +894,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     .is_ok()
             {
                 return Err(Error::AgentRun { reason: AgentRunError::Persistence });
+            }
+            if guest_exit_closed_output {
+                assert!(event_sender.is_closed());
             }
             if output_during_stop {
                 event_sender
@@ -958,7 +984,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     | DoorbellFailure::RelayExitsAfterDelivery(_, ready)
                     | DoorbellFailure::RelayClosesCleanly(ready, _)
                     | DoorbellFailure::RelayClosesWithVmError(_, ready, _)
+                    | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, ready, _)
                     | DoorbellFailure::RelayClosesWhileGuestRemainsAlive(ready)
+                    | DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(ready)
                     | DoorbellFailure::RelayClosesNearDeadline(_, _, ready, _, _)
                     | DoorbellFailure::RelayClosesThenGuestExits(ready, _)
                     | DoorbellFailure::RelayWriteFailsThenGuestExits(ready, _)
@@ -991,6 +1019,19 @@ impl MicroVmBackendHandle for DoorbellGuest {
         let events = self._event_sender.clone();
         let stream_error =
             matches!(failure.as_ref(), Some(DoorbellFailure::PartialOutputStreamError(_)));
+        let malformed_diagnostic = matches!(
+            failure.as_ref(),
+            Some(
+                DoorbellFailure::MalformedDiagnostic(_)
+                    | DoorbellFailure::MalformedStderrDiagnostic(_)
+            )
+        );
+        let malformed_stderr_diagnostic =
+            matches!(failure.as_ref(), Some(DoorbellFailure::MalformedStderrDiagnostic(_)));
+        let later_diagnostic = matches!(
+            failure.as_ref(),
+            Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
+        );
         Box::pin(async move {
             if !accepted {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
@@ -1060,7 +1101,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     ready.notify_one();
                     closed.notified().await;
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                        GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                        GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
                     )));
                     return Err(Error::MicroVmRefused {
                         stage: MicroVmStage::Stream,
@@ -1069,12 +1110,57 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         },
                     });
                 }
-                Some(DoorbellFailure::RelayClosesWithVmError(attempts, ready, closed)) => {
+                Some(
+                    DoorbellFailure::RelayClosesWithVmError(attempts, ready, closed)
+                    | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(
+                        attempts,
+                        ready,
+                        closed,
+                    ),
+                ) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
                     ready.notify_one();
                     closed.notified().await;
+                    events
+                        .send(SessionEvent::Stdout {
+                            sequence: CORRUPT_OUTPUT_SEQUENCE,
+                            bytes: GUEST_TURN_FAILED_OUTPUT
+                                .as_bytes()
+                                .to_vec()
+                                .try_into()
+                                .expect("guest turn failure"),
+                        })
+                        .await
+                        .expect("send guest turn failure");
+                    let stderr_sequence = if later_diagnostic {
+                        events
+                            .send(SessionEvent::Stdout {
+                                sequence: GUEST_FAILURE_STDERR_SEQUENCE,
+                                bytes: GUEST_LAST_TURN_FAILED_OUTPUT
+                                    .as_bytes()
+                                    .to_vec()
+                                    .try_into()
+                                    .expect("last guest turn failure"),
+                            })
+                            .await
+                            .expect("send last guest turn failure");
+                        GUEST_LAST_FAILURE_STDERR_SEQUENCE
+                    } else {
+                        GUEST_FAILURE_STDERR_SEQUENCE
+                    };
+                    events
+                        .send(SessionEvent::Stderr {
+                            sequence: stderr_sequence,
+                            bytes: GUEST_STDERR_OUTPUT
+                                .as_bytes()
+                                .to_vec()
+                                .try_into()
+                                .expect("guest stderr"),
+                        })
+                        .await
+                        .expect("send guest stderr");
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                        GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                        GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
                     )));
                     return Err(Error::MicroVmFailed {
                         stage: MicroVmStage::Stream,
@@ -1086,12 +1172,19 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 Some(DoorbellFailure::RelayTerminalBeforeClose(attempts, ready, close)) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
                     ready.notified().await;
+                    events
+                        .send(SessionEvent::Exited {
+                            sequence: EGRESS_EXIT_SEQUENCE,
+                            outcome: GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
+                        })
+                        .await
+                        .expect("guest exit event");
                     tokio::spawn(async move {
-                        tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+                        tokio::time::sleep(RELAY_TERMINAL_BEFORE_CLOSE_DELAY).await;
                         close.notify_one();
                     });
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                        GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                        GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
                     )));
                     return std::future::pending().await;
                 }
@@ -1106,7 +1199,10 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     });
                     return std::future::pending().await;
                 }
-                Some(DoorbellFailure::RelayClosesWhileGuestRemainsAlive(ready)) => {
+                Some(
+                    DoorbellFailure::RelayClosesWhileGuestRemainsAlive(ready)
+                    | DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(ready),
+                ) => {
                     ready.notify_one();
                     return std::future::pending().await;
                 }
@@ -1258,21 +1354,29 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 }
                 Some(
                     DoorbellFailure::PartialOutput(attempts)
+                    | DoorbellFailure::MalformedDiagnostic(attempts)
+                    | DoorbellFailure::MalformedStderrDiagnostic(attempts)
                     | DoorbellFailure::PartialOutputStreamError(attempts)
                     | DoorbellFailure::TamperedArtifact(attempts),
                 ) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
-                    events
-                        .send(SessionEvent::Stdout {
+                    let output = if malformed_diagnostic {
+                        GUEST_MALFORMED_DIAGNOSTIC_OUTPUT
+                    } else {
+                        GUEST_PARTIAL_OUTPUT
+                    };
+                    let event = if malformed_stderr_diagnostic {
+                        SessionEvent::Stderr {
                             sequence: CORRUPT_OUTPUT_SEQUENCE,
-                            bytes: GUEST_PARTIAL_OUTPUT
-                                .as_bytes()
-                                .to_vec()
-                                .try_into()
-                                .expect("partial bytes"),
-                        })
-                        .await
-                        .expect("partial output event");
+                            bytes: output.as_bytes().to_vec().try_into().expect("diagnostic bytes"),
+                        }
+                    } else {
+                        SessionEvent::Stdout {
+                            sequence: CORRUPT_OUTPUT_SEQUENCE,
+                            bytes: output.as_bytes().to_vec().try_into().expect("partial bytes"),
+                        }
+                    };
+                    events.send(event).await.expect("partial output event");
                     if stream_error {
                         events
                             .send(SessionEvent::Stdout {
@@ -2053,11 +2157,13 @@ impl RunMcpHost for RecordingMcpHost {
         channel: McpHostChannel,
         _grant: RunToolGrant,
         _effective: shared_types::repository_configuration::EffectiveConfiguration,
-        relay_exited: Arc<AtomicBool>,
+        relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             drain_relay_channel(&channel).await;
-            relay_exited.store(self.1, Ordering::Release);
+            if self.1 {
+                relay_exited.mark_eof();
+            }
             Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
         })
     }
@@ -2089,13 +2195,13 @@ impl RunMcpHost for TerminalBeforeCloseMcpHost {
         channel: McpHostChannel,
         _grant: RunToolGrant,
         _effective: shared_types::repository_configuration::EffectiveConfiguration,
-        relay_closed: Arc<AtomicBool>,
+        relay_closed: Arc<shared_types::agent_runtime::RelayExitSignal>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             drain_relay_channel(&channel).await;
             self.0.notify_one();
             self.1.notified().await;
-            relay_closed.store(true, Ordering::Release);
+            relay_closed.mark_eof();
             Ok(())
         })
     }
@@ -2117,12 +2223,12 @@ impl RunMcpHost for DelayedClosingMcpHost {
         channel: McpHostChannel,
         _grant: RunToolGrant,
         _effective: shared_types::repository_configuration::EffectiveConfiguration,
-        relay_closed: Arc<AtomicBool>,
+        relay_closed: Arc<shared_types::agent_runtime::RelayExitSignal>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             drain_relay_channel(&channel).await;
             self.0.notified().await;
-            relay_closed.store(true, Ordering::Release);
+            relay_closed.mark_eof();
             self.1.notify_one();
             Ok(())
         })
@@ -2145,11 +2251,15 @@ impl RunMcpHost for CleanClosingMcpHost {
         channel: McpHostChannel,
         _grant: RunToolGrant,
         _effective: shared_types::repository_configuration::EffectiveConfiguration,
-        relay_exited: Arc<AtomicBool>,
+        relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             drain_relay_channel(&channel).await;
-            relay_exited.store(true, Ordering::Release);
+            if self.1 {
+                relay_exited.mark_write_error();
+            } else {
+                relay_exited.mark_eof();
+            }
             if let Some(closed) = &self.0 {
                 closed.notify_one();
             }
@@ -5555,6 +5665,30 @@ async fn failed_guest_run_records_cli_stderr_tail_artifact() {
 }
 
 #[tokio::test]
+async fn malformed_turn_failed_candidate_preserves_validated_output() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::MalformedDiagnostic(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn malformed_stderr_turn_failed_candidate_preserves_validated_output() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::MalformedStderrDiagnostic(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
 async fn queued_guest_mail_reports_relay_unavailable_after_bind_window() {
     assert_eq!(inbox_relay_bind_window_for_test(), Duration::from_secs(30));
     let refused = Arc::new(AtomicUsize::new(0));
@@ -5635,6 +5769,7 @@ async fn queued_guest_mail_refusal_retries_subscription_cleanup() {
         None,
         true,
         None,
+        None,
         false,
     )
     .await;
@@ -5680,8 +5815,9 @@ async fn relay_end_evidence_cases_report_exited() {
 }
 
 #[tokio::test]
-async fn relay_exit_precedes_nontransient_doorbell_error() {
+async fn guest_exit_one_then_relay_eof_records_cli_failure_and_recovery_tails() {
     let attempts = Arc::new(AtomicUsize::new(0));
+    let before_stop = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::RelayClosesWithVmError(
             Arc::clone(&attempts),
@@ -5689,14 +5825,56 @@ async fn relay_exit_precedes_nontransient_doorbell_error() {
             Arc::new(Notify::new()),
         )),
         None,
-        None,
+        Some(before_stop),
     )
     .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
 }
 
 #[tokio::test]
-async fn relay_close_after_guest_terminal_keeps_relay_failure() {
+async fn guest_exit_diagnostic_precedes_output_artifact_persistence() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let output_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest_with_cleanup(
+        Some(DoorbellFailure::RelayClosesWithVmError(
+            Arc::clone(&attempts),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+        )),
+        None,
+        None,
+        false,
+        Some(output_gate),
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn guest_exit_waits_for_last_diagnostic_before_recovery_blocked() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let output_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest_with_cleanup(
+        Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(
+            Arc::clone(&attempts),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+        )),
+        None,
+        None,
+        false,
+        None,
+        Some(output_gate),
+        false,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn guest_exit_before_late_relay_close_keeps_cli_failure() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::RelayTerminalBeforeClose(
@@ -5801,6 +5979,16 @@ async fn clean_mcp_close_with_live_guest_reports_relay_exit_after_grace() {
 }
 
 #[tokio::test]
+async fn relay_write_error_with_live_guest_records_its_cause() {
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(Arc::new(Notify::new()))),
+        None,
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn clean_mcp_close_followed_by_late_guest_exit_completes_run() {
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::RelayClosesThenGuestExits(
@@ -5860,6 +6048,7 @@ async fn failed_run_waits_for_bounded_output_collection() {
         None,
         false,
         Some(gate),
+        None,
         false,
     )
     .await;
@@ -5876,6 +6065,7 @@ async fn failed_guest_maps_no_output_for_reader_started_while_running() {
         None,
         false,
         Some(gate),
+        None,
         true,
     )
     .await;
@@ -5962,6 +6152,7 @@ async fn output_selected_before_failed_transition_returns_bounded_output() {
         None,
         None,
         false,
+        None,
         None,
         true,
     )
@@ -6197,6 +6388,7 @@ async fn queued_guest_mail_reaches_guest(
         before_stop,
         false,
         None,
+        None,
         false,
     )
     .await;
@@ -6208,8 +6400,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     before_stop: Option<Arc<RunGate>>,
     fail_subscription_finish_once: bool,
     output_before_finish: Option<Arc<RunGate>>,
+    output_after_diagnostic: Option<Arc<RunGate>>,
     read_while_running: bool,
 ) {
+    assert_ne!(DOORBELL_FAILURE_EXIT_CODE, DOORBELL_RELAY_NOT_BOUND_EXIT_CODE);
     let failure_injection = transition_failures.clone();
     let expect_no_output = matches!(
         send_failure.as_ref(),
@@ -6228,6 +6422,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         send_failure.as_ref(),
         Some(
             DoorbellFailure::PartialOutput(_)
+                | DoorbellFailure::MalformedDiagnostic(_)
+                | DoorbellFailure::MalformedStderrDiagnostic(_)
                 | DoorbellFailure::OutputDuringStop(_)
                 | DoorbellFailure::PartialOutputStreamError(_)
                 | DoorbellFailure::TamperedArtifact(_)
@@ -6245,8 +6441,6 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 | DoorbellFailure::SuccessfulArtifactBlocked(_)
         )
     );
-    let terminal_artifact_blocked =
-        matches!(send_failure.as_ref(), Some(DoorbellFailure::TerminalArtifactBlocked(_)));
     let expected_failure = match send_failure.as_ref() {
         Some(DoorbellFailure::Malformed(_)) => Some(RunFailure::InboxProtocolRejected),
         Some(
@@ -6254,6 +6448,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::ArtifactBlocked(_)
             | DoorbellFailure::CorruptOutput(_)
             | DoorbellFailure::PartialOutput(_)
+            | DoorbellFailure::MalformedDiagnostic(_)
+            | DoorbellFailure::MalformedStderrDiagnostic(_)
             | DoorbellFailure::OutputDuringStop(_)
             | DoorbellFailure::StderrDuringStop(_)
             | DoorbellFailure::PartialOutputStreamError(_)
@@ -6262,25 +6458,62 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::PermanentAndExit(_)
             | DoorbellFailure::PermanentStopOnce(_, _),
         ) => Some(RunFailure::InboxDeliveryFailed),
+        Some(DoorbellFailure::RelayClosesWithVmError(_, _, _)) => {
+            Some(RunFailure::AgentCliExited {
+                code: GUEST_CLI_EXIT_CODE,
+                diagnostic: Some(
+                    shared_types::agent_runtime::CliExitDiagnostic::try_from(
+                        GUEST_TURN_FAILED_MESSAGE.to_owned(),
+                    )
+                    .expect("bounded stderr diagnostic"),
+                ),
+                relay_reason: Some(RelayEndReason::Eof),
+            })
+        }
+        Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _)) => {
+            Some(RunFailure::AgentCliExited {
+                code: GUEST_CLI_EXIT_CODE,
+                diagnostic: Some(
+                    shared_types::agent_runtime::CliExitDiagnostic::try_from(
+                        GUEST_LAST_TURN_FAILED_MESSAGE.to_owned(),
+                    )
+                    .expect("bounded last guest diagnostic"),
+                ),
+                relay_reason: Some(RelayEndReason::Eof),
+            })
+        }
+        Some(DoorbellFailure::RelayTerminalBeforeClose(_, _, _)) => {
+            Some(RunFailure::AgentCliExited {
+                code: GUEST_CLI_EXIT_CODE,
+                diagnostic: None,
+                relay_reason: None,
+            })
+        }
         Some(
-            DoorbellFailure::RelayExits(_, _)
-            | DoorbellFailure::RelayExitsAfterDelivery(_, _)
-            | DoorbellFailure::RelayClosesWithVmError(_, _, _)
-            | DoorbellFailure::RelayTerminalBeforeClose(_, _, _),
-        ) => Some(RunFailure::InboxRelayExited),
+            DoorbellFailure::RelayExits(_, _) | DoorbellFailure::RelayExitsAfterDelivery(_, _),
+        ) => Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) }),
         Some(
             DoorbellFailure::RelayNeverBinds(_) | DoorbellFailure::SlowRelayNeverBinds(_, _, _),
         ) => Some(RunFailure::InboxRelayUnavailable),
-        Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayExited),
+        Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::HostBusFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::RelayClosesNearDeadline(_, _, _, _, _)) => {
-            Some(RunFailure::InboxRelayExited)
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
         }
-        Some(DoorbellFailure::RelayChannelEof(_, _, _, _, _)) => Some(RunFailure::InboxRelayExited),
+        Some(DoorbellFailure::RelayChannelEof(_, _, _, _, _)) => {
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
+        }
         Some(DoorbellFailure::Transient(_, _)) => Some(RunFailure::InboxDeliveryFailed),
-        Some(DoorbellFailure::RelayClosesCleanly(_, _)) => Some(RunFailure::InboxRelayExited),
+        Some(DoorbellFailure::RelayClosesCleanly(_, _)) => Some(RunFailure::AgentCliExited {
+            code: GUEST_CLI_EXIT_CODE,
+            diagnostic: None,
+            relay_reason: Some(RelayEndReason::Eof),
+        }),
         Some(DoorbellFailure::RelayClosesWhileGuestRemainsAlive(_)) => {
-            Some(RunFailure::InboxRelayExited)
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
+        }
+        Some(DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(_)) => {
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::WriteError) })
         }
         Some(DoorbellFailure::RelayWriteFailsThenGuestExits(_, _)) => None,
         Some(DoorbellFailure::TerminalArtifactBlocked(_)) => {
@@ -6324,8 +6557,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), true))
     } else if let Some(DoorbellFailure::RelayClosesCleanly(_, closed)) = send_failure.as_ref() {
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), false))
-    } else if let Some(DoorbellFailure::RelayClosesWithVmError(_, _, closed)) =
-        send_failure.as_ref()
+    } else if let Some(
+        DoorbellFailure::RelayClosesWithVmError(_, _, closed)
+        | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, closed),
+    ) = send_failure.as_ref()
     {
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), false))
     } else if let Some(DoorbellFailure::RelayTerminalBeforeClose(_, ready, close)) =
@@ -6345,6 +6580,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Some(DoorbellFailure::RelayClosesWhileGuestRemainsAlive(_))
     ) {
         Arc::new(CleanClosingMcpHost(None, false))
+    } else if matches!(
+        send_failure.as_ref(),
+        Some(DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(_))
+    ) {
+        Arc::new(CleanClosingMcpHost(None, true))
     } else if matches!(send_failure.as_ref(), Some(DoorbellFailure::HostBusFails(_, _))) {
         Arc::new(RecordingMcpHost(Mutex::new(Vec::new()), false))
     } else {
@@ -6382,6 +6622,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     };
     let services = if let Some(gate) = &output_before_finish {
         services.with_output_before_finish_for_test(Arc::clone(gate))
+    } else {
+        services
+    };
+    let services = if let Some(gate) = &output_after_diagnostic {
+        services.with_output_after_diagnostic_for_test(Arc::clone(gate))
     } else {
         services
     };
@@ -6606,10 +6851,6 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             })
             .await
             .expect("terminal serial read deadline");
-        } else {
-            let blocked =
-                wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
-            assert_eq!(blocked.failure, expected_failure);
         }
         assert!(
             tokio::time::timeout(
@@ -6620,15 +6861,26 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .is_err()
         );
         let waiting = services.get(running.run_id).await.expect("artifact write blocked state");
-        assert_eq!(
-            waiting.state,
-            if terminal_artifact_blocked { RunState::Running } else { RunState::RecoveryBlocked }
-        );
+        assert_eq!(waiting.state, RunState::Running);
         std::fs::remove_file(fixture._scratch.path().join("agent-artifacts"))
             .expect("unblock artifact directory");
         if terminal_artifact_blocked {
             services.reconcile().await.expect("terminal artifact reconciliation");
         }
+    }
+    if let Some(gate) = &output_after_diagnostic {
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("diagnostic before output terminal");
+        assert!(
+            tokio::time::timeout(
+                QUEUED_RETRY_WAIT,
+                wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
+            )
+            .await
+            .is_err()
+        );
+        gate.release.notify_one();
     }
     if let Some(gate) = before_stop {
         tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
@@ -6636,7 +6888,52 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .expect("inbox stop boundary");
         let blocked = services.get(running.run_id).await.expect("durable inbox failure");
         assert_eq!(blocked.state, RunState::RecoveryBlocked);
-        assert_eq!(blocked.failure, expected_failure);
+        assert_eq!(blocked.failure, expected_failure.clone());
+        if matches!(
+            send_failure.as_ref(),
+            Some(
+                DoorbellFailure::RelayClosesWithVmError(_, _, _)
+                    | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _)
+            )
+        ) {
+            let history = AgentHistoryService::new(
+                Arc::clone(&fixture.store),
+                fixture._scratch.path().to_path_buf(),
+            );
+            let detail = history
+                .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+                .await
+                .expect("recovery blocked detail");
+            assert_eq!(detail.run.state, RunState::RecoveryBlocked);
+            assert!(detail.artifacts.len() >= 2);
+            assert_eq!(
+                detail
+                    .artifacts
+                    .iter()
+                    .filter(|artifact| artifact.kind.starts_with("guest-serial-tail-"))
+                    .count(),
+                1,
+            );
+            assert_eq!(
+                detail
+                    .artifacts
+                    .iter()
+                    .filter(|artifact| artifact.kind.starts_with("cli-stderr-tail-"))
+                    .count(),
+                1,
+            );
+            let stderr = detail
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.kind.starts_with("cli-stderr-tail-"))
+                .expect("recovery stderr artifact");
+            let stderr_chunk = history
+                .artifact_chunk(stderr.id.clone(), 0, GUEST_STDERR_OUTPUT.len() as u32)
+                .await
+                .expect("recovery stderr bytes");
+            assert_eq!(stderr_chunk.bytes.as_slice(), GUEST_STDERR_OUTPUT.as_bytes());
+            assert!(stderr_chunk.eof);
+        }
         if read_before_stop {
             let output =
                 services.read_validated_output(running.run_id).await.expect("pre-stop output");
@@ -6689,12 +6986,35 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
                 ));
             } else {
-                assert!(matches!(
-                    tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
-                        .await
-                        .expect("failed output deadline"),
-                    Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-                ));
+                let result = tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
+                    .await
+                    .expect("failed output deadline");
+                if matches!(
+                    send_failure.as_ref(),
+                    Some(
+                        DoorbellFailure::RelayClosesWithVmError(_, _, _)
+                            | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _)
+                    )
+                ) {
+                    let output = result.expect("failed guest CLI output");
+                    let expected_output = if matches!(
+                        send_failure.as_ref(),
+                        Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
+                    ) {
+                        format!(
+                            "{GUEST_TURN_FAILED_OUTPUT}{GUEST_LAST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}"
+                        )
+                    } else {
+                        format!("{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}")
+                    };
+                    assert_eq!(output.text().as_str(), expected_output.as_str());
+                    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+                    ));
+                }
             }
         }
         if expect_no_output && !read_while_running {
@@ -6773,8 +7093,19 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .expect("partial output deadline");
             let first = first.expect("first partial output");
             let second = second.expect("second partial output");
-            assert_eq!(first.text().as_str(), GUEST_PARTIAL_OUTPUT);
-            assert_eq!(second.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            let expected_output = if matches!(
+                send_failure.as_ref(),
+                Some(
+                    DoorbellFailure::MalformedDiagnostic(_)
+                        | DoorbellFailure::MalformedStderrDiagnostic(_)
+                )
+            ) {
+                GUEST_MALFORMED_DIAGNOSTIC_OUTPUT
+            } else {
+                GUEST_PARTIAL_OUTPUT
+            };
+            assert_eq!(first.text().as_str(), expected_output);
+            assert_eq!(second.text().as_str(), expected_output);
             assert_eq!(first.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             assert_eq!(second.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             let restarted = RunServices::new(
@@ -6796,8 +7127,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             );
             let first = first.expect("first persisted failed output");
             let second = second.expect("second persisted failed output");
-            assert_eq!(first.text().as_str(), GUEST_PARTIAL_OUTPUT);
-            assert_eq!(second.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(first.text().as_str(), expected_output);
+            assert_eq!(second.text().as_str(), expected_output);
             assert_eq!(first.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             assert_eq!(second.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             if let Some((path, artifact_id)) = output_artifact {
@@ -6836,34 +7167,71 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .filter(|artifact| artifact.kind.starts_with("guest-serial-tail-"))
             .collect();
         assert!(!serial_artifacts.is_empty());
-        assert_eq!(serial_artifacts.len(), 1);
-        let mut expected_serial_tail = GUEST_SERIAL_TEST_TAIL.to_vec();
-        if matches!(
+        let late_serial = matches!(
             send_failure.as_ref(),
             Some(
                 DoorbellFailure::RelayExits(_, _) | DoorbellFailure::RelayExitsAfterDelivery(_, _)
             )
-        ) {
-            expected_serial_tail.extend_from_slice(GUEST_SERIAL_STOP_TAIL);
-        }
+        );
+        assert_eq!(serial_artifacts.len(), if late_serial { 2 } else { 1 });
+        let initial_serial = serial_artifacts
+            .iter()
+            .find(|artifact| !artifact.kind.ends_with("-final"))
+            .expect("recovery serial artifact");
         let chunk = history
-            .artifact_chunk(serial_artifacts[0].id.clone(), 0, expected_serial_tail.len() as u32)
+            .artifact_chunk(
+                initial_serial.id.clone(),
+                0,
+                (GUEST_SERIAL_TEST_TAIL.len() + GUEST_SERIAL_STOP_TAIL.len()) as u32,
+            )
             .await
             .expect("guest serial artifact");
-        assert_eq!(chunk.bytes.as_slice(), expected_serial_tail);
-        if matches!(send_failure.as_ref(), Some(DoorbellFailure::StderrDuringStop(_))) {
+        assert_eq!(chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
+        assert!(chunk.eof);
+        if late_serial {
+            let final_serial = serial_artifacts
+                .iter()
+                .find(|artifact| artifact.kind.ends_with("-final"))
+                .expect("final serial artifact");
+            let final_chunk = history
+                .artifact_chunk(
+                    final_serial.id.clone(),
+                    0,
+                    (GUEST_SERIAL_TEST_TAIL.len() + GUEST_SERIAL_STOP_TAIL.len()) as u32,
+                )
+                .await
+                .expect("final serial bytes");
+            assert_eq!(
+                final_chunk.bytes.as_slice(),
+                [GUEST_SERIAL_TEST_TAIL, GUEST_SERIAL_STOP_TAIL].concat().as_slice(),
+            );
+            assert!(final_chunk.eof);
+        }
+        if matches!(
+            send_failure.as_ref(),
+            Some(
+                DoorbellFailure::RelayClosesWithVmError(_, _, _)
+                    | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _)
+                    | DoorbellFailure::StderrDuringStop(_)
+            )
+        ) {
             let stderr_artifacts: Vec<_> = detail
                 .artifacts
                 .iter()
-                .filter(|artifact| artifact.kind == "cli-stderr-tail-1")
+                .filter(|artifact| artifact.kind.starts_with("cli-stderr-tail-"))
                 .collect();
             assert!(!stderr_artifacts.is_empty());
             assert_eq!(stderr_artifacts.len(), 1);
+            let initial_stderr = stderr_artifacts
+                .iter()
+                .find(|artifact| !artifact.kind.ends_with("-final"))
+                .expect("initial CLI stderr artifact");
             let stderr_chunk = history
-                .artifact_chunk(stderr_artifacts[0].id.clone(), 0, GUEST_STDERR_OUTPUT.len() as u32)
+                .artifact_chunk(initial_stderr.id.clone(), 0, GUEST_STDERR_OUTPUT.len() as u32)
                 .await
                 .expect("CLI stderr artifact");
             assert_eq!(stderr_chunk.bytes.as_slice(), GUEST_STDERR_OUTPUT.as_bytes());
+            assert!(stderr_chunk.eof);
         }
         return;
     }

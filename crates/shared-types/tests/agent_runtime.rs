@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use shared_errors::AgentRunRequestField;
-use shared_types::agent_runtime::MAX_PAGE_ROWS;
+use shared_types::agent_runtime::{
+    CliExitDiagnostic, MAX_CLI_EXIT_DIAGNOSTIC_BYTES, MAX_PAGE_ROWS, RelayEndReason,
+};
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunRequest,
@@ -533,6 +535,29 @@ fn source_unavailable_failure_round_trips_as_typed_state() {
     assert_eq!(encoded["failure"], json!("sourceUnavailable"));
     let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded failed run");
     assert_eq!(decoded.failure, Some(RunFailure::SourceUnavailable));
+}
+
+#[test]
+fn cli_exit_failure_round_trips_with_code_diagnostic_and_relay_cause() {
+    let diagnostic = CliExitDiagnostic::try_from("workspace routing discovery failed".to_owned())
+        .expect("bounded diagnostic");
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::AgentCliExited {
+        code: 1,
+        diagnostic: Some(diagnostic),
+        relay_reason: Some(RelayEndReason::Eof),
+    });
+    let encoded = serde_json::to_value(&failed).expect("typed CLI failure");
+    assert_eq!(encoded["failure"]["agentCliExited"]["code"], 1);
+    assert_eq!(
+        encoded["failure"]["agentCliExited"]["diagnostic"],
+        "workspace routing discovery failed"
+    );
+    assert_eq!(encoded["failure"]["agentCliExited"]["relayReason"], "eof");
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded CLI failure");
+    assert_eq!(decoded.failure, failed.failure);
+    assert!(CliExitDiagnostic::try_from("x".repeat(MAX_CLI_EXIT_DIAGNOSTIC_BYTES + 1)).is_err());
 }
 
 #[test]

@@ -9,8 +9,9 @@ use shared_errors::AgentHistoryRejection;
 use shared_errors::{AgentRunError, AgentRunOutputInvalidCause, Error};
 use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRetentionPolicy};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
-    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunId, AgentRunStep, CliExitDiagnostic, IsolationClass, RelayEndReason,
+    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState,
+    WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason};
@@ -2769,6 +2770,48 @@ fn agent_run_cas_rejects_stale_revision() {
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[0].sequence, 1);
     assert_eq!(steps[1].sequence, 2);
+}
+
+#[test]
+fn cli_exit_failure_and_step_round_trip_through_run_store() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(3, REPOSITORY, 30);
+    AgentRunRepository::insert(&mut connection, &initial).expect("insert run");
+    let (mut failed, mut step) =
+        advance(&initial, RunState::Failed, RunStepKind::Reconcile, FIRST_TRANSITION_SEQUENCE);
+    let failure = RunFailure::AgentCliExited {
+        code: 1,
+        diagnostic: Some(
+            CliExitDiagnostic::try_from("workspace routing discovery failed".to_owned())
+                .expect("bounded diagnostic"),
+        ),
+        relay_reason: Some(RelayEndReason::Eof),
+    };
+    failed.run.failure = Some(failure.clone());
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    step.state = RunStepState::Failed;
+    step.failure = Some(failure.clone());
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &failed,
+        &step,
+    )
+    .expect("persist CLI failure");
+    let restored =
+        AgentRunRepository::get(&mut connection, initial.run.run_id).expect("restore CLI failure");
+    assert_eq!(restored.run.failure, Some(failure.clone()));
+    let steps = AgentRunRepository::steps_since(
+        &mut connection,
+        initial.run.run_id,
+        Some(0),
+        AGENT_RUN_PAGE_LIMIT,
+    )
+    .expect("restore failure step");
+    assert!(!steps.is_empty());
+    assert_eq!(steps.last().expect("failure step").failure.as_ref(), Some(&failure));
 }
 
 #[test]

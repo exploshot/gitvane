@@ -167,7 +167,14 @@ fn assert_human_recovery(output: Output, pointer: &Path) {
     assert!(text.contains(RECOVERY_CODE), "{text}");
     assert!(text.contains("EOF while parsing"), "{text}");
     assert!(text.contains(JSON_DECODE_CHECK), "{text}");
-    assert!(text.contains("Recovery command: gv --repo "), "{text}");
+    let repository = git2::Repository::open(pointer.parent().unwrap().parent().unwrap()).unwrap();
+    let repository = repository.workdir().unwrap().to_str().unwrap();
+    assert!(
+        text.contains(&format!(
+            "Recovery command: 'gv' '--repo' '{repository}' 'worktree' 'prune'"
+        )),
+        "{text}"
+    );
 }
 
 #[test]

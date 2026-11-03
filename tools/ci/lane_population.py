@@ -184,7 +184,7 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 85),
     'git-engine': ('git_engine_integration', 2340),
-    'agents': ('agents_integration', 500),
+    'agents': ('agents_integration', 503),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1095),
     'ngg': ('ngg_integration', 697),
@@ -194,7 +194,7 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 1324),
     'gitvane-cli': ('gitvane_cli_integration', 1404),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 494, 'git-engine': 2336, 'ngg': 682, 'shared-types': 464, 'workspace-runtime': 1326, 'gitvane-cli': 1404}
+MACOS_CONSOLIDATED_TESTS = {'agents': 497, 'git-engine': 2336, 'ngg': 682, 'shared-types': 464, 'workspace-runtime': 1326, 'gitvane-cli': 1404}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1348}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -202,7 +202,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_import_binding', 23),
     ('agents', 'process', 40),
     ('agents', 'cli_driver', 41),
-    ('agents', 'run_output', 16),
+    ('agents', 'run_output', 18),
     ('agents', 'run_lifecycle', 25),
     ('daemon-binding', 'worker_binding', 51),
     ('daemon-binding', 'binding_unit', 61),
@@ -211,8 +211,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 727
-TOOLS_CI_TEST_DIGEST = 'aa2e5841d8e233ab2ab4c1ad7cbd22cb6e37ebc40585b09eda9cdd2d989d3f82'
+TOOLS_CI_TEST_COUNT = 734
+TOOLS_CI_TEST_DIGEST = '91091df64147108737af56faf5defd6c82364e3caf09fa25caa59a02ce07b72a'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -234,7 +234,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': 'eb83a17c366f580ef7567c2717a2350aef7369e7417a2d699b6dd03f5299214a',
     'git-engine': '71986ecc253419bfcdae7b7e24762af37445be4af8a4e1ba8632f9a70320b35a',
-    'agents': '2201553d06ec707e1eea338e2b4cb54574144ca46c6c5d6bf9ad0f8f982d0577',
+    'agents': '785da82e06aa92c2af45fb27add68c17c90796cb255b81467fb0427c80e1b78b',
     'ngg': '454b10e80742622300f9210bd3dffd83c267274833edf731f0233310303ab80e',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
@@ -243,7 +243,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
     'agents/process': '095103a7346b2d521c5090df5747a7d0e2e0a8adbc686ec058ba620bf8d9963b',
     'agents/cli_driver': '6d0cc0e9108924ddc3ebc68ebbde78efbad1a240f618066cb62e8d06a14f8944',
-    'agents/run_output': 'a2f78ae2b171dff89b9d21021567498667e3a4bb4c8a39ad8f84f50bf7604774',
+    'agents/run_output': '186ce590d3a8f2961e66cbfacf03e0ab8068f9d99e15667f9828aec4e780f587',
     'agents/run_lifecycle': '45a05ff5b1f8f8ff2d8b14e5b2b13598d7b024ec3a0245ad0b51c436d125b15c',
     'daemon-binding/worker_binding': '1d6030ebc0e9dc7439f52d83bb4292c3cf69f2931fd9b408ef78934fe7477ac5',
     'daemon-binding/binding_unit': '9cf221f3ff5b161431b78ff541d54830e6ab49cc2337c9b0bd520d1dc3d67a6b',
@@ -260,7 +260,7 @@ EXPECTED_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '52c2ece03c0517af54079f4bc05c03d37290a6125e09f4709f0cb6a3e5bb9bbf',
-    'agents': 'b3a82b3c0d2e4fe81c543fb56b73f91e1cf0196c9f68657bc12dfa4649a42c1b',
+    'agents': '0cf92d279de9384ef7ed4a400264827eae8cfbe5e603e71ac5810d49ef72fd07',
     'ngg': 'fb8480d01accfb2bfacbea675ac307e2333a22a7a09be9da7466beacc2d2a97d',
     'shared-types': '4045da8f6961c0136a2449890592962667ce925ce3d24430c5eb3dc9191d0c0a',
     'gitvane-cli': 'daefe7b8fd00c5302e9f5900d361c68fb0b4ba587a9676596c64a0825c8b4b42',

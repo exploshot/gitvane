@@ -1913,6 +1913,7 @@ async fn failed_plan_run_fails_the_plan_node_inner() {
             brief: INSTRUCTIONS.to_owned(),
             target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
             plan: None,
+            programme_approval: None,
         },
         FEEDBACK_TIME,
     )

@@ -4,7 +4,9 @@ use agents::conflict_delivery::{
     stage_conflict_bundle, stage_for_launch, verify_staged_for_launch,
 };
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
-use agents::microvm::task_protocol::{GuestTaskProtocol, MAX_INPUT_BYTES, encode_cli_request};
+use agents::microvm::task_protocol::{
+    GuestTaskProtocol, MAX_INPUT_BYTES, MIN_GUEST_OUTPUT_UPDATES, encode_cli_request,
+};
 use agents::{GuestCommandSpec, GuestStdinMode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -1663,7 +1665,7 @@ fn staged_bundle_request_and_guest_refusal_preserve_the_altered_digest() {
     const CLI_HEADER_BYTES: usize = 22;
     const LENGTH_BYTES: usize = 8;
     const DIGEST_BYTES: usize = 32;
-    const OUTPUT_UPDATES: usize = 3;
+    const OUTPUT_UPDATES: usize = MIN_GUEST_OUTPUT_UPDATES;
     const RUNTIME: Duration = Duration::from_secs(1);
     const BUNDLE_REQUEST_MAGIC: &[u8] = b"GVT3";
     const MISMATCH_FRAME: &[u8] = b"BND1";

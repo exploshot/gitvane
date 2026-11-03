@@ -11,6 +11,7 @@ use agents::{OwnedProcess, start_owned_process_with_start_check};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
 use shared_types::AgentWorktreeLease;
+use shared_types::flow::{FlowExecution, FlowNode};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
@@ -26,7 +27,13 @@ use workspace_runtime::agent_leases::{
 };
 use workspace_runtime::agent_run_remote::{self, AgentRunResult, PERSISTENT_AGENT_RUN_HOST};
 use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_live::LiveFlowRunner;
+use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
+use workspace_runtime::flow_service::{FlowService, reconcile_execution};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::live_control::{LiveOperation, LiveResult};
+use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
@@ -49,6 +56,7 @@ use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
@@ -262,6 +270,14 @@ struct Grant {
     label: Option<ProtocolText>,
 }
 
+fn require_flow_grant(execution: &FlowExecution, grant: &Grant) -> Result<()> {
+    if execution.package.repository_path == grant.repository_path {
+        Ok(())
+    } else {
+        Err(Error::RepositoryNotInSession { path: None })
+    }
+}
+
 struct GrantOperation {
     grant: Arc<Grant>,
 }
@@ -283,6 +299,58 @@ impl Drop for GrantOperation {
     fn drop(&mut self) {
         self.grant.operations.fetch_sub(1, Ordering::SeqCst);
         self.grant.operations_drained.notify_waiters();
+    }
+}
+
+struct GrantedFlowRunner {
+    inner: Arc<dyn FlowNodeRunner>,
+    bound: BoundRepository,
+    _operation: GrantOperation,
+}
+
+impl FlowNodeRunner for GrantedFlowRunner {
+    fn admit_repository(&self, repository_path: &str) -> Result<()> {
+        self.bound.checkpoint()?;
+        self.inner.admit_repository(repository_path)
+    }
+
+    fn cancel_requested(&self) -> bool {
+        !self.bound.session.active.load(Ordering::Acquire)
+            || !self.bound.grant.active.load(Ordering::Acquire)
+    }
+
+    fn revoked<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(self.bound.revoked())
+    }
+
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            self.admit_repository(&execution.package.repository_path)?;
+            self.inner.execute(node, execution, progress).await
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.admit_repository(&execution.package.repository_path)?;
+            self.inner.integrate(execution, progress).await
+        })
+    }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        self.inner.cleanup_stopped(execution)
     }
 }
 
@@ -1064,6 +1132,13 @@ impl DaemonReadBinding {
         }
     }
 
+    async fn flow_store(&self) -> Result<Arc<SqlStore>> {
+        match self.preview_mapping_store.as_ref() {
+            Some(store) => store.get().await,
+            None => Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable }),
+        }
+    }
+
     pub fn with_preview_mapping_opener(
         mut self,
         open: impl Fn() -> Result<Arc<SqlStore>> + Send + Sync + 'static,
@@ -1606,12 +1681,159 @@ impl DaemonReadBinding {
     async fn execute_live_control(
         &self,
         request: RpcRequest<RepositoryOperation>,
+        cancellation: Cancellation,
     ) -> Result<RepositoryResult> {
         self.host_session(&request)?;
         let RepositoryOperation::LiveControl(operation) = request.params else {
             return Err(refusal(SESSION_REFUSED));
         };
+        if let LiveOperation::Flow { grant_id, repository_path, operation } = operation {
+            let bound = self.capture_grant(&request.session_id, &request.incarnation, &grant_id)?;
+            if bound.grant.repository_path != repository_path {
+                return Err(Error::RepositoryNotInSession { path: None });
+            }
+            let method = operation.method();
+            let repository_request = RpcRequest {
+                jsonrpc: request.jsonrpc,
+                protocol_version: request.protocol_version,
+                session_id: request.session_id,
+                incarnation: request.incarnation,
+                id: request.id,
+                grant_id,
+                method,
+                params: RepositoryOperation::Flow(operation),
+            };
+            let result = self.execute_flow(repository_request, cancellation).await?;
+            let RepositoryResult::Flow(result) = result else {
+                return Err(refusal(SESSION_REFUSED));
+            };
+            return Ok(RepositoryResult::LiveControl(LiveResult::Flow(Box::new(result))));
+        }
         self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
+    }
+
+    async fn execute_flow(
+        &self,
+        request: RpcRequest<RepositoryOperation>,
+        cancellation: Cancellation,
+    ) -> Result<RepositoryResult> {
+        let (session, grant) = self.grant(&request)?;
+        let _operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
+        self.scope.validate_repository_admission(&grant.admission)?;
+        let stop =
+            RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
+        let RepositoryOperation::Flow(operation) = request.params else {
+            return Err(refusal(SESSION_REFUSED));
+        };
+        stop.checkpoint()?;
+        let result = match operation {
+            FlowOperation::Get { id } => {
+                let store = self.flow_store().await?;
+                require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                FlowResult::Execution(reconcile_execution(&store, id).await?)
+            }
+            FlowOperation::List { flow_id, offset } => {
+                let store = self.flow_store().await?;
+                let listed = store.list_flow_executions_page(flow_id, offset).await?;
+                let listed_len = listed.len();
+                let mut executions = Vec::new();
+                for execution in listed {
+                    if execution.package.repository_path == grant.repository_path {
+                        executions.push(reconcile_execution(&store, execution.id).await?);
+                    }
+                }
+                let next_offset = if listed_len == store::FLOW_EXECUTION_PAGE_SIZE {
+                    let listed_len = u64::try_from(listed_len)
+                        .map_err(|_| Error::Flow { reason: shared_errors::FlowRejection::Size })?;
+                    Some(
+                        offset
+                            .checked_add(listed_len)
+                            .ok_or(Error::Flow { reason: shared_errors::FlowRejection::Size })?,
+                    )
+                } else {
+                    None
+                };
+                FlowResult::List { executions, next_offset }
+            }
+            FlowOperation::ForRun { run_id } => {
+                shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+                let store = self.flow_store().await?;
+                let execution = store.get_flow_execution_for_run(run_id).await?;
+                let execution = match execution {
+                    Some(execution) => {
+                        require_flow_grant(&execution, &grant)?;
+                        Some(reconcile_execution(&store, execution.id).await?)
+                    }
+                    None => None,
+                };
+                FlowResult::ForRun(execution)
+            }
+            operation => {
+                let host = self.agent_run_host.as_ref().ok_or_else(|| Error::AgentRun {
+                    reason: AgentRunError::IsolationUnavailable {
+                        required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+                        micro_vm_refusal: None,
+                    },
+                })?;
+                let (runs, store) = host.current()?;
+                let guest =
+                    self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
+                        Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
+                    });
+                let runner = Arc::new(GrantedFlowRunner {
+                    inner: Arc::new(
+                        LiveFlowRunner::new(runs, Arc::clone(&store), guest)
+                            .with_repository_admission(
+                                Arc::clone(&self.scope),
+                                Arc::clone(&grant.admission),
+                            ),
+                    ),
+                    bound: BoundRepository {
+                        session: Arc::clone(&session),
+                        grant: Arc::clone(&grant),
+                    },
+                    _operation: GrantOperation::begin(Arc::clone(&grant))?,
+                });
+                let service = FlowService::new(Arc::clone(&store), runner);
+                match operation {
+                    FlowOperation::Start { flow_id, version, mut package, definition } => {
+                        package.repository_path.clone_from(&grant.repository_path);
+                        let definition = definition.ok_or(Error::Flow {
+                            reason: shared_errors::FlowRejection::Identity,
+                        })?;
+                        FlowResult::Execution(
+                            service
+                                .start_remote(flow_id, version, package, Some(definition))
+                                .await?,
+                        )
+                    }
+                    FlowOperation::Approve { id, expected_revision } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.approve_remote(id, expected_revision).await?)
+                    }
+                    FlowOperation::Reject { id, expected_revision } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.reject_remote(id, expected_revision).await?)
+                    }
+                    FlowOperation::Resume { id, expected_revision } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.resume_remote(id, expected_revision).await?)
+                    }
+                    FlowOperation::Stop { id, expected_revision } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.stop_remote(id, expected_revision).await?)
+                    }
+                    FlowOperation::Get { .. }
+                    | FlowOperation::List { .. }
+                    | FlowOperation::ForRun { .. } => {
+                        return Err(Error::Flow {
+                            reason: shared_errors::FlowRejection::Checkpoint,
+                        });
+                    }
+                }
+            }
+        };
+        Ok(RepositoryResult::Flow(result))
     }
 
     fn lease_control(
@@ -2702,7 +2924,10 @@ impl ReadHandler for DaemonReadBinding {
             return self.execute_host_clone(request, cancellation).await;
         }
         if matches!(request.params, RepositoryOperation::LiveControl(_)) {
-            return self.execute_live_control(request).await;
+            return self.execute_live_control(request, cancellation).await;
+        }
+        if matches!(request.params, RepositoryOperation::Flow(_)) {
+            return self.execute_flow(request, cancellation).await;
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
@@ -3007,6 +3232,7 @@ impl ReadHandler for DaemonReadBinding {
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::AgentRun(_) => Err(refusal(SESSION_REFUSED)),
+                RepositoryOperation::Flow(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::ConflictDispatch { .. } => Err(refusal(SESSION_REFUSED)),
             }
         };

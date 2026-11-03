@@ -237,6 +237,9 @@ impl LiveJobController {
                 workspace_runtime::user_layers::remove(data, &name).await?;
                 Ok(LiveResult::UserLayerRemoved)
             }
+            LiveOperation::Flow { .. } => {
+                Err(Error::Flow { reason: shared_errors::FlowRejection::Checkpoint })
+            }
         }
     }
 

@@ -30,6 +30,7 @@ use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
+    flow_remote::{FlowOperation, FlowResult},
     graph_cache::GraphCacheService,
     history_index::HistoryIndexService,
     jobs::{
@@ -76,6 +77,7 @@ const READ_COMMAND: &str = "read";
 const SETTINGS_COMMAND: &str = "repo.settings";
 const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
+const FLOW_COMMAND: &str = "flow";
 const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
 const JOB_PROGRESS_COMMAND: &str = "job.progress";
 const JOB_NOT_FOUND_CODE: &str = "job_not_found";
@@ -649,6 +651,22 @@ impl Target {
                 match remote.request(RepositoryOperation::AgentRun(operation)).await? {
                     RepositoryResult::AgentRun(result) => Ok(result),
                     _ => Err(result_mismatch(AGENT_RUN_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn flow(&self, operation: FlowOperation) -> Result<FlowResult, Failure> {
+        match self {
+            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::Flow(operation.clone())).await? {
+                    RepositoryResult::Flow(result)
+                        if result.matches(&operation, &remote.repository_path) =>
+                    {
+                        Ok(result)
+                    }
+                    _ => Err(result_mismatch(FLOW_COMMAND)),
                 }
             }
         }

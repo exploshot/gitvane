@@ -59,6 +59,14 @@ pub trait FlowNodeRunner: Send + Sync {
         Ok(())
     }
 
+    fn cancel_requested(&self) -> bool {
+        false
+    }
+
+    fn revoked<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(std::future::pending())
+    }
+
     fn execute<'a>(
         &'a self,
         node: &'a FlowNode,

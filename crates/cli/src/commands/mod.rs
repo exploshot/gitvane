@@ -657,7 +657,7 @@ where
     repo::validate_settings_target(&command, global)?;
     let command = match command {
         Command::Layer { command } => return layer::run(command, global).await,
-        Command::Flow { command } => return flow::run(command).await,
+        Command::Flow { command } => return flow::run(command, global).await,
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
@@ -814,7 +814,7 @@ async fn dispatch(
 ) -> Result<Output, Failure> {
     match command {
         Command::Layer { command } => layer::run(command, global).await,
-        Command::Flow { command } => flow::run(command).await,
+        Command::Flow { command } => flow::run(command, global).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             insights::run_ci(number, global).await
         }

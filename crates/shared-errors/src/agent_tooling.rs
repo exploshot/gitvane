@@ -11,7 +11,6 @@ use std::fmt;
     specta::Type,
     thiserror::Error,
 )]
-
 #[serde(rename_all = "camelCase")]
 pub enum AgentToolingRejection {
     #[error("agent tool call was denied")]
@@ -42,7 +41,18 @@ pub enum AgentToolingRejection {
     ServerLaunchRejected,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentStreamRejection {
     #[error("a record is empty or exceeds the record size limit")]
     RecordSize,
@@ -68,7 +78,8 @@ pub enum AgentStreamRejection {
     UnknownEvent { sha256: CliEventDigest },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentStreamRecord {
     ThreadStarted,
     TurnStarted,
@@ -145,7 +156,8 @@ impl fmt::Display for AgentStreamRecord {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentStreamField {
     Type,
     ThreadId,
@@ -206,7 +218,18 @@ impl fmt::Display for AgentStreamField {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentStreamTransition {
     #[error("before the stream started")]
     BeforeStart,
@@ -222,7 +245,18 @@ pub enum AgentStreamTransition {
     WhileWaitingForAccount,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentStreamEnding {
     #[error("before the stream started")]
     NotStarted,
@@ -242,7 +276,7 @@ pub enum AgentStreamEnding {
 
 pub const CLI_EVENT_DIGEST_BYTES: usize = 32;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CliEventDigest([u8; CLI_EVENT_DIGEST_BYTES]);
 
 impl CliEventDigest {

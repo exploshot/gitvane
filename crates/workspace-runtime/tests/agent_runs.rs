@@ -13904,3 +13904,110 @@ async fn idle_author_with_delivery_completes_implement() {
         .expect("delivered head");
     assert!(head.tree().expect("delivered tree").get_name(IDLE_AUTHOR_FILE).is_some());
 }
+
+fn seed_unread_outputs(fixture: &Fixture, runs: &[AgentRun]) {
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    for run in runs {
+        AgentRunRepository::reserve_pending_output(
+            &mut connection,
+            run.run_id,
+            MAX_RETAINED_RUN_OUTPUTS,
+        )
+        .expect("reserve output");
+        AgentRunRepository::promote_pending_output(&mut connection, run.run_id)
+            .expect("mark output unread");
+    }
+}
+
+async fn admit_held_queued_runs(fixture: &Fixture) -> Vec<AgentRun> {
+    let mut queued = Vec::new();
+    for _ in 0..MAX_RETAINED_RUN_OUTPUTS {
+        queued.push(
+            fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued"),
+        );
+    }
+    assert_eq!(queued.len(), MAX_RETAINED_RUN_OUTPUTS);
+    queued
+}
+
+#[tokio::test]
+async fn cancelled_runs_holding_unread_output_do_not_block_next_queued_run() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+        let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+            .expect("incumbent lease");
+        let queued = admit_held_queued_runs(&fixture).await;
+        seed_unread_outputs(&fixture, &queued);
+        assert_eq!(
+            fixture.store.unread_agent_run_output_count().await.expect("unread outputs"),
+            queued.len()
+        );
+        for run in &queued {
+            let cancelled =
+                fixture.services.cancel(run.run_id, run.revision).await.expect("cancel queued");
+            assert_eq!(cancelled.state, RunState::Cancelled);
+        }
+        assert_eq!(fixture.store.unread_agent_run_output_count().await.expect("released"), 0);
+        hold.release().expect("release incumbent lease");
+        let next = fixture.services.submit(request(&fixture.path)).await.expect("next run");
+        assert_eq!(next.state, RunState::Running);
+        fixture.services.cancel(next.run_id, next.revision).await.expect("cancel next run");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn restarted_reconciliation_releases_unread_output_of_cancelled_runs() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+        let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+            .expect("incumbent lease");
+        let queued = admit_held_queued_runs(&fixture).await;
+        let mut cancelled = Vec::new();
+        for run in &queued {
+            cancelled.push(
+                fixture.services.cancel(run.run_id, run.revision).await.expect("cancel queued"),
+            );
+        }
+        assert!(cancelled.iter().all(|run| run.state == RunState::Cancelled));
+        seed_unread_outputs(&fixture, &cancelled);
+        assert_eq!(
+            fixture.store.unread_agent_run_output_count().await.expect("orphaned outputs"),
+            cancelled.len()
+        );
+        hold.release().expect("release incumbent lease");
+        let scope = Arc::new(RepositoryScope::default());
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(&fixture.path).expect("repository identity"),
+                &fixture.path,
+                GrantSource::HostConfiguration,
+            )
+            .expect("restarted grant");
+        let leases = Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("restarted leases"),
+        );
+        let restarted = RunServices::new(
+            scope,
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("restarted services")
+        .with_granted_scope();
+        restarted.reconcile().await.expect("restarted reconciliation");
+        assert_eq!(fixture.store.unread_agent_run_output_count().await.expect("released"), 0);
+        let next = restarted.submit(request(&fixture.path)).await.expect("next run");
+        assert_eq!(next.state, RunState::Running);
+        restarted.cancel(next.run_id, next.revision).await.expect("cancel next run");
+    })
+    .await
+    .expect("test operation deadline");
+}

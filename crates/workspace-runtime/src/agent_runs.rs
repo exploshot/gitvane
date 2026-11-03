@@ -5842,7 +5842,37 @@ impl RunServices {
     }
 
     pub async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
-        self.control(run_id, revision, Control::Cancel).await
+        let run = self.control(run_id, revision, Control::Cancel).await?;
+        if run.state == RunState::Cancelled {
+            self.release_orphaned_terminal_output(run_id).await?;
+        }
+        Ok(run)
+    }
+
+    async fn release_orphaned_terminal_output(&self, run_id: AgentRunId) -> Result<()> {
+        if self.outputs.lock().await.contains_key(&run_id) {
+            return Ok(());
+        }
+        if self.retained_outputs.lock().await.contains_key(&run_id) {
+            return Ok(());
+        }
+        self.store.release_terminal_agent_run_output(run_id).await?;
+        self.queue_notify.notify_one();
+        Ok(())
+    }
+
+    async fn release_orphaned_terminal_outputs(&self) -> Result<()> {
+        for run_id in self.store.terminal_agent_run_output_reservations().await? {
+            if !self.permits_run(run_id)? {
+                continue;
+            }
+            let record = self.store.get_agent_run(run_id).await?;
+            if !self.in_reconciliation_scope(&record) {
+                continue;
+            }
+            self.release_orphaned_terminal_output(run_id).await?;
+        }
+        Ok(())
     }
 
     pub async fn pause(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
@@ -6316,6 +6346,7 @@ impl RunServices {
                         }
                     }
                     if scope == ReconcileScope::All {
+                        self.release_orphaned_terminal_outputs().await?;
                         self.reconciled.store(true, Ordering::Release);
                         #[cfg(feature = "test-support")]
                         self.state_notify.notify_waiters();

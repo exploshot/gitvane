@@ -39,6 +39,7 @@ const RUN_RECORD_OPERATION: &str = "agent_run_record";
 const RECONCILE_OPERATION: &str = "agent_run_reconcile";
 const TRANSITION_OPERATION: &str = "agent_run_transition";
 const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
+const OUTPUT_RELEASE_OPERATION: &str = "agent_run_output_release";
 const OUTPUT_PENDING: &str = "pending";
 const OUTPUT_UNREAD: &str = "unread";
 const OCCUPIED_STATES: [RunState; 5] = [
@@ -48,6 +49,7 @@ const OCCUPIED_STATES: [RunState; 5] = [
     RunState::Cancelling,
     RunState::RecoveryBlocked,
 ];
+const TERMINAL_STATES: [RunState; 3] = [RunState::Completed, RunState::Failed, RunState::Cancelled];
 
 struct TransitionOutputPolicy {
     capacity: Option<usize>,
@@ -187,6 +189,10 @@ fn run_backend_error(error: DieselError) -> Error {
 
 fn process_identity_backend_error(error: DieselError) -> Error {
     typed_store_error(map_backend_error(PROCESS_IDENTITY_OPERATION, AGENT_RUNS_TABLE, error))
+}
+
+fn encoded_terminal_states() -> Result<Vec<String>> {
+    TERMINAL_STATES.iter().map(encode).collect()
 }
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {
@@ -820,6 +826,48 @@ impl AgentRunRepository {
             return Err(persistence());
         }
         Ok(())
+    }
+
+    pub fn terminal_output_reservations(
+        connection: &mut SqliteConnection,
+    ) -> Result<Vec<AgentRunId>> {
+        let terminal = encoded_terminal_states()?;
+        let run_ids: Vec<String> = agent_run_unread_output::table
+            .filter(
+                agent_run_unread_output::run_id.eq_any(
+                    agent_runs::table
+                        .filter(agent_runs::state.eq_any(terminal))
+                        .select(agent_runs::run_id),
+                ),
+            )
+            .select(agent_run_unread_output::run_id)
+            .order(agent_run_unread_output::run_id.asc())
+            .load(connection)
+            .map_err(run_backend_error)?;
+        run_ids
+            .into_iter()
+            .map(|run_id| AgentRunId::try_from(run_id).map_err(|_| persistence()))
+            .collect()
+    }
+
+    pub fn release_terminal_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+    ) -> Result<()> {
+        write_transaction(connection, OUTPUT_RELEASE_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            let state: String = agent_runs::table
+                .find(run_id.to_hex())
+                .select(agent_runs::state)
+                .first(connection)
+                .map_err(run_backend_error)?;
+            if !encoded_terminal_states()?.contains(&state) {
+                return Err(invalid_request());
+            }
+            diesel::delete(agent_run_unread_output::table.find(run_id.to_hex()))
+                .execute(connection)
+                .map_err(run_backend_error)?;
+            Ok(())
+        })
     }
 
     pub fn insert(connection: &mut SqliteConnection, record: &AgentRunRecord) -> Result<()> {
@@ -1569,6 +1617,16 @@ impl SqlStore {
 
     pub async fn release_agent_run_pending_output(&self, run_id: AgentRunId) -> Result<()> {
         self.call(move |connection| AgentRunRepository::release_pending_output(connection, run_id))
+            .await
+            .map_err(typed_store_error)
+    }
+
+    pub async fn terminal_agent_run_output_reservations(&self) -> Result<Vec<AgentRunId>> {
+        self.call(AgentRunRepository::terminal_output_reservations).await.map_err(typed_store_error)
+    }
+
+    pub async fn release_terminal_agent_run_output(&self, run_id: AgentRunId) -> Result<()> {
+        self.call(move |connection| AgentRunRepository::release_terminal_output(connection, run_id))
             .await
             .map_err(typed_store_error)
     }

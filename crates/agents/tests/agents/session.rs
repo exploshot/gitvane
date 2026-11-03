@@ -890,7 +890,11 @@ fn contained_task_with_runtime(max_runtime: Duration) -> GuestTask {
 }
 
 fn contained_task_with_drain(max_runtime: Duration, drain_deadline: Duration) -> GuestTask {
-    contained_task_with_output_updates(max_runtime, drain_deadline, CONTAINED_OUTPUT_CAPACITY)
+    contained_task_with_output_updates(
+        max_runtime,
+        drain_deadline,
+        agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES,
+    )
 }
 
 fn contained_task_with_output_updates(
@@ -11287,7 +11291,7 @@ async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
 #[ignore]
 async fn live_guest_egress_selected_model_package_and_denials_reach_run_stream() {
     const PROBE_RUNTIME: Duration = Duration::from_secs(90);
-    const PROBE_OUTPUT_UPDATES: usize = 16;
+    const PROBE_OUTPUT_UPDATES: usize = agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
     const EXPECTED_DECISIONS: usize = 4;
     const MODEL_HOST: &str = "api.anthropic.com";
     const PACKAGE_HOST: &str = "registry.npmjs.org";
@@ -11456,7 +11460,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
 #[ignore]
 async fn live_guest_egress_dns_rebinding_refusal_reaches_run_stream() {
     const PROBE_RUNTIME: Duration = Duration::from_secs(90);
-    const PROBE_OUTPUT_UPDATES: usize = 16;
+    const PROBE_OUTPUT_UPDATES: usize = agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
     const EXPECTED_DECISIONS: usize = 2;
     const STABLE_HOST: &str = "cache.nixos.org";
     const REBIND_HOST: &str = "registry.npmjs.org";

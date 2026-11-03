@@ -167,7 +167,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
     if (!isRefreshStatus(rootStatus.data)) return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } })) }
     const verifiedStatus = rootStatus.data
     return { status: 'ok', data: worktrees.map(worktree => worktree.path === repoPath
-      ? { worktree, state: { worktree, isCurrent: true, status: verifiedStatus }, error: null }
+      ? { worktree, state: { worktree, isCurrent: true, status: verifiedStatus, cleanupRecovery: [] }, error: null }
       : { worktree, state: null, error: { code: 'worktree', message: WORKTREE_COPY.unavailable } }) }
   }
   try {
@@ -1732,7 +1732,7 @@ export const useRepositoryStore = defineStore('repository', {
             const refreshed = new Map(refreshedRows.data.map(row => [row.worktree.path, row]))
             const rows = worktrees.data.map((worktree): WorktreeRow => {
               if (worktree.path === repoPath) {
-                return { worktree, state: { worktree, isCurrent: true, status: status.data }, error: null }
+                return { worktree, state: { worktree, isCurrent: true, status: status.data, cleanupRecovery: [] }, error: null }
               }
               return refreshed.get(worktree.path) ?? { worktree, state: null, error: null }
             })
@@ -2366,7 +2366,7 @@ export const useRepositoryStore = defineStore('repository', {
             return {
               worktree,
               state: worktree.path === repoPath && status !== null
-                ? { worktree, isCurrent: true, status } : null,
+                ? { worktree, isCurrent: true, status, cleanupRecovery: [] } : null,
               error: null,
             }
           }) }
@@ -3669,7 +3669,7 @@ export const useRepositoryStore = defineStore('repository', {
         } else {
           live.state.status = result.data
           live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
-            ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: result.data }, error: null }
+            ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: result.data, cleanupRecovery: [] }, error: null }
             : row)
           statusTasks.settle(statusTask)
           publication.reportedStatusFailure = null

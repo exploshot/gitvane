@@ -453,11 +453,14 @@ fn cross_repository_stack_is_refused_but_other_dependency_kinds_are_saved() {
     snapshot.programme.repository_ids.push("other-repository".to_owned());
     snapshot.prs[1].repository_id = "other-repository".to_owned();
     snapshot.dependencies[0].kind = ProgrammeDependencyKind::Production;
+    refresh_pr_hashes(&mut snapshot);
     save_programme(&store, snapshot.clone()).expect("cross-repository production dependency");
     snapshot.dependencies[0].kind = ProgrammeDependencyKind::Relates;
+    refresh_pr_hashes(&mut snapshot);
     save_programme(&store, snapshot.clone()).expect("cross-repository related dependency");
     let mut invalid = snapshot.clone();
     invalid.dependencies[0].kind = ProgrammeDependencyKind::Stack;
+    refresh_pr_hashes(&mut invalid);
     assert!(matches!(
         save_programme(&store, invalid),
         Err(shared_errors::Error::Programme {
@@ -467,6 +470,15 @@ fn cross_repository_stack_is_refused_but_other_dependency_kinds_are_saved() {
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.dependencies.len(), 1);
     assert_eq!(loaded, snapshot);
+}
+
+fn refresh_pr_hashes(snapshot: &mut ProgrammeSnapshot) {
+    assert_eq!(snapshot.prs.len(), 2);
+    for id in [FIRST_PR_ID, SECOND_PR_ID] {
+        let content_hash = pr_content_hash(snapshot, id).expect("material hash");
+        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("fixture PR");
+        pr.content_hash = content_hash;
+    }
 }
 
 #[test]

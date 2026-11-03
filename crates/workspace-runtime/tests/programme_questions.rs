@@ -9,8 +9,8 @@ use shared_types::programme::{
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
-    SqlStore, load_programme, open_app_sql_store, open_migrated, save_programme, sql_database_path,
-    sql_schema,
+    SqlStore, load_programme, open_app_sql_store, open_migrated, pr_content_hash, save_programme,
+    sql_database_path, sql_schema,
 };
 use workspace_runtime::programme_questions::{
     ProgrammeQuestionRule, ProgrammeRuleObservation, answer_question, ask_question, list_questions,
@@ -55,7 +55,7 @@ fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
     other.key = "GV-2".to_owned();
     other.source = ProgrammePrSource::Local { branch_ref: "refs/heads/b".to_owned() };
     other.status = ProgrammePrStatus::NotStarted;
-    ProgrammeSnapshot {
+    let mut snapshot = ProgrammeSnapshot {
         programme: Programme {
             id: PROGRAMME_ID.to_owned(),
             title: "Release".to_owned(),
@@ -79,7 +79,13 @@ fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
         approvals: Vec::new(),
         read_marks: Vec::new(),
         build_window: None,
+    };
+    for id in [PR_ID, OTHER_PR_ID] {
+        let content_hash = pr_content_hash(&snapshot, id).expect("fixture PR hash");
+        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("fixture PR");
+        pr.content_hash = content_hash;
     }
+    snapshot
 }
 
 fn open_store(agent_questions_enabled: bool) -> (tempfile::TempDir, SqlStore) {
@@ -324,7 +330,11 @@ fn agent_suggestions_are_opt_in_and_accept_or_dismiss_recomputes_counts() {
     let first =
         propose_agent_question(&store, ask_request(Some(PR_ID), 1), 10).expect("first suggestion");
     assert_eq!(first.question.state, ProgrammeQuestionState::Suggested);
-    assert_eq!(first.pr_content_hash.as_deref(), Some(hash('a').as_str()));
+    let snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(snapshot.prs.len(), 2);
+    let expected_hash = pr_content_hash(&snapshot, PR_ID).expect("canonical PR hash");
+    assert_eq!(snapshot.prs[0].content_hash, expected_hash);
+    assert_eq!(first.pr_content_hash.as_deref(), Some(expected_hash.as_str()));
     assert_eq!(open_count(&first.counts, None), 0);
     let second = propose_agent_question(&store, ask_request(Some(PR_ID), first.revision), 11)
         .expect("second suggestion");

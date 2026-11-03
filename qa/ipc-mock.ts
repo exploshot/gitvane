@@ -510,6 +510,7 @@ function worktreeState(): WorktreeState {
     worktree: { path: DEFAULT_PATH, branchName: MAIN_BRANCH, headOid: HEAD_SHA, locked: false, lockReason: null, prunable: false },
     isCurrent: true,
     status,
+    cleanupRecovery: [],
   }
 }
 function pushOutcome(): PushOutcome {
@@ -798,6 +799,16 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   parse_flow_yaml: unavailableQaCommand,
   render_flow_yaml: unavailableQaCommand,
   simulate_flow: unavailableQaCommand,
+  programme_approve: unavailableQaCommand,
+  programme_queued_builds: unavailableQaCommand,
+  programme_approval_states: unavailableQaCommand,
+  programme_start_ready_build: unavailableQaCommand,
+  programme_list_questions: unavailableQaCommand,
+  programme_ask: unavailableQaCommand,
+  programme_answer: unavailableQaCommand,
+  programme_reopen: unavailableQaCommand,
+  programme_resolve_suggestion: unavailableQaCommand,
+  programme_set_agent_questions_enabled: unavailableQaCommand,
   create_stack: unavailableQaCommand,
   get_gui_bus_principal: (): string => BUS_DELIVERY.recipient,
   get_bus_mailbox_mode: (): string => 'accept',

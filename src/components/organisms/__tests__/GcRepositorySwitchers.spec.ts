@@ -255,6 +255,7 @@ describe('GcRepositorySwitchers', () => {
         worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, lockReason: null, prunable: false },
         isCurrent: false,
         status: { head: feature.name, headSha: feature.targetSha, detached: false, entries: [] },
+        cleanupRecovery: [],
       },
     })
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })

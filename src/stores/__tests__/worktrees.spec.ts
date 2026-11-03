@@ -22,7 +22,7 @@ const linked: Worktree = { ...current, path: '/repo/linked', branchName: 'featur
 const stale: Worktree = { ...linked, path: '/repo/stale', prunable: true }
 const records = [current, linked, stale]
 const failure: IpcError = { code: 'worktree', message: 'Worktree is dirty' }
-const state = (worktree: Worktree): WorktreeState => ({ worktree, isCurrent: worktree.path === current.path, status })
+const state = (worktree: Worktree): WorktreeState => ({ worktree, isCurrent: worktree.path === current.path, status, cleanupRecovery: [] })
 const MANY_LINKED_WORKTREES = 96
 const CHANGE_TOKEN = 'a'.repeat(40)
 const TEST_TAB_ID = 'repository-test-tab'

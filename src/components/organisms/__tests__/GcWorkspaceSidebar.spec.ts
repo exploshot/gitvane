@@ -122,7 +122,7 @@ function seedWorktrees(records: readonly Worktree[]): void {
     const worktree = records.find((candidate) => candidate.path === path)
     if (worktree === undefined) throw new Error('Missing worktree fixture')
     const state: WorktreeState = {
-      worktree, isCurrent: path === REPO_PATH, status: path === REPO_PATH ? status : linkedStatus,
+      worktree, isCurrent: path === REPO_PATH, status: path === REPO_PATH ? status : linkedStatus, cleanupRecovery: [],
     }
     return { status: 'ok', data: state }
   })
@@ -412,7 +412,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
 
     finishStates?.({ status: 'ok', data: worktrees.map(worktree => ({
       path: worktree.path,
-      state: { worktree, isCurrent: worktree.path === REPO_PATH,
+      state: { worktree, isCurrent: worktree.path === REPO_PATH, cleanupRecovery: [],
         status: worktree.path === REPO_PATH ? status : linkedStatus },
       error: null,
     })) })

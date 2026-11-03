@@ -1,3 +1,4 @@
+use diesel::prelude::*;
 use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
     Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeAskRequest,
@@ -7,7 +8,10 @@ use shared_types::programme::{
     ProgrammeSuggestionResolutionRequest,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
-use store::{SqlStore, load_programme, open_app_sql_store, save_programme};
+use store::{
+    SqlStore, load_programme, open_app_sql_store, open_migrated, save_programme, sql_database_path,
+    sql_schema,
+};
 use workspace_runtime::programme_questions::{
     ProgrammeQuestionRule, ProgrammeRuleObservation, answer_question, ask_question, list_questions,
     propose_agent_question, question_counts, reopen_question, resolve_pr_key, resolve_suggestion,
@@ -169,6 +173,89 @@ fn ask_answer_reopen_recomputes_counts_with_missing_repository() {
     assert_eq!(loaded.prs[0].status, ProgrammePrStatus::WaitsYou);
     assert_eq!(loaded.questions.len(), 2);
     assert!(loaded.decisions.is_empty());
+}
+
+#[test]
+fn optional_question_does_not_move_pr_into_needs_answer() {
+    let (_directory, store) = open_store(false);
+    let mut optional_request = ask_request(Some(OTHER_PR_ID), 1);
+    optional_request.required = false;
+    let optional = ask_question(&store, optional_request, 10).expect("ask optional question");
+    assert_eq!(open_count(&optional.counts, Some(OTHER_PR_ID)), 1);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs[1].status, ProgrammePrStatus::NotStarted);
+    let required = ask_question(&store, ask_request(Some(OTHER_PR_ID), optional.revision), 11)
+        .expect("ask required question");
+    assert_eq!(open_count(&required.counts, Some(OTHER_PR_ID)), 2);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs[1].status, ProgrammePrStatus::WaitsYou);
+    let answered = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(OTHER_PR_ID.to_owned()),
+            question_id: required.question.id,
+            option_id: required.question.options[0].id.clone(),
+            note: None,
+            expected_revision: required.revision,
+            expected_question_hash: required.question.content_hash,
+        },
+        "reviewer",
+        12,
+    )
+    .expect("answer required question");
+    assert_eq!(open_count(&answered.counts, Some(OTHER_PR_ID)), 1);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs[1].status, ProgrammePrStatus::NotStarted);
+}
+
+#[test]
+fn answering_succeeds_after_a_registered_repository_directory_disappears() {
+    let (directory, store) = open_store(false);
+    let git_directory = directory.path().join("repository.git");
+    std::fs::create_dir(&git_directory).expect("git directory");
+    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir
+                .eq(git_directory.to_str().expect("git directory path")),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    drop(connection);
+    let present = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(present.prs.len(), 2);
+    assert_eq!(present.prs[0].repository_state, ProgrammeRepositoryState::Available);
+    std::fs::remove_dir(&git_directory).expect("remove git directory");
+    let asked = ask_question(&store, ask_request(Some(PR_ID), 1), 10).expect("ask");
+    let answered = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(PR_ID.to_owned()),
+            question_id: asked.question.id,
+            option_id: asked.question.options[0].id.clone(),
+            note: None,
+            expected_revision: asked.revision,
+            expected_question_hash: asked.question.content_hash,
+        },
+        "reviewer",
+        11,
+    )
+    .expect("answer after disappearance");
+    assert_eq!(
+        answered.repository_state,
+        Some(ProgrammeRepositoryState::Unavailable {
+            reason: RepositoryUnavailableReason::Missing,
+        })
+    );
 }
 
 #[test]

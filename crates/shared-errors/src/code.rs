@@ -188,6 +188,7 @@ define_error_codes! {
     Error::Programme { reason: crate::ProgrammeRejection::DuplicateQuestion } => "programme_duplicate_question", Conflict,
     Error::Programme { reason: crate::ProgrammeRejection::RandomUnavailable } => "programme_random_unavailable", Unavailable,
     Error::Programme { reason: crate::ProgrammeRejection::InvalidClock } => "programme_invalid_clock", InvalidInput,
+    Error::Programme { reason: crate::ProgrammeRejection::CrossRepositoryStack } => "programme_cross_repository_stack", Refused,
     Error::ModelProviderLoginUnavailable => "model_provider_login_unavailable", Unavailable,
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,

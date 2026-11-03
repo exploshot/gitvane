@@ -246,6 +246,7 @@ fn refresh_status(snapshot: &mut ProgrammeSnapshot, pr_id: Option<&str>) {
     if let Some(pr_id) = pr_id {
         let has_open = snapshot.questions.iter().any(|question| {
             question.pr_id.as_deref() == Some(pr_id)
+                && question.required
                 && question.state == ProgrammeQuestionState::Open
         });
         if let Some(pr) = snapshot.prs.iter_mut().find(|pr| pr.id == pr_id) {

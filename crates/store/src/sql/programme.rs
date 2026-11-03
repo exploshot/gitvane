@@ -1,4 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::ErrorKind;
 
 use diesel::prelude::*;
 use serde::Serialize;
@@ -331,13 +333,13 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             return Err(invalid());
         }
     }
-    let mut pr_ids = HashSet::new();
+    let mut pr_repositories = HashMap::new();
     let mut provider_sources = HashSet::new();
     let mut local_sources = HashSet::new();
     for pr in &snapshot.prs {
         if pr.programme_id != programme.id
             || !id_ok(&pr.id)
-            || !pr_ids.insert(pr.id.as_str())
+            || pr_repositories.insert(pr.id.as_str(), pr.repository_id.as_str()).is_some()
             || !group_ids.contains(pr.group_id.as_str())
             || !id_ok(&pr.repository_id)
             || !repository_ids.contains(pr.repository_id.as_str())
@@ -396,11 +398,17 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     }
     for dependency in &snapshot.dependencies {
         if dependency.programme_id != programme.id
-            || !pr_ids.contains(dependency.from_pr_id.as_str())
-            || !pr_ids.contains(dependency.to_pr_id.as_str())
+            || !pr_repositories.contains_key(dependency.from_pr_id.as_str())
+            || !pr_repositories.contains_key(dependency.to_pr_id.as_str())
             || dependency.from_pr_id == dependency.to_pr_id
         {
             return Err(invalid());
+        }
+        if dependency.kind == ProgrammeDependencyKind::Stack
+            && pr_repositories.get(dependency.from_pr_id.as_str())
+                != pr_repositories.get(dependency.to_pr_id.as_str())
+        {
+            return Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack });
         }
     }
     let mut question_ids = HashSet::new();
@@ -408,7 +416,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
         if question.programme_id != programme.id
             || !id_ok(&question.id)
             || !question_ids.insert(question.id.as_str())
-            || question.pr_id.as_ref().is_some_and(|id| !pr_ids.contains(id.as_str()))
+            || question.pr_id.as_ref().is_some_and(|id| !pr_repositories.contains_key(id.as_str()))
             || !text_ok(&question.prompt, MAX_TEXT_BYTES)
             || !hash_ok(&question.content_hash)
             || question.options.len() > MAX_PROGRAMME_ENTRIES
@@ -471,7 +479,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     }
     let mut approval_ids = HashSet::new();
     for approval in &snapshot.approvals {
-        if !pr_ids.contains(approval.pr_id.as_str())
+        if !pr_repositories.contains_key(approval.pr_id.as_str())
             || !approval_ids.insert(approval.pr_id.as_str())
             || !id_ok(&approval.approved_by)
             || !hash_ok(&approval.approved_content_hash)
@@ -484,7 +492,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     }
     let mut mark_ids = HashSet::new();
     for mark in &snapshot.read_marks {
-        if !pr_ids.contains(mark.pr_id.as_str())
+        if !pr_repositories.contains_key(mark.pr_id.as_str())
             || !mark_ids.insert(mark.pr_id.as_str())
             || !id_ok(&mark.read_by)
             || !hash_ok(&mark.read_content_hash)
@@ -945,18 +953,31 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
             .map_err(|error| map_backend_error(LOAD, "programme_pr", error))?;
         let mut prs = Vec::with_capacity(pr_rows.len());
         for pr in pr_rows {
-            let repository_exists: Option<String> = repository::table
+            let repository_path: Option<String> = repository::table
                 .find(&pr.repository_id)
-                .select(repository::id)
+                .select(repository::canonical_git_dir)
                 .first(connection)
                 .optional()
                 .map_err(|error| map_backend_error(LOAD, "repository", error))?;
-            let repository_state = if repository_exists.is_some() {
-                ProgrammeRepositoryState::Available
-            } else {
-                ProgrammeRepositoryState::Unavailable {
+            let repository_state = match repository_path {
+                None => ProgrammeRepositoryState::Unavailable {
                     reason: RepositoryUnavailableReason::Missing,
-                }
+                },
+                Some(path) => match fs::metadata(path) {
+                    Ok(metadata) if metadata.is_dir() => ProgrammeRepositoryState::Available,
+                    Ok(_) => ProgrammeRepositoryState::Unavailable {
+                        reason: RepositoryUnavailableReason::InvalidRepository,
+                    },
+                    Err(error) => ProgrammeRepositoryState::Unavailable {
+                        reason: match error.kind() {
+                            ErrorKind::NotFound => RepositoryUnavailableReason::Missing,
+                            ErrorKind::PermissionDenied => {
+                                RepositoryUnavailableReason::PermissionDenied
+                            }
+                            _ => RepositoryUnavailableReason::InvalidRepository,
+                        },
+                    },
+                },
             };
             prs.push(pr.into_pr(repository_state)?);
         }

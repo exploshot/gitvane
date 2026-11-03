@@ -326,6 +326,61 @@ fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
 }
 
 #[test]
+fn cross_repository_stack_is_refused_but_other_dependency_kinds_are_saved() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.programme.repository_ids.push("other-repository".to_owned());
+    snapshot.prs[1].repository_id = "other-repository".to_owned();
+    snapshot.dependencies[0].kind = ProgrammeDependencyKind::Production;
+    save_programme(&store, snapshot.clone()).expect("cross-repository production dependency");
+    snapshot.dependencies[0].kind = ProgrammeDependencyKind::Relates;
+    save_programme(&store, snapshot.clone()).expect("cross-repository related dependency");
+    let mut invalid = snapshot.clone();
+    invalid.dependencies[0].kind = ProgrammeDependencyKind::Stack;
+    assert!(matches!(
+        save_programme(&store, invalid),
+        Err(shared_errors::Error::Programme {
+            reason: shared_errors::ProgrammeRejection::CrossRepositoryStack,
+        })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.dependencies.len(), 1);
+    assert_eq!(loaded, snapshot);
+}
+
+#[test]
+fn programme_repository_becomes_unavailable_when_its_git_directory_disappears() {
+    let directory = scratch();
+    let git_directory = directory.path().join("repository.git");
+    std::fs::create_dir(&git_directory).expect("git directory");
+    let mut connection = open_in(directory.path());
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir
+                .eq(git_directory.to_str().expect("git directory path")),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture()).expect("save");
+    let present = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(present.prs.len(), 2);
+    assert!(
+        present.prs.iter().all(|pr| pr.repository_state == ProgrammeRepositoryState::Available)
+    );
+    std::fs::remove_dir(&git_directory).expect("remove git directory");
+    let missing = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
+    assert_eq!(missing.prs.len(), 2);
+    assert!(missing.prs.iter().all(|pr| pr.repository_state == missing_repository()));
+}
+
+#[test]
 fn delete_programme_cascades_to_its_children() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");

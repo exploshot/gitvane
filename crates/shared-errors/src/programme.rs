@@ -26,4 +26,6 @@ pub enum ProgrammeRejection {
     RandomUnavailable,
     #[error("question timestamp is invalid")]
     InvalidClock,
+    #[error("stack dependencies must stay within one repository")]
+    CrossRepositoryStack,
 }

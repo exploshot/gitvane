@@ -1755,7 +1755,7 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertEqual(forwarded[0]['account_id'], account)
                 self.assertEqual(forwarded[0]['url'], 'https://auth.openai.com/oauth/token')
 
-    def test_websocket_upgrade_is_answered_locally_so_codex_falls_back_to_http(self):
+    def test_websocket_upgrade_is_refused_without_contacting_host(self):
         account = '22222222-2222-2222-2222-222222222222'
         with tempfile.TemporaryDirectory() as directory:
             absent = str(Path(directory) / 'absent.sock')
@@ -1764,20 +1764,27 @@ class GuestEgressTests(unittest.TestCase):
                 worker.start()
                 try:
                     with mock.patch.object(module, 'SOCKET_PATH', absent):
-                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
-                                                            timeout=1)
-                        client.request('GET', f'/chatgpt/{account}/backend-api/codex/responses',
-                                       headers={'Connection': 'Upgrade', 'Upgrade': 'websocket',
-                                                'Sec-WebSocket-Version': '13',
-                                                'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
-                        upgrade = client.getresponse()
-                        upgrade.read()
-                        client.close()
+                        def upgrade(path):
+                            client = http.client.HTTPConnection(
+                                module.HTTP_HOST, server.server_port, timeout=1)
+                            client.request('GET', path,
+                                           headers={'Connection': 'Upgrade',
+                                                    'Upgrade': 'websocket',
+                                                    'Sec-WebSocket-Version': '13',
+                                                    'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
+                            response = client.getresponse()
+                            response.read()
+                            client.close()
+                            return response.status
+
+                        self.assertEqual(upgrade(f'/chatgpt/{account}/backend-api/codex/responses'),
+                                         module.HTTP_UPGRADE_REQUIRED)
+                        self.assertEqual(upgrade(f'/chatgpt/{account}/backend-api/other'),
+                                         module.HTTP_UPGRADE_REQUIRED)
                 finally:
                     server.shutdown()
                     worker.join(1)
                 self.assertFalse(worker.is_alive())
-                self.assertEqual(upgrade.status, module.HTTP_UPGRADE_REQUIRED)
                 self.assertFalse(Path(absent).exists())
 
     def test_stream_response_requires_true_json_field(self):

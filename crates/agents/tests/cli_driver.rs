@@ -980,6 +980,29 @@ fn local_codex_launch_requests_oss_without_changing_the_model() -> Result<()> {
 }
 
 #[test]
+fn guest_codex_egress_uses_http_only_provider() -> Result<()> {
+    let account = "22222222-2222-2222-2222-222222222222";
+    let backend = format!("https://127.0.0.1:43176/chatgpt/{account}/backend-api");
+    let request = request(CODEX_MODEL)?
+        .with_environment(vec![("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), account.to_owned())])?;
+    let command = CodexDriver::new(model(CODEX_MODEL)?, None).guest_launch(&request)?;
+    let options = command
+        .arguments
+        .windows(2)
+        .filter(|pair| pair[0] == "-c")
+        .map(|pair| pair[1].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(options.len(), 9);
+    assert!(options.contains(&"model_provider=\"gitvane_http\""));
+    assert!(options.contains(&format!("openai_base_url=\"{backend}/codex\"").as_str()));
+    assert!(options.contains(&format!("chatgpt_base_url=\"{backend}\"").as_str()));
+    assert!(options.contains(&format!(
+        "model_providers.gitvane_http={{name=\"OpenAI\",base_url=\"{backend}/codex\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false,supports_standalone_web_search=true,http_headers={{version=\"{CODEX_CLI_VERSION}\"}}}}"
+    ).as_str()));
+    Ok(())
+}
+
+#[test]
 fn guest_environment_is_bounded_and_rejects_unapproved_keys() -> Result<()> {
     let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
     let result = AgentLaunchRequest::new(

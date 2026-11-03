@@ -5825,6 +5825,13 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
                 selected_account.as_str()
             ),
             "-c".to_owned(),
+            "model_provider=\"gitvane_http\"".to_owned(),
+            "-c".to_owned(),
+            format!(
+                "model_providers.gitvane_http={{name=\"OpenAI\",base_url=\"https://127.0.0.1:43176/chatgpt/{}/backend-api/codex\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false,supports_standalone_web_search=true,http_headers={{version=\"0.157.0\"}}}}",
+                selected_account.as_str()
+            ),
+            "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
             "-c".to_owned(),
             "features.apps=false".to_owned(),

@@ -30,6 +30,7 @@ pub const MAX_AVAILABLE_MODELS: usize = 8;
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const CODEX_APPS_DISABLED: &str = "features.apps=false";
+const CODEX_HTTP_PROVIDER: &str = "gitvane_http";
 const CODEX_WRITABLE_ROOTS_KEY: &str = "sandbox_workspace_write.writable_roots";
 pub(crate) const CODEX_STDIN_ARGUMENT: &str = "-";
 const GUEST_MCP_RELAY: &str = "/bin/gitvane-mcp-relay";
@@ -1053,6 +1054,12 @@ impl CodexDriver {
                     format!("openai_base_url=\"{backend}/{CHATGPT_CODEX_PATH}\""),
                     "-c".to_owned(),
                     format!("chatgpt_base_url=\"{backend}\""),
+                    "-c".to_owned(),
+                    format!("model_provider=\"{CODEX_HTTP_PROVIDER}\""),
+                    "-c".to_owned(),
+                    format!(
+                        "model_providers.{CODEX_HTTP_PROVIDER}={{name=\"OpenAI\",base_url=\"{backend}/{CHATGPT_CODEX_PATH}\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false,supports_standalone_web_search=true,http_headers={{version=\"{CODEX_CLI_VERSION}\"}}}}"
+                    ),
                 ],
             );
         }

@@ -13,10 +13,10 @@ use git_engine::{
     create_local_review_thread, list_local_review_threads, open_local_pull_request,
 };
 use git2::{Repository, RepositoryInitOptions, Signature};
-use shared_errors::{AgentRunError, Error, MicroVmSessionId, Result};
+use shared_errors::{AgentRunError, Error, FlowRejection, MicroVmSessionId, Result};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
-    RunState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
+    RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNode, FlowNodeType, FlowPackage};
 use shared_types::local_agent_review::{
@@ -99,6 +99,8 @@ const SECOND_FLOW_AUTHOR_ORDINAL: usize = 2;
 const FLOW_EXPECTED_FAILED_AUTHORS: usize = 1;
 const FLOW_AUTHOR_ATTEMPT: u32 = 1;
 const FLOW_DEFINITION_VERSION: u32 = 1;
+const FAILED_PLAN_TASK: &str = "- plan-from-a-failed-run";
+const FLOW_AGENT_RUN_FAILED_CODE: &str = "flow_agent_run_failed";
 
 async fn flow_run_diagnostics(store: &store::SqlStore, repository_path: &str) -> String {
     let repository_id = match git_engine::repository_identity(repository_path) {
@@ -145,6 +147,31 @@ async fn assert_waiting_review(review: &FlowExecution, store: &store::SqlStore) 
         review.nodes,
         review.events,
     );
+}
+
+fn run_failure_code(run: &AgentRun) -> String {
+    let failure = run.failure.as_ref().expect("recorded run failure");
+    match serde_json::to_value(failure).expect("failure JSON") {
+        serde_json::Value::String(code) => code,
+        serde_json::Value::Object(fields) => {
+            assert_eq!(fields.len(), 1);
+            fields.keys().next().expect("failure code").clone()
+        }
+        other => panic!("unexpected failure shape: {other}"),
+    }
+}
+
+fn assert_agent_run_failed(error: &Error, run: &AgentRun) {
+    assert_eq!(error.code(), FLOW_AGENT_RUN_FAILED_CODE);
+    let code = run_failure_code(run);
+    match error {
+        Error::Flow { reason: FlowRejection::AgentRunFailed { run_id, failure } } => {
+            assert_eq!(run_id, &run.run_id.to_hex());
+            assert_eq!(failure, &code);
+        }
+        other => panic!("expected a failed agent run, got {other:?}"),
+    }
+    assert!(error.to_string().contains(&code));
 }
 
 struct UncancelledFlowProgress;
@@ -579,6 +606,72 @@ impl AgentRunner for FlowAuthorRunner {
                 )));
             });
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+struct FailedPlanRunner {
+    run_ids: Arc<Mutex<Vec<AgentRunId>>>,
+}
+
+impl AgentRunner for FailedPlanRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let run_ids = Arc::clone(&self.run_ids);
+        Box::pin(async move {
+            run_ids.lock().expect("plan run IDs").push(context.run_id);
+            let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
+            let exited = status.clone();
+            tokio::spawn(async move {
+                sender
+                    .send(SessionEvent::Stdout {
+                        sequence: EXIT_SEQUENCE,
+                        bytes: FAILED_PLAN_TASK
+                            .as_bytes()
+                            .to_vec()
+                            .try_into()
+                            .expect("failed plan output"),
+                    })
+                    .await
+                    .expect("failed plan output event");
+                sender
+                    .send(SessionEvent::Exited {
+                        sequence: REVIEW_EXIT_SEQUENCE,
+                        outcome: GuestExit::Code { code: FLOW_FAILURE_CODE },
+                    })
+                    .await
+                    .expect("failed plan exit event");
+                exited.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                    GuestExit::Code { code: FLOW_FAILURE_CODE },
+                )));
+            });
+            RunHandle::micro_vm(
+                context.run_id,
+                context.attempt,
+                Box::new(CompletedGuest { session_id, status, events: Mutex::new(Some(receiver)) }),
+            )
         })
     }
 
@@ -1554,7 +1647,7 @@ async fn retry_review_feedback_and_deliver() {
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("flow store"));
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("flow leases"),
     );
     let mut launch = RunLaunchConfig::default();
@@ -1742,6 +1835,116 @@ async fn retry_review_feedback_and_deliver() {
 #[test]
 fn failed_author_cancels_concurrent_authors_and_preserves_flow_failure() {
     run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(false, false));
+}
+
+#[test]
+fn failed_plan_run_fails_the_plan_node_with_its_failure_code() {
+    run_live_flow_test(failed_plan_run_fails_the_plan_node_inner);
+}
+
+async fn failed_plan_run_fails_the_plan_node_inner() {
+    let scratch = tempfile::tempdir().expect("plan scratch");
+    let path = scratch.path().join("repository");
+    let repository = Repository::init(&path).expect("plan repository");
+    std::fs::write(path.join(FILE), BASE_CONTENT).expect("base file");
+    let mut index = repository.index().expect("base index");
+    index.add_path(Path::new(FILE)).expect("stage base");
+    index.write().expect("write base index");
+    let tree = repository.find_tree(index.write_tree().expect("base tree ID")).expect("base tree");
+    let signature = Signature::now("Flow fixture", "flow@example.test").expect("signature");
+    repository.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[]).expect("base");
+    let path = path.canonicalize().expect("canonical repository");
+    let repository_path = path.to_str().expect("repository path").to_owned();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("plan store"));
+    let leases = Arc::new(
+        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("plan leases"),
+    );
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(HOST_PROGRAM),
+            Vec::<OsString>::new(),
+            Vec::new(),
+        )
+        .expect("host profile");
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let run_ids = Arc::new(Mutex::new(Vec::new()));
+    let services = Arc::new(
+        RunServices::new(
+            scope,
+            Arc::clone(&store),
+            GitScheduler::new(Default::default()).unwrap(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )
+        .expect("plan run services")
+        .with_runner_for_test(Arc::new(FailedPlanRunner { run_ids: Arc::clone(&run_ids) })),
+    );
+    services.reconcile().await.expect("plan startup reconciliation");
+    let runner = LiveFlowRunner::new(Arc::clone(&services), store, None);
+    let mut execution = flow_execution::start(
+        AgentRunId::generate().expect("flow ID").to_hex(),
+        FLOW_DEFINITION_VERSION,
+        built_in_definition(),
+        FlowPackage {
+            repository_path,
+            title: TITLE.to_owned(),
+            brief: INSTRUCTIONS.to_owned(),
+            target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
+            plan: None,
+        },
+        FEEDBACK_TIME,
+    )
+    .expect("flow execution");
+    let node = execution
+        .definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == FlowNodeType::AgentsPlan)
+        .expect("plan node")
+        .clone();
+    let outcome = tokio::time::timeout(
+        FLOW_DEADLINE,
+        runner.execute(&node, &mut execution, &UncancelledFlowProgress),
+    )
+    .await
+    .expect("plan deadline");
+    let ids = run_ids.lock().expect("plan run IDs").clone();
+    assert_eq!(ids.len(), 1);
+    let plan_run = services.get(ids[0]).await.expect("plan run state");
+    assert_eq!(plan_run.kind, RunKind::LocalTask);
+    assert_eq!(plan_run.state, RunState::Failed);
+    assert!(execution.plan.is_empty());
+    let error = match outcome {
+        Ok(result) => panic!("failed plan run completed the node with {:?}", result.plan),
+        Err(error) => error,
+    };
+    assert_agent_run_failed(&error, &plan_run);
+    assert!(!error.to_string().contains(FAILED_PLAN_TASK));
+    let mut unrecorded = plan_run.clone();
+    unrecorded.failure = None;
+    assert!(matches!(
+        workspace_runtime::local_agent_review::agent_run_failed(&unrecorded),
+        Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+    ));
 }
 
 #[test]
@@ -2035,19 +2238,15 @@ async fn failed_author_cancels_concurrent_authors_inner(
     })
     .await
     .expect("flow author deadline");
-    let outcome_detail = match &outcome {
-        Ok(result) => result.outcome.clone(),
-        Err(error) => format!("{error:?}"),
-    };
-    assert!(
-        matches!(
-            outcome,
-            Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable })
-        ),
-        "unexpected author flow outcome: {outcome_detail}"
-    );
     let ids = run_ids.lock().expect("run IDs").clone();
     assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
+    let failed_author_id = *ids.first().expect("failed author ID");
+    let failed_author = services.get(failed_author_id).await.expect("failed author state");
+    assert_eq!(failed_author.state, RunState::Failed);
+    match &outcome {
+        Ok(result) => panic!("failed author completed the node: {}", result.outcome),
+        Err(error) => assert_agent_run_failed(error, &failed_author),
+    }
     let completed_run_id = ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
     let mut failed = 0;
     let mut cancelled = 0;

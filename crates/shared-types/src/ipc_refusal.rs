@@ -455,7 +455,7 @@ impl From<&shared_errors::AgentToolingRejection> for IpcAgentToolingRefusal {
             shared_errors::AgentToolingRejection::ModelUnavailable => Self::ModelUnavailable,
             shared_errors::AgentToolingRejection::LimitExceeded => Self::LimitExceeded,
             shared_errors::AgentToolingRejection::ProtocolRejected => Self::ProtocolRejected,
-            shared_errors::AgentToolingRejection::StreamRejected => Self::StreamRejected,
+            shared_errors::AgentToolingRejection::StreamRejected { .. } => Self::StreamRejected,
             shared_errors::AgentToolingRejection::ServerActivationRejected => {
                 Self::ServerActivationRejected
             }

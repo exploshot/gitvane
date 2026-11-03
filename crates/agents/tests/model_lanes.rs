@@ -20,6 +20,7 @@ const SUBSCRIPTION_ID: &str = "00000000-0000-0000-0000-000000000001";
 const API_ID: &str = "00000000-0000-0000-0000-000000000002";
 const LOCAL_ID: &str = "00000000-0000-0000-0000-000000000003";
 const CODEX_ID: &str = "00000000-0000-0000-0000-000000000004";
+const CODEX_0_157_VERSION: &str = "0.157.0";
 const MODEL: &str = "test-model";
 const INPUT: &str = "Review the patch";
 const API_ENDPOINT: &str = "https://api.example.com/";
@@ -110,6 +111,13 @@ fn subscription_profiles_isolate_claude_and_codex_environments() {
     }
     assert_eq!(paths.len(), 2);
     assert_ne!(paths[0], paths[1]);
+}
+
+#[test]
+fn subscription_lane_reports_codex_0_157_version() {
+    let codex =
+        profile(CODEX_ID, AccountToolKind::Codex, AccountCredentialReference::SubscriptionProfile);
+    assert_eq!(SubscriptionLane.version(&codex), CODEX_0_157_VERSION);
 }
 
 #[test]

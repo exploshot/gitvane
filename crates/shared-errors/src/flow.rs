@@ -52,4 +52,6 @@ pub enum FlowRejection {
     ExecutionChanged,
     #[error("flow execution resource is unavailable")]
     ExecutionUnavailable,
+    #[error("flow agent run {run_id} failed: {failure}")]
+    AgentRunFailed { run_id: String, failure: String },
 }

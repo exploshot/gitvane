@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "916199113c084fdc351604ff7f6379501b2649d6",
-  "commandCount": 423,
+  "baselineCommit": "557019863a1ca8ae1d31ced1d96894ff50b2f654",
+  "commandCount": 426,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -29,6 +29,9 @@
     "parse_flow_yaml",
     "render_flow_yaml",
     "simulate_flow",
+    "programme_approve",
+    "programme_queued_builds",
+    "programme_approval_states",
     "send_bus_message",
     "get_gui_bus_principal",
     "get_bus_mailbox_mode",
@@ -427,6 +430,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 298706,
-  "sha256": "b284a025487c6d9d30fa3d5d772cf5b7fabecafdbb3014a56a1655dfe2bb6655"
+  "byteLength": 300981,
+  "sha256": "a39b216e0ae6ffd9fa93643b547ed7e8f3517bb113c129bb4a7c03344c112c28"
 }

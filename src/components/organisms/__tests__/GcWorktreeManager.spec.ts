@@ -991,7 +991,9 @@ describe('GcWorktreeManager', () => {
     for (let index = 0; index < leaseWaitResponses; index += 1) {
       commands.setWorktreeLock.mockResolvedValueOnce({ status: 'error', error: occupiedRefusal })
     }
-    commands.setWorktreeLock.mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.setWorktreeLock.mockResolvedValueOnce({ status: 'ok', data: {
+      worktree: locked, cleanupRecovery: [], isCurrent: false, status,
+    } })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { wrapper, pinia } = await mountManager()
     const messages = useMessagesStore(pinia)

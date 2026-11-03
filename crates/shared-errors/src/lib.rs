@@ -14,7 +14,7 @@ pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod agent_run;
-pub use agent_run::{AgentRunError, AgentRunRequestField};
+pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField};
 mod agent_history;
 pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;

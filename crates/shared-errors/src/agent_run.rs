@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::MicroVmRefusal;
+use crate::{AgentToolingRejection, MicroVmRefusal};
 
 const ISOLATION_REASON_SEPARATOR: &str = ": ";
 
@@ -81,8 +81,8 @@ pub enum AgentRunError {
     OutputTerminalMissing { run_id: String },
     #[error("agent run {run_id} has no validated output")]
     NoOutput { run_id: String },
-    #[error("agent run {run_id} output is invalid or truncated")]
-    OutputInvalid { run_id: String },
+    #[error("agent run {run_id} output is invalid or truncated: {cause}")]
+    OutputInvalid { run_id: String, cause: Box<AgentRunOutputInvalidCause> },
     #[error("agent run {run_id} has unread output")]
     OutputUnread { run_id: String },
     #[error("agent run output retention capacity is exhausted")]
@@ -93,6 +93,51 @@ pub enum AgentRunError {
     Persistence,
     #[error("secure agent run identifier generation failed")]
     RandomUnavailable,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum AgentRunOutputInvalidCause {
+    #[error("output exceeds the text budget")]
+    TextBudget,
+    #[error("stderr exceeds the text budget")]
+    StderrBudget,
+    #[error("a CLI record exceeds the record size limit")]
+    CliRecordTooLarge,
+    #[error("a CLI record was rejected: {rejection}")]
+    CliRecordRejected { rejection: AgentToolingRejection },
+    #[error("a CLI event is unknown (sha256:{sha256})")]
+    CliEventUnknown { sha256: String },
+    #[error("a CLI record is malformed")]
+    CliRecordMalformed,
+    #[error("guest output was truncated by {dropped_bytes} bytes")]
+    GuestOutputTruncated {
+        #[serde(rename = "droppedBytes")]
+        dropped_bytes: u64,
+    },
+    #[error("guest output exceeded the frame limit")]
+    FrameLimitExceeded,
+    #[error("egress to {host} was denied")]
+    EgressDenied { host: String },
+    #[error("stdout is not UTF-8")]
+    StdoutNotUtf8,
+    #[error("stderr is not UTF-8")]
+    StderrNotUtf8,
+    #[error("output text was rejected by its bounds")]
+    BoundedTextRejected,
+    #[error("CLI session identifier redaction failed")]
+    SessionRedactionFailed,
+    #[error("guest serial console tail exceeds its bound")]
+    GuestSerialTailTooLarge,
 }
 
 struct IsolationRefusalReason<'a>(&'a Option<MicroVmRefusal>);

@@ -850,10 +850,23 @@ pub struct Worktree {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreePruneResult {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
     pub pruned_registrations: Vec<Worktree>,
     pub recovered_staged_paths: Vec<String>,
     pub unrecovered_staged_paths: Vec<String>,
     pub staged_path_outcomes: Vec<StagedPathOutcome>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeCleanupRecoveryOutcome {
+    pub path: String,
+    pub status: StagedPathStatus,
+    pub error_code: Option<String>,
+    pub detail: Option<String>,
+    pub recovery_command: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -881,6 +894,9 @@ pub enum WorktreeUnavailableReason {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
     pub worktree: Worktree,
     pub is_current: bool,
     pub status: RepositoryStatus,
@@ -1341,6 +1357,8 @@ pub struct MergeOutcome {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeCleanup {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
     pub branch_deleted: bool,
     pub worktree_removed: Option<String>,
     pub skipped_reason: Option<String>,

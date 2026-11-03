@@ -207,10 +207,43 @@ pub enum RunHostUnavailableReason {
     InitializationFailed,
 }
 
+#[derive(Debug, Clone)]
+pub struct MergeCleanupRecoveryCause(std::sync::Arc<std::io::Error>);
+
+impl From<std::io::Error> for MergeCleanupRecoveryCause {
+    fn from(error: std::io::Error) -> Self {
+        Self(std::sync::Arc::new(error))
+    }
+}
+
+impl std::fmt::Display for MergeCleanupRecoveryCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, formatter)
+    }
+}
+
+impl std::error::Error for MergeCleanupRecoveryCause {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self.0.get_ref() {
+            Some(source) => Some(source),
+            None => Some(self.0.as_ref()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("programme refused: {reason}")]
     Programme { reason: ProgrammeRejection },
+    #[error("merge cleanup check '{check}' failed at {path}")]
+    MergeCleanupValidation { path: PathBuf, check: &'static str },
+    #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
+    MergeCleanupRecovery {
+        path: PathBuf,
+        check: &'static str,
+        #[source]
+        source: MergeCleanupRecoveryCause,
+    },
     #[error("model provider login is unavailable")]
     ModelProviderLoginUnavailable,
     #[error("model provider login failed")]
@@ -897,7 +930,6 @@ pub enum Error {
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
     // see NGG-193: a rollback attempted after another failure also failed;
-    // both must reach the caller, not just the original error.
     #[error(
         "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"
     )]

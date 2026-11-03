@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "916199113c084fdc351604ff7f6379501b2649d6",
-  "commandCount": 423,
+  "baselineCommit": "05ef64c8e240e1147e7fe2bbdb8dcae1f6e3248e",
+  "commandCount": 429,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -16,6 +16,12 @@
     "approve_flow_execution",
     "reject_flow_execution",
     "stop_flow_execution",
+    "programme_list_questions",
+    "programme_ask",
+    "programme_answer",
+    "programme_reopen",
+    "programme_resolve_suggestion",
+    "programme_set_agent_questions_enabled",
     "get_flow",
     "create_flow",
     "duplicate_flow",
@@ -427,6 +433,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 298706,
-  "sha256": "b284a025487c6d9d30fa3d5d772cf5b7fabecafdbb3014a56a1655dfe2bb6655"
+  "byteLength": 303448,
+  "sha256": "8d1f0a0f04228ea278f13e76bd75aae3d50de4ec34434e8d98d73303a6c5cf13"
 }

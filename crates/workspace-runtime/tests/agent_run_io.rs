@@ -85,7 +85,9 @@ const INVALID_UTF8_BYTES: &[u8] = &[0xff, 0xfe];
 const CONTROL_CHARACTER_OUTPUT: &[u8] = b"bell\x07output";
 const CONTROL_CHARACTER_MARKER: &str = "bell";
 const UNREDACTABLE_STDERR_LINE: &[u8] = b"WARN resuming session_id=550e8400\n";
-const PLAIN_SESSION_STDOUT_LINE: &[u8] = b"resuming session_id=550e8400 after pause\n";
+const PLAIN_SESSION_STDOUT_LINE: &[u8] = b"resuming session_id after pause\n";
+const PLAIN_SESSION_ASSIGNMENT_LINE: &[u8] = b"resuming session_id=550e8400 after pause\n";
+const SESSION_ASSIGNMENT_SECRET: &str = "550e8400";
 const UNKNOWN_ITEM_RECORD: &str =
     "{\"type\":\"item.started\",\"item\":{\"id\":\"item_bogus\",\"type\":\"bogus_item\"}}";
 const UNKNOWN_ITEM_MARKER: &str = "bogus_item";
@@ -1851,6 +1853,18 @@ async fn plain_text_session_line_passes_through_without_strict_records() {
     .expect("plain text output");
     assert_eq!(output.text().as_str().as_bytes(), PLAIN_SESSION_STDOUT_LINE);
     assert_eq!(output.terminal(), RunTerminal::Completed);
+}
+
+#[tokio::test]
+async fn non_strict_session_assignment_is_rejected_without_leaking_the_value() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, PLAIN_SESSION_ASSIGNMENT_LINE),
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::BoundedTextRejected);
+    assert!(!message.contains(SESSION_ASSIGNMENT_SECRET));
 }
 
 #[tokio::test]

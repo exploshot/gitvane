@@ -45,6 +45,7 @@ fn snapshot(prs: Vec<ProgrammePr>) -> ProgrammeSnapshot {
             revision: 1,
             content_hash: "hash".to_owned(),
             repository_ids: vec!["repository".to_owned(), "repository-two".to_owned()],
+            agent_questions_enabled: false,
             created_at_ms: 0,
             updated_at_ms: 0,
         },

@@ -7,6 +7,8 @@ import {
 } from '@/constants/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 
+type AgentRunOutputInvalidCause = Extract<NonNullable<AgentRun['failure']>, { outputInvalid: unknown }>['outputInvalid']['cause']
+
 const EXPECTED_RUN_FAILURES = 47
 const EXPECTED_OUTPUT_INVALID_CAUSES = 14
 const OUTPUT_INVALID_SHA256 = 'a'.repeat(64)
@@ -31,7 +33,7 @@ const OUTPUT_INVALID_CASES = {
   boundedTextRejected: ['boundedTextRejected', AGENT_RUN_OUTPUT_INVALID_COPY.boundedTextRejected],
   sessionRedactionFailed: ['sessionRedactionFailed', AGENT_RUN_OUTPUT_INVALID_COPY.sessionRedactionFailed],
   guestSerialTailTooLarge: ['guestSerialTailTooLarge', AGENT_RUN_OUTPUT_INVALID_COPY.guestSerialTailTooLarge],
-} as const
+} as const satisfies Readonly<Record<string, readonly [AgentRunOutputInvalidCause, string]>>
 const STAGED_MISMATCH_PATH = '/worktree/.gitvane-conflict-bundle.json'
 const STAGED_MISMATCH_EXPECTED_SHA256 = '1'.repeat(64)
 const STAGED_MISMATCH_ACTUAL_SHA256 = '2'.repeat(64)
@@ -250,7 +252,7 @@ describe('agent run failure text', () => {
     expect([...outputInvalidCodes].sort()).toEqual(Object.keys(OUTPUT_INVALID_CASES).sort())
     for (const code of outputInvalidCodes) {
       const [cause, text] = OUTPUT_INVALID_CASES[code as keyof typeof OUTPUT_INVALID_CASES]
-      expect(agentRunFailureText({ outputInvalid: { cause } } as AgentRun['failure'], 'failed'), code)
+      expect(agentRunFailureText({ outputInvalid: { cause } }, 'failed'), code)
         .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${text}`)
     }
   })

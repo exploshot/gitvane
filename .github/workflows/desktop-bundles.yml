@@ -46,20 +46,15 @@ jobs:
       cancel-in-progress: false
     timeout-minutes: 150
     env:
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
+      TAILNET_ENGINE: ${{ matrix.engine }}
       BUNDLE_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
-        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-bundle-linux-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-          args: --accept-dns=true
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-linux-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}" --engine "$TAILNET_ENGINE"
 
       - name: Install Dagger
         run: |
@@ -82,9 +77,16 @@ jobs:
           (cd dist/bundle && sha256sum -c SHA256SUMS)
 
       - name: Store bundle in tailnet registry
+        env:
+          https_proxy: http://127.0.0.1:1055
+          no_proxy: ''
         run: |
           set -euo pipefail
           python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-$BUNDLE_TARGET" --directory dist/bundle
+
+      - name: Leave tailnet
+        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        run: python3 tools/ci/tailnet_ci.py stop
 
   macos:
     name: macOS aarch64-apple-darwin
@@ -94,19 +96,14 @@ jobs:
       cancel-in-progress: false
     timeout-minutes: 180
     env:
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
+      TAILNET_ENGINE: tcp://internal-host.example:1234
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
-        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-bundle-macos-${{ github.run_id }}-${{ github.run_attempt }}
-          args: --accept-dns=true
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-macos-${{ github.run_id }}-${{ github.run_attempt }}" --engine "$TAILNET_ENGINE"
 
       - name: Install Dagger
         run: |
@@ -121,6 +118,9 @@ jobs:
           "$tools/dagger" version
 
       - name: Fetch pinned macOS SDK
+        env:
+          https_proxy: http://127.0.0.1:1055
+          no_proxy: ''
         run: |
           set -euo pipefail
           sdk_digest=$(cat tools/ci/macos-sdk.digest)
@@ -152,9 +152,16 @@ jobs:
           (cd dist/bundle && sha256sum -c SHA256SUMS)
 
       - name: Store bundle in tailnet registry
+        env:
+          https_proxy: http://127.0.0.1:1055
+          no_proxy: ''
         run: |
           set -euo pipefail
           python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-aarch64-apple-darwin" --directory dist/bundle
+
+      - name: Leave tailnet
+        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        run: python3 tools/ci/tailnet_ci.py stop
 
   publish:
     name: Draft GitHub Release
@@ -169,14 +176,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
-        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}
-          args: --accept-dns=true
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}"
 
       - name: Install GitHub CLI
         run: |
@@ -203,6 +205,9 @@ jobs:
           exit "$missing"
 
       - name: Fetch bundles from tailnet registry
+        env:
+          https_proxy: http://127.0.0.1:1055
+          no_proxy: ''
         run: |
           set -euo pipefail
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --tag "$GITHUB_SHA-x86_64-unknown-linux-gnu" --directory dist/gitvane-x86_64-unknown-linux-gnu
@@ -231,3 +236,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/release/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "GitVane $GITHUB_REF_NAME" --generate-notes
+
+      - name: Leave tailnet
+        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        run: python3 tools/ci/tailnet_ci.py stop

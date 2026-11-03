@@ -29,6 +29,9 @@ on:
       - tools/ci/tests/test_install_guest_image.py
       - tools/ci/tests/test_publish_guest_image_dev.py
       - tools/ci/tests/test_guest_image_workflow.py
+      - tools/ci/tailnet_ci.py
+      - tools/ci/tests/test_tailnet_ci.py
+      - tools/ci/tests/test_ci_tailnet_routing.py
       - .github/workflows/guest-image.yml
   pull_request:
     paths:
@@ -55,6 +58,9 @@ on:
       - tools/ci/tests/test_install_guest_image.py
       - tools/ci/tests/test_publish_guest_image_dev.py
       - tools/ci/tests/test_guest_image_workflow.py
+      - tools/ci/tailnet_ci.py
+      - tools/ci/tests/test_tailnet_ci.py
+      - tools/ci/tests/test_ci_tailnet_routing.py
       - .github/workflows/guest-image.yml
 
 permissions:
@@ -88,7 +94,7 @@ jobs:
       x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}
       aarch64_pins: ${{ steps.registry.outputs.aarch64_pins }}
     env:
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
+      TAILNET_ENGINE: ${{ matrix.engine }}
       DAGGER_VERSION: 0.21.9
       DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
       DAGGER_DOWNLOAD_RETRIES: 3
@@ -98,14 +104,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
-        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-          args: --accept-dns=true
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}" --engine "$TAILNET_ENGINE"
 
       - name: Install Dagger
         run: |
@@ -133,11 +134,17 @@ jobs:
         id: registry
         env:
           GUEST_IMAGE_ARCH: ${{ matrix.arch }}
+          https_proxy: http://127.0.0.1:1055
+          no_proxy: ''
         run: |
           set -euo pipefail
           python3 tools/ci/publish_guest_image_dev.py
           pins="dist/guest-images/$GUEST_IMAGE_ARCH/dev-pins.txt"
           printf '%s=%s\n' '${{ matrix.output }}' "$(base64 -w0 "$pins")" >> "$GITHUB_OUTPUT"
+
+      - name: Leave tailnet
+        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        run: python3 tools/ci/tailnet_ci.py stop
 
   publish:
     needs: guest-image
@@ -162,19 +169,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
-        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}
-          args: --accept-dns=true
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}"
 
       - name: Pull and verify guest images by digest
         env:
           X86_64_PINS: ${{ needs.guest-image.outputs.x86_64_pins }}
           AARCH64_PINS: ${{ needs.guest-image.outputs.aarch64_pins }}
+          https_proxy: http://127.0.0.1:1055
+          no_proxy: ''
         run: |
           set -euo pipefail
           test -n "$X86_64_PINS"
@@ -282,3 +286,7 @@ jobs:
           printf 'digest_pins=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest_image_pins.txt")" >> "$GITHUB_OUTPUT"
           printf 'release_index=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest-image-release-index.json")" >> "$GITHUB_OUTPUT"
           printf 'release_digest=%s\n' "$(cat "$RUNNER_TEMP/guest-image-release-digest")" >> "$GITHUB_OUTPUT"
+
+      - name: Leave tailnet
+        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        run: python3 tools/ci/tailnet_ci.py stop

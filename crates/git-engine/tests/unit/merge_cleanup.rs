@@ -1742,8 +1742,7 @@ fn assert_recovery_requires_attention(result: &shared_types::WorktreePruneResult
         .expect("pending recovery outcome");
     assert_eq!(outcome.error_code.as_deref(), Some("merge_cleanup_recovery"));
     assert!(!outcome.detail.as_deref().expect("full recovery cause").is_empty());
-    assert!(!outcome.recovery_command.is_empty(), "runtime command population");
-    assert_eq!(outcome.recovery_command.last().map(String::as_str), Some("prune"));
+    assert!(outcome.recovery_command.is_empty(), "cleanup needs repair before retry");
 }
 
 #[cfg(unix)]
@@ -2327,7 +2326,7 @@ fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
         assert_eq!(outcome.path, fixture.pointer.to_str().expect("pointer path"));
         assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
         assert_eq!(outcome.error_code.as_deref(), Some("merge_cleanup_recovery"));
-        assert_eq!(outcome.recovery_command, ["gv", "--repo", repo_path, "worktree", "prune"]);
+        assert!(outcome.recovery_command.is_empty(), "corrupt cleanup has no retry command");
         assert!(!unrelated.exists());
         assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_err());
         assert_eq!(fixture.repo.worktrees().expect("retained registration").len(), population - 1);
@@ -2506,7 +2505,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 .expect("pending cleanup outcome");
             assert_eq!(pending.status, shared_types::StagedPathStatus::RequiresAttention);
             assert_eq!(pending.error_code.as_deref(), Some("merge_cleanup_recovery"));
-            assert_eq!(pending.recovery_command, ["gv", "--repo", repo_path, "worktree", "prune"]);
+            assert!(pending.recovery_command.is_empty(), "unbound cleanup has no retry command");
             assert!(!unrelated.exists());
             assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_err());
             assert_eq!(

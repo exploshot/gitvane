@@ -16,64 +16,95 @@ const QUESTION_ASK: &str = "programme.ask";
 const QUESTION_ANSWER: &str = "programme.answer";
 const QUESTION_REOPEN: &str = "programme.reopen";
 const QUESTION_SUGGESTION: &str = "programme.suggestion";
+const PROGRAMME_ID_HELP: &str = "Programme identifier";
+const PR_KEY_HELP: &str = "Pull request key within the programme";
+const QUESTION_ID_HELP: &str = "Question identifier";
+const REVISION_HELP: &str = "Expected programme revision";
+const QUESTION_HASH_HELP: &str = "Expected question content hash";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ProgrammeCommand {
     #[command(about = "List questions and open counts")]
-    Questions { programme_id: String, pr_key: Option<String> },
+    Questions {
+        #[arg(help = PROGRAMME_ID_HELP)]
+        programme_id: String,
+        #[arg(help = PR_KEY_HELP)]
+        pr_key: Option<String>,
+    },
     #[command(about = "Ask a manual question")]
     Ask {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
+        #[arg(help = PR_KEY_HELP)]
         pr_key: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Question prompt")]
         prompt: String,
-        #[arg(long = "option", required = true)]
+        #[arg(long = "option", required = true, help = "Answer option label")]
         options: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "One-based recommended option number")]
         recommend: Option<u32>,
-        #[arg(long)]
+        #[arg(long, help = "Reason for the recommendation")]
         recommendation_note: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Make the question optional")]
         optional: bool,
-        #[arg(long)]
+        #[arg(long, help = REVISION_HELP)]
         revision: i64,
     },
     #[command(about = "Answer a question")]
     Answer {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
+        #[arg(help = PR_KEY_HELP)]
         pr_key: String,
+        #[arg(help = QUESTION_ID_HELP)]
         question_id: String,
-        #[arg(long = "option")]
+        #[arg(long = "option", help = "Chosen option identifier")]
         option_id: String,
-        #[arg(long)]
+        #[arg(long, help = "Optional answer note")]
         note: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = REVISION_HELP)]
         revision: i64,
-        #[arg(long = "question-hash")]
+        #[arg(long = "question-hash", help = QUESTION_HASH_HELP)]
         question_hash: String,
     },
     #[command(about = "Reopen an answered question")]
     Reopen {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
+        #[arg(help = PR_KEY_HELP)]
         pr_key: String,
+        #[arg(help = QUESTION_ID_HELP)]
         question_id: String,
-        #[arg(long)]
+        #[arg(long, help = REVISION_HELP)]
         revision: i64,
-        #[arg(long = "question-hash")]
+        #[arg(long = "question-hash", help = QUESTION_HASH_HELP)]
         question_hash: String,
     },
     #[command(about = "Accept or dismiss an agent suggestion")]
     Suggestion {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
+        #[arg(help = PR_KEY_HELP)]
         pr_key: String,
+        #[arg(help = QUESTION_ID_HELP)]
         question_id: String,
-        #[arg(long, conflicts_with = "dismiss", required_unless_present = "dismiss")]
+        #[arg(
+            long,
+            conflicts_with = "dismiss",
+            required_unless_present = "dismiss",
+            help = "Accept the suggested question"
+        )]
         accept: bool,
-        #[arg(long, conflicts_with = "accept", required_unless_present = "accept")]
+        #[arg(
+            long,
+            conflicts_with = "accept",
+            required_unless_present = "accept",
+            help = "Dismiss the suggested question"
+        )]
         dismiss: bool,
-        #[arg(long)]
+        #[arg(long, help = REVISION_HELP)]
         revision: i64,
-        #[arg(long = "question-hash")]
+        #[arg(long = "question-hash", help = QUESTION_HASH_HELP)]
         question_hash: String,
     },
 }

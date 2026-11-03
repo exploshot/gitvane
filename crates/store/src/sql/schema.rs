@@ -1319,9 +1319,9 @@ diesel::table! {
         revision -> BigInt,
         content_hash -> Text,
         repository_ids_json -> Text,
-        agent_questions_enabled -> Integer,
         created_at_ms -> BigInt,
         updated_at_ms -> BigInt,
+        agent_questions_enabled -> Integer,
     }
 }
 

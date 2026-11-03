@@ -34,7 +34,7 @@ const PACKAGE_BYTES: &str = "NAME = 'gitvane_guest_fixture'\nVALUE = 'installed'
 const SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RUNTIME: Duration = Duration::from_secs(120);
 const STOP_GRACE: Duration = Duration::from_secs(5);
-const OUTPUT_UPDATES: usize = 32;
+const OUTPUT_UPDATES: usize = agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
 const SESSION_RANDOM_BYTES: usize = 16;
 
 pub struct LiveGuest {

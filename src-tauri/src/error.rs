@@ -530,6 +530,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::DuplicateQuestion } => ProgrammeDuplicateQuestion,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::RandomUnavailable } => ProgrammeRandomUnavailable,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::InvalidClock } => ProgrammeInvalidClock,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::CrossRepositoryStack } => ProgrammeCrossRepositoryStack,
     shared_errors::Error::Validation { .. } => Validation,
     shared_errors::Error::PreviewDraftStale => PreviewDraftStale,
     shared_errors::Error::PreviewProposalStale => PreviewProposalStale,

@@ -1447,8 +1447,8 @@ fn codex_0_157_failed_stream_ends_unsuccessful_without_leaking_the_error() -> Re
 
 #[test]
 fn every_emitted_stream_rejection_names_its_site_without_the_record() -> Result<()> {
-    let model = model(CODEX_MODEL)?;
-    let driver = CodexDriver::new(model.clone(), None);
+    let codex_model = model(CODEX_MODEL)?;
+    let driver = CodexDriver::new(codex_model.clone(), None);
     let turn = format!("{{\"type\":\"turn.started\",\"note\":\"{STREAM_SECRET}\"}}");
     let thread = format!("{{\"type\":\"thread.started\",\"note\":\"{STREAM_SECRET}\"}}");
     let unterminated = format!("{{\"type\":\"{STREAM_SECRET}\"");
@@ -1528,7 +1528,7 @@ fn every_emitted_stream_rejection_names_its_site_without_the_record() -> Result<
         (
             stream_cause(limited_session_from_cli_output(
                 AccountToolKind::Codex,
-                &model,
+                &codex_model,
                 CODEX_0_157_PLAN_FIXTURE.as_bytes(),
             )),
             AgentStreamRejection::Ending { ending: AgentStreamEnding::Successful },

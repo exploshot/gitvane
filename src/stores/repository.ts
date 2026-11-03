@@ -2719,26 +2719,33 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.worktreeMutationPending = true
       tab.state.worktreeConfirmation = null
       tab.state.worktreeError = null
+      let recovery: IpcError | null = null
       try {
         const result = await operation()
+        const validResult = result.status === 'ok' && valid(result.data)
+        const cleanup = validResult && isWorktreeState(result.data)
+          ? worktreeCleanupAttention(result.data.cleanupRecovery) : null
+        const attention = validResult ? inspect?.(result.data) : null
+        recovery = cleanup ?? (attention?.code === 'merge_cleanup_recovery' ? attention : null)
         const live = this.resolveTab(scope)
         if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath
           || mutationGeneration !== live.handles.worktreeMutationGeneration
-          || !live.state.worktreeMutationPending) { tasks.abandon(task); return false }
+          || !live.state.worktreeMutationPending) {
+          tasks.abandon(task)
+          return false
+        }
         if (result.status === 'error') {
           if (!messageCentreOnly && !isMergeCleanupError(result.error)) live.state.worktreeError = result.error
           retirePendingWorktreeReload(live)
           tasks.fail(task, result.error.message, null, true, result.error.code)
           return false
         }
-        if (!valid(result.data)) {
+        if (!validResult) {
           if (!messageCentreOnly) live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
           retirePendingWorktreeReload(live)
           tasks.fail(task, WORKTREE_COPY.invalid, null, true, 'validation')
           return false
         }
-        const cleanup = isWorktreeState(result.data) ? worktreeCleanupAttention(result.data.cleanupRecovery) : null
-        const attention = inspect?.(result.data)
         if (attention !== null && attention !== undefined && attention.code !== 'merge_cleanup_recovery') {
           tasks.fail(task, attention.message, null, true, attention.code)
           live.state.worktreeMutationPending = false
@@ -2769,9 +2776,6 @@ export const useRepositoryStore = defineStore('repository', {
         const completed = confirmed || confirmRows !== null
         if (completed) tasks.settle(task)
         else tasks.abandon(task)
-        const recovery = cleanup ?? (attention?.code === 'merge_cleanup_recovery' ? attention : null)
-        if (recovery !== null) tasks.warn({ kind: 'component-progress', repoPath,
-          subject: WORKTREE_COPY.heading, identityKey }, recovery.message)
         return completed
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
@@ -2789,6 +2793,8 @@ export const useRepositoryStore = defineStore('repository', {
           && mutationGeneration === live.handles.worktreeMutationGeneration) {
           live.state.worktreeMutationPending = false
         }
+        if (recovery !== null) tasks.warn({ kind: 'component-progress', repoPath,
+          subject: WORKTREE_COPY.heading, identityKey }, recovery.message)
       }
     },
     resetCommitDiff(tabId: TabId | null = null): void {
@@ -3484,6 +3490,8 @@ export const useRepositoryStore = defineStore('repository', {
       try {
         const result = await retryTransientRead(operation,
           { retryRepositoryChange: false, wait: () => current() && !cancelled })
+        const cleanup = result.status === 'ok' && isWorktreeState(result.data)
+          ? worktreeCleanupAttention(result.data.cleanupRecovery) : null
         if (cancelled && result.status === 'error') tasks.settleCancelled(task)
         else if (!current()) tasks.abandon(task)
         else if (result.status === 'ok') {
@@ -3493,9 +3501,6 @@ export const useRepositoryStore = defineStore('repository', {
             return { status: 'error', error }
           }
           tasks.settle(task)
-          const cleanup = worktreeCleanupAttention(result.data.cleanupRecovery)
-          if (cleanup !== null) tasks.warn({ kind: 'component-progress', repoPath,
-            subject: WORKTREE_COPY.heading, identityKey }, cleanup.message)
           if (notice !== null) useMessagesStore().add({ key: `${repoPath}:${notice}`, severity: 'info',
             source: WORKTREE_COPY.heading, text: notice })
         }
@@ -3504,6 +3509,8 @@ export const useRepositoryStore = defineStore('repository', {
           tasks.warn({ kind: 'component-progress', repoPath, subject: WORKTREE_COPY.heading,
             identityKey, detail: result.error.message }, partial.message)
         } else tasks.fail(task, result.error.message, null, true, result.error.code)
+        if (cleanup !== null) tasks.warn({ kind: 'component-progress', repoPath,
+          subject: WORKTREE_COPY.heading, identityKey }, cleanup.message)
         return result
       } catch (reason: unknown) {
         const error = repositoryIpcError(reason, WORKTREE_COPY.failed)

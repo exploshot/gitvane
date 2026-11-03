@@ -4,14 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { REPOSITORY_REFRESH, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
-import { isWorktreePruneResult, isWorktreeState, worktreeCleanupAttention, worktreeError } from '@/composables/useWorktrees'
+import { isWorktreePruneResult, isWorktreeState, worktreeCleanupAttention, worktreeError, worktreePruneAttention } from '@/composables/useWorktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, MergeCleanupRecoveryOutcome, RepositoryStatus, Result, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), addWorktree: vi.fn(),
-  removeWorktree: vi.fn(), removeWorktreeRegistration: vi.fn(), pruneWorktrees: vi.fn(), listAgentWorktreeLeases: vi.fn(),
+  removeWorktree: vi.fn(), removeWorktreeRegistration: vi.fn(), removeWorktreeWithBranch: vi.fn(),
+  pruneWorktrees: vi.fn(), listAgentWorktreeLeases: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -50,6 +51,7 @@ beforeEach(() => {
   }))
   commands.addWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
+  commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.removeWorktreeRegistration.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: {
     cleanupRecovery: [],
@@ -104,6 +106,65 @@ describe('repository worktree slice', () => {
     expect(worktreeCleanupAttention([recovery])?.message).toContain("'gv' '--repo' '/repo with space' 'worktree' 'prune'")
     expect(worktreeCleanupAttention([{ ...recovery, recoveryCommand: ['gv', "/repo/it's here"] }])?.message)
       .toContain("'gv' '/repo/it'\"'\"'s here'")
+  })
+
+  it('escapes control characters in recovery paths, details, arguments and staged paths', () => {
+    const unsafePath = '/repo/line\n\u202e'
+    const unsafeDetail = 'journal\r\t\u001b\u0085\u2069'
+    const unsafeRecovery = { ...recovery, path: unsafePath, detail: unsafeDetail,
+      recoveryCommand: ['gv', '--repo', unsafePath, 'worktree', 'prune'] }
+    const warning = worktreeCleanupAttention([unsafeRecovery])
+    expect(warning?.message).toContain('/repo/line\\n\\u202E')
+    expect(warning?.message).toContain('journal\\r\\t\\u001B\\u0085\\u2069')
+    expect(warning?.message).toContain("'gv' '--repo' '/repo/line\\n\\u202E' 'worktree' 'prune'")
+    expect(warning?.message).not.toContain('\n')
+    expect(warning?.message).not.toContain('\u202e')
+    expect(isWorktreeState({ ...state(linked), cleanupRecovery: [unsafeRecovery] })).toBe(true)
+
+    const prune = worktreePruneAttention({ cleanupRecovery: [unsafeRecovery], prunedRegistrations: [],
+      recoveredStagedPaths: [], unrecoveredStagedPaths: [unsafePath],
+      stagedPathOutcomes: [{ path: unsafePath, status: 'requiresAttention' }] })
+    expect(prune?.message).toContain('/repo/line\\n\\u202E')
+    expect(prune?.message).not.toContain('\n')
+    expect(prune?.message).not.toContain('\u202e')
+  })
+
+  it('publishes recovery after a remove-with-branch result outlives its tab', async () => {
+    const store = await readyStore()
+    const slow = deferred<Result<WorktreeState, IpcError>>()
+    commands.removeWorktreeWithBranch.mockReturnValueOnce(slow.promise)
+    const action = store.removeWorktreeWithBranch(current.path, linked.path, 'feature')
+    store.registerTab('another-worktree-tab')
+    store.activateTab('another-worktree-tab')
+    store.repoPath = '/another-repo'
+    slow.resolve({ status: 'ok', data: { ...state(linked), cleanupRecovery: [recovery] } })
+
+    expect((await action).status).toBe('ok')
+    const messages = useMessagesStore().items
+    const warnings = messages.filter(item => item.severity === 'warning')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.text).toContain(recovery.path)
+    expect(warnings[0]?.text).toContain("'gv' '--repo' '/repo with space' 'worktree' 'prune'")
+    expect(warnings[0]?.identity.subject).toContain(current.path)
+    expect(messages.filter(item => item.severity === 'info')).toHaveLength(0)
+  })
+
+  it('publishes recovery after a confirmed removal outlives its tab', async () => {
+    const store = await readyStore()
+    const slow = deferred<Result<WorktreeState, IpcError>>()
+    commands.removeWorktree.mockReturnValueOnce(slow.promise)
+    store.requestWorktreeRemoval(linked.path)
+    const action = store.confirmWorktreeMutation()
+    store.registerTab('another-worktree-tab')
+    store.activateTab('another-worktree-tab')
+    store.repoPath = '/another-repo'
+    slow.resolve({ status: 'ok', data: { ...state(linked), cleanupRecovery: [recovery] } })
+
+    expect(await action).toBe(false)
+    const warnings = useMessagesStore().items.filter(item => item.severity === 'warning')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.text).toContain(recovery.path)
+    expect(warnings[0]?.identity.subject).toContain(current.path)
   })
 
   it('reports successful removal with pending cleanup recovery and its command', async () => {

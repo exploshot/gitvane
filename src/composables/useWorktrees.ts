@@ -3,6 +3,7 @@ import { isRecord } from '@/composables/validation'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { visibleRecoveryText } from '@/utils/visibleRepositoryText'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, MergeCleanupRecoveryOutcome, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
@@ -184,8 +185,9 @@ export function worktreeCleanupAttention(outcomes: MergeCleanupRecoveryOutcome[]
   if (pending.length === 0) return null
   return {
     code: 'merge_cleanup_recovery',
-    message: pending.map(outcome => WORKTREE_COPY.cleanupAttention(outcome.path, outcome.detail,
-      outcome.recoveryCommand.map(shellQuote).join(' '))).join('\n'),
+    message: pending.map(outcome => WORKTREE_COPY.cleanupAttention(visibleRecoveryText(outcome.path),
+      outcome.detail === null ? null : visibleRecoveryText(outcome.detail),
+      outcome.recoveryCommand.map(argument => shellQuote(visibleRecoveryText(argument))).join(' '))).join('\n'),
   }
 }
 
@@ -208,7 +210,7 @@ export function worktreePruneAttention(result: WorktreePruneResult): IpcError | 
   const cleanup = worktreeCleanupAttention(result.cleanupRecovery)
   const paths = result.stagedPathOutcomes
     .filter(outcome => outcome.status === 'requiresAttention')
-    .map(outcome => outcome.path)
+    .map(outcome => visibleRecoveryText(outcome.path))
   if (paths.length === 0) return cleanup
   return {
     code: 'worktree_prune_requires_attention',

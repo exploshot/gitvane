@@ -3,11 +3,13 @@ mod branch_upstream;
 mod conflict_agent;
 mod flow;
 mod insight_unavailability;
+mod programme;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
 pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
+pub use programme::ProgrammeRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
@@ -235,6 +237,8 @@ pub enum Error {
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
+    #[error("programme refused: {reason}")]
+    Programme { reason: ProgrammeRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]

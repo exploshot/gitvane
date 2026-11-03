@@ -142,6 +142,7 @@ fn execution(
             brief: "Example".to_owned(),
             target_branch: "main".to_owned(),
             plan: None,
+            programme_approval: None,
         },
         plan: Vec::new(),
         state,

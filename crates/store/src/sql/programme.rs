@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use diesel::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::programme::{
     Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
     ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
@@ -741,9 +741,36 @@ impl BuildWindowRow {
 }
 
 pub fn save_programme(store: &SqlStore, snapshot: ProgrammeSnapshot) -> Result<()> {
+    save_programme_with_revision(store, snapshot, None)
+}
+
+pub fn save_programme_if_revision(
+    store: &SqlStore,
+    snapshot: ProgrammeSnapshot,
+    expected_revision: i64,
+) -> Result<()> {
+    save_programme_with_revision(store, snapshot, Some(expected_revision))
+}
+
+fn save_programme_with_revision(
+    store: &SqlStore,
+    snapshot: ProgrammeSnapshot,
+    expected_revision: Option<i64>,
+) -> Result<()> {
     validate_snapshot(&snapshot)?;
     store.call_blocking(move |connection| {
         write_transaction(connection, SAVE, "programme", |connection| {
+            if let Some(expected_revision) = expected_revision {
+                let current: Option<i64> = programme::table
+                    .find(&snapshot.programme.id)
+                    .select(programme::revision)
+                    .first(connection)
+                    .optional()
+                    .map_err(|error| map_backend_error(SAVE, "programme", error))?;
+                if current != Some(expected_revision) {
+                    return Err(Error::Programme { reason: ProgrammeRejection::Stale });
+                }
+            }
             diesel::delete(programme::table.filter(programme::id.eq(&snapshot.programme.id)))
                 .execute(connection)
                 .map_err(|error| map_backend_error(SAVE, "programme", error))?;

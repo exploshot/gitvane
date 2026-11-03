@@ -1,5 +1,6 @@
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
+use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
     Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
     ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
@@ -10,7 +11,7 @@ use shared_types::programme::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
-    save_programme, sql_schema,
+    save_programme, save_programme_if_revision, sql_schema,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -308,6 +309,27 @@ fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
     assert!(save_programme(&store, invalid).is_err());
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded, expected);
+}
+
+#[test]
+fn programme_revision_compare_and_swap_refuses_stale_write() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let initial = fixture();
+    save_programme(&store, initial.clone()).expect("initial save");
+    let mut next = initial.clone();
+    next.programme.revision += 1;
+    assert!(matches!(
+        save_programme_if_revision(&store, next.clone(), initial.programme.revision - 1),
+        Err(Error::Programme { reason: ProgrammeRejection::Stale })
+    ));
+    let unchanged = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(unchanged.programme.revision, initial.programme.revision);
+    assert_eq!(unchanged.prs.len(), 2);
+    save_programme_if_revision(&store, next.clone(), initial.programme.revision)
+        .expect("current revision accepted");
+    let saved = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(saved.programme.revision, next.programme.revision);
 }
 
 #[test]

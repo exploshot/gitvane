@@ -40,6 +40,18 @@ pub enum IpcErrorCode {
     FlowCheckpoint,
     FlowExecutionChanged,
     FlowExecutionUnavailable,
+    ProgrammeNotFound,
+    ProgrammePrNotFound,
+    ProgrammeStale,
+    ProgrammeQuestionsOpen,
+    ProgrammeApprovalRequired,
+    ProgrammeBuildBlocked,
+    ProgrammeBlockingCycle,
+    ProgrammeCrossRepositoryStack,
+    ProgrammeInvalidDependency,
+    ProgrammeAlreadyMerged,
+    ProgrammeRepositoryUnavailable,
+    ProgrammeBuildUnavailable,
     AgentBusUnknownPrincipal,
     AgentBusUnknownThread,
     AgentBusGrantDenied,
@@ -322,7 +334,12 @@ pub enum IpcErrorCode {
 
 impl IpcErrorCode {
     pub fn is_repository_loss(self) -> bool {
-        matches!(self, Self::RepositoryPathUnavailable | Self::RepositoryNotFound)
+        matches!(
+            self,
+            Self::RepositoryPathUnavailable
+                | Self::RepositoryNotFound
+                | Self::ProgrammeRepositoryUnavailable
+        )
     }
 }
 
@@ -365,6 +382,18 @@ define_ipc_error_codes! {
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Checkpoint } => FlowCheckpoint,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged } => FlowExecutionChanged,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable } => FlowExecutionUnavailable,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::NotFound } => ProgrammeNotFound,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::PrNotFound } => ProgrammePrNotFound,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::Stale } => ProgrammeStale,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::QuestionsOpen } => ProgrammeQuestionsOpen,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::ApprovalRequired } => ProgrammeApprovalRequired,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::BuildBlocked } => ProgrammeBuildBlocked,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::BlockingCycle } => ProgrammeBlockingCycle,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::CrossRepositoryStack } => ProgrammeCrossRepositoryStack,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::InvalidDependency } => ProgrammeInvalidDependency,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::AlreadyMerged } => ProgrammeAlreadyMerged,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::RepositoryUnavailable } => ProgrammeRepositoryUnavailable,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::BuildUnavailable } => ProgrammeBuildUnavailable,
     shared_errors::Error::MicroVmRefused {
         reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
         ..
@@ -730,6 +759,7 @@ impl IpcError {
             self.code,
             IpcErrorCode::RepositoryNotFound
                 | IpcErrorCode::RepositoryPathUnavailable
+                | IpcErrorCode::ProgrammeRepositoryUnavailable
                 | IpcErrorCode::AgentEnvironmentRepositoryUnavailable
         )
     }

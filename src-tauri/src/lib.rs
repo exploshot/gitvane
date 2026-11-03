@@ -25,6 +25,7 @@ pub mod local_review_thread_commands;
 pub mod oauth_commands;
 pub mod platform_commands;
 pub mod preview_commands;
+pub mod programme_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
@@ -156,6 +157,9 @@ pub fn specta_builder() -> StableSpectaBuilder {
             flow_commands::parse_flow_yaml,
             flow_commands::render_flow_yaml,
             flow_commands::simulate_flow,
+            programme_commands::programme_approve,
+            programme_commands::programme_queued_builds,
+            programme_commands::programme_approval_states,
             agent_bus_commands::send_bus_message,
             agent_bus_commands::get_gui_bus_principal,
             agent_bus_commands::get_bus_mailbox_mode,

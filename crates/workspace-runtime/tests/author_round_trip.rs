@@ -1230,6 +1230,7 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             brief: INSTRUCTIONS.to_owned(),
             target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
             plan: (phase != FlowNodeType::AgentsPlan).then(|| vec![INSTRUCTIONS.to_owned()]),
+            programme_approval: None,
         };
         let id = definition.id.clone();
         #[cfg(unix)]
@@ -1471,6 +1472,7 @@ async fn stopping_flow_removes_its_completed_author_worktree_inner() {
             brief: "Stop and clean the authored worktree".to_owned(),
             target_branch: "refs/heads/main".to_owned(),
             plan: Some(vec!["author task".to_owned()]),
+            programme_approval: None,
         },
         FEEDBACK_TIME,
     )
@@ -1623,6 +1625,7 @@ async fn retry_review_feedback_and_deliver() {
         brief: INSTRUCTIONS.to_owned(),
         target_branch: "refs/heads/main".to_owned(),
         plan: Some(vec![FLOW_RETRY_TASK.to_owned()]),
+        programme_approval: None,
     };
     let mut settlement_waits = services.author_settlement_waits_for_test();
     let (review, ()) = tokio::time::timeout(FLOW_DEADLINE, async {
@@ -1959,6 +1962,7 @@ async fn failed_author_cancels_concurrent_authors_inner(
             brief: INSTRUCTIONS.to_owned(),
             target_branch: "HEAD".to_owned(),
             plan: Some(FLOW_TASKS.into_iter().map(str::to_owned).collect()),
+            programme_approval: None,
         },
         FEEDBACK_TIME,
     )
@@ -2171,6 +2175,7 @@ async fn deliver_three_independent_author_pull_requests() {
         brief: "Implement and review three independent changes".to_owned(),
         target_branch: "refs/heads/main".to_owned(),
         plan: Some(FLOW_TASKS.into_iter().map(str::to_owned).collect()),
+        programme_approval: None,
     };
     let review =
         tokio::time::timeout(FLOW_DEADLINE, service.start(built_in_definition().id, 1, package))

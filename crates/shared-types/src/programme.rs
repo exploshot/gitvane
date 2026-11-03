@@ -241,3 +241,40 @@ pub struct ProgrammeSnapshot {
     pub read_marks: Vec<ProgrammeReadMark>,
     pub build_window: Option<ProgrammeBuildWindow>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum ProgrammeBuildState {
+    Queued { waiting_on_pr_ids: Vec<String>, waiting_on_checks: bool },
+    Ready,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeApprovalReceipt {
+    pub approval: ProgrammeApproval,
+    pub programme_revision: i64,
+    pub build_state: ProgrammeBuildState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgrammeApprovalState {
+    Pending,
+    Changed,
+    Approved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammePrApprovalState {
+    pub pr_id: String,
+    pub state: ProgrammeApprovalState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeQueuedBuild {
+    pub pr_id: String,
+    pub build_state: ProgrammeBuildState,
+}

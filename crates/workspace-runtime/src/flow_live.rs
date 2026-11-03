@@ -908,6 +908,14 @@ impl LiveFlowRunner {
             if pull_request.state == git_engine::LocalPullRequestState::Merged {
                 continue;
             }
+            if let Some(gate) = &execution.package.programme_approval {
+                crate::programme::require_current_approval(
+                    self.store.as_ref(),
+                    gate,
+                    &execution.package.repository_path,
+                )
+                .await?;
+            }
             let request = MergeLocalPullRequestRequest {
                 repository_path: execution.package.repository_path.clone(),
                 id: LocalPullRequestId::new(pull_request.id.as_str()),

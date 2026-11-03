@@ -23,6 +23,8 @@ const OUTCOME_INTERRUPTED_BEFORE_START: &str = "interrupted_before_start";
 const OUTCOME_RESUMED: &str = "resumed";
 const OUTCOME_APPROVED: &str = "approved";
 pub const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
+const PROGRAMME_ID_BYTES: usize = 256;
+const SHA256_HEX_BYTES: usize = 64;
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -146,6 +148,17 @@ pub fn start(
                 || plan
                     .iter()
                     .any(|task| task.trim().is_empty() || task.len() > MAX_PACKAGE_TEXT_BYTES)
+        })
+        || package.programme_approval.as_ref().is_some_and(|gate| {
+            gate.programme_id.is_empty()
+                || gate.programme_id.len() > PROGRAMME_ID_BYTES
+                || gate.pr_id.is_empty()
+                || gate.pr_id.len() > PROGRAMME_ID_BYTES
+                || gate.approved_content_hash.len() != SHA256_HEX_BYTES
+                || !gate
+                    .approved_content_hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         })
     {
         return Err(rejected(FlowRejection::Package));

@@ -2737,6 +2737,7 @@ async fn flow_author_uses_available_os_sandbox_runner() {
                 brief: "Plan the fixture task".to_owned(),
                 target_branch: FLOW_TARGET_BRANCH.to_owned(),
                 plan: Some(vec!["Implement the fixture task".to_owned()]),
+                programme_approval: None,
             },
         ),
     )
@@ -2791,6 +2792,7 @@ async fn flow_author_uses_author_cli_without_host_cli() {
                 brief: "Plan the fixture task".to_owned(),
                 target_branch: FLOW_TARGET_BRANCH.to_owned(),
                 plan: Some(vec!["Implement the fixture task".to_owned()]),
+                programme_approval: None,
             },
         ),
     )

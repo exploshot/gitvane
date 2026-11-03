@@ -15,8 +15,10 @@ class RejectRegistryRedirect(urllib.request.HTTPRedirectHandler):
 REGISTRY_OPENER = urllib.request.build_opener(RejectRegistryRedirect())
 
 
-def open_registry(request):
-    return REGISTRY_OPENER.open(request)
+def open_registry(request, timeout=None):
+    if timeout is None:
+        return REGISTRY_OPENER.open(request)
+    return REGISTRY_OPENER.open(request, timeout=timeout)
 
 
 def dev_registry():

@@ -474,7 +474,7 @@ pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
         }
         "system" => {
             let model = if value.get("subtype").and_then(Value::as_str) == Some("init") {
-                ModelField::new(field(&value, "model")?.to_owned())?
+                ModelField::new(field(&value, AgentStreamRecord::System, AgentStreamField::Model)?.to_owned())?
             } else {
                 unused_model
             };

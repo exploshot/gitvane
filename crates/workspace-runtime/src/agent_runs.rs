@@ -7757,6 +7757,14 @@ fn cli_record_cause(error: &Error, record: &[u8]) -> AgentRunOutputInvalidCause 
     AgentRunOutputInvalidCause::CliRecordMalformed
 }
 
+fn push_cli_record(
+    sequence: &mut agents::CliRecordSequence,
+    record: &[u8],
+) -> std::result::Result<agents::CliRecordRetention, AgentRunOutputInvalidCause> {
+    std::str::from_utf8(record).map_err(|_| AgentRunOutputInvalidCause::StdoutNotUtf8)?;
+    sequence.push(record).map_err(|error| cli_record_cause(&error, record))
+}
+
 fn retain_cli_record(
     stdout: &mut Vec<u8>,
     final_message: &mut Option<std::ops::Range<usize>>,
@@ -7768,8 +7776,7 @@ fn retain_cli_record(
     if line.is_empty() {
         return Ok(());
     }
-    std::str::from_utf8(line).map_err(|_| AgentRunOutputInvalidCause::StdoutNotUtf8)?;
-    match sequence.push(line).map_err(|error| cli_record_cause(&error, line))? {
+    match push_cli_record(sequence, line)? {
         agents::CliRecordRetention::Discardable => Ok(()),
         agents::CliRecordRetention::Required => append_within_text_budget(stdout, reserved, record),
         agents::CliRecordRetention::FinalMessage => {

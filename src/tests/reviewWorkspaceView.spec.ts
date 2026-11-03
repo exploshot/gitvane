@@ -244,7 +244,7 @@ describe('GcReviewWorkspaceView', () => {
     fixtureAnalysis.mockResolvedValue({ status: 'ok', data: plan })
     let finishReview!: (value: { status: 'ok'; data: ProviderReviewDetail }) => void
     commands.getProviderReview.mockReturnValue(new Promise(resolve => { finishReview = resolve }))
-    const id = openReviewWorkspace()
+    openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()
     expect(commands.getReviewAnalysisManifest).not.toHaveBeenCalled()

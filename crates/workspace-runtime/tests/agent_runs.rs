@@ -154,6 +154,7 @@ const CLI_STDERR_REDACTED_LINES: &str = concat!(
     "\n",
 );
 const LATE_GUEST_EXIT_DELAY: Duration = Duration::from_secs(2);
+const RECORDED_EXIT_TEARDOWN_DELAY: Duration = Duration::from_secs(7);
 const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ACTIVATION_TIMESTAMP_MS: i64 = 1;
@@ -702,6 +703,7 @@ struct DoorbellGuest {
     revisions: mpsc::Sender<u64>,
     send_failure: Option<DoorbellFailure>,
     serial_stopped: Arc<AtomicBool>,
+    recorded_exit: Arc<Mutex<Option<GuestExit>>>,
 }
 
 #[derive(Clone)]
@@ -737,6 +739,7 @@ enum DoorbellFailure {
         &'static [u8],
     ),
     RelayClosesThenGuestExits(Arc<Notify>, Arc<Notify>),
+    RecordedExitThenTeardown(Arc<Notify>),
     RelayWriteFailsThenGuestExits(Arc<Notify>, Arc<Notify>),
     HostBusFails(Arc<AtomicUsize>, Arc<Notify>),
     ChannelFails(Arc<AtomicUsize>, Arc<Notify>),
@@ -835,7 +838,12 @@ impl MicroVmBackendHandle for DoorbellGuest {
     }
 
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
-        Box::pin(async { Ok(true) })
+        let vm_alive = self.recorded_exit.lock().expect("recorded exit").is_none();
+        Box::pin(async move { Ok(vm_alive) })
+    }
+
+    fn recorded_exit(&self) -> shared_errors::Result<Option<GuestExit>> {
+        Ok(*self.recorded_exit.lock().expect("recorded exit"))
     }
 
     fn session_id(&self) -> MicroVmSessionId {
@@ -949,8 +957,37 @@ impl MicroVmBackendHandle for DoorbellGuest {
     ) -> AgentRunFuture<McpHostChannel> {
         let failure = self.send_failure.clone();
         let status = self.status.clone();
+        let events = self._event_sender.clone();
+        let recorded_exit = Arc::clone(&self.recorded_exit);
         Box::pin(async move {
             match failure {
+                Some(DoorbellFailure::RecordedExitThenTeardown(closed)) => {
+                    for (sequence, record) in [
+                        (WAKE_STARTED_SEQUENCE, CODEX_STARTED_RECORD),
+                        (WAKE_COMPLETED_SEQUENCE, CODEX_COMPLETED_RECORD),
+                    ] {
+                        events
+                            .send(SessionEvent::Stdout {
+                                sequence,
+                                bytes: format!("{record}\n")
+                                    .into_bytes()
+                                    .try_into()
+                                    .expect("codex record bytes"),
+                            })
+                            .await
+                            .expect("codex record event");
+                    }
+                    *recorded_exit.lock().expect("recorded exit") =
+                        Some(GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE });
+                    tokio::spawn(async move {
+                        closed.notified().await;
+                        tokio::time::sleep(RECORDED_EXIT_TEARDOWN_DELAY).await;
+                        status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
+                        )));
+                    });
+                    McpHostChannel::for_test(run_id, RELAY_ATTACH_TEST_BYTES.to_vec())
+                }
                 Some(DoorbellFailure::BindsAfterAndCompletes(
                     _,
                     _,
@@ -1574,25 +1611,7 @@ impl AgentRunner for CompletedAuthorRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         Box::pin(async move {
-            let repository =
-                git2::Repository::open(&context.worktree.canonical_path).expect("author worktree");
-            let parent = repository.head().expect("author HEAD").peel_to_commit().expect("base");
-            std::fs::write(
-                context.worktree.canonical_path.join(AUTHOR_CHANGE_FILE),
-                context.run_id.to_hex(),
-            )
-            .expect("author change");
-            let mut index = repository.index().expect("author index");
-            index.add_path(Path::new(AUTHOR_CHANGE_FILE)).expect("staged author change");
-            index.write().expect("persisted author index");
-            let tree = repository
-                .find_tree(index.write_tree().expect("author tree ID"))
-                .expect("author tree");
-            let signature =
-                git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
-            repository
-                .commit(Some("HEAD"), &signature, &signature, AUTHOR_TITLE, &tree, &[&parent])
-                .expect("author commit");
+            commit_author_change(&context);
             let (status, _) = watch::channel(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
                 shared_types::microvm::GuestExit::Code { code: i32::from(SUCCESS_EXIT_CODE) },
             )));
@@ -1610,6 +1629,80 @@ impl AgentRunner for CompletedAuthorRunner {
                     revisions,
                     send_failure: None,
                     serial_stopped: Arc::new(AtomicBool::new(false)),
+                    recorded_exit: Arc::new(Mutex::new(None)),
+                }),
+            )
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+fn commit_author_change(context: &RunContext) {
+    let repository =
+        git2::Repository::open(&context.worktree.canonical_path).expect("author worktree");
+    let parent = repository.head().expect("author HEAD").peel_to_commit().expect("base");
+    std::fs::write(
+        context.worktree.canonical_path.join(AUTHOR_CHANGE_FILE),
+        context.run_id.to_hex(),
+    )
+    .expect("author change");
+    let mut index = repository.index().expect("author index");
+    index.add_path(Path::new(AUTHOR_CHANGE_FILE)).expect("staged author change");
+    index.write().expect("persisted author index");
+    let tree =
+        repository.find_tree(index.write_tree().expect("author tree ID")).expect("author tree");
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, AUTHOR_TITLE, &tree, &[&parent])
+        .expect("author commit");
+}
+
+struct RecordedExitAuthorRunner {
+    closed: Arc<Notify>,
+}
+
+impl AgentRunner for RecordedExitAuthorRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let closed = Arc::clone(&self.closed);
+        Box::pin(async move {
+            assert!(context.guest_mcp.is_some());
+            commit_author_change(&context);
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            RunHandle::micro_vm(
+                context.run_id,
+                context.attempt,
+                Box::new(DoorbellGuest {
+                    run_id: context.run_id,
+                    fence: context.lease_fence,
+                    status,
+                    events: Mutex::new(Some(events)),
+                    _event_sender: event_sender,
+                    revisions,
+                    send_failure: Some(DoorbellFailure::RecordedExitThenTeardown(closed)),
+                    serial_stopped: Arc::new(AtomicBool::new(false)),
+                    recorded_exit: Arc::new(Mutex::new(None)),
                 }),
             )
         })
@@ -1661,6 +1754,7 @@ impl AgentRunner for DoorbellRunner {
                 revisions,
                 send_failure,
                 serial_stopped: Arc::new(AtomicBool::new(false)),
+                recorded_exit: Arc::new(Mutex::new(None)),
             };
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
         })
@@ -1938,6 +2032,7 @@ impl AgentRunner for WakeRunner {
                 revisions,
                 send_failure: None,
                 serial_stopped: Arc::new(AtomicBool::new(false)),
+                recorded_exit: Arc::new(Mutex::new(None)),
             };
             let release = if first { Some(first_release) } else { second_release };
             if let Some(release) = release {
@@ -2066,6 +2161,7 @@ impl AgentRunner for AccountSwitchRunner {
                 revisions,
                 send_failure: None,
                 serial_stopped: Arc::new(AtomicBool::new(false)),
+                recorded_exit: Arc::new(Mutex::new(None)),
             };
             tokio::spawn(async move {
                 let terminal = if first { CODEX_LIMIT_RECORD } else { CODEX_COMPLETED_RECORD };
@@ -5999,6 +6095,36 @@ async fn clean_mcp_close_followed_by_late_guest_exit_completes_run() {
         None,
     )
     .await;
+}
+
+#[tokio::test]
+async fn author_exit_zero_recorded_before_teardown_completes_run() {
+    let fixture = microvm_fixture().await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let closed = Arc::new(Notify::new());
+    let services = fixture
+        .services
+        .clone()
+        .with_mcp_host(Arc::new(CleanClosingMcpHost(Some(Arc::clone(&closed)), false)))
+        .with_bus(bus)
+        .with_runner_for_test(Arc::new(RecordedExitAuthorRunner { closed }));
+    let running = services.submit(author_request(&fixture.path)).await.expect("author run");
+    assert_eq!(running.kind, RunKind::Author);
+    let settled = tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        loop {
+            let run = services.get(running.run_id).await.expect("author state");
+            if matches!(
+                run.state,
+                RunState::Completed | RunState::Failed | RunState::RecoveryBlocked
+            ) {
+                break run;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("author settlement deadline");
+    assert_eq!((settled.state, settled.failure), (RunState::Completed, None));
 }
 
 #[tokio::test]

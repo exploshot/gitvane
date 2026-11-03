@@ -500,7 +500,7 @@ fn relay_failure(signal: &McpHostExitSignal) -> RunFailure {
 fn relay_failure_for_liveness(signal: &McpHostExitSignal, liveness: &RunnerLiveness) -> RunFailure {
     match liveness {
         RunnerLiveness::Alive => relay_failure(signal),
-        RunnerLiveness::Exited(_) => RunFailure::RunnerFailed,
+        RunnerLiveness::Exited(exit) => exit.run_failure(),
         RunnerLiveness::Fenced | RunnerLiveness::Unknown => RunFailure::RunnerLost,
     }
 }

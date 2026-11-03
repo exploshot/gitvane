@@ -400,6 +400,9 @@ pub trait MicroVmBackendHandle: Send + Sync {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         Ok(None)
     }
+    fn recorded_exit(&self) -> Result<Option<GuestExit>> {
+        Ok(None)
+    }
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
@@ -578,30 +581,26 @@ impl RunHandle {
     }
 
     pub fn inspect_micro_vm(&self) -> AgentRunFuture<RunnerLiveness> {
-        match self.runner.as_ref() {
-            RunHandleKind::MicroVmSession(backend) => {
-                let status = self.status.clone();
-                let probe = backend.probe_liveness();
-                Box::pin(async move {
-                    let observed = observed_liveness(IsolationClass::MicroVm, *status.borrow());
-                    if observed != RunnerLiveness::Alive {
-                        return Ok(observed);
-                    }
-                    let live = probe.await?;
-                    let observed = observed_liveness(IsolationClass::MicroVm, *status.borrow());
-                    if observed != RunnerLiveness::Alive {
-                        return Ok(observed);
-                    }
-                    if live { Ok(RunnerLiveness::Alive) } else { Ok(RunnerLiveness::Unknown) }
-                })
-            }
-            RunHandleKind::DirectProcess(_, _) => Box::pin(async {
-                Err(run_error(AgentRunError::IsolationUnavailable {
+        let runner = Arc::clone(&self.runner);
+        let status = self.status.clone();
+        Box::pin(async move {
+            let RunHandleKind::MicroVmSession(backend) = runner.as_ref() else {
+                return Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", IsolationClass::MicroVm),
                     micro_vm_refusal: None,
-                }))
-            }),
-        }
+                }));
+            };
+            let observed = settled_micro_vm_liveness(backend.as_ref(), &status)?;
+            if observed != RunnerLiveness::Alive {
+                return Ok(observed);
+            }
+            let live = backend.probe_liveness().await?;
+            let observed = settled_micro_vm_liveness(backend.as_ref(), &status)?;
+            if observed != RunnerLiveness::Alive {
+                return Ok(observed);
+            }
+            if live { Ok(RunnerLiveness::Alive) } else { Ok(RunnerLiveness::Unknown) }
+        })
     }
 
     pub fn stop_micro_vm(&self) -> AgentRunFuture<RunnerStopReport> {
@@ -700,6 +699,23 @@ impl RunHandle {
             RunHandleKind::DirectProcess(_, _) => stop_direct_process(self),
             RunHandleKind::MicroVmSession(_) => self.stop_micro_vm(),
         }
+    }
+}
+
+fn settled_micro_vm_liveness(
+    backend: &dyn MicroVmBackendHandle,
+    status: &watch::Receiver<RunnerLiveness>,
+) -> Result<RunnerLiveness> {
+    let observed = observed_liveness(IsolationClass::MicroVm, *status.borrow());
+    if observed != RunnerLiveness::Alive {
+        return Ok(observed);
+    }
+    match backend.recorded_exit()? {
+        Some(exit) => Ok(observed_liveness(
+            IsolationClass::MicroVm,
+            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(exit)),
+        )),
+        None => Ok(observed),
     }
 }
 

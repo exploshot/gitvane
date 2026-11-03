@@ -5173,6 +5173,11 @@ impl MicroVmBackendHandle for RunnerVmHandle {
         self.session.inner.backend.console_tail()
     }
 
+    fn recorded_exit(&self) -> Result<Option<GuestExit>> {
+        let inner = &self.session.inner;
+        Ok(*lock(&inner.exit, &inner.description.session_id)?)
+    }
+
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         let inner = Arc::clone(&self.session.inner);
         Box::pin(async move {

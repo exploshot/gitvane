@@ -7764,7 +7764,9 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         .await
         .expect("queued oversized run");
     fixture.services.reconcile().await.expect("wake queued oversized run");
-    let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
+    fixture.services.drain_queued_for_test().await.expect("drain queued oversized run");
+    let queued_failed = fixture.services.get(queued.run_id).await.expect("settled queued run");
+    assert_eq!(queued_failed.state, RunState::Failed);
     assert_eq!(queued_failed.failure, Some(RunFailure::InvalidRequest));
     assert_account_available(&subscription_pool);
     std::fs::remove_dir(&profile_directory).expect("remove subscription profile directory");

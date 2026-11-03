@@ -107,6 +107,20 @@ WEBSOCKET_PROTOCOL = "websocket"
 HTTP_CHUNKED = "chunked"
 HTTP_CHUNK_END = b"0\r\n\r\n"
 HTTP_CRLF = b"\r\n"
+REFUSAL_LOG_PREFIX = "gitvane-egress: refused"
+MAX_REFUSAL_DETAIL_CHARS = 160
+REFUSAL_REPLACEMENT = "?"
+REFUSAL_ROUTE_INVALID = "invalid"
+REFUSAL_ROUTE_BRIDGE = "bridge"
+REFUSAL_ROUTE_PACKAGE = "package"
+REFUSAL_ROUTE_CHATGPT_ROUTING = "chatgpt-routing"
+REFUSAL_ROUTE_CHATGPT_BUNDLE = "chatgpt-bundle"
+REFUSAL_ROUTE_CHATGPT_MODEL = "chatgpt-model"
+SSE_LINE_END = b"\n"
+SSE_CARRIAGE_RETURN = b"\r"
+SSE_EVENT_FIELD = b"event:"
+SSE_TERMINAL_EVENTS = frozenset((b"response.completed", b"response.failed", b"response.incomplete"))
+MAX_SSE_FIELD_BYTES = 128
 
 
 def exact(stream, length, deadline=None):
@@ -137,6 +151,28 @@ def read_message(stream, deadline=None):
     return exact(stream, length, deadline)
 
 
+class ClientDisconnected(ConnectionError):
+    pass
+
+
+class SseCompletion:
+    def __init__(self):
+        self.line = b""
+        self.event = None
+        self.completed = False
+
+    def feed(self, data):
+        lines = (self.line + data).split(SSE_LINE_END)
+        self.line = lines.pop()[:MAX_SSE_FIELD_BYTES]
+        for line in lines:
+            line = line.rstrip(SSE_CARRIAGE_RETURN)
+            if not line:
+                self.completed = self.completed or self.event in SSE_TERMINAL_EVENTS
+                self.event = None
+            elif line.startswith(SSE_EVENT_FIELD):
+                self.event = line[len(SSE_EVENT_FIELD):].strip()
+
+
 def read_message_while_connected(stream, client, timeout=FIRST_REPLY_TIMEOUT_SECONDS):
     deadline = time.monotonic() + timeout
 
@@ -152,7 +188,7 @@ def read_message_while_connected(stream, client, timeout=FIRST_REPLY_TIMEOUT_SEC
                 client.settimeout(CLIENT_POLL_SECONDS)
                 if client.recv(DISCONNECT_PEEK_BYTES):
                     raise ValueError("egress client sent unexpected data")
-                raise ConnectionError("egress client disconnected")
+                raise ClientDisconnected("egress client disconnected")
             if stream in readable:
                 chunk = stream.recv(length - len(result))
                 if not chunk:
@@ -183,6 +219,35 @@ def write_message(stream, payload, deadline=None):
         if written == 0:
             raise ConnectionError("egress channel closed")
         pending = pending[written:]
+
+
+def refusal_route(path):
+    parts = urlsplit(path).path.split("/", 3)
+    if len(parts) != 4 or parts[0]:
+        return REFUSAL_ROUTE_INVALID
+    if parts[1] == REFUSAL_ROUTE_PACKAGE:
+        return REFUSAL_ROUTE_PACKAGE
+    if parts[1] != CHATGPT_ROUTE:
+        return parts[1] if parts[1] in MODEL_ORIGINS else REFUSAL_ROUTE_INVALID
+    if parts[3] == CHATGPT_ROUTING_PATH:
+        return REFUSAL_ROUTE_CHATGPT_ROUTING
+    if parts[3] == CHATGPT_BUNDLE_PATH:
+        return REFUSAL_ROUTE_CHATGPT_BUNDLE
+    if parts[3].startswith(CHATGPT_MODEL_PATH):
+        return REFUSAL_ROUTE_CHATGPT_MODEL
+    return REFUSAL_ROUTE_INVALID
+
+
+def refusal_detail(error):
+    return "".join(character if character.isascii() and character.isprintable()
+                   else REFUSAL_REPLACEMENT
+                   for character in str(error)[:MAX_REFUSAL_DETAIL_CHARS])
+
+
+def log_refusal(route, error):
+    sys.stderr.write(f"{REFUSAL_LOG_PREFIX} route={route} "
+                     f"error={type(error).__name__}: {refusal_detail(error)}\n")
+    sys.stderr.flush()
 
 
 def is_stream_request(body):
@@ -537,12 +602,17 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
 
     def handle_model(self, method):
         self.response_started = False
+        self.completion = SseCompletion()
         if self.headers.get("upgrade", "").strip().lower() == WEBSOCKET_PROTOCOL:
             self.send_error(HTTP_UPGRADE_REQUIRED)
             return
         try:
             self.forward(method)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            if not (isinstance(error, (ClientDisconnected, BrokenPipeError,
+                                       ConnectionResetError, ConnectionAbortedError))
+                    and self.completion.completed):
+                log_refusal(refusal_route(self.path), error)
             if self.response_started:
                 self.close_connection = True
             else:
@@ -699,6 +769,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     size = f"{len(chunk) - 1:X}".encode()
                     self.wfile.write(size + HTTP_CRLF + chunk[1:] + HTTP_CRLF)
                     self.wfile.flush()
+                    self.completion.feed(chunk[1:])
             self.wfile.write(content)
             remaining -= len(content)
             while remaining > 0:
@@ -737,8 +808,8 @@ def serve_local_client(client, bridge, slots):
     with client:
         try:
             serve_client(client, bridge)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            log_refusal(REFUSAL_ROUTE_BRIDGE, error)
         finally:
             slots.release()
 

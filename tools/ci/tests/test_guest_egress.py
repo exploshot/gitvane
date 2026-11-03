@@ -27,6 +27,7 @@ ACCOUNT_ID = '101'
 HOST = 'api.example.test'
 SOCKET_TIMEOUT_SECONDS = 0.05
 ROUTING_DEADLINE_SECONDS = 1
+HTTP_FIXTURE_DEADLINE_SECONDS = 5
 MAILBOX_CAPACITY = 2
 HTTP_OK = 200
 LARGE_REPLY_BYTES = 128 * 1024
@@ -1042,7 +1043,7 @@ class GuestEgressTests(unittest.TestCase):
                     module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
                 listener.bind(path)
                 listener.listen(len(statuses))
-                listener.settimeout(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
 
                 def answer():
                     for status in statuses:
@@ -1060,7 +1061,7 @@ class GuestEgressTests(unittest.TestCase):
                     with mock.patch.object(module, 'SOCKET_PATH', path):
                         for status in statuses:
                             client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
-                                                                timeout=1)
+                                                                timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
                             client.request('GET', f'/openai/{account}/v1/models')
                             response = client.getresponse()
                             observed.append(response.status)
@@ -1070,8 +1071,8 @@ class GuestEgressTests(unittest.TestCase):
                             client.close()
                 finally:
                     server.shutdown()
-                    worker.join(1)
-                    host.join(1)
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
         self.assertEqual(len(observed), len(statuses))
@@ -1117,6 +1118,36 @@ class GuestEgressTests(unittest.TestCase):
                     host.join(1)
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
+
+    def test_client_close_after_completed_stream_is_not_a_refusal(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        completed = b'event: response.created\ndata: {}\n\nevent: response.completed\r\ndata: {}\r\n\r\n'
+        midstream = b'event: response.completed\ndata: {}\nevent: response.output_text.delta\n'
+        cases = [
+            (completed, module.ClientDisconnected, 0),
+            (completed, BrokenPipeError, 0),
+            (completed, ConnectionResetError, 0),
+            (midstream, module.ClientDisconnected, 1),
+            (midstream, BrokenPipeError, 1),
+            (b'', module.ClientDisconnected, 1),
+            (completed, ValueError, 1),
+        ]
+        for body, error, refusals in cases:
+            handler = module.ModelHttpHandler.__new__(module.ModelHttpHandler)
+            handler.path = f'/chatgpt/{account}/backend-api/codex/responses'
+            handler.headers = {}
+
+            def forward(_method, handler=handler, body=body, error=error):
+                handler.response_started = True
+                for index in range(len(body)):
+                    handler.completion.feed(body[index:index + 1])
+                raise error('egress client disconnected')
+
+            handler.forward = forward
+            with mock.patch.object(module, 'log_refusal') as log:
+                handler.handle_model('POST')
+            self.assertEqual(log.call_count, refusals, (body, error))
+            self.assertTrue(handler.close_connection)
 
     def test_model_http_bridge_reports_unavailable_host_channel(self):
         account = '11111111-1111-1111-1111-111111111111'

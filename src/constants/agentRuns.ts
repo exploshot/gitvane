@@ -279,6 +279,7 @@ export const AGENT_RUN_COPY = {
   userLayerBaseIncompatible: 'The user layer is incompatible with the base image.',
   runnerLost: 'The agent runner was lost.',
   runnerFailed: 'The agent runner failed.',
+  runnerExitCode: (code: number) => `The agent runner exited with code ${code}.`,
   egressSocketStalled: 'An egress socket stalled.',
   limitAttemptsExhausted: 'Account limit retries were exhausted.',
   stopUnconfirmed: 'The agent did not confirm it stopped.',
@@ -408,7 +409,7 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
   sessionUnavailable: 'session', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
   inboxRelayExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
-  runnerFailed: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
+  runnerFailed: 'running', runnerExitCode: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
   stopUnconfirmed: 'stopping', persistence: 'saving',
 }
 export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CODE)
@@ -416,8 +417,8 @@ export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CO
 export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRun['state']): string | null {
   const cause = agentRunUnavailableReason(failure)
   if (cause === null) return null
-  const code = typeof failure === 'object' && failure !== null && 'stagedBundleMismatch' in failure
-    ? 'stagedBundleMismatch' : String(failure)
+  const code = typeof failure === 'object' && failure !== null
+    ? Object.keys(failure)[0] : String(failure)
   const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
     ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[code]
   return stage === undefined ? cause : AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
@@ -430,6 +431,9 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
   if (typeof failure === 'object' && 'stagedBundleMismatch' in failure) {
     const mismatch = failure.stagedBundleMismatch
     return `${AGENT_RUN_COPY.stagedBundleMismatch}: ${mismatch.path}; expected SHA-256 ${mismatch.expectedSha256} (${mismatch.expectedBytes} bytes), actual SHA-256 ${mismatch.actualSha256} (${mismatch.actualBytes} bytes).`
+  }
+  if (typeof failure === 'object' && 'runnerExitCode' in failure) {
+    return AGENT_RUN_COPY.runnerExitCode(failure.runnerExitCode.code)
   }
   switch (String(failure)) {
     case 'modelRequired': return AGENT_RUN_COPY.modelRequired

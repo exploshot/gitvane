@@ -2090,6 +2090,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_lease_fenced", IpcErrorCode::AgentRunLeaseFenced),
         ("agent_run_worktree_changed", IpcErrorCode::AgentRunWorktreeChanged),
         ("agent_run_runner_lost", IpcErrorCode::AgentRunRunnerLost),
+        ("agent_run_failed", IpcErrorCode::AgentRunFailed),
         ("agent_run_input_unavailable", IpcErrorCode::AgentRunInputUnavailable),
         ("agent_run_artifact_reference_required", IpcErrorCode::AgentRunArtifactReferenceRequired),
         ("agent_run_output_terminal_missing", IpcErrorCode::AgentRunOutputTerminalMissing),

@@ -477,6 +477,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::LeaseFenced { run_id: RUN_HEX.into(), attempt: 1 },
         AgentRunError::WorktreeChanged { run_id: RUN_HEX.into() },
         AgentRunError::RunnerLost { run_id: RUN_HEX.into() },
+        AgentRunError::RunFailed { run_id: RUN_HEX.into(), failure: "runnerFailed".into() },
         AgentRunError::InputUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::ArtifactReferenceRequired { run_id: RUN_HEX.into() },
         AgentRunError::OutputTerminalMissing { run_id: RUN_HEX.into() },

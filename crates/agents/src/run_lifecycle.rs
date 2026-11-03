@@ -240,6 +240,24 @@ pub enum RunnerExitEvidence {
     MicroVm(GuestExit),
 }
 
+impl RunnerExitEvidence {
+    pub fn run_failure(self) -> RunFailure {
+        match self {
+            Self::MicroVm(GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }) => {
+                RunFailure::EgressSocketStalled
+            }
+            Self::MicroVm(GuestExit::SubscriptionRefreshFailed) => {
+                RunFailure::SubscriptionRefreshFailed
+            }
+            Self::MicroVm(GuestExit::Code { code }) => RunFailure::RunnerExitCode { code },
+            Self::MicroVm(GuestExit::Signal { .. } | GuestExit::Refused { .. }) => {
+                RunFailure::RunnerFailed
+            }
+            Self::MicroVm(GuestExit::Lost) | Self::Process(_) => RunFailure::RunnerLost,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunnerStopVerdict {
     Exited(RunnerExitEvidence),
@@ -1460,6 +1478,9 @@ pub fn apply_run_transition(
         (Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
+        (Running, RunTransition::Failed(RunFailure::RunnerExitCode { .. })) => {
+            (Failed, RunStepKind::GuestExit)
+        }
         (
             Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked
             | WaitingForAccount,
@@ -2842,66 +2863,19 @@ impl RunLifecycle {
                 self.validate_permit(&current, permit)?;
                 self.transition(run_id, revision, RunTransition::Completed, now_ms).await
             }
-            Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Refused {
-                reason: MicroVmRefusal::EgressSocketStalled,
-            }))) => {
-                self.wait_publication(&current, handle).await?;
-                self.validate_permit(&current, permit)?;
-                let failed = self
-                    .transition_with_failure_artifacts(
-                        run_id,
-                        revision,
-                        RunTransition::Failed(RunFailure::EgressSocketStalled),
-                        now_ms,
-                        failure_artifacts,
-                    )
-                    .await?;
-                if failed.run.worktree_id.is_some() {
-                    self.transition(
-                        run_id,
-                        failed.run.revision,
-                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                        now_ms,
-                    )
-                    .await
+            Ok(liveness @ (RunnerLiveness::Exited(_) | RunnerLiveness::Fenced)) => {
+                let failure = if let RunnerLiveness::Exited(exit) = liveness {
+                    exit.run_failure()
                 } else {
-                    Ok(failed)
-                }
-            }
-            Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                GuestExit::SubscriptionRefreshFailed,
-            ))) => {
+                    RunFailure::RunnerLost
+                };
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 let failed = self
                     .transition_with_failure_artifacts(
                         run_id,
                         revision,
-                        RunTransition::Failed(RunFailure::SubscriptionRefreshFailed),
-                        now_ms,
-                        failure_artifacts,
-                    )
-                    .await?;
-                if failed.run.worktree_id.is_some() {
-                    self.transition(
-                        run_id,
-                        failed.run.revision,
-                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                        now_ms,
-                    )
-                    .await
-                } else {
-                    Ok(failed)
-                }
-            }
-            Ok(RunnerLiveness::Exited(_)) | Ok(RunnerLiveness::Fenced) => {
-                self.wait_publication(&current, handle).await?;
-                self.validate_permit(&current, permit)?;
-                let failed = self
-                    .transition_with_failure_artifacts(
-                        run_id,
-                        revision,
-                        RunTransition::Failed(RunFailure::RunnerLost),
+                        RunTransition::Failed(failure),
                         now_ms,
                         failure_artifacts,
                     )

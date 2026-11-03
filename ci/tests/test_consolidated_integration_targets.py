@@ -17,7 +17,7 @@ EXPECTED_MODULES = {
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 57),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 87),
+    'crates/workspace-runtime': ('workspace-runtime', 88),
     'crates/cli': ('cli', 83),
 }
 MIN_CONSOLIDATED_CRATES = 8
@@ -27,7 +27,7 @@ MIN_PATH_MODULES = 500
 MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 24
 AGENTS_INTEGRATION_MODULE_FILES = 17
-EXPECTED_AGENT_ROOT_FILES = 16
+EXPECTED_AGENT_ROOT_FILES = 17
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(

@@ -1794,6 +1794,112 @@ class GuestEgressTests(unittest.TestCase):
         self.assertFalse(module.is_stream_request(b'{"message":"\\"stream\\":true"}'))
         self.assertFalse(module.is_stream_request(b'not json'))
 
+    def test_refusal_route_names_only_fixed_routes(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        cases = (
+            (f'/chatgpt/{account}/backend-api/wham/accounts/check',
+             module.REFUSAL_ROUTE_CHATGPT_ROUTING),
+            (f'/chatgpt/{account}/backend-api/wham/config/bundle', module.REFUSAL_ROUTE_CHATGPT_BUNDLE),
+            (f'/chatgpt/{account}/backend-api/codex/models?client_version=0.157.0',
+             module.REFUSAL_ROUTE_CHATGPT_MODEL),
+            (f'/chatgpt/{account}/backend-api/other', module.REFUSAL_ROUTE_INVALID),
+            (f'/anthropic/{account}/v1/messages', 'anthropic'),
+            (f'/codex-auth/{account}/oauth/token', 'codex-auth'),
+            ('/package/cache.nixos.org/nix-cache-info', module.REFUSAL_ROUTE_PACKAGE),
+            (f'/{account}/{account}/backend-api/codex/models', module.REFUSAL_ROUTE_INVALID),
+            ('/chatgpt', module.REFUSAL_ROUTE_INVALID),
+        )
+        observed_routes = set()
+        for path, expected in cases:
+            with self.subTest(path=path):
+                route = module.refusal_route(path)
+                self.assertEqual(route, expected)
+                self.assertNotIn(account, route)
+                observed_routes.add(route)
+        self.assertGreater(len(observed_routes), 1)
+
+    def test_refusal_detail_keeps_printable_ascii_and_bounds_length(self):
+        detail = module.refusal_detail(ValueError('bad\r\n\u00e9' + 'x' * 400))
+        self.assertEqual(len(detail), module.MAX_REFUSAL_DETAIL_CHARS)
+        self.assertTrue(detail.startswith('bad???'))
+        self.assertTrue(all(character.isascii() and character.isprintable()
+                            for character in detail))
+
+    def test_workspace_routing_refusal_logs_reason_without_account_or_origin(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        origin = 'https://workspace.example'
+        reply = json.dumps({'accounts': [{
+            'id': SELECTED_CHATGPT_ACCOUNT, 'workspace_backend_origin': origin,
+            'account_routing_override': module.ROUTING_US,
+        }]}).encode()
+        log = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        module.read_message(connection)
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, len(reply)) + reply)
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            mock.patch.object(module.sys, 'stderr', log):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('GET', f'/chatgpt/{account}/backend-api/wham/accounts/check',
+                                       headers={module.CHATGPT_ACCOUNT_HEADER:
+                                                SELECTED_CHATGPT_ACCOUNT})
+                        response = client.getresponse()
+                        self.assertEqual(response.status, module.HTTP_SERVICE_UNAVAILABLE)
+                        response.read()
+                        client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+        lines = [line for line in log.getvalue().splitlines()
+                 if line.startswith(module.REFUSAL_LOG_PREFIX)]
+        self.assertEqual(len(lines), 1)
+        self.assertIn(f'route={module.REFUSAL_ROUTE_CHATGPT_ROUTING}', lines[0])
+        self.assertIn('error=ValueError: workspace backend origin not allowed', lines[0])
+        for secret in (account, SELECTED_CHATGPT_ACCOUNT, origin):
+            self.assertNotIn(secret, lines[0])
+
+    def test_bridge_refusal_logs_reason_and_releases_slot(self):
+        def unavailable(_encoded):
+            raise ValueError('egress host unavailable')
+
+        bridge = SimpleNamespace(capability=CAPABILITY, submit=unavailable)
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        log = io.StringIO()
+        local, remote = socket.socketpair()
+        with remote:
+            module.write_message(remote, json.dumps({
+                'account_id': ACCOUNT_ID, 'url': f'https://{HOST}/v1', 'method': 'GET', 'body': [],
+            }).encode())
+            with mock.patch.object(module.sys, 'stderr', log):
+                module.serve_local_client(local, bridge, slots)
+        self.assertTrue(slots.acquire(blocking=False))
+        lines = [line for line in log.getvalue().splitlines()
+                 if line.startswith(module.REFUSAL_LOG_PREFIX)]
+        self.assertEqual(len(lines), 1)
+        self.assertIn(f'route={module.REFUSAL_ROUTE_BRIDGE}', lines[0])
+        self.assertIn('error=ValueError: egress host unavailable', lines[0])
+        self.assertNotIn(HOST, lines[0])
+
     def test_http_error_statuses_use_named_constants(self):
         methods = ast.walk(ast.parse(MODULE_PATH.read_text()))
         calls = [node for node in methods if isinstance(node, ast.Call) and

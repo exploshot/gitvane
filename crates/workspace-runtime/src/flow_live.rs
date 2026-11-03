@@ -9,8 +9,8 @@ use futures_util::stream::{self, StreamExt};
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES, RunKind,
-    RunState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES,
+    RunFailure, RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
@@ -83,6 +83,39 @@ fn unavailable() -> Error {
 
 fn cancelled() -> Error {
     Error::Flow { reason: FlowRejection::ExecutionChanged }
+}
+
+fn run_failure_code(failure: &RunFailure) -> Result<String> {
+    match serde_json::to_value(failure).map_err(|_| unavailable())? {
+        serde_json::Value::String(code) => Ok(code),
+        serde_json::Value::Object(fields) => fields
+            .into_iter()
+            .next()
+            .map(|(tag, _)| match failure {
+                RunFailure::RunnerExitCode { code } => format!("{tag}: {code}"),
+                _ => tag,
+            })
+            .ok_or_else(unavailable),
+        _ => Err(unavailable()),
+    }
+}
+
+pub fn failed_run_error(run: &AgentRun) -> Result<Error> {
+    let failure = run.failure.as_ref().ok_or_else(unavailable)?;
+    Ok(Error::AgentRun {
+        reason: AgentRunError::RunFailed {
+            run_id: run.run_id.to_hex(),
+            failure: run_failure_code(failure)?,
+        },
+    })
+}
+
+pub fn plan_review_error(run: &AgentRun, error: Error) -> Result<Error> {
+    if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
+        failed_run_error(run)
+    } else {
+        Ok(error)
+    }
 }
 
 enum LiveCancellation {
@@ -420,6 +453,31 @@ impl LiveFlowRunner {
         .await
     }
 
+    async fn unreviewed_run_error(
+        &self,
+        run_id: AgentRunId,
+        deadline: tokio::time::Instant,
+    ) -> Result<Error> {
+        let run = self.runs.get(run_id).await?;
+        match run.state {
+            RunState::Failed | RunState::RecoveryBlocked => return failed_run_error(&run),
+            RunState::Completed | RunState::Cancelled => return Ok(unavailable()),
+            _ => {}
+        }
+        tokio::time::timeout_at(deadline, async {
+            loop {
+                let run = self.runs.get(run_id).await?;
+                match run.state {
+                    RunState::Failed | RunState::RecoveryBlocked => return failed_run_error(&run),
+                    RunState::Completed | RunState::Cancelled => return Ok(unavailable()),
+                    _ => tokio::time::sleep(RUN_POLL).await,
+                }
+            }
+        })
+        .await
+        .map_err(|_| unavailable())?
+    }
+
     fn run_request(
         &self,
         execution: &FlowExecution,
@@ -465,14 +523,40 @@ impl LiveFlowRunner {
         )?;
         let run_id = request.run_id;
         progress.ensure_active()?;
-        let output = self
+        let review_deadline = tokio::time::Instant::now() + RUN_WAIT;
+        let reviewed = self
             .await_live(
                 progress,
                 LocalReviewer::review(self.runs.as_ref(), request),
                 LiveCancellation::Agent(run_id),
             )
-            .await?
-            .ok_or_else(unavailable)?;
+            .await;
+        let output = match reviewed {
+            Ok(Some(output)) => output,
+            Ok(None) => {
+                return Err(self
+                    .await_live(
+                        progress,
+                        self.unreviewed_run_error(run_id, review_deadline),
+                        LiveCancellation::Agent(run_id),
+                    )
+                    .await?);
+            }
+            Err(
+                error @ Error::AgentRun {
+                    reason:
+                        AgentRunError::NoOutput { .. }
+                        | AgentRunError::OutputInvalid { .. }
+                        | AgentRunError::OutputTerminalMissing { .. }
+                        | AgentRunError::ArtifactReferenceRequired { .. },
+                },
+            )
+            | Err(error @ Error::AgentHistory { .. }) => {
+                let run = self.runs.get(run_id).await?;
+                return Err(plan_review_error(&run, error)?);
+            }
+            Err(error) => return Err(error),
+        };
         let plan = output
             .lines()
             .map(|line| line.trim().trim_start_matches(['-', '*']).trim().to_owned())

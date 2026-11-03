@@ -54,6 +54,7 @@ const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
 const FIRST_TRANSITION_SEQUENCE: u64 = 2;
 const SECOND_TRANSITION_SEQUENCE: u64 = 3;
+const GUEST_FAILURE_EXIT_CODE: i32 = 7;
 const MIGRATION_READ_LIMIT: u32 = 10;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
@@ -1037,6 +1038,72 @@ fn history_replay_deduplicates_run_sequence() {
 }
 
 #[test]
+fn guest_exit_code_failure_survives_run_and_step_store_round_trip() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut initial = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    initial.run.required_isolation = IsolationClass::MicroVm;
+    AgentRunRepository::insert(&mut connection, &initial).expect("insert run");
+    let (preparing, admission) =
+        advance(&initial, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &preparing,
+        &admission,
+    )
+    .expect("prepare run");
+    let (mut running, started) = advance(
+        &preparing,
+        RunState::Running,
+        RunStepKind::RunnerStart,
+        SECOND_TRANSITION_SEQUENCE,
+    );
+    running.run.actual_isolation = Some(IsolationClass::MicroVm);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        preparing.run.revision,
+        &running,
+        &started,
+    )
+    .expect("start guest");
+    let (mut failed, mut exit) =
+        advance(&running, RunState::Failed, RunStepKind::GuestExit, HISTORY_EGRESS_DENIAL_SEQUENCE);
+    let failure = RunFailure::RunnerExitCode { code: GUEST_FAILURE_EXIT_CODE };
+    failed.run.failure = Some(failure.clone());
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    exit.state = RunStepState::Failed;
+    exit.failure = Some(failure.clone());
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        running.run.revision,
+        &failed,
+        &exit,
+    )
+    .expect("record failed guest exit");
+    drop(connection);
+    let mut reopened = open_in(directory.path());
+    let stored =
+        AgentRunRepository::get(&mut reopened, initial.run.run_id).expect("stored failure");
+    assert_eq!(stored.run, failed.run);
+    let steps = AgentRunRepository::steps_since(
+        &mut reopened,
+        initial.run.run_id,
+        Some(0),
+        HISTORY_PAGE_LIMIT,
+    )
+    .expect("stored steps");
+    assert!(!steps.is_empty());
+    let last = steps.last().expect("guest exit step");
+    assert_eq!(last.kind, RunStepKind::GuestExit);
+    assert_eq!(last.run_state, RunState::Failed);
+    assert_eq!(last.failure.as_ref(), Some(&failure));
+}
+
+#[test]
 fn run_history_and_artifacts_survive_restart_and_removed_worktree() {
     let directory = scratch();
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
@@ -1476,6 +1543,11 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
             step,
             vec![
                 AgentArtifactWriteInput {
+                    kind: HISTORY_OUTPUT_KIND.to_owned(),
+                    bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                    created_at_ms: failed.run.updated_at_ms,
+                },
+                AgentArtifactWriteInput {
                     kind: HISTORY_STDERR_KIND.to_owned(),
                     bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
                     created_at_ms: failed.run.updated_at_ms,
@@ -1502,11 +1574,17 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         .expect("protected artifact overflow page");
     assert!(next.next_artifact_id.is_none());
     detail.artifacts.extend(next.artifacts);
-    assert_eq!(detail.artifacts.len(), capacity + 2);
+    assert_eq!(detail.artifacts.len(), capacity + 3);
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_OUTPUT_KIND).count(),
-        output_ids.len()
+        output_ids.len() + 1
     );
+    let failed_output = detail
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == HISTORY_OUTPUT_KIND && !output_ids.contains(&artifact.id))
+        .expect("failed output in terminal transition");
+    assert_eq!(failed_output.step_sequence, Some(HISTORY_EGRESS_DENIAL_SEQUENCE));
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND).count(),
         1
@@ -1548,7 +1626,7 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
     let artifact_files_before = std::fs::read_dir(directory.path().join("agent-artifacts"))
         .expect("artifact directory")
         .count();
-    assert_eq!(artifact_files_before, capacity + 2);
+    assert_eq!(artifact_files_before, capacity + 3);
     let (retry, retry_step) =
         advance(&running, RunState::Failed, RunStepKind::Execution, HISTORY_EGRESS_DENIAL_SEQUENCE);
     let rejected = store

@@ -598,6 +598,7 @@ struct LiveRun {
 
 struct OutputSlot {
     value: AsyncMutex<Option<Result<AgentRunOutput>>>,
+    failure_output: AsyncMutex<Option<Vec<u8>>>,
     session: AsyncMutex<Option<Result<Option<CliSessionId>>>>,
     artifact_root: Option<PathBuf>,
     artifact_kind: String,
@@ -703,6 +704,13 @@ async fn failure_artifacts(
         return Ok(None);
     };
     let mut artifacts = Vec::new();
+    if let Some(bytes) = slot.failure_output.lock().await.clone() {
+        artifacts.push(AgentArtifactWriteInput {
+            kind: slot.artifact_kind.clone(),
+            bytes,
+            created_at_ms: now_ms()?,
+        });
+    }
     let stderr = slot.stderr_tail.lock().await.clone();
     if !stderr.is_empty() {
         let mut text = String::new();
@@ -3714,6 +3722,7 @@ impl RunServices {
                 }
                 let slot = Arc::new(OutputSlot {
                     value: AsyncMutex::new(None),
+                    failure_output: AsyncMutex::new(None),
                     session: AsyncMutex::new(None),
                     artifact_root: self.history_root.clone(),
                     artifact_kind: format!(
@@ -3773,20 +3782,26 @@ impl RunServices {
                     let (output, raw_cli_output) = match result {
                         Ok((output, observed, terminal, raw_cli_output)) => {
                             *slot.limit_signals.lock().await = Some((observed, terminal));
-                            if let (Ok(output), Some(root)) = (&output, &slot.artifact_root) {
+                            if let Ok(output) = &output
+                                && output.terminal() == RunTerminal::Failed
+                            {
+                                *slot.failure_output.lock().await =
+                                    Some(output.text().as_str().as_bytes().to_vec());
+                            }
+                            if let (Ok(output), Some(root)) = (&output, &slot.artifact_root)
+                                && output.terminal() != RunTerminal::Failed
+                            {
                                 let persistence = async {
-                                    crate::agent_history::AgentHistoryService::new(
+                                    let history = crate::agent_history::AgentHistoryService::new(
                                         Arc::clone(&artifact_store),
                                         root.clone(),
-                                    )
-                                    .record_artifact(
-                                        run_id,
-                                        None,
-                                        slot.artifact_kind.clone(),
-                                        output.text().as_str().as_bytes().to_vec(),
-                                        now_ms()?,
-                                    )
-                                    .await
+                                    );
+                                    let kind = slot.artifact_kind.clone();
+                                    let bytes = output.text().as_str().as_bytes().to_vec();
+                                    let created_at_ms = now_ms()?;
+                                    history
+                                        .record_artifact(run_id, None, kind, bytes, created_at_ms)
+                                        .await
                                 }
                                 .await;
                                 match persistence {
@@ -4340,25 +4355,24 @@ impl RunServices {
                                             Err(error) => Err(error),
                                         }
                                     }
-                                    Ok(report)
-                                        if report.confirmed()
-                                            && matches!(
-                                                report.verdict(),
-                                                RunnerStopVerdict::Exited(_)
-                                            ) =>
-                                    {
-                                        match services
-                                            .terminal_failure_transition(
-                                                &current,
-                                                entry,
-                                                RunFailure::RunnerFailed,
-                                            )
-                                            .await
-                                        {
-                                            Ok(_) => store.get_agent_run(run_id).await,
-                                            Err(error) => Err(error),
+                                    Ok(report) if report.confirmed() => match report.verdict() {
+                                        RunnerStopVerdict::Exited(exit) => {
+                                            match services
+                                                .terminal_failure_transition(
+                                                    &current,
+                                                    entry,
+                                                    exit.run_failure(),
+                                                )
+                                                .await
+                                            {
+                                                Ok(_) => store.get_agent_run(run_id).await,
+                                                Err(error) => Err(error),
+                                            }
                                         }
-                                    }
+                                        _ => Err(run_error(AgentRunError::StopUnconfirmed {
+                                            run_id: run_id.to_hex(),
+                                        })),
+                                    },
                                     Ok(_) => Err(run_error(AgentRunError::StopUnconfirmed {
                                         run_id: run_id.to_hex(),
                                     })),
@@ -5323,6 +5337,7 @@ impl RunServices {
             }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
+                && output.terminal() != RunTerminal::Failed
             {
                 let history = crate::agent_history::AgentHistoryService::new(
                     Arc::clone(&self.store),

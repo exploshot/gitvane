@@ -330,6 +330,9 @@ pub enum RunFailure {
     OutputInvalid {
         cause: Box<AgentRunOutputInvalidCause>,
     },
+    RunnerExitCode {
+        code: i32,
+    },
     EgressSocketStalled,
     LimitAttemptsExhausted,
     StopUnconfirmed,

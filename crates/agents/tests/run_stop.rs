@@ -3,8 +3,8 @@ use agents::{
     MicroVmBackendHandle, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
     RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit,
     RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle,
-    RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
-    apply_run_transition,
+    RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
+    SystemLeaseClock, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
@@ -15,6 +15,7 @@ use shared_types::agent_runtime::{
 use shared_types::microvm::{
     GuestExit, MicroVmSessionId, ResidueKind, TeardownReport, TeardownResidue,
 };
+use shared_types::remote_workers::WorkerOutcome;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +27,8 @@ const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const FAILURE_EXIT_CODE: i32 = 1;
+const PROCESS_FAILURE_EXIT_CODE: u8 = 1;
+const GUEST_KILL_SIGNAL: i32 = 9;
 const SUCCESS_EXIT_CODE: i32 = 0;
 const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -531,8 +534,71 @@ async fn socket_stalled_vm_exit_persists_typed_run_failure() {
     );
     assert_eq!(
         settle_vm_exit_failure(GuestExit::Code { code: FAILURE_EXIT_CODE }).await,
-        RunFailure::RunnerLost
+        RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE }
     );
+}
+
+#[tokio::test]
+async fn failed_guest_cli_exit_settles_as_runner_failed_not_lost() {
+    let cases = [
+        (
+            GuestExit::Code { code: FAILURE_EXIT_CODE },
+            RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE },
+        ),
+        (GuestExit::Signal { signal: GUEST_KILL_SIGNAL }, RunFailure::RunnerFailed),
+        (
+            GuestExit::Refused { reason: MicroVmRefusal::GuestTaskLaunchFailed },
+            RunFailure::RunnerFailed,
+        ),
+        (GuestExit::Lost, RunFailure::RunnerLost),
+    ];
+    let mut observed = 0;
+    for (outcome, expected) in cases {
+        assert_eq!(settle_vm_exit_failure(outcome).await, expected, "{outcome:?}");
+        observed += 1;
+    }
+    assert!(observed > 0);
+}
+
+#[test]
+fn exit_evidence_names_the_failing_runner_stage() {
+    let cases = [
+        (
+            RunnerExitEvidence::MicroVm(GuestExit::Code { code: FAILURE_EXIT_CODE }),
+            RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE },
+        ),
+        (
+            RunnerExitEvidence::MicroVm(GuestExit::Signal { signal: GUEST_KILL_SIGNAL }),
+            RunFailure::RunnerFailed,
+        ),
+        (
+            RunnerExitEvidence::MicroVm(GuestExit::Refused {
+                reason: MicroVmRefusal::GuestTaskLaunchFailed,
+            }),
+            RunFailure::RunnerFailed,
+        ),
+        (
+            RunnerExitEvidence::MicroVm(GuestExit::Refused {
+                reason: MicroVmRefusal::EgressSocketStalled,
+            }),
+            RunFailure::EgressSocketStalled,
+        ),
+        (
+            RunnerExitEvidence::MicroVm(GuestExit::SubscriptionRefreshFailed),
+            RunFailure::SubscriptionRefreshFailed,
+        ),
+        (RunnerExitEvidence::MicroVm(GuestExit::Lost), RunFailure::RunnerLost),
+        (
+            RunnerExitEvidence::Process(WorkerOutcome::Exited { code: PROCESS_FAILURE_EXIT_CODE }),
+            RunFailure::RunnerLost,
+        ),
+    ];
+    let mut observed = 0;
+    for (evidence, expected) in cases {
+        assert_eq!(evidence.run_failure(), expected, "{evidence:?}");
+        observed += 1;
+    }
+    assert!(observed > 0);
 }
 
 #[tokio::test]

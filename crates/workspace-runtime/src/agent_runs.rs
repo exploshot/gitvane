@@ -1875,6 +1875,11 @@ impl RunServices {
                 | RunFailure::InboxRelayUnavailable
                 | RunFailure::InboxRelayExited { .. }
                 | RunFailure::AgentCliExited { .. }
+                | RunFailure::RunnerLost
+                | RunFailure::RunnerStageFailed { .. }
+                | RunFailure::RunnerExitCode { .. }
+                | RunFailure::RunnerFailed
+                | RunFailure::EgressSocketStalled
                 | RunFailure::InboxProtocolRejected),
             ) = current.run.failure.as_ref()
                 && current.run.state == RunState::RecoveryBlocked
@@ -1934,6 +1939,11 @@ impl RunServices {
                     | RunFailure::InboxRelayUnavailable
                     | RunFailure::InboxRelayExited { .. }
                     | RunFailure::AgentCliExited { .. }
+                    | RunFailure::RunnerLost
+                    | RunFailure::RunnerStageFailed { .. }
+                    | RunFailure::RunnerExitCode { .. }
+                    | RunFailure::RunnerFailed
+                    | RunFailure::EgressSocketStalled
                     | RunFailure::InboxProtocolRejected
             ) {
                 let Some(entry) = entries.get_mut(&run_id) else {
@@ -6331,6 +6341,11 @@ impl RunServices {
                                     | RunFailure::InboxRelayUnavailable
                                     | RunFailure::InboxRelayExited { .. }
                                     | RunFailure::AgentCliExited { .. }
+                                    | RunFailure::RunnerLost
+                                    | RunFailure::RunnerStageFailed { .. }
+                                    | RunFailure::RunnerExitCode { .. }
+                                    | RunFailure::RunnerFailed
+                                    | RunFailure::EgressSocketStalled
                                     | RunFailure::InboxProtocolRejected
                             )
                         ))
@@ -6382,6 +6397,11 @@ impl RunServices {
                                 | RunFailure::InboxRelayUnavailable
                                 | RunFailure::InboxRelayExited { .. }
                                 | RunFailure::AgentCliExited { .. }
+                                | RunFailure::RunnerLost
+                                | RunFailure::RunnerStageFailed { .. }
+                                | RunFailure::RunnerExitCode { .. }
+                                | RunFailure::RunnerFailed
+                                | RunFailure::EgressSocketStalled
                                 | RunFailure::InboxProtocolRejected),
                             ) = record.run.failure.as_ref()
                             {
@@ -6403,6 +6423,11 @@ impl RunServices {
                                         | RunFailure::InboxRelayUnavailable
                                         | RunFailure::InboxRelayExited { .. }
                                         | RunFailure::AgentCliExited { .. }
+                                        | RunFailure::RunnerLost
+                                        | RunFailure::RunnerStageFailed { .. }
+                                        | RunFailure::RunnerExitCode { .. }
+                                        | RunFailure::RunnerFailed
+                                        | RunFailure::EgressSocketStalled
                                         | RunFailure::InboxProtocolRejected
                                 )
                             ) =>

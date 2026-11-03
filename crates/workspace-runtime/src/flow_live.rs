@@ -7,12 +7,13 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use futures_util::stream::{self, StreamExt};
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
-use shared_errors::{AgentRunError, Error, FlowRejection, Result};
+use shared_errors::{AgentHistoryRejection, AgentRunError, Error, FlowRejection, Result};
+use shared_types::agent_history::AgentArtifact;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES,
-    RunFailure, RunKind, RunState, WorktreeDisposition,
+    RunFailure, RunKind, RunState, RunStepState, WorktreeDisposition,
 };
-use shared_types::agent_tooling::ModelField;
+use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
 use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
@@ -33,8 +34,8 @@ use crate::flow_execution::{
 };
 use crate::flows::MAX_FLOW_AGENTS;
 use crate::local_agent_review::{
-    LocalReviewer, agent_run_failed, complete_local_agent_review,
-    complete_local_agent_review_with_repository_scope, prepare_local_agent_review,
+    LocalReviewer, complete_local_agent_review, complete_local_agent_review_with_repository_scope,
+    prepare_local_agent_review,
 };
 use crate::local_checks::{LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate};
 use crate::local_review_quality;
@@ -50,6 +51,12 @@ const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
 const AUTHOR_IDLE_WITHOUT_RESULT: &str = "idleWithoutResult";
+const GUEST_SERIAL_ARTIFACT_PREFIX: &str = "guest-serial-tail-";
+const FINAL_ARTIFACT_SUFFIX: &str = "-final";
+const FLOW_GUEST_TAIL_BYTES: usize = 4096;
+const FAILURE_STEP_LABEL: &str = "; failedStep=";
+const RECORDED_FAILURE_LABEL: &str = "; recordedFailure=";
+const GUEST_TAIL_LABEL: &str = "\nGuest tail: ";
 
 fn untrusted_prompt_data(value: &str) -> String {
     serde_json::Value::String(value.to_owned()).to_string()
@@ -165,9 +172,9 @@ fn run_failure_code(failure: &RunFailure) -> Result<String> {
         serde_json::Value::Object(fields) => fields
             .into_iter()
             .next()
-            .map(|(tag, _)| match failure {
+            .map(|(tag, payload)| match failure {
                 RunFailure::RunnerExitCode { code } => format!("{tag}: {code}"),
-                _ => tag,
+                _ => format!("{tag}: {payload}"),
             })
             .ok_or_else(unavailable),
         _ => Err(unavailable()),
@@ -181,6 +188,125 @@ pub fn failed_run_error(run: &AgentRun) -> Result<Error> {
             run_id: run.run_id.to_hex(),
             failure: run_failure_code(failure)?,
         },
+    })
+}
+
+fn history_unavailable() -> Error {
+    Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable }
+}
+
+fn safe_guest_tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let safe = text
+        .lines()
+        .map(|line| {
+            let line = line.chars().filter(|character| !character.is_control()).collect::<String>();
+            redact_tool_text_credentials(&line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut start = safe.len().saturating_sub(FLOW_GUEST_TAIL_BYTES);
+    while !safe.is_char_boundary(start) {
+        start += 1;
+    }
+    safe[start..].to_owned()
+}
+
+pub async fn persisted_failed_run_error(
+    store: &store::SqlStore,
+    history_root: Option<&Path>,
+    run: &AgentRun,
+) -> Result<Error> {
+    let recorded = run.failure.as_ref().ok_or_else(unavailable)?;
+    let mut failure = run_failure_code(recorded)?;
+    let mut step_cursor = None;
+    let mut failed_step = None;
+    let mut stage_failure = None;
+    loop {
+        let detail = store
+            .get_agent_run_detail(run.run_id, step_cursor, None, store::AGENT_RUN_PAGE_LIMIT)
+            .await?;
+        for step in detail.steps {
+            if step.attempt == run.attempt && step.state == RunStepState::Failed {
+                failed_step = Some(step.kind);
+                if let Some(failure @ RunFailure::RunnerStageFailed { .. }) = step.failure {
+                    stage_failure = Some(failure);
+                }
+            }
+        }
+        match detail.next_step_sequence {
+            Some(next) => step_cursor = Some(next),
+            None => break,
+        }
+    }
+    if let Some(kind) = failed_step {
+        failure.push_str(FAILURE_STEP_LABEL);
+        let serde_json::Value::String(kind) =
+            serde_json::to_value(kind).map_err(|_| unavailable())?
+        else {
+            return Err(unavailable());
+        };
+        failure.push_str(&kind);
+    }
+    if let Some(stage_failure) = stage_failure
+        && stage_failure != *recorded
+    {
+        failure.push_str(RECORDED_FAILURE_LABEL);
+        failure.push_str(&run_failure_code(&stage_failure)?);
+    }
+    let kind = format!("{GUEST_SERIAL_ARTIFACT_PREFIX}{}", run.attempt.value());
+    let final_kind = format!("{kind}{FINAL_ARTIFACT_SUFFIX}");
+    let mut artifact_cursor = None;
+    let mut serial = None;
+    loop {
+        let detail = store
+            .get_agent_run_detail(run.run_id, None, artifact_cursor, store::AGENT_RUN_PAGE_LIMIT)
+            .await?;
+        for artifact in detail.artifacts {
+            if (artifact.kind == kind || artifact.kind == final_kind)
+                && serial.as_ref().is_none_or(|previous: &AgentArtifact| {
+                    (
+                        artifact.kind == final_kind,
+                        artifact.created_at_ms,
+                        artifact.step_sequence,
+                        &artifact.id,
+                    ) > (
+                        previous.kind == final_kind,
+                        previous.created_at_ms,
+                        previous.step_sequence,
+                        &previous.id,
+                    )
+                })
+            {
+                serial = Some(artifact);
+            }
+        }
+        match detail.next_artifact_id {
+            Some(next) => artifact_cursor = Some(next),
+            None => break,
+        }
+    }
+    if let Some(artifact) = serial {
+        if artifact.size_bytes > agents::microvm::backend::CONSOLE_TAIL_BYTES as u64 {
+            return Err(history_unavailable());
+        }
+        let chunk = store
+            .read_agent_artifact_chunk(
+                history_root.ok_or_else(history_unavailable)?,
+                artifact.id,
+                0,
+                u32::try_from(agents::microvm::backend::CONSOLE_TAIL_BYTES)
+                    .map_err(|_| history_unavailable())?,
+            )
+            .await?;
+        if !chunk.eof || chunk.bytes.len() as u64 != artifact.size_bytes {
+            return Err(history_unavailable());
+        }
+        failure.push_str(GUEST_TAIL_LABEL);
+        failure.push_str(&safe_guest_tail(&chunk.bytes));
+    }
+    Ok(Error::Flow {
+        reason: FlowRejection::AgentRunFailed { run_id: run.run_id.to_hex(), failure },
     })
 }
 
@@ -536,7 +662,7 @@ impl LiveFlowRunner {
                         return Err(unavailable());
                     }
                     RunState::Failed | RunState::RecoveryBlocked => {
-                        return Err(agent_run_failed(&run)?);
+                        return Err(self.failed_run_error(&run).await?);
                     }
                     RunState::Cancelled => return Err(unavailable()),
                     _ => tokio::time::sleep(RUN_POLL).await,
@@ -551,6 +677,10 @@ impl LiveFlowRunner {
         .await
     }
 
+    async fn failed_run_error(&self, run: &AgentRun) -> Result<Error> {
+        persisted_failed_run_error(self.store.as_ref(), self.runs.guest_layer_root(), run).await
+    }
+
     async fn unreviewed_run_error(
         &self,
         run_id: AgentRunId,
@@ -558,7 +688,9 @@ impl LiveFlowRunner {
     ) -> Result<Error> {
         let run = self.runs.get(run_id).await?;
         match run.state {
-            RunState::Failed | RunState::RecoveryBlocked => return failed_run_error(&run),
+            RunState::Failed | RunState::RecoveryBlocked => {
+                return self.failed_run_error(&run).await;
+            }
             RunState::Completed | RunState::Cancelled => return Ok(unavailable()),
             _ => {}
         }
@@ -566,7 +698,9 @@ impl LiveFlowRunner {
             loop {
                 let run = self.runs.get(run_id).await?;
                 match run.state {
-                    RunState::Failed | RunState::RecoveryBlocked => return failed_run_error(&run),
+                    RunState::Failed | RunState::RecoveryBlocked => {
+                        return self.failed_run_error(&run).await;
+                    }
                     RunState::Completed | RunState::Cancelled => return Ok(unavailable()),
                     _ => tokio::time::sleep(RUN_POLL).await,
                 }
@@ -649,9 +783,13 @@ impl LiveFlowRunner {
                         | AgentRunError::ArtifactReferenceRequired { .. },
                 },
             )
-            | Err(error @ Error::AgentHistory { .. }) => {
+            | Err(error @ Error::AgentHistory { .. })
+            | Err(error @ Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }) => {
                 let run = self.runs.get(run_id).await?;
-                return Err(plan_review_error(&run, error)?);
+                if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
+                    return Err(self.failed_run_error(&run).await?);
+                }
+                return Err(error);
             }
             Err(error) => return Err(error),
         };

@@ -250,6 +250,7 @@ impl RunnerExitEvidence {
                 RunFailure::SubscriptionRefreshFailed
             }
             Self::MicroVm(GuestExit::Code { code }) => RunFailure::RunnerExitCode { code },
+            Self::MicroVm(GuestExit::Failed { stage }) => RunFailure::RunnerStageFailed { stage },
             Self::MicroVm(GuestExit::Signal { .. } | GuestExit::Refused { .. }) => {
                 RunFailure::RunnerFailed
             }
@@ -2439,6 +2440,11 @@ impl RunLifecycle {
             RunState::Cancelling => RunTransition::Cancelled,
             RunState::Queued | RunState::Idle | RunState::Paused | RunState::WaitingForAccount => {
                 return Ok(current);
+            }
+            RunState::RecoveryBlocked
+                if matches!(current.run.failure, Some(RunFailure::RunnerStageFailed { .. })) =>
+            {
+                RunTransition::Failed(current.run.failure.clone().ok_or_else(persistence)?)
             }
             RunState::Preparing
             | RunState::Running

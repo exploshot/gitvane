@@ -2122,6 +2122,7 @@ enum Failure {
     GuestIoProtocol,
     GuestIoTimeout,
     TransportClose,
+    ExitProof,
 }
 
 enum RestoreCacheChange {
@@ -2659,6 +2660,34 @@ impl SessionRecords for FakeRecords {
                 .find(|row| row.session.session_id == id)
                 .expect("session record");
             row.oauth_revoked_at_ms = Some(1);
+            Ok(())
+        })
+    }
+
+    fn process_exited(
+        &self,
+        id: MicroVmSessionId,
+        expected_identity: String,
+        stopped_identity: String,
+    ) -> SessionFuture<()> {
+        let records = Arc::clone(&self.records);
+        let failure = self.failure;
+        Box::pin(async move {
+            if failure == Some(Failure::ExitProof) {
+                return Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Stop,
+                    session_id: id,
+                    cause: None,
+                });
+            }
+            let mut records = records.lock().expect("records");
+            let row = records
+                .iter_mut()
+                .find(|row| row.session.session_id == id)
+                .expect("session record");
+            assert_eq!(row.process_identity, expected_identity);
+            assert!(matches!(row.session.state, MicroVmState::Failed | MicroVmState::Stopping));
+            row.process_identity = stopped_identity;
             Ok(())
         })
     }
@@ -4517,6 +4546,113 @@ async fn failed_transport_shutdown_is_recorded_as_socket_residue() {
     assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn stopped_vm_recovers_without_scratch_while_host_remains_alive() {
+    let fixture = Fixture::new(Some(Failure::TransportClose));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    assert_eq!(record.session.state, MicroVmState::Stopping);
+    assert!(!Path::new(&record.scratch_path).parent().expect("session directory").exists());
+    let identity: serde_json::Value =
+        serde_json::from_str(&record.process_identity).expect("identity");
+    assert_eq!(identity["backend_exited"], true);
+    assert!(
+        agents::process_identity_live_json(identity["backend"].as_str().expect("backend"))
+            .expect("host remains alive")
+    );
+    let report = NativeSessionBackend.recover(record, RunAttempt::new(1)).expect("recover");
+    assert!(report.guest_stopped);
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+    let mut mismatched = record.clone();
+    mismatched.run_fence += 1;
+    assert!(matches!(
+        NativeSessionBackend.recover(&mismatched, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn failed_backend_stop_never_records_exit_proof_or_reclaims_scratch() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    fixture.stop_fails.store(true, Ordering::Release);
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    let identity: serde_json::Value =
+        serde_json::from_str(&record.process_identity).expect("identity");
+    assert_eq!(identity["backend_exited"], false);
+    assert!(Path::new(&record.scratch_path).is_file());
+    assert!(matches!(
+        NativeSessionBackend.recover(record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(Path::new(&record.scratch_path).is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn exit_proof_persistence_failure_retains_scratch_for_recovery() {
+    let fixture = Fixture::new(Some(Failure::ExitProof));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let error = session.stop(STOP_GRACE).await.expect_err("unpersisted exit");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert!(!residue.is_empty());
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::Record));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    let identity: serde_json::Value =
+        serde_json::from_str(&record.process_identity).expect("identity");
+    assert_eq!(identity["backend_exited"], false);
+    assert!(Path::new(&record.scratch_path).is_file());
+    assert!(matches!(
+        NativeSessionBackend.recover(record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(Path::new(&record.scratch_path).is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn exited_vm_recovery_refuses_replaced_scratch_directory_symlink() {
+    let fixture = Fixture::new(Some(Failure::TransportClose));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    let identity: serde_json::Value =
+        serde_json::from_str(&record.process_identity).expect("identity");
+    assert_eq!(identity["backend_exited"], true);
+    let session_path = Path::new(&record.scratch_path).parent().expect("session directory");
+    assert!(!session_path.exists());
+    let outside = fixture._root.path().join("outside-scratch");
+    fs::create_dir(&outside).expect("outside directory");
+    let sentinel = outside.join("sentinel");
+    fs::write(&sentinel, b"retained").expect("sentinel");
+    std::os::unix::fs::symlink(&outside, session_path).expect("replacement symlink");
+    assert!(matches!(
+        NativeSessionBackend.recover(record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(fs::symlink_metadata(session_path).expect("symlink metadata").is_symlink());
+    assert_eq!(fs::read(sentinel).expect("retained sentinel"), b"retained");
+}
+
 #[tokio::test]
 async fn stdout_frames_remain_complete_and_exit_sequence_is_later() {
     let fixture = Fixture::new_with_stream(None, STREAM_FRAME_COUNT);
@@ -4571,7 +4707,10 @@ async fn output_quota_emits_truncation_before_exit() {
     else {
         panic!("expected truncation");
     };
-    let SessionEvent::Exited { sequence: exit_sequence, outcome: GuestExit::Lost } = terminal
+    let SessionEvent::Exited {
+        sequence: exit_sequence,
+        outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+    } = terminal
     else {
         panic!("expected lost exit");
     };
@@ -4756,7 +4895,10 @@ async fn child_exit_without_guest_report_is_lost() {
         .await
         .expect("terminal deadline")
         .expect("terminal event");
-    assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    assert!(matches!(
+        event,
+        SessionEvent::Exited { outcome: GuestExit::Failed { stage: MicroVmStage::Stream }, .. }
+    ));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -4828,6 +4970,10 @@ async fn runner_recovery_retains_unproven_resources() {
     let fixture = Fixture::new(None);
     let run_id = fixture.spec.description().run_id;
     let description = fixture.spec.description().clone();
+    let initial_residue = TeardownResidue {
+        kind: ResidueKind::Socket,
+        identifier: format!("{}:original-close", description.session_id),
+    };
     fixture.records.lock().expect("records").push(MicroVmRecord {
         session: description,
         run_fence: FENCE,
@@ -4838,7 +4984,7 @@ async fn runner_recovery_retains_unproven_resources() {
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
-        residue: Vec::new(),
+        residue: vec![initial_residue.clone()],
     });
     let runner = MicroVmRunner::new(
         GuestArchitecture::X86_64,
@@ -4860,7 +5006,8 @@ async fn runner_recovery_retains_unproven_resources() {
     let records = fixture.records.lock().expect("records");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].session.state, MicroVmState::Preparing);
-    assert_eq!(records[0].residue.len(), 1);
+    assert_eq!(records[0].residue.len(), 2);
+    assert!(records[0].residue.contains(&initial_residue));
 }
 
 #[tokio::test]
@@ -7513,7 +7660,9 @@ async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() 
     tokio::time::timeout(INSPECTION_MONITOR_EXIT_DEADLINE, async {
         loop {
             if handle.cached_liveness_for_test()
-                == RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Lost))
+                == RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Failed {
+                    stage: MicroVmStage::Stream,
+                }))
             {
                 break;
             }
@@ -7811,7 +7960,10 @@ async fn worktree_revalidation_refusal_stops_session() {
     let terminal = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv()).await;
     ready_empty_frames.store(false, Ordering::Release);
     let terminal = terminal.expect("terminal deadline").expect("terminal event");
-    assert!(matches!(terminal, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    assert!(matches!(
+        terminal,
+        SessionEvent::Exited { outcome: GuestExit::Failed { stage: MicroVmStage::Mount }, .. }
+    ));
     assert!(ready_sequence.load(Ordering::Acquire) > FIRST_EVENT_SEQUENCE);
     assert!(ready_sequence.load(Ordering::Acquire) < REVALIDATION_OUTPUT_BYTES);
     assert!(checks.load(Ordering::Acquire) >= 1);
@@ -7907,7 +8059,10 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
         .await
         .expect("exit deadline")
         .expect("exit event");
-    assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    assert!(matches!(
+        event,
+        SessionEvent::Exited { outcome: GuestExit::Failed { stage: MicroVmStage::Stream }, .. }
+    ));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -8247,7 +8402,13 @@ async fn excess_egress_flows_report_refusals_and_only_stalled_replies_stop_sessi
         .expect("exit deadline")
         .expect("exit event");
         if early_backend_exit {
-            assert!(matches!(exit, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+            assert!(matches!(
+                exit,
+                SessionEvent::Exited {
+                    outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+                    ..
+                }
+            ));
         } else {
             assert!(matches!(
                 exit,
@@ -9421,7 +9582,10 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
                 last_sequence = sequence;
                 truncation = Some(dropped_bytes);
             }
-            SessionEvent::Exited { sequence, outcome: GuestExit::Lost } => {
+            SessionEvent::Exited {
+                sequence,
+                outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+            } => {
                 assert!(sequence > last_sequence);
                 break;
             }
@@ -9451,7 +9615,10 @@ async fn empty_guest_frames_on_unsupported_channels_fail_the_session() {
             .await
             .expect("terminal deadline")
             .expect("terminal event");
-        assert!(matches!(terminal, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+        assert!(matches!(
+            terminal,
+            SessionEvent::Exited { outcome: GuestExit::Failed { stage: MicroVmStage::Stream }, .. }
+        ));
         session.stop(STOP_GRACE).await.expect("stop");
         assert!(events.try_recv().is_err());
     }
@@ -9476,7 +9643,10 @@ async fn empty_guest_frame_flood_emits_truncation_and_lost_exit() {
     let SessionEvent::OutputFrameLimitExceeded { sequence: truncation_sequence } = truncated else {
         panic!("expected truncation");
     };
-    let SessionEvent::Exited { sequence: exit_sequence, outcome: GuestExit::Lost } = terminal
+    let SessionEvent::Exited {
+        sequence: exit_sequence,
+        outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+    } = terminal
     else {
         panic!("expected lost exit");
     };
@@ -9865,7 +10035,7 @@ async fn measured_cycle_captures_console_after_startup_failure() {
 }
 
 #[tokio::test]
-async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
+async fn measured_cycle_reports_owned_in_process_vm_after_stop_attempt() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
 
     let fixture = Fixture::new_with_stream(None, 0);
@@ -9882,7 +10052,14 @@ async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
     )
     .with_resource_probe(Arc::new(FixedMeasurementProbe))
     .expect("resource probe");
-    cycle.run().await.expect("measured cycle");
+    let outcome = cycle.run().await;
+    #[cfg(target_os = "macos")]
+    assert!(matches!(
+        outcome,
+        Err(measurement_harness::MeasurementError::Session(Error::MicroVmTeardown { .. }))
+    ));
+    #[cfg(not(target_os = "macos"))]
+    outcome.expect("measured cycle");
     let during = cycle.in_cycle_snapshot().expect("sample").expect("handshake sample");
     assert!(during.in_process_vm_active);
     assert!(cycle.in_process_vm_active().expect("owned VM state"));

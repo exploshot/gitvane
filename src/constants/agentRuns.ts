@@ -281,6 +281,7 @@ export const AGENT_RUN_COPY = {
   runnerLost: 'The agent runner was lost.',
   runnerFailed: 'The agent runner failed.',
   runnerExitCode: (code: number) => `The agent runner exited with code ${code}.`,
+  runnerStageFailed: (stage: string) => `The agent runner failed at ${stage}.`,
   outputInvalid: 'The agent output is invalid.',
   egressSocketStalled: 'An egress socket stalled.',
   limitAttemptsExhausted: 'Account limit retries were exhausted.',
@@ -462,7 +463,7 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
   sessionUnavailable: 'session', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
   inboxRelayExited: 'running', agentCliExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
-  runnerFailed: 'running', runnerExitCode: 'running', outputInvalid: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
+  runnerFailed: 'running', runnerExitCode: 'running', runnerStageFailed: 'running', outputInvalid: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
   stopUnconfirmed: 'stopping', persistence: 'saving',
 }
 export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CODE)
@@ -494,6 +495,9 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
   if (typeof failure === 'object' && 'stagedBundleMismatch' in failure) {
     const mismatch = failure.stagedBundleMismatch
     return `${AGENT_RUN_COPY.stagedBundleMismatch}: ${mismatch.path}; expected SHA-256 ${mismatch.expectedSha256} (${mismatch.expectedBytes} bytes), actual SHA-256 ${mismatch.actualSha256} (${mismatch.actualBytes} bytes).`
+  }
+  if (typeof failure === 'object' && 'runnerStageFailed' in failure) {
+    return AGENT_RUN_COPY.runnerStageFailed(failure.runnerStageFailed.stage)
   }
   if (typeof failure === 'object' && 'runnerExitCode' in failure) {
     return AGENT_RUN_COPY.runnerExitCode(failure.runnerExitCode.code)

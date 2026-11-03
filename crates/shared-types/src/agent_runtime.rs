@@ -4,7 +4,7 @@ use crate::{AgentProposalDraftRef, Worktree};
 use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use shared_errors::{
-    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, Error, Result,
+    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, Error, MicroVmStage, Result,
 };
 use specta::Type;
 use std::fmt;
@@ -414,6 +414,9 @@ pub enum RunFailure {
         actual_bytes: usize,
     },
     RunnerLost,
+    RunnerStageFailed {
+        stage: MicroVmStage,
+    },
     RunnerFailed,
     OutputInvalid {
         cause: Box<AgentRunOutputInvalidCause>,

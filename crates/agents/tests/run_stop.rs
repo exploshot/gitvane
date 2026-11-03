@@ -842,3 +842,21 @@ async fn vm_handle_refuses_isolation_mismatch() {
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
 }
+
+#[tokio::test]
+async fn failed_microvm_stage_survives_terminal_settlement() {
+    let mut observed = 0;
+    for stage in [
+        shared_errors::MicroVmStage::Stream,
+        shared_errors::MicroVmStage::Egress,
+        shared_errors::MicroVmStage::Mount,
+        shared_errors::MicroVmStage::Boot,
+    ] {
+        assert_eq!(
+            settle_vm_exit_failure(GuestExit::Failed { stage }).await,
+            RunFailure::RunnerStageFailed { stage }
+        );
+        observed += 1;
+    }
+    assert!(observed > 0);
+}

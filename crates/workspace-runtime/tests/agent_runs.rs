@@ -3846,15 +3846,13 @@ async fn recovery_blocked_run_with_unsettled_microvm_session_retains_capacity() 
 }
 
 #[cfg(target_os = "macos")]
-async fn stopped_microvm_session_releases_queued_local_task(cancel: bool) {
+async fn stopped_microvm_session_releases_queued_local_task(cancel: bool, failure: RunFailure) {
     const GUEST_SETUP_STAGE_TEST_SUFFIX: &str = "69-1";
     let fixture = microvm_fixture().await;
     let original = blocked_microvm_without_session_record(&fixture).await;
     let (blocked, step) = apply_run_transition(
         &original,
-        &RunTransition::RecoveryBlocked(RunFailure::InboxRelayExited {
-            reason: Some(RelayEndReason::Eof),
-        }),
+        &RunTransition::RecoveryBlocked(failure.clone()),
         original.run.updated_at_ms,
     )
     .expect("inbox recovery failure");
@@ -3968,10 +3966,7 @@ async fn stopped_microvm_session_releases_queued_local_task(cancel: bool) {
         assert_eq!(report.blocked, 0);
         let settled = store.get_agent_run(blocked.run.run_id).await.expect("settled run");
         assert_eq!(settled.run.state, RunState::Failed);
-        assert_eq!(
-            settled.run.failure,
-            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
-        );
+        assert_eq!(settled.run.failure, Some(failure));
     }
     let stopped = store
         .get_microvm_record(session_id)
@@ -3989,13 +3984,21 @@ async fn stopped_microvm_session_releases_queued_local_task(cancel: bool) {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn stopping_microvm_recovery_settles_and_admits_local_task() {
-    stopped_microvm_session_releases_queued_local_task(false).await;
+    stopped_microvm_session_releases_queued_local_task(
+        false,
+        RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) },
+    )
+    .await;
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn stopping_microvm_cancel_settles_and_admits_local_task() {
-    stopped_microvm_session_releases_queued_local_task(true).await;
+    stopped_microvm_session_releases_queued_local_task(
+        true,
+        RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) },
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -14718,4 +14721,14 @@ async fn restarted_reconciliation_releases_unread_output_of_cancelled_runs() {
     })
     .await
     .expect("test operation deadline");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn stopped_microvm_recovery_preserves_runner_stage_failure() {
+    stopped_microvm_session_releases_queued_local_task(
+        false,
+        RunFailure::RunnerStageFailed { stage: shared_errors::MicroVmStage::Stream },
+    )
+    .await;
 }

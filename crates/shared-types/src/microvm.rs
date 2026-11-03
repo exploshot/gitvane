@@ -196,6 +196,7 @@ pub enum GuestExit {
     Signal { signal: i32 },
     Refused { reason: MicroVmRefusal },
     SubscriptionRefreshFailed,
+    Failed { stage: MicroVmStage },
     Lost,
 }
 

@@ -178,6 +178,8 @@ struct PersistedRecoveryIdentity {
     session_id: String,
     run_fence: u64,
     backend: String,
+    #[serde(default)]
+    backend_exited: bool,
 }
 
 const OUTPUT_READER_NAME: &str = "gitvane-vm-output";
@@ -1417,6 +1419,12 @@ pub trait SessionRecords: Send + Sync {
         next: MicroVmState,
     ) -> SessionFuture<()>;
     fn process_identity(&self, id: MicroVmSessionId, identity: String) -> SessionFuture<()>;
+    fn process_exited(
+        &self,
+        id: MicroVmSessionId,
+        expected_identity: String,
+        stopped_identity: String,
+    ) -> SessionFuture<()>;
     fn profile_revoked(&self, id: MicroVmSessionId) -> SessionFuture<()>;
     fn residue(&self, id: MicroVmSessionId, items: Vec<TeardownResidue>) -> SessionFuture<()>;
     fn record(&self, id: MicroVmSessionId) -> SessionFuture<Option<MicroVmRecord>>;
@@ -1452,6 +1460,18 @@ impl SessionRecords for SqlSessionRecords {
     fn process_identity(&self, id: MicroVmSessionId, identity: String) -> SessionFuture<()> {
         let store = Arc::clone(&self.store);
         Box::pin(async move { store.record_microvm_process_identity(id, identity).await })
+    }
+
+    fn process_exited(
+        &self,
+        id: MicroVmSessionId,
+        expected_identity: String,
+        stopped_identity: String,
+    ) -> SessionFuture<()> {
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            store.record_microvm_process_exited(id, expected_identity, stopped_identity).await
+        })
     }
 
     fn profile_revoked(&self, id: MicroVmSessionId) -> SessionFuture<()> {
@@ -2208,6 +2228,7 @@ impl MicroVmSession {
                 session_id: spec.description.session_id.as_str().to_owned(),
                 run_fence: spec.fence.get(),
                 backend: backend_identity,
+                backend_exited: false,
             }) {
                 Ok(identity) => identity,
                 Err(_) => {
@@ -2265,6 +2286,7 @@ impl MicroVmSession {
                 session_id: spec.description.session_id.as_str().to_owned(),
                 run_fence: spec.fence.get(),
                 backend: identity,
+                backend_exited: false,
             }) {
                 Ok(identity) => identity,
                 Err(_) => {
@@ -3051,7 +3073,11 @@ impl MicroVmSession {
                             Ok(exit) => exit,
                             Err(error) => break Err(error),
                         };
-                        *exit = Some(if residue { GuestExit::Lost } else { outcome });
+                        *exit = Some(if residue {
+                            GuestExit::Failed { stage: MicroVmStage::Stream }
+                        } else {
+                            outcome
+                        });
                         break Ok(!residue);
                     }
                     Ok((event, _)) => {
@@ -3063,11 +3089,13 @@ impl MicroVmSession {
                 }
             };
             let failed_cli = !matches!(result, Ok(true));
-            let recorded = if failed_cli {
-                lock(&inner.exit, &inner.description.session_id)
-                    .map(|mut exit| *exit = Some(GuestExit::Lost))
-            } else {
-                Ok(())
+            let recorded = match &result {
+                Err(error) => lock(&inner.exit, &inner.description.session_id).map(|mut exit| {
+                    if exit.is_none() {
+                        *exit = Some(failed_guest_exit(error, MicroVmStage::Stream));
+                    }
+                }),
+                Ok(_) => Ok(()),
             };
             let runtime_handle = inner.runtime.clone();
             let _stop = runtime_handle.spawn(async move {
@@ -3326,7 +3354,7 @@ async fn monitor(
     let mut egress_flows: BTreeMap<u64, Arc<EgressFlow>> = BTreeMap::new();
     let mut worktree_scans = tokio::task::JoinSet::new();
     let mut next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
-    let _outcome = loop {
+    let outcome = loop {
         if *stopped.borrow() {
             return;
         }
@@ -3480,14 +3508,9 @@ async fn monitor(
             }
         }
     };
-    let terminal = match _outcome.as_ref().err().map(Error::root_cause) {
-        Some(Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. }) => {
-            GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }
-        }
-        Some(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
-            GuestExit::SubscriptionRefreshFailed
-        }
-        _ => GuestExit::Lost,
+    let terminal = match &outcome {
+        Ok(_) => GuestExit::Failed { stage: MicroVmStage::Stream },
+        Err(error) => failed_guest_exit(error, MicroVmStage::Stream),
     };
     let recorded = lock(&inner.exit, &inner.description.session_id).map(|mut slot| {
         let missing = slot.is_none();
@@ -3499,10 +3522,25 @@ async fn monitor(
         missing
     });
     let failure = match recorded {
-        Ok(missing) => _outcome.is_err() || missing,
+        Ok(missing) => outcome.is_err() || missing,
         Err(_) => true,
     };
     let _ = stop_inner_with_failure(&inner, DEFAULT_STOP_GRACE, failure).await;
+}
+
+fn failed_guest_exit(error: &Error, stage: MicroVmStage) -> GuestExit {
+    match error.root_cause() {
+        Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. } => {
+            GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }
+        }
+        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
+            GuestExit::SubscriptionRefreshFailed
+        }
+        Error::MicroVmRefused { stage, .. } | Error::MicroVmFailed { stage, .. } => {
+            GuestExit::Failed { stage: *stage }
+        }
+        _ => GuestExit::Failed { stage },
+    }
 }
 
 fn complete_egress_refusal(
@@ -3975,7 +4013,10 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
             .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?;
         if matches!(
             exit,
-            GuestExit::Lost | GuestExit::Refused { .. } | GuestExit::SubscriptionRefreshFailed
+            GuestExit::Lost
+                | GuestExit::Failed { .. }
+                | GuestExit::Refused { .. }
+                | GuestExit::SubscriptionRefreshFailed
         ) {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
@@ -4187,7 +4228,7 @@ async fn stop_inner_with_failure(
         residue.push(residue_item(ResidueKind::Record, id));
     }
     let backend = Arc::clone(&inner.backend);
-    let backend_exit = tokio::task::spawn_blocking(move || backend.stop(grace))
+    let backend_exit = tokio::task::spawn_blocking(move || stop_backend(&backend, grace))
         .await
         .map_err(|_| failed(MicroVmStage::Stop, id))
         .and_then(|result| result);
@@ -4202,7 +4243,13 @@ async fn stop_inner_with_failure(
     if !guest_stopped && exit_send_failed {
         residue.push(residue_step(ResidueKind::Socket, id, EXIT_REQUEST_RESIDUE));
     }
-    if guest_stopped {
+    #[cfg(target_os = "macos")]
+    let cleanup_permitted =
+        persist_backend_exit(inner.services.records.as_ref(), id, guest_stopped, &mut residue)
+            .await;
+    #[cfg(not(target_os = "macos"))]
+    let cleanup_permitted = guest_stopped;
+    if cleanup_permitted {
         lock(&inner.artifacts, id)?.take();
         release_base_view_lease(id);
         let worktree_valid =
@@ -4227,7 +4274,7 @@ async fn stop_inner_with_failure(
             residue.push(residue_item(ResidueKind::VirtioFsProcess, id));
         }
     }
-    let (overlay_removed, mounts_released, scratch_usage) = if guest_stopped {
+    let (overlay_removed, mounts_released, scratch_usage) = if cleanup_permitted {
         let scratch = lock(&inner.scratch, id)?.take();
         let scratch_usage = match scratch.as_ref() {
             Some(layer) => scratch_usage(layer.used_bytes()),
@@ -4309,6 +4356,49 @@ fn report_result(report: TeardownReport) -> Result<TeardownReport> {
     }
 }
 
+fn stop_backend(backend: &BackendHandle, grace: Duration) -> Result<GuestExit> {
+    let exit = backend.stop(grace)?;
+    #[cfg(target_os = "macos")]
+    if backend.in_process_vm_active()? {
+        return Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stop,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        });
+    }
+    Ok(exit)
+}
+
+#[cfg(target_os = "macos")]
+async fn persist_backend_exit(
+    records: &dyn SessionRecords,
+    id: &MicroVmSessionId,
+    stopped: bool,
+    residue: &mut Vec<TeardownResidue>,
+) -> bool {
+    if !stopped {
+        return false;
+    }
+    match record_backend_exited(records, id).await {
+        Ok(()) => true,
+        Err(_) => {
+            residue.push(residue_item(ResidueKind::Record, id));
+            false
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn record_backend_exited(records: &dyn SessionRecords, id: &MicroVmSessionId) -> Result<()> {
+    let record = records.record(id.clone()).await?.ok_or_else(|| failed(MicroVmStage::Stop, id))?;
+    if record.process_identity == format!("{RECORD_IDENTITY_PREFIX}{id}") {
+        return Ok(());
+    }
+    let mut identity = macos_recovery_identity(&record, id)?;
+    identity.backend_exited = true;
+    let stopped = serde_json::to_string(&identity).map_err(|_| failed(MicroVmStage::Stop, id))?;
+    records.process_exited(id.clone(), record.process_identity, stopped).await
+}
+
 fn clean(report: &TeardownReport) -> bool {
     report.guest_stopped
         && report.sidecars_reaped
@@ -4333,7 +4423,7 @@ async fn stop_without_record_state(
 ) -> Result<()> {
     if let Some(backend) = backend {
         let session_id = id.clone();
-        tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
+        tokio::task::spawn_blocking(move || stop_backend(&backend, DEFAULT_STOP_GRACE))
             .await
             .map_err(|_| failed(MicroVmStage::Stop, &session_id))??;
     }
@@ -4399,10 +4489,11 @@ impl StartupGuard {
         }
         if let Some(backend) = backend {
             let backend = Arc::clone(backend);
-            let stopped = tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
-                .await
-                .map_err(|_| failed(MicroVmStage::Stop, id))
-                .and_then(|result| result);
+            let stopped =
+                tokio::task::spawn_blocking(move || stop_backend(&backend, DEFAULT_STOP_GRACE))
+                    .await
+                    .map_err(|_| failed(MicroVmStage::Stop, id))
+                    .and_then(|result| result);
             match stopped {
                 Ok(_) => backend_stopped = true,
                 Err(Error::MicroVmTeardown { residue: items, .. }) => {
@@ -4421,10 +4512,16 @@ impl StartupGuard {
         if !backend_stopped && stdin_send_failed {
             residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
         }
-        if !backend_stopped {
+        #[cfg(target_os = "macos")]
+        let cleanup_permitted =
+            persist_backend_exit(services.records.as_ref(), id, backend_stopped, &mut residue)
+                .await;
+        #[cfg(not(target_os = "macos"))]
+        let cleanup_permitted = backend_stopped;
+        if !cleanup_permitted {
             retain_base_view_lease(id, self.base_view_lease.clone());
         }
-        if backend_stopped {
+        if cleanup_permitted {
             if !matches!(share.as_mut().map(WorktreeShare::discard_unstarted), Some(Ok(()))) {
                 residue.push(residue_item(ResidueKind::Overlay, id));
             }
@@ -4870,19 +4967,25 @@ fn macos_unproven_process(id: &MicroVmSessionId) -> Error {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_recovery_identity(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<String> {
+fn macos_recovery_identity(
+    record: &MicroVmRecord,
+    id: &MicroVmSessionId,
+) -> Result<PersistedRecoveryIdentity> {
     let identity: PersistedRecoveryIdentity =
         serde_json::from_str(&record.process_identity).map_err(|_| macos_unproven_process(id))?;
     if identity.session_id != id.as_str() || identity.run_fence != record.run_fence {
         return Err(macos_unproven_process(id));
     }
-    Ok(identity.backend)
+    Ok(identity)
 }
 
 #[cfg(target_os = "macos")]
 fn macos_process_exited(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<bool> {
     let identity = macos_recovery_identity(record, id)?;
-    macos_backend_process_exited(&identity, id)
+    if identity.backend_exited {
+        return Ok(true);
+    }
+    macos_backend_process_exited(&identity.backend, id)
 }
 
 #[cfg(target_os = "macos")]
@@ -5948,6 +6051,7 @@ impl AgentRunner for MicroVmRunner {
                     }
                     Ok(report) => {
                         let mut items = report.residue;
+                        retain_recorded_residue(&mut items, &record.residue);
                         if items.is_empty() {
                             items.push(residue_item(
                                 ResidueKind::Record,
@@ -5959,6 +6063,7 @@ impl AgentRunner for MicroVmRunner {
                     }
                     Err(Error::MicroVmTeardown { residue: items, .. }) => {
                         let mut items = items;
+                        retain_recorded_residue(&mut items, &record.residue);
                         if items.is_empty() {
                             items.push(residue_item(
                                 ResidueKind::Record,
@@ -6002,6 +6107,14 @@ impl AgentRunner for MicroVmRunner {
             }
             Ok(())
         })
+    }
+}
+
+fn retain_recorded_residue(items: &mut Vec<TeardownResidue>, recorded: &[TeardownResidue]) {
+    for item in recorded {
+        if !items.contains(item) {
+            items.push(item.clone());
+        }
     }
 }
 

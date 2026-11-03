@@ -432,16 +432,15 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             return Err(invalid());
         }
     }
-    if let Some(window) = &snapshot.build_window {
-        if window.programme_id != programme.id
+    if let Some(window) = &snapshot.build_window
+        && (window.programme_id != programme.id
             || !id_ok(&window.zone)
             || !text_ok(&window.local_start, MAX_ID_BYTES)
             || window.local_end.as_ref().is_some_and(|end| !text_ok(end, MAX_ID_BYTES))
             || window.days.iter().any(|day| !(MIN_WEEKDAY..=MAX_WEEKDAY).contains(day))
-            || window.days.iter().copied().collect::<HashSet<_>>().len() != window.days.len()
-        {
-            return Err(invalid());
-        }
+            || window.days.iter().copied().collect::<HashSet<_>>().len() != window.days.len())
+    {
+        return Err(invalid());
     }
     Ok(())
 }

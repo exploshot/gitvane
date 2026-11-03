@@ -47,6 +47,7 @@ pub mod preview;
 pub mod preview_adapter;
 pub mod preview_configuration;
 pub mod preview_mapping;
+pub mod programme;
 pub mod pull_request_inbox_sweep;
 pub mod reads;
 pub mod recent_repositories;

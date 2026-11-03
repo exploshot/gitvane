@@ -1,0 +1,399 @@
+use shared_errors::{Error, ProgrammeRejection};
+use shared_types::programme::{
+    Programme, ProgrammeApproval, ProgrammeBucket, ProgrammeBuildWindow, ProgrammeCiStatus,
+    ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr,
+    ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption,
+    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProviderPrIdentity,
+};
+use workspace_runtime::programme::analyse_programme;
+
+fn pr(id: &str, status: ProgrammePrStatus) -> ProgrammePr {
+    ProgrammePr {
+        id: id.to_owned(),
+        programme_id: "programme".to_owned(),
+        key: id.to_owned(),
+        source: ProgrammePrSource::Provider {
+            identity: ProviderPrIdentity {
+                provider_account_id: "provider".to_owned(),
+                repository_remote_id: "remote".to_owned(),
+                remote_pull_request_id: id.to_owned(),
+            },
+        },
+        repository_id: "repository".to_owned(),
+        repository_state: ProgrammeRepositoryState::Available,
+        group_id: "group".to_owned(),
+        title: id.to_owned(),
+        stack_id: None,
+        stack_position: None,
+        status,
+        ci: ProgrammeCiStatus::Green,
+        content_hash: "hash".to_owned(),
+        steps: Vec::new(),
+        verify_checks: Vec::new(),
+        size: ProgrammeSize::M,
+        estimated_minutes: Some(30),
+        updated_at_ms: 0,
+    }
+}
+
+fn snapshot(prs: Vec<ProgrammePr>) -> ProgrammeSnapshot {
+    ProgrammeSnapshot {
+        programme: Programme {
+            id: "programme".to_owned(),
+            title: "Programme".to_owned(),
+            revision: 1,
+            content_hash: "hash".to_owned(),
+            repository_ids: vec!["repository".to_owned(), "repository-two".to_owned()],
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        },
+        groups: vec![ProgrammeGroup {
+            id: "group".to_owned(),
+            programme_id: "programme".to_owned(),
+            label: "Group".to_owned(),
+            order: 0,
+        }],
+        prs,
+        dependencies: Vec::new(),
+        questions: Vec::new(),
+        decisions: Vec::new(),
+        approvals: Vec::new(),
+        read_marks: Vec::new(),
+        build_window: Some(ProgrammeBuildWindow {
+            programme_id: "programme".to_owned(),
+            zone: "Europe/Berlin".to_owned(),
+            local_start: "23:00".to_owned(),
+            local_end: None,
+            days: vec![0],
+            enabled: true,
+        }),
+    }
+}
+
+fn edge(from: &str, to: &str, kind: ProgrammeDependencyKind) -> ProgrammeDependency {
+    ProgrammeDependency {
+        programme_id: "programme".to_owned(),
+        from_pr_id: from.to_owned(),
+        to_pr_id: to.to_owned(),
+        kind,
+        evidence: None,
+    }
+}
+
+fn approve(snapshot: &mut ProgrammeSnapshot, id: &str) {
+    snapshot.approvals.push(ProgrammeApproval {
+        pr_id: id.to_owned(),
+        approved_content_hash: "hash".to_owned(),
+        approved_by: "reviewer".to_owned(),
+        approved_at_ms: 0,
+        decision_ids: Vec::new(),
+    });
+}
+
+fn bucket_ids(snapshot: &ProgrammeSnapshot, kind: ProgrammeBucket) -> Vec<String> {
+    let analysis = analyse_programme(snapshot, None).expect("analysis");
+    analysis.board.into_iter().find(|group| group.bucket == kind).expect("bucket").pr_ids
+}
+
+#[test]
+fn groups_every_status_and_unanswered_required_question() {
+    let mut data = snapshot(vec![
+        pr("running", ProgrammePrStatus::InProgress),
+        pr("answer", ProgrammePrStatus::WaitsYou),
+        pr("fix", ProgrammePrStatus::NeedsFix),
+        pr("ready", ProgrammePrStatus::ReadyMerge),
+        pr("approve", ProgrammePrStatus::NotStarted),
+        pr("merged", ProgrammePrStatus::Merged),
+        pr("question", ProgrammePrStatus::NotStarted),
+        pr("blocked", ProgrammePrStatus::NotStarted),
+    ]);
+    data.dependencies.push(edge("merged", "blocked", ProgrammeDependencyKind::Production));
+    data.dependencies.push(edge("approve", "blocked", ProgrammeDependencyKind::Production));
+    data.questions.push(ProgrammeQuestion {
+        id: "question-id".to_owned(),
+        programme_id: "programme".to_owned(),
+        pr_id: Some("question".to_owned()),
+        prompt: "Scope?".to_owned(),
+        options: vec![ProgrammeQuestionOption { id: "yes".to_owned(), label: "Yes".to_owned() }],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: "question-hash".to_owned(),
+    });
+    approve(&mut data, "ready");
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    assert_eq!(analysis.board.len(), 5);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsAnswer), vec!["answer", "question"]);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), vec!["approve"]);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), vec!["ready"]);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::Waiting), vec!["fix", "blocked"]);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::InProgress), vec!["running"]);
+    let total: usize = analysis.board.iter().map(|group| group.pr_ids.len()).sum();
+    assert_eq!(total, 7);
+    assert!(analysis.board.iter().all(|group| !group.pr_ids.contains(&"merged".to_owned())));
+    assert_eq!(analysis.graph.nodes.len(), 8);
+}
+
+#[test]
+fn current_decision_clears_question_but_stale_decision_does_not() {
+    let mut data = snapshot(vec![pr("question", ProgrammePrStatus::NotStarted)]);
+    data.questions.push(ProgrammeQuestion {
+        id: "question-id".to_owned(),
+        programme_id: "programme".to_owned(),
+        pr_id: Some("question".to_owned()),
+        prompt: "Scope?".to_owned(),
+        options: vec![ProgrammeQuestionOption { id: "yes".to_owned(), label: "Yes".to_owned() }],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: "new-hash".to_owned(),
+    });
+    data.decisions.push(ProgrammeDecision {
+        question_id: "question-id".to_owned(),
+        option_id: "yes".to_owned(),
+        note: None,
+        answered_by: "reviewer".to_owned(),
+        answered_at_ms: 0,
+        question_content_hash: "old-hash".to_owned(),
+    });
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsAnswer), vec!["question"]);
+    data.decisions[0].question_content_hash = "new-hash".to_owned();
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), vec!["question"]);
+}
+
+#[test]
+fn blocking_cycle_reports_only_involved_edges() {
+    let mut data = snapshot(vec![
+        pr("a", ProgrammePrStatus::NotStarted),
+        pr("b", ProgrammePrStatus::NotStarted),
+        pr("c", ProgrammePrStatus::NotStarted),
+    ]);
+    data.dependencies = vec![
+        edge("a", "b", ProgrammeDependencyKind::Production),
+        edge("b", "a", ProgrammeDependencyKind::Production),
+        edge("b", "c", ProgrammeDependencyKind::Production),
+        edge("c", "a", ProgrammeDependencyKind::Relates),
+    ];
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    let cycle = analysis.graph.blocking_cycle.expect("typed cycle");
+    assert_eq!(cycle.edges.len(), 2);
+    assert_eq!(cycle.edges[0].from_pr_id, "a");
+    assert_eq!(cycle.edges[1].from_pr_id, "b");
+    assert!(analysis.graph.critical_path.is_none());
+    assert_eq!(analysis.graph.blocking_edges.len(), 3);
+    assert_eq!(analysis.graph.relates_edges.len(), 1);
+}
+
+#[test]
+fn reason_counts_unique_descendants_and_eligible_children() {
+    let mut data = snapshot(vec![
+        pr("a", ProgrammePrStatus::NotStarted),
+        pr("b", ProgrammePrStatus::NotStarted),
+        pr("c", ProgrammePrStatus::NotStarted),
+        pr("d", ProgrammePrStatus::NotStarted),
+        pr("e", ProgrammePrStatus::NotStarted),
+    ]);
+    data.prs[0].size = ProgrammeSize::L;
+    data.prs[0].estimated_minutes = Some(75);
+    data.dependencies = vec![
+        edge("a", "b", ProgrammeDependencyKind::Production),
+        edge("a", "c", ProgrammeDependencyKind::Production),
+        edge("a", "d", ProgrammeDependencyKind::Production),
+        edge("a", "e", ProgrammeDependencyKind::Production),
+        edge("b", "e", ProgrammeDependencyKind::Production),
+        edge("a", "b", ProgrammeDependencyKind::Production),
+    ];
+    data.dependencies[5].evidence = Some("declared".to_owned());
+    for id in ["b", "c", "d", "e"] {
+        approve(&mut data, id);
+    }
+    let analysis = analyse_programme(&data, Some("a")).expect("analysis");
+    assert_eq!(analysis.next.len(), 5);
+    let root = &analysis.next[0];
+    assert_eq!(root.pr_id, "a");
+    assert_eq!(root.reason.unblocked_count, 4);
+    assert_eq!(root.reason.unblocked_keys, ["b", "c", "d"]);
+    assert_eq!(root.reason.eligible_descendant_count, 3);
+    assert_eq!(root.reason.size, ProgrammeSize::L);
+    assert_eq!(root.reason.estimated_minutes, Some(75));
+    assert_eq!(root.reason.context_switch_cost, 0);
+    assert_eq!(analysis.graph.blocking_edges.len(), 5);
+    assert_eq!(analysis.graph.blocking_edges[0].evidence.as_deref(), Some("declared"));
+}
+
+#[test]
+fn ranking_ties_are_deterministic_and_unknown_minutes_last() {
+    let mut data = snapshot(vec![
+        pr("z", ProgrammePrStatus::NotStarted),
+        pr("a", ProgrammePrStatus::NotStarted),
+        pr("c", ProgrammePrStatus::NotStarted),
+        pr("b", ProgrammePrStatus::NotStarted),
+        pr("d", ProgrammePrStatus::NotStarted),
+        pr("e", ProgrammePrStatus::NotStarted),
+    ]);
+    data.prs[0].estimated_minutes = None;
+    data.prs[1].estimated_minutes = Some(10);
+    data.prs[2].estimated_minutes = Some(20);
+    data.prs[3].estimated_minutes = Some(20);
+    data.prs[4].estimated_minutes = Some(20);
+    data.prs[5].estimated_minutes = Some(20);
+    let first = analyse_programme(&data, None).expect("first");
+    data.prs.reverse();
+    let second = analyse_programme(&data, None).expect("second");
+    let first_ids: Vec<_> = first.next.iter().map(|item| item.pr_id.as_str()).collect();
+    let second_ids: Vec<_> = second.next.iter().map(|item| item.pr_id.as_str()).collect();
+    assert_eq!(first_ids.len(), 5);
+    assert_eq!(first_ids, ["a", "b", "c", "d", "e"]);
+    assert_eq!(first_ids, second_ids);
+}
+
+#[test]
+fn bucket_priority_precedes_descendants_and_minutes() {
+    let mut data = snapshot(vec![
+        pr("answer", ProgrammePrStatus::WaitsYou),
+        pr("approval", ProgrammePrStatus::NotStarted),
+        pr("ready", ProgrammePrStatus::ReadyMerge),
+        pr("waiting", ProgrammePrStatus::NeedsFix),
+        pr("child", ProgrammePrStatus::Merged),
+    ]);
+    data.prs[0].estimated_minutes = None;
+    data.prs[1].estimated_minutes = Some(100);
+    data.prs[2].estimated_minutes = Some(1);
+    data.dependencies.push(edge("waiting", "child", ProgrammeDependencyKind::Production));
+    approve(&mut data, "ready");
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    let ids: Vec<_> = analysis.next.iter().map(|item| item.pr_id.as_str()).collect();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(ids, ["answer", "approval", "ready", "waiting"]);
+}
+
+#[test]
+fn context_cost_precedes_group_order() {
+    let mut data = snapshot(vec![
+        pr("current", ProgrammePrStatus::Merged),
+        pr("same-group", ProgrammePrStatus::NotStarted),
+        pr("same-repository", ProgrammePrStatus::NotStarted),
+    ]);
+    data.groups[0].order = 1;
+    data.groups.push(ProgrammeGroup {
+        id: "earlier".to_owned(),
+        programme_id: "programme".to_owned(),
+        label: "Earlier".to_owned(),
+        order: 0,
+    });
+    data.prs[1].repository_id = "repository-two".to_owned();
+    data.prs[2].group_id = "earlier".to_owned();
+    let analysis = analyse_programme(&data, Some("current")).expect("analysis");
+    assert_eq!(analysis.next.len(), 2);
+    assert_eq!(analysis.next[0].pr_id, "same-group");
+    assert_eq!(analysis.next[0].reason.context_switch_cost, 1);
+    assert_eq!(analysis.next[1].pr_id, "same-repository");
+    assert_eq!(analysis.next[1].reason.context_switch_cost, 2);
+    assert_eq!(analysis.graph.lanes.len(), 2);
+    assert_eq!(analysis.graph.lanes[0].id, "earlier");
+    let without_context = analyse_programme(&data, None).expect("without context");
+    assert_eq!(without_context.next.len(), 2);
+    assert_eq!(without_context.next[0].pr_id, "same-repository");
+}
+
+#[test]
+fn eligible_descendants_break_equal_transitive_counts() {
+    let mut data = snapshot(vec![
+        pr("a", ProgrammePrStatus::NotStarted),
+        pr("b", ProgrammePrStatus::NotStarted),
+        pr("a-child", ProgrammePrStatus::NotStarted),
+        pr("b-child", ProgrammePrStatus::NotStarted),
+    ]);
+    data.dependencies = vec![
+        edge("a", "a-child", ProgrammeDependencyKind::Production),
+        edge("b", "b-child", ProgrammeDependencyKind::Production),
+    ];
+    approve(&mut data, "b-child");
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    assert_eq!(analysis.next.len(), 4);
+    assert_eq!(analysis.next[0].pr_id, "b");
+    assert_eq!(analysis.next[0].reason.unblocked_count, 1);
+    assert_eq!(analysis.next[0].reason.eligible_descendant_count, 1);
+    assert_eq!(analysis.next[1].pr_id, "a");
+    assert_eq!(analysis.next[1].reason.eligible_descendant_count, 0);
+}
+
+#[test]
+fn final_tie_uses_provider_identity_instead_of_display_key() {
+    let mut data = snapshot(vec![
+        pr("display-z", ProgrammePrStatus::NotStarted),
+        pr("display-a", ProgrammePrStatus::NotStarted),
+    ]);
+    if let ProgrammePrSource::Provider { identity } = &mut data.prs[0].source {
+        identity.remote_pull_request_id = "remote-a".to_owned();
+    }
+    if let ProgrammePrSource::Provider { identity } = &mut data.prs[1].source {
+        identity.remote_pull_request_id = "remote-z".to_owned();
+    }
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    assert_eq!(analysis.next.len(), 2);
+    assert_eq!(analysis.next[0].pr_id, "display-z");
+    assert_eq!(analysis.next[1].pr_id, "display-a");
+}
+
+#[test]
+fn cross_repository_stack_is_typed_refusal() {
+    let mut data = snapshot(vec![
+        pr("a", ProgrammePrStatus::NotStarted),
+        pr("b", ProgrammePrStatus::NotStarted),
+    ]);
+    data.prs[0].stack_id = Some("stack".to_owned());
+    data.prs[0].stack_position = Some(0);
+    data.prs[1].stack_id = Some("stack".to_owned());
+    data.prs[1].stack_position = Some(1);
+    data.prs[1].repository_id = "repository-two".to_owned();
+    data.dependencies.push(edge("a", "b", ProgrammeDependencyKind::Stack));
+    assert!(matches!(
+        analyse_programme(&data, None),
+        Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack { .. } })
+    ));
+    data.dependencies[0].kind = ProgrammeDependencyKind::Production;
+    assert!(analyse_programme(&data, None).is_ok());
+    data.dependencies[0].kind = ProgrammeDependencyKind::Relates;
+    assert!(analyse_programme(&data, None).is_ok());
+}
+
+#[test]
+fn critical_path_counts_minutes_and_flags_unknown_nodes() {
+    let mut data = snapshot(vec![
+        pr("a", ProgrammePrStatus::NotStarted),
+        pr("b", ProgrammePrStatus::NotStarted),
+        pr("c", ProgrammePrStatus::NotStarted),
+    ]);
+    data.prs[0].estimated_minutes = Some(40);
+    data.prs[1].estimated_minutes = None;
+    data.prs[2].estimated_minutes = Some(20);
+    data.dependencies = vec![
+        edge("a", "b", ProgrammeDependencyKind::Production),
+        edge("b", "c", ProgrammeDependencyKind::Production),
+        edge("a", "c", ProgrammeDependencyKind::Relates),
+    ];
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    let path = analysis.graph.critical_path.expect("path");
+    assert_eq!(path.pr_ids.len(), 3);
+    assert_eq!(path.pr_ids, ["a", "b", "c"]);
+    assert_eq!(path.edges.len(), 2);
+    assert_eq!(path.minutes, 60);
+    assert_eq!(path.unknown_minute_pr_ids, ["b"]);
+}
+
+#[test]
+fn missing_repository_remains_typed_and_preserves_prs() {
+    let mut data = snapshot(vec![pr("a", ProgrammePrStatus::NotStarted)]);
+    data.prs[0].repository_state = ProgrammeRepositoryState::Unavailable {
+        reason: shared_types::repository_unavailable::RepositoryUnavailableReason::Missing,
+    };
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    assert_eq!(analysis.graph.nodes.len(), 1);
+    assert_eq!(analysis.unavailable_repositories.len(), 1);
+    assert_eq!(analysis.unavailable_repositories[0].repository_id, "repository");
+    assert_eq!(
+        analysis.unavailable_repositories[0].reason,
+        shared_types::repository_unavailable::RepositoryUnavailableReason::Missing
+    );
+}

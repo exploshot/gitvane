@@ -25,6 +25,7 @@ pub mod local_review_thread_commands;
 pub mod oauth_commands;
 pub mod platform_commands;
 pub mod preview_commands;
+pub mod programme_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
@@ -278,6 +279,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             saved_pr_view_commands::reorder_saved_pr_views,
             saved_pr_view_commands::preview_saved_pr_view_matches,
             saved_pr_view_commands::list_saved_pr_view_matches,
+            programme_commands::programme_show,
             review_draft_commands::save_review_draft,
             review_draft_commands::delete_draft_comment,
             review_draft_commands::discard_review_draft,

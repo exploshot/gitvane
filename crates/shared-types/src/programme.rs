@@ -148,7 +148,7 @@ pub struct ProgrammePr {
     pub updated_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum ProgrammeDependencyKind {
     Stack,
@@ -240,4 +240,84 @@ pub struct ProgrammeSnapshot {
     pub approvals: Vec<ProgrammeApproval>,
     pub read_marks: Vec<ProgrammeReadMark>,
     pub build_window: Option<ProgrammeBuildWindow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgrammeBucket {
+    NeedsAnswer,
+    NeedsApproval,
+    ReadyToBuild,
+    Waiting,
+    InProgress,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeBoardGroup {
+    pub bucket: ProgrammeBucket,
+    pub pr_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeRankReason {
+    pub unblocked_keys: Vec<String>,
+    pub unblocked_count: usize,
+    pub eligible_descendant_count: usize,
+    pub size: ProgrammeSize,
+    pub estimated_minutes: Option<i64>,
+    pub context_switch_cost: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeRankedPr {
+    pub pr_id: String,
+    pub key: String,
+    pub bucket: ProgrammeBucket,
+    pub reason: ProgrammeRankReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeCriticalPath {
+    pub pr_ids: Vec<String>,
+    pub edges: Vec<ProgrammeDependency>,
+    pub minutes: i64,
+    pub unknown_minute_pr_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeBlockingCycle {
+    pub edges: Vec<ProgrammeDependency>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeGraphSnapshot {
+    pub nodes: Vec<ProgrammePr>,
+    pub lanes: Vec<ProgrammeGroup>,
+    pub blocking_edges: Vec<ProgrammeDependency>,
+    pub relates_edges: Vec<ProgrammeDependency>,
+    pub critical_path: Option<ProgrammeCriticalPath>,
+    pub blocking_cycle: Option<ProgrammeBlockingCycle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeUnavailableRepository {
+    pub repository_id: String,
+    pub reason: RepositoryUnavailableReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeAnalysis {
+    pub snapshot: ProgrammeSnapshot,
+    pub board: Vec<ProgrammeBoardGroup>,
+    pub next: Vec<ProgrammeRankedPr>,
+    pub graph: ProgrammeGraphSnapshot,
+    pub unavailable_repositories: Vec<ProgrammeUnavailableRepository>,
 }

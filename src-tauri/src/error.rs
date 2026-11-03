@@ -12,6 +12,9 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
+    ProgrammeRejected,
+    ProgrammeCrossRepositoryStack,
+    ProgrammeNotFound,
     PreviewDraftStale,
     PreviewProposalStale,
     FlowVersion,
@@ -681,6 +684,13 @@ define_ipc_error_codes! {
     shared_errors::Error::BranchHygiene { .. } => BranchHygiene,
     shared_errors::Error::BranchRemoval { .. } => BranchRemoval,
     shared_errors::Error::SavedPrView { .. } => SavedPrView,
+    shared_errors::Error::Programme {
+        reason: shared_errors::ProgrammeRejection::CrossRepositoryStack { .. },
+    } => ProgrammeCrossRepositoryStack,
+    shared_errors::Error::Programme {
+        reason: shared_errors::ProgrammeRejection::NotFound { .. },
+    } => ProgrammeNotFound,
+    shared_errors::Error::Programme { .. } => ProgrammeRejected,
     shared_errors::Error::LeaseSettlement { .. } => LeaseSettlement,
     shared_errors::Error::RepositoryConfiguration { .. } => RepositoryConfiguration,
     shared_errors::Error::SubmoduleUrlUnusable { .. } => SubmoduleUrlUnusable,

@@ -103,7 +103,7 @@ impl LocalReviewer for RunServices {
                                 read => settled = Some(read),
                             }
                         }
-                        RunState::Completed => {
+                        RunState::Completed | RunState::Idle => {
                             return match settled {
                                 Some(read) => read.map(Some),
                                 None => self.read_validated_output(run.run_id).await.map(Some),

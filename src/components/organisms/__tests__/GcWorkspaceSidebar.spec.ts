@@ -122,7 +122,7 @@ function seedWorktrees(records: readonly Worktree[]): void {
     const worktree = records.find((candidate) => candidate.path === path)
     if (worktree === undefined) throw new Error('Missing worktree fixture')
     const state: WorktreeState = {
-      worktree, isCurrent: path === REPO_PATH, status: path === REPO_PATH ? status : linkedStatus,
+      worktree, cleanupRecovery: [], isCurrent: path === REPO_PATH, status: path === REPO_PATH ? status : linkedStatus,
     }
     return { status: 'ok', data: state }
   })
@@ -142,9 +142,9 @@ beforeEach(() => {
   seedWorktrees(worktrees)
   commands.listAgentWorktreeOwners.mockResolvedValue({ status: 'ok', data: { state: 'available', value: { rows: [] } } })
   commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
-  commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: { ...linkedStatus, entries: [] } } })
-  commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
-  commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
+  commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], cleanupRecovery: [], isCurrent: false, status: { ...linkedStatus, entries: [] } } })
+  commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], cleanupRecovery: [], isCurrent: false, status: linkedStatus } })
+  commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], cleanupRecovery: [], isCurrent: false, status: linkedStatus } })
   commands.previewDestructiveOperation.mockImplementation((_repoPath: string, operation: DestructiveOperation) =>
     Promise.resolve({ status: 'ok', data: consequenceFor(operation) }))
   commands.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: { resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [] } })
@@ -412,7 +412,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
 
     finishStates?.({ status: 'ok', data: worktrees.map(worktree => ({
       path: worktree.path,
-      state: { worktree, isCurrent: worktree.path === REPO_PATH,
+      state: { worktree, cleanupRecovery: [], isCurrent: worktree.path === REPO_PATH,
         status: worktree.path === REPO_PATH ? status : linkedStatus },
       error: null,
     })) })
@@ -1933,9 +1933,10 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     seedWorktrees([worktrees[0], missing])
     commands.setWorktreeLock.mockImplementationOnce(async () => {
       seedWorktrees([worktrees[0], prunable])
-      return { status: 'ok', data: { worktree: prunable, isCurrent: false, status: linkedStatus } }
+      return { status: 'ok', data: { worktree: prunable, cleanupRecovery: [], isCurrent: false, status: linkedStatus } }
     })
     commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: {
+      cleanupRecovery: [],
       prunedRegistrations: [prunable], recoveredStagedPaths: [], unrecoveredStagedPaths: [], stagedPathOutcomes: [],
     } })
     const pinia = createPinia()

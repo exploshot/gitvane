@@ -22,7 +22,7 @@ const linked: Worktree = { ...current, path: '/repo/linked', branchName: 'featur
 const stale: Worktree = { ...linked, path: '/repo/stale', prunable: true }
 const records = [current, linked, stale]
 const failure: IpcError = { code: 'worktree', message: 'Worktree is dirty' }
-const state = (worktree: Worktree): WorktreeState => ({ worktree, isCurrent: worktree.path === current.path, status })
+const state = (worktree: Worktree): WorktreeState => ({ worktree, cleanupRecovery: [], isCurrent: worktree.path === current.path, status })
 const MANY_LINKED_WORKTREES = 96
 const CHANGE_TOKEN = 'a'.repeat(40)
 const TEST_TAB_ID = 'repository-test-tab'
@@ -48,6 +48,7 @@ beforeEach(() => {
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.removeWorktreeRegistration.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: {
+    cleanupRecovery: [],
     prunedRegistrations: [stale], recoveredStagedPaths: [], unrecoveredStagedPaths: [], stagedPathOutcomes: [],
   } })
   commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
@@ -92,6 +93,7 @@ describe('repository worktree slice', () => {
   it('reports unattended prune path outcomes in the message centre', async () => {
     const stage = '/repo/gitvane-worktree-removal-pending'
     commands.pruneWorktrees.mockResolvedValueOnce({ status: 'ok', data: {
+      cleanupRecovery: [],
       prunedRegistrations: [stale], recoveredStagedPaths: [], unrecoveredStagedPaths: [stage],
       stagedPathOutcomes: [{ path: stage, status: 'requiresAttention' }],
     } })
@@ -107,6 +109,7 @@ describe('repository worktree slice', () => {
     const stage = '/repo/gitvane-worktree-removal-pending'
     const before = commands.listWorktrees.mock.calls.length
     commands.pruneWorktrees.mockResolvedValueOnce({ status: 'ok', data: {
+      cleanupRecovery: [],
       prunedRegistrations: [stale], recoveredStagedPaths: [], unrecoveredStagedPaths: [stage],
       stagedPathOutcomes: [{ path: stage, status: 'requiresAttention' }],
     } })
@@ -576,6 +579,22 @@ describe('repository worktree slice', () => {
     expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
     expect(store.worktreeMutationPending).toBe(false)
   })
+
+  it.each(['merge_cleanup_validation', 'merge_cleanup_recovery'] as const)(
+    'publishes %s removal failures without inline errors', async code => {
+      const store = await readyStore()
+      const error: IpcError = { code, message: 'Merge cleanup needs attention' }
+      commands.removeWorktree.mockResolvedValueOnce({ status: 'error', error })
+
+      store.requestWorktreeRemoval(linked.path)
+      expect(await store.confirmWorktreeMutation()).toBe(false)
+
+      expect(store.worktreeError).toBeNull()
+      const messages = useMessagesStore().items
+      expect(messages.length).toBeGreaterThan(0)
+      expect(messages.some(item => item.text === error.message && item.failure?.code === code)).toBe(true)
+    },
+  )
 
   it('preserves typed rejected mutation errors', async () => {
     const store = await readyStore()

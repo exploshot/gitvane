@@ -96,7 +96,7 @@ function gatedRefresh(plans: Record<string, RefreshPlan>) {
     const plan = plans[repoPath]
     const worktree = plan?.worktrees.find((candidate) => candidate.path === path)
     if (plan === undefined || worktree === undefined) return { status: 'error', error: { code: 'worktree', message: path } }
-    return { status: 'ok', data: { worktree, isCurrent: worktree.path === repoPath, status: plan.status } }
+    return { status: 'ok', data: { worktree, cleanupRecovery: [], isCurrent: worktree.path === repoPath, status: plan.status } }
   })
   commands.getWorktreeStates.mockImplementation(async (repoPath: string, paths: string[]) => {
     const plan = plans[repoPath]
@@ -104,7 +104,7 @@ function gatedRefresh(plans: Record<string, RefreshPlan>) {
     return { status: 'ok', data: paths.map(path => {
       const worktree = plan.worktrees.find(candidate => candidate.path === path)
       if (worktree === undefined) return { path, state: null, error: path, unavailableReason: 'missing' }
-      return { path, state: { worktree, isCurrent: path === repoPath, status: plan.status }, error: null }
+      return { path, state: { worktree, cleanupRecovery: [], isCurrent: path === repoPath, status: plan.status }, error: null }
     }) }
   })
   return gate

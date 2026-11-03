@@ -30,7 +30,9 @@ export const IPC_ERROR_CODES = [
   'microvm_guest_layer_in_use', 'microvm_guest_base_view_in_use', 'microvm_egress_socket_stalled',
   'microvm_egress_dns_timed_out', 'microvm_failed', 'microvm_teardown',
   'feedback_attachment_invalid', 'feedback_attachment_limit', 'feedback_unsupported', 'feedback_log_unavailable', 'feedback_snapshot_failed',
-  'repo', 'cli_output_closed', 'repository_not_found', 'git', 'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stale_hunk_selection', 'stage_pathspec_unmatched', 'rebase',
+  'repo', 'cli_output_closed', 'repository_not_found', 'git',
+  'merge_cleanup_validation', 'merge_cleanup_recovery',
+  'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stale_hunk_selection', 'stage_pathspec_unmatched', 'rebase',
   'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_range_contains_merge', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',
   'repository_checkout_coordination_busy',
@@ -94,6 +96,10 @@ void ipcErrorCodesAreExhaustive
 
 export function isIpcErrorCode(value: string): value is IpcErrorCode {
   return (IPC_ERROR_CODES as readonly string[]).includes(value)
+}
+
+export function isMergeCleanupError(error: IpcError): boolean {
+  return error.code === 'merge_cleanup_validation' || error.code === 'merge_cleanup_recovery'
 }
 
 export interface WorktreeRow {

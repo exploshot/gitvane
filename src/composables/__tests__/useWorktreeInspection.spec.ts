@@ -23,7 +23,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => { listDiffFiles.mockReset(); getDiffFileStats.mockReset(); getDiffFileStats.mockImplementation((_repo: string, _target: unknown, paths: string[]) => Promise.resolve({ status: 'ok', data: paths.map(path => ({ kind: 'ready', path, additions: 1, deletions: 0, binary: false })) })); getDiffFile.mockReset(); getDiffFile.mockImplementation((_repo: string, _target: unknown, path: string) => Promise.resolve({ status: 'ok', data: path === 'after.ts' ? diffFile : { ...diffFile, oldPath: path, newPath: path } })); getWorktreeState.mockReset(); localStorage.clear() })
 const tree = { path: '/worktree', branchName: 'feature', headOid: 'sha', locked: false, lockReason: null, prunable: false }
 function row(): WorktreeRow {
-  return { worktree: tree, state: { worktree: tree, isCurrent: false,
+  return { worktree: tree, state: { worktree: tree, cleanupRecovery: [], isCurrent: false,
     status: { head: 'feature', headSha: 'sha', detached: false, entries: [{ path: 'after.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] } }, error: null }
 }
 function setup() {
@@ -568,7 +568,7 @@ describe('remote worktree inspection', () => {
       worktree: remoteTree,
       state: {
         worktree: remoteTree,
-        isCurrent: false,
+        cleanupRecovery: [], isCurrent: false,
         status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [{ path: 'after.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] },
       },
       error: null,
@@ -617,7 +617,7 @@ describe('remote worktree inspection', () => {
     const ungrantedTree = { path: UNGRANTED_PATH, branchName: 'ungranted', headOid: 'sha-un', locked: false, lockReason: null, prunable: false }
     store.worktreeRows.push({
       worktree: ungrantedTree,
-      state: { worktree: ungrantedTree, isCurrent: false, status: { head: 'ungranted', headSha: 'sha-un', detached: false, entries: [] } },
+      state: { worktree: ungrantedTree, cleanupRecovery: [], isCurrent: false, status: { head: 'ungranted', headSha: 'sha-un', detached: false, entries: [] } },
       error: null,
     })
 

@@ -14,6 +14,7 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 pub enum IpcErrorCode {
     PreviewDraftStale,
     PreviewProposalStale,
+    ProgrammeRevisionStale,
     FlowVersion,
     FlowIdentity,
     FlowLimits,
@@ -503,6 +504,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Validation { .. } => Validation,
     shared_errors::Error::PreviewDraftStale => PreviewDraftStale,
     shared_errors::Error::PreviewProposalStale => PreviewProposalStale,
+    shared_errors::Error::ProgrammeRevisionStale { .. } => ProgrammeRevisionStale,
     shared_errors::Error::HistoryIndexRetry { reason: shared_errors::HistoryIndexRetry::ReferencesChanged } => RepositoryMetadataChanged,
     shared_errors::Error::HistoryIndexRetry { .. } => Busy,
     shared_errors::Error::RevisionNotFound { .. } => NotFound,

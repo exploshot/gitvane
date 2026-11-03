@@ -2145,6 +2145,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("validation", IpcErrorCode::Validation),
         ("preview_draft_stale", IpcErrorCode::PreviewDraftStale),
         ("preview_proposal_stale", IpcErrorCode::PreviewProposalStale),
+        ("programme_revision_stale", IpcErrorCode::ProgrammeRevisionStale),
         ("history_index_retry", IpcErrorCode::Busy),
         ("history_index_references_changed", IpcErrorCode::RepositoryMetadataChanged),
         ("revision_not_found", IpcErrorCode::NotFound),

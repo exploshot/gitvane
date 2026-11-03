@@ -30,6 +30,7 @@ pub mod network_mount;
 mod open;
 mod pool_history_retention;
 mod presets;
+pub mod programme;
 pub mod provider_account_teams;
 pub mod pull_request_cache;
 pub mod pull_request_inbox;

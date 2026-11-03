@@ -2,6 +2,8 @@ mod branch_integration;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
+mod programme;
+pub use programme::ProgrammeRejection;
 mod insight_unavailability;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
@@ -234,6 +236,8 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("programme refused: {reason}")]
+    Programme { reason: ProgrammeRejection },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: &'static str },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]

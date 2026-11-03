@@ -41,7 +41,7 @@ jobs:
 
       - name: Join tailnet
         id: tailnet_join
-        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
         continue-on-error: true
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}

@@ -10,7 +10,7 @@ EXPECTED_JOBS = 6
 EXPECTED_DAGGER_INSTALLS = 4
 EXPECTED_REGISTRY_PROXY_STEPS = 6
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
-TAILNET_ACTION = 'tailscale/github-action@05c58255396c88c609919d571a8b117099c69020'
+TAILNET_ACTION = 'tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c'
 FALLBACK_CONDITION = "steps.tailnet_join.outcome == 'failure'"
 HTTP_PROXY = "${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}"
 ENGINE_GROUPS = {

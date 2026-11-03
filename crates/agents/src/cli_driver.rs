@@ -18,7 +18,7 @@ use shared_types::repository_insights::{
 };
 
 pub const CLAUDE_CODE_CLI_VERSION: &str = "2.1.286";
-pub const CODEX_CLI_VERSION: &str = "0.114.0";
+pub const CODEX_CLI_VERSION: &str = "0.157.0";
 pub const MAX_CLI_STREAM_EVENT_BYTES: usize = 1_048_576;
 pub const MAX_CLI_STREAM_RECORDS: usize = 10_000;
 pub const MAX_CLI_STREAM_BYTES: usize = 16_777_216;
@@ -415,11 +415,14 @@ pub enum CliRecordRetention {
 }
 
 fn claude_content(value: &Value, record: AgentStreamRecord) -> Result<&Vec<Value>> {
-    value
+    let message = value
         .get(AgentStreamField::Message.as_str())
-        .and_then(|message| message.get("content"))
+        .filter(|message| message.is_object())
+        .ok_or_else(|| field_rejected(record, AgentStreamField::Message))?;
+    message
+        .get(AgentStreamField::Content.as_str())
         .and_then(Value::as_array)
-        .ok_or_else(|| field_rejected(record, AgentStreamField::Message))
+        .ok_or_else(|| field_rejected(record, AgentStreamField::Content))
 }
 
 fn codex_item(value: &Value, record: AgentStreamRecord) -> Result<&Value> {

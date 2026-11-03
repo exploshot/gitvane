@@ -1328,6 +1328,7 @@ fn final_agent_reply_refuses_failed_or_replyless_turns() {
 const CODEX_0_157_PLAN_FIXTURE: &str = include_str!("fixtures/codex_0_157_0_plan.jsonl");
 const CODEX_0_157_WARNING_FIXTURE: &str = include_str!("fixtures/codex_0_157_0_warning.jsonl");
 const CODEX_0_157_FAILED_FIXTURE: &str = include_str!("fixtures/codex_0_157_0_failed.jsonl");
+const CODEX_0_157_VERSION: &str = "0.157.0";
 const CODEX_0_157_PLAN_REPLY: &str = "Create `docs/flow-proof.md` containing exactly one line, `GitVane flow proof (NGG-2131).`, and change nothing else.";
 const CODEX_0_157_INPUT_TOKENS: u64 = 13_377;
 const CODEX_0_157_CACHED_INPUT_TOKENS: u64 = 11_520;
@@ -1370,8 +1371,9 @@ fn codex_0_157_plan_stream_replays_to_a_completed_reply() -> Result<()> {
     for fixture in fixtures {
         let events = replay(fixture)?;
         assert_eq!(events.len(), 2);
-        assert!(matches!(&events[0], AgentStreamEvent::Started { session_id, .. }
-            if session_id.as_str() == CODEX_SESSION));
+        assert!(matches!(&events[0], AgentStreamEvent::Started { session_id, cli_version, .. }
+            if session_id.as_str() == CODEX_SESSION
+                && cli_version.as_str() == CODEX_0_157_VERSION));
         assert_eq!(events[1], AgentStreamEvent::Completed { success: true });
         let session =
             completed_session_from_cli_output(AccountToolKind::Codex, &model, fixture.as_bytes())?;
@@ -1453,6 +1455,9 @@ fn every_emitted_stream_rejection_names_its_site_without_the_record() -> Result<
     let overflow = format!(
         "{{\"type\":\"turn.completed\",\"note\":\"{STREAM_SECRET}\",\"usage\":{{\"input_tokens\":{OVERSIZED_TOKEN_COUNT}}}}}"
     );
+    let missing_message = format!(r#"{{"type":"assistant","note":"{STREAM_SECRET}"}}"#);
+    let missing_content =
+        format!(r#"{{"type":"assistant","message":{{"note":"{STREAM_SECRET}"}}}}"#);
     let oversized_stream = vec![b'\n'; MAX_CLI_STREAM_BYTES + 1];
     let mut fresh = AgentCliStream::new(&driver, None);
     let mut sequence = CliRecordSequence::new();
@@ -1472,6 +1477,24 @@ fn every_emitted_stream_rejection_names_its_site_without_the_record() -> Result<
             AgentStreamRejection::Field {
                 record: AgentStreamRecord::ThreadStarted,
                 field: AgentStreamField::ThreadId,
+            },
+        ),
+        (
+            stream_cause(
+                ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).parse_event(missing_message.as_bytes()),
+            ),
+            AgentStreamRejection::Field {
+                record: AgentStreamRecord::Assistant,
+                field: AgentStreamField::Message,
+            },
+        ),
+        (
+            stream_cause(
+                ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).parse_event(missing_content.as_bytes()),
+            ),
+            AgentStreamRejection::Field {
+                record: AgentStreamRecord::Assistant,
+                field: AgentStreamField::Content,
             },
         ),
         (

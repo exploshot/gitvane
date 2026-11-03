@@ -38,6 +38,8 @@ pub const QUARANTINE_CLEANUP_PREFIX: &str = "gitvane-quarantine-cleanup-";
 const STAGED_DIRECTORY_CHANGED: &str = "staged directory changed during removal";
 #[cfg(unix)]
 const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
+#[cfg(unix)]
+const MAX_STAGED_TREE_DEPTH: usize = 128;
 
 #[cfg(unix)]
 fn reserve_quarantine_path(parent: &Path) -> io::Result<std::path::PathBuf> {
@@ -930,6 +932,305 @@ pub fn remove_staged_directory_with(
             Err(error) => return Err(error),
         }
     }
+}
+
+#[cfg(unix)]
+pub fn remove_staged_directory_tree_no_follow(
+    path: &Path,
+    expected_identity: (u64, u64),
+) -> io::Result<()> {
+    remove_staged_directory_tree_no_follow_with(path, expected_identity, |_| Ok(()))
+}
+
+#[cfg(unix)]
+pub fn remove_staged_directory_tree_no_follow_with(
+    path: &Path,
+    expected_identity: (u64, u64),
+    mut before_entry: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let parent_path = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let parent = open(parent_path, flags, Mode::empty()).map_err(io::Error::from)?;
+    for attempt in 0..MAX_STAGED_DELETE_ATTEMPTS {
+        let removal = (|| {
+            let directory = openat(&parent, name, flags, Mode::empty()).map_err(io::Error::from)?;
+            let metadata = fstat(&directory).map_err(io::Error::from)?;
+            if stat_identity(&metadata)? != expected_identity {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            before_entry(path)?;
+            let building_present = validate_guest_stage_precommit(&directory, path)?;
+            if building_present {
+                let mut building_seen = false;
+                remove_directory_entries_no_follow(
+                    &directory,
+                    path,
+                    0,
+                    &mut building_seen,
+                    &mut before_entry,
+                )?;
+                if !building_seen {
+                    return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
+                }
+            }
+            let bound = snapshot_stat(&parent, name)?;
+            if stat_identity(&bound)? != expected_identity {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            unlinkat(&parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from)
+        })();
+        match removal {
+            Ok(()) => return require_guest_stage_absent(&parent, name, path, None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return require_guest_stage_absent(&parent, name, path, Some(error));
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::DirectoryNotEmpty
+                    && attempt + 1 < MAX_STAGED_DELETE_ATTEMPTS =>
+            {
+                thread::sleep(STAGED_DELETE_RETRY_DELAY);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(guest_stage_error(path, io::ErrorKind::DirectoryNotEmpty.into()))
+}
+
+#[cfg(unix)]
+fn validate_guest_stage_precommit(directory: &OwnedFd, path: &Path) -> io::Result<bool> {
+    use crate::agent_worktrees::{
+        GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE, GUEST_SETUP_MERGE_INSTALL,
+        GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD, GUEST_SETUP_MERGE_READY,
+        GUEST_SETUP_MERGE_SETTLED,
+    };
+
+    for marker in [GUEST_SETUP_MERGE_READY, GUEST_SETUP_MERGE_SETTLED] {
+        match statat(directory, marker, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => {}
+            Ok(_) => return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into())),
+            Err(error) => return Err(guest_stage_error(path, error.into())),
+        }
+    }
+    let mut building_present = false;
+    let mut entries_present = false;
+    for entry in Dir::read_from(directory).map_err(io::Error::from)? {
+        let entry = entry.map_err(io::Error::from)?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name.as_bytes() == CURRENT_DIRECTORY_ENTRY || name.as_bytes() == PARENT_DIRECTORY_ENTRY {
+            continue;
+        }
+        entries_present = true;
+        let entry_path = path.join(name);
+        let metadata = snapshot_stat(directory, name)
+            .map_err(|error| guest_stage_error(&entry_path, error))?;
+        let kind = FileType::from_raw_mode(metadata.st_mode);
+        match name.to_str() {
+            Some(GUEST_SETUP_MERGE_BUILDING) if kind.is_file() && metadata.st_size == 0 => {
+                building_present = true;
+            }
+            Some(GUEST_SETUP_MERGE_NEXT) if kind.is_dir() => {}
+            Some(GUEST_SETUP_MERGE_INSTALL | GUEST_SETUP_MERGE_DELETE) if kind.is_dir() => {
+                let manifest = openat(
+                    directory,
+                    name,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|error| guest_stage_error(&entry_path, error.into()))?;
+                let opened = fstat(&manifest).map_err(io::Error::from)?;
+                if stat_identity(&opened)? != stat_identity(&metadata)? {
+                    return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
+                }
+                for child in Dir::read_from(&manifest).map_err(io::Error::from)? {
+                    let child = child.map_err(io::Error::from)?;
+                    let child_name = OsStr::from_bytes(child.file_name().to_bytes());
+                    if child_name.as_bytes() == CURRENT_DIRECTORY_ENTRY
+                        || child_name.as_bytes() == PARENT_DIRECTORY_ENTRY
+                    {
+                        continue;
+                    }
+                    let child_metadata = snapshot_stat(&manifest, child_name)
+                        .map_err(|error| guest_stage_error(&entry_path.join(child_name), error))?;
+                    if !FileType::from_raw_mode(child_metadata.st_mode).is_file()
+                        || child_metadata.st_size != 0
+                    {
+                        return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
+                    }
+                }
+            }
+            Some(GUEST_SETUP_MERGE_OLD) if kind.is_dir() => {
+                let old = openat(
+                    directory,
+                    name,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|error| guest_stage_error(&entry_path, error.into()))?;
+                let opened = fstat(&old).map_err(io::Error::from)?;
+                if stat_identity(&opened)? != stat_identity(&metadata)? {
+                    return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
+                }
+                for child in Dir::read_from(&old).map_err(io::Error::from)? {
+                    let child = child.map_err(io::Error::from)?;
+                    let child_name = child.file_name().to_bytes();
+                    if child_name != CURRENT_DIRECTORY_ENTRY && child_name != PARENT_DIRECTORY_ENTRY
+                    {
+                        return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
+                    }
+                }
+            }
+            _ => return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into())),
+        }
+    }
+    if !building_present && entries_present {
+        return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
+    }
+    Ok(building_present)
+}
+
+#[cfg(unix)]
+fn guest_stage_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        GuestStageEntryError { path: path.to_path_buf(), detail: error.to_string() },
+    )
+}
+
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct GuestStageEntryError {
+    pub path: std::path::PathBuf,
+    detail: String,
+}
+
+#[cfg(unix)]
+impl std::fmt::Display for GuestStageEntryError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.path.display(), self.detail)
+    }
+}
+
+#[cfg(unix)]
+impl std::error::Error for GuestStageEntryError {}
+
+#[cfg(unix)]
+fn require_guest_stage_absent(
+    parent: &OwnedFd,
+    name: &OsStr,
+    path: &Path,
+    removal_error: Option<io::Error>,
+) -> io::Result<()> {
+    match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Ok(()),
+        Ok(_) => match removal_error {
+            Some(error) => Err(error),
+            None => Err(guest_stage_error(path, io::ErrorKind::InvalidData.into())),
+        },
+        Err(error) => Err(guest_stage_error(path, error.into())),
+    }
+}
+
+#[cfg(unix)]
+fn remove_directory_entries_no_follow(
+    directory: &OwnedFd,
+    path: &Path,
+    depth: usize,
+    building_seen: &mut bool,
+    before_entry: &mut impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if depth >= MAX_STAGED_TREE_DEPTH {
+        return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    for entry in Dir::read_from(directory).map_err(io::Error::from)? {
+        let entry = entry.map_err(io::Error::from)?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name.as_bytes() == CURRENT_DIRECTORY_ENTRY || name.as_bytes() == PARENT_DIRECTORY_ENTRY {
+            continue;
+        }
+        let entry_path = path.join(name);
+        let metadata = snapshot_stat(directory, name)
+            .map_err(|error| guest_stage_error(&entry_path, error))?;
+        let kind = FileType::from_raw_mode(metadata.st_mode);
+        if depth == 0 {
+            match name.to_str() {
+                Some(crate::agent_worktrees::GUEST_SETUP_MERGE_BUILDING)
+                    if kind.is_file() && metadata.st_size == 0 =>
+                {
+                    *building_seen = true
+                }
+                Some(crate::agent_worktrees::GUEST_SETUP_MERGE_NEXT)
+                | Some(crate::agent_worktrees::GUEST_SETUP_MERGE_OLD)
+                | Some(crate::agent_worktrees::GUEST_SETUP_MERGE_INSTALL)
+                | Some(crate::agent_worktrees::GUEST_SETUP_MERGE_DELETE)
+                    if kind.is_dir() => {}
+                _ => return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into())),
+            }
+        }
+        if depth == 1
+            && matches!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some(
+                    crate::agent_worktrees::GUEST_SETUP_MERGE_INSTALL
+                        | crate::agent_worktrees::GUEST_SETUP_MERGE_DELETE
+                )
+            )
+            && (!kind.is_file() || metadata.st_size != 0)
+        {
+            return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
+        }
+        if depth == 0 && name == OsStr::new(crate::agent_worktrees::GUEST_SETUP_MERGE_OLD) {
+            before_entry(&entry_path)?;
+            let bound = snapshot_stat(directory, name)
+                .map_err(|error| guest_stage_error(&entry_path, error))?;
+            if stat_identity(&bound)? != stat_identity(&metadata)? {
+                return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
+            }
+            unlinkat(directory, name, AtFlags::REMOVEDIR)
+                .map_err(|error| guest_stage_error(&entry_path, error.into()))?;
+            continue;
+        }
+        if kind.is_dir() {
+            let child = openat(directory, name, flags, Mode::empty())
+                .map_err(|error| guest_stage_error(&entry_path, error.into()))?;
+            let opened = fstat(&child).map_err(io::Error::from)?;
+            if stat_identity(&opened)? != stat_identity(&metadata)? {
+                return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
+            }
+            remove_directory_entries_no_follow(
+                &child,
+                &entry_path,
+                depth + 1,
+                building_seen,
+                before_entry,
+            )?;
+            before_entry(&entry_path)?;
+            let bound = snapshot_stat(directory, name)
+                .map_err(|error| guest_stage_error(&entry_path, error))?;
+            if stat_identity(&bound)? != stat_identity(&metadata)? {
+                return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
+            }
+            unlinkat(directory, name, AtFlags::REMOVEDIR)
+                .map_err(|error| guest_stage_error(&entry_path, error.into()))?;
+        } else if kind.is_file() {
+            before_entry(&entry_path)?;
+            let bound = snapshot_stat(directory, name)
+                .map_err(|error| guest_stage_error(&entry_path, error))?;
+            if stat_identity(&bound)? != stat_identity(&metadata)?
+                || (depth == 0
+                    && name == OsStr::new(crate::agent_worktrees::GUEST_SETUP_MERGE_BUILDING)
+                    && bound.st_size != 0)
+            {
+                return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
+            }
+            unlinkat(directory, name, AtFlags::empty())
+                .map_err(|error| guest_stage_error(&entry_path, error.into()))?;
+        } else {
+            return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
+        }
+    }
+    Ok(())
 }
 
 pub fn remove_staged_directory_until_done(

@@ -4811,8 +4811,18 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
         .iter()
         .all(|item| !matches!(item.kind, ResidueKind::VmProcess | ResidueKind::VirtioFsProcess));
     let runtime_removed = residue.iter().all(|item| item.kind != ResidueKind::Socket);
-    let worktree_recovered =
-        stopped && runtime_removed && recover_recorded_worktree(record, true).is_ok();
+    let worktree_recovered = if stopped && runtime_removed {
+        match recover_recorded_worktree(record, true) {
+            Ok(()) => true,
+            Err(Error::MicroVmTeardown { residue: items, .. }) => {
+                residue.extend(items);
+                false
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        false
+    };
     let scratch_usage = if worktree_recovered {
         scratch_usage(ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)))
     } else {
@@ -4831,7 +4841,9 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
             }
         }
     } else {
-        residue.push(residue_item(ResidueKind::Overlay, id));
+        if !residue.iter().any(|item| item.kind == ResidueKind::Overlay) {
+            residue.push(residue_item(ResidueKind::Overlay, id));
+        }
         false
     };
     report_result(TeardownReport {
@@ -4893,6 +4905,11 @@ pub fn macos_backend_process_exited_for_test(
     macos_backend_process_exited(identity, id)
 }
 
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+pub fn live_process_identity_for_test() -> WorkerResult<String> {
+    current_process_identity_json()
+}
+
 #[cfg(target_os = "macos")]
 fn legacy_macos_process_exited(pid: libc::pid_t, id: &MicroVmSessionId) -> Result<bool> {
     let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
@@ -4922,10 +4939,14 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
         return Err(macos_unproven_process(id));
     }
     let mut residue = Vec::new();
-    let worktree_recovered = recover_recorded_worktree(record, true).is_ok();
-    if !worktree_recovered {
-        residue.push(residue_item(ResidueKind::Overlay, id));
-    }
+    let worktree_recovered = match recover_recorded_worktree(record, true) {
+        Ok(()) => true,
+        Err(Error::MicroVmTeardown { residue: items, .. }) => {
+            residue.extend(items);
+            false
+        }
+        Err(error) => return Err(error),
+    };
     let scratch_usage = if worktree_recovered {
         scratch_usage(ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)))
     } else {
@@ -4959,16 +4980,27 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
 
 fn recover_recorded_worktree(record: &MicroVmRecord, started: bool) -> Result<()> {
     let id = &record.session.session_id;
-    let failure = || Error::MicroVmTeardown {
-        session_id: id.clone(),
-        residue: vec![residue_item(ResidueKind::Overlay, id)],
-    };
     git_engine::recover_agent_worktree_microvm_gitdir(
         &record.worktree_identity,
         record.session.run_id,
         started,
     )
-    .map_err(|_| failure())
+    .map_err(|error| match error {
+        Error::WorktreeStagedDeletionFailed { staging_path, .. } => Error::MicroVmTeardown {
+            session_id: id.clone(),
+            residue: vec![TeardownResidue {
+                kind: ResidueKind::Overlay,
+                identifier: staging_path.display().to_string(),
+            }],
+        },
+        error => Error::MicroVmTeardown {
+            session_id: id.clone(),
+            residue: vec![TeardownResidue {
+                kind: ResidueKind::Overlay,
+                identifier: format!("{id}: {error}"),
+            }],
+        },
+    })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

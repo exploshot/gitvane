@@ -4956,6 +4956,198 @@ async fn legacy_reused_pid_and_missing_overlay_settle_stopping_session() {
     assert!(rows[0].residue.is_empty());
 }
 
+#[cfg(target_os = "macos")]
+fn stopping_recovery_record(fixture: &Fixture) -> MicroVmRecord {
+    let description = fixture.spec.description();
+    let id = description.session_id.clone();
+    let mut session = description.clone();
+    session.state = MicroVmState::Stopping;
+    MicroVmRecord {
+        session,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: exited_process_identity(&id, fixture._root.path()),
+        scratch_path: ScratchLayer::planned_path(&fixture.scratch_root, &id)
+            .to_str()
+            .expect("scratch path")
+            .to_owned(),
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+const GUEST_SETUP_STAGE_TEST_SUFFIX: &str = "69-1";
+
+#[cfg(target_os = "macos")]
+#[test]
+fn exited_host_removes_abandoned_guest_setup_merge() {
+    let fixture = Fixture::new(None);
+    let guest = fixture.worktree.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    git_engine::stage_microvm_worktree_gitdir(&fixture.worktree.canonical_path)
+        .expect("guest directory");
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    let next = stage.join(git_engine::GUEST_SETUP_MERGE_NEXT);
+    fs::create_dir_all(next.join(MICROVM_WORKTREE_GIT_DIRECTORY)).expect("next guest directory");
+    fs::create_dir(stage.join(git_engine::GUEST_SETUP_MERGE_OLD)).expect("old directory");
+    assert_eq!(
+        fs::read_dir(stage.join(git_engine::GUEST_SETUP_MERGE_OLD))
+            .expect("empty old directory")
+            .count(),
+        0
+    );
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    fs::hard_link(guest.join("config"), next.join(MICROVM_WORKTREE_GIT_DIRECTORY).join("config"))
+        .expect("hardlinked guest config");
+    assert_eq!(fs::metadata(guest.join("config")).expect("config metadata").nlink(), 2);
+    let record = stopping_recovery_record(&fixture);
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("clean recovery");
+    assert!(report.residue.is_empty());
+    assert!(report.overlay_removed);
+    assert!(!stage.exists());
+    assert!(!guest.exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ready_guest_setup_merge_retains_every_old_file_and_names_stage() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    let old = stage.join(git_engine::GUEST_SETUP_MERGE_OLD);
+    fs::create_dir_all(old.join("nested")).expect("old directory");
+    let original = old.join("original");
+    let nested = old.join("nested").join("saved");
+    fs::write(&original, b"original content").expect("original file");
+    fs::write(&nested, b"nested content").expect("nested file");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_READY), b"").expect("ready marker");
+    let error = NativeSessionBackend
+        .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
+        .expect_err("committed stage must be retained");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert_eq!(residue[0].identifier, stage.display().to_string());
+    assert_eq!(fs::read(&original).expect("original retained"), b"original content");
+    assert_eq!(fs::read(&nested).expect("nested retained"), b"nested content");
+    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_READY).is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn nonempty_old_without_ready_is_retained_and_names_stage() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    let old = stage.join(git_engine::GUEST_SETUP_MERGE_OLD);
+    fs::create_dir_all(&old).expect("old directory");
+    let original = old.join("original");
+    fs::write(&original, b"original content").expect("original file");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    let error = NativeSessionBackend
+        .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
+        .expect_err("nonempty old must be retained");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert_eq!(residue[0].identifier, stage.display().to_string());
+    assert_eq!(fs::read(&original).expect("original retained"), b"original content");
+    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING).is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn unexpected_guest_setup_merge_entry_is_retained_and_named() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    fs::create_dir(&stage).expect("stage directory");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    fs::write(stage.join("unexpected"), b"retained").expect("unexpected entry");
+    let error = NativeSessionBackend
+        .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
+        .expect_err("unexpected stage entry");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert_eq!(residue[0].identifier, stage.join("unexpected").display().to_string());
+    assert!(stage.join("unexpected").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn symlink_in_guest_setup_merge_is_retained_and_named() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    fs::create_dir(&stage).expect("stage directory");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    let link = stage.join(git_engine::GUEST_SETUP_MERGE_NEXT);
+    std::os::unix::fs::symlink(fixture._root.path(), &link).expect("stage symlink");
+    let error = NativeSessionBackend
+        .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
+        .expect_err("symlink stage entry");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert_eq!(residue[0].identifier, link.display().to_string());
+    assert!(link.symlink_metadata().expect("retained link").file_type().is_symlink());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_vm_proof_preserves_guest_setup_merge_stage() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    fs::create_dir(&stage).expect("stage directory");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    let mut record = stopping_recovery_record(&fixture);
+    record.process_identity = serde_json::json!({
+        "session_id": record.session.session_id.as_str(),
+        "run_fence": FENCE,
+        "backend": agents::microvm::session::live_process_identity_for_test()
+            .expect("live process identity"),
+    })
+    .to_string();
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING).exists());
+}
+
 #[tokio::test]
 async fn fenced_owner_cannot_launch_after_preparing_record() {
     let fixture = Fixture::new(None);

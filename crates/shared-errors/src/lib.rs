@@ -230,7 +230,7 @@ pub enum Error {
         session_id: MicroVmSessionId,
         cause: Option<MicroVmFailureCause>,
     },
-    #[error("microVM teardown failed for session {session_id}")]
+    #[error("microVM teardown failed for session {session_id}: {residue:?}")]
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },

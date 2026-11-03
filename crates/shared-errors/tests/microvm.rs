@@ -51,7 +51,7 @@ fn microvm_errors_have_stable_codes_and_classes() {
 }
 
 #[test]
-fn microvm_display_redacts_residue_and_invalid_input() {
+fn microvm_display_names_residue_kind_and_identifier() {
     let teardown = Error::MicroVmTeardown {
         session_id: session_id(),
         residue: vec![TeardownResidue {
@@ -59,7 +59,8 @@ fn microvm_display_redacts_residue_and_invalid_input() {
             identifier: "/private/secret/token".to_owned(),
         }],
     };
-    assert!(!teardown.to_string().contains("/private/secret"));
+    assert!(teardown.to_string().contains("Mount"));
+    assert!(teardown.to_string().contains("/private/secret/token"));
     assert!(MicroVmSessionId::try_from("/private/secret".to_owned()).is_err());
     let refusal = MicroVmSessionId::try_from("/private/secret".to_owned()).unwrap_err();
     assert!(!refusal.to_string().contains("/private/secret"));

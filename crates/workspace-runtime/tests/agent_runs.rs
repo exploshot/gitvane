@@ -72,7 +72,7 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::io::{Cursor, Read, Write};
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Command, Stdio};
@@ -3837,6 +3837,159 @@ async fn recovery_blocked_run_with_unsettled_microvm_session_retains_capacity() 
     let detail =
         fixture.services.detail(queued.run_id, None, None, PAGE_LIMIT).await.expect("detail");
     assert_eq!(detail.repository_conflict_run_id, Some(blocked.run.run_id));
+}
+
+#[cfg(target_os = "macos")]
+async fn stopped_microvm_session_releases_queued_local_task(cancel: bool) {
+    const GUEST_SETUP_STAGE_TEST_SUFFIX: &str = "69-1";
+    let fixture = microvm_fixture().await;
+    let original = blocked_microvm_without_session_record(&fixture).await;
+    let (blocked, step) = apply_run_transition(
+        &original,
+        &RunTransition::RecoveryBlocked(RunFailure::InboxRelayExited {
+            reason: Some(RelayEndReason::Eof),
+        }),
+        original.run.updated_at_ms,
+    )
+    .expect("inbox recovery failure");
+    fixture
+        .store
+        .transition_agent_run(original.run.run_id, original.run.revision, blocked.clone(), step)
+        .await
+        .expect("persist inbox recovery failure");
+    let worktree = AgentWorktreeIdentity {
+        repository_id: blocked.run.repository_id.clone(),
+        worktree_id: blocked.run.worktree_id.expect("worktree ID"),
+        canonical_path: PathBuf::from(blocked.run.worktree_path.as_ref().expect("worktree path")),
+        admin_identity: blocked.worktree_admin_identity.clone().expect("admin identity"),
+    };
+    let description = SessionDescription::new(
+        blocked.run.run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        MICROVM_GUEST_DIGEST.to_owned(),
+    )
+    .expect("session description");
+    let session_id = description.session_id.clone();
+    let fence = blocked.lease_fence.expect("run fence");
+    let scratch_root =
+        ScratchRoot::new(fixture._scratch.path().to_path_buf()).expect("scratch root");
+    let scratch_path =
+        agents::microvm::overlay::ScratchLayer::planned_path(&scratch_root, &session_id);
+    let mut host = Command::new("/usr/bin/true").spawn().expect("recovery host");
+    let pid = host.id();
+    assert!(host.wait().expect("recovery host exit").success());
+    let process_identity = serde_json::json!({
+        "session_id": session_id.as_str(),
+        "run_fence": fence,
+        "backend": format!("pid:{pid}"),
+    })
+    .to_string();
+    fixture
+        .store
+        .record_microvm_preparing(NewMicroVmRecord {
+            session: description,
+            run_fence: fence,
+            sidecar_digest: None,
+            process_identity,
+            scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+            worktree_identity: serde_json::to_string(&worktree).expect("worktree identity"),
+            user_layer: None,
+        })
+        .await
+        .expect("record microVM");
+    fixture
+        .store
+        .transition_microvm_state(session_id.clone(), MicroVmState::Preparing, MicroVmState::Failed)
+        .await
+        .expect("failed microVM");
+    fixture
+        .store
+        .transition_microvm_state(session_id.clone(), MicroVmState::Failed, MicroVmState::Stopping)
+        .await
+        .expect("stopping microVM");
+    let guest = worktree.canonical_path.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY);
+    git_engine::stage_microvm_worktree_gitdir(&worktree.canonical_path)
+        .expect("stage guest gitdir");
+    let stage = worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    let next = stage.join(git_engine::GUEST_SETUP_MERGE_NEXT);
+    std::fs::create_dir_all(next.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY))
+        .expect("next guest gitdir");
+    std::fs::create_dir(stage.join(git_engine::GUEST_SETUP_MERGE_OLD)).expect("old directory");
+    std::fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"")
+        .expect("building marker");
+    std::fs::hard_link(
+        guest.join("config"),
+        next.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).join("config"),
+    )
+    .expect("guest hardlink");
+    assert_eq!(std::fs::metadata(guest.join("config")).expect("config metadata").nlink(), 2);
+    let queued = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("queued local task");
+    let Fixture { _scratch, scope, services: original_services, scheduler, store, .. } = fixture;
+    drop(original_services);
+    let recovery = recovery_microvm_runner(Arc::clone(&store), _scratch.path());
+    assert_eq!(store.list_unsettled_microvms().await.expect("unsettled sessions").len(), 1);
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("restart lease service"),
+    );
+    let restarted = RunServices::new(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases,
+        SINGLE_RUN_CAPACITY,
+        microvm_config(),
+    )
+    .expect("restarted services")
+    .with_runner_for_test(Arc::new(RecoverableAuthorRunner { recovery }));
+    if cancel {
+        let settled = restarted
+            .cancel(blocked.run.run_id, blocked.run.revision)
+            .await
+            .expect("cancel blocked run");
+        assert_eq!(settled.state, RunState::Cancelled);
+    } else {
+        let report = restarted.reconcile().await.expect("recover blocked run");
+        assert_eq!(report.blocked, 0);
+        let settled = store.get_agent_run(blocked.run.run_id).await.expect("settled run");
+        assert_eq!(settled.run.state, RunState::Failed);
+        assert_eq!(
+            settled.run.failure,
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
+        );
+    }
+    let stopped = store
+        .get_microvm_record(session_id)
+        .await
+        .expect("stopped session row")
+        .expect("persisted session");
+    assert_eq!(stopped.session.state, MicroVmState::Stopped);
+    assert!(stopped.residue.is_empty());
+    assert!(!stage.exists());
+    assert!(!guest.exists());
+    let admitted = wait_for_state(&restarted, queued.run_id, RunState::Completed).await;
+    assert_eq!(admitted.kind, RunKind::LocalTask);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn stopping_microvm_recovery_settles_and_admits_local_task() {
+    stopped_microvm_session_releases_queued_local_task(false).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn stopping_microvm_cancel_settles_and_admits_local_task() {
+    stopped_microvm_session_releases_queued_local_task(true).await;
 }
 
 #[tokio::test]

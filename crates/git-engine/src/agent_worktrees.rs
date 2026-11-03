@@ -1,4 +1,4 @@
-use rustix::fs::{Mode, OFlags, openat};
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, open, openat, statat};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::ErrorKind;
@@ -65,6 +65,14 @@ const BUILDER_AUTHOR_EMAIL: &str = "gitvane@localhost";
 const BUILDER_INITIAL_COMMIT: &str = "Initialize private builder";
 #[cfg(unix)]
 const OTHER_WRITE_BITS: u32 = 0o022;
+pub const GUEST_SETUP_MERGE_STAGE_PREFIX: &str = ".gitvane-agent-merge-";
+pub const GUEST_SETUP_MERGE_BUILDING: &str = "building";
+pub const GUEST_SETUP_MERGE_NEXT: &str = "next";
+pub const GUEST_SETUP_MERGE_OLD: &str = "old";
+pub const GUEST_SETUP_MERGE_INSTALL: &str = "install";
+pub const GUEST_SETUP_MERGE_DELETE: &str = "delete";
+pub const GUEST_SETUP_MERGE_READY: &str = "ready";
+pub const GUEST_SETUP_MERGE_SETTLED: &str = "settled";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,6 +116,7 @@ pub fn recover_agent_worktree_microvm_gitdir(
     root.check(run_id)?;
     root.check_run(run_id)?;
     if started {
+        recover_abandoned_guest_setup_merges(path)?;
         let installed = recovery_artifact_present(
             &path.join(crate::agent_snapshot::MICROVM_WORKTREE_GIT_DIRECTORY),
             run_id,
@@ -123,6 +132,75 @@ pub fn recover_agent_worktree_microvm_gitdir(
         }
     } else {
         crate::agent_snapshot::discard_unstarted_microvm_worktree_gitdir(path)
+    }
+}
+
+fn recover_abandoned_guest_setup_merges(worktree: &Path) -> Result<(), Error> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let directory = open(worktree, flags, Mode::empty())
+        .map_err(|error| stage_error(worktree, &error.to_string()))?;
+    let mut stages = Vec::new();
+    for entry in
+        Dir::read_from(&directory).map_err(|error| stage_error(worktree, &error.to_string()))?
+    {
+        let entry = entry.map_err(|error| stage_error(worktree, &error.to_string()))?;
+        if !entry.file_name().to_bytes().starts_with(GUEST_SETUP_MERGE_STAGE_PREFIX.as_bytes()) {
+            continue;
+        }
+        let name = entry
+            .file_name()
+            .to_str()
+            .map_err(|error| stage_error(worktree, &error.to_string()))?;
+        stages.push(name.to_owned());
+    }
+    stages.sort();
+    for name in stages {
+        let Some(suffix) = name.strip_prefix(GUEST_SETUP_MERGE_STAGE_PREFIX) else {
+            continue;
+        };
+        let stage = worktree.join(&name);
+        if !valid_guest_setup_merge_suffix(suffix) {
+            return Err(stage_error(&stage, "invalid stage name"));
+        }
+        let handle = openat(&directory, name.as_str(), flags, Mode::empty())
+            .map_err(|error| stage_error(&stage, &error.to_string()))?;
+        let metadata = fstat(&handle).map_err(|error| stage_error(&stage, &error.to_string()))?;
+        let bound = statat(&directory, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|error| stage_error(&stage, &error.to_string()))?;
+        if metadata.st_dev != bound.st_dev || metadata.st_ino != bound.st_ino {
+            return Err(stage_error(&stage, "stage identity changed"));
+        }
+        let identity = (metadata.st_dev as u64, metadata.st_ino);
+        crate::staged_directory_removal::remove_staged_directory_tree_no_follow(&stage, identity)
+            .map_err(|error| {
+            let path = error
+                .get_ref()
+                .and_then(|source| {
+                    source.downcast_ref::<crate::staged_directory_removal::GuestStageEntryError>()
+                })
+                .map_or(stage.as_path(), |source| source.path.as_path());
+            stage_error(path, &error.to_string())
+        })?;
+    }
+    Ok(())
+}
+
+fn valid_guest_setup_merge_suffix(suffix: &str) -> bool {
+    let Some((pid, sequence)) = suffix.split_once('-') else {
+        return false;
+    };
+    !pid.is_empty()
+        && !sequence.is_empty()
+        && pid.bytes().all(|byte| byte.is_ascii_digit())
+        && sequence.bytes().all(|byte| byte.is_ascii_digit())
+        && pid.parse::<u64>().is_ok_and(|value| value > 0)
+        && sequence.parse::<u64>().is_ok_and(|value| value > 0)
+}
+
+fn stage_error(path: &Path, detail: &str) -> Error {
+    Error::WorktreeStagedDeletionFailed {
+        staging_path: path.to_path_buf(),
+        detail: detail.to_owned(),
     }
 }
 

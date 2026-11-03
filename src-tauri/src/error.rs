@@ -52,6 +52,7 @@ pub enum IpcErrorCode {
     ProgrammeAlreadyMerged,
     ProgrammeRepositoryUnavailable,
     ProgrammeBuildUnavailable,
+    ProgrammeTimestampUnavailable,
     AgentBusUnknownPrincipal,
     AgentBusUnknownThread,
     AgentBusGrantDenied,
@@ -394,6 +395,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::AlreadyMerged } => ProgrammeAlreadyMerged,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::RepositoryUnavailable } => ProgrammeRepositoryUnavailable,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::BuildUnavailable } => ProgrammeBuildUnavailable,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::TimestampUnavailable } => ProgrammeTimestampUnavailable,
     shared_errors::Error::MicroVmRefused {
         reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
         ..

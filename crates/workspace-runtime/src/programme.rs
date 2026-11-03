@@ -23,6 +23,10 @@ fn rejected(reason: ProgrammeRejection) -> Error {
     Error::Programme { reason }
 }
 
+fn now_ms() -> Result<i64> {
+    unix_millis::now().map_err(|_| rejected(ProgrammeRejection::TimestampUnavailable))
+}
+
 fn snapshot(store: &store::SqlStore, id: &str) -> Result<ProgrammeSnapshot> {
     store::load_programme(store, id)?.ok_or_else(|| rejected(ProgrammeRejection::NotFound))
 }
@@ -224,7 +228,7 @@ pub fn approve(
         pr_key,
         expected_revision,
         expected_content_hash,
-        unix_millis::now()?,
+        now_ms()?,
     )?;
     store::save_programme_if_revision(store, snapshot, expected_revision)?;
     Ok(receipt)
@@ -285,7 +289,7 @@ pub fn change_content_hash(
         pr_id,
         expected_revision,
         content_hash,
-        unix_millis::now()?,
+        now_ms()?,
     )?;
     if changed {
         store::save_programme_if_revision(store, snapshot.clone(), expected_revision)?;

@@ -314,6 +314,7 @@ define_error_codes! {
     Error::Programme { reason: ProgrammeRejection::AlreadyMerged } => "programme_already_merged", Refused,
     Error::Programme { reason: ProgrammeRejection::RepositoryUnavailable } => PROGRAMME_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
     Error::Programme { reason: ProgrammeRejection::BuildUnavailable } => "programme_build_unavailable", Unavailable,
+    Error::Programme { reason: ProgrammeRejection::TimestampUnavailable } => "programme_timestamp_unavailable", Unavailable,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

@@ -24,4 +24,6 @@ pub enum ProgrammeRejection {
     RepositoryUnavailable,
     #[error("programme build input is unavailable")]
     BuildUnavailable,
+    #[error("programme timestamp is unavailable")]
+    TimestampUnavailable,
 }

@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    FlowRejection, HistoryIndexRetry, JobCancellationCause, PullRequestStartRejection,
-    RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
+    FlowRejection, HistoryIndexRetry, JobCancellationCause, ProgrammeRejection,
+    PullRequestStartRejection, RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
 };
 
 const EXPECTED_CLASS_COUNT: usize = 9;
@@ -63,6 +63,14 @@ fn error_codes_are_unique_and_cover_every_variant() {
     assert!(!ERROR_CODES.is_empty());
     let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
     assert_eq!(unique.len(), ERROR_CODES.len());
+}
+
+#[test]
+fn programme_timestamp_failure_has_an_unavailable_code() {
+    let error = Error::Programme { reason: ProgrammeRejection::TimestampUnavailable };
+    assert_eq!(error.code(), "programme_timestamp_unavailable");
+    assert_eq!(error.class(), ErrorClass::Unavailable);
+    assert_eq!(shared_errors::error_class_for_code(error.code()), Some(error.class()));
 }
 
 #[test]

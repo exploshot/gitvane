@@ -2250,10 +2250,14 @@ fn guest_kernel_supports_the_agent_cli_sandbox() {
         "CONFIG_USER_NS=y",
         "CONFIG_PID_NS=y",
         "CONFIG_UTS_NS=y",
+        "CONFIG_NET_NS=y",
+        "CONFIG_SYSVIPC=y",
+        "CONFIG_POSIX_MQUEUE=y",
+        "CONFIG_IPC_NS=y",
         "CONFIG_SECCOMP=y",
         "CONFIG_SECCOMP_FILTER=y",
     ];
-    assert_eq!(required.len(), 5);
+    assert_eq!(required.len(), 9);
     for option in required {
         assert!(lines.contains(&option), "{option}");
     }

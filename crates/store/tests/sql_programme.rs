@@ -16,7 +16,9 @@ use store::{
     save_programme, save_programme_at_revision, sql_schema,
 };
 
-use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
+use crate::sql_support::{
+    applied_migration_versions, open_in, revert_after, scratch, user_table_names,
+};
 
 const PROGRAMME_ID: &str = "programme-1";
 const FIRST_PR_ID: &str = "pr-1";
@@ -339,7 +341,7 @@ fn programme_contract_migrates_existing_phase4_rows() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, QUESTION_VERSION);
-    let applied = connection.applied_migrations().expect("applied migrations at phase4 version");
+    let applied = applied_migration_versions(&mut connection);
     assert!(!applied.is_empty());
     assert_eq!(applied.last().expect("phase4 migration").to_string(), QUESTION_VERSION);
     connection

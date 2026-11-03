@@ -30,8 +30,9 @@ use git_engine::{
 };
 use git2::{Repository, Signature};
 use shared_errors::{
-    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, AgentStreamRejection,
-    AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
+    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, AgentStreamRecord,
+    AgentStreamRejection, AgentStreamTransition, AgentToolingRejection, Error, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -1736,7 +1737,7 @@ struct AccountSwitchDispatch {
 
 struct WakeRunner {
     tool: AccountToolKind,
-    missing_session: bool,
+    missing_start: bool,
     limit_second_turn: bool,
     stop_exit_code: u8,
     first_release: Arc<Notify>,
@@ -1781,7 +1782,7 @@ impl AgentRunner for WakeRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let tool = self.tool;
-        let missing_session = self.missing_session;
+        let missing_start = self.missing_start;
         let limit_second_turn = self.limit_second_turn;
         let stop_exit_code = self.stop_exit_code;
         let first_release = Arc::clone(&self.first_release);
@@ -1853,7 +1854,7 @@ impl AgentRunner for WakeRunner {
                             ),
                         ),
                         AccountToolKind::Codex => (
-                            if missing_session {
+                            if missing_start {
                                 "{\"type\":\"turn.started\"}\n".to_owned()
                             } else {
                                 format!("{CODEX_STARTED_RECORD}\n")
@@ -4214,7 +4215,7 @@ async fn mailbox_mode_write_during_guest_startup_rings_durable_doorbell() {
 
 async fn subscription_inbox_wake_reaches_driver(
     tool: AccountToolKind,
-    missing_session: bool,
+    missing_start: bool,
     missing_worktree: bool,
     send_during_turn: bool,
     check: WakeCheck,
@@ -4362,7 +4363,7 @@ async fn subscription_inbox_wake_reaches_driver(
         .services
         .with_runner_for_test(Arc::new(WakeRunner {
             tool,
-            missing_session,
+            missing_start,
             limit_second_turn: matches!(
                 check,
                 WakeCheck::LimitRetryInput
@@ -4388,7 +4389,7 @@ async fn subscription_inbox_wake_reaches_driver(
     if send_during_turn {
         fixture.services = fixture.services.with_mcp_host(Arc::new(RecordingMcpHost::default()));
     }
-    if check == WakeCheck::ArtifactRedaction || missing_session {
+    if check == WakeCheck::ArtifactRedaction || missing_start {
         fixture.services =
             fixture.services.with_history_root(fixture._scratch.path().to_path_buf());
     }
@@ -4525,14 +4526,17 @@ async fn subscription_inbox_wake_reaches_driver(
         );
         return;
     }
-    if missing_session {
+    if missing_start {
         let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
         assert_eq!(
             failed.failure,
             Some(RunFailure::OutputInvalid {
                 cause: Box::new(AgentRunOutputInvalidCause::CliRecordRejected {
                     rejection: AgentToolingRejection::StreamRejected {
-                        cause: AgentStreamRejection::SessionMissing,
+                        cause: AgentStreamRejection::Transition {
+                            record: AgentStreamRecord::TurnStarted,
+                            transition: AgentStreamTransition::BeforeStart,
+                        },
                     },
                 }),
             })
@@ -4900,7 +4904,7 @@ async fn subscription_inbox_wake_reaches_driver(
             .expect("restart services")
             .with_runner_for_test(Arc::new(WakeRunner {
                 tool,
-                missing_session: false,
+                missing_start: false,
                 limit_second_turn: false,
                 stop_exit_code: SUCCESS_EXIT_CODE,
                 first_release: Arc::new(Notify::new()),
@@ -5422,7 +5426,7 @@ async fn queued_idle_inbox_wake_persists_inbox_prompt() {
 }
 
 #[tokio::test]
-async fn missing_cli_session_names_the_invalid_start_record() {
+async fn missing_cli_start_names_the_out_of_order_record() {
     subscription_inbox_wake_reaches_driver(
         AccountToolKind::Codex,
         true,

@@ -1440,7 +1440,7 @@ async fn window_owned_job_ids_require_explicit_cancellation_and_fence_foreign_wi
     let error = read_job(route, endpoint, ReadOperation::Branches {}, held).await.unwrap_err();
     assert_eq!(error, validation_error(LOCAL_COLLISION));
     drop(reservation);
-    let released = Some(local.clone());
+    let released = Some(local);
     let branches = read_job(route, endpoint, ReadOperation::Branches {}, released).await.unwrap();
     assert_eq!(branches.into_branches().unwrap().len(), 1);
 
@@ -1463,9 +1463,8 @@ fn read_job_table_saturates_at_capacity_and_evicts_only_terminal_jobs() {
         .collect();
     assert_eq!(registrations.len(), READ_JOB_CAPACITY);
     let overflow = job_id(OVERFLOW_KEY, 1);
-    let error = match jobs.register(&overflow, &owner, Weak::new(), false, JobKind::Read) {
-        Err(error) => error,
-        Ok(_) => panic!("a full job table must refuse registration"),
+    let Err(error) = jobs.register(&overflow, &owner, Weak::new(), false, JobKind::Read) else {
+        panic!("a full job table must refuse registration");
     };
     let capacity = u32::try_from(READ_JOB_CAPACITY).unwrap();
     let saturated = Error::SchedulerSaturated { queued: capacity, capacity };

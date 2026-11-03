@@ -307,21 +307,15 @@ impl Target {
     pub async fn preview_mapping(&self) -> Result<PreviewMappingOutcome, Failure> {
         match self {
             Self::Local(local) => {
-                let data_dir = match data_dir::app_data_dir() {
-                    Ok(data_dir) => data_dir,
-                    Err(_) => {
-                        return Ok(PreviewMappingOutcome::Unavailable(
-                            PreviewMappingUnavailable::Storage,
-                        ));
-                    }
+                let Ok(data_dir) = data_dir::app_data_dir() else {
+                    return Ok(PreviewMappingOutcome::Unavailable(
+                        PreviewMappingUnavailable::Storage,
+                    ));
                 };
-                let store = match store::open_peer_sql_store(&data_dir) {
-                    Ok(store) => store,
-                    Err(_) => {
-                        return Ok(PreviewMappingOutcome::Unavailable(
-                            PreviewMappingUnavailable::Storage,
-                        ));
-                    }
+                let Ok(store) = store::open_peer_sql_store(&data_dir) else {
+                    return Ok(PreviewMappingOutcome::Unavailable(
+                        PreviewMappingUnavailable::Storage,
+                    ));
                 };
                 Ok(workspace_runtime::preview_mapping::read_repository(&store, local.path()))
             }
@@ -1379,14 +1373,14 @@ impl Local {
                 return Ok(result);
             }
         }
-        let snapshot = match &operation {
-            ReadOperation::CommitRange { snapshot, .. }
-            | ReadOperation::CommitPosition { snapshot, .. }
-            | ReadOperation::FileHotspots { snapshot, .. }
-            | ReadOperation::GraphDateMap { snapshot }
-            | ReadOperation::GraphDateSelection { snapshot, .. }
-            | ReadOperation::GraphHeatRange { snapshot, .. } => snapshot,
-            _ => return Err(result_mismatch(READ_COMMAND)),
+        let (ReadOperation::CommitRange { snapshot, .. }
+        | ReadOperation::CommitPosition { snapshot, .. }
+        | ReadOperation::FileHotspots { snapshot, .. }
+        | ReadOperation::GraphDateMap { snapshot }
+        | ReadOperation::GraphDateSelection { snapshot, .. }
+        | ReadOperation::GraphHeatRange { snapshot, .. }) = &operation
+        else {
+            return Err(result_mismatch(READ_COMMAND));
         };
         let started = self
             .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
@@ -1875,12 +1869,8 @@ impl Remote {
             .iter()
             .filter(|entry| entry.label.as_str() == label)
             .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
-        let (grant, repository_path) = match (matches.next(), matches.next()) {
-            (Some(grant), None) => grant,
-            (None, _) => return Err(Error::RepositoryNotInSession { path: None }.into()),
-            (Some(_), Some(_)) => {
-                return Err(Error::RepositoryNotInSession { path: None }.into());
-            }
+        let (Some((grant, repository_path)), None) = (matches.next(), matches.next()) else {
+            return Err(Error::RepositoryNotInSession { path: None }.into());
         };
         Ok(Self { client, grant, repository_path })
     }

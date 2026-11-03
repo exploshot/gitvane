@@ -96,11 +96,11 @@ pub(crate) async fn flow(
         return Err(transport(RESULT_MISMATCH).into());
     };
     let expected = operation.clone();
-    let mut result =
-        match route.request(repo_path, RepositoryOperation::Flow(operation), None).await? {
-            RepositoryResult::Flow(result) => result,
-            _ => return Err(transport(RESULT_MISMATCH).into()),
-        };
+    let RepositoryResult::Flow(mut result) =
+        route.request(repo_path, RepositoryOperation::Flow(operation), None).await?
+    else {
+        return Err(transport(RESULT_MISMATCH).into());
+    };
     if !result.matches(&expected, &path) {
         return Err(transport(RESULT_MISMATCH).into());
     }

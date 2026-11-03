@@ -1324,7 +1324,7 @@ async fn revocation_deactivates_grant_before_waiting_for_worker_slots() {
     let slots = lock(&session.workers).unwrap();
     let revoking_session = Arc::clone(&session);
     let revoking_grant = Arc::clone(&grant);
-    let revoking_id = grant_id.clone();
+    let revoking_id = grant_id;
     let revoking = std::thread::spawn(move || {
         cancel_workers(&revoking_session, Some(&revoking_id), Some(&revoking_grant))
     });

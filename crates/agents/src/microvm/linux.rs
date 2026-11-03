@@ -2189,10 +2189,10 @@ fn read_start_ticks(pid: u32, session: &MicroVmSessionId) -> Result<Option<u64>>
 }
 
 fn process_proof_exited(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<bool> {
-    if let Some(boot) = &proof.boot_id {
-        if read_boot_id(session)? != *boot {
-            return Ok(true);
-        }
+    if let Some(boot) = &proof.boot_id
+        && read_boot_id(session)? != *boot
+    {
+        return Ok(true);
     }
     Ok(read_start_ticks(proof.pid, session)? != Some(proof.start_ticks))
 }

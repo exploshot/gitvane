@@ -422,7 +422,7 @@ fn flow_remote_result_must_match_requested_operation() {
     );
     assert!(!result.matches(
         &FlowOperation::Start {
-            flow_id: flow_id.clone(),
+            flow_id,
             version: FLOW_VERSION + 1,
             package: package.clone(),
             definition: Some(Box::new(execution.definition.clone())),

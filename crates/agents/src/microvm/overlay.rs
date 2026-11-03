@@ -633,14 +633,12 @@ fn discard_directory(
     if !discard_staged_scratch(&directory) {
         return Ok(vec![overlay_residue(&path.join(STAGED_SCRATCH_DIRECTORY_NAME))]);
     }
-    let entries = match Dir::read_from(&directory) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(vec![overlay_residue(&path)]),
+    let Ok(entries) = Dir::read_from(&directory) else {
+        return Ok(vec![overlay_residue(&path)]);
     };
     for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => return Ok(vec![overlay_residue(&path)]),
+        let Ok(entry) = entry else {
+            return Ok(vec![overlay_residue(&path)]);
         };
         let name = entry.file_name().to_bytes();
         if name != b"."
@@ -710,9 +708,8 @@ fn discard_staged_scratch(directory: &File) -> bool {
     {
         return false;
     }
-    let entries = match Dir::read_from(&staged) {
-        Ok(entries) => entries,
-        Err(_) => return false,
+    let Ok(entries) = Dir::read_from(&staged) else {
+        return false;
     };
     let mut has_link = false;
     for entry in entries {

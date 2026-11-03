@@ -408,7 +408,7 @@ async fn oversized_run_list_returns_typed_pages_with_a_resumable_cursor() {
             run_command(&fixture, RunCommand::List { cursor, limit: store::AGENT_RUN_PAGE_LIMIT })
                 .await;
         assert!(serde_json::to_vec(&output.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
-        let text = output.text.clone();
+        let text = output.text;
         let page: AgentRunPage = serde_json::from_value(output.result).unwrap();
         assert!(!page.rows().is_empty());
         if page_count == 0 {
@@ -977,7 +977,7 @@ fn owner_field_reports_unavailable_states_and_rejects_invalid_offsets() {
         .unwrap(),
         OwnershipFieldResult::WorktreeUnavailable
     ));
-    let mut unavailable_row = snapshot.clone();
+    let mut unavailable_row = snapshot;
     let AgentWorktreeOwnershipSnapshot::Available { rows } = &mut unavailable_row else {
         panic!("available ownership snapshot reported unavailable");
     };
@@ -1242,7 +1242,7 @@ async fn headless_detail_reports_guest_exit_diagnostic_and_relay_reason() {
         state: RunStepState::Failed,
         started_at_ms: failed.run.updated_at_ms,
         finished_at_ms: Some(failed.run.updated_at_ms),
-        failure: Some(failure.clone()),
+        failure: Some(failure),
     };
     fixture.store.transition_agent_run(run_id, current.run.revision, failed, step).await.unwrap();
     let runtime_base = fixture.repository.temp.path().join("empty-runtime-base");

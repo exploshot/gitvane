@@ -576,9 +576,8 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
             return Err(Error::Validation { reason: AGENT_MODEL_ONLY.to_owned() }.into());
         }
     };
-    let local = match target {
-        Target::Local(local) => local.as_ref(),
-        Target::Remote(_) => return run_remote(command, target, json).await,
+    let Target::Local(local) = target else {
+        return run_remote(command, target, json).await;
     };
     if matches!(
         &command,
@@ -681,7 +680,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
             GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
-            launch.clone(),
+            launch,
         )?
     } else {
         RunServices::new_isolated(
@@ -693,7 +692,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
             launch,
         )?
     }
-    .with_history_root(root.clone());
+    .with_history_root(root);
     if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
         return run_output(CANCEL_COMMAND, &run);

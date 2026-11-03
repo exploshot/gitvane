@@ -585,12 +585,9 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                 _ => None,
             };
             let observed = observation.into_inner();
-            let raw = match raw {
-                Some(message) => message,
-                None => {
-                    handler.audit_malformed(None, &line, true).await?;
-                    continue;
-                }
+            let Some(raw) = raw else {
+                handler.audit_malformed(None, &line, true).await?;
+                continue;
             };
             let tool_call = observed.methods.iter().any(|method| method == TOOL_CALL_METHOD);
             if raw.ambiguous {

@@ -583,8 +583,7 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
 
     assert_eq!(order.register(&request, &valid).unwrap(), lease(1));
     let second = launch_request(2, other_grant());
-    let duplicates =
-        [(request.clone(), valid.clone()), (second.clone(), acknowledge(&second, lease(1)))];
+    let duplicates = [(request, valid), (second.clone(), acknowledge(&second, lease(1)))];
     assert_eq!(duplicates.len(), 2);
     for (duplicate_request, duplicate) in &duplicates {
         let refusal = order.register(duplicate_request, duplicate).unwrap_err();

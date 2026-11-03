@@ -1304,7 +1304,7 @@ fn blank_scratch_source_is_preserved_across_macos_snapshot_restore() {
     );
     prepare_macos_launch_scratch_for_test(&plan, &template).expect("restore preparation");
     assert_eq!(fs::read(&scratch).expect("attached scratch"), blank);
-    let mut different = blank.clone();
+    let mut different = blank;
     different[0] = MODIFIED_SCRATCH_BYTE;
     fs::write(template.join(TEMPLATE_SCRATCH), different).expect("change template image");
     assert_eq!(

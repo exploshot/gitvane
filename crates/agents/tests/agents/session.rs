@@ -6924,9 +6924,8 @@ async fn setup_start_refusal_with_budget(
         fixture.services,
     )
     .expect("runner");
-    let failure = match runner.start(context).await {
-        Err(error) => error,
-        Ok(_) => panic!("setup must refuse agent start"),
+    let Err(failure) = runner.start(context).await else {
+        panic!("setup must refuse agent start");
     };
     assert!(!cache.setup_recorded(&snapshot_key).expect("setup key"));
     failure
@@ -7240,9 +7239,8 @@ async fn non_subscription_run_without_fetchable_cli_layer_refuses_at_launch() {
             })
         })
     }));
-    let failure = match runner.start(context).await {
-        Err(error) => error,
-        Ok(_) => panic!("missing CLI layer must refuse launch"),
+    let Err(failure) = runner.start(context).await else {
+        panic!("missing CLI layer must refuse launch");
     };
     assert!(matches!(
         failure,
@@ -11354,9 +11352,8 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
         Ok(console) => console,
         Err(error) => panic!("guest console lock: {error}"),
     };
-    let console = match console.as_deref() {
-        Some(console) => console,
-        None => panic!("guest console tail unavailable"),
+    let Some(console) = console.as_deref() else {
+        panic!("guest console tail unavailable");
     };
     let report = match stopped {
         Ok(report) => report,

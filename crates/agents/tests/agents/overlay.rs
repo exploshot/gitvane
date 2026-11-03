@@ -519,7 +519,7 @@ fn installed_base_and_layer_disks_are_read_only_and_survive_reinstall() {
         .install(
             InstalledGuestLayer {
                 name: "codex".to_owned(),
-                sha256: kernel_digest.clone(),
+                sha256: kernel_digest,
                 bytes: kernel_bytes.len() as u64,
                 nixpkgs_revision: None,
             },

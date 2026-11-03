@@ -721,14 +721,13 @@ async fn credential_resolution_failure_is_redacted_and_retriable() -> Result<()>
     let first_line = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
     stream.push_line(&guest_stdout_line(&mut protocol, first_line.as_bytes())?)?;
     let limited = guest_stdout_line(&mut protocol, CLAUDE_RATE_LIMIT)?;
-    let error = match stream
+    let Err(error) = stream
         .push_line_with_pool(&limited, &mut lease, &package, |_| {
             Err(Error::Validation { reason: SECRET_MARKER.to_owned() })
         })
         .await
-    {
-        Ok(_) => panic!("credential failure was accepted"),
-        Err(error) => error,
+    else {
+        panic!("credential failure was accepted");
     };
     assert!(matches!(
         &error,
@@ -1405,9 +1404,8 @@ const STREAM_SECRET: &str = "stream-secret-must-not-escape";
 const OVERSIZED_TOKEN_COUNT: u64 = u64::MAX;
 
 fn stream_cause<T>(result: Result<T>) -> (AgentStreamRejection, String) {
-    let error = match result {
-        Ok(_) => panic!("stream record was accepted"),
-        Err(error) => error,
+    let Err(error) = result else {
+        panic!("stream record was accepted");
     };
     let Error::AgentTooling { reason: AgentToolingRejection::StreamRejected { cause } } = &error
     else {

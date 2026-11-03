@@ -5783,10 +5783,10 @@ impl RunServices {
         loop {
             let detail = history.detail(run_id, None, cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for artifact in detail.artifacts {
-                if let Some(index) = kinds.iter().position(|kind| artifact.kind == *kind) {
-                    if candidates[index].replace(artifact).is_some() {
-                        return Err(persistence());
-                    }
+                if let Some(index) = kinds.iter().position(|kind| artifact.kind == *kind)
+                    && candidates[index].replace(artifact).is_some()
+                {
+                    return Err(persistence());
                 }
             }
             match detail.next_artifact_id {
@@ -5794,17 +5794,16 @@ impl RunServices {
                 None => break,
             }
         }
-        let mut text = match history.run_output_text(run_id).await? {
-            Some(text) => text,
-            None => String::new(),
-        };
+        let mut text = String::new();
+        if let Some(output) = history.run_output_text(run_id).await? {
+            text = output;
+        }
         for artifact in candidates.into_iter().flatten() {
             if artifact.size_bytes > u64::from(RUN_OUTPUT_ARTIFACT_READ_BYTES) {
                 return Err(persistence());
             }
-            let chunk = history
-                .artifact_chunk(artifact.id.clone(), 0, RUN_OUTPUT_ARTIFACT_READ_BYTES)
-                .await?;
+            let chunk =
+                history.artifact_chunk(artifact.id, 0, RUN_OUTPUT_ARTIFACT_READ_BYTES).await?;
             if !chunk.eof || chunk.bytes.len() as u64 != artifact.size_bytes {
                 return Err(persistence());
             }

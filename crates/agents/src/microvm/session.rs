@@ -530,11 +530,7 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
                 }
             }
             drop(sessions);
-            let started = launch_worker_vm(&config, &id, &launch, &state);
-            let stream = match started {
-                Ok(stream) => stream,
-                Err(error) => return Err(error),
-            };
+            let stream = launch_worker_vm(&config, &id, &launch, &state)?;
             Ok(Box::new(NativeWorkerSession {
                 id,
                 stream: Arc::new(Mutex::new(stream)),
@@ -4349,10 +4345,7 @@ fn report_result(report: TeardownReport) -> Result<TeardownReport> {
     if clean(&report) {
         Ok(report)
     } else {
-        Err(Error::MicroVmTeardown {
-            session_id: report.session_id.clone(),
-            residue: report.residue,
-        })
+        Err(Error::MicroVmTeardown { session_id: report.session_id, residue: report.residue })
     }
 }
 
@@ -4997,7 +4990,7 @@ fn macos_backend_process_exited(identity: &str, id: &MicroVmSessionId) -> Result
         }
         return legacy_macos_process_exited(pid, id);
     }
-    process_identity_live_json(&identity).map(|live| !live).map_err(|_| macos_unproven_process(id))
+    process_identity_live_json(identity).map(|live| !live).map_err(|_| macos_unproven_process(id))
 }
 
 #[cfg(all(target_os = "macos", feature = "test-support"))]
@@ -6347,9 +6340,8 @@ impl GuestTransport for NativeGuestTransport {
             .lock()
             .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?
             .clone();
-        let (id, nonce) = match peer {
-            Some(peer) => peer,
-            None => return Ok(()),
+        let Some((id, nonce)) = peer else {
+            return Ok(());
         };
         self.send(GuestFrame::new(
             GuestChannel::Control,

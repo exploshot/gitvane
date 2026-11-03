@@ -203,7 +203,7 @@ async fn agent_run_usage_accumulates_and_stays_in_repository() {
     let second =
         record(SECOND_MIGRATION_RUN_SEED, OTHER_REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
     store.insert_agent_run(first.clone()).await.expect("first run");
-    store.insert_agent_run(second.clone()).await.expect("second run");
+    store.insert_agent_run(second).await.expect("second run");
     let usage = AgentRunUsage {
         input_tokens: Some(12),
         output_tokens: Some(4),
@@ -2017,8 +2017,7 @@ fn artifact_run_id_lookup_returns_owner_and_typed_missing() {
             FIRST_MIGRATION_CREATED_AT_MS + 1,
         ))
         .expect("artifact");
-    let owner =
-        runtime.block_on(store.agent_artifact_run_id(artifact.id.clone())).expect("artifact owner");
+    let owner = runtime.block_on(store.agent_artifact_run_id(artifact.id)).expect("artifact owner");
     assert_eq!(owner, first.run.run_id);
     assert_ne!(owner, second.run.run_id);
     let missing = runtime.block_on(store.agent_artifact_run_id("f".repeat(ARTIFACT_ID_HEX_BYTES)));

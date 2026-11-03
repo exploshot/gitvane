@@ -629,7 +629,7 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
     let (services, runner) = initialize_run_services(
         Arc::clone(&store),
         directory.path(),
-        Ok(Some(resources.clone())),
+        Ok(Some(resources)),
         Arc::new(RepositoryScope::default()),
         GitScheduler::new(Default::default()).expect("scheduler"),
         leases,

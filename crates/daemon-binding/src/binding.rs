@@ -1650,9 +1650,8 @@ impl DaemonReadBinding {
         let key = request.id.value().to_string();
         let _lease =
             job_lease(Arc::clone(&self.lifecycle), Arc::clone(&session), key, cancellation)?;
-        let operation = match request.params {
-            RepositoryOperation::HostClone(operation) => operation,
-            _ => return Err(refusal(SESSION_REFUSED)),
+        let RepositoryOperation::HostClone(operation) = request.params else {
+            return Err(refusal(SESSION_REFUSED));
         };
         let result = match operation {
             CloneOperation::Start(clone_request) => {
@@ -2101,7 +2100,7 @@ impl DaemonReadBinding {
         let readiness = Arc::clone(&process);
         let forwarder = Forwarder {
             bound: bound.clone(),
-            grant_id: grant_id.clone(),
+            grant_id,
             key,
             stream,
             process,
@@ -2409,7 +2408,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     if teardown.complete(teardown_result).is_err() {
         lifecycle.cleanup_failed.store(true, Ordering::Release);
     }
-    let receipt = slot_release(Arc::clone(&bound.session), key, grant_id.clone());
+    let receipt = slot_release(Arc::clone(&bound.session), key, grant_id);
     match (stream.as_mut(), terminal) {
         (Some(active), Some(update)) => match active.frame(update) {
             Ok(frame) => sink.send_terminal(frame, receipt).await,

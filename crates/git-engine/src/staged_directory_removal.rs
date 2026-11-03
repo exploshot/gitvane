@@ -903,12 +903,12 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
             SnapshotKind::Directory => std::fs::remove_dir(path)?,
             SnapshotKind::File | SnapshotKind::Symlink => std::fs::remove_file(path)?,
         }
-        if let Some(parent) = entry.relative.parent() {
-            if !parent.as_os_str().is_empty() {
-                let metadata = std::fs::symlink_metadata(root.join(parent))?;
-                recorded_metadata
-                    .insert(parent.to_path_buf(), SnapshotMetadata::from_standard(&metadata)?);
-            }
+        if let Some(parent) = entry.relative.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let metadata = std::fs::symlink_metadata(root.join(parent))?;
+            recorded_metadata
+                .insert(parent.to_path_buf(), SnapshotMetadata::from_standard(&metadata)?);
         }
     }
     std::fs::remove_dir(root)

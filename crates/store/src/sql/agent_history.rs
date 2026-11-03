@@ -583,7 +583,7 @@ impl SqlStore {
                 false
             } else {
                 self.call({
-                    let id = name.clone();
+                    let id = name;
                     move |connection| {
                         agent_artifacts::table
                             .find(id)

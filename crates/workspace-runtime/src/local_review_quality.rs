@@ -716,13 +716,10 @@ async fn merge_with_target(
     let unresolved = admitted(scope, admission, path, || {
         git_engine::unresolved_local_review_thread_count(worktree, &id)
     })?;
-    let unresolved = match u64::try_from(unresolved) {
-        Ok(count) => count,
-        Err(_) => {
-            return Ok(MergeLocalPullRequestOutcome::Refused {
-                reason: LocalMergeRefusal::ThreadStateUnavailable,
-            });
-        }
+    let Ok(unresolved) = u64::try_from(unresolved) else {
+        return Ok(MergeLocalPullRequestOutcome::Refused {
+            reason: LocalMergeRefusal::ThreadStateUnavailable,
+        });
     };
     let checks = match store
         .latest_local_check_verdict(

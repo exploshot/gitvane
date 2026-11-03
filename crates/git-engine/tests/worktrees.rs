@@ -3504,7 +3504,7 @@ fn reconciliation_preserves_changed_quarantine_inside_recorded_holder() {
             stage_token: Some((token_metadata.dev(), token_metadata.ino())),
             sidecar: None,
             holder: Some(git_engine::staged_directory_removal::StagedQuarantineHolder {
-                path: holder.clone(),
+                path: holder,
                 identity: (holder_metadata.dev(), holder_metadata.ino()),
             }),
         },

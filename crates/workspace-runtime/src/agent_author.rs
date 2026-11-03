@@ -260,13 +260,10 @@ pub fn author_artifact(
     };
     match task {
         AuthorTask::New { base_oid, title } => {
-            let head_oid = match git.head(repo_path, &identity, &base_oid) {
-                Ok(head_oid) => head_oid,
-                Err(_) => {
-                    return Ok(AuthorArtifact::Unavailable {
-                        reason: AuthorArtifactUnavailableReason::WorktreeChanged,
-                    });
-                }
+            let Ok(head_oid) = git.head(repo_path, &identity, &base_oid) else {
+                return Ok(AuthorArtifact::Unavailable {
+                    reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+                });
             };
             Ok(AuthorArtifact::New {
                 id: format!("{LOCAL_PR_ID_PREFIX}{}", record.run.run_id),
@@ -280,13 +277,10 @@ pub fn author_artifact(
             if pull_request.state != git_engine::LocalPullRequestState::Open {
                 return Err(unavailable());
             }
-            let head_oid = match git.head(repo_path, &identity, &base_oid) {
-                Ok(head_oid) => head_oid,
-                Err(_) => {
-                    return Ok(AuthorArtifact::Unavailable {
-                        reason: AuthorArtifactUnavailableReason::WorktreeChanged,
-                    });
-                }
+            let Ok(head_oid) = git.head(repo_path, &identity, &base_oid) else {
+                return Ok(AuthorArtifact::Unavailable {
+                    reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+                });
             };
             Ok(AuthorArtifact::Revision {
                 id: id.as_str().to_owned(),

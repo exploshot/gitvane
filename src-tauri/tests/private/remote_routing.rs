@@ -2309,6 +2309,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("patch_conflict", IpcErrorCode::PatchConflict),
         ("stage_path_ignored", IpcErrorCode::Staging),
         ("stage_pathspec_unmatched", IpcErrorCode::StagePathspecUnmatched),
+        ("stale_hunk_selection", IpcErrorCode::StaleHunkSelection),
         ("worktree_lock_refused", IpcErrorCode::WorktreeLockRefused),
         ("worktree_remove_dirty", IpcErrorCode::WorktreeRemoveDirty),
         ("worktree_remove_ignored", IpcErrorCode::WorktreeRemoveIgnored),

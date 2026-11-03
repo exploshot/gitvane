@@ -8,6 +8,7 @@ const SELECTED: &str = "selected.txt";
 const TRACKED_IGNORED: &str = "target/retained.txt";
 const OLD: &[u8] = b"old\n";
 const NEW: &[u8] = b"new\n";
+const EDITED: &[u8] = b"edited after the diff loaded\n";
 const OPERATIONS: [Operation; 3] = [Operation::Stage, Operation::Unstage, Operation::Discard];
 
 #[derive(Clone, Copy, Debug)]
@@ -89,7 +90,7 @@ impl Fixture {
         let index = std::fs::read(self.repo.path().join("index")).unwrap();
         let selected = std::fs::read(self.directory.path().join(SELECTED)).unwrap();
         let error = operation.apply(self, selection).expect_err("stale selection must fail");
-        assert!(matches!(error, Error::Staging { operation: "validate_selection", .. }));
+        assert!(matches!(error, Error::StaleHunkSelection));
         assert_eq!(std::fs::read(self.repo.path().join("index")).unwrap(), index);
         assert_eq!(std::fs::read(self.directory.path().join(SELECTED)).unwrap(), selected);
         assert_eq!(
@@ -271,5 +272,24 @@ fn nested_ignore_cannot_hide_superproject_tracked_descendants() {
         let selection = fixture.selection(operation);
         fixture.write("overlap/file.txt", b"two\n");
         fixture.assert_refused(operation, &selection);
+    }
+}
+
+#[test]
+fn file_edited_between_diff_load_and_stage_is_stale_then_stages_from_a_fresh_diff() {
+    for operation in [Operation::Stage, Operation::Discard] {
+        let fixture = Fixture::new();
+        let stale = fixture.selection(operation);
+        fixture.write(SELECTED, EDITED);
+        fixture.assert_refused(operation, &stale);
+        let fresh = fixture.selection(operation);
+        assert_ne!(fresh.id, stale.id);
+        operation.apply(&fixture, &fresh).unwrap();
+        let mut index = fixture.repo.index().unwrap();
+        index.read(true).unwrap();
+        let entry = index.get_path(Path::new(SELECTED), 0).unwrap();
+        let blob = fixture.repo.find_blob(entry.id).unwrap();
+        let expected: &[u8] = if matches!(operation, Operation::Stage) { EDITED } else { OLD };
+        assert_eq!(blob.content(), expected);
     }
 }

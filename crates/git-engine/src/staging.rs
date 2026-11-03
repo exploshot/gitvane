@@ -23,7 +23,6 @@ use crate::{
 };
 
 const SELECTION_ID_BYTES: usize = 40;
-const STALE_SELECTION: &str = "selection is stale, forged, or from another diff target";
 const UNSUPPORTED_PARTIAL: &str =
     "partial operations require a modified regular text file with unchanged mode and path";
 const SNAPSHOT_IO: &str = "selection_snapshot";
@@ -639,7 +638,7 @@ fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {
 }
 
 pub(crate) fn selection_error() -> Error {
-    Error::Staging { operation: "validate_selection", detail: STALE_SELECTION.to_string() }
+    Error::StaleHunkSelection
 }
 
 fn unsupported_partial() -> Error {

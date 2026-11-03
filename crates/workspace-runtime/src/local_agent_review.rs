@@ -98,7 +98,7 @@ impl LocalReviewer for RunServices {
             if output.terminal() != RunTerminal::Completed {
                 return Ok(None);
             }
-            Ok(Some(output.text().as_str().to_owned()))
+            Ok(Some(agents::final_agent_reply(output.text().as_str())?))
         })
     }
 }

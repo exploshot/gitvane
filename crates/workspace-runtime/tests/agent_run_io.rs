@@ -2,16 +2,18 @@
 
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, MicroVmBackendHandle,
-    RunContext, RunHandle, RunTransition, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
-    apply_run_transition,
+    RunContext, RunHandle, RunTransition, RunnerLiveness, RunnerOutputStream, RunnerStopReport,
+    SystemLeaseClock, apply_run_transition,
 };
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result,
 };
+use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
     MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunStepKind, RunTerminal,
 };
+use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::{
     EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId,
     SessionEvent, TeardownReport,
@@ -64,6 +66,7 @@ const FOURTH_SEQUENCE: u64 = 4;
 const EVENT_CAPACITY: usize = 4;
 const FIRST_RUN_BYTE: u8 = 1;
 const SECOND_RUN_BYTE: u8 = 2;
+const THIRD_RUN_BYTE: u8 = 3;
 const EXIT_CODE: i32 = 0;
 const INITIAL_ATTEMPT: u64 = 1;
 const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
@@ -1404,6 +1407,217 @@ async fn restart_without_verified_artifact_reference_refuses_replay() {
             restarted.read_validated_output(run.run_id).await,
             Err(Error::AgentRun { reason: AgentRunError::ArtifactReferenceRequired { .. } })
         ));
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+const CODEX_PLAN_MODEL: &str = "gpt-5.4";
+const CODEX_PLAN_SESSION: &str = "550e8400-e29b-41d4-a716-446655440001";
+const CODEX_PLAN_REPLY: &str = "{\"steps\":[\"inspect\",\"implement\",\"verify\"]}";
+const CODEX_INTERMEDIATE_REPLY: &str = "inspecting the repository";
+const CODEX_PLAN_COMMANDS: usize = 40;
+const CODEX_COMMAND_OUTPUT_BYTES: usize = 4096;
+const CODEX_PLAN_CHUNK_BYTES: usize = 4000;
+const CODEX_PLAN_INPUT_TOKENS: u64 = 9_000;
+const CODEX_PLAN_OUTPUT_TOKENS: u64 = 700;
+const CODEX_REQUIRED_RECORDS: usize = 3_000;
+const CODEX_STDERR_LINE: &[u8] = b"ERROR codex_api::endpoint: websocket upgrade refused: 426\n";
+const CODEX_JSON_STDERR_LINE: &[u8] = b"{\"message\":\"connection reset\"}\n";
+const CODEX_INTERLEAVED_STDERR_LINES: usize = 40;
+const CODEX_INTERLEAVED_STDERR_AFTER_CHUNKS: usize = 16;
+const COMMAND_OUTPUT_BYTE: char = 'x';
+
+fn codex_plan_stdout() -> Vec<u8> {
+    let padding = COMMAND_OUTPUT_BYTE.to_string().repeat(CODEX_COMMAND_OUTPUT_BYTES);
+    let mut records = vec![
+        format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}"),
+        "{\"type\":\"turn.started\"}".to_owned(),
+        format!(
+            "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"{CODEX_INTERMEDIATE_REPLY}\"}}}}"
+        ),
+    ];
+    for index in 1..=CODEX_PLAN_COMMANDS {
+        records.push(format!(
+            "{{\"type\":\"item.started\",\"item\":{{\"id\":\"item_{index}\",\"type\":\"command_execution\",\"command\":\"ls\",\"status\":\"in_progress\"}}}}"
+        ));
+        records.push(format!(
+            "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"item_{index}\",\"type\":\"command_execution\",\"command\":\"ls\",\"aggregated_output\":\"{padding}\",\"exit_code\":0,\"status\":\"completed\"}}}}"
+        ));
+    }
+    let reply = serde_json::Value::String(CODEX_PLAN_REPLY.to_owned());
+    records.push(format!(
+        "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"item_final\",\"type\":\"agent_message\",\"text\":{reply}}}}}"
+    ));
+    records.push(format!(
+        "{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":{CODEX_PLAN_INPUT_TOKENS},\"cached_input_tokens\":0,\"output_tokens\":{CODEX_PLAN_OUTPUT_TOKENS}}}}}"
+    ));
+    let mut stdout = records.join("\n").into_bytes();
+    stdout.push(b'\n');
+    stdout
+}
+
+fn send_strict_stream(seed: u8, stdout: Vec<u8>) -> RunHandle {
+    send_strict_stream_with_stderr(seed, stdout, CODEX_STDERR_LINE.to_vec(), usize::MAX)
+}
+
+fn send_strict_stream_with_stderr(
+    seed: u8,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    stderr_after_chunks: usize,
+) -> RunHandle {
+    let (handle, sender) = fake_handle(seed);
+    tokio::spawn(async move {
+        let mut sequence = FIRST_SEQUENCE;
+        let mut stderr_sent = false;
+        for (index, chunk) in stdout.chunks(CODEX_PLAN_CHUNK_BYTES).enumerate() {
+            sender
+                .send(SessionEvent::Stdout {
+                    sequence,
+                    bytes: EventBytes::try_from(chunk.to_vec()).expect("stdout chunk"),
+                })
+                .await
+                .expect("send stdout chunk");
+            sequence += 1;
+            if index + 1 == stderr_after_chunks {
+                sender
+                    .send(SessionEvent::Stderr {
+                        sequence,
+                        bytes: EventBytes::try_from(stderr.clone()).expect("stderr chunk"),
+                    })
+                    .await
+                    .expect("send stderr chunk");
+                sequence += 1;
+                stderr_sent = true;
+            }
+        }
+        if !stderr_sent {
+            sender
+                .send(SessionEvent::Stderr {
+                    sequence,
+                    bytes: EventBytes::try_from(stderr).expect("stderr chunk"),
+                })
+                .await
+                .expect("send stderr chunk");
+            sequence += 1;
+        }
+        sender
+            .send(SessionEvent::Exited { sequence, outcome: GuestExit::Code { code: EXIT_CODE } })
+            .await
+            .expect("send terminal frame");
+    });
+    handle
+}
+
+#[tokio::test]
+async fn interleaved_stderr_compacts_discardable_stdout_before_budget_check() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let stdout = codex_plan_stdout();
+        let mut stderr = CODEX_STDERR_LINE.repeat(CODEX_INTERLEAVED_STDERR_LINES);
+        stderr.extend_from_slice(CODEX_JSON_STDERR_LINE);
+        assert!(
+            CODEX_INTERLEAVED_STDERR_AFTER_CHUNKS * CODEX_PLAN_CHUNK_BYTES + stderr.len()
+                > MAX_AGENT_RUN_TEXT_BYTES
+        );
+        let handle = send_strict_stream_with_stderr(
+            THIRD_RUN_BYTE,
+            stdout,
+            stderr,
+            CODEX_INTERLEAVED_STDERR_AFTER_CHUNKS,
+        );
+        let (output, raw) = validate_strict(&handle).await;
+        let output = output.expect("interleaved stderr stays within compacted budget");
+        assert_eq!(output.terminal(), RunTerminal::Completed);
+        assert!(raw.is_some());
+        assert_eq!(
+            agents::final_agent_reply(output.text().as_str()).expect("final reply"),
+            CODEX_PLAN_REPLY
+        );
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn compacted_output_refuses_discardable_record_after_terminal() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut stdout = codex_plan_stdout();
+        stdout.extend_from_slice(
+            b"{\"type\":\"item.started\",\"item\":{\"id\":\"late\",\"type\":\"command_execution\"}}\n",
+        );
+        let handle = send_strict_stream(THIRD_RUN_BYTE, stdout);
+        let (output, raw) = validate_strict(&handle).await;
+        assert!(matches!(
+            output,
+            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+        ));
+        assert!(raw.is_none());
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+async fn validate_strict(
+    handle: &RunHandle,
+) -> (Result<shared_types::agent_runtime::AgentRunOutput>, Option<Vec<u8>>) {
+    let mut stream: RunnerOutputStream = handle.take_output().await.expect("stream");
+    let (output, _, _, raw) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, true, true, None)
+            .await
+            .expect("validated stream");
+    (output, raw)
+}
+
+#[tokio::test]
+async fn codex_plan_output_above_text_budget_keeps_final_reply_and_usage() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let stdout = codex_plan_stdout();
+        assert!(stdout.len() > MAX_AGENT_RUN_TEXT_BYTES);
+        let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
+        let (output, raw) = validate_strict(&handle).await;
+        let output = output.expect("oversized codex plan output completes");
+        assert_eq!(output.terminal(), RunTerminal::Completed);
+        let raw = raw.expect("raw cli output");
+        assert!(!raw.is_empty());
+        assert!(raw.len() <= MAX_AGENT_RUN_TEXT_BYTES);
+        let text = output.text().as_str();
+        assert!(text.len() <= MAX_AGENT_RUN_TEXT_BYTES);
+        assert!(!text.contains(CODEX_INTERMEDIATE_REPLY));
+        assert!(!text.contains("input_tokens"));
+        assert_eq!(agents::final_agent_reply(text).expect("final reply"), CODEX_PLAN_REPLY);
+        let model = ModelField::new(CODEX_PLAN_MODEL.to_owned()).expect("model");
+        let session =
+            agents::completed_session_from_cli_output(AccountToolKind::Codex, &model, &raw)
+                .expect("completed session");
+        assert_eq!(session.as_str(), CODEX_PLAN_SESSION);
+        let usage = agents::reported_usage_from_cli_output(AccountToolKind::Codex, &raw)
+            .expect("usage")
+            .expect("reported usage");
+        assert_eq!(usage.input_tokens, Some(CODEX_PLAN_INPUT_TOKENS));
+        assert_eq!(usage.output_tokens, Some(CODEX_PLAN_OUTPUT_TOKENS));
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn strict_output_of_required_records_above_text_budget_is_refused() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut stdout =
+            format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n")
+                .into_bytes();
+        for _ in 0..CODEX_REQUIRED_RECORDS {
+            stdout.extend_from_slice(b"{\"type\":\"turn.started\"}\n");
+        }
+        assert!(stdout.len() > MAX_AGENT_RUN_TEXT_BYTES);
+        let handle = send_strict_stream(SECOND_RUN_BYTE, stdout);
+        let (output, raw) = validate_strict(&handle).await;
+        assert!(matches!(
+            output,
+            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+        ));
+        assert!(raw.is_none());
     })
     .await
     .expect("test operation deadline");

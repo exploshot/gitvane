@@ -383,7 +383,7 @@ fn failed(pr: &ProgrammePr) -> bool {
 }
 
 fn window_enabled(snapshot: &ProgrammeSnapshot) -> bool {
-    snapshot.build_window.as_ref().is_some_and(|window| window.enabled)
+    snapshot.build_window.as_ref().is_some_and(|window| window.enabled && !window.days.is_empty())
 }
 
 fn bucket(snapshot: &ProgrammeSnapshot, graph: &Graph<'_>, index: usize) -> ProgrammeBucket {

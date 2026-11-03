@@ -2,6 +2,8 @@
 pub enum ProgrammeRejection {
     #[error("programme.not_found")]
     NotFound { programme_id: String },
+    #[error("programme.stale_revision")]
+    StaleRevision { programme_id: String },
     #[error("programme.duplicate_pr")]
     DuplicatePr { pr_id: String },
     #[error("programme.duplicate_group")]

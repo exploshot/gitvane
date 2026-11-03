@@ -176,6 +176,7 @@ macro_rules! define_error_codes {
 
 define_error_codes! {
     Error::Programme { reason: ProgrammeRejection::NotFound { .. } } => "programme_not_found", NotFound,
+    Error::Programme { reason: ProgrammeRejection::StaleRevision { .. } } => "programme_stale_revision", Conflict,
     Error::Programme { reason: ProgrammeRejection::DuplicatePr { .. } } => "programme_duplicate_pr", Conflict,
     Error::Programme { reason: ProgrammeRejection::DuplicateGroup { .. } } => "programme_duplicate_group", Conflict,
     Error::Programme { reason: ProgrammeRejection::UnknownGroup { .. } } => "programme_unknown_group", InvalidInput,

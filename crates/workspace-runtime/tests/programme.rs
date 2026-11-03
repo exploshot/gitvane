@@ -493,3 +493,14 @@ fn changed_selected_answer_or_note_invalidates_approval() {
     data.decisions[0].note = Some("changed".to_owned());
     assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), vec!["a"]);
 }
+
+#[test]
+fn enabled_window_without_days_is_not_build_eligible() {
+    let mut data = snapshot(vec![pr("a", ProgrammePrStatus::NotStarted)]);
+    approve(&mut data, "a");
+    data.build_window.as_mut().expect("window").days.clear();
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::Waiting), vec!["a"]);
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    assert_eq!(analysis.next.len(), 1);
+    assert_eq!(analysis.next[0].reason.eligible_descendant_count, 0);
+}

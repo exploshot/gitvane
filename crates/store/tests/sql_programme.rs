@@ -193,7 +193,7 @@ fn round_trip() -> (ProgrammeSnapshot, ProgrammeSnapshot) {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let expected = fixture();
-    save_programme(&store, expected.clone()).expect("save programme");
+    save_programme(&store, expected.clone(), None).expect("save programme");
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load programme").expect("programme");
     (expected, loaded)
 }
@@ -209,7 +209,7 @@ fn programme_list_round_trip() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let snapshot = fixture();
-    save_programme(&store, snapshot.clone()).expect("save");
+    save_programme(&store, snapshot.clone(), None).expect("save");
     let listed = list_programmes(&store).expect("list");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0], snapshot.programme);
@@ -276,7 +276,7 @@ fn programme_build_window_round_trip() {
 fn programme_migration_up_and_down_restores_the_table_set() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
-    save_programme(&store, fixture()).expect("save before down migration");
+    save_programme(&store, fixture(), None).expect("save before down migration");
     drop(store);
     let mut connection = open_in(directory.path());
     let rows: i64 = sql_schema::programme::table.count().get_result(&mut connection).expect("rows");
@@ -307,14 +307,116 @@ fn programme_migration_up_and_down_restores_the_table_set() {
 }
 
 #[test]
+fn programme_contract_migration_preserves_approval_bindings() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let expected = fixture();
+    save_programme(&store, expected.clone(), None).expect("save");
+    drop(store);
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
+    assert_eq!(reverted.to_string(), CONTRACT_VERSION);
+    let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply contract");
+    assert_eq!(reapplied.to_string(), CONTRACT_VERSION);
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("reopen");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.approvals.len(), 1);
+    assert_eq!(loaded.approvals, expected.approvals);
+}
+
+#[test]
+fn programme_contract_migration_rejects_missing_approval_decisions() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture(), None).expect("save");
+    drop(store);
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
+    assert_eq!(reverted.to_string(), CONTRACT_VERSION);
+    let deleted = diesel::delete(sql_schema::programme_decision::table)
+        .execute(&mut connection)
+        .expect("delete decision");
+    assert_eq!(deleted, 1);
+    assert!(connection.run_next_migration(MIGRATIONS).is_err());
+}
+
+#[test]
+fn programme_contract_migration_rejects_a_decision_changed_after_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture(), None).expect("save");
+    drop(store);
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
+    assert_eq!(reverted.to_string(), CONTRACT_VERSION);
+    let changed = diesel::update(sql_schema::programme_decision::table)
+        .set(sql_schema::programme_decision::answered_at_ms.eq(5_i64))
+        .execute(&mut connection)
+        .expect("change decision");
+    assert_eq!(changed, 1);
+    assert!(connection.run_next_migration(MIGRATIONS).is_err());
+}
+
+#[test]
 fn duplicate_dependency_edges_collapse_by_identity_and_kind() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let mut snapshot = fixture();
     snapshot.dependencies.push(snapshot.dependencies[0].clone());
-    save_programme(&store, snapshot).expect("save duplicate edges");
+    save_programme(&store, snapshot, None).expect("save duplicate edges");
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.dependencies.len(), 1);
+}
+
+#[test]
+fn stale_programme_save_preserves_the_newer_revision_and_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    save_programme(&store, original.clone(), None).expect("create");
+    let mut newer = original.clone();
+    newer.programme.revision += 1;
+    newer.programme.title = "Newer programme".to_owned();
+    newer.approvals[0].approved_by = "newer reviewer".to_owned();
+    save_programme(&store, newer.clone(), Some(original.programme.revision)).expect("update");
+    let mut stale = original.clone();
+    stale.programme.revision += 1;
+    stale.programme.title = "Stale programme".to_owned();
+    assert!(matches!(
+        save_programme(&store, stale, Some(original.programme.revision)),
+        Err(Error::Programme { reason: ProgrammeRejection::StaleRevision { .. } })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, newer);
+}
+
+#[test]
+fn programme_save_requires_explicit_revision_increment() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    save_programme(&store, original.clone(), None).expect("create");
+    assert!(matches!(
+        save_programme(&store, original.clone(), Some(original.programme.revision)),
+        Err(Error::Programme { reason: ProgrammeRejection::StaleRevision { .. } })
+    ));
+    assert!(matches!(
+        save_programme(&store, original.clone(), None),
+        Err(Error::Programme { reason: ProgrammeRejection::StaleRevision { .. } })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, original);
+}
+
+#[test]
+fn programme_rejects_a_build_window_without_scheduled_days() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut invalid = fixture();
+    invalid.build_window.as_mut().expect("window").days.clear();
+    assert!(matches!(save_programme(&store, invalid, None), Err(Error::Validation { .. })));
+    assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
 }
 
 #[test]
@@ -322,10 +424,10 @@ fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let expected = fixture();
-    save_programme(&store, expected.clone()).expect("first save");
+    save_programme(&store, expected.clone(), None).expect("first save");
     let mut invalid = expected.clone();
     invalid.dependencies[0].to_pr_id = "other-programme-pr".to_owned();
-    assert!(save_programme(&store, invalid).is_err());
+    assert!(save_programme(&store, invalid, Some(expected.programme.revision)).is_err());
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded, expected);
 }
@@ -334,7 +436,7 @@ fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
 fn delete_programme_cascades_to_its_children() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
-    save_programme(&store, fixture()).expect("save");
+    save_programme(&store, fixture(), None).expect("save");
     assert!(delete_programme(&store, PROGRAMME_ID).expect("delete"));
     assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
 }
@@ -344,12 +446,12 @@ fn save_refuses_cross_repository_stack_without_changing_saved_data() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let expected = fixture();
-    save_programme(&store, expected.clone()).expect("save");
+    save_programme(&store, expected.clone(), None).expect("save");
     let mut invalid = expected.clone();
     invalid.programme.repository_ids.push("other-repository".to_owned());
     invalid.prs[1].repository_id = "other-repository".to_owned();
     assert!(matches!(
-        save_programme(&store, invalid),
+        save_programme(&store, invalid, Some(expected.programme.revision)),
         Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack { .. } })
     ));
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
@@ -360,7 +462,7 @@ fn save_refuses_cross_repository_stack_without_changing_saved_data() {
 fn repository_row_with_missing_checkout_is_unavailable() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
-    save_programme(&store, fixture()).expect("save");
+    save_programme(&store, fixture(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
     let absent = directory.path().join("absent-checkout").to_string_lossy().into_owned();

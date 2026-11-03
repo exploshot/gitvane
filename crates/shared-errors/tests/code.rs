@@ -200,6 +200,11 @@ fn programme_rejections_have_distinct_registered_codes_and_classes() {
             ErrorClass::NotFound,
         ),
         (
+            ProgrammeRejection::StaleRevision { programme_id: "programme".into() },
+            "programme_stale_revision",
+            ErrorClass::Conflict,
+        ),
+        (
             ProgrammeRejection::DuplicatePr { pr_id: "pr".into() },
             "programme_duplicate_pr",
             ErrorClass::Conflict,

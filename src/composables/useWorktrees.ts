@@ -187,7 +187,7 @@ export function worktreeCleanupAttention(outcomes: MergeCleanupRecoveryOutcome[]
     code: 'merge_cleanup_recovery',
     message: pending.map(outcome => WORKTREE_COPY.cleanupAttention(visibleRecoveryText(outcome.path),
       outcome.detail === null ? null : visibleRecoveryText(outcome.detail),
-      outcome.recoveryCommand.map(argument => shellQuote(visibleRecoveryText(argument))).join(' '))).join('\n'),
+      outcome.recoveryCommand.map(argument => shellQuote(visibleRecoveryText(argument))).join(' '))).join(WORKTREE_COPY.attentionSeparator),
   }
 }
 
@@ -214,7 +214,7 @@ export function worktreePruneAttention(result: WorktreePruneResult): IpcError | 
   if (paths.length === 0) return cleanup
   return {
     code: 'worktree_prune_requires_attention',
-    message: [WORKTREE_COPY.pruneAttention(paths), cleanup?.message].filter(Boolean).join('\n'),
+    message: [WORKTREE_COPY.pruneAttention(paths), cleanup?.message].filter(Boolean).join(WORKTREE_COPY.attentionSeparator),
   }
 }
 

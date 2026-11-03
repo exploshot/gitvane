@@ -20,6 +20,7 @@ export const WORKTREE_COPY = {
   removeRegistration: 'Remove registration',
   open: 'Open worktree',
   prune: 'Prune worktrees',
+  attentionSeparator: '; ',
   pruneAttention: (paths: string[]) => `Worktree staging requires attention: ${paths.join(', ')}`,
   cleanupAttention: (path: string, detail: string | null, command: string) =>
     `Merge cleanup requires attention: ${path}. ${detail ?? ''} Recovery command: ${command}`,

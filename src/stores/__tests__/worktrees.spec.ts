@@ -136,6 +136,8 @@ describe('repository worktree slice', () => {
     const action = store.removeWorktreeWithBranch(current.path, linked.path, 'feature')
     store.registerTab('another-worktree-tab')
     store.activateTab('another-worktree-tab')
+    store.discardTab(TEST_TAB_ID)
+    expect(store.resolveTab(TEST_TAB_ID)).toBeNull()
     store.repoPath = '/another-repo'
     slow.resolve({ status: 'ok', data: { ...state(linked), cleanupRecovery: [recovery] } })
 
@@ -157,6 +159,8 @@ describe('repository worktree slice', () => {
     const action = store.confirmWorktreeMutation()
     store.registerTab('another-worktree-tab')
     store.activateTab('another-worktree-tab')
+    store.discardTab(TEST_TAB_ID)
+    expect(store.resolveTab(TEST_TAB_ID)).toBeNull()
     store.repoPath = '/another-repo'
     slow.resolve({ status: 'ok', data: { ...state(linked), cleanupRecovery: [recovery] } })
 

@@ -1308,7 +1308,7 @@ impl AgentRunRepository {
     ) -> Result<Vec<AgentRunEvent>> {
         validate_repository_id(repository_id)?;
         let query_limit = page_limit(limit)? - i64::from(PAGE_PROBE);
-        let rows: Vec<(String, String, i64, i64)> = agent_run_steps::table
+        let rows: Vec<(String, String, i64, i64, Option<String>)> = agent_run_steps::table
             .inner_join(agent_runs::table)
             .filter(agent_runs::repository_id.eq(repository_id))
             .filter(agent_run_steps::event_sequence.gt(positive_i64(sequence)?))
@@ -1317,18 +1317,20 @@ impl AgentRunRepository {
                 agent_run_steps::run_state,
                 agent_run_steps::revision,
                 agent_run_steps::event_sequence,
+                agent_run_steps::failure_code,
             ))
             .order(agent_run_steps::event_sequence.asc())
             .limit(query_limit)
             .load(connection)
             .map_err(run_backend_error)?;
         rows.into_iter()
-            .map(|(run_id, state, revision, sequence)| {
+            .map(|(run_id, state, revision, sequence, failure)| {
                 Ok(AgentRunEvent {
                     run_id: AgentRunId::try_from(run_id).map_err(|_| persistence())?,
                     state: decode(state)?,
                     revision: positive_u64(revision)?,
                     sequence: positive_u64(sequence)?,
+                    failure: decode_optional::<RunFailure>(failure)?,
                 })
             })
             .collect()

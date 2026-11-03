@@ -1,6 +1,18 @@
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+
+#[serde(rename_all = "camelCase")]
 pub enum AgentToolingRejection {
     #[error("agent tool call was denied")]
     Denied,

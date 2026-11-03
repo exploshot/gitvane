@@ -63,8 +63,20 @@ async fn subscription_delivers_typed_gap_and_exits_at_its_lifetime() {
     let run_id = AgentRunId::from_bytes([1; 16]);
     let replay = AgentRunReplay {
         events: vec![
-            AgentRunEvent { run_id, state: RunState::Queued, revision: 1, sequence: 4 },
-            AgentRunEvent { run_id, state: RunState::Running, revision: 2, sequence: 6 },
+            AgentRunEvent {
+                run_id,
+                state: RunState::Queued,
+                revision: 1,
+                sequence: 4,
+                failure: None,
+            },
+            AgentRunEvent {
+                run_id,
+                state: RunState::Running,
+                revision: 2,
+                sequence: 6,
+                failure: None,
+            },
         ],
         next_sequence: 6,
         gap_after_sequence: Some(4),

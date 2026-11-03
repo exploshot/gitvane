@@ -362,20 +362,26 @@ fn staged_fixture(resource: &Path, app_data: &Path) -> PathBuf {
     staging.path().to_path_buf()
 }
 
-fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path) {
+fn try_install_fixture_base(
+    cache: &GuestLayerCache,
+    app_data: &Path,
+    staged: &Path,
+) -> shared_errors::Result<()> {
     let manifest = fixture_manifest_bytes();
-    cache
-        .install_base_view(BaseViewInstall {
-            data_dir: app_data,
-            staged,
-            manifest_digest: &trusted_fixture_digest(),
-            manifest_bytes: manifest.len() as u64,
-            kernel_digest: &digest(KERNEL_BYTES),
-            kernel_bytes: KERNEL_BYTES.len() as u64,
-            disk_digest: &digest(DISK_BYTES),
-            disk_bytes: DISK_BYTES.len() as u64,
-        })
-        .expect("base view");
+    cache.install_base_view(BaseViewInstall {
+        data_dir: app_data,
+        staged,
+        manifest_digest: &trusted_fixture_digest(),
+        manifest_bytes: manifest.len() as u64,
+        kernel_digest: &digest(KERNEL_BYTES),
+        kernel_bytes: KERNEL_BYTES.len() as u64,
+        disk_digest: &digest(DISK_BYTES),
+        disk_bytes: DISK_BYTES.len() as u64,
+    })
+}
+
+fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path) {
+    try_install_fixture_base(cache, app_data, staged).expect("base view");
 }
 
 fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
@@ -504,7 +510,17 @@ fn idle_replaceable_runner_allows_base_removal_and_reinstallation() {
         )
         .expect("replaceable runner");
     assert_eq!(cache.remove_and_prune("base").expect("remove idle image"), 1);
-    install_fixture_base(&cache, &app_data, &staged);
+    let deadline = Instant::now() + BASE_VIEW_RELEASE_DEADLINE;
+    loop {
+        match try_install_fixture_base(&cache, &app_data, &staged) {
+            Ok(()) => break,
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestBaseViewInUse,
+            }) if Instant::now() < deadline => std::thread::yield_now(),
+            Err(error) => panic!("reinstall base view: {error:?}"),
+        }
+    }
     locate_fixture(&resource, &app_data).expect("reinstalled image");
     drop(runner);
 }

@@ -325,6 +325,7 @@ define_error_codes! {
     Error::Validation { .. } => "validation", InvalidInput,
     Error::PreviewDraftStale => "preview_draft_stale", Conflict,
     Error::PreviewProposalStale => "preview_proposal_stale", Conflict,
+    Error::ProgrammeRevisionStale { .. } => "programme_revision_stale", Conflict,
     Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => "history_index_references_changed", Busy,
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,

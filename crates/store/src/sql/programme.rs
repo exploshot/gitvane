@@ -1,6 +1,8 @@
 use std::collections::HashSet;
+use std::path::Path;
 
 use diesel::prelude::*;
+use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, Result};
@@ -14,11 +16,16 @@ use shared_types::programme::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
-use crate::sql::error::{map_backend_error, write_transaction};
+use crate::sql::error::{map_backend_error, transaction, write_transaction};
 use crate::sql::schema::{
     programme, programme_approval, programme_build_window, programme_decision,
     programme_dependency, programme_group, programme_pr, programme_question, programme_read_mark,
     repository,
+};
+use crate::sql::tables::{
+    PROGRAMME_APPROVAL_TABLE, PROGRAMME_BUILD_WINDOW_TABLE, PROGRAMME_DECISION_TABLE,
+    PROGRAMME_DEPENDENCY_TABLE, PROGRAMME_GROUP_TABLE, PROGRAMME_PR_TABLE,
+    PROGRAMME_QUESTION_TABLE, PROGRAMME_READ_MARK_TABLE, PROGRAMME_TABLE, REPOSITORY_TABLE,
 };
 use crate::sql::worker::SqlStore;
 
@@ -33,6 +40,9 @@ const PROGRAMME_QUERY_LIMIT: i64 = (MAX_PROGRAMME_ENTRIES + 1) as i64;
 const SHA256_HEX_BYTES: usize = 64;
 const MIN_WEEKDAY: i32 = 0;
 const MAX_WEEKDAY: i32 = 6;
+const CLOCK_FIELD_BYTES: usize = 2;
+const HOURS_PER_DAY: u8 = 24;
+const MINUTES_PER_HOUR: u8 = 60;
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = programme)]
@@ -175,6 +185,18 @@ fn id_ok(value: &str) -> bool {
 fn hash_ok(value: &str) -> bool {
     value.len() == SHA256_HEX_BYTES
         && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn local_clock_ok(value: &str) -> bool {
+    let Some((hours, minutes)) = value.split_once(':') else {
+        return false;
+    };
+    hours.len() == CLOCK_FIELD_BYTES
+        && minutes.len() == CLOCK_FIELD_BYTES
+        && hours.bytes().all(|byte| byte.is_ascii_digit())
+        && minutes.bytes().all(|byte| byte.is_ascii_digit())
+        && hours.parse::<u8>().is_ok_and(|hour| hour < HOURS_PER_DAY)
+        && minutes.parse::<u8>().is_ok_and(|minute| minute < MINUTES_PER_HOUR)
 }
 
 fn status_text(value: ProgrammePrStatus) -> &'static str {
@@ -424,7 +446,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     let mut mark_ids = HashSet::new();
     for mark in &snapshot.read_marks {
         if !pr_ids.contains(mark.pr_id.as_str())
-            || !mark_ids.insert(mark.pr_id.as_str())
+            || !mark_ids.insert((mark.pr_id.as_str(), mark.read_by.as_str()))
             || !id_ok(&mark.read_by)
             || !hash_ok(&mark.read_content_hash)
             || mark.read_at_ms < 0
@@ -435,8 +457,9 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     if let Some(window) = &snapshot.build_window
         && (window.programme_id != programme.id
             || !id_ok(&window.zone)
-            || !text_ok(&window.local_start, MAX_ID_BYTES)
-            || window.local_end.as_ref().is_some_and(|end| !text_ok(end, MAX_ID_BYTES))
+            || TimeZone::get(&window.zone).is_err()
+            || !local_clock_ok(&window.local_start)
+            || window.local_end.as_ref().is_some_and(|end| !local_clock_ok(end))
             || window.days.iter().any(|day| !(MIN_WEEKDAY..=MAX_WEEKDAY).contains(day))
             || window.days.iter().copied().collect::<HashSet<_>>().len() != window.days.len())
     {
@@ -740,28 +763,50 @@ impl BuildWindowRow {
     }
 }
 
-pub fn save_programme(store: &SqlStore, snapshot: ProgrammeSnapshot) -> Result<()> {
+pub fn save_programme(
+    store: &SqlStore,
+    snapshot: ProgrammeSnapshot,
+    expected_revision: Option<i64>,
+) -> Result<()> {
     validate_snapshot(&snapshot)?;
+    if expected_revision.is_some_and(|revision| {
+        revision < 0 || revision.checked_add(1) != Some(snapshot.programme.revision)
+    }) {
+        return Err(invalid());
+    }
     store.call_blocking(move |connection| {
-        write_transaction(connection, SAVE, "programme", |connection| {
+        write_transaction(connection, SAVE, PROGRAMME_TABLE, |connection| {
+            let actual_revision: Option<i64> = programme::table
+                .find(&snapshot.programme.id)
+                .select(programme::revision)
+                .first(connection)
+                .optional()
+                .map_err(|error| map_backend_error(SAVE, PROGRAMME_TABLE, error))?;
+            if actual_revision != expected_revision {
+                return Err(Error::ProgrammeRevisionStale {
+                    programme_id: snapshot.programme.id.clone(),
+                    expected_revision,
+                    actual_revision,
+                });
+            }
             diesel::delete(programme::table.filter(programme::id.eq(&snapshot.programme.id)))
                 .execute(connection)
-                .map_err(|error| map_backend_error(SAVE, "programme", error))?;
+                .map_err(|error| map_backend_error(SAVE, PROGRAMME_TABLE, error))?;
             diesel::insert_into(programme::table)
                 .values(ProgrammeRow::try_from(snapshot.programme)?)
                 .execute(connection)
-                .map_err(|error| map_backend_error(SAVE, "programme", error))?;
+                .map_err(|error| map_backend_error(SAVE, PROGRAMME_TABLE, error))?;
             for group in snapshot.groups {
                 diesel::insert_into(programme_group::table)
                     .values(GroupRow::from(group))
                     .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, "programme_group", error))?;
+                    .map_err(|error| map_backend_error(SAVE, PROGRAMME_GROUP_TABLE, error))?;
             }
             for pr in snapshot.prs {
                 diesel::insert_into(programme_pr::table)
                     .values(PrRow::from_pr(pr)?)
                     .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, "programme_pr", error))?;
+                    .map_err(|error| map_backend_error(SAVE, PROGRAMME_PR_TABLE, error))?;
             }
             let mut dependency_ids = HashSet::new();
             for dependency in snapshot.dependencies {
@@ -775,37 +820,39 @@ pub fn save_programme(store: &SqlStore, snapshot: ProgrammeSnapshot) -> Result<(
                 diesel::insert_into(programme_dependency::table)
                     .values(DependencyRow::from(dependency))
                     .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, "programme_dependency", error))?;
+                    .map_err(|error| map_backend_error(SAVE, PROGRAMME_DEPENDENCY_TABLE, error))?;
             }
             for question in snapshot.questions {
                 diesel::insert_into(programme_question::table)
                     .values(QuestionRow::from_question(question)?)
                     .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, "programme_question", error))?;
+                    .map_err(|error| map_backend_error(SAVE, PROGRAMME_QUESTION_TABLE, error))?;
             }
             for decision in snapshot.decisions {
                 diesel::insert_into(programme_decision::table)
                     .values(DecisionRow::from(decision))
                     .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, "programme_decision", error))?;
+                    .map_err(|error| map_backend_error(SAVE, PROGRAMME_DECISION_TABLE, error))?;
             }
             for approval in snapshot.approvals {
                 diesel::insert_into(programme_approval::table)
                     .values(ApprovalRow::from_approval(approval)?)
                     .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, "programme_approval", error))?;
+                    .map_err(|error| map_backend_error(SAVE, PROGRAMME_APPROVAL_TABLE, error))?;
             }
             for mark in snapshot.read_marks {
                 diesel::insert_into(programme_read_mark::table)
                     .values(ReadMarkRow::from(mark))
                     .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, "programme_read_mark", error))?;
+                    .map_err(|error| map_backend_error(SAVE, PROGRAMME_READ_MARK_TABLE, error))?;
             }
             if let Some(window) = snapshot.build_window {
                 diesel::insert_into(programme_build_window::table)
                     .values(BuildWindowRow::from_window(window)?)
                     .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, "programme_build_window", error))?;
+                    .map_err(|error| {
+                        map_backend_error(SAVE, PROGRAMME_BUILD_WINDOW_TABLE, error)
+                    })?;
             }
             Ok(())
         })
@@ -818,116 +865,139 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
     }
     let id = id.to_owned();
     store.call_blocking(move |connection| {
-        let row: Option<ProgrammeRow> = programme::table
-            .find(&id)
-            .select(ProgrammeRow::as_select())
-            .first(connection)
-            .optional()
-            .map_err(|error| map_backend_error(LOAD, "programme", error))?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let groups = programme_group::table
-            .filter(programme_group::programme_id.eq(&id))
-            .order((programme_group::sort_order.asc(), programme_group::id.asc()))
-            .select(GroupRow::as_select())
-            .load::<GroupRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, "programme_group", error))?
-            .into_iter()
-            .map(ProgrammeGroup::from)
-            .collect();
-        let pr_rows = programme_pr::table
-            .filter(programme_pr::programme_id.eq(&id))
-            .order(programme_pr::id.asc())
-            .select(PrRow::as_select())
-            .load::<PrRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, "programme_pr", error))?;
-        let mut prs = Vec::with_capacity(pr_rows.len());
-        for pr in pr_rows {
-            let repository_exists: Option<String> = repository::table
-                .find(&pr.repository_id)
-                .select(repository::id)
+        transaction(connection, LOAD, PROGRAMME_TABLE, |connection| {
+            let row: Option<ProgrammeRow> = programme::table
+                .find(&id)
+                .select(ProgrammeRow::as_select())
                 .first(connection)
                 .optional()
-                .map_err(|error| map_backend_error(LOAD, "repository", error))?;
-            let repository_state = if repository_exists.is_some() {
-                ProgrammeRepositoryState::Available
-            } else {
-                ProgrammeRepositoryState::Unavailable {
-                    reason: RepositoryUnavailableReason::Missing,
-                }
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_TABLE, error))?;
+            let Some(row) = row else {
+                return Ok(None);
             };
-            prs.push(pr.into_pr(repository_state)?);
-        }
-        let dependencies = programme_dependency::table
-            .filter(programme_dependency::programme_id.eq(&id))
-            .order((
-                programme_dependency::from_pr_id.asc(),
-                programme_dependency::to_pr_id.asc(),
-                programme_dependency::kind.asc(),
-            ))
-            .select(DependencyRow::as_select())
-            .load::<DependencyRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, "programme_dependency", error))?
-            .into_iter()
-            .map(ProgrammeDependency::try_from)
-            .collect::<Result<Vec<_>>>()?;
-        let questions = programme_question::table
-            .filter(programme_question::programme_id.eq(&id))
-            .order(programme_question::id.asc())
-            .select(QuestionRow::as_select())
-            .load::<QuestionRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, "programme_question", error))?
-            .into_iter()
-            .map(QuestionRow::into_question)
-            .collect::<Result<Vec<_>>>()?;
-        let question_ids: Vec<&str> =
-            questions.iter().map(|question| question.id.as_str()).collect();
-        let decisions = programme_decision::table
-            .filter(programme_decision::question_id.eq_any(&question_ids))
-            .order(programme_decision::question_id.asc())
-            .select(DecisionRow::as_select())
-            .load::<DecisionRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, "programme_decision", error))?
-            .into_iter()
-            .map(ProgrammeDecision::from)
-            .collect();
-        let pr_ids: Vec<&str> = prs.iter().map(|pr| pr.id.as_str()).collect();
-        let approvals = programme_approval::table
-            .filter(programme_approval::pr_id.eq_any(&pr_ids))
-            .order(programme_approval::pr_id.asc())
-            .select(ApprovalRow::as_select())
-            .load::<ApprovalRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, "programme_approval", error))?
-            .into_iter()
-            .map(ApprovalRow::into_approval)
-            .collect::<Result<Vec<_>>>()?;
-        let read_marks = programme_read_mark::table
-            .filter(programme_read_mark::pr_id.eq_any(&pr_ids))
-            .order(programme_read_mark::pr_id.asc())
-            .select(ReadMarkRow::as_select())
-            .load::<ReadMarkRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, "programme_read_mark", error))?
-            .into_iter()
-            .map(ProgrammeReadMark::from)
-            .collect();
-        let build_window: Option<BuildWindowRow> = programme_build_window::table
-            .find(&id)
-            .select(BuildWindowRow::as_select())
-            .first(connection)
-            .optional()
-            .map_err(|error| map_backend_error(LOAD, "programme_build_window", error))?;
-        Ok(Some(ProgrammeSnapshot {
-            programme: Programme::try_from(row)?,
-            groups,
-            prs,
-            dependencies,
-            questions,
-            decisions,
-            approvals,
-            read_marks,
-            build_window: build_window.map(BuildWindowRow::into_window).transpose()?,
-        }))
+            let groups = programme_group::table
+                .filter(programme_group::programme_id.eq(&id))
+                .order((programme_group::sort_order.asc(), programme_group::id.asc()))
+                .select(GroupRow::as_select())
+                .load::<GroupRow>(connection)
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_GROUP_TABLE, error))?
+                .into_iter()
+                .map(ProgrammeGroup::from)
+                .collect();
+            let pr_rows = programme_pr::table
+                .filter(programme_pr::programme_id.eq(&id))
+                .order(programme_pr::id.asc())
+                .select(PrRow::as_select())
+                .load::<PrRow>(connection)
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_PR_TABLE, error))?;
+            let mut prs = Vec::with_capacity(pr_rows.len());
+            for pr in pr_rows {
+                let repository_path: Option<String> = repository::table
+                    .find(&pr.repository_id)
+                    .select(repository::canonical_git_dir)
+                    .first(connection)
+                    .optional()
+                    .map_err(|error| map_backend_error(LOAD, REPOSITORY_TABLE, error))?;
+                let repository_state = match repository_path {
+                    None => ProgrammeRepositoryState::Unavailable {
+                        reason: RepositoryUnavailableReason::Missing,
+                    },
+                    Some(path) if !Path::new(&path).is_absolute() => {
+                        ProgrammeRepositoryState::Unavailable {
+                            reason: RepositoryUnavailableReason::InvalidRepository,
+                        }
+                    }
+                    Some(path) => match Path::new(&path).metadata() {
+                        Ok(metadata) if metadata.is_dir() => ProgrammeRepositoryState::Available,
+                        Ok(_) => ProgrammeRepositoryState::Unavailable {
+                            reason: RepositoryUnavailableReason::InvalidRepository,
+                        },
+                        Err(error) => {
+                            let reason = match error.kind() {
+                                std::io::ErrorKind::NotFound => {
+                                    RepositoryUnavailableReason::Missing
+                                }
+                                std::io::ErrorKind::PermissionDenied => {
+                                    RepositoryUnavailableReason::PermissionDenied
+                                }
+                                _ => RepositoryUnavailableReason::InvalidRepository,
+                            };
+                            ProgrammeRepositoryState::Unavailable { reason }
+                        }
+                    },
+                };
+                prs.push(pr.into_pr(repository_state)?);
+            }
+            let dependencies = programme_dependency::table
+                .filter(programme_dependency::programme_id.eq(&id))
+                .order((
+                    programme_dependency::from_pr_id.asc(),
+                    programme_dependency::to_pr_id.asc(),
+                    programme_dependency::kind.asc(),
+                ))
+                .select(DependencyRow::as_select())
+                .load::<DependencyRow>(connection)
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_DEPENDENCY_TABLE, error))?
+                .into_iter()
+                .map(ProgrammeDependency::try_from)
+                .collect::<Result<Vec<_>>>()?;
+            let questions = programme_question::table
+                .filter(programme_question::programme_id.eq(&id))
+                .order(programme_question::id.asc())
+                .select(QuestionRow::as_select())
+                .load::<QuestionRow>(connection)
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_QUESTION_TABLE, error))?
+                .into_iter()
+                .map(QuestionRow::into_question)
+                .collect::<Result<Vec<_>>>()?;
+            let question_ids: Vec<&str> =
+                questions.iter().map(|question| question.id.as_str()).collect();
+            let decisions = programme_decision::table
+                .filter(programme_decision::question_id.eq_any(&question_ids))
+                .order(programme_decision::question_id.asc())
+                .select(DecisionRow::as_select())
+                .load::<DecisionRow>(connection)
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_DECISION_TABLE, error))?
+                .into_iter()
+                .map(ProgrammeDecision::from)
+                .collect();
+            let pr_ids: Vec<&str> = prs.iter().map(|pr| pr.id.as_str()).collect();
+            let approvals = programme_approval::table
+                .filter(programme_approval::pr_id.eq_any(&pr_ids))
+                .order(programme_approval::pr_id.asc())
+                .select(ApprovalRow::as_select())
+                .load::<ApprovalRow>(connection)
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_APPROVAL_TABLE, error))?
+                .into_iter()
+                .map(ApprovalRow::into_approval)
+                .collect::<Result<Vec<_>>>()?;
+            let read_marks = programme_read_mark::table
+                .filter(programme_read_mark::pr_id.eq_any(&pr_ids))
+                .order((programme_read_mark::pr_id.asc(), programme_read_mark::read_by.asc()))
+                .select(ReadMarkRow::as_select())
+                .load::<ReadMarkRow>(connection)
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_READ_MARK_TABLE, error))?
+                .into_iter()
+                .map(ProgrammeReadMark::from)
+                .collect();
+            let build_window: Option<BuildWindowRow> = programme_build_window::table
+                .find(&id)
+                .select(BuildWindowRow::as_select())
+                .first(connection)
+                .optional()
+                .map_err(|error| map_backend_error(LOAD, PROGRAMME_BUILD_WINDOW_TABLE, error))?;
+            Ok(Some(ProgrammeSnapshot {
+                programme: Programme::try_from(row)?,
+                groups,
+                prs,
+                dependencies,
+                questions,
+                decisions,
+                approvals,
+                read_marks,
+                build_window: build_window.map(BuildWindowRow::into_window).transpose()?,
+            }))
+        })
     })
 }
 
@@ -938,7 +1008,7 @@ pub fn list_programmes(store: &SqlStore) -> Result<Vec<Programme>> {
             .limit(PROGRAMME_QUERY_LIMIT)
             .select(ProgrammeRow::as_select())
             .load::<ProgrammeRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, "programme", error))?;
+            .map_err(|error| map_backend_error(LOAD, PROGRAMME_TABLE, error))?;
         if rows.len() > MAX_PROGRAMME_ENTRIES {
             return Err(invalid());
         }
@@ -954,7 +1024,7 @@ pub fn delete_programme(store: &SqlStore, id: &str) -> Result<bool> {
     store.call_blocking(move |connection| {
         let deleted = diesel::delete(programme::table.filter(programme::id.eq(&id)))
             .execute(connection)
-            .map_err(|error| map_backend_error(DELETE, "programme", error))?;
+            .map_err(|error| map_backend_error(DELETE, PROGRAMME_TABLE, error))?;
         Ok(deleted != 0)
     })
 }

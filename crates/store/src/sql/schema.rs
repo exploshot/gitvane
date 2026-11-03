@@ -1404,7 +1404,7 @@ diesel::table! {
 }
 
 diesel::table! {
-    programme_read_mark (pr_id) {
+    programme_read_mark (pr_id, read_by) {
         pr_id -> Text,
         read_content_hash -> Text,
         read_by -> Text,

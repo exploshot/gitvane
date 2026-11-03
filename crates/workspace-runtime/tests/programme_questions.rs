@@ -219,6 +219,10 @@ fn answering_succeeds_after_a_registered_repository_directory_disappears() {
     let (directory, store) = open_store(false);
     let git_directory = directory.path().join("repository.git");
     std::fs::create_dir(&git_directory).expect("git directory");
+    std::fs::write(git_directory.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+    std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
+    std::fs::create_dir(git_directory.join("objects")).expect("objects");
+    std::fs::create_dir(git_directory.join("refs")).expect("refs");
     let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
     diesel::insert_into(sql_schema::repository::table)
         .values((
@@ -235,7 +239,7 @@ fn answering_succeeds_after_a_registered_repository_directory_disappears() {
     let present = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(present.prs.len(), 2);
     assert_eq!(present.prs[0].repository_state, ProgrammeRepositoryState::Available);
-    std::fs::remove_dir(&git_directory).expect("remove git directory");
+    std::fs::remove_dir_all(&git_directory).expect("remove git directory");
     let asked = ask_question(&store, ask_request(Some(PR_ID), 1), 10).expect("ask");
     let answered = answer_question(
         &store,

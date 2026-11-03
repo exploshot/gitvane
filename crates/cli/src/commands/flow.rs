@@ -3,6 +3,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use clap::Subcommand;
 use shared_errors::{Error, FlowRejection};
@@ -47,6 +48,7 @@ const FLOW_RUN_STOP: &str = "flow.run.stop";
 const PACKAGE_INVALID: &str = "flow execution package is invalid";
 const PACKAGE_TOO_LARGE: &str = "flow execution package exceeds the size limit";
 const MAX_PACKAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
+const REMOTE_FLOW_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const REMOTE_FLOW_ARGUMENTS: &str =
     "remote flows require --remote and --grant without --repo or --daemon";
 const REMOTE_FLOW_COMMAND: &str = "flow command is unavailable for remote repositories";
@@ -524,17 +526,47 @@ async fn run_remote_execution(
                 (FlowOperation::Stop { id, expected_revision: revision }, FLOW_RUN_STOP)
             }
         };
-        target.flow(operation).await.and_then(|response| match response {
-            FlowResult::Execution(execution) => execution_output(name, &execution),
+        let driving = matches!(
+            &operation,
+            FlowOperation::Start { .. }
+                | FlowOperation::Approve { .. }
+                | FlowOperation::Reject { .. }
+                | FlowOperation::Resume { .. }
+        );
+        let response = target.flow(operation).await?;
+        match response {
+            FlowResult::Execution(execution) => {
+                let execution = if driving {
+                    wait_for_remote_flow(&target, execution).await?
+                } else {
+                    execution
+                };
+                execution_output(name, &execution)
+            }
             FlowResult::List { .. } => Err(crate::reply::result_mismatch(FLOW_RUN_LIST)),
             FlowResult::ForRun(Some(execution)) => execution_output(name, &execution),
             FlowResult::ForRun(None) => {
                 Output::new(name, &Option::<FlowExecution>::None, String::new())
             }
-        })
+        }
     }
     .await;
     Failure::settle(result, target.close().await)
+}
+
+async fn wait_for_remote_flow(
+    target: &Target,
+    mut execution: FlowExecution,
+) -> Result<FlowExecution, Failure> {
+    while execution.state == FlowExecutionState::Running {
+        tokio::time::sleep(REMOTE_FLOW_POLL_INTERVAL).await;
+        let response = target.flow(FlowOperation::Get { id: execution.id.clone() }).await?;
+        let FlowResult::Execution(current) = response else {
+            return Err(crate::reply::result_mismatch(FLOW_RUN_STATUS));
+        };
+        execution = current;
+    }
+    Ok(execution)
 }
 
 async fn remote_list_executions(

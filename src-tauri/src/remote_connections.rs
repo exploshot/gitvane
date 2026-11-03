@@ -1909,6 +1909,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "patch_conflict" => Ok(IpcErrorCode::PatchConflict),
         "stage_path_ignored" => Ok(IpcErrorCode::Staging),
         "stage_pathspec_unmatched" => Ok(IpcErrorCode::StagePathspecUnmatched),
+        "stale_hunk_selection" => Ok(IpcErrorCode::StaleHunkSelection),
         "worktree_lock_refused" => Ok(IpcErrorCode::WorktreeLockRefused),
         "worktree_remove_dirty" => Ok(IpcErrorCode::WorktreeRemoveDirty),
         "worktree_remove_ignored" => Ok(IpcErrorCode::WorktreeRemoveIgnored),

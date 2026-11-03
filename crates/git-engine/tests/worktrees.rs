@@ -1412,13 +1412,13 @@ fn remove_worktree_waits_for_repository_lease() {
 #[test]
 fn prune_lists_legacy_staging_without_deleting_it_or_a_forged_marker_target() {
     const REMOVAL_PROVENANCE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
-    let fixture = build_fixture("prune-legacy-finder-staging");
+    let root = tempfile::tempdir().unwrap();
+    let fixture = build_fixture_at(root.path().join("repository"));
     let staged = fixture
         .path
         .parent()
         .unwrap()
         .join(format!("{CHECKOUT_STAGING_PREFIX}legacy-{}", process::id()));
-    let _cleanup = RemoveDirectory(staged.clone());
     std::fs::create_dir(&staged).unwrap();
     std::fs::write(staged.join(MACOS_FINDER_FILE), b"finder").unwrap();
     assert_eq!(std::fs::read_dir(&staged).unwrap().count(), 1);
@@ -1427,7 +1427,6 @@ fn prune_lists_legacy_staging_without_deleting_it_or_a_forged_marker_target() {
         .parent()
         .unwrap()
         .join(format!("{CHECKOUT_STAGING_PREFIX}empty-{}", process::id()));
-    let _empty_cleanup = RemoveDirectory(empty.clone());
     std::fs::create_dir(&empty).unwrap();
     let admin_staged = fixture.repo.commondir().join(format!("{ADMIN_STAGING_PREFIX}unmarked"));
     std::fs::create_dir(&admin_staged).unwrap();

@@ -397,3 +397,11 @@ fn repository_session_refusal_does_not_claim_the_directory_is_missing() {
     );
     assert!(!error.to_string().contains("No such file or directory"));
 }
+
+#[test]
+fn stale_hunk_selection_has_a_distinct_code_and_conflict_class() {
+    let error = Error::StaleHunkSelection;
+    assert_eq!(error.code(), "stale_hunk_selection");
+    assert_eq!(error.class(), ErrorClass::Conflict);
+    assert!(ERROR_CODES.contains(&"stale_hunk_selection"));
+}

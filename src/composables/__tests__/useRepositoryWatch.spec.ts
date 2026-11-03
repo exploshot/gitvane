@@ -5,6 +5,7 @@ import { ref } from 'vue'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 
 const mocks = vi.hoisted(() => ({ listen: vi.fn(), watch: vi.fn(), unwatch: vi.fn(), native: vi.fn(), stop: vi.fn() }))
@@ -226,5 +227,50 @@ describe('native repository invalidations', () => {
     setup()
     await flushPromises()
     expect(status().message).toContain('Directory budget exceeded.')
+  })
+})
+
+describe('NGG-2057 polling fallback report', () => {
+  it('reports a repository-unavailable watcher event once in the message centre', async () => {
+    setup()
+    await flushPromises()
+    event({ unavailableReason: 'missing', error: 'repository no longer opens' })
+    event({ unavailableReason: 'missing', error: 'repository no longer opens', sequence: 2 })
+    const reports = useMessagesStore().items.filter(item => item.text.includes(REPOSITORY_WATCH_COPY.polling))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]?.severity).toBe('warning')
+    expect(reports[0]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.missing)
+  })
+
+  it('reports a repository-unavailable registration failure in the message centre', async () => {
+    mocks.watch.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'Missing repository' } })
+    setup()
+    await flushPromises()
+    const reports = useMessagesStore().items.filter(item => item.text.includes(REPOSITORY_WATCH_COPY.polling))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]?.severity).toBe('warning')
+    expect(reports[0]?.detail).toBe('Missing repository')
+  })
+
+  it('reports the fallback to polling once in the message centre', async () => {
+    mocks.watch.mockResolvedValue({ status: 'error', error: { code: 'watch', message: 'inotify limit reached' } })
+    setup()
+    await flushPromises()
+    event({ error: 'overflow' })
+    event({ error: 'overflow', sequence: 2 })
+    const reports = useMessagesStore().items.filter(item => item.text.includes(REPOSITORY_WATCH_COPY.polling))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]?.severity).toBe('warning')
+  })
+
+  it('does not report again after native watching briefly recovers in the same repository session', async () => {
+    setup()
+    await flushPromises()
+    event({ error: 'inotify limit reached' })
+    handle?.rebuild()
+    await flushPromises()
+    event({ subscription: 2, error: 'another watcher failure' })
+    const reports = useMessagesStore().items.filter(item => item.text.includes(REPOSITORY_WATCH_COPY.polling))
+    expect(reports).toHaveLength(1)
   })
 })

@@ -397,6 +397,7 @@ define_error_codes! {
     Error::Diff { .. } => "diff", Internal,
     Error::WorktreeWipUnrelatedHistories => "worktree_wip_unrelated_histories", InvalidInput,
     Error::Staging { .. } => "staging", Internal,
+    Error::StaleHunkSelection => "stale_hunk_selection", Conflict,
     Error::Rebase { .. } => "rebase", Internal,
     Error::RebaseInProgress => "rebase_in_progress", Refused,
     Error::RebasePlanEmpty => "rebase_plan_empty", InvalidInput,

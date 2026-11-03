@@ -528,8 +528,7 @@ impl ToolTextCredentialPrefix {
 
     pub fn sensitive(&self, remainder: &[u8]) -> bool {
         let mut probe = self.clone();
-        let end =
-            remainder.iter().position(|byte| *byte == b'\n').map_or(remainder.len(), |end| end);
+        let end = remainder.iter().take_while(|byte| **byte != b'\n').count();
         probe.observe(&remainder[..end]);
         probe.sensitive
     }

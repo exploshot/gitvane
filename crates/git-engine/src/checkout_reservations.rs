@@ -130,7 +130,7 @@ fn refusal(detail: impl Into<String>) -> Error {
 }
 
 #[cfg(unix)]
-fn reservation_names(common: &Path) -> Result<Vec<String>, Error> {
+pub(crate) fn reservation_names(common: &Path) -> Result<Vec<String>, Error> {
     use rustix::fs::{Dir, Mode, OFlags, open, openat};
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let root = open(common, flags, Mode::empty()).map_err(|error| refusal(error.to_string()))?;

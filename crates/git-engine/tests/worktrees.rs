@@ -160,6 +160,7 @@ fn metadata_directory_resolves_the_linked_worktree_inside_its_common_git_directo
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
 const EXPECTED_PRUNED_WORKTREE_COUNT: usize = 1;
 const FEATURE_BRANCH: &str = "feature";
+const INTEGRATION_BASE_CONFIG: &str = "gitvane.integrationBase";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const PRUNABLE_BRANCH: &str = "prunable";
@@ -310,6 +311,19 @@ fn test_signature() -> Signature<'static> {
 
 fn build_fixture(name: &str) -> Fixture {
     build_fixture_at(scratch_repo_path(name))
+}
+
+fn build_integrated_fixture(name: &str) -> Fixture {
+    let fixture = build_fixture(name);
+    let head = fixture.repo.head().expect("integration branch must resolve");
+    fixture
+        .repo
+        .config()
+        .expect("repository config must load")
+        .set_str(INTEGRATION_BASE_CONFIG, head.name().expect("integration branch must be named"))
+        .expect("integration base must be configured");
+    drop(head);
+    fixture
 }
 
 fn build_fixture_at(path: PathBuf) -> Fixture {
@@ -1502,13 +1516,13 @@ fn remove_worktree_waits_for_repository_lease() {
 #[test]
 fn prune_lists_legacy_staging_without_deleting_it_or_a_forged_marker_target() {
     const REMOVAL_PROVENANCE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
-    let fixture = build_fixture("prune-legacy-finder-staging");
+    let root = tempfile::tempdir().unwrap();
+    let fixture = build_fixture_at(root.path().join("repository"));
     let staged = fixture
         .path
         .parent()
         .unwrap()
         .join(format!("{CHECKOUT_STAGING_PREFIX}legacy-{}", process::id()));
-    let _cleanup = RemoveDirectory(staged.clone());
     std::fs::create_dir(&staged).unwrap();
     std::fs::write(staged.join(MACOS_FINDER_FILE), b"finder").unwrap();
     assert_eq!(std::fs::read_dir(&staged).unwrap().count(), 1);
@@ -1517,7 +1531,6 @@ fn prune_lists_legacy_staging_without_deleting_it_or_a_forged_marker_target() {
         .parent()
         .unwrap()
         .join(format!("{CHECKOUT_STAGING_PREFIX}empty-{}", process::id()));
-    let _empty_cleanup = RemoveDirectory(empty.clone());
     std::fs::create_dir(&empty).unwrap();
     let admin_staged = fixture.repo.commondir().join(format!("{ADMIN_STAGING_PREFIX}unmarked"));
     std::fs::create_dir(&admin_staged).unwrap();
@@ -4651,7 +4664,7 @@ fn remove_worktree_allows_ignored_tree_without_force() {
 
 #[test]
 fn remove_worktree_refuses_clean_populated_submodule_without_deleting_anything() {
-    let fixture = build_fixture("remove-clean-submodule");
+    let fixture = build_integrated_fixture("remove-clean-submodule");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,
@@ -4722,7 +4735,7 @@ fn remove_worktree_refuses_clean_populated_submodule_without_deleting_anything()
 
 #[test]
 fn remove_worktree_refuses_admin_modules_directory_without_deleting_anything() {
-    let fixture = build_fixture("remove-admin-modules");
+    let fixture = build_integrated_fixture("remove-admin-modules");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,
@@ -4835,7 +4848,7 @@ fn modules_added_before_final_staged_deletion_preserve_checkout() {
 #[cfg(unix)]
 #[test]
 fn preview_and_remove_worktree_refuse_admin_modules_symlink() {
-    let fixture = build_fixture("remove-admin-modules-symlink");
+    let fixture = build_integrated_fixture("remove-admin-modules-symlink");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,
@@ -4986,7 +4999,7 @@ fn remove_worktree_refuses_nested_repository_in_tracked_directory() {
 #[cfg(unix)]
 #[test]
 fn preview_worktree_removal_lists_ignored_directory_without_walking_it() {
-    let fixture = build_fixture("preview-unreadable-ignored");
+    let fixture = build_integrated_fixture("preview-unreadable-ignored");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,

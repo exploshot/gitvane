@@ -8,6 +8,7 @@ import { commands } from '@/api/ipcCommands'
 import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY, repositoryPollingMessage } from '@/constants/repositoryRefresh'
 import { isRepositoryChangeCode } from '@/utils/transientErrors'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useSettingsStore } from '@/stores/settings'
 import type { RepositoryWatchStatus } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
@@ -32,8 +33,7 @@ function invalidation(value: unknown): value is Invalidation {
         && Object.hasOwn(REPOSITORY_UNAVAILABLE_REASON_COPY, value.unavailableReason)))
 }
 
-// NGG-240: built outside setup(), so there's no onBeforeUnmount hook; the
-// owner must call the returned stop() explicitly to release the watcher.
+// NGG-240
 export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, revision: Ref<number>, onInvalidation: () => void) {
   const store = useRepositoryStore()
   const settings = useSettingsStore()
@@ -42,6 +42,8 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   let current: Subscription | null = null
   let lastSequence = 0
   let stopListening: (() => void) | undefined
+  let reportedFallback = false
+  let reportedPath = repoPath.value
   let invalidationTimer: ReturnType<typeof setTimeout> | undefined
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let retryDelay: number = REPOSITORY_REFRESH.watchRetryInitialMs
@@ -58,6 +60,14 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     const detail = typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
       ? reason.message : errorMessage(reason, String(reason))
     setStatus({ kind: 'polling', message: `${pollingMessage()} ${detail}` })
+    reportFallbackOnce(detail)
+  }
+
+  function reportFallbackOnce(detail: string): void {
+    if (reportedFallback) return
+    reportedFallback = true
+    useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: repoPath.value,
+      subject: REPOSITORY_WATCH_COPY.subject, identityKey: tabId, detail }, pollingMessage())
   }
 
   function markRepositoryUnavailable(reason: UnavailableReason | null = null, detail: string | null = null): void {
@@ -172,7 +182,13 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     }).catch((reason: unknown) => { if (active) unavailable(reason) })
   }
 
-  const stopWatchingInputs = watch([repoPath, revision], () => { void restart() })
+  const stopWatchingInputs = watch([repoPath, revision], ([path]) => {
+    if (path !== reportedPath) {
+      reportedPath = path
+      reportedFallback = false
+    }
+    void restart()
+  })
 
   function stop(): void {
     if (invalidationTimer !== undefined) clearTimeout(invalidationTimer)

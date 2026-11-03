@@ -510,17 +510,7 @@ fn idle_replaceable_runner_allows_base_removal_and_reinstallation() {
         )
         .expect("replaceable runner");
     assert_eq!(cache.remove_and_prune("base").expect("remove idle image"), 1);
-    let deadline = Instant::now() + BASE_VIEW_RELEASE_DEADLINE;
-    loop {
-        match try_install_fixture_base(&cache, &app_data, &staged) {
-            Ok(()) => break,
-            Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::GuestBaseViewInUse,
-            }) if Instant::now() < deadline => std::thread::yield_now(),
-            Err(error) => panic!("reinstall base view: {error:?}"),
-        }
-    }
+    install_fixture_base(&cache, &app_data, &staged);
     locate_fixture(&resource, &app_data).expect("reinstalled image");
     drop(runner);
 }

@@ -1322,7 +1322,7 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             repository_path,
             title: TITLE.to_owned(),
             brief: INSTRUCTIONS.to_owned(),
-            target_branch: "HEAD".to_owned(),
+            target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
             plan: (phase != FlowNodeType::AgentsPlan).then(|| vec![INSTRUCTIONS.to_owned()]),
         };
         let id = definition.id.clone();

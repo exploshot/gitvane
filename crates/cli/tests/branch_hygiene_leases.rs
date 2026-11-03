@@ -244,6 +244,7 @@ fn gui_host_disappearing_after_discovery_is_stale() {
         stream.read_to_end(&mut request).unwrap();
         let request: Value = serde_json::from_slice(&request).unwrap();
         assert_eq!(request["method"], "ping");
+        std::fs::remove_file(socket).unwrap();
         stream.write_all(HOST_ALIVE_RESPONSE).unwrap();
         stream.shutdown(std::net::Shutdown::Write).unwrap();
     });
@@ -251,6 +252,8 @@ fn gui_host_disappearing_after_discovery_is_stale() {
     let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
     serving.join().unwrap();
 
+    assert!(!data_dir.join(SOCKET_BASENAME).exists());
+    assert!(data_dir.join(OWNER_MARKER_BASENAME).is_file());
     assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
     assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
     assert!(reply.get("result").is_none(), "{reply}");
@@ -709,6 +712,7 @@ impl ReadHandler for RemoteCleanupHost {
                     .unwrap();
                 Ok(RepositoryResult::Mutation(MutationResult::CleanupBranch(
                     shared_types::MergeCleanup {
+                        cleanup_recovery: Vec::new(),
                         branch_deleted: true,
                         worktree_removed: entry.worktree_path.clone(),
                         skipped_reason: None,

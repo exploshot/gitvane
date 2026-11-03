@@ -1,5 +1,5 @@
-use super::{render_table, sanitize};
-use shared_types::{Worktree, WorktreeState};
+use super::{render_table, sanitize, shell_quote};
+use shared_types::{MergeCleanupRecoveryOutcome, StagedPathStatus, Worktree, WorktreeState};
 
 const TITLE: &str = "Worktrees";
 const HEADERS: [&str; 4] = ["BRANCH", "HEAD", "STATUS", "PATH"];
@@ -9,6 +9,9 @@ const EMPTY: &str = "Worktrees\nNo worktrees.\n";
 const NO_STATUS: &str = "-";
 const LOCKED: &str = "locked";
 const PRUNABLE: &str = "prunable";
+const CLEANUP_COMPLETED: &str = "Completed merge cleanup";
+const CLEANUP_REQUIRES_ATTENTION: &str = "Merge cleanup requires attention";
+const RECOVERY_COMMAND: &str = "Recovery command";
 
 pub fn render(worktrees: &[Worktree]) -> String {
     let Some((first, rest)) = worktrees.split_first() else {
@@ -25,6 +28,34 @@ pub fn render(worktrees: &[Worktree]) -> String {
 
 pub fn render_state(state: &WorktreeState) -> String {
     render_table(TITLE, HEADERS, vec![row(&state.worktree)])
+}
+
+pub fn recovery(outcomes: &[MergeCleanupRecoveryOutcome]) -> String {
+    let mut text = String::new();
+    for outcome in outcomes {
+        let label = match outcome.status {
+            StagedPathStatus::Completed => CLEANUP_COMPLETED,
+            StagedPathStatus::RequiresAttention => CLEANUP_REQUIRES_ATTENTION,
+        };
+        text.push_str(&format!("{label} {}", sanitize(&outcome.path)));
+        if let Some(code) = &outcome.error_code {
+            text.push_str(&format!(": {}", sanitize(code)));
+        }
+        if let Some(detail) = &outcome.detail {
+            text.push_str(&format!(": {}", sanitize(detail)));
+        }
+        text.push('\n');
+        if !outcome.recovery_command.is_empty() {
+            let command = outcome
+                .recovery_command
+                .iter()
+                .map(|argument| shell_quote(&sanitize(argument)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            text.push_str(&format!("{RECOVERY_COMMAND}: {command}\n"));
+        }
+    }
+    text
 }
 
 fn row(worktree: &Worktree) -> [String; 4] {

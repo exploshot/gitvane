@@ -21,8 +21,9 @@ const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
-const EXECUTABLE_BUSY_RETRY_WINDOW: Duration = Duration::from_secs(5);
-const EXECUTABLE_BUSY_RETRY_INTERVAL: Duration = Duration::from_millis(10);
+const CLI_NAME: &str = "gv";
+const LAUNCH_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCH_EXEC_POLL_INTERVAL: Duration = Duration::from_millis(10);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
 pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
 
@@ -144,16 +145,17 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
     }
     let inherited = unsafe { OwnedFd::from_raw_fd(inherited) };
     let binary = release.join(CLI_NAME);
-    let deadline = Instant::now() + EXECUTABLE_BUSY_RETRY_WINDOW;
+    let mut command = Command::new(binary);
+    command
+        .args(std::env::args_os().skip(1))
+        .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string());
+    let deadline = Instant::now() + LAUNCH_EXEC_TIMEOUT;
     let error = loop {
-        let error = Command::new(&binary)
-            .args(std::env::args_os().skip(1))
-            .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string())
-            .exec();
+        let error = command.exec();
         if error.kind() != ErrorKind::ExecutableFileBusy || Instant::now() >= deadline {
             break error;
         }
-        std::thread::sleep(EXECUTABLE_BUSY_RETRY_INTERVAL);
+        std::thread::sleep(LAUNCH_EXEC_POLL_INTERVAL);
     };
     Err(Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),

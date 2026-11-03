@@ -108,6 +108,20 @@ fn unknown_event(bytes: &[u8]) -> Error {
     })
 }
 
+pub fn unknown_cli_event_sha256(error: &Error, bytes: &[u8]) -> Option<String> {
+    match error {
+        Error::AgentTooling {
+            reason:
+                AgentToolingRejection::StreamRejected {
+                    cause: AgentStreamRejection::UnknownEvent { sha256 },
+                },
+        } if *sha256 == CliEventDigest::new(Sha256::digest(bytes).into()) => {
+            Some(sha256.to_string())
+        }
+        _ => None,
+    }
+}
+
 fn field(value: &Value, record: AgentStreamRecord, name: AgentStreamField) -> Result<&str> {
     value.get(name.as_str()).and_then(Value::as_str).ok_or_else(|| field_rejected(record, name))
 }
@@ -478,9 +492,7 @@ pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
         }
         "system" => {
             let model = if value.get("subtype").and_then(Value::as_str) == Some("init") {
-                ModelField::new(
-                    field(&value, AgentStreamRecord::System, AgentStreamField::Model)?.to_owned(),
-                )?
+                ModelField::new(field(&value, record, AgentStreamField::Model)?.to_owned())?
             } else {
                 unused_model
             };
@@ -519,6 +531,10 @@ impl CliRecordSequence {
         }
         let value = event_value(bytes)?;
         let record = AgentStreamRecord::classify(record_type(&value)?);
+        if record == AgentStreamRecord::Unclassified {
+            return Err(unknown_event(bytes));
+        }
+        let retention = cli_record_retention(bytes)?;
         let start = record == AgentStreamRecord::ThreadStarted
             || (record == AgentStreamRecord::System
                 && value.get(AgentStreamField::Subtype.as_str()).and_then(Value::as_str)
@@ -531,12 +547,12 @@ impl CliRecordSequence {
             };
             return Err(stream_rejected(AgentStreamRejection::Transition { record, transition }));
         }
-        let retention = cli_record_retention(bytes)?;
         self.started = true;
         self.terminal = matches!(
             record,
             AgentStreamRecord::TurnCompleted
                 | AgentStreamRecord::TurnFailed
+                | AgentStreamRecord::Error
                 | AgentStreamRecord::Result
         );
         self.record_count = record_count;

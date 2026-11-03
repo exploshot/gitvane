@@ -52,7 +52,7 @@ pub enum AgentToolingRejection {
     specta::Type,
     thiserror::Error,
 )]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentStreamRejection {
     #[error("a record is empty or exceeds the record size limit")]
     RecordSize,
@@ -277,6 +277,7 @@ pub enum AgentStreamEnding {
 pub const CLI_EVENT_DIGEST_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(transparent)]
 pub struct CliEventDigest([u8; CLI_EVENT_DIGEST_BYTES]);
 
 impl CliEventDigest {

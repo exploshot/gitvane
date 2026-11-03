@@ -280,10 +280,7 @@ fn stale_line_selection_refuses_stage_and_discard_without_writes() {
     let selection = fixture.select(false, &[b"old-a\n", b"new-a\n"]);
     fixture.write(b"concurrently changed\n");
     for operation in [git_engine::stage_hunk as Operation, git_engine::discard_hunk] {
-        assert!(matches!(
-            fixture.assert_refused(&selection, operation),
-            Error::Staging { operation: "validate_selection", .. }
-        ));
+        assert!(matches!(fixture.assert_refused(&selection, operation), Error::StaleHunkSelection));
     }
 }
 
@@ -296,7 +293,7 @@ fn stale_index_line_selection_refuses_unstage_without_writes() {
     git_engine::stage_file(fixture.path(), FILE).unwrap();
     assert!(matches!(
         fixture.assert_refused(&selection, git_engine::unstage_hunk),
-        Error::Staging { operation: "validate_selection", .. }
+        Error::StaleHunkSelection
     ));
 }
 
@@ -306,7 +303,7 @@ fn line_selection_is_bound_to_its_comparison_target() {
     let selection = fixture.select(false, &[b"old-a\n", b"new-a\n"]);
     assert!(matches!(
         fixture.assert_refused(&selection, git_engine::unstage_hunk),
-        Error::Staging { operation: "validate_selection", .. }
+        Error::StaleHunkSelection
     ));
 }
 

@@ -26,7 +26,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000124";
+const LATEST_VERSION: &str = "00000000000126";
 const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
@@ -882,6 +882,14 @@ async fn failed_run_event_replays_the_typed_output_cause() {
         .transition_agent_run(run_id, initial.run.revision, failed, step)
         .await
         .expect("failed transition");
+    let stored = store.get_agent_run(run_id).await.expect("stored failed run");
+    assert_eq!(stored.run.failure, Some(failure.clone()));
+    let detail = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failed run detail");
+    assert_eq!(detail.steps.len(), 2);
+    assert_eq!(detail.steps[1].failure, Some(failure.clone()));
     let events = store
         .agent_run_events_since(REPOSITORY.to_owned(), 0, AGENT_RUN_PAGE_LIMIT)
         .await

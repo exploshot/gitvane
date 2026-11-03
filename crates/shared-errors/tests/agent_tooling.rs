@@ -108,8 +108,8 @@ const STREAM_REJECTED_CODE: &str = "agent_tooling_stream_rejected";
 const DIGEST_BYTE: u8 = 0xab;
 const DIGEST_HEX_PAIR: &str = "ab";
 
-fn stream_causes() -> [(AgentStreamRejection, &'static str); EXPECTED_STREAM_CAUSES] {
-    [
+fn stream_causes() -> Vec<(AgentStreamRejection, &'static str)> {
+    vec![
         (AgentStreamRejection::RecordSize, "record size limit"),
         (AgentStreamRejection::RecordNotJson, "not JSON"),
         (AgentStreamRejection::StreamLimit, "record or byte limit"),

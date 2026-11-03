@@ -102,6 +102,8 @@ mod log;
 mod mcp;
 #[path = "../merge.rs"]
 mod merge;
+#[path = "../merge_cleanup_recovery.rs"]
+mod merge_cleanup_recovery;
 #[path = "../parity_1859.rs"]
 mod parity_1859;
 #[path = "../pr_inbox.rs"]
@@ -112,6 +114,8 @@ mod pr_parity;
 mod pr_review_tab;
 #[path = "../preview.rs"]
 mod preview;
+#[path = "../programme.rs"]
+mod programme;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
 #[path = "../provider_review.rs"]

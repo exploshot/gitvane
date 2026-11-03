@@ -10,7 +10,7 @@ use agents::{
     MAX_CLI_STREAM_RECORDS, ModelAccount, PoolAdmission, PoolPackage, PoolSwitchOutcome,
     cli_record_retention, completed_session_from_cli_output, final_agent_reply,
     limited_session_from_cli_output, reported_usage_from_cli_output,
-    terminal_limit_signal_from_cli_output,
+    terminal_limit_signal_from_cli_output, unknown_cli_event_sha256,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -1299,6 +1299,43 @@ fn compacted_cli_sequence_rejects_discarded_records_after_terminal() -> Result<(
 }
 
 #[test]
+fn compacted_cli_sequence_rejects_unknown_first_record_with_digest() -> Result<()> {
+    let mut sequence = CliRecordSequence::new();
+    let unknown: Vec<_> = UNKNOWN_FIXTURE.lines().collect();
+    assert!(!unknown.is_empty());
+    let first = unknown[0].as_bytes();
+    let digest = CliEventDigest::new(Sha256::digest(first).into());
+    let error = match sequence.push(first) {
+        Ok(retention) => panic!("unknown first record retained as {retention:?}"),
+        Err(error) => error,
+    };
+    assert!(matches!(
+        &error,
+        Error::AgentTooling {
+            reason: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::UnknownEvent { sha256 }
+            }
+        } if *sha256 == digest
+    ));
+    let message = error.to_string();
+    assert!(message.contains(&digest.to_string()));
+    assert!(!message.contains("cli-event-secret"));
+    assert!(!message.contains("future.event"));
+    Ok(())
+}
+
+#[test]
+fn unknown_first_cli_record_retains_its_digest() {
+    let record = UNKNOWN_FIXTURE.trim().as_bytes();
+    let sha256: String = Sha256::digest(record).iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut sequence = CliRecordSequence::new();
+    let error = sequence.push(record).expect_err("unknown first record");
+    assert_eq!(unknown_cli_event_sha256(&error, record), Some(sha256.clone()));
+    assert!(error.to_string().contains(&sha256));
+    assert!(!error.to_string().contains("cli-event-secret"));
+}
+
+#[test]
 fn compacted_cli_sequence_counts_discarded_records() -> Result<()> {
     let mut sequence = CliRecordSequence::new();
     sequence.push(CODEX_THREAD_STARTED.as_bytes())?;
@@ -1395,6 +1432,7 @@ fn replay(fixture: &str) -> Result<Vec<AgentStreamEvent>> {
 #[test]
 fn codex_0_157_plan_stream_replays_to_a_completed_reply() -> Result<()> {
     let fixtures = [CODEX_0_157_PLAN_FIXTURE, CODEX_0_157_WARNING_FIXTURE];
+    assert!(fixtures.iter().flat_map(|fixture| fixture.lines()).next().is_some());
     assert!(fixtures.iter().all(|fixture| fixture.lines().count() > 1));
     let model = model(CODEX_MODEL)?;
     for fixture in fixtures {
@@ -1476,8 +1514,8 @@ fn codex_0_157_failed_stream_ends_unsuccessful_without_leaking_the_error() -> Re
 
 #[test]
 fn every_emitted_stream_rejection_names_its_site_without_the_record() -> Result<()> {
-    let model = model(CODEX_MODEL)?;
-    let driver = CodexDriver::new(model.clone(), None);
+    let codex_model = model(CODEX_MODEL)?;
+    let driver = CodexDriver::new(codex_model.clone(), None);
     let turn = format!("{{\"type\":\"turn.started\",\"note\":\"{STREAM_SECRET}\"}}");
     let thread = format!("{{\"type\":\"thread.started\",\"note\":\"{STREAM_SECRET}\"}}");
     let unterminated = format!("{{\"type\":\"{STREAM_SECRET}\"");
@@ -1557,7 +1595,7 @@ fn every_emitted_stream_rejection_names_its_site_without_the_record() -> Result<
         (
             stream_cause(limited_session_from_cli_output(
                 AccountToolKind::Codex,
-                &model,
+                &codex_model,
                 CODEX_0_157_PLAN_FIXTURE.as_bytes(),
             )),
             AgentStreamRejection::Ending { ending: AgentStreamEnding::Successful },

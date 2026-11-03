@@ -14,7 +14,7 @@ use shared_errors::{
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunStepKind, RunTerminal,
+    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunFailure, RunKind, RunState, RunStepKind, RunTerminal,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::{
@@ -81,6 +81,8 @@ const CAPACITY_FILL_ARTIFACT_KIND: &str = "capacity-fill";
 const EGRESS_OK_STATUS: u16 = 200;
 const EGRESS_ELAPSED_MS: u64 = 37;
 const DENIED_EGRESS_HOST: &str = "api.example.test";
+const UNTRUSTED_EGRESS_HOST: &str = "secret@api.example.test";
+const INVALID_EGRESS_HOST: &str = "<invalid>";
 const DROPPED_OUTPUT_BYTES: u64 = 17;
 const FAILED_CREDENTIAL_FLAG: &str = "--token";
 const FAILED_CREDENTIAL_VALUE: &str = "flag-secret";
@@ -111,6 +113,9 @@ const INVALID_UTF8_BYTES: &[u8] = &[0xff, 0xfe];
 const CONTROL_CHARACTER_OUTPUT: &[u8] = b"bell\x07output";
 const CONTROL_CHARACTER_MARKER: &str = "bell";
 const SESSION_STDERR_LINE: &[u8] = b"WARN resuming session_id=550e8400\n";
+const PLAIN_SESSION_STDOUT_LINE: &[u8] = b"resuming session_id after pause\n";
+const PLAIN_SESSION_ASSIGNMENT_LINE: &[u8] = b"resuming session_id=550e8400 after pause\n";
+const SESSION_ASSIGNMENT_SECRET: &str = "550e8400";
 const UNKNOWN_ITEM_RECORD: &str =
     "{\"type\":\"item.started\",\"item\":{\"id\":\"item_bogus\",\"type\":\"bogus_item\"}}";
 const UNKNOWN_ITEM_MARKER: &str = "bogus_item";
@@ -809,6 +814,57 @@ async fn invalid_direct_output_bytes_are_refused() {
             fixture.services.read_validated_output(run.run_id).await,
             Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
         ));
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn direct_settlement_waits_for_invalid_output_validation() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = fixture_with_argument(INVALID_OUTPUT_ARGUMENT).await;
+        let gate = Arc::new(RunGate {
+            reached: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        fixture.services =
+            fixture.services.clone().with_output_before_finish_for_test(Arc::clone(&gate));
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let running = fixture.services.submit(run.clone()).await.expect("submit");
+        assert_eq!(running.state, RunState::Running);
+        tokio::time::timeout(SETTLEMENT_DEADLINE, gate.reached.notified())
+            .await
+            .expect("output validation deadline");
+        assert_eq!(
+            fixture.services.get(run.run_id).await.expect("held run").state,
+            RunState::Running
+        );
+        gate.release.notify_one();
+        let failed = tokio::time::timeout(SETTLEMENT_DEADLINE, async {
+            loop {
+                let observed = fixture.services.get(run.run_id).await.expect("run state");
+                if observed.state == RunState::Failed {
+                    break observed;
+                }
+                tokio::time::sleep(SETTLEMENT_POLL).await;
+            }
+        })
+        .await
+        .expect("failed settlement deadline");
+        let failure = RunFailure::OutputInvalid {
+            cause: Box::new(AgentRunOutputInvalidCause::StdoutNotUtf8),
+        };
+        assert_eq!(failed.failure, Some(failure.clone()));
+        let path = fixture.path.to_str().expect("repository path").to_owned();
+        let events = fixture
+            .services
+            .replay_events_since(path, INITIAL_EVENT_CURSOR)
+            .await
+            .expect("run events");
+        assert!(!events.events.is_empty());
+        assert!(events.events.iter().any(|event| {
+            event.state == RunState::Failed && event.failure.as_ref() == Some(&failure)
+        }));
     })
     .await
     .expect("test operation deadline");
@@ -2559,6 +2615,26 @@ async fn failed_long_cli_record_masks_session_value_after_key_leaves_tail() {
 }
 
 #[tokio::test]
+async fn unvalidated_egress_host_without_store_does_not_leak() {
+    let host = EgressHost::try_from(UNTRUSTED_EGRESS_HOST.to_owned()).expect("guest host");
+    let output = validate_frames(vec![
+        SessionEvent::EgressDenied {
+            sequence: FIRST_SEQUENCE,
+            host,
+            reason: EgressDenyReason::HostNotAllowed,
+        },
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(
+        invalid_cause(output),
+        AgentRunOutputInvalidCause::EgressDenied { host: INVALID_EGRESS_HOST.to_owned() }
+    );
+    assert!(!message.contains(UNTRUSTED_EGRESS_HOST));
+}
+
+#[tokio::test]
 async fn stderr_above_text_budget_names_the_stderr_budget() {
     let stderr = vec![b'e'; MAX_AGENT_RUN_TEXT_BYTES];
     let output = validate_frames(vec![
@@ -2670,6 +2746,58 @@ async fn first_observed_cause_is_kept() {
     ])
     .await;
     assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
+async fn guest_protocol_error_after_truncation_reports_truncation() {
+    let output = validate_frames(vec![
+        SessionEvent::OutputTruncated {
+            sequence: FIRST_SEQUENCE,
+            dropped_bytes: DROPPED_OUTPUT_BYTES,
+        },
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(
+        invalid_cause(output),
+        AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes: DROPPED_OUTPUT_BYTES }
+    );
+    assert!(message.contains(&DROPPED_OUTPUT_BYTES.to_string()));
+}
+
+#[tokio::test]
+async fn guest_protocol_error_after_frame_limit_reports_frame_limit() {
+    let output = validate_frames(vec![
+        SessionEvent::OutputFrameLimitExceeded { sequence: FIRST_SEQUENCE },
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+    ])
+    .await;
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
+async fn plain_text_session_line_passes_through_without_strict_records() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, PLAIN_SESSION_STDOUT_LINE),
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await
+    .expect("plain text output");
+    assert_eq!(output.text().as_str().as_bytes(), PLAIN_SESSION_STDOUT_LINE);
+    assert_eq!(output.terminal(), RunTerminal::Completed);
+}
+
+#[tokio::test]
+async fn non_strict_session_assignment_is_rejected_without_leaking_the_value() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, PLAIN_SESSION_ASSIGNMENT_LINE),
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::BoundedTextRejected);
+    assert!(!message.contains(SESSION_ASSIGNMENT_SECRET));
 }
 
 #[tokio::test]

@@ -1312,7 +1312,142 @@ diesel::joinable!(review_mark_head -> provider_account (provider_account_id));
 diesel::joinable!(review_mark_head -> provider_repository (provider_repository_id));
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
+diesel::table! {
+    programme (id) {
+        id -> Text,
+        title -> Text,
+        revision -> BigInt,
+        content_hash -> Text,
+        repository_ids_json -> Text,
+        created_at_ms -> BigInt,
+        updated_at_ms -> BigInt,
+        agent_questions_enabled -> Integer,
+    }
+}
+
+diesel::table! {
+    programme_group (id) {
+        id -> Text,
+        programme_id -> Text,
+        label -> Text,
+        sort_order -> BigInt,
+    }
+}
+
+diesel::table! {
+    programme_pr (id) {
+        id -> Text,
+        programme_id -> Text,
+        key -> Text,
+        provider_account_id -> Nullable<Text>,
+        repository_remote_id -> Nullable<Text>,
+        remote_pull_request_id -> Nullable<Text>,
+        local_branch_ref -> Nullable<Text>,
+        repository_id -> Text,
+        group_id -> Text,
+        title -> Text,
+        stack_id -> Nullable<Text>,
+        stack_position -> Nullable<BigInt>,
+        status -> Text,
+        ci -> Text,
+        content_hash -> Text,
+        steps_json -> Text,
+        verify_checks_json -> Text,
+        size -> Text,
+        estimated_minutes -> Nullable<BigInt>,
+        updated_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    programme_dependency (programme_id, from_pr_id, to_pr_id, kind) {
+        programme_id -> Text,
+        from_pr_id -> Text,
+        to_pr_id -> Text,
+        kind -> Text,
+        evidence -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    programme_question (id) {
+        id -> Text,
+        programme_id -> Text,
+        pr_id -> Nullable<Text>,
+        prompt -> Text,
+        options_json -> Text,
+        recommended_option_id -> Nullable<Text>,
+        recommendation_note -> Nullable<Text>,
+        required -> Integer,
+        content_hash -> Text,
+        source -> Text,
+        rule_id -> Nullable<Text>,
+        state -> Text,
+    }
+}
+
+diesel::table! {
+    programme_decision (question_id) {
+        question_id -> Text,
+        option_id -> Text,
+        note -> Nullable<Text>,
+        answered_by -> Text,
+        answered_at_ms -> BigInt,
+        question_content_hash -> Text,
+    }
+}
+
+diesel::table! {
+    programme_approval (pr_id) {
+        pr_id -> Text,
+        approved_content_hash -> Text,
+        approved_by -> Text,
+        approved_at_ms -> BigInt,
+        decision_ids_json -> Text,
+    }
+}
+
+diesel::table! {
+    programme_read_mark (pr_id) {
+        pr_id -> Text,
+        read_content_hash -> Text,
+        read_by -> Text,
+        read_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    programme_build_window (programme_id) {
+        programme_id -> Text,
+        zone -> Text,
+        local_start -> Text,
+        local_end -> Nullable<Text>,
+        days_json -> Text,
+        enabled -> Integer,
+    }
+}
+
+diesel::joinable!(programme_group -> programme (programme_id));
+diesel::joinable!(programme_pr -> programme (programme_id));
+diesel::joinable!(programme_pr -> programme_group (group_id));
+diesel::joinable!(programme_dependency -> programme (programme_id));
+diesel::joinable!(programme_question -> programme (programme_id));
+diesel::joinable!(programme_question -> programme_pr (pr_id));
+diesel::joinable!(programme_decision -> programme_question (question_id));
+diesel::joinable!(programme_approval -> programme_pr (pr_id));
+diesel::joinable!(programme_read_mark -> programme_pr (pr_id));
+diesel::joinable!(programme_build_window -> programme (programme_id));
+
 diesel::allow_tables_to_appear_in_same_query!(
+    programme,
+    programme_group,
+    programme_pr,
+    programme_dependency,
+    programme_question,
+    programme_decision,
+    programme_approval,
+    programme_read_mark,
+    programme_build_window,
     preview_settings,
     preview_sessions,
     preview_mapping,

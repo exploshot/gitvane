@@ -37,6 +37,56 @@ const FILTERED_PATH_COUNT: usize = 1;
 const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 32;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
+const MERGE_CLEANUP_PATH: &str = "/fixture/merge-cleanup-journal.json";
+const MERGE_CLEANUP_VALIDATION_CHECK: &str = "journal version";
+const MERGE_CLEANUP_RECOVERY_CHECK: &str = "read journal";
+const EXPECTED_MERGE_CLEANUP_ERROR_CODE_COUNT: usize = 2;
+
+#[test]
+fn merge_cleanup_errors_keep_distinct_ipc_codes_diagnostics_and_sources() {
+    let validation = Error::MergeCleanupValidation {
+        path: PathBuf::from(MERGE_CLEANUP_PATH),
+        check: MERGE_CLEANUP_VALIDATION_CHECK,
+    };
+    let recovery = Error::MergeCleanupRecovery {
+        path: PathBuf::from(MERGE_CLEANUP_PATH),
+        check: MERGE_CLEANUP_RECOVERY_CHECK,
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, validation.clone()).into(),
+    };
+    let cases = [
+        (validation, IpcErrorCode::MergeCleanupValidation),
+        (recovery, IpcErrorCode::MergeCleanupRecovery),
+    ];
+    let population =
+        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("merge_cleanup_")).count();
+    assert!(population >= EXPECTED_MERGE_CLEANUP_ERROR_CODE_COUNT);
+    assert_eq!(cases.len(), population);
+    for (error, expected) in cases {
+        let borrowed = IpcError::from(&error);
+        let owned = IpcError::from(error.clone());
+        assert_eq!(borrowed, owned);
+        assert_eq!(owned.code, expected);
+        assert_eq!(owned.message, error.to_string());
+        assert!(owned.message.contains(MERGE_CLEANUP_PATH));
+        assert!(owned.message.contains(MERGE_CLEANUP_VALIDATION_CHECK));
+        assert_eq!(error.class(), shared_errors::ErrorClass::Refused);
+        let wire = serde_json::to_value(owned.code).unwrap();
+        assert_eq!(wire.as_str(), Some(error.code()));
+        assert_eq!(serde_json::from_value::<IpcErrorCode>(wire).unwrap(), expected);
+        let restored = owned.into_shared_error();
+        assert_eq!(restored.code(), error.code());
+        assert_eq!(restored.to_string(), error.to_string());
+        if let Error::MergeCleanupRecovery { source, .. } = restored {
+            let cause = std::error::Error::source(&source).expect("typed validation cause");
+            assert!(matches!(
+                cause.downcast_ref::<Error>(),
+                Some(Error::MergeCleanupValidation { path, check })
+                    if path == &PathBuf::from(MERGE_CLEANUP_PATH)
+                        && *check == MERGE_CLEANUP_VALIDATION_CHECK
+            ));
+        }
+    }
+}
 
 #[test]
 fn live_remote_errors_map_to_typed_ipc_families() {
@@ -514,4 +564,14 @@ fn advisory_corpus_sync_busy_keeps_distinct_ipc_code() {
     assert_eq!(ipc.code, IpcErrorCode::AdvisoryCorpusSyncBusy);
     assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
     assert_eq!(error.class(), shared_errors::ErrorClass::Busy);
+}
+
+#[test]
+fn stale_hunk_selection_keeps_a_distinct_ipc_code_and_conflict_class() {
+    let error = Error::StaleHunkSelection;
+    let ipc = IpcError::from(&error);
+    assert_eq!(ipc.code, IpcErrorCode::StaleHunkSelection);
+    assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
+    assert_eq!(error.code(), "stale_hunk_selection");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Conflict);
 }

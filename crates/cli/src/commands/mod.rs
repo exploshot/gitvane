@@ -27,6 +27,7 @@ pub mod log;
 pub mod merge;
 pub mod pr;
 pub mod preview;
+pub mod programme;
 pub mod rebase;
 pub mod remote;
 pub mod remote_host;
@@ -150,6 +151,7 @@ const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
+const PROGRAMME_ABOUT: &str = "Manage programme questions and decisions";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -168,6 +170,11 @@ pub enum Command {
     Flow {
         #[command(subcommand)]
         command: flow::FlowCommand,
+    },
+    #[command(about = PROGRAMME_ABOUT)]
+    Programme {
+        #[command(subcommand)]
+        command: programme::ProgrammeCommand,
     },
     #[command(about = ACCOUNT_ABOUT)]
     Account {
@@ -658,6 +665,7 @@ where
     let command = match command {
         Command::Layer { command } => return layer::run(command, global).await,
         Command::Flow { command } => return flow::run(command, global).await,
+        Command::Programme { command } => return programme::run(command).await,
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
@@ -815,6 +823,7 @@ async fn dispatch(
     match command {
         Command::Layer { command } => layer::run(command, global).await,
         Command::Flow { command } => flow::run(command, global).await,
+        Command::Programme { command } => programme::run(command).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             insights::run_ci(number, global).await
         }

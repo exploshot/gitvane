@@ -122,7 +122,10 @@ pub enum AgentRunOutputInvalidCause {
     #[error("a CLI record is malformed")]
     CliRecordMalformed,
     #[error("guest output was truncated by {dropped_bytes} bytes")]
-    GuestOutputTruncated { dropped_bytes: u64 },
+    GuestOutputTruncated {
+        #[serde(rename = "droppedBytes")]
+        dropped_bytes: u64,
+    },
     #[error("guest output exceeded the frame limit")]
     FrameLimitExceeded,
     #[error("egress to {host} was denied")]

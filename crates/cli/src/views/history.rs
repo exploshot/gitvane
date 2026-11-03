@@ -1,4 +1,4 @@
-use super::{render_table, sanitize};
+use super::{render_table, sanitize, shell_quote};
 use shared_types::history_purge::{PurgeManifest, PurgeReport};
 
 const REF_HEADERS: [&str; 4] = ["REF", "OLD", "NEW", "BACKUP"];
@@ -85,8 +85,4 @@ pub fn undone(report: &PurgeReport) -> String {
         })
         .collect();
     render_table("Restored refs", REF_HEADERS, rows)
-}
-
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
 }

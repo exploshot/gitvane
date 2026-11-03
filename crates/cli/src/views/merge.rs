@@ -24,5 +24,6 @@ pub fn render(outcome: &MergeOutcome) -> String {
     if let Some(reason) = &outcome.cleanup.skipped_reason {
         output.push_str(&format!("cleanup skipped: {reason}\n"));
     }
+    output.push_str(&super::merge_cleanup_recovery(&outcome.cleanup.cleanup_recovery));
     output
 }

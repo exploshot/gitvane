@@ -89,12 +89,185 @@ const COMPARE_BUFFER_BYTES: usize = 8192;
 const READ_ONLY_CHECKOUT: &str = "linked worktree contains a read-only directory";
 const IMMUTABLE_CHECKOUT: &str = "linked worktree contains an immutable path";
 const UNSUPPORTED_CHECKOUT_ENTRY: &str = "linked worktree contains an unsupported file type";
+#[cfg(unix)]
+const CHECKOUT_GITLINK: &str = ".git";
+#[cfg(unix)]
+const GITLINK_PREFIX: &str = "gitdir: ";
+#[cfg(unix)]
+const MAX_GITLINK_BYTES: u64 = 64 * 1024;
+#[cfg(unix)]
+const HEAD_REFERENCE: &str = "HEAD";
+#[cfg(unix)]
+const HEAD_DETACH_REFLOG_PREFIX: &str = "checkout: moving from ";
+#[cfg(unix)]
+const HEAD_DETACH_REFLOG_SEPARATOR: &str = " to ";
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const ADMIN_SNAPSHOT: &str = "admin";
 const PARTIAL_ADMIN: &str = "partial-admin";
 const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
 #[cfg(unix)]
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
+
+#[cfg(unix)]
+mod cleanup_check {
+    pub const JSON_DECODE: &str = "cleanup record JSON decoding";
+    pub const JSON_ENCODE: &str = "cleanup record JSON encoding";
+    pub const RECORD_OPEN: &str = "cleanup record open without following symlinks";
+    pub const RECORD_READ: &str = "cleanup record read";
+    pub const METADATA: &str = "cleanup path metadata read";
+    pub const DIRECTORY_OPEN: &str = "cleanup directory open for synchronization";
+    pub const DIRECTORY_SYNC: &str = "cleanup directory synchronization";
+    pub const DIRECTORY_READ: &str = "cleanup directory enumeration";
+    pub const FILE_REMOVAL: &str = "cleanup file removal";
+    pub const DIRECTORY_CREATE: &str = "cleanup staging root creation";
+    pub const DIRECTORY_REMOVAL: &str = "cleanup empty directory removal";
+    pub const CHECKOUT_RESTORE: &str = "cleanup checkout restore rename";
+    pub const REPOSITORY_OPEN: &str = "restored checkout repository open";
+    pub const HEAD_RESTORE: &str = "restored checkout branch attachment";
+    pub const BRANCH_LOOKUP: &str = "cleanup branch reference lookup";
+    pub const CANONICALIZE: &str = "cleanup path canonicalization";
+    pub const RECORD_PUBLISH: &str = "cleanup record atomic publication";
+    pub const RECORD_WRITE: &str = "cleanup temporary record write";
+    pub const RECORD_SYNC: &str = "cleanup temporary record synchronization";
+    pub const TEMPORARY_CREATE: &str = "cleanup temporary record creation";
+    pub const REPLAY: &str = "pending cleanup replay";
+    pub const REGISTRATION: &str = "cleanup checkout matches its worktree registration";
+    pub const GITLINK: &str = "cleanup checkout gitlink matches its registered admin directory";
+    pub const REGISTRATION_ABSENT: &str = "backup worktree registration was pruned";
+    pub const BACKUP_EMPTY: &str = "backup without a gitlink has no remaining entries";
+    pub const BRANCH_IDENTITY: &str = "cleanup branch matches its registered checkout HEAD";
+    pub const DETACH_PROVENANCE: &str = "detached HEAD transition names the recorded branch";
+    pub const SCOPE_DISCOVERY: &str = "pending cleanup ownership discovery";
+    pub const SNAPSHOT_RECORDING: &str = "recorded checkout snapshot validation";
+    pub const SNAPSHOT_REMOVAL: &str = "recorded backup snapshot removal";
+    pub const STAGING_REMOVAL: &str = "identity-bound empty staging removal";
+    pub const PARENT: &str = "path has a parent directory";
+    pub const NAME: &str = "path has a filename";
+    pub const UTF8_NAME: &str = "staging filename is UTF-8";
+    pub const DIRECTORY: &str = "path is a directory without following symlinks";
+    pub const REGULAR_FILE: &str = "record is a regular file";
+    pub const RECORD_BOUND: &str = "record fits the maximum byte bound";
+    pub const VERSION: &str = "record version matches the cleanup schema";
+    pub const REPOSITORY: &str = "record belongs to this repository";
+    pub const STAGING: &str = "record staging path matches its owner";
+    pub const STAGING_PREFIX: &str = "staging filename has the cleanup prefix";
+    pub const STAGING_NONCE: &str = "staging filename has a valid cleanup nonce";
+    pub const STAGING_IDENTITY: &str = "staging device and inode match the record";
+    pub const ROOT: &str = "staging directory belongs to the recorded root";
+    pub const SINGLE_LINK: &str = "temporary record has exactly one hard link";
+    pub const BACKUP_PATH: &str = "backup path matches the recorded backup";
+    pub const BACKUP_NAME: &str = "backup checkout is named recovery";
+    pub const BACKUP_SEPARATE: &str = "backup staging differs from checkout staging";
+    pub const BACKUP_IDENTITY_ABSENT: &str = "uncreated backup has no checkout identity";
+    pub const BACKUP_SNAPSHOT_ABSENT: &str = "uncreated backup has no snapshot";
+    pub const BACKUP_ABSENT: &str = "uncreated backup checkout is absent";
+    pub const BACKUP_STATE: &str = "backup identity and snapshot are recorded together";
+    pub const BACKUP_PRESENT: &str = "backup record is present";
+    pub const BACKUP_IDENTITY: &str = "backup checkout identity is recorded";
+    pub const BACKUP_DIRECTORY_IDENTITY: &str = "backup staging identity is recorded";
+    pub const BACKUP_DIRECTORY_MATCH: &str = "backup staging device and inode match the record";
+    pub const BACKUP_SNAPSHOT: &str = "backup snapshot is recorded";
+    pub const BACKUP_SNAPSHOT_ENTRY: &str = "backup entry path and type match the source snapshot";
+    pub const JOURNAL_PATH: &str = "journal path matches the recorded staging directory";
+    pub const CHECKOUT_PARENT: &str = "checkout belongs to the staging root parent";
+    pub const LOCAL_BRANCH: &str = "cleanup branch is a local branch reference";
+    pub const CHECKOUT_IDENTITY: &str = "checkout device and inode match the record";
+    pub const CHECKOUT_ABSENT: &str = "restore destination is absent";
+    pub const CHECKOUT_PRESENT: &str = "checkout exists for its recorded branch";
+    pub const QUARANTINE_ABSENT: &str = "quarantine is not already recorded";
+    pub const QUARANTINE_PARENT: &str = "quarantine belongs to the recorded staging directory";
+    pub const QUARANTINE_PREFIX: &str = "quarantine filename has the staged deletion prefix";
+    pub const QUARANTINE_IDENTITY: &str = "quarantine staged identity matches the checkout";
+    pub const SNAPSHOT_PRESENT: &str = "checkout snapshot is recorded";
+    pub const QUARANTINE_STAGED: &str = "pending quarantine reconciles to the staged checkout";
+    pub const QUARANTINE_REMOVED: &str = "recorded quarantine reconciles to removed";
+    pub const STAGED_ABSENT: &str = "quarantined checkout has no staged checkout sibling";
+    pub const SINGLE_CHECKOUT: &str = "staged checkout and recovery are not both present";
+}
+
+#[cfg(unix)]
+fn invalid_cleanup(path: &std::path::Path, check: &'static str) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        Error::MergeCleanupValidation { path: path.to_path_buf(), check },
+    )
+}
+
+#[cfg(unix)]
+fn cleanup_step(
+    path: &std::path::Path,
+    check: &'static str,
+    source: std::io::Error,
+) -> std::io::Error {
+    std::io::Error::new(
+        source.kind(),
+        Error::MergeCleanupRecovery { path: path.to_path_buf(), check, source: source.into() },
+    )
+}
+
+#[cfg(unix)]
+fn sync_cleanup_directory(path: &std::path::Path) -> std::io::Result<()> {
+    let directory = std::fs::File::open(path)
+        .map_err(|error| cleanup_step(path, cleanup_check::DIRECTORY_OPEN, error))?;
+    directory.sync_all().map_err(|error| cleanup_step(path, cleanup_check::DIRECTORY_SYNC, error))
+}
+
+#[cfg(unix)]
+fn rename_cleanup_checkout(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::rename(source, target).map_err(|error| {
+        cleanup_step(
+            target,
+            cleanup_check::CHECKOUT_RESTORE,
+            cleanup_step(source, cleanup_check::CHECKOUT_RESTORE, error),
+        )
+    })
+}
+
+#[cfg(unix)]
+fn validate_cleanup(
+    valid: bool,
+    path: &std::path::Path,
+    check: &'static str,
+) -> std::io::Result<()> {
+    if valid { Ok(()) } else { Err(invalid_cleanup(path, check)) }
+}
+
+#[cfg(unix)]
+fn read_merge_cleanup_json<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+) -> std::io::Result<T> {
+    let bytes = read_merge_cleanup_bytes(path, MAX_QUARANTINE_RECORD_BYTES)?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        cleanup_step(path, cleanup_check::JSON_DECODE, std::io::Error::other(error))
+    })
+}
+
+#[cfg(unix)]
+fn read_merge_cleanup_bytes(path: &std::path::Path, bound: u64) -> std::io::Result<Vec<u8>> {
+    let descriptor = rustix::fs::open(
+        path,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|error| cleanup_step(path, cleanup_check::RECORD_OPEN, std::io::Error::from(error)))?;
+    let file = std::fs::File::from(descriptor);
+    validate_cleanup(
+        file.metadata()
+            .map_err(|error| cleanup_step(path, cleanup_check::METADATA, error))?
+            .is_file(),
+        path,
+        cleanup_check::REGULAR_FILE,
+    )?;
+    let mut bytes = Vec::new();
+    file.take(bound + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| cleanup_step(path, cleanup_check::RECORD_READ, error))?;
+    validate_cleanup(bytes.len() as u64 <= bound, path, cleanup_check::RECORD_BOUND)?;
+    Ok(bytes)
+}
 
 #[cfg(unix)]
 #[derive(Serialize, Deserialize)]
@@ -154,7 +327,9 @@ struct MergeCleanupBackupRecord {
 
 #[cfg(unix)]
 fn merge_cleanup_identity(repo: &Repository) -> std::io::Result<std::path::PathBuf> {
-    repo.commondir().canonicalize()
+    repo.commondir()
+        .canonicalize()
+        .map_err(|error| cleanup_step(repo.commondir(), cleanup_check::CANONICALIZE, error))
 }
 
 #[cfg(unix)]
@@ -165,7 +340,9 @@ fn merge_cleanup_staging_root(
     use sha2::{Digest, Sha256};
     use std::os::unix::ffi::OsStrExt;
 
-    let parent = parent.canonicalize()?;
+    let parent = parent
+        .canonicalize()
+        .map_err(|error| cleanup_step(parent, cleanup_check::CANONICALIZE, error))?;
     let identity = merge_cleanup_identity(repo)?;
     let digest = Sha256::digest(identity.as_os_str().as_bytes());
     Ok(parent.join(format!("{STAGING_ROOT_PREFIX}{digest:x}")))
@@ -175,15 +352,20 @@ fn merge_cleanup_staging_root(
 fn create_merge_cleanup_staging_root(root: &std::path::Path) -> std::io::Result<()> {
     match std::fs::create_dir(root) {
         Ok(()) => {
-            let parent = root.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-            std::fs::File::open(parent)?.sync_all()?;
+            let parent =
+                root.parent().ok_or_else(|| invalid_cleanup(root, cleanup_check::PARENT))?;
+            sync_cleanup_directory(parent)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
+        Err(error) => return Err(cleanup_step(root, cleanup_check::DIRECTORY_CREATE, error)),
     }
-    if !std::fs::symlink_metadata(root)?.is_dir() {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    validate_cleanup(
+        std::fs::symlink_metadata(root)
+            .map_err(|error| cleanup_step(root, cleanup_check::METADATA, error))?
+            .is_dir(),
+        root,
+        cleanup_check::DIRECTORY,
+    )?;
     Ok(())
 }
 
@@ -191,8 +373,8 @@ fn create_merge_cleanup_staging_root(root: &std::path::Path) -> std::io::Result<
 pub fn merge_cleanup_journal_path(
     staging: &std::path::Path,
 ) -> std::io::Result<std::path::PathBuf> {
-    let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-    let name = staging.file_name().ok_or(std::io::ErrorKind::InvalidData)?;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
+    let name = staging.file_name().ok_or_else(|| invalid_cleanup(staging, cleanup_check::NAME))?;
     let mut journal_name = name.to_os_string();
     journal_name.push(JOURNAL_SUFFIX);
     Ok(root.join(journal_name))
@@ -205,10 +387,12 @@ fn merge_cleanup_pointer_path(
 ) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::ffi::OsStrExt;
 
-    let name = staging.file_name().ok_or(std::io::ErrorKind::InvalidData)?;
-    if !name.as_bytes().starts_with(STAGING_PREFIX.as_bytes()) {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    let name = staging.file_name().ok_or_else(|| invalid_cleanup(staging, cleanup_check::NAME))?;
+    validate_cleanup(
+        name.as_bytes().starts_with(STAGING_PREFIX.as_bytes()),
+        staging,
+        cleanup_check::STAGING_PREFIX,
+    )?;
     let mut pointer_name = std::ffi::OsString::from(JOURNAL_POINTER_PREFIX);
     pointer_name.push(name);
     pointer_name.push(JOURNAL_SUFFIX);
@@ -222,10 +406,12 @@ fn merge_cleanup_intent_path(
 ) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::ffi::OsStrExt;
 
-    let name = staging.file_name().ok_or(std::io::ErrorKind::InvalidData)?;
-    if !name.as_bytes().starts_with(STAGING_PREFIX.as_bytes()) {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    let name = staging.file_name().ok_or_else(|| invalid_cleanup(staging, cleanup_check::NAME))?;
+    validate_cleanup(
+        name.as_bytes().starts_with(STAGING_PREFIX.as_bytes()),
+        staging,
+        cleanup_check::STAGING_PREFIX,
+    )?;
     let mut intent_name = std::ffi::OsString::from(STAGING_INTENT_PREFIX);
     intent_name.push(name);
     intent_name.push(JOURNAL_SUFFIX);
@@ -235,28 +421,16 @@ fn merge_cleanup_intent_path(
 #[cfg(unix)]
 fn write_merge_cleanup_intent(intent: &MergeCleanupStagingIntent) -> std::io::Result<()> {
     let path = merge_cleanup_intent_path(&intent.repository_identity, &intent.staging)?;
-    let bytes = serde_json::to_vec(intent).map_err(std::io::Error::other)?;
+    let bytes = serde_json::to_vec(intent).map_err(|error| {
+        cleanup_step(&path, cleanup_check::JSON_ENCODE, std::io::Error::other(error))
+    })?;
     crate::atomic_write::publish(&path, &bytes, true)
+        .map_err(|error| cleanup_step(&path, cleanup_check::RECORD_PUBLISH, error))
 }
 
 #[cfg(unix)]
 fn read_merge_cleanup_intent(path: &std::path::Path) -> std::io::Result<MergeCleanupStagingIntent> {
-    let descriptor = rustix::fs::open(
-        path,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )
-    .map_err(std::io::Error::from)?;
-    let file = std::fs::File::from(descriptor);
-    if !file.metadata()?.is_file() {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_QUARANTINE_RECORD_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_QUARANTINE_RECORD_BYTES {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    serde_json::from_slice(&bytes).map_err(std::io::Error::other)
+    read_merge_cleanup_json(path)
 }
 
 #[cfg(unix)]
@@ -269,14 +443,16 @@ fn remove_merge_cleanup_intent(
         return Ok(());
     }
     let intent = read_merge_cleanup_intent(&path)?;
-    if intent.version != QUARANTINE_RECORD_VERSION
-        || intent.repository_identity.as_path() != common
-        || intent.staging.as_path() != staging
-    {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    std::fs::remove_file(path)?;
-    std::fs::File::open(common)?.sync_all()
+    validate_cleanup(intent.version == QUARANTINE_RECORD_VERSION, &path, cleanup_check::VERSION)?;
+    validate_cleanup(
+        intent.repository_identity.as_path() == common,
+        &path,
+        cleanup_check::REPOSITORY,
+    )?;
+    validate_cleanup(intent.staging.as_path() == staging, &path, cleanup_check::STAGING)?;
+    std::fs::remove_file(&path)
+        .map_err(|error| cleanup_step(&path, cleanup_check::FILE_REMOVAL, error))?;
+    sync_cleanup_directory(common)
 }
 
 #[cfg(unix)]
@@ -286,10 +462,16 @@ fn remove_unrecorded_merge_cleanup_staging(
 ) -> std::io::Result<()> {
     if remove_staged_directory_until_done(|| {
         remove_staged_directory_without_checkout(staging, None, FINDER_FILE, identity)
-    })? {
+    })
+    .map_err(|error| cleanup_step(staging, cleanup_check::STAGING_REMOVAL, error))?
+    {
         Ok(())
     } else {
-        Err(std::io::ErrorKind::DirectoryNotEmpty.into())
+        Err(cleanup_step(
+            staging,
+            cleanup_check::STAGING_REMOVAL,
+            std::io::ErrorKind::DirectoryNotEmpty.into(),
+        ))
     }
 }
 
@@ -302,30 +484,18 @@ fn write_merge_cleanup_pointer(record: &MergeCleanupQuarantineRecord) -> std::io
         staging: record.staging.clone(),
         staging_identity: record.staging_identity,
     };
-    let bytes = serde_json::to_vec(&pointer).map_err(std::io::Error::other)?;
+    let bytes = serde_json::to_vec(&pointer).map_err(|error| {
+        cleanup_step(&path, cleanup_check::JSON_ENCODE, std::io::Error::other(error))
+    })?;
     crate::atomic_write::publish(&path, &bytes, true)
+        .map_err(|error| cleanup_step(&path, cleanup_check::RECORD_PUBLISH, error))
 }
 
 #[cfg(unix)]
 fn read_merge_cleanup_pointer(
     path: &std::path::Path,
 ) -> std::io::Result<MergeCleanupJournalPointer> {
-    let descriptor = rustix::fs::open(
-        path,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )
-    .map_err(std::io::Error::from)?;
-    let file = std::fs::File::from(descriptor);
-    if !file.metadata()?.is_file() {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_QUARANTINE_RECORD_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_QUARANTINE_RECORD_BYTES {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    serde_json::from_slice(&bytes).map_err(std::io::Error::other)
+    read_merge_cleanup_json(path)
 }
 
 #[cfg(unix)]
@@ -337,20 +507,32 @@ fn write_merge_cleanup_journal(
     use std::io::Write;
 
     let path = merge_cleanup_journal_path(staging)?;
-    let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
     let temporary_prefix = merge_cleanup_journal_temporary_prefix(staging)?;
-    let bytes = serde_json::to_vec(record).map_err(std::io::Error::other)?;
-    if bytes.len() as u64 > MAX_QUARANTINE_RECORD_BYTES {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    let bytes = serde_json::to_vec(record).map_err(|error| {
+        cleanup_step(&path, cleanup_check::JSON_ENCODE, std::io::Error::other(error))
+    })?;
+    validate_cleanup(
+        bytes.len() as u64 <= MAX_QUARANTINE_RECORD_BYTES,
+        &path,
+        cleanup_check::RECORD_BOUND,
+    )?;
     if replace {
-        let mut file = tempfile::Builder::new().prefix(&temporary_prefix).tempfile_in(root)?;
-        file.write_all(&bytes)?;
-        file.as_file().sync_all()?;
-        file.persist(&path).map_err(|error| error.error)?;
-        std::fs::File::open(root)?.sync_all()
+        let mut file = tempfile::Builder::new()
+            .prefix(&temporary_prefix)
+            .tempfile_in(root)
+            .map_err(|error| cleanup_step(root, cleanup_check::TEMPORARY_CREATE, error))?;
+        file.write_all(&bytes)
+            .map_err(|error| cleanup_step(file.path(), cleanup_check::RECORD_WRITE, error))?;
+        file.as_file()
+            .sync_all()
+            .map_err(|error| cleanup_step(file.path(), cleanup_check::RECORD_SYNC, error))?;
+        file.persist(&path)
+            .map_err(|error| cleanup_step(&path, cleanup_check::RECORD_PUBLISH, error.error))?;
+        sync_cleanup_directory(root)
     } else {
         crate::atomic_write::publish_prefixed(&path, &bytes, true, &temporary_prefix, |_| {})
+            .map_err(|error| cleanup_step(&path, cleanup_check::RECORD_PUBLISH, error))
     }
 }
 
@@ -359,13 +541,16 @@ fn merge_cleanup_journal_temporary_prefix(staging: &std::path::Path) -> std::io:
     let name = staging
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
-        .ok_or(std::io::ErrorKind::InvalidData)?;
+        .ok_or_else(|| invalid_cleanup(staging, cleanup_check::UTF8_NAME))?;
     let nonce = name.as_bytes().strip_prefix(STAGING_PREFIX.as_bytes());
-    if !nonce.is_some_and(|bytes| {
-        bytes.len() == STAGING_NONCE_BYTES * 2 && bytes.iter().all(|byte| byte.is_ascii_hexdigit())
-    }) {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    validate_cleanup(
+        nonce.is_some_and(|bytes| {
+            bytes.len() == STAGING_NONCE_BYTES * 2
+                && bytes.iter().all(|byte| byte.is_ascii_hexdigit())
+        }),
+        staging,
+        cleanup_check::STAGING_NONCE,
+    )?;
     Ok(format!(".{name}.tmp-"))
 }
 
@@ -374,10 +559,13 @@ fn remove_merge_cleanup_journal_temporaries(staging: &std::path::Path) -> std::i
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
 
-    let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
     let prefix = merge_cleanup_journal_temporary_prefix(staging)?;
-    for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
+    for entry in std::fs::read_dir(root)
+        .map_err(|error| cleanup_step(root, cleanup_check::DIRECTORY_READ, error))?
+    {
+        let entry =
+            entry.map_err(|error| cleanup_step(root, cleanup_check::DIRECTORY_READ, error))?;
         let name = entry.file_name();
         let temporary_suffix = name.as_bytes().strip_prefix(prefix.as_bytes());
         let temporary = temporary_suffix.is_some_and(|suffix| {
@@ -386,35 +574,21 @@ fn remove_merge_cleanup_journal_temporaries(staging: &std::path::Path) -> std::i
         if !temporary && name.as_bytes() != FINDER_FILE.as_bytes() {
             continue;
         }
-        let metadata = std::fs::symlink_metadata(entry.path())?;
-        if !metadata.is_file() || metadata.nlink() != 1 {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        std::fs::remove_file(entry.path())?;
+        let metadata = std::fs::symlink_metadata(entry.path())
+            .map_err(|error| cleanup_step(&entry.path(), cleanup_check::METADATA, error))?;
+        validate_cleanup(metadata.is_file(), &entry.path(), cleanup_check::REGULAR_FILE)?;
+        validate_cleanup(metadata.nlink() == 1, &entry.path(), cleanup_check::SINGLE_LINK)?;
+        std::fs::remove_file(entry.path())
+            .map_err(|error| cleanup_step(&entry.path(), cleanup_check::FILE_REMOVAL, error))?;
     }
-    std::fs::File::open(root)?.sync_all()
+    sync_cleanup_directory(root)
 }
 
 #[cfg(unix)]
 fn read_merge_cleanup_journal(
     path: &std::path::Path,
 ) -> std::io::Result<MergeCleanupQuarantineRecord> {
-    let descriptor = rustix::fs::open(
-        path,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )
-    .map_err(std::io::Error::from)?;
-    let file = std::fs::File::from(descriptor);
-    if !file.metadata()?.is_file() {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_QUARANTINE_RECORD_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_QUARANTINE_RECORD_BYTES {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    serde_json::from_slice(&bytes).map_err(std::io::Error::other)
+    read_merge_cleanup_json(path)
 }
 
 #[cfg(unix)]
@@ -422,7 +596,7 @@ fn merge_cleanup_metadata(path: &std::path::Path) -> std::io::Result<Option<std:
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => Err(cleanup_step(path, cleanup_check::METADATA, error)),
     }
 }
 
@@ -987,7 +1161,7 @@ pub fn recovery_checkout_with(
         write_merge_cleanup_journal(staging, &record, true)
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
         std::fs::create_dir(&directory)
-            .and_then(|()| std::fs::File::open(parent)?.sync_all())
+            .and_then(|()| sync_cleanup_directory(parent))
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
         after_directory_created(&directory)
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
@@ -1077,19 +1251,23 @@ pub fn move_merge_cleanup_recovery_with(
 ) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::MetadataExt;
 
-    let staging = staged.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+    let staging = staged.parent().ok_or_else(|| invalid_cleanup(staged, cleanup_check::PARENT))?;
     let record_path = merge_cleanup_journal_path(staging)?;
     let mut record = read_merge_cleanup_journal(&record_path)?;
-    let backup_staging = backup.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-    let backup_metadata = std::fs::symlink_metadata(backup)?;
-    let backup_staging_metadata = std::fs::symlink_metadata(backup_staging)?;
-    if record.staging != staging
-        || !backup_metadata.is_dir()
-        || !backup_staging_metadata.is_dir()
-        || backup_staging.parent() != staging.parent()
-    {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    let backup_staging =
+        backup.parent().ok_or_else(|| invalid_cleanup(backup, cleanup_check::PARENT))?;
+    let backup_metadata = std::fs::symlink_metadata(backup)
+        .map_err(|error| cleanup_step(backup, cleanup_check::METADATA, error))?;
+    let backup_staging_metadata = std::fs::symlink_metadata(backup_staging)
+        .map_err(|error| cleanup_step(backup_staging, cleanup_check::METADATA, error))?;
+    validate_cleanup(record.staging == staging, &record_path, cleanup_check::STAGING)?;
+    validate_cleanup(backup_metadata.is_dir(), backup, cleanup_check::DIRECTORY)?;
+    validate_cleanup(backup_staging_metadata.is_dir(), backup_staging, cleanup_check::DIRECTORY)?;
+    validate_cleanup(
+        backup_staging.parent() == staging.parent(),
+        backup_staging,
+        cleanup_check::ROOT,
+    )?;
     record.backup = Some(MergeCleanupBackupRecord {
         path: backup.to_path_buf(),
         identity: Some((backup_metadata.dev(), backup_metadata.ino())),
@@ -1102,10 +1280,10 @@ pub fn move_merge_cleanup_recovery_with(
         )?),
     });
     write_merge_cleanup_journal(staging, &record, true)?;
-    std::fs::File::open(staging)?.sync_all()?;
+    sync_cleanup_directory(staging)?;
     after_phase(MergeCleanupMovePhase::RecoveryRecorded, staging)?;
     let recovery = staging.join(RECOVERY_CHECKOUT);
-    std::fs::rename(staged, &recovery)?;
+    rename_cleanup_checkout(staged, &recovery)?;
     after_phase(MergeCleanupMovePhase::RecoveryMoved, staging)?;
     Ok(recovery)
 }
@@ -1123,11 +1301,12 @@ pub fn remove_merge_cleanup_snapshot_with(
     let backup = backup
         .map(|path| -> std::io::Result<MergeCleanupBackupRecord> {
             let staging = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-            let metadata = std::fs::symlink_metadata(path)?;
-            let staging_metadata = std::fs::symlink_metadata(staging)?;
-            if !metadata.is_dir() || !staging_metadata.is_dir() {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
+            let metadata = std::fs::symlink_metadata(path)
+                .map_err(|error| cleanup_step(path, cleanup_check::METADATA, error))?;
+            let staging_metadata = std::fs::symlink_metadata(staging)
+                .map_err(|error| cleanup_step(staging, cleanup_check::METADATA, error))?;
+            validate_cleanup(metadata.is_dir(), path, cleanup_check::DIRECTORY)?;
+            validate_cleanup(staging_metadata.is_dir(), staging, cleanup_check::DIRECTORY)?;
             Ok(MergeCleanupBackupRecord {
                 path: path.to_path_buf(),
                 identity: Some((metadata.dev(), metadata.ino())),
@@ -1138,13 +1317,13 @@ pub fn remove_merge_cleanup_snapshot_with(
         .transpose()?;
     let journal_path = merge_cleanup_journal_path(directory)?;
     let mut record = read_merge_cleanup_journal(&journal_path)?;
-    if record.staging != directory
-        || record.backup.as_ref().map(|value| &value.path)
-            != backup.as_ref().map(|value| &value.path)
-        || record.quarantine.is_some()
-    {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    validate_cleanup(record.staging == directory, &journal_path, cleanup_check::STAGING)?;
+    validate_cleanup(
+        record.backup.as_ref().map(|value| &value.path) == backup.as_ref().map(|value| &value.path),
+        &journal_path,
+        cleanup_check::BACKUP_PATH,
+    )?;
+    validate_cleanup(record.quarantine.is_none(), &journal_path, cleanup_check::QUARANTINE_ABSENT)?;
     record.snapshot = Some(entries.to_vec());
     write_merge_cleanup_journal(directory, &record, true)?;
     remove_snapshot_directory_recorded_with(
@@ -1152,12 +1331,13 @@ pub fn remove_merge_cleanup_snapshot_with(
         entries,
         |path, identity: StagedQuarantineIdentity| {
             let mut record = read_merge_cleanup_journal(&merge_cleanup_journal_path(directory)?)?;
-            if record.staging != directory
-                || record.backup.as_ref().map(|value| &value.path)
-                    != backup.as_ref().map(|value| &value.path)
-            {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
+            validate_cleanup(record.staging == directory, &journal_path, cleanup_check::STAGING)?;
+            validate_cleanup(
+                record.backup.as_ref().map(|value| &value.path)
+                    == backup.as_ref().map(|value| &value.path),
+                &journal_path,
+                cleanup_check::BACKUP_PATH,
+            )?;
             record.quarantine = Some(MergeCleanupQuarantine {
                 path: path.to_path_buf(),
                 staged: identity.staged,
@@ -1174,36 +1354,63 @@ fn finish_merge_cleanup_stage(repo: &Repository, staging: &std::path::Path) -> s
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
 
-    let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
     let journal = merge_cleanup_journal_path(staging)?;
     let record = read_merge_cleanup_journal(&journal)?;
     let common = merge_cleanup_identity(repo)?;
-    if record.repository_identity != common || record.staging != staging {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    validate_cleanup(record.repository_identity == common, &journal, cleanup_check::REPOSITORY)?;
+    validate_cleanup(record.staging == staging, &journal, cleanup_check::STAGING)?;
     if let Some(backup) = &record.backup
         && backup.directory_identity.is_none()
     {
-        let backup_staging = backup.path.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-        let name = backup_staging.file_name().ok_or(std::io::ErrorKind::InvalidData)?;
+        let backup_staging = backup
+            .path
+            .parent()
+            .ok_or_else(|| invalid_cleanup(&backup.path, cleanup_check::PARENT))?;
+        let name = backup_staging
+            .file_name()
+            .ok_or_else(|| invalid_cleanup(backup_staging, cleanup_check::NAME))?;
         let nonce = name.as_bytes().strip_prefix(STAGING_PREFIX.as_bytes());
-        if backup.identity.is_some()
-            || backup.snapshot.is_some()
-            || backup.path.file_name() != Some(std::ffi::OsStr::new(RECOVERY_CHECKOUT))
-            || backup_staging.parent() != Some(root)
-            || backup_staging == staging
-            || !nonce.is_some_and(|bytes| {
+        validate_cleanup(
+            backup.identity.is_none(),
+            &backup.path,
+            cleanup_check::BACKUP_IDENTITY_ABSENT,
+        )?;
+        validate_cleanup(
+            backup.snapshot.is_none(),
+            &backup.path,
+            cleanup_check::BACKUP_SNAPSHOT_ABSENT,
+        )?;
+        validate_cleanup(
+            backup.path.file_name() == Some(std::ffi::OsStr::new(RECOVERY_CHECKOUT)),
+            &backup.path,
+            cleanup_check::BACKUP_NAME,
+        )?;
+        validate_cleanup(
+            backup_staging.parent() == Some(root),
+            backup_staging,
+            cleanup_check::ROOT,
+        )?;
+        validate_cleanup(
+            backup_staging != staging,
+            backup_staging,
+            cleanup_check::BACKUP_SEPARATE,
+        )?;
+        validate_cleanup(
+            nonce.is_some_and(|bytes| {
                 bytes.len() == STAGING_NONCE_BYTES * 2
                     && bytes.iter().all(|byte| byte.is_ascii_hexdigit())
-            })
-            || merge_cleanup_metadata(&backup.path)?.is_some()
-        {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
+            }),
+            backup_staging,
+            cleanup_check::STAGING_NONCE,
+        )?;
+        validate_cleanup(
+            merge_cleanup_metadata(&backup.path)?.is_none(),
+            &backup.path,
+            cleanup_check::BACKUP_ABSENT,
+        )?;
         if let Some(metadata) = merge_cleanup_metadata(backup_staging)? {
-            if !metadata.is_dir() {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
+            validate_cleanup(metadata.is_dir(), backup_staging, cleanup_check::DIRECTORY)?;
             remove_unrecorded_merge_cleanup_staging(
                 backup_staging,
                 (metadata.dev(), metadata.ino()),
@@ -1214,28 +1421,30 @@ fn finish_merge_cleanup_stage(repo: &Repository, staging: &std::path::Path) -> s
     if merge_cleanup_metadata(staging)?.is_some() {
         remove_unrecorded_merge_cleanup_staging(staging, record.staging_identity)?;
     }
-    std::fs::File::open(root)?.sync_all()?;
-    std::fs::remove_file(journal)?;
-    std::fs::File::open(root)?.sync_all()?;
-    remove_merge_cleanup_staging_root_after_replay(root, staging, &common)?;
-    std::fs::remove_file(pointer)?;
-    std::fs::File::open(&common)?.sync_all()?;
+    sync_cleanup_directory(root)?;
+    std::fs::remove_file(&journal)
+        .map_err(|error| cleanup_step(&journal, cleanup_check::FILE_REMOVAL, error))?;
+    sync_cleanup_directory(root)?;
+    remove_merge_cleanup_staging_root_after_replay(root, staging)?;
+    std::fs::remove_file(&pointer)
+        .map_err(|error| cleanup_step(&pointer, cleanup_check::FILE_REMOVAL, error))?;
+    sync_cleanup_directory(&common)?;
     remove_merge_cleanup_intent(&common, staging)
 }
 
 #[cfg(unix)]
 fn remove_merge_cleanup_staging_root_if_empty(root: &std::path::Path) -> std::io::Result<()> {
     match std::fs::remove_dir(root) {
-        Ok(()) => {
-            std::fs::File::open(root.parent().ok_or(std::io::ErrorKind::InvalidData)?)?.sync_all()
-        }
+        Ok(()) => sync_cleanup_directory(
+            root.parent().ok_or_else(|| invalid_cleanup(root, cleanup_check::PARENT))?,
+        ),
         Err(error)
             if error.kind() == std::io::ErrorKind::DirectoryNotEmpty
                 || error.kind() == std::io::ErrorKind::NotFound =>
         {
             Ok(())
         }
-        Err(error) => Err(error),
+        Err(error) => Err(cleanup_step(root, cleanup_check::DIRECTORY_REMOVAL, error)),
     }
 }
 
@@ -1243,68 +1452,9 @@ fn remove_merge_cleanup_staging_root_if_empty(root: &std::path::Path) -> std::io
 fn remove_merge_cleanup_staging_root_after_replay(
     root: &std::path::Path,
     staging: &std::path::Path,
-    common: &std::path::Path,
 ) -> std::io::Result<()> {
     remove_merge_cleanup_journal_temporaries(staging)?;
-    match std::fs::remove_dir(root) {
-        Ok(()) => {
-            std::fs::File::open(root.parent().ok_or(std::io::ErrorKind::InvalidData)?)?.sync_all()
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error)
-            if error.kind() == std::io::ErrorKind::DirectoryNotEmpty
-                && merge_cleanup_root_has_other_record(root, staging, common)? =>
-        {
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(unix)]
-fn merge_cleanup_root_has_other_record(
-    root: &std::path::Path,
-    staging: &std::path::Path,
-    common: &std::path::Path,
-) -> std::io::Result<bool> {
-    use std::os::unix::ffi::OsStrExt;
-
-    for entry in std::fs::read_dir(common)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let bytes = name.as_bytes();
-        let path = entry.path();
-        let other = if bytes.starts_with(JOURNAL_POINTER_PREFIX.as_bytes())
-            && bytes.ends_with(JOURNAL_SUFFIX.as_bytes())
-        {
-            let record = read_merge_cleanup_pointer(&path)?;
-            if record.version != QUARANTINE_RECORD_VERSION
-                || record.repository_identity.as_path() != common
-                || merge_cleanup_pointer_path(common, &record.staging)? != path
-            {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            record.staging
-        } else if bytes.starts_with(STAGING_INTENT_PREFIX.as_bytes())
-            && bytes.ends_with(JOURNAL_SUFFIX.as_bytes())
-        {
-            let record = read_merge_cleanup_intent(&path)?;
-            if record.version != QUARANTINE_RECORD_VERSION
-                || record.repository_identity.as_path() != common
-                || merge_cleanup_intent_path(common, &record.staging)? != path
-            {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            record.staging
-        } else {
-            continue;
-        };
-        if other != staging && other.parent() == Some(root) {
-            merge_cleanup_journal_temporary_prefix(&other)?;
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    remove_merge_cleanup_staging_root_if_empty(root)
 }
 
 #[cfg(unix)]
@@ -1319,56 +1469,144 @@ fn record_incomplete_merge_cleanup_backup(
     match (backup.identity, backup.snapshot.as_ref()) {
         (Some(_), Some(_)) => return Ok(()),
         (None, None) => {}
-        _ => return Err(std::io::ErrorKind::InvalidData.into()),
+        _ => return Err(invalid_cleanup(&backup.path, cleanup_check::BACKUP_STATE)),
     }
     let Some(backup_metadata) = merge_cleanup_metadata(&backup.path)? else {
         return Ok(());
     };
-    if !backup_metadata.is_dir() {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    validate_cleanup(backup_metadata.is_dir(), &backup.path, cleanup_check::DIRECTORY)?;
     let source = match &record.snapshot {
         Some(source) => std::borrow::Cow::Borrowed(source),
         None => {
-            let checkout_parent =
-                record.checkout.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+            let checkout_parent = record
+                .checkout
+                .parent()
+                .ok_or_else(|| invalid_cleanup(&record.checkout, cleanup_check::PARENT))?;
             let checkout_name = record
                 .checkout
                 .file_name()
                 .and_then(std::ffi::OsStr::to_str)
-                .ok_or(std::io::ErrorKind::InvalidData)?;
-            let parent_metadata = std::fs::symlink_metadata(checkout_parent)?;
-            if !parent_metadata.is_dir() {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            std::borrow::Cow::Owned(record_staged_checkout_snapshot(
-                checkout_parent,
-                checkout_name,
-                (parent_metadata.dev(), parent_metadata.ino()),
-                record.checkout_identity,
-            )?)
+                .ok_or_else(|| invalid_cleanup(&record.checkout, cleanup_check::UTF8_NAME))?;
+            let parent_metadata = std::fs::symlink_metadata(checkout_parent)
+                .map_err(|error| cleanup_step(checkout_parent, cleanup_check::METADATA, error))?;
+            validate_cleanup(parent_metadata.is_dir(), checkout_parent, cleanup_check::DIRECTORY)?;
+            std::borrow::Cow::Owned(
+                record_staged_checkout_snapshot(
+                    checkout_parent,
+                    checkout_name,
+                    (parent_metadata.dev(), parent_metadata.ino()),
+                    record.checkout_identity,
+                )
+                .map_err(|error| {
+                    cleanup_step(&record.checkout, cleanup_check::SNAPSHOT_RECORDING, error)
+                })?,
+            )
         }
     };
-    let backup_staging = backup.path.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+    let backup_staging =
+        backup.path.parent().ok_or_else(|| invalid_cleanup(&backup.path, cleanup_check::PARENT))?;
     let snapshot = record_staged_checkout_snapshot(
         backup_staging,
         RECOVERY_CHECKOUT,
-        backup.directory_identity.ok_or(std::io::ErrorKind::InvalidData)?,
+        backup.directory_identity.ok_or_else(|| {
+            invalid_cleanup(&backup.path, cleanup_check::BACKUP_DIRECTORY_IDENTITY)
+        })?,
         (backup_metadata.dev(), backup_metadata.ino()),
-    )?;
+    )
+    .map_err(|error| cleanup_step(&backup.path, cleanup_check::SNAPSHOT_RECORDING, error))?;
     let source_entries = source
         .iter()
         .map(|entry| (entry.relative.clone(), std::mem::discriminant(&entry.kind)))
         .collect::<std::collections::BTreeMap<_, _>>();
-    if snapshot.iter().any(|entry| {
-        source_entries.get(&entry.relative) != Some(&std::mem::discriminant(&entry.kind))
-    }) {
-        return Err(std::io::ErrorKind::InvalidData.into());
+    for entry in &snapshot {
+        validate_cleanup(
+            source_entries.get(&entry.relative) == Some(&std::mem::discriminant(&entry.kind)),
+            &backup.path.join(&entry.relative),
+            cleanup_check::BACKUP_SNAPSHOT_ENTRY,
+        )?;
     }
-    let backup = record.backup.as_mut().ok_or(std::io::ErrorKind::InvalidData)?;
+    let backup = record
+        .backup
+        .as_mut()
+        .ok_or_else(|| invalid_cleanup(&record.staging, cleanup_check::BACKUP_PRESENT))?;
     backup.identity = Some((backup_metadata.dev(), backup_metadata.ino()));
     backup.snapshot = Some(snapshot);
     write_merge_cleanup_journal(&record.staging, record, true)
+}
+
+#[cfg(unix)]
+fn validate_merge_cleanup_scope(
+    repo: &Repository,
+    root: &std::path::Path,
+    journal: &std::path::Path,
+    pointer: &MergeCleanupJournalPointer,
+    record: &MergeCleanupQuarantineRecord,
+) -> std::io::Result<PendingMergeCleanupScope> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+
+    let staging = record.staging.clone();
+    let parent = root.parent().ok_or_else(|| invalid_cleanup(root, cleanup_check::PARENT))?;
+    let staging_name =
+        staging.file_name().ok_or_else(|| invalid_cleanup(&staging, cleanup_check::NAME))?;
+    validate_cleanup(
+        record.repository_identity == merge_cleanup_identity(repo)?,
+        journal,
+        cleanup_check::REPOSITORY,
+    )?;
+    validate_cleanup(record.staging == pointer.staging, journal, cleanup_check::STAGING)?;
+    validate_cleanup(
+        record.staging_identity == pointer.staging_identity,
+        journal,
+        cleanup_check::STAGING_IDENTITY,
+    )?;
+    validate_cleanup(staging.parent() == Some(root), &staging, cleanup_check::ROOT)?;
+    validate_cleanup(
+        staging_name.as_bytes().starts_with(STAGING_PREFIX.as_bytes()),
+        &staging,
+        cleanup_check::STAGING_PREFIX,
+    )?;
+    validate_cleanup(
+        merge_cleanup_journal_path(&staging)? == journal,
+        journal,
+        cleanup_check::JOURNAL_PATH,
+    )?;
+    validate_cleanup(
+        record.checkout.parent() == Some(parent),
+        &record.checkout,
+        cleanup_check::CHECKOUT_PARENT,
+    )?;
+    validate_cleanup(record.checkout.file_name().is_some(), &record.checkout, cleanup_check::NAME)?;
+    validate_cleanup(
+        record.branch_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
+            && git2::Reference::is_valid_name(&record.branch_ref),
+        journal,
+        cleanup_check::LOCAL_BRANCH,
+    )?;
+    if let Some(metadata) = merge_cleanup_metadata(&staging)? {
+        validate_cleanup(metadata.is_dir(), &staging, cleanup_check::DIRECTORY)?;
+        validate_cleanup(
+            (metadata.dev(), metadata.ino()) == record.staging_identity,
+            &staging,
+            cleanup_check::STAGING_IDENTITY,
+        )?;
+    }
+    if let Some(metadata) = merge_cleanup_metadata(&record.checkout)? {
+        validate_cleanup(metadata.is_dir(), &record.checkout, cleanup_check::DIRECTORY)?;
+        let identity = (metadata.dev(), metadata.ino());
+        validate_cleanup(
+            identity == record.checkout_identity
+                || record.backup.as_ref().is_some_and(|backup| backup.identity == Some(identity)),
+            &record.checkout,
+            cleanup_check::CHECKOUT_IDENTITY,
+        )?;
+    }
+    Ok(PendingMergeCleanupScope {
+        validated: true,
+        checkout: Some(record.checkout.clone()),
+        branch_ref: Some(record.branch_ref.clone()),
+        claimed_branch_ref: None,
+    })
 }
 
 #[cfg(unix)]
@@ -1377,132 +1615,202 @@ fn replay_merge_cleanup_record(
     root: &std::path::Path,
     journal: &std::path::Path,
     pointer: &MergeCleanupJournalPointer,
+    scope: &mut PendingMergeCleanupScope,
 ) -> std::io::Result<()> {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
 
     let mut record = read_merge_cleanup_journal(journal)?;
+    validate_cleanup(record.version == QUARANTINE_RECORD_VERSION, journal, cleanup_check::VERSION)?;
+    let mut validated_scope = validate_merge_cleanup_scope(repo, root, journal, pointer, &record)?;
     let staging = record.staging.clone();
-    let parent = root.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-    let staging_name = staging.file_name().ok_or(std::io::ErrorKind::InvalidData)?;
-    if record.version != QUARANTINE_RECORD_VERSION
-        || record.repository_identity != merge_cleanup_identity(repo)?
-        || record.staging != pointer.staging
-        || record.staging_identity != pointer.staging_identity
-        || staging.parent() != Some(root)
-        || !staging_name.as_bytes().starts_with(STAGING_PREFIX.as_bytes())
-        || merge_cleanup_journal_path(&staging)? != journal
-        || record.checkout.parent() != Some(parent)
-        || record.checkout.file_name().is_none()
-        || !record.branch_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
-    {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    match std::fs::symlink_metadata(&staging) {
-        Ok(metadata)
-            if metadata.is_dir() && (metadata.dev(), metadata.ino()) == record.staging_identity => {
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Ok(_) => return Err(std::io::ErrorKind::InvalidData.into()),
-        Err(error) => return Err(error),
-    }
     if let Some(backup) = &record.backup {
-        let backup_staging = backup.path.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-        if backup.path.file_name() != Some(OsStr::new(RECOVERY_CHECKOUT))
-            || backup_staging.parent() != Some(root)
-            || backup_staging == staging.as_path()
-            || backup_staging
+        let backup_staging = backup
+            .path
+            .parent()
+            .ok_or_else(|| invalid_cleanup(&backup.path, cleanup_check::PARENT))?;
+        validate_cleanup(
+            backup.path.file_name() == Some(OsStr::new(RECOVERY_CHECKOUT)),
+            &backup.path,
+            cleanup_check::BACKUP_NAME,
+        )?;
+        validate_cleanup(
+            backup_staging.parent() == Some(root),
+            backup_staging,
+            cleanup_check::ROOT,
+        )?;
+        validate_cleanup(
+            backup_staging != staging.as_path(),
+            backup_staging,
+            cleanup_check::BACKUP_SEPARATE,
+        )?;
+        validate_cleanup(
+            backup_staging
                 .file_name()
-                .is_none_or(|name| !name.as_bytes().starts_with(STAGING_PREFIX.as_bytes()))
-        {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        match std::fs::symlink_metadata(backup_staging) {
-            Ok(metadata)
-                if metadata.is_dir()
-                    && backup
-                        .directory_identity
-                        .is_none_or(|identity| (metadata.dev(), metadata.ino()) == identity) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Ok(_) => return Err(std::io::ErrorKind::InvalidData.into()),
-            Err(error) => return Err(error),
+                .is_some_and(|name| name.as_bytes().starts_with(STAGING_PREFIX.as_bytes())),
+            backup_staging,
+            cleanup_check::STAGING_PREFIX,
+        )?;
+        if let Some(metadata) = merge_cleanup_metadata(backup_staging)? {
+            validate_cleanup(metadata.is_dir(), backup_staging, cleanup_check::DIRECTORY)?;
+            if let Some(identity) = backup.directory_identity {
+                validate_cleanup(
+                    (metadata.dev(), metadata.ino()) == identity,
+                    backup_staging,
+                    cleanup_check::BACKUP_DIRECTORY_MATCH,
+                )?;
+            }
         }
         if backup.directory_identity.is_none() {
-            if backup.identity.is_some()
-                || backup.snapshot.is_some()
-                || merge_cleanup_metadata(&backup.path)?.is_some()
-            {
-                return Err(std::io::ErrorKind::InvalidData.into());
+            validate_cleanup(
+                backup.identity.is_none(),
+                &backup.path,
+                cleanup_check::BACKUP_IDENTITY_ABSENT,
+            )?;
+            validate_cleanup(
+                backup.snapshot.is_none(),
+                &backup.path,
+                cleanup_check::BACKUP_SNAPSHOT_ABSENT,
+            )?;
+            validate_cleanup(
+                merge_cleanup_metadata(&backup.path)?.is_none(),
+                &backup.path,
+                cleanup_check::BACKUP_ABSENT,
+            )?;
+        } else if let Some(metadata) = merge_cleanup_metadata(&backup.path)? {
+            validate_cleanup(metadata.is_dir(), &backup.path, cleanup_check::DIRECTORY)?;
+            if let Some(identity) = backup.identity {
+                validate_cleanup(
+                    (metadata.dev(), metadata.ino()) == identity,
+                    &backup.path,
+                    cleanup_check::CHECKOUT_IDENTITY,
+                )?;
             }
-        } else if let Some(metadata) = merge_cleanup_metadata(&backup.path)?
-            && (!metadata.is_dir()
-                || backup
-                    .identity
-                    .is_some_and(|identity| (metadata.dev(), metadata.ino()) != identity))
-        {
-            return Err(std::io::ErrorKind::InvalidData.into());
         }
     }
-    if let Some(quarantine) = &record.quarantine
-        && (quarantine.path.parent() != Some(staging.as_path())
-            || quarantine.path.file_name().is_none_or(|name| {
-                !name.as_bytes().starts_with(
+    if let Some(quarantine) = &record.quarantine {
+        validate_cleanup(
+            quarantine.path.parent() == Some(staging.as_path()),
+            &quarantine.path,
+            cleanup_check::QUARANTINE_PARENT,
+        )?;
+        validate_cleanup(
+            quarantine.path.file_name().is_some_and(|name| {
+                name.as_bytes().starts_with(
                     crate::staged_directory_removal::STAGED_DELETE_QUARANTINE_PREFIX.as_bytes(),
                 )
-            })
-            || quarantine.staged != record.checkout_identity)
-    {
-        return Err(std::io::ErrorKind::InvalidData.into());
+            }),
+            &quarantine.path,
+            cleanup_check::QUARANTINE_PREFIX,
+        )?;
+        validate_cleanup(
+            quarantine.staged == record.checkout_identity,
+            &quarantine.path,
+            cleanup_check::QUARANTINE_IDENTITY,
+        )?;
     }
     let staged = staging.join(STAGED_CHECKOUT);
     let recovery = staging.join(RECOVERY_CHECKOUT);
-    if let Some(quarantine) = &record.quarantine
-        && quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
-    {
-        if record.snapshot.is_none()
-            || !matches!(
-                crate::staged_directory_removal::reconcile_pending_quarantine(
-                    &recovery,
-                    &quarantine.path,
-                    record.checkout_identity,
-                    false,
-                )?,
-                QuarantineReconciliation::Staged
-            )
-        {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        record.quarantine = None;
-        write_merge_cleanup_journal(&staging, &record, true)?;
-    }
     let branch_exists = match repo.find_reference(&record.branch_ref) {
         Ok(_) => true,
         Err(error) if error.code() == ErrorCode::NotFound => false,
-        Err(error) => return Err(std::io::Error::other(error)),
+        Err(error) => {
+            return Err(cleanup_step(
+                journal,
+                cleanup_check::BRANCH_LOOKUP,
+                std::io::Error::other(error),
+            ));
+        }
     };
+    let restores_checkout = branch_exists
+        || record.quarantine.as_ref().is_none_or(|quarantine| {
+            quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+        });
+    if restores_checkout {
+        bind_merge_cleanup_scope(repo, &record, &mut validated_scope)?;
+        validate_cleanup(
+            validated_scope.branch_ref.as_deref() == Some(record.branch_ref.as_str())
+                || validated_scope.claimed_branch_ref.as_deref()
+                    == Some(record.branch_ref.as_str()),
+            journal,
+            cleanup_check::BRANCH_IDENTITY,
+        )?;
+    } else if let Some(backup) = &record.backup {
+        validate_cleanup(
+            merge_cleanup_metadata(&record.checkout)?.is_none(),
+            &record.checkout,
+            cleanup_check::CHECKOUT_ABSENT,
+        )?;
+        validate_pruned_merge_cleanup_backup(repo, backup)?;
+    }
+    if let Some(quarantine) = &record.quarantine
+        && quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+    {
+        validate_cleanup(record.snapshot.is_some(), journal, cleanup_check::SNAPSHOT_PRESENT)?;
+        let reconciled = crate::staged_directory_removal::reconcile_pending_quarantine(
+            &recovery,
+            &quarantine.path,
+            record.checkout_identity,
+            false,
+        )
+        .map_err(|error| cleanup_step(&quarantine.path, cleanup_check::QUARANTINE_STAGED, error))?;
+        validate_cleanup(
+            matches!(reconciled, QuarantineReconciliation::Staged),
+            &quarantine.path,
+            cleanup_check::QUARANTINE_STAGED,
+        )?;
+        record.quarantine = None;
+        write_merge_cleanup_journal(&staging, &record, true)?;
+    }
+    *scope = validated_scope;
     if branch_exists && let (Some(backup), Some(_)) = (&record.backup, &record.quarantine) {
-        let identity = backup.identity.ok_or(std::io::ErrorKind::InvalidData)?;
+        let identity = backup
+            .identity
+            .ok_or_else(|| invalid_cleanup(&backup.path, cleanup_check::BACKUP_IDENTITY))?;
         match merge_cleanup_metadata(&record.checkout)? {
-            Some(metadata) if metadata.is_dir() && (metadata.dev(), metadata.ino()) == identity => {
+            Some(metadata) => {
+                validate_cleanup(metadata.is_dir(), &record.checkout, cleanup_check::DIRECTORY)?;
+                validate_cleanup(
+                    (metadata.dev(), metadata.ino()) == identity,
+                    &record.checkout,
+                    cleanup_check::CHECKOUT_IDENTITY,
+                )?;
             }
-            Some(_) => return Err(std::io::ErrorKind::InvalidData.into()),
             None => {
-                let metadata =
-                    merge_cleanup_metadata(&backup.path)?.ok_or(std::io::ErrorKind::InvalidData)?;
-                if !metadata.is_dir() || (metadata.dev(), metadata.ino()) != identity {
-                    return Err(std::io::ErrorKind::InvalidData.into());
-                }
-                std::fs::rename(&backup.path, &record.checkout)?;
+                let metadata = merge_cleanup_metadata(&backup.path)?.ok_or_else(|| {
+                    invalid_cleanup(&backup.path, cleanup_check::CHECKOUT_PRESENT)
+                })?;
+                validate_cleanup(metadata.is_dir(), &backup.path, cleanup_check::DIRECTORY)?;
+                validate_cleanup(
+                    (metadata.dev(), metadata.ino()) == identity,
+                    &backup.path,
+                    cleanup_check::CHECKOUT_IDENTITY,
+                )?;
+                rename_cleanup_checkout(&backup.path, &record.checkout)?;
             }
         }
-        let linked = open_repository_path(&record.checkout).map_err(std::io::Error::other)?;
-        linked.set_head(&record.branch_ref).map_err(std::io::Error::other)?;
+        let linked = open_repository_path(&record.checkout).map_err(|error| {
+            cleanup_step(
+                &record.checkout,
+                cleanup_check::REPOSITORY_OPEN,
+                std::io::Error::other(error),
+            )
+        })?;
+        linked.set_head(&record.branch_ref).map_err(|error| {
+            cleanup_step(
+                &record.checkout,
+                cleanup_check::HEAD_RESTORE,
+                std::io::Error::other(error),
+            )
+        })?;
     }
     if let Some(quarantine) = &record.quarantine {
-        if merge_cleanup_metadata(&staged)?.is_some() {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
+        validate_cleanup(
+            merge_cleanup_metadata(&staged)?.is_none(),
+            &staged,
+            cleanup_check::STAGED_ABSENT,
+        )?;
         let identity = StagedQuarantineIdentity {
             staged: quarantine.staged,
             quarantine: quarantine.quarantine,
@@ -1510,16 +1818,21 @@ fn replay_merge_cleanup_record(
             sidecar: None,
             holder: None,
         };
-        let snapshot = record.snapshot.as_deref().ok_or(std::io::ErrorKind::InvalidData)?;
+        let snapshot = record
+            .snapshot
+            .as_deref()
+            .ok_or_else(|| invalid_cleanup(&record.staging, cleanup_check::SNAPSHOT_PRESENT))?;
         match reconcile_recorded_snapshot_quarantine(
             &recovery,
             &quarantine.path,
             &identity,
             snapshot,
-        )? {
+        )
+        .map_err(|error| cleanup_step(&quarantine.path, cleanup_check::QUARANTINE_REMOVED, error))?
+        {
             QuarantineReconciliation::Removed => {}
             QuarantineReconciliation::Staged | QuarantineReconciliation::Unrecovered => {
-                return Err(std::io::ErrorKind::InvalidData.into());
+                return Err(invalid_cleanup(&quarantine.path, cleanup_check::QUARANTINE_REMOVED));
             }
         }
     } else {
@@ -1532,187 +1845,677 @@ fn replay_merge_cleanup_record(
         } else {
             None
         };
-        if staged_metadata.is_some() && recovery_metadata.is_some() {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
+        validate_cleanup(
+            !(staged_metadata.is_some() && recovery_metadata.is_some()),
+            &staging,
+            cleanup_check::SINGLE_CHECKOUT,
+        )?;
         if let Some(moved) = moved {
-            let metadata = std::fs::symlink_metadata(moved)?;
-            if !metadata.is_dir()
-                || (metadata.dev(), metadata.ino()) != record.checkout_identity
-                || merge_cleanup_metadata(&record.checkout)?.is_some()
-            {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            std::fs::rename(moved, &record.checkout)?;
+            let metadata = std::fs::symlink_metadata(moved)
+                .map_err(|error| cleanup_step(moved, cleanup_check::METADATA, error))?;
+            validate_cleanup(metadata.is_dir(), moved, cleanup_check::DIRECTORY)?;
+            validate_cleanup(
+                (metadata.dev(), metadata.ino()) == record.checkout_identity,
+                moved,
+                cleanup_check::CHECKOUT_IDENTITY,
+            )?;
+            validate_cleanup(
+                merge_cleanup_metadata(&record.checkout)?.is_none(),
+                &record.checkout,
+                cleanup_check::CHECKOUT_ABSENT,
+            )?;
+            rename_cleanup_checkout(moved, &record.checkout)?;
         }
         if branch_exists {
-            let metadata =
-                merge_cleanup_metadata(&record.checkout)?.ok_or(std::io::ErrorKind::InvalidData)?;
-            if !metadata.is_dir() || (metadata.dev(), metadata.ino()) != record.checkout_identity {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            let linked = open_repository_path(&record.checkout).map_err(std::io::Error::other)?;
-            linked.set_head(&record.branch_ref).map_err(std::io::Error::other)?;
+            let metadata = merge_cleanup_metadata(&record.checkout)?.ok_or_else(|| {
+                invalid_cleanup(&record.checkout, cleanup_check::CHECKOUT_PRESENT)
+            })?;
+            validate_cleanup(metadata.is_dir(), &record.checkout, cleanup_check::DIRECTORY)?;
+            validate_cleanup(
+                (metadata.dev(), metadata.ino()) == record.checkout_identity,
+                &record.checkout,
+                cleanup_check::CHECKOUT_IDENTITY,
+            )?;
+            let linked = open_repository_path(&record.checkout).map_err(|error| {
+                cleanup_step(
+                    &record.checkout,
+                    cleanup_check::REPOSITORY_OPEN,
+                    std::io::Error::other(error),
+                )
+            })?;
+            linked.set_head(&record.branch_ref).map_err(|error| {
+                cleanup_step(
+                    &record.checkout,
+                    cleanup_check::HEAD_RESTORE,
+                    std::io::Error::other(error),
+                )
+            })?;
         }
     }
     record_incomplete_merge_cleanup_backup(&mut record)?;
     if let Some(backup) = &record.backup {
-        let backup_staging = backup.path.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+        let backup_staging = backup
+            .path
+            .parent()
+            .ok_or_else(|| invalid_cleanup(&backup.path, cleanup_check::PARENT))?;
         if merge_cleanup_metadata(backup_staging)?.is_some()
             && let Some(directory_identity) = backup.directory_identity
         {
             if merge_cleanup_metadata(&backup.path)?.is_some() {
+                let mut snapshot = backup
+                    .snapshot
+                    .clone()
+                    .ok_or_else(|| invalid_cleanup(&backup.path, cleanup_check::BACKUP_SNAPSHOT))?;
+                snapshot
+                    .sort_by_key(|entry| entry.relative == std::path::Path::new(CHECKOUT_GITLINK));
                 remove_recorded_snapshot_directory(
                     &backup.path,
-                    backup.identity.ok_or(std::io::ErrorKind::InvalidData)?,
-                    backup.snapshot.as_deref().ok_or(std::io::ErrorKind::InvalidData)?,
-                )?;
+                    backup.identity.ok_or_else(|| {
+                        invalid_cleanup(&backup.path, cleanup_check::BACKUP_IDENTITY)
+                    })?,
+                    &snapshot,
+                )
+                .map_err(|error| {
+                    cleanup_step(&backup.path, cleanup_check::SNAPSHOT_REMOVAL, error)
+                })?;
             }
-            remove_empty_directory_identity_bound(backup_staging, directory_identity)?;
+            remove_empty_directory_identity_bound(backup_staging, directory_identity).map_err(
+                |error| cleanup_step(backup_staging, cleanup_check::STAGING_REMOVAL, error),
+            )?;
         }
     }
     finish_merge_cleanup_stage(repo, &staging)
 }
 
 #[cfg(unix)]
-fn replay_merge_cleanup_staging_intents(
-    repo: &Repository,
-    common: &std::path::Path,
-) -> Result<(), Error> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::MetadataExt;
-
-    let entries = std::fs::read_dir(common)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    let mut paths = Vec::new();
-    for entry in entries {
-        let entry = entry
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-        let name = entry.file_name();
-        if name.as_bytes().starts_with(STAGING_INTENT_PREFIX.as_bytes())
-            && name.as_bytes().ends_with(JOURNAL_SUFFIX.as_bytes())
-        {
-            paths.push(entry.path());
-        }
-    }
-    paths.sort();
-    for path in paths {
-        let replay = (|| -> std::io::Result<()> {
-            let intent = read_merge_cleanup_intent(&path)?;
-            let staging = &intent.staging;
-            let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-            let parent = root.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-            let name = staging.file_name().ok_or(std::io::ErrorKind::InvalidData)?;
-            let nonce = name.as_bytes().strip_prefix(STAGING_PREFIX.as_bytes());
-            if intent.version != QUARANTINE_RECORD_VERSION
-                || intent.repository_identity.as_path() != common
-                || merge_cleanup_intent_path(common, staging)? != path
-                || merge_cleanup_staging_root(repo, parent)?.as_path() != root
-                || !nonce.is_some_and(|bytes| {
-                    bytes.len() == STAGING_NONCE_BYTES * 2
-                        && bytes.iter().all(|byte| byte.is_ascii_hexdigit())
-                })
-            {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            if merge_cleanup_metadata(&merge_cleanup_pointer_path(common, staging)?)?.is_some() {
-                return Ok(());
-            }
-            if merge_cleanup_metadata(&merge_cleanup_journal_path(staging)?)?.is_some() {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            match merge_cleanup_metadata(root)? {
-                Some(metadata) if metadata.is_dir() => {}
-                None => {}
-                Some(_) => return Err(std::io::ErrorKind::InvalidData.into()),
-            }
-            if let Some(metadata) = merge_cleanup_metadata(staging)? {
-                if !metadata.is_dir() {
-                    return Err(std::io::ErrorKind::InvalidData.into());
-                }
-                remove_unrecorded_merge_cleanup_staging(staging, (metadata.dev(), metadata.ino()))?;
-            }
-            if merge_cleanup_metadata(root)?.is_some() {
-                std::fs::File::open(root)?.sync_all()?;
-                remove_merge_cleanup_staging_root_after_replay(root, staging, common)?;
-            }
-            remove_merge_cleanup_intent(common, staging)
-        })();
-        replay.map_err(|error| Error::Git {
-            operation: OPERATION,
-            detail: format!("{}: {error}", path.display()),
-        })?;
-    }
-    Ok(())
+#[derive(Default)]
+pub(crate) struct MergeCleanupRecovery {
+    pub outcomes: Vec<shared_types::MergeCleanupRecoveryOutcome>,
+    pending: Vec<(PendingMergeCleanupScope, Error)>,
 }
 
 #[cfg(unix)]
-pub(crate) fn replay_merge_cleanup_quarantines(repo: &Repository) -> Result<(), Error> {
-    use std::os::unix::ffi::OsStrExt;
+#[derive(Default)]
+struct PendingMergeCleanupScope {
+    validated: bool,
+    checkout: Option<std::path::PathBuf>,
+    branch_ref: Option<String>,
+    claimed_branch_ref: Option<String>,
+}
 
-    let common = merge_cleanup_identity(repo)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    let entries = std::fs::read_dir(&common)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    let mut pointers = Vec::new();
-    for entry in entries {
-        let entry = entry
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-        let name = entry.file_name();
-        if !name.as_bytes().starts_with(JOURNAL_POINTER_PREFIX.as_bytes())
-            || !name.as_bytes().ends_with(JOURNAL_SUFFIX.as_bytes())
-        {
+#[cfg(unix)]
+impl MergeCleanupRecovery {
+    fn skipped(self, error: Error) -> MergeCleanup {
+        MergeCleanup {
+            branch_deleted: false,
+            worktree_removed: None,
+            skipped_reason: Some(error.to_string()),
+            cleanup_recovery: self.outcomes,
+        }
+    }
+
+    pub(crate) fn reserves_checkout(&self, checkout: &std::path::Path) -> bool {
+        self.pending
+            .iter()
+            .any(|(scope, _)| !scope.validated || scope.checkout.as_deref() == Some(checkout))
+    }
+
+    pub(crate) fn permits_unrelated_missing_detached_checkout(
+        &self,
+        checkout: &std::path::Path,
+        branch_name: &str,
+    ) -> bool {
+        let mut matched = false;
+        for (scope, _) in &self.pending {
+            if !scope.validated {
+                return false;
+            }
+            if scope.checkout.as_deref() != Some(checkout) {
+                continue;
+            }
+            let Some(claimed) = scope
+                .claimed_branch_ref
+                .as_deref()
+                .and_then(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
+            else {
+                return false;
+            };
+            if claimed == branch_name {
+                return false;
+            }
+            matched = true;
+        }
+        matched
+    }
+
+    pub(crate) fn check_target(
+        &self,
+        repo: &Repository,
+        checkout: Option<&std::path::Path>,
+        branch_name: Option<&str>,
+    ) -> Result<(), Error> {
+        for (scope, error) in &self.pending {
+            let same_checkout =
+                checkout.is_some_and(|path| scope.checkout.as_deref() == Some(path));
+            let same_branch = branch_name.is_some_and(|name| {
+                [scope.branch_ref.as_deref(), scope.claimed_branch_ref.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == Some(name))
+            });
+            if same_checkout || same_branch {
+                return Err(error.clone());
+            }
+            if !scope.validated
+                && !crate::worktrees::cleanup_target_is_live(repo, checkout, branch_name)?
+            {
+                return Err(error.clone());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verifies_missing_checkout(
+        &self,
+        repo: &Repository,
+        checkout: &std::path::Path,
+        branch_name: &str,
+    ) -> Result<bool, Error> {
+        for (scope, error) in &self.pending {
+            if !scope.validated
+                || scope.checkout.as_deref() != Some(checkout)
+                || scope.branch_ref.is_none()
+            {
+                continue;
+            }
+            let Error::MergeCleanupRecovery { path, .. } = error else {
+                return Err(error.clone());
+            };
+            let Some(suffix) = path
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .and_then(|name| name.strip_prefix(JOURNAL_POINTER_PREFIX))
+            else {
+                return Err(error.clone());
+            };
+            let common = merge_cleanup_identity(repo)
+                .map_err(|source| cleanup_recovery_error(path, source))?;
+            if path.parent() != Some(common.as_path()) || !suffix.ends_with(JOURNAL_SUFFIX) {
+                return Err(error.clone());
+            }
+            let intent = common.join(format!("{STAGING_INTENT_PREFIX}{suffix}"));
+            let discovered = discover_merge_cleanup_scope(repo, &common, &intent)
+                .map_err(|source| cleanup_recovery_error(&intent, source))?;
+            return Ok(discovered.validated
+                && discovered.checkout.as_deref() == Some(checkout)
+                && discovered.branch_ref == scope.branch_ref
+                && discovered
+                    .branch_ref
+                    .as_deref()
+                    .and_then(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
+                    == Some(branch_name));
+        }
+        Ok(false)
+    }
+
+    fn record(
+        &mut self,
+        repo: &Repository,
+        path: &std::path::Path,
+        scope: PendingMergeCleanupScope,
+        replay: std::io::Result<bool>,
+    ) {
+        use shared_types::{MergeCleanupRecoveryOutcome, StagedPathStatus};
+
+        let (status, error_code, detail, recovery_command) = match replay {
+            Ok(false) => return,
+            Ok(true) => (StagedPathStatus::Completed, None, None, Vec::new()),
+            Err(source) => {
+                let error = cleanup_recovery_error(path, source);
+                let code = error.code().to_owned();
+                let detail = error.to_string();
+                self.pending.push((scope, error));
+                let repository_path = match repo.workdir() {
+                    Some(path) => path,
+                    None => repo.commondir(),
+                };
+                let recovery_command = vec![
+                    RECOVERY_EXECUTABLE.to_owned(),
+                    RECOVERY_REPOSITORY_FLAG.to_owned(),
+                    repository_path.to_string_lossy().into_owned(),
+                    RECOVERY_WORKTREE_COMMAND.to_owned(),
+                    RECOVERY_PRUNE_COMMAND.to_owned(),
+                ];
+                (StagedPathStatus::RequiresAttention, Some(code), Some(detail), recovery_command)
+            }
+        };
+        self.outcomes.push(MergeCleanupRecoveryOutcome {
+            path: path.to_string_lossy().into_owned(),
+            status,
+            error_code,
+            detail,
+            recovery_command,
+        });
+    }
+}
+
+#[cfg(unix)]
+const RECOVERY_EXECUTABLE: &str = "gv";
+#[cfg(unix)]
+const RECOVERY_REPOSITORY_FLAG: &str = "--repo";
+#[cfg(unix)]
+const RECOVERY_WORKTREE_COMMAND: &str = "worktree";
+#[cfg(unix)]
+const RECOVERY_PRUNE_COMMAND: &str = "prune";
+#[cfg(unix)]
+const CHECK_INTENT_PATH: &str = "intent path matches staging name";
+#[cfg(unix)]
+const CHECK_POINTER_PATH: &str = "pointer path matches staging name";
+#[cfg(unix)]
+const CHECK_STAGING_ROOT: &str = "staging root matches repository identity";
+#[cfg(unix)]
+const CHECK_ORPHAN_JOURNAL: &str = "journal has a published pointer";
+
+#[cfg(unix)]
+fn cleanup_recovery_error(path: &std::path::Path, source: std::io::Error) -> Error {
+    Error::MergeCleanupRecovery {
+        path: path.to_path_buf(),
+        check: cleanup_check::REPLAY,
+        source: source.into(),
+    }
+}
+
+#[cfg(unix)]
+fn read_validated_merge_cleanup_intent(
+    repo: &Repository,
+    common: &std::path::Path,
+    path: &std::path::Path,
+) -> std::io::Result<MergeCleanupStagingIntent> {
+    let intent = read_merge_cleanup_intent(path)?;
+    let staging = &intent.staging;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
+    let parent = root.parent().ok_or_else(|| invalid_cleanup(root, cleanup_check::PARENT))?;
+    validate_cleanup(intent.version == QUARANTINE_RECORD_VERSION, path, cleanup_check::VERSION)?;
+    validate_cleanup(
+        intent.repository_identity.as_path() == common,
+        path,
+        cleanup_check::REPOSITORY,
+    )?;
+    validate_cleanup(merge_cleanup_intent_path(common, staging)? == path, path, CHECK_INTENT_PATH)?;
+    validate_cleanup(merge_cleanup_staging_root(repo, parent)? == root, root, CHECK_STAGING_ROOT)?;
+    merge_cleanup_journal_temporary_prefix(staging)?;
+    if let Some(metadata) = merge_cleanup_metadata(root)? {
+        validate_cleanup(metadata.is_dir(), root, cleanup_check::DIRECTORY)?;
+    }
+    Ok(intent)
+}
+
+#[cfg(unix)]
+fn replay_merge_cleanup_staging_intent(
+    repo: &Repository,
+    common: &std::path::Path,
+    path: &std::path::Path,
+) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let intent = read_validated_merge_cleanup_intent(repo, common, path)?;
+    let staging = &intent.staging;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
+    if merge_cleanup_metadata(&merge_cleanup_pointer_path(common, staging)?)?.is_some() {
+        return Ok(false);
+    }
+    let journal = merge_cleanup_journal_path(staging)?;
+    validate_cleanup(merge_cleanup_metadata(&journal)?.is_none(), &journal, CHECK_ORPHAN_JOURNAL)?;
+    if let Some(metadata) = merge_cleanup_metadata(root)? {
+        validate_cleanup(metadata.is_dir(), root, cleanup_check::DIRECTORY)?;
+    }
+    if let Some(metadata) = merge_cleanup_metadata(staging)? {
+        validate_cleanup(metadata.is_dir(), staging, cleanup_check::DIRECTORY)?;
+        remove_unrecorded_merge_cleanup_staging(staging, (metadata.dev(), metadata.ino()))?;
+    }
+    if merge_cleanup_metadata(root)?.is_some() {
+        sync_cleanup_directory(root)?;
+        remove_merge_cleanup_staging_root_after_replay(root, staging)?;
+    }
+    remove_merge_cleanup_intent(common, staging)?;
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn replay_merge_cleanup_pointer(
+    repo: &Repository,
+    common: &std::path::Path,
+    path: &std::path::Path,
+    scope: &mut PendingMergeCleanupScope,
+) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let pointer = read_merge_cleanup_pointer(path)?;
+    let staging = &pointer.staging;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
+    let parent = root.parent().ok_or_else(|| invalid_cleanup(root, cleanup_check::PARENT))?;
+    validate_cleanup(pointer.version == QUARANTINE_RECORD_VERSION, path, cleanup_check::VERSION)?;
+    validate_cleanup(
+        pointer.repository_identity.as_path() == common,
+        path,
+        cleanup_check::REPOSITORY,
+    )?;
+    validate_cleanup(
+        merge_cleanup_pointer_path(common, staging)? == path,
+        path,
+        CHECK_POINTER_PATH,
+    )?;
+    validate_cleanup(merge_cleanup_staging_root(repo, parent)? == root, root, CHECK_STAGING_ROOT)?;
+    merge_cleanup_journal_temporary_prefix(staging)?;
+    if let Some(metadata) = merge_cleanup_metadata(root)? {
+        validate_cleanup(metadata.is_dir(), root, cleanup_check::DIRECTORY)?;
+    }
+    let journal = merge_cleanup_journal_path(staging)?;
+    if merge_cleanup_metadata(&journal)?.is_some() {
+        replay_merge_cleanup_record(repo, root, &journal, &pointer, scope)?;
+        return Ok(true);
+    }
+    if let Some(metadata) = merge_cleanup_metadata(staging)? {
+        validate_cleanup(metadata.is_dir(), staging, cleanup_check::DIRECTORY)?;
+        validate_cleanup(
+            (metadata.dev(), metadata.ino()) == pointer.staging_identity,
+            staging,
+            cleanup_check::STAGING_IDENTITY,
+        )?;
+        remove_unrecorded_merge_cleanup_staging(staging, pointer.staging_identity)?;
+    }
+    if merge_cleanup_metadata(root)?.is_some() {
+        sync_cleanup_directory(root)?;
+        remove_merge_cleanup_staging_root_after_replay(root, staging)?;
+    }
+    std::fs::remove_file(path)
+        .map_err(|error| cleanup_step(path, cleanup_check::FILE_REMOVAL, error))?;
+    sync_cleanup_directory(common)?;
+    remove_merge_cleanup_intent(common, staging)?;
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn bind_merge_cleanup_scope(
+    repo: &Repository,
+    record: &MergeCleanupQuarantineRecord,
+    scope: &mut PendingMergeCleanupScope,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let checkout = record
+        .checkout
+        .to_str()
+        .ok_or_else(|| invalid_cleanup(&record.checkout, cleanup_check::REGISTRATION))?;
+    let registration =
+        registered_worktree(repo, checkout, &record.branch_ref).map_err(|error| {
+            cleanup_step(
+                &record.checkout,
+                cleanup_check::REGISTRATION,
+                std::io::Error::other(error),
+            )
+        })?;
+    let name = registration
+        .name()
+        .map_err(|error| {
+            cleanup_step(
+                &record.checkout,
+                cleanup_check::REGISTRATION,
+                std::io::Error::other(error),
+            )
+        })?
+        .ok_or_else(|| invalid_cleanup(&record.checkout, cleanup_check::REGISTRATION))?;
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
+    let candidates = [
+        record.checkout.clone(),
+        record.staging.join(STAGED_CHECKOUT),
+        record.staging.join(RECOVERY_CHECKOUT),
+    ];
+    for candidate in
+        candidates.into_iter().chain(record.backup.iter().map(|backup| backup.path.clone()))
+    {
+        let Some(metadata) = merge_cleanup_metadata(&candidate)? else {
+            continue;
+        };
+        let identity = (metadata.dev(), metadata.ino());
+        let owned = identity == record.checkout_identity
+            || record.backup.as_ref().is_some_and(|backup| {
+                (candidate == record.checkout || candidate == backup.path)
+                    && backup.identity == Some(identity)
+            });
+        if !metadata.is_dir() || !owned {
             continue;
         }
-        pointers.push(entry.path());
-    }
-    pointers.sort();
-    for path in pointers {
-        let replay = (|| -> std::io::Result<()> {
-            let pointer = read_merge_cleanup_pointer(&path)?;
-            let staging = &pointer.staging;
-            let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-            let parent = root.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-            if pointer.version != QUARANTINE_RECORD_VERSION
-                || pointer.repository_identity != common
-                || merge_cleanup_pointer_path(&common, staging)? != path
-                || merge_cleanup_staging_root(repo, parent)? != root
-            {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            match merge_cleanup_metadata(root)? {
-                Some(metadata) if metadata.is_dir() => {}
-                None => {}
-                Some(_) => return Err(std::io::ErrorKind::InvalidData.into()),
-            }
-            let journal = merge_cleanup_journal_path(staging)?;
-            if merge_cleanup_metadata(&journal)?.is_some() {
-                return replay_merge_cleanup_record(repo, root, &journal, &pointer);
-            }
-            if let Some(metadata) = merge_cleanup_metadata(staging)? {
-                use std::os::unix::fs::MetadataExt;
-
-                if !metadata.is_dir()
-                    || (metadata.dev(), metadata.ino()) != pointer.staging_identity
-                {
-                    return Err(std::io::ErrorKind::InvalidData.into());
-                }
-                remove_unrecorded_merge_cleanup_staging(staging, pointer.staging_identity)?;
-            }
-            if merge_cleanup_metadata(root)?.is_some() {
-                std::fs::File::open(root)?.sync_all()?;
-                remove_merge_cleanup_staging_root_after_replay(root, staging, &common)?;
-            }
-            std::fs::remove_file(&path)?;
-            std::fs::File::open(&common)?.sync_all()?;
-            remove_merge_cleanup_intent(&common, staging)
-        })();
-        replay.map_err(|error| Error::Git {
-            operation: OPERATION,
-            detail: format!("{}: {error}", path.display()),
+        let gitlink = candidate.join(CHECKOUT_GITLINK);
+        let metadata = merge_cleanup_metadata(&gitlink)?
+            .ok_or_else(|| invalid_cleanup(&gitlink, cleanup_check::GITLINK))?;
+        validate_cleanup(metadata.is_file(), &gitlink, cleanup_check::GITLINK)?;
+        let linked = open_repository_path(&candidate).map_err(|error| {
+            cleanup_step(&gitlink, cleanup_check::GITLINK, std::io::Error::other(error))
         })?;
+        let actual_admin = linked
+            .path()
+            .canonicalize()
+            .map_err(|error| cleanup_step(linked.path(), cleanup_check::CANONICALIZE, error))?;
+        let expected_admin = admin
+            .canonicalize()
+            .map_err(|error| cleanup_step(&admin, cleanup_check::CANONICALIZE, error))?;
+        validate_cleanup(actual_admin == expected_admin, &gitlink, cleanup_check::GITLINK)?;
+        validate_cleanup(
+            merge_cleanup_identity(&linked)? == merge_cleanup_identity(repo)?,
+            &gitlink,
+            cleanup_check::REPOSITORY,
+        )?;
+        let head = linked.head().map_err(|error| {
+            cleanup_step(&admin, cleanup_check::BRANCH_IDENTITY, std::io::Error::other(error))
+        })?;
+        scope.branch_ref = if head.is_branch() {
+            let branch = head.name().map_err(|error| {
+                cleanup_step(&admin, cleanup_check::BRANCH_IDENTITY, std::io::Error::other(error))
+            })?;
+            validate_cleanup(branch == record.branch_ref, &admin, cleanup_check::BRANCH_IDENTITY)?;
+            Some(branch.to_owned())
+        } else {
+            let branch = repo.find_reference(&record.branch_ref).map_err(|error| {
+                cleanup_step(&admin, cleanup_check::BRANCH_LOOKUP, std::io::Error::other(error))
+            })?;
+            let target = head
+                .target()
+                .ok_or_else(|| invalid_cleanup(&admin, cleanup_check::BRANCH_IDENTITY))?;
+            validate_cleanup(
+                branch.target() == Some(target),
+                &admin,
+                cleanup_check::BRANCH_IDENTITY,
+            )?;
+            let branch_name = record
+                .branch_ref
+                .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+                .ok_or_else(|| invalid_cleanup(&admin, cleanup_check::DETACH_PROVENANCE))?;
+            let reflog = linked.reflog(HEAD_REFERENCE).map_err(|error| {
+                cleanup_step(&admin, cleanup_check::DETACH_PROVENANCE, std::io::Error::other(error))
+            })?;
+            let detach = reflog
+                .get(0)
+                .ok_or_else(|| invalid_cleanup(&admin, cleanup_check::DETACH_PROVENANCE))?;
+            let expected = format!(
+                "{HEAD_DETACH_REFLOG_PREFIX}{branch_name}{HEAD_DETACH_REFLOG_SEPARATOR}{target}"
+            );
+            validate_cleanup(
+                detach.id_old() == target
+                    && detach.id_new() == target
+                    && detach.message_bytes() == Some(expected.as_bytes()),
+                &admin,
+                cleanup_check::DETACH_PROVENANCE,
+            )?;
+            scope.claimed_branch_ref = Some(record.branch_ref.clone());
+            None
+        };
+        return Ok(());
     }
-    replay_merge_cleanup_staging_intents(repo, &common)
+    Err(invalid_cleanup(&record.checkout, cleanup_check::CHECKOUT_IDENTITY))
+}
+
+#[cfg(unix)]
+fn validate_pruned_merge_cleanup_backup(
+    repo: &Repository,
+    backup: &MergeCleanupBackupRecord,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let Some(metadata) = merge_cleanup_metadata(&backup.path)? else {
+        return Ok(());
+    };
+    validate_cleanup(metadata.is_dir(), &backup.path, cleanup_check::DIRECTORY)?;
+    validate_cleanup(
+        backup.identity == Some((metadata.dev(), metadata.ino())),
+        &backup.path,
+        cleanup_check::CHECKOUT_IDENTITY,
+    )?;
+    let gitlink = backup.path.join(CHECKOUT_GITLINK);
+    if merge_cleanup_metadata(&gitlink)?.is_none() {
+        let mut entries = std::fs::read_dir(&backup.path)
+            .map_err(|error| cleanup_step(&backup.path, cleanup_check::DIRECTORY_READ, error))?;
+        let first = entries
+            .next()
+            .transpose()
+            .map_err(|error| cleanup_step(&backup.path, cleanup_check::DIRECTORY_READ, error))?;
+        return validate_cleanup(first.is_none(), &backup.path, cleanup_check::BACKUP_EMPTY);
+    }
+    let bytes = read_merge_cleanup_bytes(&gitlink, MAX_GITLINK_BYTES)?;
+    let text = std::str::from_utf8(&bytes).map_err(|error| {
+        cleanup_step(&gitlink, cleanup_check::GITLINK, std::io::Error::other(error))
+    })?;
+    let target = text
+        .trim_end_matches(['\r', '\n'])
+        .strip_prefix(GITLINK_PREFIX)
+        .ok_or_else(|| invalid_cleanup(&gitlink, cleanup_check::GITLINK))?;
+    let admin = std::path::Path::new(target);
+    validate_cleanup(
+        admin.is_absolute()
+            && admin.components().all(|component| {
+                matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
+            }),
+        &gitlink,
+        cleanup_check::GITLINK,
+    )?;
+    let parent = admin.parent().ok_or_else(|| invalid_cleanup(&gitlink, cleanup_check::GITLINK))?;
+    let expected_parent = merge_cleanup_identity(repo)?.join(WORKTREE_ADMIN_DIRECTORY);
+    let parent = parent
+        .canonicalize()
+        .map_err(|error| cleanup_step(parent, cleanup_check::CANONICALIZE, error))?;
+    validate_cleanup(parent == expected_parent, &gitlink, cleanup_check::GITLINK)?;
+    validate_cleanup(
+        merge_cleanup_metadata(admin)?.is_none(),
+        admin,
+        cleanup_check::REGISTRATION_ABSENT,
+    )
+}
+
+#[cfg(unix)]
+fn discover_merge_cleanup_scope(
+    repo: &Repository,
+    common: &std::path::Path,
+    intent_path: &std::path::Path,
+) -> std::io::Result<PendingMergeCleanupScope> {
+    use std::os::unix::fs::MetadataExt;
+
+    if merge_cleanup_metadata(intent_path)?.is_none() {
+        return Ok(PendingMergeCleanupScope::default());
+    }
+    let intent = read_validated_merge_cleanup_intent(repo, common, intent_path)?;
+    let staging = &intent.staging;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
+    let metadata = merge_cleanup_metadata(staging)?
+        .ok_or_else(|| invalid_cleanup(staging, cleanup_check::STAGING_IDENTITY))?;
+    validate_cleanup(metadata.is_dir(), staging, cleanup_check::DIRECTORY)?;
+    let journal = merge_cleanup_journal_path(staging)?;
+    let record = read_merge_cleanup_journal(&journal)?;
+    let pointer = MergeCleanupJournalPointer {
+        version: intent.version,
+        repository_identity: intent.repository_identity,
+        staging: staging.clone(),
+        staging_identity: (metadata.dev(), metadata.ino()),
+    };
+    let mut scope = validate_merge_cleanup_scope(repo, root, &journal, &pointer, &record)?;
+    bind_merge_cleanup_scope(repo, &record, &mut scope)?;
+    Ok(scope)
+}
+
+#[cfg(unix)]
+pub(crate) fn replay_merge_cleanup_quarantines(
+    repo: &Repository,
+) -> Result<MergeCleanupRecovery, Error> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    let common = merge_cleanup_identity(repo)
+        .map_err(|source| cleanup_recovery_error(repo.commondir(), source))?;
+    let entries = std::fs::read_dir(&common).map_err(|source| {
+        cleanup_recovery_error(
+            &common,
+            cleanup_step(&common, cleanup_check::DIRECTORY_READ, source),
+        )
+    })?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| {
+            cleanup_recovery_error(
+                &common,
+                cleanup_step(&common, cleanup_check::DIRECTORY_READ, source),
+            )
+        })?;
+        let name = entry.file_name();
+        let bytes = name.as_bytes();
+        if bytes.ends_with(JOURNAL_SUFFIX.as_bytes()) {
+            if bytes.starts_with(JOURNAL_POINTER_PREFIX.as_bytes()) {
+                let suffix = &bytes[JOURNAL_POINTER_PREFIX.len()..];
+                let mut intent_name = std::ffi::OsString::from(STAGING_INTENT_PREFIX);
+                intent_name.push(std::ffi::OsString::from_vec(suffix.to_vec()));
+                paths.push((Some(common.join(intent_name)), entry.path()));
+            } else if bytes.starts_with(STAGING_INTENT_PREFIX.as_bytes()) {
+                paths.push((None, entry.path()));
+            }
+        }
+    }
+    paths.sort_by(|left, right| (left.0.is_none(), &left.1).cmp(&(right.0.is_none(), &right.1)));
+    let mut recovery = MergeCleanupRecovery::default();
+    for (companion_intent, path) in paths {
+        let mut scope = PendingMergeCleanupScope::default();
+        let replay = (|| {
+            if merge_cleanup_metadata(&path)?.is_none() {
+                return Ok(false);
+            }
+            if companion_intent.is_none() {
+                replay_merge_cleanup_staging_intent(repo, &common, &path)
+            } else {
+                replay_merge_cleanup_pointer(repo, &common, &path, &mut scope)
+            }
+        })();
+        let discovery_error = if replay.is_err() && !scope.validated {
+            if let Some(intent_path) = companion_intent.as_deref() {
+                match discover_merge_cleanup_scope(repo, &common, intent_path) {
+                    Ok(discovered) => {
+                        scope = discovered;
+                        None
+                    }
+                    Err(source) => Some((intent_path, source)),
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        recovery.record(repo, &path, scope, replay);
+        if let Some((intent_path, source)) = discovery_error {
+            recovery.record(
+                repo,
+                intent_path,
+                PendingMergeCleanupScope::default(),
+                Err(cleanup_step(intent_path, cleanup_check::SCOPE_DISCOVERY, source)),
+            );
+        }
+    }
+    Ok(recovery)
 }
 
 fn remove_backup_checkout(backup: &std::path::Path) -> Result<(), Error> {
@@ -2027,7 +2830,11 @@ fn cleanup_branch_inner(
     let repo = open_repository(repo_path)?;
     let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     #[cfg(unix)]
-    replay_merge_cleanup_quarantines(&repo)?;
+    let recovery = replay_merge_cleanup_quarantines(&repo)?;
+    #[cfg(unix)]
+    if let Err(error) = recovery.check_target(&repo, None, Some(&candidate.branch_name)) {
+        return Ok(recovery.skipped(error));
+    }
     if repo.state() != RepositoryState::Clean {
         return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
     }
@@ -2102,6 +2909,14 @@ fn cleanup_branch_inner(
             }
         };
         if worktree.branch_name.as_deref() == Some(candidate.branch_name.as_str()) {
+            #[cfg(unix)]
+            if let Err(error) = recovery.check_target(
+                &repo,
+                Some(std::path::Path::new(&worktree.path)),
+                Some(&candidate.branch_name),
+            ) {
+                return Ok(recovery.skipped(error));
+            }
             if missing {
                 if worktree.locked {
                     return Err(Error::WorktreeRemoveLocked {
@@ -2212,13 +3027,13 @@ fn cleanup_branch_inner(
         if let Err(error) = move_result {
             #[cfg(unix)]
             {
-                replay_merge_cleanup_quarantines(&repo).map_err(|restore_error| {
-                    partial_failure(
-                        path,
-                        &candidate.branch_name,
-                        format!("{error}; checkout restoration failed: {restore_error}"),
-                    )
-                })?;
+                linked.set_head(&branch_ref).map_err(|error| git_err(OPERATION, error))?;
+                let restored = replay_merge_cleanup_quarantines(&repo)?;
+                restored.check_target(
+                    &repo,
+                    Some(std::path::Path::new(path)),
+                    Some(&candidate.branch_name),
+                )?;
             }
             #[cfg(not(unix))]
             {
@@ -2553,6 +3368,10 @@ fn cleanup_branch_inner(
         }
     }
     Ok(MergeCleanup {
+        #[cfg(unix)]
+        cleanup_recovery: recovery.outcomes,
+        #[cfg(not(unix))]
+        cleanup_recovery: Vec::new(),
         branch_deleted: true,
         worktree_removed: bound.map(|(path, _)| path),
         skipped_reason: None,

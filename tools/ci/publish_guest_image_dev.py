@@ -1,5 +1,6 @@
 import hashlib
 import http.client
+import io
 import json
 import os
 import stat
@@ -21,16 +22,17 @@ TITLE = 'org.opencontainers.image.title'
 SHORT_SHA_LENGTH = 12
 CHUNK_BYTES = 1024 * 1024
 MANIFEST_LIMIT = 1024 * 1024
+UPLOAD_TIMEOUT_SECONDS = 1800
 
 
 def digest(contents):
     return hashlib.sha256(contents).hexdigest()
 
 
-def request(url, method, data=None, headers=None):
+def request(url, method, data=None, headers=None, timeout=None):
     outgoing = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
     try:
-        return open_registry(outgoing)
+        return open_registry(outgoing, timeout=timeout)
     except urllib.error.HTTPError as error:
         if method == 'HEAD' and error.code == 404:
             error.close()
@@ -64,28 +66,15 @@ def upload_blob(origin, repository, content, path=None):
     upload_url = checked_location(origin, repository, location)
     separator = '&' if urllib.parse.urlsplit(upload_url).query else '?'
     upload_url = f'{upload_url}{separator}digest=sha256:{blob_digest}'
-    parsed = urllib.parse.urlsplit(upload_url)
-    connection_type = (http.client.HTTPSConnection if parsed.scheme == 'https'
-                       else http.client.HTTPConnection)
-    connection = connection_type(parsed.netloc, timeout=1800)
     length = len(content) if path is None else path.stat().st_size
-    try:
-        connection.putrequest('PUT', parsed.path + '?' + parsed.query)
-        connection.putheader('Content-Type', 'application/octet-stream')
-        connection.putheader('Content-Length', str(length))
-        connection.endheaders()
-        if path is None:
-            connection.send(content)
-        else:
-            with path.open('rb') as stream:
-                while chunk := stream.read(CHUNK_BYTES):
-                    connection.send(chunk)
-        response = connection.getresponse()
-        response.read()
-        if response.status != 201 or response.getheader('Docker-Content-Digest') != f'sha256:{blob_digest}':
-            raise ValueError('registry blob digest mismatch')
-    finally:
-        connection.close()
+    headers = {'Content-Type': 'application/octet-stream', 'Content-Length': str(length)}
+    with (io.BytesIO(content) if path is None else path.open('rb')) as stream:
+        chunks = iter(lambda: stream.read(CHUNK_BYTES), b'')
+        with request(upload_url, 'PUT', chunks, headers, timeout=UPLOAD_TIMEOUT_SECONDS) as response:
+            response.read()
+            if (response.status != 201
+                    or response.headers.get('Docker-Content-Digest') != f'sha256:{blob_digest}'):
+                raise ValueError('registry blob digest mismatch')
     return blob_digest
 
 

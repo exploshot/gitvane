@@ -5,6 +5,7 @@ use diesel::prelude::*;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::programme::{
     Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
@@ -230,6 +231,152 @@ fn blocking_dependencies_acyclic(snapshot: &ProgrammeSnapshot) -> Result<()> {
 fn hash_ok(value: &str) -> bool {
     value.len() == SHA256_HEX_BYTES
         && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn canonical_hash<T: Serialize>(value: &T) -> Result<String> {
+    let bytes = serde_json::to_vec(value).map_err(|_| invalid())?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn question_hash(question: &ProgrammeQuestion) -> Result<String> {
+    canonical_hash(&(
+        &question.id,
+        &question.prompt,
+        &question.options,
+        &question.recommended_option_id,
+        &question.recommendation_note,
+        question.required,
+    ))
+}
+
+fn pr_hash(snapshot: &ProgrammeSnapshot, pr: &ProgrammePr) -> Result<String> {
+    let steps: Vec<_> = pr.steps.iter().map(|step| (&step.id, &step.label)).collect();
+    let checks: Vec<_> = pr
+        .verify_checks
+        .iter()
+        .map(|check| (&check.id, &check.label, check.where_to_run))
+        .collect();
+    let mut questions: Vec<_> = snapshot
+        .questions
+        .iter()
+        .filter(|question| question.pr_id.as_deref() == Some(pr.id.as_str()))
+        .map(|question| (&question.id, &question.content_hash))
+        .collect();
+    questions.sort();
+    let mut decisions: Vec<_> = snapshot
+        .decisions
+        .iter()
+        .filter(|decision| {
+            questions.iter().any(|(id, _)| id.as_str() == decision.question_id.as_str())
+        })
+        .map(|decision| {
+            (
+                &decision.question_id,
+                &decision.option_id,
+                &decision.note,
+                &decision.question_content_hash,
+            )
+        })
+        .collect();
+    decisions.sort();
+    let mut dependencies: Vec<_> = snapshot
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.from_pr_id == pr.id || dependency.to_pr_id == pr.id)
+        .collect();
+    dependencies.sort_by(|left, right| {
+        (&left.from_pr_id, &left.to_pr_id, dependency_text(left.kind)).cmp(&(
+            &right.from_pr_id,
+            &right.to_pr_id,
+            dependency_text(right.kind),
+        ))
+    });
+    dependencies.dedup_by(|left, right| {
+        left.from_pr_id == right.from_pr_id
+            && left.to_pr_id == right.to_pr_id
+            && left.kind == right.kind
+    });
+    let dependencies: Vec<_> = dependencies
+        .iter()
+        .map(|dependency| {
+            (
+                &dependency.from_pr_id,
+                &dependency.to_pr_id,
+                dependency_text(dependency.kind),
+                &dependency.evidence,
+            )
+        })
+        .collect();
+    canonical_hash(&(
+        &pr.id,
+        &pr.title,
+        &pr.source,
+        &pr.repository_id,
+        &pr.stack_id,
+        pr.stack_position,
+        steps,
+        checks,
+        questions,
+        decisions,
+        dependencies,
+        pr.size,
+        pr.estimated_minutes,
+    ))
+}
+
+fn programme_hash(snapshot: &ProgrammeSnapshot) -> Result<String> {
+    let mut repositories = snapshot.programme.repository_ids.clone();
+    repositories.sort();
+    let mut groups: Vec<_> =
+        snapshot.groups.iter().map(|group| (&group.id, &group.label, group.order)).collect();
+    groups.sort();
+    let mut prs: Vec<_> = snapshot.prs.iter().map(|pr| (&pr.id, &pr.content_hash)).collect();
+    prs.sort();
+    let mut questions: Vec<_> = snapshot
+        .questions
+        .iter()
+        .filter(|question| question.pr_id.is_none())
+        .map(|question| (&question.id, &question.content_hash))
+        .collect();
+    questions.sort();
+    canonical_hash(&(
+        &snapshot.programme.id,
+        &snapshot.programme.title,
+        repositories,
+        groups,
+        prs,
+        questions,
+        &snapshot.build_window,
+    ))
+}
+
+pub fn refresh_programme_content_hashes(snapshot: &mut ProgrammeSnapshot) -> Result<()> {
+    for question in &mut snapshot.questions {
+        question.content_hash = question_hash(question)?;
+    }
+    let hashes = snapshot.prs.iter().map(|pr| pr_hash(snapshot, pr)).collect::<Result<Vec<_>>>()?;
+    for (pr, hash) in snapshot.prs.iter_mut().zip(hashes) {
+        pr.content_hash = hash;
+    }
+    snapshot.programme.content_hash = programme_hash(snapshot)?;
+    Ok(())
+}
+
+fn validate_content_hashes(snapshot: &ProgrammeSnapshot) -> Result<()> {
+    for question in &snapshot.questions {
+        if question.content_hash != question_hash(question)? {
+            return Err(invalid());
+        }
+    }
+    for pr in &snapshot.prs {
+        if pr.content_hash != pr_hash(snapshot, pr)? {
+            return Err(invalid());
+        }
+    }
+    if snapshot.programme.content_hash != programme_hash(snapshot)? {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 fn local_clock_ok(value: &str) -> bool {
@@ -472,6 +619,21 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
         {
             return Err(invalid());
         }
+        if dependency.kind == ProgrammeDependencyKind::Stack {
+            let from = snapshot
+                .prs
+                .iter()
+                .find(|pr| pr.id == dependency.from_pr_id)
+                .ok_or_else(invalid)?;
+            let to =
+                snapshot.prs.iter().find(|pr| pr.id == dependency.to_pr_id).ok_or_else(invalid)?;
+            if from.stack_id.is_none()
+                || from.stack_id != to.stack_id
+                || from.repository_id != to.repository_id
+            {
+                return Err(invalid());
+            }
+        }
     }
     blocking_dependencies_acyclic(snapshot)?;
     let mut question_ids = HashSet::new();
@@ -483,6 +645,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || !text_ok(&question.prompt, MAX_TEXT_BYTES)
             || !optional_text_ok(question.recommendation_note.as_deref())
             || !hash_ok(&question.content_hash)
+            || question.options.is_empty()
             || question.options.len() > MAX_PROGRAMME_ENTRIES
         {
             return Err(invalid());
@@ -529,7 +692,13 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || !hash_ok(&approval.approved_content_hash)
             || approval.approved_at_ms < 0
             || approval.decision_ids.len() > MAX_PROGRAMME_ENTRIES
-            || approval.decision_ids.iter().any(|id| !decision_ids.contains(id.as_str()))
+            || approval.decision_ids.iter().any(|id| {
+                !decision_ids.contains(id.as_str())
+                    || !snapshot.questions.iter().any(|question| {
+                        question.id == *id
+                            && question.pr_id.as_deref() == Some(approval.pr_id.as_str())
+                    })
+            })
         {
             return Err(invalid());
         }
@@ -556,6 +725,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     {
         return Err(invalid());
     }
+    validate_content_hashes(snapshot)?;
     Ok(())
 }
 

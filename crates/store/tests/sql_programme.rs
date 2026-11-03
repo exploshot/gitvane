@@ -11,7 +11,7 @@ use shared_types::programme::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
-    save_programme, sql_schema,
+    refresh_programme_content_hashes, save_programme, sql_schema,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -90,7 +90,7 @@ fn fixture() -> ProgrammeSnapshot {
     second.status = ProgrammePrStatus::NotStarted;
     second.steps.clear();
     second.verify_checks.clear();
-    ProgrammeSnapshot {
+    let mut snapshot = ProgrammeSnapshot {
         programme: Programme {
             id: PROGRAMME_ID.to_owned(),
             title: "Release programme".to_owned(),
@@ -173,7 +173,13 @@ fn fixture() -> ProgrammeSnapshot {
             days: vec![1, 2, 3],
             enabled: true,
         }),
-    }
+    };
+    refresh_programme_content_hashes(&mut snapshot).expect("fixture hashes");
+    snapshot.decisions[0].question_content_hash = snapshot.questions[1].content_hash.clone();
+    refresh_programme_content_hashes(&mut snapshot).expect("fixture decision hash");
+    snapshot.approvals[0].approved_content_hash = snapshot.prs[0].content_hash.clone();
+    snapshot.read_marks[0].read_content_hash = snapshot.prs[0].content_hash.clone();
+    snapshot
 }
 
 fn round_trip() -> (ProgrammeSnapshot, ProgrammeSnapshot) {
@@ -400,6 +406,26 @@ fn blocking_dependency_cycle_is_rejected_before_persistence() {
 }
 
 #[test]
+fn stack_dependency_rejects_unrelated_stacks() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.prs[1].stack_id = Some("other-stack".to_owned());
+    refresh_programme_content_hashes(&mut snapshot).expect("changed stack hash");
+    assert!(matches!(save_programme(&store, snapshot, None), Err(Error::Validation { .. })));
+    let mut snapshot = fixture();
+    snapshot.prs[1].stack_id = None;
+    refresh_programme_content_hashes(&mut snapshot).expect("missing stack hash");
+    assert!(matches!(save_programme(&store, snapshot, None), Err(Error::Validation { .. })));
+    let mut snapshot = fixture();
+    snapshot.programme.repository_ids.push("other-repository".to_owned());
+    snapshot.prs[1].repository_id = "other-repository".to_owned();
+    refresh_programme_content_hashes(&mut snapshot).expect("cross repository hash");
+    assert!(matches!(save_programme(&store, snapshot, None), Err(Error::Validation { .. })));
+    assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}
+
+#[test]
 fn nonblocking_relation_does_not_create_a_cycle() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -411,10 +437,80 @@ fn nonblocking_relation_does_not_create_a_cycle() {
         kind: ProgrammeDependencyKind::Relates,
         evidence: None,
     });
+    refresh_programme_content_hashes(&mut snapshot).expect("relation hash");
     save_programme(&store, snapshot.clone(), None).expect("save");
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.dependencies.len(), 2);
     assert_eq!(loaded.dependencies, snapshot.dependencies);
+}
+
+#[test]
+fn required_question_without_options_is_rejected() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.questions[1].options.clear();
+    refresh_programme_content_hashes(&mut snapshot).expect("empty question hash");
+    assert!(matches!(save_programme(&store, snapshot, None), Err(Error::Validation { .. })));
+    assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}
+
+#[test]
+fn approval_rejects_a_decision_for_another_pr() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    let mut question = snapshot.questions[1].clone();
+    question.id = "question-2".to_owned();
+    question.pr_id = Some(SECOND_PR_ID.to_owned());
+    snapshot.questions.push(question);
+    refresh_programme_content_hashes(&mut snapshot).expect("second question hash");
+    let mut decision = snapshot.decisions[0].clone();
+    decision.question_id = "question-2".to_owned();
+    decision.question_content_hash = snapshot.questions[2].content_hash.clone();
+    snapshot.decisions.push(decision);
+    snapshot.approvals[0].decision_ids = vec!["question-2".to_owned()];
+    refresh_programme_content_hashes(&mut snapshot).expect("second decision hash");
+    assert!(matches!(save_programme(&store, snapshot, None), Err(Error::Validation { .. })));
+    assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}
+
+#[test]
+fn material_edits_require_new_hashes_and_invalidate_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    let original_hash = snapshot.prs[0].content_hash.clone();
+    snapshot.prs[0].title = "Changed title".to_owned();
+    assert!(matches!(
+        save_programme(&store, snapshot.clone(), None),
+        Err(Error::Validation { .. })
+    ));
+    refresh_programme_content_hashes(&mut snapshot).expect("new content hash");
+    assert_ne!(snapshot.prs[0].content_hash, original_hash);
+    assert_eq!(snapshot.approvals[0].approved_content_hash, original_hash);
+    save_programme(&store, snapshot.clone(), None).expect("save changed plan");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_ne!(loaded.approvals[0].approved_content_hash, loaded.prs[0].content_hash);
+    let material_hash = snapshot.prs[0].content_hash.clone();
+    snapshot.prs[0].status = ProgrammePrStatus::InProgress;
+    snapshot.prs[0].ci = ProgrammeCiStatus::Red;
+    snapshot.prs[0].steps[0].done = true;
+    snapshot.prs[0].verify_checks[0].outcome = ProgrammeVerifyOutcome::Passed;
+    snapshot.prs[0].verify_checks[0].evidence = Some("Passed in CI".to_owned());
+    refresh_programme_content_hashes(&mut snapshot).expect("runtime status hash");
+    assert_eq!(snapshot.prs[0].content_hash, material_hash);
+
+    let reject = |mutate: fn(&mut ProgrammeSnapshot)| {
+        let mut changed = fixture();
+        mutate(&mut changed);
+        assert!(matches!(save_programme(&store, changed, None), Err(Error::Validation { .. })));
+    };
+    reject(|changed| changed.prs[0].steps[0].label = "Changed step".to_owned());
+    reject(|changed| changed.prs[0].verify_checks[0].label = "Changed check".to_owned());
+    reject(|changed| changed.questions[1].prompt = "Changed question?".to_owned());
+    reject(|changed| changed.decisions[0].note = Some("Changed answer".to_owned()));
+    reject(|changed| changed.dependencies[0].evidence = Some("Changed edge".to_owned()));
 }
 
 #[test]
@@ -471,7 +567,7 @@ fn stale_programme_revision_cannot_replace_a_newer_snapshot() {
     let mut newer = original.clone();
     newer.programme.revision += 1;
     newer.programme.title = "Newer programme".to_owned();
-    newer.programme.content_hash = hash('f');
+    refresh_programme_content_hashes(&mut newer).expect("newer hash");
     save_programme(&store, newer.clone(), Some(original_revision)).expect("update");
     let mut stale = original;
     stale.programme.revision += 1;

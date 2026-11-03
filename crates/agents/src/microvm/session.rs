@@ -461,14 +461,9 @@ pub fn forward_worker_events(
                 break;
             }
         };
-        if residue {
-            match mark_residue() {
-                Ok(()) => {}
-                Err(error) => {
-                    let _ = sender.blocking_send(Err(error));
-                    break;
-                }
-            }
+        if residue && let Err(error) = mark_residue() {
+            let _ = sender.blocking_send(Err(error));
+            break;
         }
         let terminal = matches!(event, SessionEvent::Exited { .. });
         if terminal && let Err(error) = await_close() {
@@ -2194,9 +2189,8 @@ impl MicroVmSession {
         }
         spec.restored_source = restored_source;
         let scratch_path = guard.scratch_path()?;
-        let worktree_identity = match serde_json::to_string(&spec.worktree) {
-            Ok(identity) => identity,
-            Err(_) => return guard.abort(failed(MicroVmStage::Preflight, &preflight_id)).await,
+        let Ok(worktree_identity) = serde_json::to_string(&spec.worktree) else {
+            return guard.abort(failed(MicroVmStage::Preflight, &preflight_id)).await;
         };
         let record = NewMicroVmRecord {
             session: spec.description.clone(),
@@ -2212,26 +2206,16 @@ impl MicroVmSession {
         }
         #[cfg(target_os = "macos")]
         {
-            let backend_identity = match current_process_identity_json() {
-                Ok(identity) => identity,
-                Err(_) => {
-                    return guard
-                        .abort(failed(MicroVmStage::Boot, &spec.description.session_id))
-                        .await;
-                }
+            let Ok(backend_identity) = current_process_identity_json() else {
+                return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
             };
-            let identity = match serde_json::to_string(&PersistedRecoveryIdentity {
+            let Ok(identity) = serde_json::to_string(&PersistedRecoveryIdentity {
                 session_id: spec.description.session_id.as_str().to_owned(),
                 run_fence: spec.fence.get(),
                 backend: backend_identity,
                 backend_exited: false,
-            }) {
-                Ok(identity) => identity,
-                Err(_) => {
-                    return guard
-                        .abort(failed(MicroVmStage::Boot, &spec.description.session_id))
-                        .await;
-                }
+            }) else {
+                return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
             };
             if let Err(error) = guard
                 .persist(
@@ -2278,18 +2262,13 @@ impl MicroVmSession {
                 Err(error) => return guard.abort(error).await,
             };
         if let Some(identity) = identity {
-            let identity = match serde_json::to_string(&PersistedRecoveryIdentity {
+            let Ok(identity) = serde_json::to_string(&PersistedRecoveryIdentity {
                 session_id: spec.description.session_id.as_str().to_owned(),
                 run_fence: spec.fence.get(),
                 backend: identity,
                 backend_exited: false,
-            }) {
-                Ok(identity) => identity,
-                Err(_) => {
-                    return guard
-                        .abort(failed(MicroVmStage::Boot, &spec.description.session_id))
-                        .await;
-                }
+            }) else {
+                return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
             };
             if let Err(error) = guard
                 .persist(

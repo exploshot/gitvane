@@ -574,7 +574,7 @@ fn valid_guest_image_replacement_remains_available_and_restores_after_corruption
         .expect("replacement sidecar runner");
     assert!(!Arc::ptr_eq(&retained, &sidecar_runner));
     fs::write(&replacement, FIXTURE_KERNEL).expect("corrupt replacement");
-    fs::set_permissions(&replacement, permissions.clone()).expect("replacement permissions");
+    fs::set_permissions(&replacement, permissions).expect("replacement permissions");
     fs::rename(&replacement, &rootfs).expect("replace rootfs");
     assert_eq!(
         fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("corrupt status"),

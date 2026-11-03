@@ -851,10 +851,10 @@ fn remove_worktree_finishes_after_a_concurrent_staged_file_write() {
         writer_barrier.wait();
         let deadline = std::time::Instant::now() + CONCURRENT_DELETE_WAIT;
         loop {
-            let count = match std::fs::read_dir(&checkout) {
-                Ok(entries) => entries.count(),
-                Err(_) => break,
+            let Ok(entries) = std::fs::read_dir(&checkout) else {
+                break;
             };
+            let count = entries.count();
             if count < STAGED_DELETE_FIXTURE_FILES {
                 break;
             }

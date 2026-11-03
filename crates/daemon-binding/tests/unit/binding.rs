@@ -312,7 +312,7 @@ fn nested_repository_loss_keeps_its_typed_error_during_worker_release() {
                 })),
             }),
         },
-        Error::RepositoryPathUnavailable { path: path.clone() },
+        Error::RepositoryPathUnavailable { path },
     ));
     assert_eq!(cases.len(), 9);
     for (name, error, expected) in cases {
@@ -370,8 +370,8 @@ async fn failed_worker_launch_removes_its_repository_lease_entry() {
     let request = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
-        session_id: session.session_id.clone(),
-        incarnation: session.incarnation.clone(),
+        session_id: session.session_id,
+        incarnation: session.incarnation,
         id: RequestId::new(1).unwrap(),
         grant_id,
         method: RpcMethod::RepositoryWorkerControl,
@@ -616,8 +616,8 @@ async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
     let request = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
-        session_id: session.session_id.clone(),
-        incarnation: session.incarnation.clone(),
+        session_id: session.session_id,
+        incarnation: session.incarnation,
         id: RequestId::new(1).unwrap(),
         grant_id: grant,
         method: RpcMethod::RepositoryConflictDispatch,
@@ -706,7 +706,7 @@ async fn flow_start_and_unknown_flow_history_list_empty_on_the_daemon_store() {
     local_builtin.name = "Locally saved built-in version two".to_owned();
     source.save_flow_draft(local_builtin.clone()).await.unwrap();
     let saved = source
-        .save_flow_version(local_builtin.id.clone(), workspace_runtime::flows::validate)
+        .save_flow_version(local_builtin.id, workspace_runtime::flows::validate)
         .await
         .unwrap();
     assert_eq!(saved.number, REMOTE_BUILTIN_VERSION);
@@ -733,12 +733,11 @@ async fn flow_start_and_unknown_flow_history_list_empty_on_the_daemon_store() {
     };
     assert_eq!(binding.resolve_grant(&request).unwrap(), request.grant_id);
     let mut omitted = request.clone();
-    if let RepositoryOperation::Flow(FlowOperation::Start { definition, .. }) = &mut omitted.params
-    {
-        *definition = None;
-    } else {
+    let RepositoryOperation::Flow(FlowOperation::Start { definition, .. }) = &mut omitted.params
+    else {
         panic!("daemon flow start request");
-    }
+    };
+    *definition = None;
     assert!(matches!(
         binding.execute(omitted, Cancellation::default()).await,
         Err(Error::Flow { reason: shared_errors::FlowRejection::Identity })
@@ -860,13 +859,7 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
     assert_eq!(next_offset, Some(store::FLOW_EXECUTION_PAGE_SIZE as u64));
     let second = binding
         .execute(
-            read(
-                3,
-                FlowOperation::List {
-                    flow_id: found.flow_id.clone(),
-                    offset: next_offset.unwrap(),
-                },
-            ),
+            read(3, FlowOperation::List { flow_id: found.flow_id, offset: next_offset.unwrap() }),
             Cancellation::default(),
         )
         .await
@@ -888,7 +881,7 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
         method: RpcMethod::HostLiveControl,
         params: RepositoryOperation::LiveControl(LiveOperation::Flow {
             grant_id: grant.clone(),
-            repository_path: package.repository_path.clone(),
+            repository_path: package.repository_path,
             operation: FlowOperation::Get { id: execution_id.clone() },
         }),
     };
@@ -902,13 +895,12 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
     };
     assert_eq!(live_execution.id, execution_id);
     let mut invalid_live = live;
-    if let RepositoryOperation::LiveControl(LiveOperation::Flow { grant_id, .. }) =
+    let RepositoryOperation::LiveControl(LiveOperation::Flow { grant_id, .. }) =
         &mut invalid_live.params
-    {
-        *grant_id = RemoteGrantId::try_from("missing-grant-00000001".to_owned()).unwrap();
-    } else {
+    else {
         panic!("live flow request");
-    }
+    };
+    *grant_id = RemoteGrantId::try_from("missing-grant-00000001".to_owned()).unwrap();
     assert!(binding.execute(invalid_live, Cancellation::default()).await.is_err());
     let for_run = binding
         .execute(read(4, FlowOperation::ForRun { run_id }), Cancellation::default())
@@ -1012,12 +1004,12 @@ async fn flow_stop_rpc_returns_after_driver_cleanup_is_persisted() {
         .await
         .unwrap();
     tokio::time::timeout(DEADLINE, runner.entered.notified()).await.unwrap();
-    let active = store.get_flow_execution(execution.id.clone()).await.unwrap();
+    let active = store.get_flow_execution(execution.id).await.unwrap();
     let stop = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
-        session_id: session.session_id.clone(),
-        incarnation: session.incarnation.clone(),
+        session_id: session.session_id,
+        incarnation: session.incarnation,
         id: RequestId::new(1).unwrap(),
         grant_id: grant,
         method: RpcMethod::RepositoryMutation,
@@ -1123,8 +1115,8 @@ async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
         .unwrap();
     drop(service);
     tokio::time::timeout(DEADLINE, blocked.entered.notified()).await.unwrap();
-    let revoker = binding.clone();
-    let session_id = session.session_id.clone();
+    let revoker = binding;
+    let session_id = session.session_id;
     let revoking = tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant).await });
     tokio::time::timeout(DEADLINE, blocked.cancellation_started.notified()).await.unwrap();
     assert!(!revoking.is_finished());
@@ -1293,8 +1285,8 @@ async fn conflict_dispatch_checkpoint_fences_revocation_and_request_cancellation
         conflict_dispatch_checkpoint(&bound.session, &operation, &stop),
         Err(Error::JobCancelled { .. })
     ));
-    let revoker = binding.clone();
-    let session_id = welcome.session_id.clone();
+    let revoker = binding;
+    let session_id = welcome.session_id;
     let revoking = tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant_id).await });
     tokio::time::timeout(DEADLINE, async {
         while bound.grant.active.load(Ordering::SeqCst) {

@@ -1520,7 +1520,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         },
                     });
                 }
-                None | Some(DoorbellFailure::OversizedSerialTail) => {}
+                None
+                | Some(DoorbellFailure::OversizedSerialTail)
+                | Some(DoorbellFailure::RecordedExitThenTeardown(_)) => {}
             }
             revisions.send(revision).await.map_err(|_| Error::AgentTooling {
                 reason: AgentToolingRejection::ProtocolRejected,
@@ -7253,6 +7255,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 | DoorbellFailure::SuccessfulArtifactBlocked(_)
         )
     );
+    let terminal_artifact_blocked =
+        matches!(send_failure.as_ref(), Some(DoorbellFailure::TerminalArtifactBlocked(_)));
     let expected_failure = match send_failure.as_ref() {
         Some(DoorbellFailure::Malformed(_)) => Some(RunFailure::InboxProtocolRejected),
         Some(

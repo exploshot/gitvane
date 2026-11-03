@@ -2266,18 +2266,15 @@ impl RunLifecycle {
         } else {
             self.transition(run_id, revision, RunTransition::PauseRequested, now_ms).await?
         };
-        let handle = match handle {
-            Some(handle) => handle,
-            None => {
-                return self
-                    .transition(
-                        run_id,
-                        intent.run.revision,
-                        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
-                        now_ms,
-                    )
-                    .await;
-            }
+        let Some(handle) = handle else {
+            return self
+                .transition(
+                    run_id,
+                    intent.run.revision,
+                    RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                    now_ms,
+                )
+                .await;
         };
         let report = match self.stop_with_fence(&intent, permit, handle).await {
             Ok(report) => report,
@@ -2444,7 +2441,7 @@ impl RunLifecycle {
             RunState::RecoveryBlocked
                 if matches!(current.run.failure, Some(RunFailure::RunnerStageFailed { .. })) =>
             {
-                RunTransition::Failed(current.run.failure.clone().ok_or_else(persistence)?)
+                RunTransition::Failed(current.run.failure.ok_or_else(persistence)?)
             }
             RunState::Preparing
             | RunState::Running

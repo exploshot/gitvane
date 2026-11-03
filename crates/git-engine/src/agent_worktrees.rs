@@ -794,14 +794,11 @@ impl RootPin {
         mkdirat(&self.handle, name.as_str(), Mode::from_raw_mode(PRIVATE_ROOT_MODE as _))
             .map_err(|_| root_refused(&path, ROOT_CHANGED))?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let handle = match openat(&self.handle, name.as_str(), flags, Mode::empty()) {
-            Ok(handle) => File::from(handle),
-            Err(_) => {
-                let original = root_refused(&path, ROOT_CHANGED);
-                return Err(with_rollback(original, self.remove_run(run_id)));
-            }
+        let Ok(handle) = openat(&self.handle, name.as_str(), flags, Mode::empty()) else {
+            let original = root_refused(&path, ROOT_CHANGED);
+            return Err(with_rollback(original, self.remove_run(run_id)));
         };
-        Ok(handle)
+        Ok(File::from(handle))
     }
 
     #[cfg(not(unix))]

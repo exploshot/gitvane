@@ -3948,7 +3948,7 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
         .get_agent_run_detail(running.run_id, None, None, PAGE_LIMIT)
         .await
         .expect("pending failure detail");
-    assert!(pending.steps.len() > 0);
+    assert!(!pending.steps.is_empty());
     assert!(pending.artifacts.is_empty());
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;

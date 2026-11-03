@@ -32,6 +32,8 @@ const TABLES: [&str; 9] = [
     "programme_build_window",
 ];
 const HASH_LENGTH: usize = 64;
+const OVERSIZED_ID_BYTES: usize = 257;
+const OVERSIZED_TEXT_BYTES: usize = 65_537;
 
 fn hash(character: char) -> String {
     character.to_string().repeat(HASH_LENGTH)
@@ -238,6 +240,18 @@ fn repository_row_with_missing_git_directory_is_unavailable() {
     assert_eq!(missing.prs.len(), 2);
     assert!(missing.prs.iter().all(|pr| pr.repository_state == missing_repository()));
     std::fs::create_dir(&git_directory).expect("git directory");
+    let empty = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(empty.prs.len(), 2);
+    assert!(empty.prs.iter().all(|pr| {
+        pr.repository_state
+            == ProgrammeRepositoryState::Unavailable {
+                reason: RepositoryUnavailableReason::InvalidRepository,
+            }
+    }));
+    std::fs::write(git_directory.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+    std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
+    std::fs::create_dir(git_directory.join("objects")).expect("objects");
+    std::fs::create_dir(git_directory.join("refs")).expect("refs");
     let available = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(available.prs.len(), 2);
     assert!(
@@ -367,6 +381,61 @@ fn duplicate_dependency_edges_collapse_by_identity_and_kind() {
     save_programme(&store, snapshot, None).expect("save duplicate edges");
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.dependencies.len(), 1);
+}
+
+#[test]
+fn blocking_dependency_cycle_is_rejected_before_persistence() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.dependencies.push(ProgrammeDependency {
+        programme_id: PROGRAMME_ID.to_owned(),
+        from_pr_id: SECOND_PR_ID.to_owned(),
+        to_pr_id: FIRST_PR_ID.to_owned(),
+        kind: ProgrammeDependencyKind::Production,
+        evidence: None,
+    });
+    assert!(matches!(save_programme(&store, snapshot, None), Err(Error::Validation { .. })));
+    assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}
+
+#[test]
+fn nonblocking_relation_does_not_create_a_cycle() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.dependencies.push(ProgrammeDependency {
+        programme_id: PROGRAMME_ID.to_owned(),
+        from_pr_id: SECOND_PR_ID.to_owned(),
+        to_pr_id: FIRST_PR_ID.to_owned(),
+        kind: ProgrammeDependencyKind::Relates,
+        evidence: None,
+    });
+    save_programme(&store, snapshot.clone(), None).expect("save");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.dependencies.len(), 2);
+    assert_eq!(loaded.dependencies, snapshot.dependencies);
+}
+
+#[test]
+fn save_rejects_oversized_optional_text_and_stack_id() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let oversized = "x".repeat(OVERSIZED_TEXT_BYTES);
+    let reject = |mutate: fn(&mut ProgrammeSnapshot, String)| {
+        let mut snapshot = fixture();
+        mutate(&mut snapshot, oversized.clone());
+        assert!(matches!(save_programme(&store, snapshot, None), Err(Error::Validation { .. })));
+    };
+    reject(|snapshot, value| snapshot.prs[0].steps[0].evidence = Some(value));
+    reject(|snapshot, value| snapshot.prs[0].verify_checks[0].evidence = Some(value));
+    reject(|snapshot, value| snapshot.dependencies[0].evidence = Some(value));
+    reject(|snapshot, value| snapshot.questions[1].recommendation_note = Some(value));
+    reject(|snapshot, value| snapshot.decisions[0].note = Some(value));
+    let mut snapshot = fixture();
+    snapshot.prs[0].stack_id = Some("x".repeat(OVERSIZED_ID_BYTES));
+    assert!(matches!(save_programme(&store, snapshot, None), Err(Error::Validation { .. })));
+    assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
 }
 
 #[test]

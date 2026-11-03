@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use diesel::prelude::*;
@@ -43,6 +43,11 @@ const MAX_WEEKDAY: i32 = 6;
 const CLOCK_FIELD_BYTES: usize = 2;
 const HOURS_PER_DAY: u8 = 24;
 const MINUTES_PER_HOUR: u8 = 60;
+const HEAD_FILE: &str = "HEAD";
+const CONFIG_FILE: &str = "config";
+const OBJECTS_DIRECTORY: &str = "objects";
+const REFS_DIRECTORY: &str = "refs";
+const COMMON_DIRECTORY_FILE: &str = "commondir";
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = programme)]
@@ -182,6 +187,46 @@ fn id_ok(value: &str) -> bool {
     text_ok(value, MAX_ID_BYTES)
 }
 
+fn optional_text_ok(value: Option<&str>) -> bool {
+    value.is_none_or(|text| text.len() <= MAX_TEXT_BYTES && !text.chars().any(char::is_control))
+}
+
+fn blocking_dependencies_acyclic(snapshot: &ProgrammeSnapshot) -> Result<()> {
+    let mut predecessors: HashMap<&str, usize> =
+        snapshot.prs.iter().map(|pr| (pr.id.as_str(), 0)).collect();
+    let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
+    for dependency in &snapshot.dependencies {
+        if dependency.kind == ProgrammeDependencyKind::Relates {
+            continue;
+        }
+        let count = predecessors.get_mut(dependency.to_pr_id.as_str()).ok_or_else(invalid)?;
+        *count += 1;
+        dependents
+            .entry(dependency.from_pr_id.as_str())
+            .or_default()
+            .push(dependency.to_pr_id.as_str());
+    }
+    let mut ready: Vec<&str> =
+        predecessors.iter().filter_map(|(id, count)| (*count == 0).then_some(*id)).collect();
+    let mut visited = 0;
+    while let Some(id) = ready.pop() {
+        visited += 1;
+        if let Some(children) = dependents.get(id) {
+            for child in children {
+                let count = predecessors.get_mut(child).ok_or_else(invalid)?;
+                *count = count.checked_sub(1).ok_or_else(invalid)?;
+                if *count == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+    }
+    if visited != snapshot.prs.len() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn hash_ok(value: &str) -> bool {
     value.len() == SHA256_HEX_BYTES
         && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -197,6 +242,45 @@ fn local_clock_ok(value: &str) -> bool {
         && minutes.bytes().all(|byte| byte.is_ascii_digit())
         && hours.parse::<u8>().is_ok_and(|hour| hour < HOURS_PER_DAY)
         && minutes.parse::<u8>().is_ok_and(|minute| minute < MINUTES_PER_HOUR)
+}
+
+fn repository_io_reason(error: std::io::Error) -> RepositoryUnavailableReason {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => RepositoryUnavailableReason::Missing,
+        std::io::ErrorKind::PermissionDenied => RepositoryUnavailableReason::PermissionDenied,
+        _ => RepositoryUnavailableReason::InvalidRepository,
+    }
+}
+
+fn repository_marker(
+    path: &Path,
+    directory: bool,
+) -> std::result::Result<bool, RepositoryUnavailableReason> {
+    match path.metadata() {
+        Ok(metadata) => Ok(if directory { metadata.is_dir() } else { metadata.is_file() }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(repository_io_reason(error)),
+    }
+}
+
+fn git_directory_available(path: &Path) -> std::result::Result<bool, RepositoryUnavailableReason> {
+    if !repository_marker(&path.join(HEAD_FILE), false)? {
+        return Ok(false);
+    }
+    let common_file = path.join(COMMON_DIRECTORY_FILE);
+    let common_path = if repository_marker(&common_file, false)? {
+        let contents = std::fs::read_to_string(common_file).map_err(repository_io_reason)?;
+        let target = Path::new(contents.trim());
+        if target.as_os_str().is_empty() {
+            return Ok(false);
+        }
+        if target.is_absolute() { target.to_path_buf() } else { path.join(target) }
+    } else {
+        path.to_path_buf()
+    };
+    Ok(repository_marker(&common_path.join(CONFIG_FILE), false)?
+        && repository_marker(&common_path.join(OBJECTS_DIRECTORY), true)?
+        && repository_marker(&common_path.join(REFS_DIRECTORY), true)?)
 }
 
 fn status_text(value: ProgrammePrStatus) -> &'static str {
@@ -325,6 +409,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || !repository_ids.contains(pr.repository_id.as_str())
             || !text_ok(&pr.key, MAX_ID_BYTES)
             || !text_ok(&pr.title, MAX_TEXT_BYTES)
+            || pr.stack_id.as_deref().is_some_and(|id| !id_ok(id))
             || !hash_ok(&pr.content_hash)
             || pr.updated_at_ms < 0
             || pr.stack_position.is_some_and(|position| position < 0)
@@ -361,6 +446,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             if !id_ok(&step.id)
                 || !step_ids.insert(step.id.as_str())
                 || !text_ok(&step.label, MAX_TEXT_BYTES)
+                || !optional_text_ok(step.evidence.as_deref())
             {
                 return Err(invalid());
             }
@@ -370,6 +456,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             if !id_ok(&check.id)
                 || !check_ids.insert(check.id.as_str())
                 || !text_ok(&check.label, MAX_TEXT_BYTES)
+                || !optional_text_ok(check.evidence.as_deref())
                 || check.observed_at_ms.is_some_and(|timestamp| timestamp < 0)
             {
                 return Err(invalid());
@@ -381,10 +468,12 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || !pr_ids.contains(dependency.from_pr_id.as_str())
             || !pr_ids.contains(dependency.to_pr_id.as_str())
             || dependency.from_pr_id == dependency.to_pr_id
+            || !optional_text_ok(dependency.evidence.as_deref())
         {
             return Err(invalid());
         }
     }
+    blocking_dependencies_acyclic(snapshot)?;
     let mut question_ids = HashSet::new();
     for question in &snapshot.questions {
         if question.programme_id != programme.id
@@ -392,6 +481,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || !question_ids.insert(question.id.as_str())
             || question.pr_id.as_ref().is_some_and(|id| !pr_ids.contains(id.as_str()))
             || !text_ok(&question.prompt, MAX_TEXT_BYTES)
+            || !optional_text_ok(question.recommendation_note.as_deref())
             || !hash_ok(&question.content_hash)
             || question.options.len() > MAX_PROGRAMME_ENTRIES
         {
@@ -424,6 +514,7 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
         if !decision_ids.insert(decision.question_id.as_str())
             || !question.options.iter().any(|option| option.id == decision.option_id)
             || !id_ok(&decision.answered_by)
+            || !optional_text_ok(decision.note.as_deref())
             || !hash_ok(&decision.question_content_hash)
             || decision.answered_at_ms < 0
         {
@@ -908,22 +999,21 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
                         }
                     }
                     Some(path) => match Path::new(&path).metadata() {
-                        Ok(metadata) if metadata.is_dir() => ProgrammeRepositoryState::Available,
+                        Ok(metadata) if metadata.is_dir() => {
+                            match git_directory_available(Path::new(&path)) {
+                                Ok(true) => ProgrammeRepositoryState::Available,
+                                Ok(false) => ProgrammeRepositoryState::Unavailable {
+                                    reason: RepositoryUnavailableReason::InvalidRepository,
+                                },
+                                Err(reason) => ProgrammeRepositoryState::Unavailable { reason },
+                            }
+                        }
                         Ok(_) => ProgrammeRepositoryState::Unavailable {
                             reason: RepositoryUnavailableReason::InvalidRepository,
                         },
-                        Err(error) => {
-                            let reason = match error.kind() {
-                                std::io::ErrorKind::NotFound => {
-                                    RepositoryUnavailableReason::Missing
-                                }
-                                std::io::ErrorKind::PermissionDenied => {
-                                    RepositoryUnavailableReason::PermissionDenied
-                                }
-                                _ => RepositoryUnavailableReason::InvalidRepository,
-                            };
-                            ProgrammeRepositoryState::Unavailable { reason }
-                        }
+                        Err(error) => ProgrammeRepositoryState::Unavailable {
+                            reason: repository_io_reason(error),
+                        },
                     },
                 };
                 prs.push(pr.into_pr(repository_state)?);

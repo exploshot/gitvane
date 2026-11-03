@@ -47,14 +47,28 @@ jobs:
     timeout-minutes: 150
     env:
       TAILNET_ENGINE: ${{ matrix.engine }}
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
       BUNDLE_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-bundle-linux-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-linux-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}" --engine "$TAILNET_ENGINE"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-linux-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback" --engine "$TAILNET_ENGINE"
 
       - name: Install Dagger
         run: |
@@ -78,14 +92,14 @@ jobs:
 
       - name: Store bundle in tailnet registry
         env:
-          https_proxy: http://127.0.0.1:1055
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
           no_proxy: ''
         run: |
           set -euo pipefail
           python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-$BUNDLE_TARGET" --directory dist/bundle
 
       - name: Leave tailnet
-        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        if: always() && steps.tailnet_join.outcome == 'failure'
         run: python3 tools/ci/tailnet_ci.py stop
 
   macos:
@@ -97,13 +111,27 @@ jobs:
     timeout-minutes: 180
     env:
       TAILNET_ENGINE: tcp://internal-host.example:1234
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-bundle-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-macos-${{ github.run_id }}-${{ github.run_attempt }}" --engine "$TAILNET_ENGINE"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-macos-${{ github.run_id }}-${{ github.run_attempt }}-fallback" --engine "$TAILNET_ENGINE"
 
       - name: Install Dagger
         run: |
@@ -119,7 +147,7 @@ jobs:
 
       - name: Fetch pinned macOS SDK
         env:
-          https_proxy: http://127.0.0.1:1055
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
           no_proxy: ''
         run: |
           set -euo pipefail
@@ -153,14 +181,14 @@ jobs:
 
       - name: Store bundle in tailnet registry
         env:
-          https_proxy: http://127.0.0.1:1055
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
           no_proxy: ''
         run: |
           set -euo pipefail
           python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-aarch64-apple-darwin" --directory dist/bundle
 
       - name: Leave tailnet
-        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        if: always() && steps.tailnet_join.outcome == 'failure'
         run: python3 tools/ci/tailnet_ci.py stop
 
   publish:
@@ -176,9 +204,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}-fallback"
 
       - name: Install GitHub CLI
         run: |
@@ -206,7 +247,7 @@ jobs:
 
       - name: Fetch bundles from tailnet registry
         env:
-          https_proxy: http://127.0.0.1:1055
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
           no_proxy: ''
         run: |
           set -euo pipefail
@@ -238,5 +279,5 @@ jobs:
         run: gh release create "$GITHUB_REF_NAME" dist/release/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "GitVane $GITHUB_REF_NAME" --generate-notes
 
       - name: Leave tailnet
-        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        if: always() && steps.tailnet_join.outcome == 'failure'
         run: python3 tools/ci/tailnet_ci.py stop

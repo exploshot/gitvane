@@ -95,6 +95,7 @@ jobs:
       aarch64_pins: ${{ steps.registry.outputs.aarch64_pins }}
     env:
       TAILNET_ENGINE: ${{ matrix.engine }}
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
       DAGGER_VERSION: 0.21.9
       DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
       DAGGER_DOWNLOAD_RETRIES: 3
@@ -104,9 +105,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}" --engine "$TAILNET_ENGINE"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback" --engine "$TAILNET_ENGINE"
 
       - name: Install Dagger
         run: |
@@ -134,7 +148,7 @@ jobs:
         id: registry
         env:
           GUEST_IMAGE_ARCH: ${{ matrix.arch }}
-          https_proxy: http://127.0.0.1:1055
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
           no_proxy: ''
         run: |
           set -euo pipefail
@@ -143,7 +157,7 @@ jobs:
           printf '%s=%s\n' '${{ matrix.output }}' "$(base64 -w0 "$pins")" >> "$GITHUB_OUTPUT"
 
       - name: Leave tailnet
-        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        if: always() && steps.tailnet_join.outcome == 'failure'
         run: python3 tools/ci/tailnet_ci.py stop
 
   publish:
@@ -169,15 +183,28 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}-fallback"
 
       - name: Pull and verify guest images by digest
         env:
           X86_64_PINS: ${{ needs.guest-image.outputs.x86_64_pins }}
           AARCH64_PINS: ${{ needs.guest-image.outputs.aarch64_pins }}
-          https_proxy: http://127.0.0.1:1055
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
           no_proxy: ''
         run: |
           set -euo pipefail
@@ -288,5 +315,5 @@ jobs:
           printf 'release_digest=%s\n' "$(cat "$RUNNER_TEMP/guest-image-release-digest")" >> "$GITHUB_OUTPUT"
 
       - name: Leave tailnet
-        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        if: always() && steps.tailnet_join.outcome == 'failure'
         run: python3 tools/ci/tailnet_ci.py stop

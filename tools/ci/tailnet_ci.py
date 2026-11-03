@@ -202,7 +202,7 @@ def start(hostname, engine):
         result = subprocess.run(
             [str(directory / 'tailscale'), f'--socket={control}', 'up',
              f'--authkey={authentication}', f'--hostname={hostname}',
-             '--advertise-tags=tag:ci', '--accept-dns=false', '--accept-routes'],
+             '--advertise-tags=tag:ci', '--accept-dns=true', '--accept-routes'],
             env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=AUTH_SECONDS, check=False,
         )

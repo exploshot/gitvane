@@ -32,15 +32,30 @@ jobs:
       group: ngg-macbook-dagger-engine
       cancel-in-progress: false
     timeout-minutes: 120
+    env:
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
 
       - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}" --engine "tcp://internal-host.example:1234"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}-fallback" --engine "tcp://internal-host.example:1234"
 
       - name: Load Dagger Cloud token
         uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8
@@ -68,5 +83,5 @@ jobs:
           dagger --mod ci call --cache-slot=b verify --source=. --progress plain
 
       - name: Leave tailnet
-        if: always() && hashFiles('tools/ci/tailnet_ci.py') != ''
+        if: always() && steps.tailnet_join.outcome == 'failure'
         run: python3 tools/ci/tailnet_ci.py stop

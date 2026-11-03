@@ -34,7 +34,7 @@ class TailnetCiTests(unittest.TestCase):
             self.assertIn('--outbound-http-proxy-listen=127.0.0.1:1055', daemon)
             self.assertNotIn('sudo', daemon)
             connection = command.call_args.args[0]
-            self.assertIn('--accept-dns=false', connection)
+            self.assertIn('--accept-dns=true', connection)
             self.assertIn('--advertise-tags=tag:ci', connection)
             self.assertIn('--authkey=test-secret?preauthorized=true&ephemeral=true', connection)
             self.assertNotIn('sudo', connection)

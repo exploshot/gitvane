@@ -10,7 +10,9 @@ EXPECTED_JOBS = 6
 EXPECTED_DAGGER_INSTALLS = 4
 EXPECTED_REGISTRY_PROXY_STEPS = 6
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
-HTTP_PROXY = 'http://127.0.0.1:1055'
+TAILNET_ACTION = 'tailscale/github-action@05c58255396c88c609919d571a8b117099c69020'
+FALLBACK_CONDITION = "steps.tailnet_join.outcome == 'failure'"
+HTTP_PROXY = "${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}"
 ENGINE_GROUPS = {
     'tcp://192.0.2.147:1234': 'ngg-remote-dagger-engine',
     'tcp://internal-host.example:1234': 'ngg-macbook-dagger-engine',
@@ -31,7 +33,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
         self.assertGreater(len(jobs), 0)
         return jobs
 
-    def test_every_self_hosted_job_joins_rootless_tailnet_before_network_work(self):
+    def test_every_self_hosted_job_joins_tailnet_before_network_work(self):
         hostnames = []
         for path, name, job in self.jobs():
             with self.subTest(path=path, job=name):
@@ -41,43 +43,61 @@ class CiTailnetRoutingTests(unittest.TestCase):
                 self.assertEqual(len(joins), 1)
                 index, join = joins[0]
                 self.assertEqual(index, 1)
-                self.assertNotIn('uses', join)
-                self.assertEqual(join['env']['TS_OAUTH_SECRET'],
+                self.assertEqual(join['id'], 'tailnet_join')
+                self.assertEqual(join['uses'], TAILNET_ACTION)
+                self.assertIs(join['continue-on-error'], True)
+                self.assertEqual(join['with']['oauth-client-id'],
+                                 '${{ secrets.TS_OAUTH_CLIENT_ID }}')
+                self.assertEqual(join['with']['oauth-secret'],
                                  '${{ secrets.TS_OAUTH_SECRET }}')
-                self.assertTrue(join['run'].startswith(f'{TAILNET_SCRIPT} start --hostname '))
-                hostname = join['run'].split('--hostname "', 1)[1].split('"', 1)[0]
+                self.assertEqual(join['with']['tags'], 'tag:ci')
+                self.assertEqual(join['with']['version'], '1.102.2')
+                self.assertEqual(join['with']['args'], '--accept-dns=true')
+                hostname = join['with']['hostname']
                 self.assertIn('${{ github.run_id }}', hostname)
                 self.assertIn('${{ github.run_attempt }}', hostname)
                 if 'matrix' in job.get('strategy', {}):
                     self.assertIn('${{ strategy.job-index }}', hostname)
                 hostnames.append(hostname)
+                fallback = job['steps'][index + 1]
+                self.assertEqual(fallback['name'], 'Join tailnet without sudo')
+                self.assertEqual(fallback['if'], FALLBACK_CONDITION)
+                self.assertEqual(fallback['env']['TS_OAUTH_SECRET'],
+                                 '${{ secrets.TS_OAUTH_SECRET }}')
+                self.assertTrue(fallback['run'].startswith(f'{TAILNET_SCRIPT} start --hostname '))
+                self.assertIn(f'{hostname}-fallback', fallback['run'])
                 leaves = [step for step in job['steps'] if step.get('name') == 'Leave tailnet']
                 self.assertEqual(len(leaves), 1)
                 self.assertEqual(job['steps'][-1], leaves[0])
                 self.assertEqual(leaves[0]['run'], f'{TAILNET_SCRIPT} stop')
-                self.assertIn('always()', leaves[0]['if'])
-                self.assertFalse(any(step.get('uses', '').startswith('tailscale/')
-                                     for step in job['steps']))
+                self.assertEqual(leaves[0]['if'], f'always() && {FALLBACK_CONDITION}')
         self.assertEqual(len(hostnames), EXPECTED_JOBS)
         self.assertEqual(len(set(hostnames)), len(hostnames))
 
-    def test_engine_addresses_use_userspace_bridge(self):
+    def test_engine_addresses_use_direct_route_or_userspace_bridge(self):
         verify = self.workflows['verify.yml']['jobs']['verify']
-        verify_join = verify['steps'][1]
+        verify_join = verify['steps'][2]
         self.assertIn('--engine "tcp://internal-host.example:1234"',
                       verify_join['run'])
-        self.assertNotIn('_EXPERIMENTAL_DAGGER_RUNNER_HOST', verify['steps'][-2].get('env', {}))
+        self.assertEqual(verify['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
+                         'tcp://internal-host.example:1234')
         guest = self.workflows['guest-image.yml']['jobs']['guest-image']
         linux = self.workflows['desktop-bundles.yml']['jobs']['linux']
         macos = self.workflows['desktop-bundles.yml']['jobs']['macos']
         for job in (guest, linux, macos):
-            self.assertIn('--engine "$TAILNET_ENGINE"', job['steps'][1]['run'])
+            self.assertIn('--engine "$TAILNET_ENGINE"', job['steps'][2]['run'])
         self.assertEqual(guest['env']['TAILNET_ENGINE'], '${{ matrix.engine }}')
+        self.assertEqual(guest['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
+                         '${{ matrix.engine }}')
         self.assertEqual(linux['env']['TAILNET_ENGINE'], '${{ matrix.engine }}')
+        self.assertEqual(linux['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
+                         '${{ matrix.engine }}')
         self.assertEqual(macos['env']['TAILNET_ENGINE'],
                          'tcp://internal-host.example:1234')
+        self.assertEqual(macos['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
+                         macos['env']['TAILNET_ENGINE'])
 
-    def test_registry_steps_use_tailnet_http_proxy(self):
+    def test_registry_steps_use_proxy_when_action_fails(self):
         names = {
             'guest-image.yml': ('Push guest image to tailnet registry',
                                 'Pull and verify guest images by digest'),
@@ -135,7 +155,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
         self.assertEqual({entry['engine']: entry['engine_group'] for entry in entries},
                          ENGINE_GROUPS)
         verify = self.workflows['verify.yml']['jobs']['verify']
-        engine = verify['steps'][1]['run'].split('--engine "', 1)[1].split('"', 1)[0]
+        engine = verify['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST']
         self.assertEqual(verify['concurrency']['group'],
                          ENGINE_GROUPS[engine])
 

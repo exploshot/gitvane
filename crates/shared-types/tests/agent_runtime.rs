@@ -252,7 +252,15 @@ fn run_dtos_round_trip_with_nested_validated_ids() {
         failure: Some(RunFailure::RunnerFailed),
     };
     let page = AgentRunPage::new(vec![row.clone()], Some("cursor".to_owned())).unwrap();
-    let event = AgentRunEvent { run_id: row.run_id, state: row.state, revision: 2, sequence: 7 };
+    let event = AgentRunEvent {
+        run_id: row.run_id,
+        state: RunState::Failed,
+        revision: 2,
+        sequence: 7,
+        failure: Some(RunFailure::OutputInvalid {
+            cause: Box::new(shared_errors::AgentRunOutputInvalidCause::TextBudget),
+        }),
+    };
     let owner = AgentWorktreeOwner {
         repository_id: row.repository_id.clone(),
         worktree_id: worktree_id(),

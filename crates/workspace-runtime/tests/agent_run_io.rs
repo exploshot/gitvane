@@ -32,8 +32,9 @@ use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
     DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, record_egress_allowed,
-    record_egress_denial, validate_egress_denial_host, validate_runner_output,
-    validate_runner_output_with_limit, validate_runner_output_with_stop_for_test,
+    record_egress_denial, validate_egress_denial_host, validate_guest_serial_tail,
+    validate_runner_output, validate_runner_output_with_limit,
+    validate_runner_output_with_stop_for_test,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -85,6 +86,8 @@ const UNREDACTABLE_STDERR_LINE: &[u8] = b"WARN resuming session_id=550e8400\n";
 const UNKNOWN_ITEM_RECORD: &str =
     "{\"type\":\"item.started\",\"item\":{\"id\":\"item_bogus\",\"type\":\"bogus_item\"}}";
 const UNKNOWN_ITEM_MARKER: &str = "bogus_item";
+const UNKNOWN_TOP_LEVEL_RECORD: &str = "{\"type\":\"bogus_event\"}";
+const MALFORMED_CLI_RECORD: &str = "{malformed}";
 const OVERSIZED_RECORD_BYTE: u8 = b'x';
 
 #[test]
@@ -1737,6 +1740,20 @@ async fn first_observed_cause_is_kept() {
 }
 
 #[tokio::test]
+async fn stream_loss_preserves_the_observed_invalid_cause() {
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender
+        .send(SessionEvent::OutputFrameLimitExceeded { sequence: FIRST_SEQUENCE })
+        .await
+        .expect("invalid frame");
+    drop(sender);
+    let mut stream = handle.take_output().await.expect("stream");
+    let result =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, false, None).await;
+    assert_eq!(invalid_cause(result), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
 async fn non_utf8_stdout_names_stdout() {
     let output = validate_frames(vec![
         stdout_frame(FIRST_SEQUENCE, INVALID_UTF8_BYTES),
@@ -1773,20 +1790,83 @@ async fn bounded_text_rejection_is_named_without_output_text() {
 #[tokio::test]
 async fn oversized_cli_record_names_the_record_limit() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
-        let mut stdout =
-            format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n")
-                .into_bytes();
-        stdout.extend(std::iter::repeat_n(
-            OVERSIZED_RECORD_BYTE,
-            agents::MAX_CLI_STREAM_EVENT_BYTES + 1,
-        ));
-        let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
-        let (output, raw) = validate_strict(&handle).await;
-        assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::CliRecordTooLarge);
-        assert!(raw.is_none());
+        for newline in [false, true] {
+            let mut stdout =
+                format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n")
+                    .into_bytes();
+            stdout.extend(std::iter::repeat_n(
+                OVERSIZED_RECORD_BYTE,
+                agents::MAX_CLI_STREAM_EVENT_BYTES + 1,
+            ));
+            if newline {
+                stdout.push(b'\n');
+            }
+            let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
+            let (output, raw) = validate_strict(&handle).await;
+            assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::CliRecordTooLarge);
+            assert!(raw.is_none());
+        }
     })
     .await
     .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn malformed_cli_record_names_malformed_without_record_text() {
+    let mut stdout =
+        format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n")
+            .into_bytes();
+    stdout.extend_from_slice(MALFORMED_CLI_RECORD.as_bytes());
+    stdout.push(b'\n');
+    let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
+    let (output, raw) = validate_strict(&handle).await;
+    let message = refusal_message(&output);
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::CliRecordMalformed);
+    assert!(!message.contains(MALFORMED_CLI_RECORD));
+    assert!(raw.is_none());
+}
+
+#[tokio::test]
+async fn unknown_top_level_cli_event_is_typed_before_and_after_compaction() {
+    let plan = codex_plan_stdout();
+    let start = plan.iter().position(|byte| *byte == b'\n').expect("start record") + 1;
+    let terminal_start =
+        plan[..plan.len() - 1].iter().rposition(|byte| *byte == b'\n').expect("terminal record")
+            + 1;
+    assert!(terminal_start > MAX_AGENT_RUN_TEXT_BYTES);
+    let sha256: String = Sha256::digest(UNKNOWN_TOP_LEVEL_RECORD.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    for compacted in [false, true] {
+        let insertion = if compacted { terminal_start } else { start };
+        let mut stdout = plan[..insertion].to_vec();
+        stdout.extend_from_slice(UNKNOWN_TOP_LEVEL_RECORD.as_bytes());
+        stdout.push(b'\n');
+        if compacted {
+            stdout.extend_from_slice(&plan[insertion..]);
+        } else {
+            stdout.extend_from_slice(b"{\"type\":\"turn.completed\"}\n");
+        }
+        let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
+        let (output, raw) = validate_strict(&handle).await;
+        let message = refusal_message(&output);
+        assert_eq!(
+            invalid_cause(output),
+            AgentRunOutputInvalidCause::CliEventUnknown { sha256: sha256.clone() }
+        );
+        assert!(message.contains(&sha256));
+        assert!(!message.contains(UNKNOWN_TOP_LEVEL_RECORD));
+        assert!(raw.is_none());
+    }
+}
+
+#[test]
+fn oversized_guest_serial_tail_names_its_bound() {
+    let run_id = AgentRunId::from_bytes([FIRST_RUN_BYTE; 16]);
+    let tail = vec![b'x'; agents::microvm::backend::CONSOLE_TAIL_BYTES + 1];
+    let result = validate_guest_serial_tail(run_id, &tail);
+    assert_eq!(invalid_cause(result), AgentRunOutputInvalidCause::GuestSerialTailTooLarge);
 }
 
 #[tokio::test]

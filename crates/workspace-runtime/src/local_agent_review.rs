@@ -3,10 +3,10 @@ use crate::repository_scope::RepositoryScope;
 use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, Result};
+use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunKind, RunState, RunTerminal,
+    MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
@@ -84,7 +84,18 @@ impl LocalReviewer for RunServices {
                                 Err(error) => return Err(error),
                             }
                         }
-                        RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked => {
+                        RunState::Failed | RunState::RecoveryBlocked => {
+                            if let Some(RunFailure::OutputInvalid { cause }) = current.failure {
+                                return Err(Error::AgentRun {
+                                    reason: AgentRunError::OutputInvalid {
+                                        run_id: run.run_id.to_hex(),
+                                        cause,
+                                    },
+                                });
+                            }
+                            return Ok(None);
+                        }
+                        RunState::Cancelled => {
                             return Ok(None);
                         }
                         _ => {}

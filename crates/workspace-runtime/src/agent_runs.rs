@@ -622,14 +622,19 @@ fn guest_serial_artifact(
     let Some(bytes) = handle.console_tail()? else {
         return Ok(None);
     };
-    if bytes.len() > agents::microvm::backend::CONSOLE_TAIL_BYTES {
-        return Err(output_invalid(run_id, AgentRunOutputInvalidCause::GuestSerialTailTooLarge));
-    }
+    validate_guest_serial_tail(run_id, &bytes)?;
     Ok(Some(AgentArtifactWriteInput {
         kind: slot.serial_artifact_kind.clone(),
         bytes,
         created_at_ms: now_ms()?,
     }))
+}
+
+pub fn validate_guest_serial_tail(run_id: AgentRunId, bytes: &[u8]) -> Result<()> {
+    if bytes.len() > agents::microvm::backend::CONSOLE_TAIL_BYTES {
+        return Err(output_invalid(run_id, AgentRunOutputInvalidCause::GuestSerialTailTooLarge));
+    }
+    Ok(())
 }
 
 fn cli_session_value_start(text: &str) -> Option<usize> {
@@ -1450,6 +1455,27 @@ impl RunServices {
             return Err(persistence());
         }
         let stop = self.stop_terminal_guest(current, entry).await?;
+        let invalid_cause = {
+            let output = entry.output_slot.value.lock().await;
+            match output.as_ref() {
+                Some(Err(Error::AgentRun {
+                    reason: AgentRunError::OutputInvalid { cause, .. },
+                })) => Some(cause.clone()),
+                _ => None,
+            }
+        };
+        if let Some(cause) = invalid_cause {
+            let artifacts =
+                failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
+                    .await?;
+            self.terminal_transition_with_artifacts(
+                current,
+                RunTransition::Failed(RunFailure::OutputInvalid { cause }),
+                artifacts,
+            )
+            .await?;
+            return self.store.get_agent_run(current.run.run_id).await;
+        }
         let artifacts = if matches!(
             stop.as_ref().map(RunnerStopReport::verdict),
             Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
@@ -4336,6 +4362,9 @@ impl RunServices {
                             Err(error) => {
                                 eprintln!("agent run session unavailable: {error}");
                                 let failure = match error.root_cause() {
+                                    Error::AgentRun {
+                                        reason: AgentRunError::OutputInvalid { cause, .. },
+                                    } => RunFailure::OutputInvalid { cause: cause.clone() },
                                     Error::MicroVmRefused {
                                         reason: MicroVmRefusal::UserLayerBaseIncompatible,
                                         ..
@@ -5367,10 +5396,14 @@ impl RunServices {
 
     async fn read_failed_output_or_reference(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
         let _dispatch = self.dispatch_lock.lock().await;
-        if self.store.get_agent_run(run_id).await?.run.state != RunState::Failed {
+        let run = self.store.get_agent_run(run_id).await?.run;
+        if run.state != RunState::Failed {
             return Err(run_error(AgentRunError::ArtifactReferenceRequired {
                 run_id: run_id.to_hex(),
             }));
+        }
+        if let Some(RunFailure::OutputInvalid { cause }) = run.failure {
+            return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex(), cause }));
         }
         drop(_dispatch);
         let no_output = || run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() });
@@ -7029,13 +7062,18 @@ fn append_within_text_budget(stdout: &mut Vec<u8>, reserved: usize, bytes: &[u8]
 }
 
 fn cli_record_cause(error: &Error, record: &[u8]) -> AgentRunOutputInvalidCause {
+    if let Some(sha256) = agents::unknown_cli_event_sha256(error, record) {
+        return AgentRunOutputInvalidCause::CliEventUnknown { sha256 };
+    }
+    if !serde_json::from_slice::<serde_json::Value>(record)
+        .is_ok_and(|value| value.get("type").and_then(serde_json::Value::as_str).is_some())
+    {
+        return AgentRunOutputInvalidCause::CliRecordMalformed;
+    }
     if let Error::AgentTooling { reason } = error {
         return AgentRunOutputInvalidCause::CliRecordRejected { rejection: *reason };
     }
-    match agents::unknown_cli_event_sha256(error, record) {
-        Some(sha256) => AgentRunOutputInvalidCause::CliEventUnknown { sha256 },
-        None => AgentRunOutputInvalidCause::CliRecordMalformed,
-    }
+    AgentRunOutputInvalidCause::CliRecordMalformed
 }
 
 fn retain_cli_record(
@@ -7099,6 +7137,7 @@ impl CliRecordBuffer {
         if !self.compacted {
             self.compacted = true;
             self.pending = std::mem::take(stdout);
+            self.sequence = agents::CliRecordSequence::new();
         }
         self.push(stdout, reserved, &[])
     }
@@ -7106,14 +7145,34 @@ impl CliRecordBuffer {
     fn push_inner(&mut self, stdout: &mut Vec<u8>, reserved: usize, chunk: &[u8]) -> OutputCheck {
         if !self.compacted {
             if append_within_text_budget(stdout, reserved, chunk).is_ok() {
+                self.pending.extend_from_slice(chunk);
+                let mut consumed = 0;
+                while let Some(end) =
+                    self.pending[consumed..].iter().position(|byte| *byte == b'\n')
+                {
+                    if end > agents::MAX_CLI_STREAM_EVENT_BYTES {
+                        return Err(AgentRunOutputInvalidCause::CliRecordTooLarge);
+                    }
+                    let next = consumed + end + 1;
+                    let line = self.pending[consumed..next].trim_ascii();
+                    if !line.is_empty() {
+                        self.sequence.push(line).map_err(|error| cli_record_cause(&error, line))?;
+                    }
+                    consumed = next;
+                }
+                self.pending.drain(..consumed);
                 return Ok(());
             }
             self.compacted = true;
             self.pending = std::mem::take(stdout);
+            self.sequence = agents::CliRecordSequence::new();
         }
         self.pending.extend_from_slice(chunk);
         let mut consumed = 0;
         while let Some(end) = self.pending[consumed..].iter().position(|byte| *byte == b'\n') {
+            if end > agents::MAX_CLI_STREAM_EVENT_BYTES {
+                return Err(AgentRunOutputInvalidCause::CliRecordTooLarge);
+            }
             let next = consumed + end + 1;
             retain_cli_record(
                 stdout,
@@ -7137,6 +7196,15 @@ impl CliRecordBuffer {
         }
         let record = std::mem::take(&mut self.pending);
         if record.is_empty() {
+            return Ok(());
+        }
+        if !self.compacted {
+            if !interrupted {
+                let line = record.trim_ascii();
+                if !line.is_empty() {
+                    self.sequence.push(line).map_err(|error| cli_record_cause(&error, line))?;
+                }
+            }
             return Ok(());
         }
         if interrupted {
@@ -7278,6 +7346,9 @@ async fn validate_runner_output_until_stop(
             }
             Some(Ok(Some(frame))) => frame,
             Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })) => {
+                if let Some(cause) = invalid.take() {
+                    return Err(output_invalid(run_id, cause));
+                }
                 if (!stdout.is_empty() || !stderr.is_empty())
                     && output_stop_observed(stop_output, await_stop_on_interruption).await
                 {

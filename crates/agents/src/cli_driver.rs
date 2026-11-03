@@ -360,7 +360,24 @@ pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
             claude_record(&unused_model, bytes)?;
             Ok(CliRecordRetention::Discardable)
         }
-        _ => Ok(CliRecordRetention::Required),
+        "thread.started" | "turn.started" | "turn.completed" | "turn.failed" | "error" => {
+            codex_record(&unused_model, bytes)?;
+            Ok(CliRecordRetention::Required)
+        }
+        "system" => {
+            let model = if value.get("subtype").and_then(Value::as_str) == Some("init") {
+                ModelField::new(field(&value, "model")?.to_owned())?
+            } else {
+                unused_model
+            };
+            claude_record(&model, bytes)?;
+            Ok(CliRecordRetention::Required)
+        }
+        "result" => {
+            claude_record(&unused_model, bytes)?;
+            Ok(CliRecordRetention::Required)
+        }
+        _ => Err(unknown_event(bytes)),
     }
 }
 

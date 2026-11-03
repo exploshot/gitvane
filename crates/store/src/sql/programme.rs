@@ -44,6 +44,7 @@ struct ProgrammeRow {
     revision: i64,
     content_hash: String,
     repository_ids_json: String,
+    agent_questions_enabled: i32,
     created_at_ms: i64,
     updated_at_ms: i64,
 }
@@ -477,13 +478,21 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             }
             || (question.state == ProgrammeQuestionState::Suggested
                 && question.source != ProgrammeQuestionSource::Agent)
+            || question.options.is_empty()
+            || (question.source == ProgrammeQuestionSource::Agent
+                && question.state == ProgrammeQuestionState::Suggested
+                && !programme.agent_questions_enabled)
+            || question.recommendation_note.as_ref().is_some_and(|note| note.len() > MAX_TEXT_BYTES)
+            || (question.recommendation_note.is_some() && question.recommended_option_id.is_none())
         {
             return Err(invalid());
         }
         let mut option_ids = HashSet::new();
+        let mut option_labels = HashSet::new();
         for option in &question.options {
             if !id_ok(&option.id)
                 || !option_ids.insert(option.id.as_str())
+                || !option_labels.insert(option.label.as_str())
                 || !text_ok(&option.label, MAX_TEXT_BYTES)
             {
                 return Err(invalid());
@@ -509,9 +518,18 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || !id_ok(&decision.answered_by)
             || !hash_ok(&decision.question_content_hash)
             || decision.answered_at_ms < 0
+            || decision.note.as_ref().is_some_and(|note| note.len() > MAX_TEXT_BYTES)
+            || question.state != ProgrammeQuestionState::Answered
+            || decision.question_content_hash != question.content_hash
         {
             return Err(invalid());
         }
+    }
+    if snapshot.questions.iter().any(|question| {
+        question.state == ProgrammeQuestionState::Answered
+            && !decision_ids.contains(question.id.as_str())
+    }) {
+        return Err(invalid());
     }
     let mut approval_ids = HashSet::new();
     for approval in &snapshot.approvals {
@@ -571,6 +589,7 @@ impl TryFrom<Programme> for ProgrammeRow {
             revision: value.revision,
             content_hash: value.content_hash,
             repository_ids_json: encode(&value.repository_ids)?,
+            agent_questions_enabled: i32::from(value.agent_questions_enabled),
             created_at_ms: value.created_at_ms,
             updated_at_ms: value.updated_at_ms,
         })
@@ -581,12 +600,18 @@ impl TryFrom<ProgrammeRow> for Programme {
     type Error = Error;
 
     fn try_from(value: ProgrammeRow) -> Result<Self> {
+        let agent_questions_enabled = match value.agent_questions_enabled {
+            0 => false,
+            1 => true,
+            _ => return Err(invalid()),
+        };
         Ok(Self {
             id: value.id,
             title: value.title,
             revision: value.revision,
             content_hash: value.content_hash,
             repository_ids: decode(&value.repository_ids_json)?,
+            agent_questions_enabled,
             created_at_ms: value.created_at_ms,
             updated_at_ms: value.updated_at_ms,
         })
@@ -862,6 +887,14 @@ impl BuildWindowRow {
             enabled,
         })
     }
+}
+
+pub fn save_programme_at_revision(
+    store: &SqlStore,
+    snapshot: ProgrammeSnapshot,
+    expected_revision: i64,
+) -> Result<()> {
+    save_programme(store, snapshot, Some(expected_revision))
 }
 
 pub fn save_programme(

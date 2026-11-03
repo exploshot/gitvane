@@ -5,13 +5,15 @@ use agents::{
     RunContext, RunHandle, RunTransition, RunnerLiveness, RunnerOutputStream, RunnerStopReport,
     SystemLeaseClock, apply_run_transition,
 };
+use sha2::{Digest, Sha256};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result,
+    AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentToolingRejection, Error,
+    MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunStepKind, RunTerminal,
+    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunFailure, RunKind, RunState, RunStepKind, RunTerminal,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::{
@@ -30,8 +32,9 @@ use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
     DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, record_egress_allowed,
-    record_egress_denial, validate_egress_denial_host, validate_runner_output,
-    validate_runner_output_with_limit, validate_runner_output_with_stop_for_test,
+    record_egress_denial, validate_egress_denial_host, validate_guest_serial_tail,
+    validate_runner_output, validate_runner_output_with_limit,
+    validate_runner_output_with_stop_for_test,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -74,6 +77,23 @@ const INITIAL_EVENT_CURSOR: u64 = 0;
 const CAPACITY_FILL_ARTIFACT_KIND: &str = "capacity-fill";
 const EGRESS_OK_STATUS: u16 = 200;
 const EGRESS_ELAPSED_MS: u64 = 37;
+const DENIED_EGRESS_HOST: &str = "api.example.test";
+const UNTRUSTED_EGRESS_HOST: &str = "secret@api.example.test";
+const INVALID_EGRESS_HOST: &str = "<invalid>";
+const DROPPED_OUTPUT_BYTES: u64 = 17;
+const INVALID_UTF8_BYTES: &[u8] = &[0xff, 0xfe];
+const CONTROL_CHARACTER_OUTPUT: &[u8] = b"bell\x07output";
+const CONTROL_CHARACTER_MARKER: &str = "bell";
+const UNREDACTABLE_STDERR_LINE: &[u8] = b"WARN resuming session_id=550e8400\n";
+const PLAIN_SESSION_STDOUT_LINE: &[u8] = b"resuming session_id after pause\n";
+const PLAIN_SESSION_ASSIGNMENT_LINE: &[u8] = b"resuming session_id=550e8400 after pause\n";
+const SESSION_ASSIGNMENT_SECRET: &str = "550e8400";
+const UNKNOWN_ITEM_RECORD: &str =
+    "{\"type\":\"item.started\",\"item\":{\"id\":\"item_bogus\",\"type\":\"bogus_item\"}}";
+const UNKNOWN_ITEM_MARKER: &str = "bogus_item";
+const UNKNOWN_TOP_LEVEL_RECORD: &str = "{\"type\":\"bogus_event\"}";
+const MALFORMED_CLI_RECORD: &str = "{malformed}";
+const OVERSIZED_RECORD_BYTE: u8 = b'x';
 
 #[test]
 fn egress_denial_host_validation_rejects_request_secrets() {
@@ -444,7 +464,7 @@ async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
             .expect("initial events");
         assert!(!initial.is_empty());
         let before = initial.last().expect("last initial event").sequence;
-        let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+        let host = EgressHost::try_from(DENIED_EGRESS_HOST.to_owned()).expect("host");
         let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
         sender
             .send(SessionEvent::EgressDenied {
@@ -471,10 +491,10 @@ async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
         )
         .await
         .expect("ingest denial frame");
-        assert!(matches!(
-            output,
-            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
-        ));
+        assert_eq!(
+            invalid_cause(output),
+            AgentRunOutputInvalidCause::EgressDenied { host: DENIED_EGRESS_HOST.to_owned() }
+        );
         let replay = fixture.services.replay_events_since(path, before).await.expect("replay");
         assert_eq!(replay.events.len(), 1);
         assert_eq!(replay.events[0].state, RunState::Running);
@@ -490,7 +510,7 @@ async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
         assert_eq!(denial_steps.len(), 1);
         assert!(!detail.egress_denials.is_empty());
         assert_eq!(detail.egress_denials.len(), 1);
-        assert_eq!(detail.egress_denials[0].host, "api.example.test");
+        assert_eq!(detail.egress_denials[0].host, DENIED_EGRESS_HOST);
         assert_eq!(detail.egress_denials[0].port, Some(EGRESS_HTTPS_PORT));
         assert_eq!(detail.egress_denials[0].reason, EgressDenyReason::HostNotAllowed);
         assert_eq!(detail.egress_denials[0].count, 1);
@@ -766,6 +786,57 @@ async fn invalid_direct_output_bytes_are_refused() {
             fixture.services.read_validated_output(run.run_id).await,
             Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
         ));
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn direct_settlement_waits_for_invalid_output_validation() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = fixture_with_argument(INVALID_OUTPUT_ARGUMENT).await;
+        let gate = Arc::new(RunGate {
+            reached: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        fixture.services =
+            fixture.services.clone().with_output_before_finish_for_test(Arc::clone(&gate));
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let running = fixture.services.submit(run.clone()).await.expect("submit");
+        assert_eq!(running.state, RunState::Running);
+        tokio::time::timeout(SETTLEMENT_DEADLINE, gate.reached.notified())
+            .await
+            .expect("output validation deadline");
+        assert_eq!(
+            fixture.services.get(run.run_id).await.expect("held run").state,
+            RunState::Running
+        );
+        gate.release.notify_one();
+        let failed = tokio::time::timeout(SETTLEMENT_DEADLINE, async {
+            loop {
+                let observed = fixture.services.get(run.run_id).await.expect("run state");
+                if observed.state == RunState::Failed {
+                    break observed;
+                }
+                tokio::time::sleep(SETTLEMENT_POLL).await;
+            }
+        })
+        .await
+        .expect("failed settlement deadline");
+        let failure = RunFailure::OutputInvalid {
+            cause: Box::new(AgentRunOutputInvalidCause::StdoutNotUtf8),
+        };
+        assert_eq!(failed.failure, Some(failure.clone()));
+        let path = fixture.path.to_str().expect("repository path").to_owned();
+        let events = fixture
+            .services
+            .replay_events_since(path, INITIAL_EVENT_CURSOR)
+            .await
+            .expect("run events");
+        assert!(!events.events.is_empty());
+        assert!(events.events.iter().any(|event| {
+            event.state == RunState::Failed && event.failure.as_ref() == Some(&failure)
+        }));
     })
     .await
     .expect("test operation deadline");
@@ -1357,10 +1428,10 @@ async fn slow_stream_ingestion_rejects_output_above_constant_bound() {
         .await
         .expect("terminal frame");
     let mut stream = handle.take_output().await.expect("stream");
-    assert!(matches!(
-        validate_runner_output(handle.run_id(), &mut stream).await,
-        Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
-    ));
+    assert_eq!(
+        invalid_cause(validate_runner_output(handle.run_id(), &mut stream).await),
+        AgentRunOutputInvalidCause::TextBudget
+    );
 }
 
 #[tokio::test]
@@ -1548,10 +1619,12 @@ async fn compacted_output_refuses_discardable_record_after_terminal() {
         );
         let handle = send_strict_stream(THIRD_RUN_BYTE, stdout);
         let (output, raw) = validate_strict(&handle).await;
-        assert!(matches!(
-            output,
-            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
-        ));
+        assert_eq!(
+            invalid_cause(output),
+            AgentRunOutputInvalidCause::CliRecordRejected {
+                rejection: AgentToolingRejection::StreamRejected
+            }
+        );
         assert!(raw.is_none());
     })
     .await
@@ -1613,11 +1686,358 @@ async fn strict_output_of_required_records_above_text_budget_is_refused() {
         assert!(stdout.len() > MAX_AGENT_RUN_TEXT_BYTES);
         let handle = send_strict_stream(SECOND_RUN_BYTE, stdout);
         let (output, raw) = validate_strict(&handle).await;
-        assert!(matches!(
-            output,
-            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
-        ));
+        assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::TextBudget);
         assert!(raw.is_none());
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+fn invalid_cause<T>(result: Result<T>) -> AgentRunOutputInvalidCause {
+    match result {
+        Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => *cause,
+        Err(error) => panic!("expected invalid output, got {error}"),
+        Ok(_) => panic!("expected invalid output, got validated output"),
+    }
+}
+
+fn refusal_message<T>(result: &Result<T>) -> String {
+    match result {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("expected invalid output, got validated output"),
+    }
+}
+
+fn stdout_frame(sequence: u64, bytes: &[u8]) -> SessionEvent {
+    SessionEvent::Stdout {
+        sequence,
+        bytes: EventBytes::try_from(bytes.to_vec()).expect("stdout frame"),
+    }
+}
+
+fn stderr_frame(sequence: u64, bytes: &[u8]) -> SessionEvent {
+    SessionEvent::Stderr {
+        sequence,
+        bytes: EventBytes::try_from(bytes.to_vec()).expect("stderr frame"),
+    }
+}
+
+fn exit_frame(sequence: u64) -> SessionEvent {
+    SessionEvent::Exited { sequence, outcome: GuestExit::Code { code: EXIT_CODE } }
+}
+
+async fn validate_frames(
+    frames: Vec<SessionEvent>,
+) -> Result<shared_types::agent_runtime::AgentRunOutput> {
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    tokio::spawn(async move {
+        for frame in frames {
+            sender.send(frame).await.expect("send frame");
+        }
+    });
+    let mut stream = handle.take_output().await.expect("stream");
+    validate_runner_output(handle.run_id(), &mut stream).await
+}
+
+#[tokio::test]
+async fn unvalidated_egress_host_without_store_does_not_leak() {
+    let host = EgressHost::try_from(UNTRUSTED_EGRESS_HOST.to_owned()).expect("guest host");
+    let output = validate_frames(vec![
+        SessionEvent::EgressDenied {
+            sequence: FIRST_SEQUENCE,
+            host,
+            reason: EgressDenyReason::HostNotAllowed,
+        },
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(
+        invalid_cause(output),
+        AgentRunOutputInvalidCause::EgressDenied { host: INVALID_EGRESS_HOST.to_owned() }
+    );
+    assert!(!message.contains(UNTRUSTED_EGRESS_HOST));
+}
+
+#[tokio::test]
+async fn stderr_above_text_budget_names_the_stderr_budget() {
+    let stderr = vec![b'e'; MAX_AGENT_RUN_TEXT_BYTES];
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+        stderr_frame(SECOND_SEQUENCE, &stderr),
+        exit_frame(THIRD_SEQUENCE),
+    ])
+    .await;
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::StderrBudget);
+}
+
+#[tokio::test]
+async fn guest_output_truncation_names_the_dropped_byte_count() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+        SessionEvent::OutputTruncated {
+            sequence: SECOND_SEQUENCE,
+            dropped_bytes: DROPPED_OUTPUT_BYTES,
+        },
+        exit_frame(THIRD_SEQUENCE),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(
+        invalid_cause(output),
+        AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes: DROPPED_OUTPUT_BYTES }
+    );
+    assert!(message.contains(&DROPPED_OUTPUT_BYTES.to_string()));
+}
+
+#[tokio::test]
+async fn guest_frame_limit_names_the_frame_limit() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+        SessionEvent::OutputFrameLimitExceeded { sequence: SECOND_SEQUENCE },
+        exit_frame(THIRD_SEQUENCE),
+    ])
+    .await;
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
+async fn first_observed_cause_is_kept() {
+    let output = validate_frames(vec![
+        SessionEvent::OutputFrameLimitExceeded { sequence: FIRST_SEQUENCE },
+        SessionEvent::OutputTruncated {
+            sequence: SECOND_SEQUENCE,
+            dropped_bytes: DROPPED_OUTPUT_BYTES,
+        },
+        exit_frame(THIRD_SEQUENCE),
+    ])
+    .await;
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
+async fn guest_protocol_error_after_truncation_reports_truncation() {
+    let output = validate_frames(vec![
+        SessionEvent::OutputTruncated {
+            sequence: FIRST_SEQUENCE,
+            dropped_bytes: DROPPED_OUTPUT_BYTES,
+        },
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(
+        invalid_cause(output),
+        AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes: DROPPED_OUTPUT_BYTES }
+    );
+    assert!(message.contains(&DROPPED_OUTPUT_BYTES.to_string()));
+}
+
+#[tokio::test]
+async fn guest_protocol_error_after_frame_limit_reports_frame_limit() {
+    let output = validate_frames(vec![
+        SessionEvent::OutputFrameLimitExceeded { sequence: FIRST_SEQUENCE },
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+    ])
+    .await;
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
+async fn plain_text_session_line_passes_through_without_strict_records() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, PLAIN_SESSION_STDOUT_LINE),
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await
+    .expect("plain text output");
+    assert_eq!(output.text().as_str().as_bytes(), PLAIN_SESSION_STDOUT_LINE);
+    assert_eq!(output.terminal(), RunTerminal::Completed);
+}
+
+#[tokio::test]
+async fn non_strict_session_assignment_is_rejected_without_leaking_the_value() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, PLAIN_SESSION_ASSIGNMENT_LINE),
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::BoundedTextRejected);
+    assert!(!message.contains(SESSION_ASSIGNMENT_SECRET));
+}
+
+#[tokio::test]
+async fn stream_loss_preserves_the_observed_invalid_cause() {
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender
+        .send(SessionEvent::OutputFrameLimitExceeded { sequence: FIRST_SEQUENCE })
+        .await
+        .expect("invalid frame");
+    drop(sender);
+    let mut stream = handle.take_output().await.expect("stream");
+    let result =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, false, None).await;
+    assert_eq!(invalid_cause(result), AgentRunOutputInvalidCause::FrameLimitExceeded);
+}
+
+#[tokio::test]
+async fn non_utf8_stdout_names_stdout() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, INVALID_UTF8_BYTES),
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await;
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::StdoutNotUtf8);
+}
+
+#[tokio::test]
+async fn non_utf8_stderr_names_stderr() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, FIRST_FAKE_OUTPUT),
+        stderr_frame(SECOND_SEQUENCE, INVALID_UTF8_BYTES),
+        exit_frame(THIRD_SEQUENCE),
+    ])
+    .await;
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::StderrNotUtf8);
+}
+
+#[tokio::test]
+async fn bounded_text_rejection_is_named_without_output_text() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, CONTROL_CHARACTER_OUTPUT),
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::BoundedTextRejected);
+    assert!(message.contains(&AgentRunOutputInvalidCause::BoundedTextRejected.to_string()));
+    assert!(!message.contains(CONTROL_CHARACTER_MARKER));
+}
+
+#[tokio::test]
+async fn oversized_cli_record_names_the_record_limit() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        for newline in [false, true] {
+            let mut stdout =
+                format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n")
+                    .into_bytes();
+            stdout.extend(std::iter::repeat_n(
+                OVERSIZED_RECORD_BYTE,
+                agents::MAX_CLI_STREAM_EVENT_BYTES + 1,
+            ));
+            if newline {
+                stdout.push(b'\n');
+            }
+            let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
+            let (output, raw) = validate_strict(&handle).await;
+            assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::CliRecordTooLarge);
+            assert!(raw.is_none());
+        }
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn malformed_cli_record_names_malformed_without_record_text() {
+    let mut stdout =
+        format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n")
+            .into_bytes();
+    stdout.extend_from_slice(MALFORMED_CLI_RECORD.as_bytes());
+    stdout.push(b'\n');
+    let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
+    let (output, raw) = validate_strict(&handle).await;
+    let message = refusal_message(&output);
+    assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::CliRecordMalformed);
+    assert!(!message.contains(MALFORMED_CLI_RECORD));
+    assert!(raw.is_none());
+}
+
+#[tokio::test]
+async fn unknown_top_level_cli_event_is_typed_before_and_after_compaction() {
+    let plan = codex_plan_stdout();
+    let start = plan.iter().position(|byte| *byte == b'\n').expect("start record") + 1;
+    let terminal_start =
+        plan[..plan.len() - 1].iter().rposition(|byte| *byte == b'\n').expect("terminal record")
+            + 1;
+    assert!(terminal_start > MAX_AGENT_RUN_TEXT_BYTES);
+    let sha256: String = Sha256::digest(UNKNOWN_TOP_LEVEL_RECORD.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    for compacted in [false, true] {
+        let insertion = if compacted { terminal_start } else { start };
+        let mut stdout = plan[..insertion].to_vec();
+        stdout.extend_from_slice(UNKNOWN_TOP_LEVEL_RECORD.as_bytes());
+        stdout.push(b'\n');
+        if compacted {
+            stdout.extend_from_slice(&plan[insertion..]);
+        } else {
+            stdout.extend_from_slice(b"{\"type\":\"turn.completed\"}\n");
+        }
+        let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
+        let (output, raw) = validate_strict(&handle).await;
+        let message = refusal_message(&output);
+        assert_eq!(
+            invalid_cause(output),
+            AgentRunOutputInvalidCause::CliEventUnknown { sha256: sha256.clone() }
+        );
+        assert!(message.contains(&sha256));
+        assert!(!message.contains(UNKNOWN_TOP_LEVEL_RECORD));
+        assert!(raw.is_none());
+    }
+}
+
+#[test]
+fn oversized_guest_serial_tail_names_its_bound() {
+    let run_id = AgentRunId::from_bytes([FIRST_RUN_BYTE; 16]);
+    let tail = vec![b'x'; agents::microvm::backend::CONSOLE_TAIL_BYTES + 1];
+    let result = validate_guest_serial_tail(run_id, &tail);
+    assert_eq!(invalid_cause(result), AgentRunOutputInvalidCause::GuestSerialTailTooLarge);
+}
+
+#[tokio::test]
+async fn unknown_cli_event_names_its_digest_without_raw_bytes() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let plan = codex_plan_stdout();
+        let start = plan.iter().position(|byte| *byte == b'\n').expect("start record") + 1;
+        let mut stdout = plan[..start].to_vec();
+        stdout.extend_from_slice(UNKNOWN_ITEM_RECORD.as_bytes());
+        stdout.push(b'\n');
+        stdout.extend_from_slice(&plan[start..]);
+        let handle = send_strict_stream(FIRST_RUN_BYTE, stdout);
+        let (output, raw) = validate_strict(&handle).await;
+        let message = refusal_message(&output);
+        let sha256: String = Sha256::digest(UNKNOWN_ITEM_RECORD.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            invalid_cause(output),
+            AgentRunOutputInvalidCause::CliEventUnknown { sha256: sha256.clone() }
+        );
+        assert!(message.contains(&sha256));
+        assert!(!message.contains(UNKNOWN_ITEM_MARKER));
+        assert!(raw.is_none());
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn unredactable_session_metadata_names_redaction() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let handle = send_strict_stream_with_stderr(
+            FIRST_RUN_BYTE,
+            codex_plan_stdout(),
+            UNREDACTABLE_STDERR_LINE.to_vec(),
+            usize::MAX,
+        );
+        let mut stream: RunnerOutputStream = handle.take_output().await.expect("stream");
+        let result =
+            validate_runner_output_with_limit(handle.run_id(), &mut stream, true, true, None).await;
+        assert_eq!(invalid_cause(result), AgentRunOutputInvalidCause::SessionRedactionFailed);
     })
     .await
     .expect("test operation deadline");

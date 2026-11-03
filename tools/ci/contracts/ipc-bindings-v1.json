@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "b792e1bfaa58228bb584b5e7990171ac9c7a66fb",
-  "commandCount": 424,
+  "baselineCommit": "99849d46c45642e4cff6692b423db1947f7baf50",
+  "commandCount": 429,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -29,6 +29,12 @@
     "parse_flow_yaml",
     "render_flow_yaml",
     "simulate_flow",
+    "programme_list_questions",
+    "programme_ask",
+    "programme_answer",
+    "programme_reopen",
+    "programme_resolve_suggestion",
+    "programme_set_agent_questions_enabled",
     "send_bus_message",
     "get_gui_bus_principal",
     "get_bus_mailbox_mode",
@@ -151,7 +157,6 @@
     "reorder_saved_pr_views",
     "preview_saved_pr_view_matches",
     "list_saved_pr_view_matches",
-    "programme_show",
     "save_review_draft",
     "delete_draft_comment",
     "discard_review_draft",
@@ -428,6 +433,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 304407,
-  "sha256": "b522106c9499a39e6cbde4b4c57c502cfbccd5d0466ac258ef5db3a0749a128d"
+  "byteLength": 304607,
+  "sha256": "1636ece7a391e2a9b1af1e4aaf3faeb98ba6cf8febc44fe8f41845f864c1dca9"
 }

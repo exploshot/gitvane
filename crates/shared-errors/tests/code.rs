@@ -265,6 +265,45 @@ fn programme_rejections_have_distinct_registered_codes_and_classes() {
             "programme_critical_path_overflow",
             ErrorClass::InvalidInput,
         ),
+        (ProgrammeRejection::PullRequestNotFound, "programme_pr_not_found", ErrorClass::NotFound),
+        (
+            ProgrammeRejection::AmbiguousPullRequestKey,
+            "programme_pr_key_ambiguous",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::QuestionNotFound,
+            "programme_question_not_found",
+            ErrorClass::NotFound,
+        ),
+        (
+            ProgrammeRejection::StaleQuestionHash,
+            "programme_stale_question_hash",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::InvalidQuestion,
+            "programme_invalid_question",
+            ErrorClass::InvalidInput,
+        ),
+        (ProgrammeRejection::InvalidOption, "programme_invalid_option", ErrorClass::InvalidInput),
+        (ProgrammeRejection::InvalidState, "programme_invalid_state", ErrorClass::Conflict),
+        (
+            ProgrammeRejection::AgentSuggestionsDisabled,
+            "programme_agent_suggestions_disabled",
+            ErrorClass::Refused,
+        ),
+        (
+            ProgrammeRejection::DuplicateQuestion,
+            "programme_duplicate_question",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::RandomUnavailable,
+            "programme_random_unavailable",
+            ErrorClass::Unavailable,
+        ),
+        (ProgrammeRejection::InvalidClock, "programme_invalid_clock", ErrorClass::InvalidInput),
     ];
     let registered_count = ERROR_CODES.iter().filter(|code| code.starts_with("programme_")).count();
     assert!(registered_count > 0);

@@ -17,8 +17,8 @@ EXPECTED_MODULES = {
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 57),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 88),
-    'crates/cli': ('cli', 84),
+    'crates/workspace-runtime': ('workspace-runtime', 89),
+    'crates/cli': ('cli', 85),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
@@ -27,7 +27,7 @@ MIN_PATH_MODULES = 500
 MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 24
 AGENTS_INTEGRATION_MODULE_FILES = 17
-EXPECTED_AGENT_ROOT_FILES = 16
+EXPECTED_AGENT_ROOT_FILES = 17
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
@@ -40,6 +40,18 @@ REPIN_SPEC.loader.exec_module(repin)
 
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
+    def test_store_migration_directory_count_and_reserved_versions(self):
+        directories = sorted(
+            path for path in (ROOT / 'crates/store/migrations').iterdir()
+            if path.is_dir() and path.name[:14].isdigit()
+        )
+        self.assertGreater(len(directories), 0)
+        self.assertEqual(len(directories), population.EXPECTED_MIGRATION_DIRECTORIES)
+        versions = [int(path.name[:14]) for path in directories]
+        self.assertEqual(len(set(versions)), len(directories))
+        self.assertEqual(max(versions), 128)
+        self.assertEqual(sorted(set(range(1, max(versions) + 1)) - set(versions)), [90, 127])
+
     def test_gitlab_token_scope_map_tests_are_in_the_pinned_core_target(self):
         tests = ROOT / 'crates/gitvane-core/tests'
         module_names = repin.source_tests(tests / 'gitlab_token_scope_map.rs')

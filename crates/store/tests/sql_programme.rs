@@ -1,3 +1,4 @@
+use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_errors::{Error, ProgrammeRejection};
@@ -12,16 +13,17 @@ use shared_types::programme::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
-    save_programme, sql_schema,
+    save_programme, save_programme_at_revision, sql_schema,
 };
 
-use crate::sql_support::{open_in, scratch, user_table_names};
+use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
 
 const PROGRAMME_ID: &str = "programme-1";
 const FIRST_PR_ID: &str = "pr-1";
 const SECOND_PR_ID: &str = "pr-2";
 const VERSION: &str = "00000000000125";
-const CONTRACT_VERSION: &str = "00000000000126";
+const QUESTION_VERSION: &str = "00000000000126";
+const CONTRACT_VERSION: &str = "00000000000128";
 const TABLES: [&str; 9] = [
     "programme",
     "programme_group",
@@ -98,6 +100,7 @@ fn fixture() -> ProgrammeSnapshot {
             revision: 3,
             content_hash: hash('a'),
             repository_ids: vec!["missing-repository".to_owned()],
+            agent_questions_enabled: false,
             created_at_ms: 1,
             updated_at_ms: 2,
         },
@@ -287,6 +290,9 @@ fn programme_migration_up_and_down_restores_the_table_set() {
     assert_eq!(present, TABLES.len());
     let contract_reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(contract_reverted.to_string(), CONTRACT_VERSION);
+    let question_reverted =
+        connection.revert_last_migration(MIGRATIONS).expect("revert question migration");
+    assert_eq!(question_reverted.to_string(), QUESTION_VERSION);
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert programme migration");
     assert_eq!(reverted.to_string(), VERSION);
@@ -298,6 +304,9 @@ fn programme_migration_up_and_down_restores_the_table_set() {
     assert!(offenders.is_empty(), "programme tables survived down migration: {offenders:?}");
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply programme migration");
     assert_eq!(reapplied.to_string(), VERSION);
+    let question_reapplied =
+        connection.run_next_migration(MIGRATIONS).expect("reapply question migration");
+    assert_eq!(question_reapplied.to_string(), QUESTION_VERSION);
     let contract_reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply contract");
     assert_eq!(contract_reapplied.to_string(), CONTRACT_VERSION);
     let restored = user_table_names(&mut connection);
@@ -323,6 +332,79 @@ fn programme_contract_migration_preserves_approval_bindings() {
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.approvals.len(), 1);
     assert_eq!(loaded.approvals, expected.approvals);
+}
+
+#[test]
+fn programme_contract_migrates_existing_phase4_rows() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, QUESTION_VERSION);
+    let applied = connection.applied_migrations().expect("applied migrations at phase4 version");
+    assert!(!applied.is_empty());
+    assert_eq!(applied.last().expect("phase4 migration").to_string(), QUESTION_VERSION);
+    connection
+        .batch_execute(
+            r#"
+            INSERT INTO programme (id, title, revision, content_hash, repository_ids_json, created_at_ms, updated_at_ms)
+            VALUES ('programme-1', 'Release', 1, 'programme-hash', '["missing-repository"]', 1, 2);
+            INSERT INTO programme_group (id, programme_id, label, sort_order)
+            VALUES ('group-1', 'programme-1', 'Foundation', 0);
+            INSERT INTO programme_pr (id, programme_id, key, local_branch_ref, repository_id, group_id, title, status, ci, content_hash, steps_json, verify_checks_json, size, updated_at_ms)
+            VALUES ('pr-1', 'programme-1', 'local-one', 'refs/heads/local-one', 'missing-repository', 'group-1', 'First', 'waits-you', 'unknown', 'first-hash', '[]', '[]', 'S', 2);
+            INSERT INTO programme_pr (id, programme_id, key, local_branch_ref, repository_id, group_id, title, status, ci, content_hash, steps_json, verify_checks_json, size, updated_at_ms)
+            VALUES ('pr-2', 'programme-1', 'local-two', 'refs/heads/local-two', 'missing-repository', 'group-1', 'Second', 'not-started', 'unknown', 'second-hash', '[]', '[]', 'S', 2);
+            INSERT INTO programme_dependency (programme_id, from_pr_id, to_pr_id, kind, evidence)
+            VALUES ('programme-1', 'pr-1', 'pr-2', 'production', 'existing edge');
+            INSERT INTO programme_question (id, programme_id, pr_id, prompt, options_json, recommended_option_id, required, content_hash, state)
+            VALUES ('question-1', 'programme-1', 'pr-1', 'Ship?', '[{"id":"yes","label":"Yes"}]', 'yes', 1, 'question-hash', 'answered');
+            INSERT INTO programme_decision (question_id, option_id, answered_by, answered_at_ms, question_content_hash)
+            VALUES ('question-1', 'yes', 'reviewer', 3, 'question-hash');
+            INSERT INTO programme_approval (pr_id, approved_content_hash, approved_by, approved_at_ms, decision_ids_json)
+            VALUES ('pr-1', 'first-hash', 'reviewer', 4, '["question-1"]');
+            "#,
+        )
+        .expect("phase4 rows");
+    assert_eq!(
+        sql_schema::programme_question::table
+            .count()
+            .get_result::<i64>(&mut connection)
+            .expect("question count"),
+        1
+    );
+    assert_eq!(
+        sql_schema::programme_dependency::table
+            .count()
+            .get_result::<i64>(&mut connection)
+            .expect("dependency count"),
+        1
+    );
+    assert_eq!(
+        sql_schema::programme_approval::table
+            .count()
+            .get_result::<i64>(&mut connection)
+            .expect("approval count"),
+        1
+    );
+    let migrated = connection.run_pending_migrations(MIGRATIONS).expect("pending migrations");
+    assert!(!migrated.is_empty());
+    assert_eq!(migrated.last().expect("contract migration").to_string(), CONTRACT_VERSION);
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("upgraded store");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert!(!loaded.questions.is_empty());
+    assert_eq!(loaded.questions.len(), 1);
+    assert_eq!(loaded.questions[0].state, ProgrammeQuestionState::Answered);
+    assert_eq!(loaded.questions[0].source, ProgrammeQuestionSource::Manual);
+    assert!(!loaded.dependencies.is_empty());
+    assert_eq!(loaded.dependencies.len(), 1);
+    assert!(loaded.dependencies[0].id.starts_with("edge:"));
+    assert_eq!(loaded.dependencies[0].evidence.as_deref(), Some("existing edge"));
+    assert!(!loaded.approvals.is_empty());
+    assert_eq!(loaded.approvals.len(), 1);
+    assert_eq!(loaded.approvals[0].decisions.len(), 1);
+    assert_eq!(loaded.approvals[0].decisions[0].question_id, "question-1");
+    assert_eq!(loaded.approvals[0].decisions[0].option_id, "yes");
+    assert_eq!(loaded.approvals[0].decisions[0].question_content_hash, "question-hash");
 }
 
 #[test]
@@ -433,6 +515,64 @@ fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
 }
 
 #[test]
+fn cross_repository_stack_is_refused_but_other_dependency_kinds_are_saved() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.programme.repository_ids.push("other-repository".to_owned());
+    snapshot.prs[1].repository_id = "other-repository".to_owned();
+    snapshot.dependencies[0].kind = ProgrammeDependencyKind::Production;
+    save_programme(&store, snapshot.clone(), None).expect("cross-repository production dependency");
+    snapshot.dependencies[0].kind = ProgrammeDependencyKind::Relates;
+    let previous_revision = snapshot.programme.revision;
+    snapshot.programme.revision += 1;
+    save_programme_at_revision(&store, snapshot.clone(), previous_revision)
+        .expect("cross-repository related dependency");
+    let mut invalid = snapshot.clone();
+    invalid.dependencies[0].kind = ProgrammeDependencyKind::Stack;
+    assert!(matches!(
+        save_programme(&store, invalid, Some(snapshot.programme.revision)),
+        Err(shared_errors::Error::Programme {
+            reason: shared_errors::ProgrammeRejection::CrossRepositoryStack { .. },
+        })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.dependencies.len(), 1);
+    assert_eq!(loaded, snapshot);
+}
+
+#[test]
+fn programme_repository_becomes_unavailable_when_its_git_directory_disappears() {
+    let directory = scratch();
+    let git_directory = directory.path().join("repository.git");
+    std::fs::create_dir(&git_directory).expect("git directory");
+    let mut connection = open_in(directory.path());
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir
+                .eq(git_directory.to_str().expect("git directory path")),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture(), None).expect("save");
+    let present = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(present.prs.len(), 2);
+    assert!(
+        present.prs.iter().all(|pr| pr.repository_state == ProgrammeRepositoryState::Available)
+    );
+    std::fs::remove_dir(&git_directory).expect("remove git directory");
+    let missing = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
+    assert_eq!(missing.prs.len(), 2);
+    assert!(missing.prs.iter().all(|pr| pr.repository_state == missing_repository()));
+}
+
+#[test]
 fn delete_programme_cascades_to_its_children() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -481,4 +621,25 @@ fn repository_row_with_missing_checkout_is_unavailable() {
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.prs.len(), 2);
     assert!(loaded.prs.iter().all(|pr| pr.repository_state == missing_repository()));
+}
+
+#[test]
+fn programme_revision_compare_and_save_refuses_stale_writes() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let snapshot = fixture();
+    save_programme(&store, snapshot.clone(), None).expect("save");
+    let mut updated = snapshot.clone();
+    updated.programme.revision = 4;
+    save_programme_at_revision(&store, updated.clone(), 3).expect("compare and save");
+    let mut stale = snapshot;
+    stale.programme.revision = 5;
+    assert!(matches!(
+        save_programme_at_revision(&store, stale, 3),
+        Err(shared_errors::Error::Programme {
+            reason: shared_errors::ProgrammeRejection::StaleRevision { .. },
+        })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.programme.revision, 4);
 }

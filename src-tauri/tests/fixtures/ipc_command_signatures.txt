@@ -24,6 +24,12 @@ async validateFlow(definition: FlowDefinition) : Promise<Result<null, IpcError>>
 async parseFlowYaml(yaml: string) : Promise<Result<FlowDefinition, IpcError>> {
 async renderFlowYaml(definition: FlowDefinition) : Promise<Result<string, IpcError>> {
 async simulateFlow(id: string, choices: { [key in string]: string }) : Promise<Result<FlowSimulation, IpcError>> {
+async programmeListQuestions(programmeId: string, prId: string | null) : Promise<Result<ProgrammeQuestionList, IpcError>> {
+async programmeAsk(request: ProgrammeAskRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
+async programmeAnswer(request: ProgrammeAnswerRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
+async programmeReopen(request: ProgrammeQuestionTransitionRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
+async programmeResolveSuggestion(request: ProgrammeSuggestionResolutionRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
+async programmeSetAgentQuestionsEnabled(request: ProgrammeAgentQuestionsRequest) : Promise<Result<ProgrammeQuestionList, IpcError>> {
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {

@@ -6,7 +6,7 @@ use shared_errors::Error;
 use store::{MIGRATIONS, SQL_TABLE_NAMES, open_migrated, sql_database_path};
 
 use crate::sql_support::{
-    EMBEDDED_MIGRATION_COUNT, LATEST_MIGRATION_VERSION, RESERVED_MIGRATION_VERSION,
+    EMBEDDED_MIGRATION_COUNT, LATEST_MIGRATION_VERSION, RESERVED_MIGRATION_VERSIONS,
     applied_migration_versions, catalog, migration_number, open_in, scratch, user_table_names,
 };
 
@@ -68,7 +68,7 @@ fn migration_versions_are_unique() {
 }
 
 #[test]
-fn migration_inventory_has_only_the_reserved_version_90_gap() {
+fn migration_inventory_has_only_the_reserved_version_90_and_127_gaps() {
     let directories = migration_directories();
     assert_eq!(directories.len(), EMBEDDED_MIGRATION_COUNT);
     let versions: Vec<usize> =
@@ -77,7 +77,7 @@ fn migration_inventory_has_only_the_reserved_version_90_gap() {
     assert_eq!(versions.iter().copied().max(), Some(LATEST_MIGRATION_VERSION));
     let missing: Vec<usize> =
         (1..=LATEST_MIGRATION_VERSION).filter(|version| !versions.contains(version)).collect();
-    assert_eq!(missing, [RESERVED_MIGRATION_VERSION]);
+    assert_eq!(missing, RESERVED_MIGRATION_VERSIONS);
 }
 
 #[test]

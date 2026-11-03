@@ -37,8 +37,8 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
-    ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
+    AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
+    AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
@@ -622,14 +622,19 @@ fn guest_serial_artifact(
     let Some(bytes) = handle.console_tail()? else {
         return Ok(None);
     };
-    if bytes.len() > agents::microvm::backend::CONSOLE_TAIL_BYTES {
-        return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
-    }
+    validate_guest_serial_tail(run_id, &bytes)?;
     Ok(Some(AgentArtifactWriteInput {
         kind: slot.serial_artifact_kind.clone(),
         bytes,
         created_at_ms: now_ms()?,
     }))
+}
+
+pub fn validate_guest_serial_tail(run_id: AgentRunId, bytes: &[u8]) -> Result<()> {
+    if bytes.len() > agents::microvm::backend::CONSOLE_TAIL_BYTES {
+        return Err(output_invalid(run_id, AgentRunOutputInvalidCause::GuestSerialTailTooLarge));
+    }
+    Ok(())
 }
 
 fn cli_session_value_start(text: &str) -> Option<usize> {
@@ -1366,11 +1371,31 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRun> {
-        let artifacts =
-            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
-                .await?;
-        self.terminal_transition_with_artifacts(current, RunTransition::Failed(failure), artifacts)
-            .await
+        let (failure, artifacts) =
+            match failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
+                .await
+            {
+                Ok(artifacts) => (failure, artifacts),
+                Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+                    let failure = match failure {
+                        existing @ RunFailure::OutputInvalid { .. } => existing,
+                        _ => RunFailure::OutputInvalid { cause },
+                    };
+                    (failure, None)
+                }
+                Err(error) => return Err(error),
+            };
+        let run = self
+            .terminal_transition_with_artifacts(
+                current,
+                RunTransition::Failed(failure.clone()),
+                artifacts,
+            )
+            .await?;
+        if let RunFailure::OutputInvalid { cause } = failure {
+            eprintln!("agent run {} output invalid: {cause}", current.run.run_id);
+        }
+        Ok(run)
     }
 
     async fn retry_terminal_failure_transition(
@@ -1450,16 +1475,41 @@ impl RunServices {
             return Err(persistence());
         }
         let stop = self.stop_terminal_guest(current, entry).await?;
-        let artifacts = if matches!(
-            stop.as_ref().map(RunnerStopReport::verdict),
-            Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-                code: SUCCESS_GUEST_EXIT_CODE
-            })))
-        ) {
+        let invalid_cause = {
+            let output = entry.output_slot.value.lock().await;
+            match output.as_ref() {
+                Some(Err(Error::AgentRun {
+                    reason: AgentRunError::OutputInvalid { cause, .. },
+                })) => Some(cause.clone()),
+                _ => None,
+            }
+        };
+        let artifacts = if invalid_cause.is_none()
+            && matches!(
+                stop.as_ref().map(RunnerStopReport::verdict),
+                Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    code: SUCCESS_GUEST_EXIT_CODE
+                })))
+            ) {
             None
         } else {
-            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id).await?
+            match failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
+                .await
+            {
+                Ok(artifacts) => artifacts,
+                Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+                    let cause = match invalid_cause {
+                        Some(first) => first,
+                        None => cause,
+                    };
+                    return self.settle_output_invalid(current, cause, None).await;
+                }
+                Err(error) => return Err(error),
+            }
         };
+        if let Some(cause) = invalid_cause {
+            return self.settle_output_invalid(current, cause, artifacts).await;
+        }
         entry
             .lifecycle
             .settle_with_failure_artifacts(
@@ -1471,6 +1521,22 @@ impl RunServices {
                 artifacts,
             )
             .await
+    }
+
+    async fn settle_output_invalid(
+        &self,
+        current: &AgentRunRecord,
+        cause: Box<AgentRunOutputInvalidCause>,
+        artifacts: Option<(PathBuf, Vec<AgentArtifactWriteInput>)>,
+    ) -> Result<AgentRunRecord> {
+        self.terminal_transition_with_artifacts(
+            current,
+            RunTransition::Failed(RunFailure::OutputInvalid { cause: cause.clone() }),
+            artifacts,
+        )
+        .await?;
+        eprintln!("agent run {} output invalid: {cause}", current.run.run_id);
+        self.store.get_agent_run(current.run.run_id).await
     }
 
     async fn fail_running_inbox_delivery(
@@ -3891,11 +3957,7 @@ impl RunServices {
                         return;
                     };
                     let terminal_confirmed = terminal_result.is_ok() || inbox_failure.is_some();
-                    if terminal_confirmed
-                        && inbox_failure.is_none()
-                        && (entry.account_lease.is_some()
-                            || entry.handle.isolation() == IsolationClass::MicroVm)
-                    {
+                    if terminal_confirmed && inbox_failure.is_none() {
                         loop {
                             let notified = terminal_slot.notify.notified();
                             tokio::pin!(notified);
@@ -4341,6 +4403,9 @@ impl RunServices {
                             Err(error) => {
                                 eprintln!("agent run session unavailable: {error}");
                                 let failure = match error.root_cause() {
+                                    Error::AgentRun {
+                                        reason: AgentRunError::OutputInvalid { cause, .. },
+                                    } => RunFailure::OutputInvalid { cause: cause.clone() },
                                     Error::MicroVmRefused {
                                         reason: MicroVmRefusal::UserLayerBaseIncompatible,
                                         ..
@@ -5372,10 +5437,14 @@ impl RunServices {
 
     async fn read_failed_output_or_reference(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
         let _dispatch = self.dispatch_lock.lock().await;
-        if self.store.get_agent_run(run_id).await?.run.state != RunState::Failed {
+        let run = self.store.get_agent_run(run_id).await?.run;
+        if run.state != RunState::Failed {
             return Err(run_error(AgentRunError::ArtifactReferenceRequired {
                 run_id: run_id.to_hex(),
             }));
+        }
+        if let Some(RunFailure::OutputInvalid { cause }) = run.failure {
+            return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex(), cause }));
         }
         drop(_dispatch);
         let no_output = || run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() });
@@ -5387,7 +5456,7 @@ impl RunServices {
             return Err(no_output());
         };
         let text = BoundedText::new(text)
-            .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+            .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))?;
         AgentRunOutput::new(text, Vec::new(), RunTerminal::Failed)
     }
 
@@ -7011,44 +7080,63 @@ pub async fn record_egress_allowed(
         .await
 }
 
-fn append_within_text_budget(
-    run_id: AgentRunId,
-    stdout: &mut Vec<u8>,
-    reserved: usize,
-    bytes: &[u8],
-) -> Result<()> {
+type OutputCheck = std::result::Result<(), AgentRunOutputInvalidCause>;
+
+fn output_invalid(run_id: AgentRunId, cause: AgentRunOutputInvalidCause) -> Error {
+    run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex(), cause: Box::new(cause) })
+}
+
+fn observe_cause(observed: &mut Option<AgentRunOutputInvalidCause>, check: OutputCheck) {
+    if observed.is_none() {
+        *observed = check.err();
+    }
+}
+
+fn append_within_text_budget(stdout: &mut Vec<u8>, reserved: usize, bytes: &[u8]) -> OutputCheck {
     let length =
         stdout.len().checked_add(reserved).and_then(|length| length.checked_add(bytes.len()));
     if !length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
-        return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+        return Err(AgentRunOutputInvalidCause::TextBudget);
     }
     stdout.extend_from_slice(bytes);
     Ok(())
 }
 
+fn cli_record_cause(error: &Error, record: &[u8]) -> AgentRunOutputInvalidCause {
+    if let Some(sha256) = agents::unknown_cli_event_sha256(error, record) {
+        return AgentRunOutputInvalidCause::CliEventUnknown { sha256 };
+    }
+    if !serde_json::from_slice::<serde_json::Value>(record)
+        .is_ok_and(|value| value.get("type").and_then(serde_json::Value::as_str).is_some())
+    {
+        return AgentRunOutputInvalidCause::CliRecordMalformed;
+    }
+    if let Error::AgentTooling { reason } = error {
+        return AgentRunOutputInvalidCause::CliRecordRejected { rejection: *reason };
+    }
+    AgentRunOutputInvalidCause::CliRecordMalformed
+}
+
 fn retain_cli_record(
-    run_id: AgentRunId,
     stdout: &mut Vec<u8>,
     final_message: &mut Option<std::ops::Range<usize>>,
     sequence: &mut agents::CliRecordSequence,
     reserved: usize,
     record: &[u8],
-) -> Result<()> {
+) -> OutputCheck {
     let line = record.trim_ascii();
     if line.is_empty() {
         return Ok(());
     }
-    match sequence.push(line)? {
+    match sequence.push(line).map_err(|error| cli_record_cause(&error, line))? {
         agents::CliRecordRetention::Discardable => Ok(()),
-        agents::CliRecordRetention::Required => {
-            append_within_text_budget(run_id, stdout, reserved, record)
-        }
+        agents::CliRecordRetention::Required => append_within_text_budget(stdout, reserved, record),
         agents::CliRecordRetention::FinalMessage => {
             if let Some(superseded) = final_message.take() {
                 stdout.drain(superseded);
             }
             let start = stdout.len();
-            append_within_text_budget(run_id, stdout, reserved, record)?;
+            append_within_text_budget(stdout, reserved, record)?;
             *final_message = Some(start..stdout.len());
             Ok(())
         }
@@ -7056,60 +7144,78 @@ fn retain_cli_record(
 }
 
 struct CliRecordBuffer {
-    run_id: AgentRunId,
     pending: Vec<u8>,
     final_message: Option<std::ops::Range<usize>>,
     sequence: agents::CliRecordSequence,
     compacted: bool,
-    failed: bool,
+    failure: Option<AgentRunOutputInvalidCause>,
 }
 
 impl CliRecordBuffer {
-    fn new(run_id: AgentRunId) -> Self {
+    fn new() -> Self {
         Self {
-            run_id,
             pending: Vec::new(),
             final_message: None,
             sequence: agents::CliRecordSequence::new(),
             compacted: false,
-            failed: false,
+            failure: None,
         }
     }
 
-    fn push(&mut self, stdout: &mut Vec<u8>, reserved: usize, chunk: &[u8]) -> Result<()> {
-        if self.failed {
-            return Err(run_error(AgentRunError::OutputInvalid { run_id: self.run_id.to_hex() }));
+    fn push(&mut self, stdout: &mut Vec<u8>, reserved: usize, chunk: &[u8]) -> OutputCheck {
+        if let Some(failure) = &self.failure {
+            return Err(failure.clone());
         }
         let result = self.push_inner(stdout, reserved, chunk);
-        if result.is_err() {
+        if let Err(failure) = &result {
             self.pending.clear();
-            self.failed = true;
+            self.failure = Some(failure.clone());
         }
         result
     }
 
-    fn compact(&mut self, stdout: &mut Vec<u8>, reserved: usize) -> Result<()> {
+    fn compact(&mut self, stdout: &mut Vec<u8>, reserved: usize) -> OutputCheck {
         if !self.compacted {
             self.compacted = true;
             self.pending = std::mem::take(stdout);
+            self.sequence = agents::CliRecordSequence::new();
         }
         self.push(stdout, reserved, &[])
     }
 
-    fn push_inner(&mut self, stdout: &mut Vec<u8>, reserved: usize, chunk: &[u8]) -> Result<()> {
+    fn push_inner(&mut self, stdout: &mut Vec<u8>, reserved: usize, chunk: &[u8]) -> OutputCheck {
         if !self.compacted {
-            if append_within_text_budget(self.run_id, stdout, reserved, chunk).is_ok() {
+            if append_within_text_budget(stdout, reserved, chunk).is_ok() {
+                self.pending.extend_from_slice(chunk);
+                let mut consumed = 0;
+                while let Some(end) =
+                    self.pending[consumed..].iter().position(|byte| *byte == b'\n')
+                {
+                    if end > agents::MAX_CLI_STREAM_EVENT_BYTES {
+                        return Err(AgentRunOutputInvalidCause::CliRecordTooLarge);
+                    }
+                    let next = consumed + end + 1;
+                    let line = self.pending[consumed..next].trim_ascii();
+                    if !line.is_empty() {
+                        self.sequence.push(line).map_err(|error| cli_record_cause(&error, line))?;
+                    }
+                    consumed = next;
+                }
+                self.pending.drain(..consumed);
                 return Ok(());
             }
             self.compacted = true;
             self.pending = std::mem::take(stdout);
+            self.sequence = agents::CliRecordSequence::new();
         }
         self.pending.extend_from_slice(chunk);
         let mut consumed = 0;
         while let Some(end) = self.pending[consumed..].iter().position(|byte| *byte == b'\n') {
+            if end > agents::MAX_CLI_STREAM_EVENT_BYTES {
+                return Err(AgentRunOutputInvalidCause::CliRecordTooLarge);
+            }
             let next = consumed + end + 1;
             retain_cli_record(
-                self.run_id,
                 stdout,
                 &mut self.final_message,
                 &mut self.sequence,
@@ -7120,34 +7226,47 @@ impl CliRecordBuffer {
         }
         self.pending.drain(..consumed);
         if self.pending.len() > agents::MAX_CLI_STREAM_EVENT_BYTES {
-            return Err(run_error(AgentRunError::OutputInvalid { run_id: self.run_id.to_hex() }));
+            return Err(AgentRunOutputInvalidCause::CliRecordTooLarge);
         }
         Ok(())
     }
 
-    fn finish(&mut self, stdout: &mut Vec<u8>, reserved: usize, interrupted: bool) -> Result<()> {
-        if self.failed {
-            return Err(run_error(AgentRunError::OutputInvalid { run_id: self.run_id.to_hex() }));
+    fn finish(&mut self, stdout: &mut Vec<u8>, reserved: usize, interrupted: bool) -> OutputCheck {
+        if let Some(failure) = &self.failure {
+            return Err(failure.clone());
         }
         let record = std::mem::take(&mut self.pending);
         if record.is_empty() {
             return Ok(());
         }
-        if interrupted {
-            return append_within_text_budget(self.run_id, stdout, reserved, &record);
+        if !self.compacted {
+            if !interrupted {
+                let line = record.trim_ascii();
+                if !line.is_empty() {
+                    self.sequence.push(line).map_err(|error| cli_record_cause(&error, line))?;
+                }
+            }
+            return Ok(());
         }
-        retain_cli_record(
-            self.run_id,
-            stdout,
-            &mut self.final_message,
-            &mut self.sequence,
-            reserved,
-            &record,
-        )
+        if interrupted {
+            return append_within_text_budget(stdout, reserved, &record);
+        }
+        retain_cli_record(stdout, &mut self.final_message, &mut self.sequence, reserved, &record)
     }
 }
 
-fn redact_cli_metadata(run_id: AgentRunId, text: &str, remove_usage: bool) -> Result<String> {
+#[derive(Clone, Copy)]
+enum PlainTextLines {
+    Reject,
+    PassThrough,
+}
+
+fn redact_cli_metadata(
+    run_id: AgentRunId,
+    text: &str,
+    remove_usage: bool,
+    plain_text: PlainTextLines,
+) -> Result<String> {
     let mut redacted = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let record = line.trim_end_matches('\n');
@@ -7157,11 +7276,16 @@ fn redact_cli_metadata(run_id: AgentRunId, text: &str, remove_usage: bool) -> Re
             redacted.push_str(line);
             continue;
         }
-        let mut value: serde_json::Value = serde_json::from_str(record)
-            .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
-        let object = value
-            .as_object_mut()
-            .ok_or_else(|| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+        let redaction_failed =
+            || output_invalid(run_id, AgentRunOutputInvalidCause::SessionRedactionFailed);
+        let mut object = match (serde_json::from_str::<serde_json::Value>(record), plain_text) {
+            (Ok(serde_json::Value::Object(object)), _) => object,
+            (_, PlainTextLines::PassThrough) => {
+                redacted.push_str(line);
+                continue;
+            }
+            (_, PlainTextLines::Reject) => return Err(redaction_failed()),
+        };
         let mut removed = false;
         for field in CLI_SESSION_FIELDS {
             removed |= object.remove(field).is_some();
@@ -7170,9 +7294,7 @@ fn redact_cli_metadata(run_id: AgentRunId, text: &str, remove_usage: bool) -> Re
             removed |= object.remove(CLI_USAGE_FIELD).is_some();
         }
         if removed {
-            redacted.push_str(&serde_json::to_string(&value).map_err(|_| {
-                run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() })
-            })?);
+            redacted.push_str(&serde_json::to_string(&object).map_err(|_| redaction_failed())?);
             if line.ends_with('\n') {
                 redacted.push('\n');
             }
@@ -7248,8 +7370,8 @@ async fn validate_runner_output_until_stop(
     } = stop_signals;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let mut cli_records = CliRecordBuffer::new(run_id);
-    let mut invalid = false;
+    let mut cli_records = CliRecordBuffer::new();
+    let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut interrupted = false;
     let terminal = loop {
         let next = if let Some((stop_flag, stop_notify)) = stop_output {
@@ -7269,18 +7391,21 @@ async fn validate_runner_output_until_stop(
             Some(stream.recv().await)
         };
         let frame = match next {
-            None if invalid => {
-                return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
-            }
-            None if stdout.is_empty() && stderr.is_empty() => {
-                return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
-            }
             None => {
+                if let Some(cause) = invalid {
+                    return Err(output_invalid(run_id, cause));
+                }
+                if stdout.is_empty() && stderr.is_empty() {
+                    return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
+                }
                 interrupted = true;
                 break RunTerminal::Failed;
             }
             Some(Ok(Some(frame))) => frame,
             Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })) => {
+                if let Some(cause) = invalid.take() {
+                    return Err(output_invalid(run_id, cause));
+                }
                 if (!stdout.is_empty() || !stderr.is_empty())
                     && output_stop_observed(stop_output, await_stop_on_interruption).await
                 {
@@ -7292,6 +7417,9 @@ async fn validate_runner_output_until_stop(
                 }));
             }
             Some(Err(error)) => {
+                if let Some(cause) = invalid {
+                    return Err(output_invalid(run_id, cause));
+                }
                 if (!stdout.is_empty() || !stderr.is_empty())
                     && output_stop_observed(stop_output, await_stop_on_interruption).await
                 {
@@ -7307,9 +7435,9 @@ async fn validate_runner_output_until_stop(
                 let retained = if strict_cli_records {
                     cli_records.push(&mut stdout, stderr.len(), chunk.as_slice())
                 } else {
-                    append_within_text_budget(run_id, &mut stdout, stderr.len(), chunk.as_slice())
+                    append_within_text_budget(&mut stdout, stderr.len(), chunk.as_slice())
                 };
-                invalid |= retained.is_err();
+                observe_cause(&mut invalid, retained);
             }
             RunnerOutputFrame::Stderr(chunk) => {
                 if strict_cli_records
@@ -7319,7 +7447,7 @@ async fn validate_runner_output_until_stop(
                         .and_then(|length| length.checked_add(chunk.as_slice().len()))
                         .is_none_or(|length| length > MAX_AGENT_RUN_TEXT_BYTES)
                 {
-                    invalid |= cli_records.compact(&mut stdout, stderr.len()).is_err();
+                    observe_cause(&mut invalid, cli_records.compact(&mut stdout, stderr.len()));
                 }
                 let length = stdout
                     .len()
@@ -7331,20 +7459,36 @@ async fn validate_runner_output_until_stop(
                         tail.lock().await.extend_from_slice(chunk.as_slice());
                     }
                 } else {
-                    invalid = true;
+                    observe_cause(&mut invalid, Err(AgentRunOutputInvalidCause::StderrBudget));
                 }
             }
-            RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { .. }) => {
-                invalid = true
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { dropped_bytes }) => {
+                observe_cause(
+                    &mut invalid,
+                    Err(AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes }),
+                );
             }
             RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded) => {
-                invalid = true
+                observe_cause(&mut invalid, Err(AgentRunOutputInvalidCause::FrameLimitExceeded));
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason }) => {
+                validate_egress_denial_host(&host).map_err(|_| {
+                    output_invalid(
+                        run_id,
+                        AgentRunOutputInvalidCause::EgressDenied {
+                            host: INVALID_EGRESS_HOST.to_owned(),
+                        },
+                    )
+                })?;
                 if let Some(store) = &egress {
                     record_egress_denial(Arc::clone(store), run_id, &host, reason).await?;
                 }
-                invalid = true;
+                observe_cause(
+                    &mut invalid,
+                    Err(AgentRunOutputInvalidCause::EgressDenied {
+                        host: host.as_str().to_owned(),
+                    }),
+                );
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed {
                 host,
@@ -7385,20 +7529,15 @@ async fn validate_runner_output_until_stop(
             }
         }
     };
-    invalid |= cli_records.finish(&mut stdout, stderr.len(), interrupted).is_err();
-    if invalid {
-        return Ok((
-            Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() })),
-            None,
-            None,
-            None,
-        ));
+    observe_cause(&mut invalid, cli_records.finish(&mut stdout, stderr.len(), interrupted));
+    if let Some(cause) = invalid {
+        return Ok((Err(output_invalid(run_id, cause)), None, None, None));
     }
     let terminal = if interrupted { RunTerminal::Failed } else { terminal };
     let stdout = String::from_utf8(stdout)
-        .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+        .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::StdoutNotUtf8))?;
     let stderr = String::from_utf8(stderr)
-        .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+        .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::StderrNotUtf8))?;
     let (observed, terminal_signal) = if observe_cli_limits && !interrupted {
         let observed = agents::limit_signal_from_cli_output(stdout.as_bytes())?;
         let terminal = match stdout.lines().rev().find(|line| {
@@ -7416,12 +7555,13 @@ async fn validate_runner_output_until_stop(
     };
     let raw_cli_output = (strict_cli_records && !interrupted).then(|| stdout.as_bytes().to_vec());
     let text = if strict_cli_records {
-        redact_cli_metadata(run_id, &stdout, true)? + &redact_cli_metadata(run_id, &stderr, false)?
+        redact_cli_metadata(run_id, &stdout, true, PlainTextLines::Reject)?
+            + &redact_cli_metadata(run_id, &stderr, false, PlainTextLines::Reject)?
     } else {
-        stdout + &stderr
+        redact_cli_metadata(run_id, &stdout, false, PlainTextLines::PassThrough)? + &stderr
     };
     let output = BoundedText::new(text)
-        .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))
+        .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))
         .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
     Ok((output, observed, terminal_signal, raw_cli_output))
 }

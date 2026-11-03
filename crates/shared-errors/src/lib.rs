@@ -14,7 +14,7 @@ pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod agent_run;
-pub use agent_run::{AgentRunError, AgentRunRequestField};
+pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField};
 mod agent_history;
 pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;
@@ -233,7 +233,7 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
-    #[error("{reason}")]
+    #[error("programme refused: {reason}")]
     Programme { reason: ProgrammeRejection },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: &'static str },

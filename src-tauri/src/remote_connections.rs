@@ -1828,6 +1828,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repo" => Ok(IpcErrorCode::Repo),
         "cli_output_closed" => Ok(IpcErrorCode::CliOutputClosed),
         "repository_not_found" => Ok(IpcErrorCode::RepositoryNotFound),
+        "merge_cleanup_validation" => Ok(IpcErrorCode::MergeCleanupValidation),
+        "merge_cleanup_recovery" => Ok(IpcErrorCode::MergeCleanupRecovery),
         "git" => Ok(IpcErrorCode::Git),
         "output_limit_exceeded" => Ok(IpcErrorCode::Git),
         "git_subprocess_timeout" => Ok(IpcErrorCode::Git),

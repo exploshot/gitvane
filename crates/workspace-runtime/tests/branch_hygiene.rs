@@ -332,6 +332,7 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
                     branch_deleted: true,
                     worktree_removed: None,
                     skipped_reason: None,
+                    cleanup_recovery: Vec::new(),
                 })
             }
         },
@@ -412,6 +413,7 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
                         branch_deleted: true,
                         worktree_removed: None,
                         skipped_reason: None,
+                        cleanup_recovery: Vec::new(),
                     })
                 } else {
                     Err("hard failure")
@@ -459,6 +461,7 @@ async fn cleanup_records_a_refusal_and_processes_the_next_branch() {
                         branch_deleted: true,
                         worktree_removed: None,
                         skipped_reason: None,
+                        cleanup_recovery: Vec::new(),
                     })
                 }
             }
@@ -521,6 +524,7 @@ async fn cleanup_removes_unmeasurable_worktree_and_independent_candidate() {
                     branch_deleted: true,
                     worktree_removed: Some(removed_path.to_owned()),
                     skipped_reason: None,
+                    cleanup_recovery: Vec::new(),
                 })
             }
         },

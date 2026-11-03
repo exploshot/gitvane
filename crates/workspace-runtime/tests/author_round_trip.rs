@@ -1939,6 +1939,12 @@ async fn failed_plan_run_fails_the_plan_node_inner() {
     };
     assert_agent_run_failed(&error, &plan_run);
     assert!(!error.to_string().contains(FAILED_PLAN_TASK));
+    let mut unrecorded = plan_run.clone();
+    unrecorded.failure = None;
+    assert!(matches!(
+        workspace_runtime::local_agent_review::agent_run_failed(&unrecorded),
+        Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+    ));
 }
 
 #[test]

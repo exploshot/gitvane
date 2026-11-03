@@ -198,6 +198,8 @@ pub enum AgentStreamTransition {
     BeforeStart,
     #[error("after the stream had started")]
     RepeatedStart,
+    #[error("with a different session")]
+    SessionMismatch,
     #[error("after the terminal record")]
     AfterTerminal,
     #[error("after a rejected record")]

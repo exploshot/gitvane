@@ -1530,6 +1530,74 @@ fn every_emitted_stream_rejection_names_its_site_without_the_record() -> Result<
     Ok(())
 }
 
+#[test]
+fn live_stream_start_and_completion_transitions_name_the_record() -> Result<()> {
+    let codex = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let claude = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let thread = format!(
+        r#"{{"type":"thread.started","thread_id":"{CODEX_SESSION}","note":"{STREAM_SECRET}"}}"#
+    );
+    let completed = format!(r#"{{"type":"turn.completed","note":"{STREAM_SECRET}"}}"#);
+    let result = format!(
+        r#"{{"type":"result","subtype":"success","is_error":false,"session_id":"{CODEX_SESSION}","note":"{STREAM_SECRET}"}}"#
+    );
+    let mut repeated = AgentCliStream::new(&codex, None);
+    repeated.push_line(thread.as_bytes())?;
+    let mut before_start = AgentCliStream::new(&codex, None);
+    let mut mismatched_start =
+        AgentCliStream::new(&codex, Some(CliSessionId::new(CLAUDE_SESSION.to_owned())?));
+    let mut mismatched_completion = AgentCliStream::new(&claude, None);
+    mismatched_completion
+        .push_line(CLAUDE_FIXTURE.lines().next().expect("Claude start record").as_bytes())?;
+    let mut after_terminal = AgentCliStream::new(&codex, None);
+    after_terminal.push_line(thread.as_bytes())?;
+    after_terminal.push_line(completed.as_bytes())?;
+    let cases = [
+        (
+            stream_cause(repeated.push_line(thread.as_bytes())),
+            AgentStreamRejection::Transition {
+                record: AgentStreamRecord::ThreadStarted,
+                transition: AgentStreamTransition::RepeatedStart,
+            },
+        ),
+        (
+            stream_cause(before_start.push_line(completed.as_bytes())),
+            AgentStreamRejection::Transition {
+                record: AgentStreamRecord::TurnCompleted,
+                transition: AgentStreamTransition::BeforeStart,
+            },
+        ),
+        (
+            stream_cause(mismatched_start.push_line(thread.as_bytes())),
+            AgentStreamRejection::Transition {
+                record: AgentStreamRecord::ThreadStarted,
+                transition: AgentStreamTransition::SessionMismatch,
+            },
+        ),
+        (
+            stream_cause(mismatched_completion.push_line(result.as_bytes())),
+            AgentStreamRejection::Transition {
+                record: AgentStreamRecord::Result,
+                transition: AgentStreamTransition::SessionMismatch,
+            },
+        ),
+        (
+            stream_cause(after_terminal.push_line(completed.as_bytes())),
+            AgentStreamRejection::Transition {
+                record: AgentStreamRecord::TurnCompleted,
+                transition: AgentStreamTransition::AfterTerminal,
+            },
+        ),
+    ];
+    assert!(!cases.is_empty());
+    for ((cause, message), expected) in cases {
+        assert_eq!(cause, expected);
+        assert!(message.contains(&expected.to_string()));
+        assert!(!message.contains(STREAM_SECRET));
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn resume_without_a_pending_limit_is_named() -> Result<()> {
     let pool = pool_fixture()?;

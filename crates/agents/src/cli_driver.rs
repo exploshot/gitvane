@@ -1133,25 +1133,46 @@ impl<'a> AgentCliStream<'a> {
             for event in &events {
                 match event {
                     AgentStreamEvent::Started { session_id, .. } => {
-                        if self.started
-                            || self
-                                .expected_session
-                                .as_ref()
-                                .is_some_and(|expected| expected != session_id)
+                        if self.started {
+                            return Err(transition_rejected(
+                                bytes,
+                                AgentStreamTransition::RepeatedStart,
+                            ));
+                        }
+                        if self
+                            .expected_session
+                            .as_ref()
+                            .is_some_and(|expected| expected != session_id)
                         {
-                            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+                            return Err(transition_rejected(
+                                bytes,
+                                AgentStreamTransition::SessionMismatch,
+                            ));
                         }
                         self.started = true;
                         self.expected_session = Some(session_id.clone());
                     }
                     AgentStreamEvent::Completed { success } => {
-                        if !self.started
-                            || self.terminal
-                            || terminal_session.as_ref().is_some_and(|session| {
-                                self.expected_session.as_ref() != Some(session)
-                            })
+                        if !self.started {
+                            return Err(transition_rejected(
+                                bytes,
+                                AgentStreamTransition::BeforeStart,
+                            ));
+                        }
+                        if self.terminal {
+                            return Err(transition_rejected(
+                                bytes,
+                                AgentStreamTransition::AfterTerminal,
+                            ));
+                        }
+                        if terminal_session
+                            .as_ref()
+                            .is_some_and(|session| self.expected_session.as_ref() != Some(session))
                         {
-                            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+                            return Err(transition_rejected(
+                                bytes,
+                                AgentStreamTransition::SessionMismatch,
+                            ));
                         }
                         self.terminal = true;
                         self.successful = *success;

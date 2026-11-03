@@ -187,6 +187,7 @@ fn every_stream_transition_and_ending_renders_distinctly() {
     let transitions = [
         AgentStreamTransition::BeforeStart,
         AgentStreamTransition::RepeatedStart,
+        AgentStreamTransition::SessionMismatch,
         AgentStreamTransition::AfterTerminal,
         AgentStreamTransition::AfterRejection,
         AgentStreamTransition::WhileWaitingForAccount,
@@ -202,7 +203,7 @@ fn every_stream_transition_and_ending_renders_distinctly() {
         AgentStreamEnding::WithoutReply,
     ]
     .map(|ending| ending.to_string());
-    assert_eq!(transitions.len(), 5);
+    assert_eq!(transitions.len(), 6);
     assert_eq!(endings.len(), 7);
     let distinct = |items: &[String]| items.iter().collect::<std::collections::HashSet<_>>().len();
     assert_eq!(distinct(&transitions), transitions.len());

@@ -2,6 +2,8 @@ mod branch_integration;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
+mod programme;
+pub use programme::ProgrammeRejection;
 mod insight_unavailability;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
@@ -207,6 +209,8 @@ pub enum RunHostUnavailableReason {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("programme refused: {reason}")]
+    Programme { reason: ProgrammeRejection },
     #[error("model provider login is unavailable")]
     ModelProviderLoginUnavailable,
     #[error("model provider login failed")]

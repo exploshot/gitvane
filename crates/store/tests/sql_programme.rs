@@ -3,14 +3,15 @@ use diesel_migrations::MigrationHarness;
 use shared_types::programme::{
     Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
     ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeReadMark,
-    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
-    ProgrammeVerifyCheck, ProgrammeVerifyLocation, ProgrammeVerifyOutcome, ProviderPrIdentity,
+    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeQuestionSource,
+    ProgrammeQuestionState, ProgrammeReadMark, ProgrammeRepositoryState, ProgrammeSize,
+    ProgrammeSnapshot, ProgrammeStep, ProgrammeVerifyCheck, ProgrammeVerifyLocation,
+    ProgrammeVerifyOutcome, ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
-    save_programme, sql_schema,
+    save_programme, save_programme_at_revision, sql_schema,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -19,6 +20,7 @@ const PROGRAMME_ID: &str = "programme-1";
 const FIRST_PR_ID: &str = "pr-1";
 const SECOND_PR_ID: &str = "pr-2";
 const VERSION: &str = "00000000000125";
+const QUESTION_VERSION: &str = "00000000000126";
 const TABLES: [&str; 9] = [
     "programme",
     "programme_group",
@@ -94,6 +96,7 @@ fn fixture() -> ProgrammeSnapshot {
             revision: 3,
             content_hash: hash('a'),
             repository_ids: vec!["missing-repository".to_owned()],
+            agent_questions_enabled: false,
             created_at_ms: 1,
             updated_at_ms: 2,
         },
@@ -125,6 +128,9 @@ fn fixture() -> ProgrammeSnapshot {
                 recommendation_note: None,
                 required: false,
                 content_hash: hash('e'),
+                source: ProgrammeQuestionSource::Manual,
+                rule_id: None,
+                state: ProgrammeQuestionState::Open,
             },
             ProgrammeQuestion {
                 id: "question-1".to_owned(),
@@ -139,6 +145,9 @@ fn fixture() -> ProgrammeSnapshot {
                 recommendation_note: Some("Ready".to_owned()),
                 required: true,
                 content_hash: hash('c'),
+                source: ProgrammeQuestionSource::Manual,
+                rule_id: None,
+                state: ProgrammeQuestionState::Answered,
             },
         ],
         decisions: vec![ProgrammeDecision {
@@ -269,6 +278,9 @@ fn programme_migration_up_and_down_restores_the_table_set() {
     assert!(after_up.len() > TABLES.len());
     let present = TABLES.iter().filter(|table| after_up.iter().any(|name| name == *table)).count();
     assert_eq!(present, TABLES.len());
+    let question_reverted =
+        connection.revert_last_migration(MIGRATIONS).expect("revert question migration");
+    assert_eq!(question_reverted.to_string(), QUESTION_VERSION);
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert programme migration");
     assert_eq!(reverted.to_string(), VERSION);
@@ -280,6 +292,9 @@ fn programme_migration_up_and_down_restores_the_table_set() {
     assert!(offenders.is_empty(), "programme tables survived down migration: {offenders:?}");
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply programme migration");
     assert_eq!(reapplied.to_string(), VERSION);
+    let question_reapplied =
+        connection.run_next_migration(MIGRATIONS).expect("reapply question migration");
+    assert_eq!(question_reapplied.to_string(), QUESTION_VERSION);
     let restored = user_table_names(&mut connection);
     assert_eq!(restored.len(), after_up.len());
     let present = TABLES.iter().filter(|table| restored.iter().any(|name| name == *table)).count();
@@ -317,4 +332,25 @@ fn delete_programme_cascades_to_its_children() {
     save_programme(&store, fixture()).expect("save");
     assert!(delete_programme(&store, PROGRAMME_ID).expect("delete"));
     assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}
+
+#[test]
+fn programme_revision_compare_and_save_refuses_stale_writes() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let snapshot = fixture();
+    save_programme(&store, snapshot.clone()).expect("save");
+    let mut updated = snapshot.clone();
+    updated.programme.revision = 4;
+    save_programme_at_revision(&store, updated.clone(), 3).expect("compare and save");
+    let mut stale = snapshot;
+    stale.programme.revision = 5;
+    assert!(matches!(
+        save_programme_at_revision(&store, stale, 3),
+        Err(shared_errors::Error::Programme {
+            reason: shared_errors::ProgrammeRejection::StaleRevision,
+        })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.programme.revision, 4);
 }

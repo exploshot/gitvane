@@ -3,13 +3,13 @@ use std::collections::HashSet;
 use diesel::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::programme::{
     Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
     ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeReadMark,
-    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
-    ProgrammeVerifyCheck, ProviderPrIdentity,
+    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeQuestionSource,
+    ProgrammeQuestionState, ProgrammeReadMark, ProgrammeRepositoryState, ProgrammeSize,
+    ProgrammeSnapshot, ProgrammeStep, ProgrammeVerifyCheck, ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
@@ -42,6 +42,7 @@ struct ProgrammeRow {
     revision: i64,
     content_hash: String,
     repository_ids_json: String,
+    agent_questions_enabled: i32,
     created_at_ms: i64,
     updated_at_ms: i64,
 }
@@ -102,6 +103,45 @@ struct QuestionRow {
     recommendation_note: Option<String>,
     required: i32,
     content_hash: String,
+    source: String,
+    rule_id: Option<String>,
+    state: String,
+}
+
+fn question_source_text(source: ProgrammeQuestionSource) -> &'static str {
+    match source {
+        ProgrammeQuestionSource::Rule => "rule",
+        ProgrammeQuestionSource::Manual => "manual",
+        ProgrammeQuestionSource::Agent => "agent",
+    }
+}
+
+fn question_source_from(source: &str) -> Result<ProgrammeQuestionSource> {
+    match source {
+        "rule" => Ok(ProgrammeQuestionSource::Rule),
+        "manual" => Ok(ProgrammeQuestionSource::Manual),
+        "agent" => Ok(ProgrammeQuestionSource::Agent),
+        _ => Err(invalid()),
+    }
+}
+
+fn question_state_text(state: ProgrammeQuestionState) -> &'static str {
+    match state {
+        ProgrammeQuestionState::Open => "open",
+        ProgrammeQuestionState::Suggested => "suggested",
+        ProgrammeQuestionState::Answered => "answered",
+        ProgrammeQuestionState::Withdrawn => "withdrawn",
+    }
+}
+
+fn question_state_from(state: &str) -> Result<ProgrammeQuestionState> {
+    match state {
+        "open" => Ok(ProgrammeQuestionState::Open),
+        "suggested" => Ok(ProgrammeQuestionState::Suggested),
+        "answered" => Ok(ProgrammeQuestionState::Answered),
+        "withdrawn" => Ok(ProgrammeQuestionState::Withdrawn),
+        _ => Err(invalid()),
+    }
 }
 
 #[derive(Queryable, Selectable, Insertable)]
@@ -372,13 +412,25 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || !text_ok(&question.prompt, MAX_TEXT_BYTES)
             || !hash_ok(&question.content_hash)
             || question.options.len() > MAX_PROGRAMME_ENTRIES
+            || question.options.is_empty()
+            || question.rule_id.as_ref().is_some_and(|id| !id_ok(id))
+            || (question.source == ProgrammeQuestionSource::Rule) != question.rule_id.is_some()
+            || (question.source == ProgrammeQuestionSource::Agent
+                && question.state == ProgrammeQuestionState::Suggested
+                && !programme.agent_questions_enabled)
+            || (question.source != ProgrammeQuestionSource::Agent
+                && question.state == ProgrammeQuestionState::Suggested)
+            || question.recommendation_note.as_ref().is_some_and(|note| note.len() > MAX_TEXT_BYTES)
+            || (question.recommendation_note.is_some() && question.recommended_option_id.is_none())
         {
             return Err(invalid());
         }
         let mut option_ids = HashSet::new();
+        let mut option_labels = HashSet::new();
         for option in &question.options {
             if !id_ok(&option.id)
                 || !option_ids.insert(option.id.as_str())
+                || !option_labels.insert(option.label.as_str())
                 || !text_ok(&option.label, MAX_TEXT_BYTES)
             {
                 return Err(invalid());
@@ -404,9 +456,18 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || !id_ok(&decision.answered_by)
             || !hash_ok(&decision.question_content_hash)
             || decision.answered_at_ms < 0
+            || decision.note.as_ref().is_some_and(|note| note.len() > MAX_TEXT_BYTES)
+            || question.state != ProgrammeQuestionState::Answered
+            || decision.question_content_hash != question.content_hash
         {
             return Err(invalid());
         }
+    }
+    if snapshot.questions.iter().any(|question| {
+        question.state == ProgrammeQuestionState::Answered
+            && !decision_ids.contains(question.id.as_str())
+    }) {
+        return Err(invalid());
     }
     let mut approval_ids = HashSet::new();
     for approval in &snapshot.approvals {
@@ -455,6 +516,7 @@ impl TryFrom<Programme> for ProgrammeRow {
             revision: value.revision,
             content_hash: value.content_hash,
             repository_ids_json: encode(&value.repository_ids)?,
+            agent_questions_enabled: i32::from(value.agent_questions_enabled),
             created_at_ms: value.created_at_ms,
             updated_at_ms: value.updated_at_ms,
         })
@@ -465,12 +527,18 @@ impl TryFrom<ProgrammeRow> for Programme {
     type Error = Error;
 
     fn try_from(value: ProgrammeRow) -> Result<Self> {
+        let agent_questions_enabled = match value.agent_questions_enabled {
+            0 => false,
+            1 => true,
+            _ => return Err(invalid()),
+        };
         Ok(Self {
             id: value.id,
             title: value.title,
             revision: value.revision,
             content_hash: value.content_hash,
             repository_ids: decode(&value.repository_ids_json)?,
+            agent_questions_enabled,
             created_at_ms: value.created_at_ms,
             updated_at_ms: value.updated_at_ms,
         })
@@ -618,6 +686,9 @@ impl QuestionRow {
             recommendation_note: value.recommendation_note,
             required: i32::from(value.required),
             content_hash: value.content_hash,
+            source: question_source_text(value.source).to_owned(),
+            rule_id: value.rule_id,
+            state: question_state_text(value.state).to_owned(),
         })
     }
 
@@ -637,6 +708,9 @@ impl QuestionRow {
             recommendation_note: self.recommendation_note,
             required,
             content_hash: self.content_hash,
+            source: question_source_from(&self.source)?,
+            rule_id: self.rule_id,
+            state: question_state_from(&self.state)?,
         })
     }
 }
@@ -741,9 +815,36 @@ impl BuildWindowRow {
 }
 
 pub fn save_programme(store: &SqlStore, snapshot: ProgrammeSnapshot) -> Result<()> {
+    save_programme_inner(store, snapshot, None)
+}
+
+pub fn save_programme_at_revision(
+    store: &SqlStore,
+    snapshot: ProgrammeSnapshot,
+    expected_revision: i64,
+) -> Result<()> {
+    save_programme_inner(store, snapshot, Some(expected_revision))
+}
+
+fn save_programme_inner(
+    store: &SqlStore,
+    snapshot: ProgrammeSnapshot,
+    expected_revision: Option<i64>,
+) -> Result<()> {
     validate_snapshot(&snapshot)?;
     store.call_blocking(move |connection| {
         write_transaction(connection, SAVE, "programme", |connection| {
+            if let Some(expected_revision) = expected_revision {
+                let current: Option<i64> = programme::table
+                    .find(&snapshot.programme.id)
+                    .select(programme::revision)
+                    .first(connection)
+                    .optional()
+                    .map_err(|error| map_backend_error(SAVE, "programme", error))?;
+                if current != Some(expected_revision) {
+                    return Err(Error::Programme { reason: ProgrammeRejection::StaleRevision });
+                }
+            }
             diesel::delete(programme::table.filter(programme::id.eq(&snapshot.programme.id)))
                 .execute(connection)
                 .map_err(|error| map_backend_error(SAVE, "programme", error))?;

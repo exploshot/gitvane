@@ -25,6 +25,7 @@ pub mod local_review_thread_commands;
 pub mod oauth_commands;
 pub mod platform_commands;
 pub mod preview_commands;
+pub mod programme_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
@@ -143,6 +144,12 @@ pub fn specta_builder() -> StableSpectaBuilder {
             flow_commands::approve_flow_execution,
             flow_commands::reject_flow_execution,
             flow_commands::stop_flow_execution,
+            programme_commands::programme_list_questions,
+            programme_commands::programme_ask,
+            programme_commands::programme_answer,
+            programme_commands::programme_reopen,
+            programme_commands::programme_resolve_suggestion,
+            programme_commands::programme_set_agent_questions_enabled,
             flow_commands::get_flow,
             flow_commands::create_flow,
             flow_commands::duplicate_flow,

@@ -1270,6 +1270,32 @@ fn compacted_cli_sequence_rejects_discarded_records_after_terminal() -> Result<(
 }
 
 #[test]
+fn compacted_cli_sequence_rejects_unknown_first_record_with_digest() -> Result<()> {
+    let mut sequence = CliRecordSequence::new();
+    let unknown: Vec<_> = UNKNOWN_FIXTURE.lines().collect();
+    assert!(!unknown.is_empty());
+    let first = unknown[0].as_bytes();
+    let digest = CliEventDigest::new(Sha256::digest(first).into());
+    let error = match sequence.push(first) {
+        Ok(retention) => panic!("unknown first record retained as {retention:?}"),
+        Err(error) => error,
+    };
+    assert!(matches!(
+        &error,
+        Error::AgentTooling {
+            reason: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::UnknownEvent { sha256 }
+            }
+        } if *sha256 == digest
+    ));
+    let message = error.to_string();
+    assert!(message.contains(&digest.to_string()));
+    assert!(!message.contains("cli-event-secret"));
+    assert!(!message.contains("future.event"));
+    Ok(())
+}
+
+#[test]
 fn compacted_cli_sequence_counts_discarded_records() -> Result<()> {
     let mut sequence = CliRecordSequence::new();
     sequence.push(CODEX_THREAD_STARTED.as_bytes())?;

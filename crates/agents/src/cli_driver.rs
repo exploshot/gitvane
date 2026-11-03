@@ -496,6 +496,9 @@ impl CliRecordSequence {
         }
         let value = event_value(bytes)?;
         let record = AgentStreamRecord::classify(record_type(&value)?);
+        if record == AgentStreamRecord::Unclassified {
+            return Err(unknown_event(bytes));
+        }
         let start = record == AgentStreamRecord::ThreadStarted
             || (record == AgentStreamRecord::System
                 && value.get(AgentStreamField::Subtype.as_str()).and_then(Value::as_str)

@@ -68,12 +68,14 @@ impl LocalReviewer for RunServices {
         Box::pin(async move {
             request.required_isolation = self.effective_isolation()?;
             let run = self.submit(request).await?;
+            let mut output_error = None;
             let waited = tokio::time::timeout(RUN_WAIT, async {
                 loop {
                     let current = self.get(run.run_id).await?;
                     match current.state {
                         RunState::Running | RunState::Completed => {
                             match self.read_validated_output(run.run_id).await {
+                                Ok(output) if output.terminal() != RunTerminal::Completed => {}
                                 Ok(output) => return Ok(Some(output)),
                                 Err(shared_errors::Error::AgentRun {
                                     reason:
@@ -81,6 +83,9 @@ impl LocalReviewer for RunServices {
                                             ..
                                         },
                                 }) if current.state == RunState::Running => {}
+                                Err(error) if current.state == RunState::Running => {
+                                    output_error = Some(error);
+                                }
                                 Err(error) => return Err(error),
                             }
                         }
@@ -93,7 +98,12 @@ impl LocalReviewer for RunServices {
                 }
             })
             .await;
-            let Ok(waited) = waited else { return Ok(None) };
+            let Ok(waited) = waited else {
+                return match output_error {
+                    Some(error) => Err(error),
+                    None => Ok(None),
+                };
+            };
             let Some(output) = waited? else { return Ok(None) };
             if output.terminal() != RunTerminal::Completed {
                 return Ok(None);

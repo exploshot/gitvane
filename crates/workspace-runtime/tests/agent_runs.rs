@@ -3943,6 +3943,13 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
         .await
         .expect("output ingestion deadline");
     assert_eq!(services.get(running.run_id).await.expect("held run").state, RunState::Running);
+    let pending = fixture
+        .store
+        .get_agent_run_detail(running.run_id, None, None, PAGE_LIMIT)
+        .await
+        .expect("pending failure detail");
+    assert!(pending.steps.len() > 0);
+    assert!(pending.artifacts.is_empty());
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
     assert_eq!(
@@ -3965,6 +3972,15 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(stdout.len(), 1);
     assert_eq!(stderr.len(), 1);
     assert_eq!(serial.len(), 1);
+    let failure_step = detail
+        .steps
+        .iter()
+        .find(|step| step.kind == shared_types::agent_runtime::RunStepKind::GuestExit)
+        .expect("guest exit step");
+    assert_eq!(failure_step.failure.as_ref(), failed.failure.as_ref());
+    for artifact in stdout.iter().chain(stderr.iter()).chain(serial.iter()) {
+        assert_eq!(artifact.step_sequence, Some(failure_step.sequence));
+    }
     let stdout_chunk = history
         .artifact_chunk(stdout[0].id.clone(), 0, GUEST_PARTIAL_OUTPUT.len() as u32 + 1)
         .await
@@ -3974,12 +3990,6 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
             .expect("CLI stdout text")
             .starts_with(GUEST_PARTIAL_OUTPUT)
     );
-    let failure_step = detail
-        .steps
-        .iter()
-        .find(|step| step.kind == shared_types::agent_runtime::RunStepKind::GuestExit);
-    assert!(failure_step.is_some());
-    assert_eq!(failure_step.expect("guest exit step").failure.as_ref(), failed.failure.as_ref());
     let stderr_chunk = history
         .artifact_chunk(stderr[0].id.clone(), 0, stderr_expected.len() as u32 + 1)
         .await
@@ -3992,6 +4002,92 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
         .await
         .expect("guest serial artifact");
     assert_eq!(serial_chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
+}
+
+#[tokio::test]
+async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
+    let fixture = microvm_fixture().await;
+    let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let services = Arc::new(
+        fixture
+            .services
+            .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+            .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
+            .with_runner_for_test(Arc::new(DoorbellRunner {
+                revisions,
+                send_failure: None,
+                control: Some(control),
+            }))
+            .with_history_root(fixture._scratch.path().to_path_buf()),
+    );
+    let flow = FlowService::new(
+        Arc::clone(&fixture.store),
+        Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&fixture.store), None)),
+    );
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let (execution, ()) = tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        tokio::join!(
+            flow.start(
+                workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+                1,
+                FlowPackage {
+                    repository_path: repository_path.clone(),
+                    title: AUTHOR_TITLE.to_owned(),
+                    brief: "Plan the fixture task".to_owned(),
+                    target_branch: FLOW_TARGET_BRANCH.to_owned(),
+                    plan: None,
+                },
+            ),
+            async {
+                let (sender, status) = controls.recv().await.expect("plan guest control");
+                sender
+                    .send(SessionEvent::Stdout {
+                        sequence: FAILURE_STDOUT_SEQUENCE,
+                        bytes: GUEST_PARTIAL_OUTPUT
+                            .as_bytes()
+                            .to_vec()
+                            .try_into()
+                            .expect("stdout bytes"),
+                    })
+                    .await
+                    .expect("stdout event");
+                sender
+                    .send(SessionEvent::Exited {
+                        sequence: FAILURE_EXIT_SEQUENCE,
+                        outcome: GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                    })
+                    .await
+                    .expect("exit event");
+                status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                    GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                )));
+            },
+        )
+    })
+    .await
+    .expect("plan deadline");
+    let execution = execution.expect("flow execution");
+    assert_eq!(execution.state, FlowExecutionState::Unavailable);
+    assert_eq!(execution.current_node_id, "plan");
+    let runs = services.list(repository_path, None, PAGE_LIMIT).await.expect("plan runs");
+    assert_eq!(runs.rows().len(), 1);
+    let failed = &runs.rows()[0];
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::RunnerExitCode { code: DOORBELL_FAILURE_EXIT_CODE })
+    );
+    let reasons: Vec<_> = execution
+        .events
+        .iter()
+        .filter(|event| event.node_id == "plan" && event.state == FlowNodeState::Failed)
+        .filter_map(|event| event.outcome.as_deref())
+        .collect();
+    assert!(!execution.events.is_empty());
+    assert_eq!(reasons.len(), 1);
+    assert!(reasons[0].contains(&failed.run_id.to_hex()));
+    assert!(reasons[0].contains(&format!("runnerExitCode: {DOORBELL_FAILURE_EXIT_CODE}")));
 }
 
 #[tokio::test]

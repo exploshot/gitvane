@@ -1506,16 +1506,6 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         advance(&running, RunState::Failed, RunStepKind::Execution, HISTORY_EGRESS_DENIAL_SEQUENCE);
     failed.run.failure = Some(RunFailure::RunnerLost);
     failed.ended_at_ms = Some(failed.run.updated_at_ms);
-    let failed_output = store
-        .write_agent_failure_output_artifact(
-            directory.path(),
-            run_id,
-            HISTORY_OUTPUT_KIND.to_owned(),
-            HISTORY_ARTIFACT_BYTES.to_vec(),
-            failed.run.updated_at_ms,
-        )
-        .await
-        .expect("failed output at protected capacity");
     store
         .write_agent_failure_artifacts_with_transition(
             directory.path(),
@@ -1524,6 +1514,11 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
             failed.clone(),
             step,
             vec![
+                AgentArtifactWriteInput {
+                    kind: HISTORY_OUTPUT_KIND.to_owned(),
+                    bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                    created_at_ms: failed.run.updated_at_ms,
+                },
                 AgentArtifactWriteInput {
                     kind: HISTORY_STDERR_KIND.to_owned(),
                     bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
@@ -1556,7 +1551,12 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_OUTPUT_KIND).count(),
         output_ids.len() + 1
     );
-    assert!(detail.artifacts.iter().any(|artifact| artifact.id == failed_output.id));
+    let failed_output = detail
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == HISTORY_OUTPUT_KIND && !output_ids.contains(&artifact.id))
+        .expect("failed output in terminal transition");
+    assert_eq!(failed_output.step_sequence, Some(HISTORY_EGRESS_DENIAL_SEQUENCE));
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND).count(),
         1

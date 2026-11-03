@@ -95,6 +95,12 @@ const CHECKOUT_GITLINK: &str = ".git";
 const GITLINK_PREFIX: &str = "gitdir: ";
 #[cfg(unix)]
 const MAX_GITLINK_BYTES: u64 = 64 * 1024;
+#[cfg(unix)]
+const HEAD_REFERENCE: &str = "HEAD";
+#[cfg(unix)]
+const HEAD_DETACH_REFLOG_PREFIX: &str = "checkout: moving from ";
+#[cfg(unix)]
+const HEAD_DETACH_REFLOG_SEPARATOR: &str = " to ";
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const ADMIN_SNAPSHOT: &str = "admin";
 const PARTIAL_ADMIN: &str = "partial-admin";
@@ -130,6 +136,7 @@ mod cleanup_check {
     pub const REGISTRATION_ABSENT: &str = "backup worktree registration was pruned";
     pub const BACKUP_EMPTY: &str = "backup without a gitlink has no remaining entries";
     pub const BRANCH_IDENTITY: &str = "cleanup branch matches its registered checkout HEAD";
+    pub const DETACH_PROVENANCE: &str = "detached HEAD transition names the recorded branch";
     pub const SCOPE_DISCOVERY: &str = "pending cleanup ownership discovery";
     pub const SNAPSHOT_RECORDING: &str = "recorded checkout snapshot validation";
     pub const SNAPSHOT_REMOVAL: &str = "recorded backup snapshot removal";
@@ -1723,7 +1730,9 @@ fn replay_merge_cleanup_record(
     if restores_checkout {
         bind_merge_cleanup_scope(repo, &record, &mut validated_scope)?;
         validate_cleanup(
-            validated_scope.branch_ref.as_deref() == Some(record.branch_ref.as_str()),
+            validated_scope.branch_ref.as_deref() == Some(record.branch_ref.as_str())
+                || validated_scope.claimed_branch_ref.as_deref()
+                    == Some(record.branch_ref.as_str()),
             journal,
             cleanup_check::BRANCH_IDENTITY,
         )?;
@@ -2062,7 +2071,6 @@ impl MergeCleanupRecovery {
             Ok(false) => return,
             Ok(true) => (StagedPathStatus::Completed, None, None, Vec::new()),
             Err(source) => {
-                let retryable = source.kind() == std::io::ErrorKind::Interrupted;
                 let error = cleanup_recovery_error(path, source);
                 let code = error.code().to_owned();
                 let detail = error.to_string();
@@ -2071,17 +2079,13 @@ impl MergeCleanupRecovery {
                     Some(path) => path,
                     None => repo.commondir(),
                 };
-                let recovery_command = if retryable {
-                    vec![
-                        RECOVERY_EXECUTABLE.to_owned(),
-                        RECOVERY_REPOSITORY_FLAG.to_owned(),
-                        repository_path.to_string_lossy().into_owned(),
-                        RECOVERY_WORKTREE_COMMAND.to_owned(),
-                        RECOVERY_PRUNE_COMMAND.to_owned(),
-                    ]
-                } else {
-                    Vec::new()
-                };
+                let recovery_command = vec![
+                    RECOVERY_EXECUTABLE.to_owned(),
+                    RECOVERY_REPOSITORY_FLAG.to_owned(),
+                    repository_path.to_string_lossy().into_owned(),
+                    RECOVERY_WORKTREE_COMMAND.to_owned(),
+                    RECOVERY_PRUNE_COMMAND.to_owned(),
+                ];
                 (StagedPathStatus::RequiresAttention, Some(code), Some(detail), recovery_command)
             }
         };
@@ -2312,6 +2316,37 @@ fn bind_merge_cleanup_scope(
             validate_cleanup(branch == record.branch_ref, &admin, cleanup_check::BRANCH_IDENTITY)?;
             Some(branch.to_owned())
         } else {
+            let branch = repo.find_reference(&record.branch_ref).map_err(|error| {
+                cleanup_step(&admin, cleanup_check::BRANCH_LOOKUP, std::io::Error::other(error))
+            })?;
+            let target = head
+                .target()
+                .ok_or_else(|| invalid_cleanup(&admin, cleanup_check::BRANCH_IDENTITY))?;
+            validate_cleanup(
+                branch.target() == Some(target),
+                &admin,
+                cleanup_check::BRANCH_IDENTITY,
+            )?;
+            let branch_name = record
+                .branch_ref
+                .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+                .ok_or_else(|| invalid_cleanup(&admin, cleanup_check::DETACH_PROVENANCE))?;
+            let reflog = linked.reflog(HEAD_REFERENCE).map_err(|error| {
+                cleanup_step(&admin, cleanup_check::DETACH_PROVENANCE, std::io::Error::other(error))
+            })?;
+            let detach = reflog
+                .get(0)
+                .ok_or_else(|| invalid_cleanup(&admin, cleanup_check::DETACH_PROVENANCE))?;
+            let expected = format!(
+                "{HEAD_DETACH_REFLOG_PREFIX}{branch_name}{HEAD_DETACH_REFLOG_SEPARATOR}{target}"
+            );
+            validate_cleanup(
+                detach.id_old() == target
+                    && detach.id_new() == target
+                    && detach.message_bytes() == Some(expected.as_bytes()),
+                &admin,
+                cleanup_check::DETACH_PROVENANCE,
+            )?;
             scope.claimed_branch_ref = Some(record.branch_ref.clone());
             None
         };

@@ -1230,7 +1230,7 @@ pub(crate) fn cleanup_target_is_live(
 ) -> Result<bool, Error> {
     let names = repo.worktrees().map_err(|error| git_err(REMOVE_OPERATION, error))?;
     let mut registered_names = HashSet::new();
-    let mut matched = checkout.is_none() && branch_name.is_some();
+    let mut matched = false;
     for name in names.iter() {
         let name = name
             .map_err(|error| git_err(REMOVE_OPERATION, error))?

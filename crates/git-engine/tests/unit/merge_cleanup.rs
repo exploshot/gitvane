@@ -425,7 +425,7 @@ fn detached_replay_fixture() -> DetachedReplayFixture {
 
 #[cfg(unix)]
 #[test]
-fn merge_cleanup_replay_refuses_unbound_detached_branch_until_reattached() {
+fn merge_cleanup_replay_refuses_forged_detached_branch_then_restores_original() {
     let fixture = detached_replay_fixture();
     let original = std::fs::read(&fixture.record).expect("journal");
     let pointer = std::fs::read(&fixture.pointer).expect("pointer");
@@ -433,12 +433,25 @@ fn merge_cleanup_replay_refuses_unbound_detached_branch_until_reattached() {
     let head_path = linked.path().join("HEAD");
     let head = std::fs::read(&head_path).expect("detached HEAD");
     let commit = linked.head().expect("HEAD").peel_to_commit().expect("commit");
-    let commit = fixture.repo.find_commit(commit.id()).expect("repository-owned commit");
-    fixture.repo.branch("same-tip", &commit, false).expect("same-tip branch");
+    let parent = fixture.repo.find_commit(commit.id()).expect("repository-owned commit");
+    fixture.repo.branch("same-tip", &parent, false).expect("same-tip branch");
+    let tree = parent.tree().expect("tree");
+    let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+    let divergent = fixture
+        .repo
+        .commit(None, &signature, &signature, "divergent", &tree, &[&parent])
+        .expect("divergent commit");
+    let divergent = fixture.repo.find_commit(divergent).expect("divergent commit");
+    fixture.repo.branch("different-tip", &divergent, false).expect("different-tip branch");
     let population = fixture.repo.worktrees().expect("registered worktrees").len();
     assert_eq!(population, 1);
     let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
-    for branch_ref in ["refs/heads/feature", "refs/heads/same-tip"] {
+    let forged_branches = [
+        ("refs/heads/same-tip", "detached HEAD transition names the recorded branch"),
+        ("refs/heads/different-tip", "cleanup branch matches its registered checkout HEAD"),
+    ];
+    let mut refused = 0;
+    for (branch_ref, failed_check) in forged_branches {
         let mut journal: serde_json::Value =
             serde_json::from_slice(&original).expect("journal JSON");
         journal["branch_ref"] = serde_json::json!(branch_ref);
@@ -446,14 +459,8 @@ fn merge_cleanup_replay_refuses_unbound_detached_branch_until_reattached() {
         std::fs::write(&fixture.record, &bytes).expect("journal branch");
         let result = git_engine::prune_worktrees(repo_path).expect("detached recovery outcome");
         assert_recovery_requires_attention(&result);
-        assert_eq!(result.cleanup_recovery.len(), 1);
-        assert!(
-            result.cleanup_recovery[0]
-                .detail
-                .as_ref()
-                .expect("detail")
-                .contains("cleanup branch matches its registered checkout HEAD")
-        );
+        assert_eq!(result.cleanup_recovery.len(), 2);
+        assert!(result.cleanup_recovery[0].detail.as_ref().expect("detail").contains(failed_check));
         assert!(result.pruned_registrations.is_empty());
         assert_eq!(fixture.repo.worktrees().expect("retained registrations").len(), population);
         assert!(!fixture.checkout.exists());
@@ -464,10 +471,12 @@ fn merge_cleanup_replay_refuses_unbound_detached_branch_until_reattached() {
         );
         assert_eq!(std::fs::read(&fixture.record).expect("retained journal"), bytes);
         assert_eq!(std::fs::read(&fixture.pointer).expect("retained pointer"), pointer);
+        refused += 1;
     }
+    assert_eq!(refused, 2);
     std::fs::write(&fixture.record, original).expect("restore journal");
-    linked.set_head("refs/heads/feature").expect("independently reattach registered branch");
-    let result = git_engine::prune_worktrees(repo_path).expect("retry bound checkout");
+    assert!(!linked.head().expect("detached before replay").is_branch());
+    let result = git_engine::prune_worktrees(repo_path).expect("retry detached checkout");
     assert_eq!(result.cleanup_recovery.len(), 1);
     assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
     let linked = git2::Repository::open(&fixture.checkout).expect("restored linked repository");
@@ -1742,7 +1751,7 @@ fn assert_recovery_requires_attention(result: &shared_types::WorktreePruneResult
         .expect("pending recovery outcome");
     assert_eq!(outcome.error_code.as_deref(), Some("merge_cleanup_recovery"));
     assert!(!outcome.detail.as_deref().expect("full recovery cause").is_empty());
-    assert!(outcome.recovery_command.is_empty(), "cleanup needs repair before retry");
+    assert_eq!(outcome.recovery_command.len(), 5);
 }
 
 #[cfg(unix)]
@@ -1773,10 +1782,13 @@ fn merge_cleanup_rolls_back_large_journal_with_recovery_orphan_and_finder_metada
     let mut recovered = 0;
     for recorded_backup in [true, false] {
         let fixture = detached_replay_fixture();
-        git2::Repository::open(&fixture.staged)
-            .expect("staged repository")
-            .set_head("refs/heads/feature")
-            .expect("registered branch");
+        assert!(
+            !git2::Repository::open(&fixture.staged)
+                .expect("staged repository")
+                .head()
+                .expect("detached HEAD")
+                .is_branch()
+        );
         let root = fixture.staging.parent().expect("shared staging root");
         let orphan = if recorded_backup {
             interrupt_backup_before_identity(&fixture)
@@ -1788,6 +1800,13 @@ fn merge_cleanup_rolls_back_large_journal_with_recovery_orphan_and_finder_metada
         assert!(!git_engine::merge_cleanup_journal_path(&orphan).expect("orphan journal").exists());
         let recovery = fixture.staging.join("recovery");
         std::fs::rename(&fixture.staged, &recovery).expect("interrupted recovery move");
+        assert!(
+            !git2::Repository::open(&recovery)
+                .expect("recovery repository")
+                .head()
+                .expect("detached recovery HEAD")
+                .is_branch()
+        );
         std::fs::write(root.join(".DS_Store"), b"Finder metadata").expect("Finder metadata");
         let mut journal = std::fs::read(&fixture.record).expect("valid journal");
         assert!(!journal.is_empty(), "runtime journal population");
@@ -2326,7 +2345,7 @@ fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
         assert_eq!(outcome.path, fixture.pointer.to_str().expect("pointer path"));
         assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
         assert_eq!(outcome.error_code.as_deref(), Some("merge_cleanup_recovery"));
-        assert!(outcome.recovery_command.is_empty(), "corrupt cleanup has no retry command");
+        assert_eq!(outcome.recovery_command.len(), 5);
         assert!(!unrelated.exists());
         assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_err());
         assert_eq!(fixture.repo.worktrees().expect("retained registration").len(), population - 1);
@@ -2505,7 +2524,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 .expect("pending cleanup outcome");
             assert_eq!(pending.status, shared_types::StagedPathStatus::RequiresAttention);
             assert_eq!(pending.error_code.as_deref(), Some("merge_cleanup_recovery"));
-            assert!(pending.recovery_command.is_empty(), "unbound cleanup has no retry command");
+            assert_eq!(pending.recovery_command.len(), 5);
             assert!(!unrelated.exists());
             assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_err());
             assert_eq!(

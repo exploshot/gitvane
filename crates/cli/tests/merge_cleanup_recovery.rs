@@ -145,8 +145,12 @@ fn assert_recovery_error(result: &Value, pointer: &Path, cause: &str) {
     let detail = recovery["detail"].as_str().unwrap();
     assert!(detail.contains(pointer.to_str().unwrap()), "{detail}");
     assert!(detail.contains(cause), "{detail}");
-    let command = recovery["recoveryCommand"].as_array().unwrap();
-    assert!(command.is_empty());
+    let repository = git2::Repository::open(pointer.parent().unwrap().parent().unwrap()).unwrap();
+    let repository = repository.workdir().unwrap().to_str().unwrap();
+    assert_eq!(
+        recovery["recoveryCommand"],
+        serde_json::json!(["gv", "--repo", repository, "worktree", "prune"])
+    );
 }
 
 fn assert_recovery(result: &Value, pointer: &Path) {
@@ -163,7 +167,7 @@ fn assert_human_recovery(output: Output, pointer: &Path) {
     assert!(text.contains(RECOVERY_CODE), "{text}");
     assert!(text.contains("EOF while parsing"), "{text}");
     assert!(text.contains(JSON_DECODE_CHECK), "{text}");
-    assert!(!text.contains("Recovery command:"), "{text}");
+    assert!(text.contains("Recovery command: gv --repo "), "{text}");
 }
 
 #[test]
@@ -501,7 +505,7 @@ fn unknown_cleanup_scope_reports_recovery_and_allows_both_worktree_removal_modes
 }
 
 #[test]
-fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_candidates() {
+fn unknown_cleanup_scope_reports_recovery_and_reserves_unbound_branch_only_candidate() {
     const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
     let fixture = common::repository();
     create_contained_branch(&fixture, LANDED_BRANCH);
@@ -533,17 +537,19 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
     let result = &reply["result"];
     assert_recovery(result, &pointer);
     let removed = result["removed"].as_array().unwrap();
-    assert_eq!(removed.len(), branches.len() + 1);
-    for branch in branches {
-        assert!(
-            removed
-                .iter()
-                .any(|removed| removed["kind"] == "branch" && removed["branchName"] == branch)
-        );
-        assert!(fixture.repo.find_branch(branch, BranchType::Local).is_err());
-    }
+    assert_eq!(removed.len(), 2);
+    assert!(
+        removed
+            .iter()
+            .any(|change| { change["kind"] == "branch" && change["branchName"] == LANDED_BRANCH })
+    );
+    assert!(removed.iter().any(|change| {
+        change["kind"] == "worktree" && change["worktreePath"] == worktree.to_str().unwrap()
+    }));
+    assert!(fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_err());
+    assert!(fixture.repo.find_branch(SECOND_LANDED_BRANCH, BranchType::Local).is_ok());
     let skipped = result["skipped"].as_array().unwrap();
-    assert!(skipped.len() >= 2);
+    assert!(skipped.len() >= 3);
     assert!(skipped.iter().any(|skip| {
         skip["branchName"] == base_branch
             && skip["code"] == "base"
@@ -551,9 +557,12 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
             && skip["skipReason"] == "base"
     }));
     assert!(skipped.iter().any(|skip| skip["branchName"] == STALE_CHECKOUT));
-    for branch in branches {
-        assert!(!skipped.iter().any(|skip| skip["branchName"] == branch), "{reply}");
-    }
+    assert!(
+        skipped.iter().any(|skip| {
+            skip["branchName"] == SECOND_LANDED_BRANCH && skip["code"] == "refused"
+        })
+    );
+    assert!(!skipped.iter().any(|skip| skip["branchName"] == LANDED_BRANCH), "{reply}");
     assert_eq!(result["report"]["baseRefName"], base_ref);
     assert_eq!(result["report"]["baseTipOid"], base_tip.to_string());
     assert_eq!(fixture.repo.find_reference(base_ref).unwrap().target(), Some(base_tip));

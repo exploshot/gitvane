@@ -30,8 +30,9 @@ use git_engine::{
 };
 use git2::{Repository, Signature};
 use shared_errors::{
-    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, AgentStreamRejection,
-    AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
+    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, AgentStreamRecord,
+    AgentStreamRejection, AgentStreamTransition, AgentToolingRejection, Error, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -4532,7 +4533,10 @@ async fn subscription_inbox_wake_reaches_driver(
             Some(RunFailure::OutputInvalid {
                 cause: Box::new(AgentRunOutputInvalidCause::CliRecordRejected {
                     rejection: AgentToolingRejection::StreamRejected {
-                        cause: AgentStreamRejection::SessionMissing,
+                        cause: AgentStreamRejection::Transition {
+                            record: AgentStreamRecord::TurnStarted,
+                            transition: AgentStreamTransition::BeforeStart,
+                        },
                     },
                 }),
             })

@@ -510,6 +510,7 @@ export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRu
   const code: AgentRunFailureCode = typeof failure === 'object'
     ? 'stagedBundleMismatch' in failure ? 'stagedBundleMismatch' : 'outputInvalid'
     : failure
+  if (!Object.prototype.hasOwnProperty.call(AGENT_RUN_FAILURE_STAGE_BY_CODE, code)) return cause
   const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
     ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[code]
   return AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
@@ -519,6 +520,9 @@ export type AgentRecordedLogPhase = 'loading' | 'ready' | 'unavailable' | 'empty
 
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
+  if (typeof failure === 'string' && !Object.prototype.hasOwnProperty.call(AGENT_RUN_FAILURE_STAGE_BY_CODE, failure)) {
+    return AGENT_RUN_COPY.runFailed
+  }
   if (typeof failure === 'object' && 'stagedBundleMismatch' in failure) {
     const mismatch = failure.stagedBundleMismatch
     return `${AGENT_RUN_COPY.stagedBundleMismatch}: ${mismatch.path}; expected SHA-256 ${mismatch.expectedSha256} (${mismatch.expectedBytes} bytes), actual SHA-256 ${mismatch.actualSha256} (${mismatch.actualBytes} bytes).`

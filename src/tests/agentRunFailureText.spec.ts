@@ -18,10 +18,16 @@ const EXPECTED_OUTPUT_INVALID_CAUSES = 14
 const EXPECTED_TOOLING_REJECTIONS = 13
 const EXPECTED_STREAM_REJECTIONS = 11
 const CLI_EVENT_DIGEST_BYTES = 32
+const CLI_EVENT_DIGEST: Extract<AgentStreamRejection, { unknownEvent: unknown }>['unknownEvent']['sha256'] = [
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+]
 const OUTPUT_INVALID_SHA256 = 'a'.repeat(64)
 const OUTPUT_INVALID_HOST = 'api.example.test'
 const OUTPUT_INVALID_DROPPED_BYTES = 17
-const STREAM_REJECTION_CASES = {
+const STREAM_REJECTION_CASES: Readonly<Record<string, readonly [AgentStreamRejection, string]>> = {
   recordSize: ['recordSize', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.recordSize],
   recordNotJson: ['recordNotJson', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.recordNotJson],
   streamLimit: ['streamLimit', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.streamLimit],
@@ -32,9 +38,9 @@ const STREAM_REJECTION_CASES = {
   ending: [{ ending: { ending: 'notStarted' } }, AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.ending],
   sessionMissing: ['sessionMissing', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.sessionMissing],
   resumeWithoutLimit: ['resumeWithoutLimit', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.resumeWithoutLimit],
-  unknownEvent: [{ unknownEvent: { sha256: Array.from({ length: CLI_EVENT_DIGEST_BYTES }, () => 0) } },
+  unknownEvent: [{ unknownEvent: { sha256: CLI_EVENT_DIGEST } },
     AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.unknownEvent],
-} as const satisfies Readonly<Record<string, readonly [AgentStreamRejection, string]>>
+}
 const TOOLING_REJECTION_CASES = {
   denied: ['denied', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.denied],
   staleGrant: ['staleGrant', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.staleGrant],
@@ -297,6 +303,7 @@ describe('agent run failure text', () => {
   })
 
   it('names every tooling rejection and its stream cause', () => {
+    expect(CLI_EVENT_DIGEST).toHaveLength(CLI_EVENT_DIGEST_BYTES)
     expect(toolingRejectionCodes).toHaveLength(EXPECTED_TOOLING_REJECTIONS)
     expect(Object.keys(TOOLING_REJECTION_CASES)).toHaveLength(EXPECTED_TOOLING_REJECTIONS)
     expect([...toolingRejectionCodes].sort()).toEqual(Object.keys(TOOLING_REJECTION_CASES).sort())
@@ -319,6 +326,11 @@ describe('agent run failure text', () => {
       .toBe(`${AGENT_RUN_FAILURE_STAGES.admission}: ${AGENT_RUN_COPY.admission}`)
     expect(agentRunFailureText('runnerLost' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerLost}`)
+  })
+
+  it('uses generic text for an unknown run failure', () => {
+    expect(agentRunFailureText('notAFailureCode' as AgentRun['failure'], 'failed'))
+      .toBe(AGENT_RUN_COPY.runFailed)
   })
 
   it('describes isolation refusal without attributing it to a microVM', () => {

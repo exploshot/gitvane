@@ -21,6 +21,9 @@ concurrency:
 env:
   DAGGER_VERSION: 0.21.9
   DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+  DAGGER_DOWNLOAD_RETRIES: 3
+  DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS: 2
+  DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
   GH_VERSION: 2.103.2
   GH_SHA256_LINUX_AMD64: 62ccf747115ddc61237efffdde66a3c8f70ba249433dc64f70801089b59c59c8
 
@@ -48,13 +51,23 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
+      - name: Join tailnet
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-bundle-linux-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          args: --accept-dns=true
+
       - name: Install Dagger
         run: |
           set -euo pipefail
           tools="$RUNNER_TEMP/dagger-tools"
           mkdir -p "$tools"
           archive="$RUNNER_TEMP/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
           echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$tools" dagger
           echo "$tools" >> "$GITHUB_PATH"
@@ -85,13 +98,23 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
+      - name: Join tailnet
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-bundle-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
+
       - name: Install Dagger
         run: |
           set -euo pipefail
           tools="$RUNNER_TEMP/dagger-tools"
           mkdir -p "$tools"
           archive="$RUNNER_TEMP/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
           echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$tools" dagger
           echo "$tools" >> "$GITHUB_PATH"
@@ -144,6 +167,16 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Join tailnet
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
 
       - name: Install GitHub CLI
         run: |

@@ -73,11 +73,16 @@ jobs:
         include:
           - arch: x86_64-linux
             engine: tcp://192.0.2.147:1234
+            engine_group: ngg-remote-dagger-engine
             output: x86_64_pins
           - arch: aarch64-linux
             engine: tcp://internal-host.example:1234
+            engine_group: ngg-macbook-dagger-engine
             output: aarch64_pins
     runs-on: [arc-next-git-gui]
+    concurrency:
+      group: ${{ matrix.engine_group }}
+      cancel-in-progress: false
     timeout-minutes: 360
     outputs:
       x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}
@@ -86,8 +91,21 @@ jobs:
       _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
       DAGGER_VERSION: 0.21.9
       DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+      DAGGER_DOWNLOAD_RETRIES: 3
+      DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS: 2
+      DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Join tailnet
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          args: --accept-dns=true
 
       - name: Install Dagger
         run: |
@@ -95,7 +113,7 @@ jobs:
           tools="$RUNNER_TEMP/dagger-tools"
           mkdir -p "$tools"
           archive="$RUNNER_TEMP/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
           echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$tools" dagger
           echo "$tools" >> "$GITHUB_PATH"
@@ -103,8 +121,8 @@ jobs:
 
       - name: Build native guest image
         run: |
-          printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
-          make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+          printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
+          make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --cache-slot=b --progress plain'
 
       - name: Verify guest image
         env:
@@ -142,6 +160,16 @@ jobs:
       SHORT_SHA_LENGTH: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Join tailnet
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
 
       - name: Pull and verify guest images by digest
         env:

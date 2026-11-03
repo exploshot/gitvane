@@ -362,20 +362,26 @@ fn staged_fixture(resource: &Path, app_data: &Path) -> PathBuf {
     staging.path().to_path_buf()
 }
 
-fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path) {
+fn try_install_fixture_base(
+    cache: &GuestLayerCache,
+    app_data: &Path,
+    staged: &Path,
+) -> shared_errors::Result<()> {
     let manifest = fixture_manifest_bytes();
-    cache
-        .install_base_view(BaseViewInstall {
-            data_dir: app_data,
-            staged,
-            manifest_digest: &trusted_fixture_digest(),
-            manifest_bytes: manifest.len() as u64,
-            kernel_digest: &digest(KERNEL_BYTES),
-            kernel_bytes: KERNEL_BYTES.len() as u64,
-            disk_digest: &digest(DISK_BYTES),
-            disk_bytes: DISK_BYTES.len() as u64,
-        })
-        .expect("base view");
+    cache.install_base_view(BaseViewInstall {
+        data_dir: app_data,
+        staged,
+        manifest_digest: &trusted_fixture_digest(),
+        manifest_bytes: manifest.len() as u64,
+        kernel_digest: &digest(KERNEL_BYTES),
+        kernel_bytes: KERNEL_BYTES.len() as u64,
+        disk_digest: &digest(DISK_BYTES),
+        disk_bytes: DISK_BYTES.len() as u64,
+    })
+}
+
+fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path) {
+    try_install_fixture_base(cache, app_data, staged).expect("base view");
 }
 
 fn fixture(resource: &Path, app_data: &Path) -> PathBuf {

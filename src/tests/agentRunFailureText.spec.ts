@@ -1,11 +1,39 @@
 import { describe, expect, it } from 'vitest'
 import runtimeSource from '../../crates/shared-types/src/agent_runtime.rs?raw'
+import runErrorSource from '../../crates/shared-errors/src/agent_run.rs?raw'
 import {
-  AGENT_RUN_COPY, AGENT_RUN_FAILURE_CODES, AGENT_RUN_FAILURE_STAGES, agentRunFailureText,
+  AGENT_RUN_COPY, AGENT_RUN_FAILURE_CODES, AGENT_RUN_FAILURE_STAGES,
+  AGENT_RUN_OUTPUT_INVALID_COPY, agentRunFailureText,
 } from '@/constants/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 
-const EXPECTED_RUN_FAILURES = 46
+type AgentRunOutputInvalidCause = Extract<NonNullable<AgentRun['failure']>, { outputInvalid: unknown }>['outputInvalid']['cause']
+
+const EXPECTED_RUN_FAILURES = 47
+const EXPECTED_OUTPUT_INVALID_CAUSES = 14
+const OUTPUT_INVALID_SHA256 = 'a'.repeat(64)
+const OUTPUT_INVALID_HOST = 'api.example.test'
+const OUTPUT_INVALID_DROPPED_BYTES = 17
+const OUTPUT_INVALID_CASES = {
+  textBudget: ['textBudget', AGENT_RUN_OUTPUT_INVALID_COPY.textBudget],
+  stderrBudget: ['stderrBudget', AGENT_RUN_OUTPUT_INVALID_COPY.stderrBudget],
+  cliRecordTooLarge: ['cliRecordTooLarge', AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordTooLarge],
+  cliRecordRejected: [{ cliRecordRejected: { rejection: 'streamRejected' } },
+    `${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.streamRejected}.`],
+  cliEventUnknown: [{ cliEventUnknown: { sha256: OUTPUT_INVALID_SHA256 } },
+    AGENT_RUN_OUTPUT_INVALID_COPY.cliEventUnknown(OUTPUT_INVALID_SHA256)],
+  cliRecordMalformed: ['cliRecordMalformed', AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordMalformed],
+  guestOutputTruncated: [{ guestOutputTruncated: { droppedBytes: OUTPUT_INVALID_DROPPED_BYTES } },
+    AGENT_RUN_OUTPUT_INVALID_COPY.guestOutputTruncated(OUTPUT_INVALID_DROPPED_BYTES)],
+  frameLimitExceeded: ['frameLimitExceeded', AGENT_RUN_OUTPUT_INVALID_COPY.frameLimitExceeded],
+  egressDenied: [{ egressDenied: { host: OUTPUT_INVALID_HOST } },
+    AGENT_RUN_OUTPUT_INVALID_COPY.egressDenied(OUTPUT_INVALID_HOST)],
+  stdoutNotUtf8: ['stdoutNotUtf8', AGENT_RUN_OUTPUT_INVALID_COPY.stdoutNotUtf8],
+  stderrNotUtf8: ['stderrNotUtf8', AGENT_RUN_OUTPUT_INVALID_COPY.stderrNotUtf8],
+  boundedTextRejected: ['boundedTextRejected', AGENT_RUN_OUTPUT_INVALID_COPY.boundedTextRejected],
+  sessionRedactionFailed: ['sessionRedactionFailed', AGENT_RUN_OUTPUT_INVALID_COPY.sessionRedactionFailed],
+  guestSerialTailTooLarge: ['guestSerialTailTooLarge', AGENT_RUN_OUTPUT_INVALID_COPY.guestSerialTailTooLarge],
+} as const satisfies Readonly<Record<string, readonly [AgentRunOutputInvalidCause, string]>>
 const STAGED_MISMATCH_PATH = '/worktree/.gitvane-conflict-bundle.json'
 const STAGED_MISMATCH_EXPECTED_SHA256 = '1'.repeat(64)
 const STAGED_MISMATCH_ACTUAL_SHA256 = '2'.repeat(64)
@@ -64,6 +92,7 @@ const EXPECTED_FAILURE_TEXT = {
   inboxProtocolRejected: ['running', 'inboxProtocolRejected'],
   runnerLost: ['running', 'runnerLost'],
   runnerFailed: ['running', 'runnerFailed'],
+  outputInvalid: ['running', 'outputInvalid'],
   egressSocketStalled: ['running', 'egressSocketStalled'],
   limitAttemptsExhausted: ['running', 'limitAttemptsExhausted'],
   stopUnconfirmed: ['stopping', 'stopUnconfirmed'],
@@ -133,26 +162,38 @@ function rustTokens(source: string): string[] {
   return tokens
 }
 
-function rustRunFailureCodes(source: string): string[] {
+function rustEnumCodes(source: string, enumName: string): string[] {
   const tokens = rustTokens(source)
   const declarations: number[] = []
   for (let index = 0; index < tokens.length - 2; index += 1) {
-    if (tokens[index] === 'pub' && tokens[index + 1] === 'enum' && tokens[index + 2] === 'RunFailure') {
+    if (tokens[index] === 'pub' && tokens[index + 1] === 'enum' && tokens[index + 2] === enumName) {
       declarations.push(index)
     }
   }
   const declaration = declarations[0]
   if (declaration === undefined || declarations.length !== 1) {
-    throw new Error(`Expected one RunFailure enum, found ${declarations.length}`)
+    throw new Error(`Expected one ${enumName} enum, found ${declarations.length}`)
   }
   let cursor = declaration + 3
-  if (tokens[cursor] !== '{') throw new Error('RunFailure body not found')
+  if (tokens[cursor] !== '{') throw new Error(`${enumName} body not found`)
   cursor += 1
   const codes: string[] = []
   while (tokens[cursor] !== '}') {
+    while (tokens[cursor] === '#') {
+      cursor += 1
+      if (tokens[cursor] !== '[') throw new Error(`Expected a ${enumName} variant attribute`)
+      let depth = 0
+      do {
+        const token = tokens[cursor]
+        if (token === undefined) throw new Error(`Unclosed ${enumName} variant attribute`)
+        if (token === '[') depth += 1
+        if (token === ']') depth -= 1
+        cursor += 1
+      } while (depth > 0)
+    }
     const variant = tokens[cursor]
     if (variant === undefined || !isIdentifierStart(variant.charAt(0))) {
-      throw new Error('Expected a RunFailure variant')
+      throw new Error(`Expected a ${enumName} variant`)
     }
     codes.push(variant.charAt(0).toLowerCase() + variant.slice(1))
     cursor += 1
@@ -160,22 +201,23 @@ function rustRunFailureCodes(source: string): string[] {
       let depth = 0
       do {
         const token = tokens[cursor]
-        if (token === undefined) throw new Error(`RunFailure variant ${variant} is not closed`)
+        if (token === undefined) throw new Error(`${enumName} variant ${variant} is not closed`)
         if (token === '{') depth += 1
         if (token === '}') depth -= 1
         cursor += 1
       } while (depth > 0)
     }
     if (tokens[cursor] === '}') break
-    if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not a unit variant`)
+    if (tokens[cursor] !== ',') throw new Error(`${enumName} variant ${variant} is not a unit variant`)
     cursor += 1
   }
-  if (tokens[cursor] !== '}') throw new Error('RunFailure body is not closed')
+  if (tokens[cursor] !== '}') throw new Error(`${enumName} body is not closed`)
   return codes
 }
 
 describe('agent run failure text', () => {
-  const codes = rustRunFailureCodes(runtimeSource)
+  const codes = rustEnumCodes(runtimeSource, 'RunFailure')
+  const outputInvalidCodes = rustEnumCodes(runErrorSource, 'AgentRunOutputInvalidCause')
 
   it('covers every Rust RunFailure variant with a stage', () => {
     expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
@@ -193,8 +235,25 @@ describe('agent run failure text', () => {
           .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${STAGED_MISMATCH_TEXT}`)
         continue
       }
+      if (code === 'outputInvalid') {
+        const cause = OUTPUT_INVALID_CASES.textBudget[0]
+        expect(agentRunFailureText({ outputInvalid: { cause } }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_OUTPUT_INVALID_COPY.textBudget}`)
+        continue
+      }
       expect(agentRunFailureText(code as AgentRun['failure'], 'failed'), code)
         .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY[cause]}`)
+    }
+  })
+
+  it('names every typed output invalid cause', () => {
+    expect(outputInvalidCodes).toHaveLength(EXPECTED_OUTPUT_INVALID_CAUSES)
+    expect(Object.keys(OUTPUT_INVALID_CASES)).toHaveLength(EXPECTED_OUTPUT_INVALID_CAUSES)
+    expect([...outputInvalidCodes].sort()).toEqual(Object.keys(OUTPUT_INVALID_CASES).sort())
+    for (const code of outputInvalidCodes) {
+      const [cause, text] = OUTPUT_INVALID_CASES[code as keyof typeof OUTPUT_INVALID_CASES]
+      expect(agentRunFailureText({ outputInvalid: { cause } }, 'failed'), code)
+        .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${text}`)
     }
   })
 

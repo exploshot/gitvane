@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
-    BranchRemovalRejection, Error, HistoryIndexRetry, PreviewSourceUnavailableReason,
-    StashMutationRefusal, SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal,
-    SubtreeTrailerRejection,
+    AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
+    AgentToolingRejection, BranchRemovalRejection, Error, HistoryIndexRetry,
+    PreviewSourceUnavailableReason, StashMutationRefusal, SubmoduleRemovalRefusal,
+    SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
 
 #[test]
@@ -291,7 +291,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         ),
         (AgentRunError::NoOutput { run_id: "run".into() }, IpcErrorCode::AgentRunNoOutput),
         (
-            AgentRunError::OutputInvalid { run_id: "run".into() },
+            AgentRunError::OutputInvalid {
+                run_id: "run".into(),
+                cause: Box::new(AgentRunOutputInvalidCause::TextBudget),
+            },
             IpcErrorCode::AgentRunOutputInvalid,
         ),
         (AgentRunError::OutputUnread { run_id: "run".into() }, IpcErrorCode::AgentRunOutputUnread),

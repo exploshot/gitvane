@@ -122,6 +122,8 @@ const RELAY_DRAIN_READ_BYTES: usize = 64;
 const CORRUPT_OUTPUT_SEQUENCE: u64 = 1;
 const CORRUPT_OUTPUT_DROPPED_BYTES: u64 = 1;
 const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
+const OVERSIZED_GUEST_SERIAL_TAIL_BYTES: usize = agents::microvm::backend::CONSOLE_TAIL_BYTES + 1;
+const GUEST_SERIAL_TEST_BYTE: u8 = b'x';
 const GUEST_SERIAL_STOP_TAIL: &[u8] = b"guest teardown trace\n";
 const GUEST_PARTIAL_OUTPUT: &str = "partial guest output\n";
 const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
@@ -738,6 +740,7 @@ enum DoorbellFailure {
     PermanentAndExit(Arc<AtomicUsize>),
     PermanentStopOnce(Arc<AtomicUsize>, Arc<AtomicUsize>),
     Malformed(Arc<AtomicUsize>),
+    OversizedSerialTail,
 }
 
 struct DelayedMcpHelloStream {
@@ -792,6 +795,9 @@ enum TransientDoorbellError {
 
 impl MicroVmBackendHandle for DoorbellGuest {
     fn console_tail(&self) -> shared_errors::Result<Option<Vec<u8>>> {
+        if matches!(self.send_failure.as_ref(), Some(DoorbellFailure::OversizedSerialTail)) {
+            return Ok(Some(vec![GUEST_SERIAL_TEST_BYTE; OVERSIZED_GUEST_SERIAL_TAIL_BYTES]));
+        }
         let mut tail = GUEST_SERIAL_TEST_TAIL.to_vec();
         if self.serial_stopped.load(Ordering::Acquire)
             && matches!(
@@ -1340,7 +1346,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         },
                     });
                 }
-                None => {}
+                None | Some(DoorbellFailure::OversizedSerialTail) => {}
             }
             revisions.send(revision).await.map_err(|_| Error::AgentTooling {
                 reason: AgentToolingRejection::ProtocolRejected,
@@ -3973,6 +3979,68 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
         .await
         .expect("guest serial artifact");
     assert_eq!(serial_chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
+}
+
+#[tokio::test]
+async fn oversized_guest_serial_tail_persists_failure_and_replayed_cause() {
+    let fixture = microvm_fixture().await;
+    let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let services = fixture
+        .services
+        .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+        .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            send_failure: Some(DoorbellFailure::OversizedSerialTail),
+            control: Some(control),
+        }))
+        .with_history_root(fixture._scratch.path().to_path_buf())
+        .with_output_before_finish_for_test(Arc::clone(&gate));
+    let mut request = request(&fixture.path);
+    request.kind = RunKind::Reviewer;
+    request.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(request).await.expect("running guest");
+    let (sender, status) = tokio::time::timeout(TEST_OPERATION_DEADLINE, controls.recv())
+        .await
+        .expect("control deadline")
+        .expect("guest control");
+    sender
+        .send(SessionEvent::Stderr {
+            sequence: EGRESS_DENIAL_SEQUENCE,
+            bytes: GUEST_STDERR_OUTPUT.as_bytes().to_vec().try_into().expect("stderr bytes"),
+        })
+        .await
+        .expect("stderr event");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: EGRESS_EXIT_SEQUENCE,
+            outcome: GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+        })
+        .await
+        .expect("exit event");
+    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+        code: DOORBELL_FAILURE_EXIT_CODE,
+    })));
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
+        .await
+        .expect("output ingestion deadline");
+    gate.release.notify_one();
+    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
+    let failure = RunFailure::OutputInvalid {
+        cause: Box::new(AgentRunOutputInvalidCause::GuestSerialTailTooLarge),
+    };
+    assert_eq!(failed.failure, Some(failure.clone()));
+    let path = fixture.path.to_str().expect("repository path").to_owned();
+    let replay =
+        services.replay_events_since(path, FIRST_EVENT_SEQUENCE).await.expect("run events");
+    assert!(!replay.events.is_empty());
+    assert!(replay.events.iter().any(|event| {
+        event.run_id == running.run_id
+            && event.state == RunState::Failed
+            && event.failure.as_ref() == Some(&failure)
+    }));
 }
 
 #[tokio::test]

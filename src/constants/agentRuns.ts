@@ -279,6 +279,7 @@ export const AGENT_RUN_COPY = {
   userLayerBaseIncompatible: 'The user layer is incompatible with the base image.',
   runnerLost: 'The agent runner was lost.',
   runnerFailed: 'The agent runner failed.',
+  outputInvalid: 'The agent output is invalid.',
   egressSocketStalled: 'An egress socket stalled.',
   limitAttemptsExhausted: 'Account limit retries were exhausted.',
   stopUnconfirmed: 'The agent did not confirm it stopped.',
@@ -379,6 +380,57 @@ export const AGENT_RUN_COPY = {
   },
 } as const
 
+export const AGENT_RUN_OUTPUT_INVALID_COPY = {
+  textBudget: 'Output exceeds the text budget.',
+  stderrBudget: 'Stderr exceeds the text budget.',
+  cliRecordTooLarge: 'A CLI record exceeds the record size limit.',
+  cliRecordRejected: 'A CLI record was rejected',
+  cliEventUnknown: (sha256: string) => `A CLI event is unknown (SHA-256 ${sha256}).`,
+  cliRecordMalformed: 'A CLI record is malformed.',
+  guestOutputTruncated: (droppedBytes: number) => `Guest output was truncated by ${droppedBytes} bytes.`,
+  frameLimitExceeded: 'Guest output exceeded the frame limit.',
+  egressDenied: (host: string) => `Egress to ${host} was denied.`,
+  stdoutNotUtf8: 'Stdout is not UTF-8.',
+  stderrNotUtf8: 'Stderr is not UTF-8.',
+  boundedTextRejected: 'Output text was rejected by its bounds.',
+  sessionRedactionFailed: 'CLI session identifier redaction failed.',
+  guestSerialTailTooLarge: 'Guest serial console tail exceeds its bound.',
+  toolingRejections: {
+    denied: 'agent tool call was denied',
+    staleGrant: 'agent tool grant is stale',
+    timedOut: 'agent tool call timed out',
+    cancelled: 'agent tool call was cancelled',
+    rejectedResult: 'agent tool result was rejected',
+    pathRejected: 'agent tool path was rejected',
+    modelRejected: 'agent tool model was rejected',
+    modelUnavailable: 'agent tool model is unavailable',
+    limitExceeded: 'agent tool limit was exceeded',
+    protocolRejected: 'agent tool protocol was rejected',
+    streamRejected: 'agent tool stream was rejected',
+    serverActivationRejected: 'agent tool server activation was rejected',
+    serverLaunchRejected: 'agent tool server launch was rejected',
+  },
+} as const
+
+type AgentRunOutputInvalidCause = Extract<NonNullable<AgentRun['failure']>, { outputInvalid: unknown }>['outputInvalid']['cause']
+
+export function agentRunOutputInvalidReason(cause: AgentRunOutputInvalidCause): string {
+  if (typeof cause === 'object') {
+    if ('cliRecordRejected' in cause) {
+      const rejection = cause.cliRecordRejected.rejection
+      const text = AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections[rejection]
+      return `${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${text}.`
+    }
+    if ('cliEventUnknown' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.cliEventUnknown(cause.cliEventUnknown.sha256)
+    if ('guestOutputTruncated' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.guestOutputTruncated(cause.guestOutputTruncated.droppedBytes)
+    if ('egressDenied' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.egressDenied(cause.egressDenied.host)
+  } else {
+    const text = AGENT_RUN_OUTPUT_INVALID_COPY[cause]
+    if (typeof text === 'string') return text
+  }
+  return AGENT_RUN_COPY.outputInvalid
+}
+
 export const AGENT_RUN_FAILURE_STAGES = {
   admission: 'Admission failed',
   preflight: 'Refused at preflight',
@@ -408,7 +460,7 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
   sessionUnavailable: 'session', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
   inboxRelayExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
-  runnerFailed: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
+  runnerFailed: 'running', outputInvalid: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
   stopUnconfirmed: 'stopping', persistence: 'saving',
 }
 export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CODE)
@@ -416,8 +468,9 @@ export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CO
 export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRun['state']): string | null {
   const cause = agentRunUnavailableReason(failure)
   if (cause === null) return null
-  const code = typeof failure === 'object' && failure !== null && 'stagedBundleMismatch' in failure
-    ? 'stagedBundleMismatch' : String(failure)
+  const code = typeof failure === 'object' && failure !== null
+    ? 'stagedBundleMismatch' in failure ? 'stagedBundleMismatch' : 'outputInvalid'
+    : String(failure)
   const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
     ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[code]
   return stage === undefined ? cause : AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
@@ -430,6 +483,9 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
   if (typeof failure === 'object' && 'stagedBundleMismatch' in failure) {
     const mismatch = failure.stagedBundleMismatch
     return `${AGENT_RUN_COPY.stagedBundleMismatch}: ${mismatch.path}; expected SHA-256 ${mismatch.expectedSha256} (${mismatch.expectedBytes} bytes), actual SHA-256 ${mismatch.actualSha256} (${mismatch.actualBytes} bytes).`
+  }
+  if (typeof failure === 'object' && 'outputInvalid' in failure) {
+    return agentRunOutputInvalidReason(failure.outputInvalid.cause)
   }
   switch (String(failure)) {
     case 'modelRequired': return AGENT_RUN_COPY.modelRequired

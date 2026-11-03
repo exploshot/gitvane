@@ -1371,11 +1371,31 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRun> {
-        let artifacts =
-            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
-                .await?;
-        self.terminal_transition_with_artifacts(current, RunTransition::Failed(failure), artifacts)
-            .await
+        let (failure, artifacts) =
+            match failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
+                .await
+            {
+                Ok(artifacts) => (failure, artifacts),
+                Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+                    let failure = match failure {
+                        existing @ RunFailure::OutputInvalid { .. } => existing,
+                        _ => RunFailure::OutputInvalid { cause },
+                    };
+                    (failure, None)
+                }
+                Err(error) => return Err(error),
+            };
+        let run = self
+            .terminal_transition_with_artifacts(
+                current,
+                RunTransition::Failed(failure.clone()),
+                artifacts,
+            )
+            .await?;
+        if let RunFailure::OutputInvalid { cause } = failure {
+            eprintln!("agent run {} output invalid: {cause}", current.run.run_id);
+        }
+        Ok(run)
     }
 
     async fn retry_terminal_failure_transition(
@@ -1464,29 +1484,32 @@ impl RunServices {
                 _ => None,
             }
         };
-        if let Some(cause) = invalid_cause {
-            let artifacts =
-                failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
-                    .await?;
-            self.terminal_transition_with_artifacts(
-                current,
-                RunTransition::Failed(RunFailure::OutputInvalid { cause: cause.clone() }),
-                artifacts,
-            )
-            .await?;
-            eprintln!("agent run {} output invalid: {cause}", current.run.run_id);
-            return self.store.get_agent_run(current.run.run_id).await;
-        }
-        let artifacts = if matches!(
-            stop.as_ref().map(RunnerStopReport::verdict),
-            Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-                code: SUCCESS_GUEST_EXIT_CODE
-            })))
-        ) {
+        let artifacts = if invalid_cause.is_none()
+            && matches!(
+                stop.as_ref().map(RunnerStopReport::verdict),
+                Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    code: SUCCESS_GUEST_EXIT_CODE
+                })))
+            ) {
             None
         } else {
-            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id).await?
+            match failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
+                .await
+            {
+                Ok(artifacts) => artifacts,
+                Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+                    let cause = match invalid_cause {
+                        Some(first) => first,
+                        None => cause,
+                    };
+                    return self.settle_output_invalid(current, cause, None).await;
+                }
+                Err(error) => return Err(error),
+            }
         };
+        if let Some(cause) = invalid_cause {
+            return self.settle_output_invalid(current, cause, artifacts).await;
+        }
         entry
             .lifecycle
             .settle_with_failure_artifacts(
@@ -1498,6 +1521,22 @@ impl RunServices {
                 artifacts,
             )
             .await
+    }
+
+    async fn settle_output_invalid(
+        &self,
+        current: &AgentRunRecord,
+        cause: Box<AgentRunOutputInvalidCause>,
+        artifacts: Option<(PathBuf, Vec<AgentArtifactWriteInput>)>,
+    ) -> Result<AgentRunRecord> {
+        self.terminal_transition_with_artifacts(
+            current,
+            RunTransition::Failed(RunFailure::OutputInvalid { cause: cause.clone() }),
+            artifacts,
+        )
+        .await?;
+        eprintln!("agent run {} output invalid: {cause}", current.run.run_id);
+        self.store.get_agent_run(current.run.run_id).await
     }
 
     async fn fail_running_inbox_delivery(

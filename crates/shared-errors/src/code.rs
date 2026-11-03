@@ -401,6 +401,8 @@ define_error_codes! {
     Error::Repo { .. } => "repo", Internal,
     Error::CliOutputClosed => "cli_output_closed", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
+    Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,
+    Error::MergeCleanupRecovery { .. } => "merge_cleanup_recovery", Refused,
     Error::Git { .. } => "git", Internal,
     Error::GitSubprocessTimeout { .. } => "git_subprocess_timeout", Transport,
     Error::OutputLimitExceeded { .. } => "output_limit_exceeded", Refused,

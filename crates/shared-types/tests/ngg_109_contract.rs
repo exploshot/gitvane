@@ -458,14 +458,52 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         CommitOutcome { commit_oid: "oid".into(), stdout: None, stderr: None },
         ["commitOid"]
     );
+    let cleanup_recovery = MergeCleanupRecoveryOutcome {
+        path: "/tmp/attention".into(),
+        status: StagedPathStatus::RequiresAttention,
+        error_code: Some("merge_cleanup_recovery".into()),
+        detail: Some("cleanup journal has an unsupported version".into()),
+        recovery_command: vec![
+            "gv".into(),
+            "--repo".into(),
+            "/tmp/repository".into(),
+            "worktree".into(),
+            "prune".into(),
+        ],
+    };
+    check!(
+        MergeCleanupRecoveryOutcome,
+        cleanup_recovery.clone(),
+        ["detail", "errorCode", "path", "recoveryCommand", "status"]
+    );
+    check!(
+        MergeCleanupRecoveryOutcome,
+        MergeCleanupRecoveryOutcome {
+            path: "/tmp/recovered".into(),
+            status: StagedPathStatus::Completed,
+            error_code: None,
+            detail: None,
+            recovery_command: vec![],
+        },
+        ["detail", "errorCode", "path", "recoveryCommand", "status"]
+    );
     check!(
         MergeCleanup,
         MergeCleanup {
             branch_deleted: true,
             worktree_removed: Some("/tmp/worktree".into()),
             skipped_reason: None,
+            cleanup_recovery: Vec::new(),
         },
         ["branchDeleted", "skippedReason", "worktreeRemoved"]
+    );
+    check!(
+        MergeCleanup,
+        MergeCleanup {
+            cleanup_recovery: vec![cleanup_recovery.clone()],
+            ..MergeCleanup::default()
+        },
+        ["branchDeleted", "cleanupRecovery", "skippedReason", "worktreeRemoved"]
     );
     check!(
         PushRefspecRequest,
@@ -1010,6 +1048,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check!(
         WorktreePruneResult,
         WorktreePruneResult {
+            cleanup_recovery: Vec::new(),
             pruned_registrations: vec![],
             recovered_staged_paths: vec!["/tmp/recovered".into()],
             unrecovered_staged_paths: vec!["/tmp/attention".into()],
@@ -1019,6 +1058,23 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             }],
         },
         [
+            "prunedRegistrations",
+            "recoveredStagedPaths",
+            "stagedPathOutcomes",
+            "unrecoveredStagedPaths"
+        ]
+    );
+    check!(
+        WorktreePruneResult,
+        WorktreePruneResult {
+            cleanup_recovery: vec![cleanup_recovery],
+            pruned_registrations: vec![],
+            recovered_staged_paths: vec![],
+            unrecovered_staged_paths: vec![],
+            staged_path_outcomes: vec![],
+        },
+        [
+            "cleanupRecovery",
             "prunedRegistrations",
             "recoveredStagedPaths",
             "stagedPathOutcomes",

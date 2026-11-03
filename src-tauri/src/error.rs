@@ -12,6 +12,8 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
+    MergeCleanupValidation,
+    MergeCleanupRecovery,
     PreviewDraftStale,
     PreviewProposalStale,
     FlowVersion,
@@ -357,6 +359,8 @@ macro_rules! define_ipc_error_codes {
 }
 
 define_ipc_error_codes! {
+    shared_errors::Error::MergeCleanupValidation { .. } => MergeCleanupValidation,
+    shared_errors::Error::MergeCleanupRecovery { .. } => MergeCleanupRecovery,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Version } => FlowVersion,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Identity } => FlowIdentity,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Limits } => FlowLimits,

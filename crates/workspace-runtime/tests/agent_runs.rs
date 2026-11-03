@@ -6765,6 +6765,23 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .is_err()
         );
         gate.release.notify_one();
+        if matches!(
+            send_failure.as_ref(),
+            Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
+        ) {
+            tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+                .await
+                .expect("last diagnostic before output terminal");
+            assert!(
+                tokio::time::timeout(
+                    QUEUED_RETRY_WAIT,
+                    wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
+                )
+                .await
+                .is_err()
+            );
+            gate.release.notify_one();
+        }
     }
     if let Some(gate) = before_stop {
         tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())

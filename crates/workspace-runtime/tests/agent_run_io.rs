@@ -13,7 +13,7 @@ use shared_errors::{
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunStepKind, RunTerminal,
+    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunFailure, RunKind, RunState, RunStepKind, RunTerminal,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::{
@@ -78,6 +78,8 @@ const CAPACITY_FILL_ARTIFACT_KIND: &str = "capacity-fill";
 const EGRESS_OK_STATUS: u16 = 200;
 const EGRESS_ELAPSED_MS: u64 = 37;
 const DENIED_EGRESS_HOST: &str = "api.example.test";
+const UNTRUSTED_EGRESS_HOST: &str = "secret@api.example.test";
+const INVALID_EGRESS_HOST: &str = "<invalid>";
 const DROPPED_OUTPUT_BYTES: u64 = 17;
 const INVALID_UTF8_BYTES: &[u8] = &[0xff, 0xfe];
 const CONTROL_CHARACTER_OUTPUT: &[u8] = b"bell\x07output";
@@ -781,6 +783,57 @@ async fn invalid_direct_output_bytes_are_refused() {
             fixture.services.read_validated_output(run.run_id).await,
             Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
         ));
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn direct_settlement_waits_for_invalid_output_validation() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = fixture_with_argument(INVALID_OUTPUT_ARGUMENT).await;
+        let gate = Arc::new(RunGate {
+            reached: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        fixture.services =
+            fixture.services.clone().with_output_before_finish_for_test(Arc::clone(&gate));
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let running = fixture.services.submit(run.clone()).await.expect("submit");
+        assert_eq!(running.state, RunState::Running);
+        tokio::time::timeout(SETTLEMENT_DEADLINE, gate.reached.notified())
+            .await
+            .expect("output validation deadline");
+        assert_eq!(
+            fixture.services.get(run.run_id).await.expect("held run").state,
+            RunState::Running
+        );
+        gate.release.notify_one();
+        let failed = tokio::time::timeout(SETTLEMENT_DEADLINE, async {
+            loop {
+                let observed = fixture.services.get(run.run_id).await.expect("run state");
+                if observed.state == RunState::Failed {
+                    break observed;
+                }
+                tokio::time::sleep(SETTLEMENT_POLL).await;
+            }
+        })
+        .await
+        .expect("failed settlement deadline");
+        let failure = RunFailure::OutputInvalid {
+            cause: Box::new(AgentRunOutputInvalidCause::StdoutNotUtf8),
+        };
+        assert_eq!(failed.failure, Some(failure.clone()));
+        let path = fixture.path.to_str().expect("repository path").to_owned();
+        let events = fixture
+            .services
+            .replay_events_since(path, INITIAL_EVENT_CURSOR)
+            .await
+            .expect("run events");
+        assert!(!events.events.is_empty());
+        assert!(events.events.iter().any(|event| {
+            event.state == RunState::Failed && event.failure.as_ref() == Some(&failure)
+        }));
     })
     .await
     .expect("test operation deadline");
@@ -1681,6 +1734,26 @@ async fn validate_frames(
     });
     let mut stream = handle.take_output().await.expect("stream");
     validate_runner_output(handle.run_id(), &mut stream).await
+}
+
+#[tokio::test]
+async fn unvalidated_egress_host_without_store_does_not_leak() {
+    let host = EgressHost::try_from(UNTRUSTED_EGRESS_HOST.to_owned()).expect("guest host");
+    let output = validate_frames(vec![
+        SessionEvent::EgressDenied {
+            sequence: FIRST_SEQUENCE,
+            host,
+            reason: EgressDenyReason::HostNotAllowed,
+        },
+        exit_frame(SECOND_SEQUENCE),
+    ])
+    .await;
+    let message = refusal_message(&output);
+    assert_eq!(
+        invalid_cause(output),
+        AgentRunOutputInvalidCause::EgressDenied { host: INVALID_EGRESS_HOST.to_owned() }
+    );
+    assert!(!message.contains(UNTRUSTED_EGRESS_HOST));
 }
 
 #[tokio::test]

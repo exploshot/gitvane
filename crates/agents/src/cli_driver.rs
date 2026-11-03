@@ -405,12 +405,12 @@ impl CliRecordSequence {
         }
         let value = event_value(bytes)?;
         let kind = field(&value, "type")?;
+        let retention = cli_record_retention(bytes)?;
         let start = kind == "thread.started"
             || (kind == "system" && value.get("subtype").and_then(Value::as_str) == Some("init"));
         if self.started == start {
             return Err(stream_rejected());
         }
-        let retention = cli_record_retention(bytes)?;
         self.started = true;
         self.terminal = matches!(kind, "turn.completed" | "turn.failed" | "error" | "result")
             || (kind == "item.completed"

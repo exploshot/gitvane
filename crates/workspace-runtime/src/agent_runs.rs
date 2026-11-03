@@ -1470,10 +1470,11 @@ impl RunServices {
                     .await?;
             self.terminal_transition_with_artifacts(
                 current,
-                RunTransition::Failed(RunFailure::OutputInvalid { cause }),
+                RunTransition::Failed(RunFailure::OutputInvalid { cause: cause.clone() }),
                 artifacts,
             )
             .await?;
+            eprintln!("agent run {} output invalid: {cause}", current.run.run_id);
             return self.store.get_agent_run(current.run.run_id).await;
         }
         let artifacts = if matches!(
@@ -3917,11 +3918,7 @@ impl RunServices {
                         return;
                     };
                     let terminal_confirmed = terminal_result.is_ok() || inbox_failure.is_some();
-                    if terminal_confirmed
-                        && inbox_failure.is_none()
-                        && (entry.account_lease.is_some()
-                            || entry.handle.isolation() == IsolationClass::MicroVm)
-                    {
+                    if terminal_confirmed && inbox_failure.is_none() {
                         loop {
                             let notified = terminal_slot.notify.notified();
                             tokio::pin!(notified);
@@ -7417,6 +7414,14 @@ async fn validate_runner_output_until_stop(
                 observe_cause(&mut invalid, Err(AgentRunOutputInvalidCause::FrameLimitExceeded));
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason }) => {
+                validate_egress_denial_host(&host).map_err(|_| {
+                    output_invalid(
+                        run_id,
+                        AgentRunOutputInvalidCause::EgressDenied {
+                            host: INVALID_EGRESS_HOST.to_owned(),
+                        },
+                    )
+                })?;
                 if let Some(store) = &egress {
                     record_egress_denial(Arc::clone(store), run_id, &host, reason).await?;
                 }

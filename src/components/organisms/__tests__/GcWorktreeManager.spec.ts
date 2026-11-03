@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
+import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
@@ -772,6 +773,44 @@ describe('GcWorktreeManager', () => {
     expect(commands.removeWorktreeWithBranch).toHaveBeenCalledWith('/repo', { worktreePath: linked.path, branchName: linked.branchName })
     expect((useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')).toContain(linked.path)
     expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
+  })
+
+  it('warns about cleanup recovery after removing a worktree with its branch', async () => {
+    const recovery = {
+      path: '/repo/stale journal', status: 'requiresAttention', errorCode: 'merge_cleanup_recovery',
+      detail: 'Invalid journal', recoveryCommand: ['gv', '--repo', '/repo with space', 'worktree', 'prune'],
+    }
+    commands.removeWorktreeWithBranch.mockResolvedValueOnce({ status: 'ok', data: {
+      worktree: linked, cleanupRecovery: [recovery], isCurrent: false, status,
+    } })
+    const { wrapper } = await mountManager()
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+
+    const warnings = useMessagesStore().items.filter(item => item.severity === 'warning' && item.text.includes(recovery.path))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.text).toContain("'gv' '--repo' '/repo with space' 'worktree' 'prune'")
+    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
+  })
+
+  it('keeps published merge cleanup failures out of the removal confirmation error', async () => {
+    const error = { code: 'merge_cleanup_recovery', message: 'Merge cleanup needs attention' }
+    commands.removeWorktreeWithBranch.mockResolvedValueOnce({ status: 'error', error })
+    const { wrapper } = await mountManager()
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.getComponent(GcDestructiveConfirmation).props('error')).toBeNull()
+    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(true)
+    const messages = useMessagesStore().items.filter(item => item.text === error.message)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.failure?.code).toBe(error.code)
   })
 
   it('keeps a confirmed removal result with its originating repository tab', async () => {

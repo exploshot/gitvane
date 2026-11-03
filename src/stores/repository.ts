@@ -30,7 +30,7 @@ import { BRANCH_HEALTH_COPY } from '@/constants/branchHealth'
 import { REPOSITORY_GRANTS_COPY, REPOSITORY_GRANTS_MESSAGE_IDENTITY } from '@/constants/repositoryGrants'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
-import { isAgentWorktreeLeaseList, isMergeCleanupError, isWorktreeList, isWorktreePruneResult, isWorktreeState, worktreeError, worktreePruneAttention } from '@/composables/useWorktrees'
+import { isAgentWorktreeLeaseList, isMergeCleanupError, isWorktreeList, isWorktreePruneResult, isWorktreeState, worktreeCleanupAttention, worktreeError, worktreePruneAttention } from '@/composables/useWorktrees'
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
 import { useRecentRepositories } from '@/stores/recentRepositories'
@@ -61,7 +61,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryDisplay } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
-import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, FetchOutcome, GraphLayoutRow, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, RepositoryStatus, Result, Worktree, WorkingFileVersion } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, FetchOutcome, GraphLayoutRow, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, RepositoryStatus, Result, Worktree, WorktreeState, WorkingFileVersion } from '@/types/generated/bindings'
 import { isPushOutcome, pushWarningMessages } from '@/composables/pushWarnings'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { isFetchOutcome } from '@/composables/fetchOutcome'
@@ -2713,8 +2713,9 @@ export const useRepositoryStore = defineStore('repository', {
       const loadGeneration = tab.handles.loadGeneration
       const mutationGeneration = ++tab.handles.worktreeMutationGeneration
       const tasks = useBackgroundTasksStore()
+      const identityKey = tab.state.worktreeConfirmation?.paths[0] ?? null
       const task = tasks.begin({ kind: 'component-progress', repoPath,
-        subject: WORKTREE_COPY.heading, identityKey: tab.state.worktreeConfirmation?.paths[0] ?? null })
+        subject: WORKTREE_COPY.heading, identityKey })
       tab.state.worktreeMutationPending = true
       tab.state.worktreeConfirmation = null
       tab.state.worktreeError = null
@@ -2736,8 +2737,9 @@ export const useRepositoryStore = defineStore('repository', {
           tasks.fail(task, WORKTREE_COPY.invalid, null, true, 'validation')
           return false
         }
+        const cleanup = isWorktreeState(result.data) ? worktreeCleanupAttention(result.data.cleanupRecovery) : null
         const attention = inspect?.(result.data)
-        if (attention !== null && attention !== undefined) {
+        if (attention !== null && attention !== undefined && attention.code !== 'merge_cleanup_recovery') {
           tasks.fail(task, attention.message, null, true, attention.code)
           live.state.worktreeMutationPending = false
           await this.loadWorktrees(scope)
@@ -2767,6 +2769,9 @@ export const useRepositoryStore = defineStore('repository', {
         const completed = confirmed || confirmRows !== null
         if (completed) tasks.settle(task)
         else tasks.abandon(task)
+        const recovery = cleanup ?? (attention?.code === 'merge_cleanup_recovery' ? attention : null)
+        if (recovery !== null) tasks.warn({ kind: 'component-progress', repoPath,
+          subject: WORKTREE_COPY.heading, identityKey }, recovery.message)
         return completed
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
@@ -3395,7 +3400,10 @@ export const useRepositoryStore = defineStore('repository', {
         else {
           const attention = worktreePruneAttention(result.data)
           if (attention === null) tasks.settle(task)
-          else tasks.fail(task, attention.message,
+          else if (attention.code === 'merge_cleanup_recovery') {
+            tasks.settle(task)
+            tasks.warn({ kind: 'worktree-prune', repoPath }, attention.message)
+          } else tasks.fail(task, attention.message,
             retryAlways(() => { void this.pruneStaleWorktreesOnOpen(repoPath) }), true, attention.code)
         }
       } catch (reason) {
@@ -3460,10 +3468,10 @@ export const useRepositoryStore = defineStore('repository', {
       if (failure === null && current()) useMessagesStore().dismissKey(`submodule-open:${repoPath}:${workdirPath}`)
       return failure
     },
-    async performWorktreeAction<T>(repoPath: string, identityKey: string,
-      operation: () => Promise<Result<T, IpcError>>,
+    async performWorktreeAction(repoPath: string, identityKey: string,
+      operation: () => Promise<Result<WorktreeState, IpcError>>,
       partial: { message: string } | null = null,
-      notice: string | null = null): Promise<Result<T, IpcError>> {
+      notice: string | null = null): Promise<Result<WorktreeState, IpcError>> {
       const tasks = useBackgroundTasksStore()
       const ownerTabId = this.activeTabId
       const ownerEpoch = this.activeTabEpoch
@@ -3479,7 +3487,15 @@ export const useRepositoryStore = defineStore('repository', {
         if (cancelled && result.status === 'error') tasks.settleCancelled(task)
         else if (!current()) tasks.abandon(task)
         else if (result.status === 'ok') {
+          if (!isWorktreeState(result.data)) {
+            const error: IpcError = { code: 'validation', message: WORKTREE_COPY.invalid }
+            tasks.fail(task, error.message, null, true, error.code)
+            return { status: 'error', error }
+          }
           tasks.settle(task)
+          const cleanup = worktreeCleanupAttention(result.data.cleanupRecovery)
+          if (cleanup !== null) tasks.warn({ kind: 'component-progress', repoPath,
+            subject: WORKTREE_COPY.heading, identityKey }, cleanup.message)
           if (notice !== null) useMessagesStore().add({ key: `${repoPath}:${notice}`, severity: 'info',
             source: WORKTREE_COPY.heading, text: notice })
         }

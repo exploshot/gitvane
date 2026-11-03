@@ -21,6 +21,8 @@ export const WORKTREE_COPY = {
   open: 'Open worktree',
   prune: 'Prune worktrees',
   pruneAttention: (paths: string[]) => `Worktree staging requires attention: ${paths.join(', ')}`,
+  cleanupAttention: (path: string, detail: string | null, command: string) =>
+    `Merge cleanup requires attention: ${path}. ${detail ?? ''} Recovery command: ${command}`,
   confirmRemove: 'Remove this worktree and its directory?',
   confirmRemoveRegistration: 'Remove this worktree registration? Its directory will not be changed.',
   confirmPrune: 'Prune stale worktree registrations in this repository?',

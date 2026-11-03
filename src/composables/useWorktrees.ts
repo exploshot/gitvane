@@ -3,7 +3,7 @@ import { isRecord } from '@/composables/validation'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
-import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
+import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, MergeCleanupRecoveryOutcome, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
   'flow_version', 'flow_identity', 'flow_limits', 'flow_size', 'flow_node_id',
@@ -153,10 +153,41 @@ export function isWorktreeList(value: unknown): value is Worktree[] {
     && new Set(value.map((worktree) => worktree.path)).size === value.length
 }
 
+function isCleanupRecoveryOutcome(value: unknown): value is MergeCleanupRecoveryOutcome {
+  if (!isRecord(value) || typeof value.path !== 'string' || value.path.trim().length === 0
+    || !Array.isArray(value.recoveryCommand)
+    || !value.recoveryCommand.every(argument => typeof argument === 'string' && argument.length > 0)
+    || !isNullableString(value.errorCode) || !isNullableString(value.detail)) return false
+  if (value.status === 'completed') {
+    return value.errorCode === null && value.detail === null && value.recoveryCommand.length === 0
+  }
+  return value.status === 'requiresAttention' && typeof value.errorCode === 'string'
+    && isIpcErrorCode(value.errorCode) && typeof value.detail === 'string'
+    && value.detail.length > 0 && value.recoveryCommand.length > 0
+}
+
+function isCleanupRecovery(value: unknown): value is MergeCleanupRecoveryOutcome[] | undefined {
+  return value === undefined || Array.isArray(value) && value.every(isCleanupRecoveryOutcome)
+}
+
+function shellQuote(argument: string): string {
+  return `'${argument.replaceAll("'", "'\"'\"'")}'`
+}
+
+export function worktreeCleanupAttention(outcomes: MergeCleanupRecoveryOutcome[] | undefined): IpcError | null {
+  const pending = outcomes?.filter(outcome => outcome.status === 'requiresAttention') ?? []
+  if (pending.length === 0) return null
+  return {
+    code: 'merge_cleanup_recovery',
+    message: pending.map(outcome => WORKTREE_COPY.cleanupAttention(outcome.path, outcome.detail,
+      outcome.recoveryCommand.map(shellQuote).join(' '))).join('\n'),
+  }
+}
+
 export function isWorktreePruneResult(value: unknown): value is WorktreePruneResult {
   if (!isRecord(value) || !isWorktreeList(value.prunedRegistrations)
     || !Array.isArray(value.recoveredStagedPaths) || !Array.isArray(value.unrecoveredStagedPaths)
-    || !Array.isArray(value.stagedPathOutcomes)) return false
+    || !Array.isArray(value.stagedPathOutcomes) || !isCleanupRecovery(value.cleanupRecovery)) return false
   const paths = [...value.recoveredStagedPaths, ...value.unrecoveredStagedPaths]
   if (!paths.every(path => typeof path === 'string' && path.trim().length > 0)) return false
   if (!value.stagedPathOutcomes.every(outcome => isRecord(outcome)
@@ -169,12 +200,14 @@ export function isWorktreePruneResult(value: unknown): value is WorktreePruneRes
 }
 
 export function worktreePruneAttention(result: WorktreePruneResult): IpcError | null {
+  const cleanup = worktreeCleanupAttention(result.cleanupRecovery)
   const paths = result.stagedPathOutcomes
     .filter(outcome => outcome.status === 'requiresAttention')
     .map(outcome => outcome.path)
-  return paths.length === 0 ? null : {
+  if (paths.length === 0) return cleanup
+  return {
     code: 'worktree_prune_requires_attention',
-    message: WORKTREE_COPY.pruneAttention(paths),
+    message: [WORKTREE_COPY.pruneAttention(paths), cleanup?.message].filter(Boolean).join('\n'),
   }
 }
 
@@ -190,6 +223,7 @@ function isRepositoryStatus(value: unknown): value is RepositoryStatus {
 export function isWorktreeState(value: unknown): value is WorktreeState {
   return isRecord(value) && isWorktree(value.worktree)
     && typeof value.isCurrent === 'boolean' && isRepositoryStatus(value.status)
+    && isCleanupRecovery(value.cleanupRecovery)
 }
 
 export function isAgentWorktreeLease(value: unknown): value is AgentWorktreeLease {

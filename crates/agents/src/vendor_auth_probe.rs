@@ -161,7 +161,11 @@ impl FileIdentity {
     }
 
     fn same_stat(self, stat: &Stat) -> bool {
-        self.device == stat.st_dev as u64 && self.inode == stat.st_ino as u64
+        #[cfg(target_os = "linux")]
+        let device = stat.st_dev;
+        #[cfg(not(target_os = "linux"))]
+        let device = stat.st_dev as u64;
+        self.device == device && self.inode == stat.st_ino
     }
 }
 

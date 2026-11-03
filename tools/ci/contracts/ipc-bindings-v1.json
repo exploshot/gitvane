@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "045689e04f46314e48502b7e9f282ba4fee3c921",
-  "commandCount": 429,
+  "baselineCommit": "0fc0dba5b37f54b9833ca627c902c85f5b3e0682",
+  "commandCount": 430,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -157,6 +157,7 @@
     "reorder_saved_pr_views",
     "preview_saved_pr_view_matches",
     "list_saved_pr_view_matches",
+    "programme_show",
     "save_review_draft",
     "delete_draft_comment",
     "discard_review_draft",
@@ -433,6 +434,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 306314,
-  "sha256": "93bfa98397ca3f8aae0a924442ae88b05dc073cb8b8e9fad7e026012b0720411"
+  "byteLength": 310731,
+  "sha256": "ca137a6d36aca6ff0c3fe2b5e912b98e9bc5fd06eb31d1b807ee06d2645feb99"
 }

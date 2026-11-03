@@ -1336,9 +1336,14 @@ static int drop_agent_capabilities(void)
         .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0
     };
     struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3] = {0};
+    // see NGG-2158: bwrap maps uid 0 into its user namespace only with CAP_SETFCAP
+    data[CAP_TO_INDEX(CAP_SETFCAP)].effective = CAP_TO_MASK(CAP_SETFCAP);
+    data[CAP_TO_INDEX(CAP_SETFCAP)].permitted = CAP_TO_MASK(CAP_SETFCAP);
+    data[CAP_TO_INDEX(CAP_SETFCAP)].inheritable = CAP_TO_MASK(CAP_SETFCAP);
     return prctl(PR_SET_SECUREBITS, SECBIT_NOROOT | SECBIT_NOROOT_LOCKED) == 0
         && prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
-        && syscall(SYS_capset, &header, data) == 0 ? 0 : -1;
+        && syscall(SYS_capset, &header, data) == 0
+        && prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_SETFCAP, 0, 0) == 0 ? 0 : -1;
 }
 
 static int remove_overlay_entry(int directory, const char *name)

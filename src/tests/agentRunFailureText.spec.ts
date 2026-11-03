@@ -18,7 +18,7 @@ const OUTPUT_INVALID_CASES = {
   textBudget: ['textBudget', AGENT_RUN_OUTPUT_INVALID_COPY.textBudget],
   stderrBudget: ['stderrBudget', AGENT_RUN_OUTPUT_INVALID_COPY.stderrBudget],
   cliRecordTooLarge: ['cliRecordTooLarge', AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordTooLarge],
-  cliRecordRejected: [{ cliRecordRejected: { rejection: 'streamRejected' } },
+  cliRecordRejected: [{ cliRecordRejected: { rejection: { streamRejected: { cause: 'sessionMissing' } } } },
     `${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.streamRejected}.`],
   cliEventUnknown: [{ cliEventUnknown: { sha256: OUTPUT_INVALID_SHA256 } },
     AGENT_RUN_OUTPUT_INVALID_COPY.cliEventUnknown(OUTPUT_INVALID_SHA256)],

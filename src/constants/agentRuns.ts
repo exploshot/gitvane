@@ -418,7 +418,9 @@ export function agentRunOutputInvalidReason(cause: AgentRunOutputInvalidCause): 
   if (typeof cause === 'object') {
     if ('cliRecordRejected' in cause) {
       const rejection = cause.cliRecordRejected.rejection
-      const text = AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections[rejection]
+      const text = typeof rejection === 'string'
+        ? AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections[rejection]
+        : AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.streamRejected
       return `${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${text}.`
     }
     if ('cliEventUnknown' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.cliEventUnknown(cause.cliEventUnknown.sha256)

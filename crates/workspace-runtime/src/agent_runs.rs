@@ -58,7 +58,10 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
-use shared_types::agent_tooling::{CliSessionId, LimitSignal, ModelField};
+use shared_types::agent_tooling::{
+    CliSessionId, LimitSignal, ModelField, TOOL_TEXT_REDACTION, ToolTextCredentialPrefix,
+    is_tool_credential_key, redact_tool_text_credentials, tool_text_credential_cut,
+};
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, GuestExit};
@@ -103,21 +106,12 @@ const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
-const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const CLI_USAGE_FIELD: &str = "usage";
 const TURN_FAILED_EVENT_MARKER: &str = "\"turn.failed\"";
 const TURN_FAILED_EVENT_TYPE: &str = "turn.failed";
 const CLI_EVENT_TYPE_FIELD: &str = "type";
 const CLI_EVENT_ERROR_MESSAGE_POINTER: &str = "/error/message";
 const CLI_EVENT_MESSAGE_FIELD: &str = "message";
-const CLI_STDERR_REDACTED_VALUE: &str = "[redacted]";
-const CLI_SESSION_FIELD_SEPARATORS: [char; 2] = [':', '='];
-const CLI_SESSION_KEY_PADDING: [char; 4] = [' ', '\t', '"', '\\'];
-const CLI_SESSION_VALUE_PADDING: [char; 2] = [' ', '\t'];
-const CLI_SESSION_ESCAPE: char = '\\';
-const CLI_SESSION_ESCAPED_QUOTE: &str = "\\\"";
-const CLI_SESSION_QUOTES: [&str; 2] = [CLI_SESSION_ESCAPED_QUOTE, "\""];
-const CLI_SESSION_VALUE_TERMINATORS: [char; 7] = [',', ';', '}', ']', ')', '"', '\\'];
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -704,68 +698,10 @@ pub fn validate_guest_serial_tail(run_id: AgentRunId, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
-fn cli_session_value_start(text: &str) -> Option<usize> {
-    let separated = text.trim_start_matches(CLI_SESSION_KEY_PADDING);
-    let value = separated.strip_prefix(CLI_SESSION_FIELD_SEPARATORS)?;
-    Some(text.len() - value.trim_start_matches(CLI_SESSION_VALUE_PADDING).len())
-}
-
-fn quoted_cli_session_value_len(value: &str, quote: &str) -> usize {
-    let mut escaped = false;
-    let mut length = 0;
-    for (index, character) in value.char_indices() {
-        if !escaped && value[index..].starts_with(quote) {
-            break;
-        }
-        escaped = !escaped && character == CLI_SESSION_ESCAPE;
-        length = index + character.len_utf8();
-    }
-    length
-}
-
-fn bare_cli_session_value_len(value: &str) -> usize {
-    let after = value.trim_start_matches(|character: char| {
-        !character.is_whitespace() && !CLI_SESSION_VALUE_TERMINATORS.contains(&character)
-    });
-    value.len() - after.len()
-}
-
-fn redact_cli_stderr_text(text: &str) -> String {
-    let mut redacted = String::with_capacity(text.len());
-    let mut remaining = text;
-    while let Some((offset, field)) = CLI_SESSION_FIELDS
-        .iter()
-        .filter_map(|field| remaining.find(field).map(|offset| (offset, *field)))
-        .min_by_key(|(offset, _)| *offset)
-    {
-        let key_end = offset + field.len();
-        redacted.push_str(&remaining[..key_end]);
-        remaining = &remaining[key_end..];
-        let Some(value_start) = cli_session_value_start(remaining) else {
-            continue;
-        };
-        redacted.push_str(&remaining[..value_start]);
-        remaining = &remaining[value_start..];
-        match CLI_SESSION_QUOTES.iter().find(|quote| remaining.starts_with(**quote)) {
-            Some(quote) => {
-                redacted.push_str(quote);
-                let value = &remaining[quote.len()..];
-                remaining = &value[quoted_cli_session_value_len(value, quote)..];
-            }
-            None => remaining = &remaining[bare_cli_session_value_len(remaining)..],
-        }
-        redacted.push_str(CLI_STDERR_REDACTED_VALUE);
-    }
-    redacted.push_str(remaining);
-    redacted
-}
-
 fn bounded_cli_diagnostic(text: &str) -> Option<CliExitDiagnostic> {
     let mut bounded = String::new();
-    let redacted = redact_cli_stderr_text(text.trim());
-    let safe = CLI_SESSION_FIELDS
-        .iter()
-        .fold(redacted, |text, field| text.replace(field, CLI_STDERR_REDACTED_VALUE));
+    let safe =
+        text.trim().split('\n').map(redact_tool_text_credentials).collect::<Vec<_>>().join("\n");
     for character in safe.chars() {
         if character.is_control() {
             continue;
@@ -824,18 +760,13 @@ async fn failure_artifacts(
     }
     let stderr = slot.stderr_tail.lock().await.clone();
     if !stderr.is_empty() {
-        let mut text = String::new();
-        for line in String::from_utf8_lossy(&stderr).split_inclusive('\n') {
-            let body = line.trim_end_matches('\n');
-            text.push_str(&redact_cli_stderr_text(body));
-            text.push_str(&line[body.len()..]);
-        }
+        let output = bounded_failed_output(run_id, &[], &stderr, 0, true, false, false)?;
         push_changed_failure_artifact(
             &mut artifacts,
             persisted_digests,
             AgentArtifactWriteInput {
                 kind: slot.stderr_artifact_kind.clone(),
-                bytes: text.into_bytes(),
+                bytes: output.text().as_str().as_bytes().to_vec(),
                 created_at_ms: now_ms()?,
             },
         );
@@ -5655,7 +5586,7 @@ impl RunServices {
         let Some(text) = history.run_output_text(run_id).await? else {
             return Err(no_output());
         };
-        bounded_failed_output(run_id, text, 0)
+        bounded_failed_output(run_id, text.as_bytes(), &[], 0, false, false, false)
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
@@ -7319,10 +7250,12 @@ fn append_output_tail(
     tail: &mut Vec<u8>,
     bytes: &[u8],
     dropped: &mut u64,
+    partial_line: &mut ToolTextCredentialPrefix,
 ) -> Result<()> {
     tail.extend_from_slice(bytes);
     if tail.len() > MAX_AGENT_RUN_TEXT_BYTES {
         let excess = tail.len() - MAX_AGENT_RUN_TEXT_BYTES;
+        partial_line.observe(&tail[..excess]);
         tail.drain(..excess);
         let excess = u64::try_from(excess)
             .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?;
@@ -7339,38 +7272,190 @@ fn aligned_cli_tail(tail: &[u8], dropped: u64) -> (&[u8], u64) {
     }
     match tail.iter().position(|byte| *byte == b'\n') {
         Some(position) => (&tail[position + 1..], (position + 1) as u64),
-        None => (&[], tail.len() as u64),
+        None => (tail, 0),
     }
+}
+
+fn lossy_source_offset(source: &[u8], decoded_offset: usize) -> usize {
+    let mut decoded = 0;
+    let mut offset = 0;
+    for chunk in source.utf8_chunks() {
+        if decoded_offset <= decoded + chunk.valid().len() {
+            return offset + decoded_offset - decoded;
+        }
+        decoded += chunk.valid().len();
+        offset += chunk.valid().len();
+        if !chunk.invalid().is_empty() {
+            decoded += char::REPLACEMENT_CHARACTER.len_utf8();
+            offset += chunk.invalid().len();
+        }
+    }
+    offset
+}
+
+fn sanitized_character(character: char) -> char {
+    if character.is_control() && !matches!(character, '\n' | '\t') { ' ' } else { character }
+}
+
+fn retained_source_start(run_id: AgentRunId, source: &[u8], budget: usize) -> Result<usize> {
+    let mut boundaries = Vec::new();
+    let mut source_offset = 0;
+    let mut encoded_len = 0;
+    for chunk in source.utf8_chunks() {
+        for character in chunk.valid().chars() {
+            source_offset += character.len_utf8();
+            encoded_len += sanitized_character(character).len_utf8();
+            boundaries.push((source_offset, encoded_len));
+        }
+        if !chunk.invalid().is_empty() {
+            source_offset += chunk.invalid().len();
+            encoded_len += char::REPLACEMENT_CHARACTER.len_utf8();
+            boundaries.push((source_offset, encoded_len));
+        }
+    }
+    if source.len() <= budget && encoded_len <= budget {
+        return Ok(0);
+    }
+    boundaries
+        .into_iter()
+        .find(|(offset, encoded)| {
+            source.len() - offset <= budget && encoded_len - encoded <= budget
+        })
+        .map(|(offset, _)| offset)
+        .ok_or_else(|| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))
+}
+
+struct FailedOutputLine {
+    text: String,
+    retained_source_len: usize,
+    replaced_control_characters: u64,
+    exhausted: bool,
+}
+
+fn failed_output_line(
+    run_id: AgentRunId,
+    source: &[u8],
+    budget: usize,
+    sensitive: bool,
+    remove_usage: bool,
+) -> Result<FailedOutputLine> {
+    let newline = source.ends_with(b"\n");
+    let record = if newline { &source[..source.len() - 1] } else { source };
+    let redaction = redact_output_record(record, remove_usage);
+    let (rewritten, cut) = if sensitive {
+        (None, Some(0))
+    } else {
+        match redaction {
+            RedactedOutputRecord::Json { text, .. } => (Some(text), None),
+            RedactedOutputRecord::Text { cut, .. } => (None, cut),
+        }
+    };
+    let rewritten = rewritten.filter(|text| text.as_bytes() != record);
+    let record = match &rewritten {
+        Some(text) => text.as_bytes(),
+        None => record,
+    };
+    let marker_len = if cut.is_some() { TOOL_TEXT_REDACTION.len() } else { 0 };
+    let reserved = marker_len + usize::from(newline);
+    if reserved > budget {
+        return Ok(FailedOutputLine {
+            text: String::new(),
+            retained_source_len: 0,
+            replaced_control_characters: 0,
+            exhausted: true,
+        });
+    }
+    let prefix_end = cut.map_or(record.len(), |cut| lossy_source_offset(record, cut));
+    let prefix = &record[..prefix_end];
+    let start = retained_source_start(run_id, prefix, budget - reserved)?;
+    let retained = &prefix[start..];
+    let mut replaced_control_characters = 0;
+    let mut text: String = String::from_utf8_lossy(retained)
+        .chars()
+        .map(|character| {
+            let sanitized = sanitized_character(character);
+            replaced_control_characters += u64::from(sanitized != character);
+            sanitized
+        })
+        .collect();
+    if cut.is_some() {
+        text.push_str(TOOL_TEXT_REDACTION);
+    }
+    let mut retained_source_len = if rewritten.is_some() { 0 } else { retained.len() };
+    if newline {
+        text.push('\n');
+        retained_source_len += 1;
+    }
+    if !text.trim().is_empty() && BoundedText::new(text.clone()).is_err() {
+        text = TOOL_TEXT_REDACTION.to_owned();
+        retained_source_len = 0;
+        if text.len() > budget {
+            text.clear();
+        }
+    }
+    Ok(FailedOutputLine {
+        text,
+        retained_source_len,
+        replaced_control_characters,
+        exhausted: start > 0,
+    })
 }
 
 fn bounded_failed_output(
     run_id: AgentRunId,
-    text: String,
-    mut dropped: u64,
+    stdout: &[u8],
+    stderr: &[u8],
+    dropped: u64,
+    strict_cli_records: bool,
+    stdout_sensitive: bool,
+    stderr_sensitive: bool,
 ) -> Result<AgentRunOutput> {
-    let mut replaced_control_characters = 0_u64;
-    let sanitized: String = text
-        .chars()
-        .map(|character| {
-            if character.is_control() && !matches!(character, '\n' | '\t') {
-                replaced_control_characters += 1;
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    let mut start = sanitized.len().saturating_sub(MAX_AGENT_RUN_TEXT_BYTES);
-    while !sanitized.is_char_boundary(start) {
-        start += 1;
-    }
-    dropped = dropped
-        .checked_add(
-            u64::try_from(start)
-                .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?,
-        )
+    let source_len = dropped
+        .checked_add(stdout.len() as u64)
+        .and_then(|count| count.checked_add(stderr.len() as u64))
         .ok_or_else(|| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?;
-    let text = BoundedText::new(sanitized[start..].to_owned())
+    let mut lines = Vec::new();
+    let mut budget = MAX_AGENT_RUN_TEXT_BYTES;
+    let mut retained_source_len = 0_u64;
+    let mut replaced_control_characters = 0_u64;
+    for (source, sensitive, remove_usage) in
+        [(stderr, stderr_sensitive, false), (stdout, stdout_sensitive, true)]
+    {
+        let records: Vec<_> = source.split_inclusive(|byte| *byte == b'\n').collect();
+        for (index, record) in records.into_iter().enumerate().rev() {
+            if budget == 0 {
+                break;
+            }
+            let line = failed_output_line(
+                run_id,
+                record,
+                budget,
+                sensitive && index == 0,
+                strict_cli_records && remove_usage,
+            )?;
+            if line.text.is_empty() && !record.is_empty() {
+                budget = 0;
+                break;
+            }
+            budget = if line.exhausted { 0 } else { budget - line.text.len() };
+            retained_source_len += line.retained_source_len as u64;
+            replaced_control_characters += line.replaced_control_characters;
+            lines.push(line.text);
+        }
+    }
+    let mut text = lines.into_iter().rev().collect::<String>();
+    if !text.is_empty() && text.trim().is_empty() {
+        text = TOOL_TEXT_REDACTION.to_owned();
+        retained_source_len = 0;
+    }
+    if BoundedText::new(text.clone()).is_err() {
+        text = TOOL_TEXT_REDACTION.to_owned();
+        retained_source_len = 0;
+    }
+    let dropped = source_len
+        .checked_sub(retained_source_len)
+        .ok_or_else(|| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?;
+    let text = BoundedText::new(text)
         .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))?;
     let mut output = AgentRunOutput::new(text, Vec::new(), RunTerminal::Failed)?;
     if dropped > 0 || replaced_control_characters > 0 {
@@ -7389,6 +7474,29 @@ fn output_invalid(run_id: AgentRunId, cause: AgentRunOutputInvalidCause) -> Erro
 fn observe_cause(observed: &mut Option<AgentRunOutputInvalidCause>, check: OutputCheck) {
     if observed.is_none() {
         *observed = check.err();
+    }
+}
+
+fn recoverable_output_cause(cause: &AgentRunOutputInvalidCause) -> bool {
+    matches!(
+        cause,
+        AgentRunOutputInvalidCause::TextBudget
+            | AgentRunOutputInvalidCause::StderrBudget
+            | AgentRunOutputInvalidCause::StdoutNotUtf8
+            | AgentRunOutputInvalidCause::StderrNotUtf8
+            | AgentRunOutputInvalidCause::CliRecordMalformed
+            | AgentRunOutputInvalidCause::CliRecordRejected { .. }
+            | AgentRunOutputInvalidCause::CliRecordTooLarge
+            | AgentRunOutputInvalidCause::CliEventUnknown { .. }
+    )
+}
+
+fn observe_control_cause(
+    observed: &mut Option<AgentRunOutputInvalidCause>,
+    cause: AgentRunOutputInvalidCause,
+) {
+    if observed.as_ref().is_none_or(recoverable_output_cause) {
+        *observed = Some(cause);
     }
 }
 
@@ -7417,6 +7525,14 @@ fn cli_record_cause(error: &Error) -> AgentRunOutputInvalidCause {
     }
 }
 
+fn push_cli_record(
+    sequence: &mut agents::CliRecordSequence,
+    record: &[u8],
+) -> std::result::Result<agents::CliRecordRetention, AgentRunOutputInvalidCause> {
+    std::str::from_utf8(record).map_err(|_| AgentRunOutputInvalidCause::StdoutNotUtf8)?;
+    sequence.push(record).map_err(|error| cli_record_cause(&error))
+}
+
 fn retain_cli_record(
     stdout: &mut Vec<u8>,
     final_message: &mut Option<std::ops::Range<usize>>,
@@ -7428,7 +7544,7 @@ fn retain_cli_record(
     if line.is_empty() {
         return Ok(());
     }
-    match sequence.push(line).map_err(|error| cli_record_cause(&error))? {
+    match push_cli_record(sequence, line)? {
         agents::CliRecordRetention::Discardable => Ok(()),
         agents::CliRecordRetention::Required => append_within_text_budget(stdout, reserved, record),
         agents::CliRecordRetention::FinalMessage => {
@@ -7497,7 +7613,7 @@ impl CliRecordBuffer {
                     let next = consumed + end + 1;
                     let line = self.pending[consumed..next].trim_ascii();
                     if !line.is_empty() {
-                        self.sequence.push(line).map_err(|error| cli_record_cause(&error))?;
+                        push_cli_record(&mut self.sequence, line)?;
                     }
                     consumed = next;
                 }
@@ -7543,7 +7659,7 @@ impl CliRecordBuffer {
             if !interrupted {
                 let line = record.trim_ascii();
                 if !line.is_empty() {
-                    self.sequence.push(line).map_err(|error| cli_record_cause(&error))?;
+                    push_cli_record(&mut self.sequence, line)?;
                 }
             }
             return Ok(());
@@ -7555,35 +7671,79 @@ impl CliRecordBuffer {
     }
 }
 
-fn redact_cli_metadata(run_id: AgentRunId, text: &str, remove_usage: bool) -> Result<String> {
+enum RedactedOutputRecord {
+    Json { text: String, redacted: bool },
+    Text { cut: Option<usize>, malformed_json: bool },
+}
+
+fn redact_json_output(value: &mut serde_json::Value, remove_usage: bool) {
+    match value {
+        serde_json::Value::Object(object) => {
+            if remove_usage {
+                object.retain(|key, _| !key.eq_ignore_ascii_case(CLI_USAGE_FIELD));
+            }
+            for (key, value) in object {
+                if is_tool_credential_key(key) {
+                    *value = serde_json::Value::String(TOOL_TEXT_REDACTION.to_owned());
+                } else {
+                    redact_json_output(value, remove_usage);
+                }
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                redact_json_output(value, remove_usage);
+            }
+        }
+        serde_json::Value::String(text) => {
+            *text =
+                text.split('\n').map(redact_tool_text_credentials).collect::<Vec<_>>().join("\n");
+        }
+        _ => {}
+    }
+}
+
+fn redact_output_record(record: &[u8], remove_usage: bool) -> RedactedOutputRecord {
+    match serde_json::from_slice::<serde_json::Value>(record) {
+        Ok(mut value) => {
+            let original = value.to_string();
+            redact_json_output(&mut value, remove_usage);
+            let text = value.to_string();
+            let redacted = text != original;
+            RedactedOutputRecord::Json { text, redacted }
+        }
+        Err(_) => {
+            let text = String::from_utf8_lossy(record);
+            let malformed_json = text.trim_start().starts_with(['{', '[', '"']);
+            let cut = tool_text_credential_cut(&text);
+            RedactedOutputRecord::Text {
+                cut: if malformed_json { Some(0) } else { cut },
+                malformed_json,
+            }
+        }
+    }
+}
+
+fn redact_completed_output(run_id: AgentRunId, text: &str, remove_usage: bool) -> Result<String> {
     let mut redacted = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let record = line.trim_end_matches('\n');
-        if CLI_SESSION_FIELDS.iter().all(|field| !record.contains(*field))
-            && (!remove_usage || !record.contains(CLI_USAGE_FIELD))
-        {
-            redacted.push_str(line);
-            continue;
-        }
-        let redaction_failed =
-            || output_invalid(run_id, AgentRunOutputInvalidCause::SessionRedactionFailed);
-        let mut value: serde_json::Value =
-            serde_json::from_str(record).map_err(|_| redaction_failed())?;
-        let object = value.as_object_mut().ok_or_else(redaction_failed)?;
-        let mut removed = false;
-        for field in CLI_SESSION_FIELDS {
-            removed |= object.remove(field).is_some();
-        }
-        if remove_usage {
-            removed |= object.remove(CLI_USAGE_FIELD).is_some();
-        }
-        if removed {
-            redacted.push_str(&serde_json::to_string(&value).map_err(|_| redaction_failed())?);
-            if line.ends_with('\n') {
-                redacted.push('\n');
+        match redact_output_record(record.as_bytes(), remove_usage) {
+            RedactedOutputRecord::Json { text, .. } => redacted.push_str(&text),
+            RedactedOutputRecord::Text { malformed_json: true, .. } => {
+                return Err(output_invalid(
+                    run_id,
+                    AgentRunOutputInvalidCause::SessionRedactionFailed,
+                ));
             }
-        } else {
-            redacted.push_str(line);
+            RedactedOutputRecord::Text { cut: Some(cut), .. } => {
+                redacted.push_str(&record[..cut]);
+                redacted.push_str(TOOL_TEXT_REDACTION);
+            }
+            RedactedOutputRecord::Text { cut: None, .. } => redacted.push_str(record),
+        }
+        if line.ends_with('\n') {
+            redacted.push('\n');
         }
     }
     Ok(redacted)
@@ -7670,6 +7830,8 @@ async fn validate_runner_output_until_stop(
     let mut stderr_tail = Vec::new();
     let mut stdout_tail_dropped = 0_u64;
     let mut stderr_tail_dropped = 0_u64;
+    let mut stdout_partial_line = ToolTextCredentialPrefix::default();
+    let mut stderr_partial_line = ToolTextCredentialPrefix::default();
     let mut cli_records = CliRecordBuffer::new();
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
@@ -7693,10 +7855,12 @@ async fn validate_runner_output_until_stop(
         };
         let frame = match next {
             None => {
-                if let Some(cause) = invalid {
-                    return Err(output_invalid(run_id, cause));
+                if let Some(cause) =
+                    invalid.as_ref().filter(|cause| !recoverable_output_cause(cause))
+                {
+                    return Err(output_invalid(run_id, cause.clone()));
                 }
-                if stdout.is_empty() && stderr.is_empty() {
+                if stdout_tail.is_empty() && stderr_tail.is_empty() {
                     return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
                 }
                 interrupted = true;
@@ -7704,10 +7868,12 @@ async fn validate_runner_output_until_stop(
             }
             Some(Ok(Some(frame))) => frame,
             Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })) => {
-                if let Some(cause) = invalid.take() {
-                    return Err(output_invalid(run_id, cause));
+                if let Some(cause) =
+                    invalid.as_ref().filter(|cause| !recoverable_output_cause(cause))
+                {
+                    return Err(output_invalid(run_id, cause.clone()));
                 }
-                if (!stdout.is_empty() || !stderr.is_empty())
+                if (!stdout_tail.is_empty() || !stderr_tail.is_empty())
                     && output_stop_observed(stop_output, await_stop_on_interruption).await
                 {
                     interrupted = true;
@@ -7718,7 +7884,7 @@ async fn validate_runner_output_until_stop(
                 }));
             }
             Some(Err(error)) => {
-                if (!stdout.is_empty() || !stderr.is_empty())
+                if (!stdout_tail.is_empty() || !stderr_tail.is_empty())
                     && output_stop_observed(stop_output, await_stop_on_interruption).await
                 {
                     eprintln!("agent output stream interrupted after bounded text: {error}");
@@ -7735,6 +7901,7 @@ async fn validate_runner_output_until_stop(
                     &mut stdout_tail,
                     chunk.as_slice(),
                     &mut stdout_tail_dropped,
+                    &mut stdout_partial_line,
                 )?;
                 if let Some(signal) = capture.diagnostic_signal {
                     diagnostic_lines.extend_from_slice(chunk.as_slice());
@@ -7771,6 +7938,7 @@ async fn validate_runner_output_until_stop(
                     &mut stderr_tail,
                     chunk.as_slice(),
                     &mut stderr_tail_dropped,
+                    &mut stderr_partial_line,
                 )?;
                 if strict_cli_records
                     && stdout
@@ -7795,23 +7963,31 @@ async fn validate_runner_output_until_stop(
                 }
             }
             RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { dropped_bytes }) => {
-                observe_cause(
-                    &mut invalid,
-                    Err(AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes }),
-                );
+                if let Some(AgentRunOutputInvalidCause::GuestOutputTruncated {
+                    dropped_bytes: observed_bytes,
+                }) = invalid.as_mut()
+                {
+                    *observed_bytes =
+                        observed_bytes.checked_add(dropped_bytes).ok_or_else(|| {
+                            output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget)
+                        })?;
+                } else {
+                    observe_control_cause(
+                        &mut invalid,
+                        AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes },
+                    );
+                }
             }
             RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded) => {
-                observe_cause(&mut invalid, Err(AgentRunOutputInvalidCause::FrameLimitExceeded));
+                observe_control_cause(&mut invalid, AgentRunOutputInvalidCause::FrameLimitExceeded);
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason }) => {
                 if let Some(store) = &egress {
                     record_egress_denial(Arc::clone(store), run_id, &host, reason).await?;
                 }
-                observe_cause(
+                observe_control_cause(
                     &mut invalid,
-                    Err(AgentRunOutputInvalidCause::EgressDenied {
-                        host: host.as_str().to_owned(),
-                    }),
+                    AgentRunOutputInvalidCause::EgressDenied { host: host.as_str().to_owned() },
                 );
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed {
@@ -7853,32 +8029,64 @@ async fn validate_runner_output_until_stop(
             }
         }
     };
+    let partial_cli_metadata_sensitive = strict_cli_records
+        && stdout_tail_dropped > 0
+        && !stdout_tail.contains(&b'\n')
+        && (cli_records.pending.is_empty()
+            || match redact_output_record(&cli_records.pending, true) {
+                RedactedOutputRecord::Json { redacted, .. } => redacted,
+                RedactedOutputRecord::Text { cut, .. } => cut.is_some(),
+            });
     observe_cause(&mut invalid, cli_records.finish(&mut stdout, stderr.len(), interrupted));
     let terminal = if interrupted { RunTerminal::Failed } else { terminal };
-    if terminal == RunTerminal::Failed
-        && matches!(
-            invalid,
-            Some(AgentRunOutputInvalidCause::TextBudget | AgentRunOutputInvalidCause::StderrBudget)
-        )
-    {
+    let invalid_utf8 =
+        std::str::from_utf8(&stdout).is_err() || std::str::from_utf8(&stderr).is_err();
+    if terminal == RunTerminal::Failed && invalid.as_ref().is_none_or(recoverable_output_cause) {
         let (stdout_tail, stdout_alignment) = if strict_cli_records {
             aligned_cli_tail(&stdout_tail, stdout_tail_dropped)
         } else {
             (&stdout_tail[..], 0)
         };
-        let stdout_tail = String::from_utf8_lossy(stdout_tail);
-        let stderr_tail = String::from_utf8_lossy(&stderr_tail);
-        let text = if strict_cli_records {
-            redact_cli_metadata(run_id, &stdout_tail, true)?
-                + &redact_cli_metadata(run_id, &stderr_tail, false)?
-        } else {
-            stdout_tail.into_owned() + &stderr_tail
-        };
         let dropped = stdout_tail_dropped
             .checked_add(stderr_tail_dropped)
             .and_then(|count| count.checked_add(stdout_alignment))
             .ok_or_else(|| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget))?;
-        return Ok((Ok(bounded_failed_output(run_id, text, dropped)?), None, None, None));
+        let (observed, terminal_signal, raw) = if invalid.is_none() && !invalid_utf8 {
+            match observed_cli_limit_signals(
+                run_id,
+                &stdout,
+                observe_cli_limits && !interrupted,
+                strict_cli_records,
+            ) {
+                Ok((observed, terminal_signal)) => {
+                    let raw = (strict_cli_records && !interrupted).then_some(stdout);
+                    (observed, terminal_signal, raw)
+                }
+                Err(error) => {
+                    eprintln!("failed CLI output has invalid limit telemetry: {error}");
+                    (None, None, None)
+                }
+            }
+        } else {
+            (None, None, None)
+        };
+        return Ok((
+            bounded_failed_output(
+                run_id,
+                stdout_tail,
+                &stderr_tail,
+                dropped,
+                strict_cli_records,
+                partial_cli_metadata_sensitive
+                    || (stdout_alignment == 0
+                        && stdout_tail_dropped > 0
+                        && stdout_partial_line.sensitive(stdout_tail)),
+                stderr_tail_dropped > 0 && stderr_partial_line.sensitive(&stderr_tail),
+            ),
+            observed,
+            terminal_signal,
+            raw,
+        ));
     }
     if let Some(cause) = invalid {
         return Ok((Err(output_invalid(run_id, cause)), None, None, None));
@@ -7887,35 +8095,46 @@ async fn validate_runner_output_until_stop(
         .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::StdoutNotUtf8))?;
     let stderr = String::from_utf8(stderr)
         .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::StderrNotUtf8))?;
-    let (observed, terminal_signal) = if observe_cli_limits && !interrupted {
-        let observed = agents::limit_signal_from_cli_output(stdout.as_bytes())?;
-        let terminal = match stdout.lines().rev().find(|line| {
-            let record = line.trim();
-            !record.is_empty() && (strict_cli_records || record.starts_with('{'))
-        }) {
-            Some(last_record) => {
-                agents::terminal_limit_signal_from_cli_output(last_record.as_bytes())?
-            }
-            None => None,
-        };
-        (observed, terminal)
-    } else {
-        (None, None)
-    };
+    let (observed, terminal_signal) = observed_cli_limit_signals(
+        run_id,
+        stdout.as_bytes(),
+        observe_cli_limits && !interrupted,
+        strict_cli_records,
+    )?;
     let raw_cli_output = (strict_cli_records && !interrupted).then(|| stdout.as_bytes().to_vec());
     let text = if strict_cli_records {
-        redact_cli_metadata(run_id, &stdout, true)? + &redact_cli_metadata(run_id, &stderr, false)?
+        redact_completed_output(run_id, &stdout, true)?
+            + &redact_completed_output(run_id, &stderr, false)?
     } else {
         stdout + &stderr
     };
-    let output = if terminal == RunTerminal::Failed {
-        bounded_failed_output(run_id, text, 0)
-    } else {
-        BoundedText::new(text)
-            .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))
-            .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal))
-    };
+    let output = BoundedText::new(text)
+        .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))
+        .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
+
     Ok((output, observed, terminal_signal, raw_cli_output))
+}
+
+fn observed_cli_limit_signals(
+    run_id: AgentRunId,
+    stdout: &[u8],
+    observe_cli_limits: bool,
+    strict_cli_records: bool,
+) -> Result<(Option<LimitSignal>, Option<LimitSignal>)> {
+    if !observe_cli_limits {
+        return Ok((None, None));
+    }
+    let text = std::str::from_utf8(stdout)
+        .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::StdoutNotUtf8))?;
+    let observed = agents::limit_signal_from_cli_output(stdout)?;
+    let terminal = match text.lines().rev().find(|line| {
+        let record = line.trim();
+        !record.is_empty() && (strict_cli_records || record.starts_with('{'))
+    }) {
+        Some(last_record) => agents::terminal_limit_signal_from_cli_output(last_record.as_bytes())?,
+        None => None,
+    };
+    Ok((observed, terminal))
 }
 
 async fn output_stop_observed(

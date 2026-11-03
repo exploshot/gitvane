@@ -25,7 +25,7 @@ pub use shared_types::{StagedPathOutcome, StagedPathStatus, WorktreePruneResult}
 
 use crate::{
     agent_worktrees::agent_checkout_path,
-    checkout::{branch_merge_status, create_branch_at_revision, delete_branch},
+    checkout::{create_branch_at_revision, delete_branch_after_worktree_removal},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -52,6 +52,12 @@ const LOCKED_WORKTREE_BLOCKER: &str = "the worktree is locked";
 const DIRTY_WORKTREE_BLOCKER: &str =
     "the worktree has uncommitted changes or contains a nested repository";
 const BRANCH_OPERATION: &str = "branch";
+pub const INTEGRATION_BASE_CONFIG: &str = "gitvane.integrationBase";
+const DEFAULT_INTEGRATION_BASE: &str = "phase4";
+const INTEGRATION_BASE_REQUIRED: &str =
+    "integration base must name a local or remote branch; configure gitvane.integrationBase";
+const INTEGRATION_BASE_IS_REMOVED_BRANCH: &str = "cannot remove the integration base branch";
+const INTEGRATION_BASE_CHANGED: &str = "integration base changed before worktree removal";
 const COMMONDIR_FILE: &str = "commondir";
 const CONTROL_LOCK_REASON: &str = "lock reason must not contain control characters";
 const CONTROL_WORKTREE_PATH: &str = "worktree path must not contain control characters";
@@ -132,6 +138,7 @@ const GIT_DIRECTORY_FLAG: &str = "-C";
 const CHECKOUT_INDEX: &str = "checkout-index";
 const READ_TREE: &str = "read-tree";
 const HEAD_REVISION: &str = "HEAD";
+const HEAD_REVISION_ALIAS: &str = "@";
 const CHECKOUT_ALL: &str = "--all";
 const CHECKOUT_FORCE: &str = "--force";
 const POST_CHECKOUT_HOOK: &str = "post-checkout";
@@ -602,8 +609,6 @@ pub fn add_worktree_from_start_with_placement(
     resolve_add_worktree_path(&repo, worktree_path, AddPlacement::Public(placement))?;
     ensure_worktree_name_available(&repo, name)?;
     // NGG-590: creates the branch directly, unlike checkout::create_branch, so
-    // a worktree add is never blocked by an unrelated in-progress operation in
-    // the current checkout (a merge/rebase/cherry-pick has no bearing here).
     create_branch_at_revision(repo_path, &repo, branch_name, start_point)?;
     match add_worktree_with_placement(
         repo_path,
@@ -707,8 +712,6 @@ pub(crate) fn prune_agent_worktree_registration(
 }
 
 // NGG-590: a bare positional start point matches `git worktree add`'s own
-// dispatch: an existing local branch is checked out, anything else resolves
-// to a commit and the worktree lands there with a detached HEAD.
 pub fn add_worktree_at_revision_with_placement(
     repo_path: &str,
     name: &str,
@@ -737,8 +740,6 @@ pub fn add_worktree_at_revision_with_placement(
         }
     }
     // NGG-590: git resolves the start point as a revision before it ever
-    // guesses a remote-tracking branch (builtin/worktree.c), so a tag or SHA
-    // sharing a name with a remote branch still wins over the DWIM guess.
     match crate::revision::resolve_revision(repo_path, start_point) {
         Ok(resolved) => {
             let commit_oid = validated_oid(&resolved)?;
@@ -758,8 +759,6 @@ pub fn add_worktree_at_revision_with_placement(
         }
         Err(resolution_err) => {
             // NGG-590: mirrors unique_tracking_name — no local branch, no
-            // direct revision, but exactly one remote-tracking branch of
-            // this short name: create and track it.
             if start_is_branch_name
                 && let Some(tracking) = unique_tracking_branch(&repo, start_point)?
             {
@@ -794,7 +793,6 @@ fn unique_tracking_branch<'repo>(
             continue;
         };
         // NGG-590: NotFound/Ambiguous are legitimate skips; anything else
-        // (e.g. a config read failure) must propagate, not vanish silently.
         let remote_buf = match repo.branch_remote_name(&reference_name) {
             Ok(remote_buf) => remote_buf,
             Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::Ambiguous => {
@@ -829,7 +827,6 @@ fn select_tracking_branch<'repo>(
         return Ok(None);
     }
     // NGG-590: git's unique_tracking_name only gives up on an ambiguous short
-    // name after checkout.defaultRemote fails to break the tie.
     let Some(default_remote) = checkout_default_remote(repo)? else {
         return Ok(None);
     };
@@ -916,7 +913,6 @@ fn add_worktree_detached_at_revision(
 ) -> Result<WorktreeState, Error> {
     let DetachedAddPolicy { placement, environment, post_checkout, verify_run } = policy;
     // NGG-590: validate before creating anything, so a refused add leaves no
-    // temporary branch or ref behind.
     validate_worktree_name(name)?;
     resolve_add_worktree_path(repo, worktree_path, placement)?;
     ensure_worktree_name_available(repo, name)?;
@@ -1226,6 +1222,74 @@ fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
             .is_some_and(|path| Path::new(path) == admin)))
 }
 
+#[cfg(unix)]
+pub(crate) fn cleanup_target_is_live(
+    repo: &Repository,
+    checkout: Option<&Path>,
+    branch_name: Option<&str>,
+) -> Result<bool, Error> {
+    let names = repo.worktrees().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    let mut registered_names = HashSet::new();
+    let mut matched = false;
+    for name in names.iter() {
+        let name = name
+            .map_err(|error| git_err(REMOVE_OPERATION, error))?
+            .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+        registered_names.insert(name);
+        let registration =
+            repo.find_worktree(name).map_err(|error| git_err(FIND_OPERATION, error))?;
+        let path = registration.path();
+        if checkout.is_some_and(|checkout| checkout != path) {
+            continue;
+        }
+        let record = worktree_record(repo, &registration)?;
+        if checkout.is_none()
+            && branch_name.is_some_and(|branch| record.branch_name.as_deref() != Some(branch))
+        {
+            if record.branch_name.is_none() && record.unavailable_reason.is_some() {
+                return Ok(false);
+            }
+            continue;
+        }
+        matched = true;
+        if branch_name.is_some_and(|branch| record.branch_name.as_deref() != Some(branch)) {
+            return Ok(false);
+        }
+        if record.unavailable_reason.is_some() || record.branch_name.is_none() {
+            return Ok(false);
+        }
+        let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+        for link in [admin.join(GITDIR_FILE), path.join(GITLINK_FILE)] {
+            match std::fs::symlink_metadata(&link) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Ok(false),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+            }
+        }
+        if !worktree_links_match(&admin, path)? {
+            return Ok(false);
+        }
+        let linked = open_admitted_linked_worktree(path, REMOVE_OPERATION)?;
+        if canonicalize_path(linked.path(), REMOVE_OPERATION)?
+            != canonicalize_path(&admin, REMOVE_OPERATION)?
+            || canonicalize_path(linked.commondir(), REMOVE_OPERATION)?
+                != canonicalize_path(repo.commondir(), REMOVE_OPERATION)?
+            || head_details(&linked)?.0 != record.branch_name
+        {
+            return Ok(false);
+        }
+    }
+    if checkout.is_none()
+        && crate::checkout_reservations::reservation_names(repo.commondir())?
+            .iter()
+            .any(|name| !registered_names.contains(name.as_str()))
+    {
+        return Ok(false);
+    }
+    Ok(matched)
+}
+
 fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
@@ -1360,7 +1424,8 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, force, false, None, None, |_| {})
+        .map(|removed| removed.state)
 }
 
 pub(crate) fn remove_named_worktree(
@@ -1369,7 +1434,8 @@ pub(crate) fn remove_named_worktree(
     name: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), |_| {})
+    remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), None, |_| {})
+        .map(|removed| removed.state)
 }
 
 pub fn remove_worktree_with(
@@ -1378,21 +1444,32 @@ pub fn remove_worktree_with(
     force: u8,
     before_staged_deletion: impl FnOnce(&Path),
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, None, before_staged_deletion)
+    remove_worktree_internal(
+        repo_path,
+        worktree_path,
+        force,
+        false,
+        None,
+        None,
+        before_staged_deletion,
+    )
+    .map(|removed| removed.state)
 }
 
 pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, 0, true, None, None, |_| {})
+        .map(|removed| removed.state)
 }
 
 pub(crate) fn remove_ignored_only_worktree(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, false, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, 0, false, None, None, |_| {})
+        .map(|removed| removed.state)
 }
 
 fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
@@ -1525,18 +1602,26 @@ fn worktree_removal_status(
     Ok((nested, modified, untracked))
 }
 
+struct RemovedWorktree {
+    state: WorktreeState,
+    lease: std::fs::File,
+    #[cfg(unix)]
+    recovery: crate::merge_cleanup::MergeCleanupRecovery,
+}
+
 fn remove_worktree_internal(
     repo_path: &str,
     worktree_path: &str,
     force: u8,
     registration_only: bool,
     known_name: Option<&str>,
+    _branch_to_delete: Option<&str>,
     before_staged_deletion: impl FnOnce(&Path),
-) -> Result<WorktreeState, Error> {
+) -> Result<RemovedWorktree, Error> {
     let repo = open_repository(repo_path)?;
-    let _lease = crate::checkout_reservations::lock(repo_path)?;
+    let lease = crate::checkout_reservations::lock(repo_path)?;
     #[cfg(unix)]
-    crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
+    let mut recovery = crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
     let worktree = match known_name {
         Some(name) => {
             let worktree =
@@ -1560,6 +1645,13 @@ fn remove_worktree_internal(
         }
     };
     let record = worktree_record(&repo, &worktree)?;
+    #[cfg(unix)]
+    {
+        if let Some(branch) = _branch_to_delete {
+            recovery.check_target(&repo, Some(worktree.path()), Some(branch))?;
+        }
+        recovery.check_target(&repo, Some(worktree.path()), record.branch_name.as_deref())?;
+    }
     if registration_only
         && record.unavailable_reason != Some(WorktreeUnavailableReason::PermissionDenied)
     {
@@ -1604,6 +1696,8 @@ fn remove_worktree_internal(
         }
     }
     let state = worktree_state(&repo, &worktree)?;
+    #[cfg(unix)]
+    let state = WorktreeState { cleanup_recovery: std::mem::take(&mut recovery.outcomes), ..state };
     if registration_only
         && state.worktree.unavailable_reason != Some(WorktreeUnavailableReason::PermissionDenied)
     {
@@ -1684,7 +1778,12 @@ fn remove_worktree_internal(
             }
         })?;
         remove_removal_record(&record_path, REMOVE_OPERATION)?;
-        return Ok(state);
+        return Ok(RemovedWorktree {
+            state,
+            lease,
+            #[cfg(unix)]
+            recovery,
+        });
     }
     let checkout_parent = checkout
         .parent()
@@ -1818,7 +1917,12 @@ fn remove_worktree_internal(
         });
     }
     remove_removal_record(&record_path, REMOVE_OPERATION)?;
-    Ok(state)
+    Ok(RemovedWorktree {
+        state,
+        lease,
+        #[cfg(unix)]
+        recovery,
+    })
 }
 
 fn remove_staged_directory(path: &Path) -> std::io::Result<()> {
@@ -2505,8 +2609,29 @@ pub fn remove_worktree_with_branch(
     request: &WorktreeRemoveWithBranchRequest,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    let (state, blockers) =
-        inspect_worktree_removal(repo_path, request, REMOVE_WITH_BRANCH_OPERATION, force)?;
+    let repo = open_repository(repo_path)?;
+    let base = worktree_removal_base(&repo, REMOVE_WITH_BRANCH_OPERATION)?;
+    let base_name = base.name().map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
+    let base_tip =
+        base.peel_to_commit().map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?.id();
+    let mut base_lock =
+        repo.transaction().map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
+    base_lock.lock_ref(base_name).map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
+    let locked_base =
+        repo.find_reference(base_name).map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
+    if locked_base.target() != Some(base_tip) {
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: INTEGRATION_BASE_CHANGED.to_string(),
+        });
+    }
+    let (state, blockers, tip) = inspect_worktree_removal(
+        &repo,
+        request,
+        REMOVE_WITH_BRANCH_OPERATION,
+        force,
+        &locked_base,
+    )?;
     if !blockers.is_empty() {
         return Err(invalid_worktree(
             REMOVE_WITH_BRANCH_OPERATION,
@@ -2514,28 +2639,44 @@ pub fn remove_worktree_with_branch(
         ));
     }
 
-    let removed = remove_worktree(repo_path, &state.worktree.path, force)?;
+    let removed = remove_worktree_internal(
+        repo_path,
+        &state.worktree.path,
+        force,
+        false,
+        None,
+        Some(&request.branch_name),
+        |_| {},
+    )?;
     let delete_request = BranchDeleteRequest {
         branch_name: request.branch_name.clone(),
-        force: false,
-        expected_tip_oid: None,
+        force: true,
+        expected_tip_oid: Some(tip.to_string()),
     };
-    delete_branch(repo_path, &delete_request).map_err(|err| {
-        Error::WorktreeRemovalPartiallySucceeded {
-            worktree_path: removed.worktree.path.clone(),
-            branch_name: request.branch_name.clone(),
-            detail: err.to_string(),
-        }
+    delete_branch_after_worktree_removal(
+        repo_path,
+        &delete_request,
+        &removed.lease,
+        #[cfg(unix)]
+        &removed.recovery,
+    )
+    .map_err(|err| Error::WorktreeRemovalPartiallySucceeded {
+        worktree_path: removed.state.worktree.path.clone(),
+        branch_name: request.branch_name.clone(),
+        detail: err.to_string(),
     })?;
 
-    Ok(removed)
+    Ok(removed.state)
 }
 
 pub fn preview_worktree_removal_with_branch(
     repo_path: &str,
     request: &WorktreeRemoveWithBranchRequest,
 ) -> Result<OperationConsequence, Error> {
-    let (state, blockers) = inspect_worktree_removal(repo_path, request, PREVIEW_OPERATION, 0)?;
+    let repo = open_repository(repo_path)?;
+    let base = worktree_removal_base(&repo, PREVIEW_OPERATION)?;
+    let (state, blockers, _) =
+        inspect_worktree_removal(&repo, request, PREVIEW_OPERATION, 0, &base)?;
     let (discarded_paths, truncated) = bounded_worktree_status_paths(&state.worktree.path)?;
     let worktree_path = state.worktree.path;
 
@@ -2662,7 +2803,7 @@ fn prune_worktrees_inner(
         .map_err(|error| repository_directory_error(repo.commondir(), error))?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
     #[cfg(unix)]
-    crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
+    let recovery = crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut checkout_parents = HashSet::new();
     let opened_checkout = repo.workdir().map(Path::to_path_buf);
@@ -2771,6 +2912,10 @@ fn prune_worktrees_inner(
             .map_err(|err| git_err(LIST_OPERATION, err))?
             .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
+        #[cfg(unix)]
+        if recovery.reserves_checkout(worktree.path()) {
+            continue;
+        }
         if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
             let record = worktree_record(&repo, &worktree)?;
             worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
@@ -2800,6 +2945,10 @@ fn prune_worktrees_inner(
         .collect::<Vec<_>>();
     staged_path_outcomes.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(WorktreePruneResult {
+        #[cfg(unix)]
+        cleanup_recovery: recovery.outcomes,
+        #[cfg(not(unix))]
+        cleanup_recovery: Vec::new(),
         pruned_registrations: pruned,
         recovered_staged_paths,
         unrecovered_staged_paths,
@@ -4328,6 +4477,7 @@ fn get_worktree_states_with_hook(
                         )
                     };
                     status.map(|status| WorktreeState {
+                        cleanup_recovery: Vec::new(),
                         worktree: record.clone(),
                         is_current: current.as_deref() == Some(resolved.as_str()),
                         status,
@@ -4399,6 +4549,7 @@ pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<Worktr
         .find(|record| record.path == worktree_path && record.unavailable_reason.is_some())
     {
         return Ok(WorktreeState {
+            cleanup_recovery: Vec::new(),
             worktree: record,
             is_current: false,
             status: unavailable_status(),
@@ -4441,8 +4592,6 @@ fn find_or_create_branch<'repo>(
 }
 
 // NGG-590: `worktree add` always targets a brand-new path, so any worktree
-// (including the current/main one) already holding this branch is a genuine
-// conflict — unlike `checkout`, there is no already-current case to exempt.
 fn require_worktree_branch_available(repo: &Repository, branch_name: &str) -> Result<(), Error> {
     for worktree in worktree_records(repo)? {
         if worktree.branch_name.as_deref() == Some(branch_name) {
@@ -4503,18 +4652,22 @@ pub(crate) fn worktree_state(
         _ => false,
     };
     // NGG-293: a pruned/moved worktree directory yields a typed empty
-    // status instead of a raw open failure surfacing to the caller.
     if record.prunable
         || record.unavailable_reason.is_some()
         || directory_missing(worktree_path, STATE_OPERATION)?
     {
-        return Ok(WorktreeState { worktree: record, is_current, status: unavailable_status() });
+        return Ok(WorktreeState {
+            cleanup_recovery: Vec::new(),
+            worktree: record,
+            is_current,
+            status: unavailable_status(),
+        });
     }
     let path = record.path.clone();
     let status =
         with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
 
-    Ok(WorktreeState { worktree: record, is_current, status })
+    Ok(WorktreeState { cleanup_recovery: Vec::new(), worktree: record, is_current, status })
 }
 
 fn unavailable_status() -> shared_types::RepositoryStatus {
@@ -4640,7 +4793,12 @@ fn repository_worktree_state(repo: &Repository, is_current: bool) -> Result<Work
     let status =
         with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
 
-    Ok(WorktreeState { worktree: repository_worktree_record(repo)?, is_current, status })
+    Ok(WorktreeState {
+        cleanup_recovery: Vec::new(),
+        worktree: repository_worktree_record(repo)?,
+        is_current,
+        status,
+    })
 }
 
 fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
@@ -4710,7 +4868,6 @@ fn file_access_denied(path: &Path) -> Result<bool, Error> {
 }
 
 // NGG-398: a prunable worktree cannot be opened, so its branch comes from the
-// admin HEAD git2 keeps under the common directory.
 fn admin_head_details(
     repo: &Repository,
     worktree: &GitWorktree,
@@ -5015,7 +5172,6 @@ fn canonicalize_path(path: &Path, operation: &'static str) -> Result<PathBuf, Er
 }
 
 // NGG-293: a worktree directory that no longer exists cannot canonicalize;
-// its identity then falls back to the raw path git2 recorded for it.
 fn canonicalize_or_missing(path: &Path, operation: &'static str) -> Result<Option<PathBuf>, Error> {
     match path.canonicalize() {
         Ok(canonical) => Ok(Some(canonical)),
@@ -5085,30 +5241,74 @@ fn validate_name(name: &str, kind: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn worktree_removal_base<'repo>(
+    repo: &'repo Repository,
+    operation: &'static str,
+) -> Result<Reference<'repo>, Error> {
+    let config = repo.config().map_err(|err| git_err(operation, err))?;
+    let name = match config.get_string(INTEGRATION_BASE_CONFIG) {
+        Ok(name) => name,
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            match repo.find_branch(DEFAULT_INTEGRATION_BASE, BranchType::Local) {
+                Ok(branch) => return branch.get().resolve().map_err(|err| git_err(operation, err)),
+                Err(err) if err.code() == ErrorCode::NotFound => {
+                    return Err(invalid_worktree(operation, INTEGRATION_BASE_REQUIRED));
+                }
+                Err(err) => return Err(git_err(operation, err)),
+            }
+        }
+        Err(err) => return Err(git_err(operation, err)),
+    };
+    if name.is_empty()
+        || name.chars().any(char::is_control)
+        || matches!(name.as_str(), HEAD_REVISION | HEAD_REVISION_ALIAS)
+    {
+        return Err(invalid_worktree(operation, INTEGRATION_BASE_REQUIRED));
+    }
+    let base = repo
+        .resolve_reference_from_short_name(&name)
+        .and_then(|reference| reference.resolve())
+        .map_err(|err| git_err(operation, err))?;
+    if !base.is_branch() && !base.is_remote() {
+        return Err(invalid_worktree(operation, INTEGRATION_BASE_REQUIRED));
+    }
+    Ok(base)
+}
+
 fn inspect_worktree_removal(
-    repo_path: &str,
+    repo: &Repository,
     request: &WorktreeRemoveWithBranchRequest,
     operation: &'static str,
     force: u8,
-) -> Result<(WorktreeState, Vec<ConsequenceBlocker>), Error> {
+    base: &Reference<'_>,
+) -> Result<(WorktreeState, Vec<ConsequenceBlocker>, Oid), Error> {
     validate_deletable_branch_name(&request.branch_name, operation)?;
-    let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, &request.worktree_path, operation)?;
+    if base.name().map_err(|err| git_err(operation, err))?
+        == format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name)
+    {
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: INTEGRATION_BASE_IS_REMOVED_BRANCH.to_string(),
+        });
+    }
+    let target_path = resolve_worktree_path(repo, &request.worktree_path, operation)?;
     let worktree =
-        require_linked_worktree(&repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
-    let state = worktree_state(&repo, &worktree)?;
-    let branch = require_local_branch(&repo, &request.branch_name, operation)?;
-    let blockers = worktree_removal_blockers(&repo, &state, &branch, &request.branch_name, force)?;
+        require_linked_worktree(repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
+    let state = worktree_state(repo, &worktree)?;
+    let branch = require_local_branch(repo, &request.branch_name, operation)?;
+    let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?.id();
+    let blockers = worktree_removal_blockers(repo, &state, tip, &request.branch_name, force, base)?;
 
-    Ok((state, blockers))
+    Ok((state, blockers, tip))
 }
 
 fn worktree_removal_blockers(
     repo: &Repository,
     state: &WorktreeState,
-    branch: &Branch<'_>,
+    tip: Oid,
     branch_name: &str,
     force: u8,
+    base: &Reference<'_>,
 ) -> Result<Vec<ConsequenceBlocker>, Error> {
     let mut blockers = Vec::new();
 
@@ -5134,11 +5334,13 @@ fn worktree_removal_blockers(
                 .push(ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: record.path });
         }
     }
-    let (merged, checked_ref) = branch_merge_status(repo, branch, BRANCH_OPERATION)?;
+    let base_tip = base.peel_to_commit().map_err(|err| git_err(BRANCH_OPERATION, err))?.id();
+    let merged = base_tip == tip
+        || repo.graph_descendant_of(base_tip, tip).map_err(|err| git_err(BRANCH_OPERATION, err))?;
     if !merged {
         blockers.push(ConsequenceBlocker::BranchUnmerged {
             branch_name: branch_name.to_string(),
-            checked_ref,
+            checked_ref: base.name().map_err(|err| git_err(BRANCH_OPERATION, err))?.to_string(),
         });
     }
 

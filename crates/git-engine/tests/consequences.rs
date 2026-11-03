@@ -26,6 +26,7 @@ const MESSAGE_A: &str = "add alpha";
 const MESSAGE_B: &str = "add beta";
 const HEAD_REF: &str = "HEAD";
 const FEATURE_BRANCH: &str = "feature";
+const INTEGRATION_BASE_CONFIG: &str = "gitvane.integrationBase";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const MINIMUM_VARIANT_COUNT: usize = 1;
@@ -72,6 +73,11 @@ impl Fixture {
     }
 
     fn add_feature_worktree(&self) -> String {
+        self.repo
+            .config()
+            .expect("repository config must load")
+            .set_str(INTEGRATION_BASE_CONFIG, &self.head_branch())
+            .expect("integration base must be configured");
         git_engine::add_worktree(
             self.repo_path(),
             FEATURE_WORKTREE_NAME,

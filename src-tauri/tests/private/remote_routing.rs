@@ -362,6 +362,7 @@ impl Script {
             }]),
             ReadOperation::Worktrees {} => ReadResult::Worktrees(vec![worktree()]),
             ReadOperation::WorktreeState { .. } => ReadResult::WorktreeState(WorktreeState {
+                cleanup_recovery: Vec::new(),
                 worktree: worktree(),
                 is_current: true,
                 status: status(),
@@ -2229,6 +2230,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_daemon_artifact_unavailable", IpcErrorCode::RemoteDaemonArtifactUnavailable),
         ("repo", IpcErrorCode::Repo),
         ("repository_not_found", IpcErrorCode::RepositoryNotFound),
+        ("merge_cleanup_validation", IpcErrorCode::MergeCleanupValidation),
+        ("merge_cleanup_recovery", IpcErrorCode::MergeCleanupRecovery),
         ("git", IpcErrorCode::Git),
         ("output_limit_exceeded", IpcErrorCode::Git),
         ("git_subprocess_timeout", IpcErrorCode::Git),

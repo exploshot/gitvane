@@ -1,15 +1,18 @@
+use std::path::Path;
 use std::sync::Arc;
 
+use shared_errors::Error;
 use shared_types::flow::FlowExecution;
 use shared_types::programme::{
     ProgrammeApprovalReceipt, ProgrammePrApprovalState, ProgrammeQueuedBuild,
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use workspace_runtime::agent_runs::RunServices;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::repository_scope;
-use std::path::Path;
+
+const RUN_SERVICES_UNAVAILABLE: &str = "run services unavailable";
 
 #[tauri::command]
 #[specta::specta]
@@ -58,11 +61,13 @@ pub async fn programme_start_ready_build(
     target_branch: String,
     configured_flow_id: Option<String>,
     store: State<'_, Arc<store::SqlStore>>,
-    services: State<'_, Arc<RunServices>>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
     repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     let gate = workspace_runtime::programme::ready_build_gate(&store, &programme_id, &pr_key)?;
+    let services = app
+        .try_state::<Arc<RunServices>>()
+        .ok_or(Error::Ipc { detail: RUN_SERVICES_UNAVAILABLE.to_owned() })?;
     workspace_runtime::programme::start_ready_build(
         Arc::clone(store.inner()),
         crate::flow_commands::live_flow_runner(&store, &services, &app),

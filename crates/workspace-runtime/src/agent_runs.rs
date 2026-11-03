@@ -7489,7 +7489,7 @@ async fn validate_runner_output_until_stop(
     let text = if strict_cli_records {
         redact_cli_metadata(run_id, &stdout, true)? + &redact_cli_metadata(run_id, &stderr, false)?
     } else {
-        stdout + &stderr
+        redact_cli_metadata(run_id, &stdout, false)? + &stderr
     };
     let output = BoundedText::new(text)
         .map_err(|_| output_invalid(run_id, AgentRunOutputInvalidCause::BoundedTextRejected))

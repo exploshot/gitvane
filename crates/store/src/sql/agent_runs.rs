@@ -210,6 +210,32 @@ fn decode_optional<T: DeserializeOwned>(value: Option<String>) -> Result<Option<
     value.map(decode).transpose()
 }
 
+fn encode_failure(value: &RunFailure) -> Result<String> {
+    match serde_json::to_value(value).map_err(|_| invalid_request())? {
+        serde_json::Value::String(code) => Ok(code),
+        value @ serde_json::Value::Object(_) => {
+            serde_json::to_string(&value).map_err(|_| invalid_request())
+        }
+        _ => Err(invalid_request()),
+    }
+}
+
+fn decode_failure(value: String) -> Result<RunFailure> {
+    if value.starts_with('{') {
+        serde_json::from_str(&value).map_err(|_| persistence())
+    } else {
+        decode(value)
+    }
+}
+
+fn encode_optional_failure(value: &Option<RunFailure>) -> Result<Option<String>> {
+    value.as_ref().map(encode_failure).transpose()
+}
+
+fn decode_optional_failure(value: Option<String>) -> Result<Option<RunFailure>> {
+    value.map(decode_failure).transpose()
+}
+
 fn positive_i64(value: u64) -> Result<i64> {
     i64::try_from(value).map_err(|_| invalid_request())
 }
@@ -296,7 +322,7 @@ impl DbAgentRun {
             lease_fence: record.lease_fence.map(positive_i64).transpose()?,
             owner_instance_id: record.owner_instance_id.clone(),
             disposition: encode(&run.disposition)?,
-            failure_code: encode_optional(&run.failure)?,
+            failure_code: encode_optional_failure(&run.failure)?,
             created_at_ms: run.created_at_ms,
             updated_at_ms: run.updated_at_ms,
             ended_at_ms: record.ended_at_ms,
@@ -324,7 +350,7 @@ impl DbAgentRun {
             attempt: RunAttempt::new(positive_u64(self.attempt)?),
             revision: positive_u64(self.revision)?,
             disposition: decode::<WorktreeDisposition>(self.disposition)?,
-            failure: decode_optional::<RunFailure>(self.failure_code)?,
+            failure: decode_optional_failure(self.failure_code)?,
             waiting_reset_at_ms: self.waiting_reset_at_ms,
             created_at_ms: self.created_at_ms,
             updated_at_ms: self.updated_at_ms,
@@ -365,7 +391,7 @@ impl NewAgentRunStep {
             state: encode(&step.state)?,
             started_at_ms: step.started_at_ms,
             finished_at_ms: step.finished_at_ms,
-            failure_code: encode_optional(&step.failure)?,
+            failure_code: encode_optional_failure(&step.failure)?,
         })
     }
 }
@@ -383,7 +409,7 @@ impl DbAgentRunStep {
             state: decode::<RunStepState>(self.state)?,
             started_at_ms: self.started_at_ms,
             finished_at_ms: self.finished_at_ms,
-            failure: decode_optional::<RunFailure>(self.failure_code)?,
+            failure: decode_optional_failure(self.failure_code)?,
         })
     }
 }
@@ -1330,7 +1356,7 @@ impl AgentRunRepository {
                     state: decode(state)?,
                     revision: positive_u64(revision)?,
                     sequence: positive_u64(sequence)?,
-                    failure: decode_optional::<RunFailure>(failure)?,
+                    failure: decode_optional_failure(failure)?,
                 })
             })
             .collect()

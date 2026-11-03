@@ -30,8 +30,8 @@ use git_engine::{
 };
 use git2::{Repository, Signature};
 use shared_errors::{
-    AgentRunError, AgentRunRequestField, AgentToolingRejection, Error, MicroVmRefusal,
-    MicroVmSessionId, MicroVmStage,
+    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, AgentToolingRejection, Error,
+    MicroVmRefusal, MicroVmSessionId, MicroVmStage,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -3881,8 +3881,15 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
     assert_eq!(detail.egress_denials.len(), 1);
     assert_eq!(detail.egress_denials[0].count, 1);
     gate.release.notify_one();
-    let completed = wait_for_state(&services, running.run_id, RunState::Completed).await;
-    assert_eq!(completed.state, RunState::Completed);
+    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::OutputInvalid {
+            cause: Box::new(AgentRunOutputInvalidCause::EgressDenied {
+                host: EGRESS_TEST_HOST.to_owned(),
+            }),
+        })
+    );
 }
 
 #[tokio::test]
@@ -3935,7 +3942,12 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(services.get(running.run_id).await.expect("held run").state, RunState::Running);
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
-    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::OutputInvalid {
+            cause: Box::new(AgentRunOutputInvalidCause::BoundedTextRejected),
+        })
+    );
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
     let detail = history
@@ -4447,7 +4459,14 @@ async fn subscription_inbox_wake_reaches_driver(
     }
     if missing_session {
         let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
-        assert_eq!(failed.failure, Some(RunFailure::SessionUnavailable));
+        assert_eq!(
+            failed.failure,
+            Some(RunFailure::OutputInvalid {
+                cause: Box::new(AgentRunOutputInvalidCause::CliRecordRejected {
+                    rejection: AgentToolingRejection::StreamRejected,
+                }),
+            })
+        );
         assert_eq!(dispatches.lock().expect("wake dispatches").len(), EXPECTED_LANE_DISPATCHES);
         let history = AgentHistoryService::new(
             Arc::clone(&fixture.store),
@@ -5333,7 +5352,7 @@ async fn queued_idle_inbox_wake_persists_inbox_prompt() {
 }
 
 #[tokio::test]
-async fn missing_cli_session_settles_as_unavailable() {
+async fn missing_cli_session_names_the_invalid_start_record() {
     subscription_inbox_wake_reaches_driver(
         AccountToolKind::Codex,
         true,
@@ -8290,6 +8309,13 @@ async fn historical_retry_before_unrelated_failure_does_not_requeue() {
     let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
     assert_eq!(failed.attempt, started.attempt);
     assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    let output = fixture
+        .services
+        .read_validated_output(started.run_id)
+        .await
+        .expect("redacted failure output");
+    assert!(!output.text().as_str().contains(CODEX_SESSION_ID));
+    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
     let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
     assert!(pool.cooling_until(&account).expect("cooling state").is_some());
 }

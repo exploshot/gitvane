@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    FlowRejection, HistoryIndexRetry, JobCancellationCause, PullRequestStartRejection,
-    RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
+    FlowRejection, HistoryIndexRetry, JobCancellationCause, ProgrammeRejection,
+    PullRequestStartRejection, RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
 };
 
 const EXPECTED_CLASS_COUNT: usize = 9;
@@ -188,6 +188,82 @@ fn flow_execution_failures_have_typed_codes_and_classes() {
         let error = Error::Flow { reason };
         assert_eq!(error.code(), code);
         assert_eq!(error.class(), class);
+    }
+}
+
+#[test]
+fn programme_rejections_have_distinct_registered_codes_and_classes() {
+    let cases = [
+        (
+            ProgrammeRejection::NotFound { programme_id: "programme".into() },
+            "programme_not_found",
+            ErrorClass::NotFound,
+        ),
+        (
+            ProgrammeRejection::DuplicatePr { pr_id: "pr".into() },
+            "programme_duplicate_pr",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::DuplicateGroup { group_id: "group".into() },
+            "programme_duplicate_group",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::UnknownGroup { pr_id: "pr".into(), group_id: "group".into() },
+            "programme_unknown_group",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::UnknownEndpoint { pr_id: "pr".into() },
+            "programme_unknown_endpoint",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::SelfEdge { pr_id: "pr".into() },
+            "programme_self_edge",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::CrossRepositoryStack {
+                from_pr_id: "a".into(),
+                to_pr_id: "b".into(),
+            },
+            "programme_cross_repository_stack",
+            ErrorClass::Refused,
+        ),
+        (
+            ProgrammeRejection::InvalidStackRelation {
+                from_pr_id: "a".into(),
+                to_pr_id: "b".into(),
+            },
+            "programme_invalid_stack_relation",
+            ErrorClass::Refused,
+        ),
+        (
+            ProgrammeRejection::UnknownWorkContext { pr_id: "pr".into() },
+            "programme_unknown_work_context",
+            ErrorClass::NotFound,
+        ),
+        (
+            ProgrammeRejection::InvalidEstimatedMinutes { pr_id: "pr".into() },
+            "programme_invalid_estimated_minutes",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::CriticalPathOverflow,
+            "programme_critical_path_overflow",
+            ErrorClass::InvalidInput,
+        ),
+    ];
+    let registered_count = ERROR_CODES.iter().filter(|code| code.starts_with("programme_")).count();
+    assert!(registered_count > 0);
+    assert_eq!(registered_count, cases.len());
+    for (reason, code, class) in cases {
+        let error = Error::Programme { reason };
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+        assert_eq!(shared_errors::error_class_for_code(code), Some(class));
     }
 }
 

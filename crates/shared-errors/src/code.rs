@@ -1,6 +1,6 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, Error,
-    FlowRejection, HistoryIndexRetry, RemoteCloneRefusal, TransportCause,
+    FlowRejection, HistoryIndexRetry, ProgrammeRejection, RemoteCloneRefusal, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -175,6 +175,17 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::Programme { reason: ProgrammeRejection::NotFound { .. } } => "programme_not_found", NotFound,
+    Error::Programme { reason: ProgrammeRejection::DuplicatePr { .. } } => "programme_duplicate_pr", Conflict,
+    Error::Programme { reason: ProgrammeRejection::DuplicateGroup { .. } } => "programme_duplicate_group", Conflict,
+    Error::Programme { reason: ProgrammeRejection::UnknownGroup { .. } } => "programme_unknown_group", InvalidInput,
+    Error::Programme { reason: ProgrammeRejection::UnknownEndpoint { .. } } => "programme_unknown_endpoint", InvalidInput,
+    Error::Programme { reason: ProgrammeRejection::SelfEdge { .. } } => "programme_self_edge", InvalidInput,
+    Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack { .. } } => "programme_cross_repository_stack", Refused,
+    Error::Programme { reason: ProgrammeRejection::InvalidStackRelation { .. } } => "programme_invalid_stack_relation", Refused,
+    Error::Programme { reason: ProgrammeRejection::UnknownWorkContext { .. } } => "programme_unknown_work_context", NotFound,
+    Error::Programme { reason: ProgrammeRejection::InvalidEstimatedMinutes { .. } } => "programme_invalid_estimated_minutes", InvalidInput,
+    Error::Programme { reason: ProgrammeRejection::CriticalPathOverflow } => "programme_critical_path_overflow", InvalidInput,
     Error::ModelProviderLoginUnavailable => "model_provider_login_unavailable", Unavailable,
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,

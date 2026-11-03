@@ -1,5 +1,6 @@
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use shared_errors::{Error, Result};
+use shared_types::cli_artifact::CLI_ARTIFACT_FILENAME as CLI_NAME;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::ErrorKind;
@@ -20,7 +21,6 @@ const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
-const CLI_NAME: &str = "gv";
 const EXECUTABLE_BUSY_RETRY_WINDOW: Duration = Duration::from_secs(5);
 const EXECUTABLE_BUSY_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;

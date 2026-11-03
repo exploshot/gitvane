@@ -10,12 +10,13 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId, validate_repository_id,
 };
 use shared_types::agent_tooling::CliSessionId;
+use shared_types::microvm::MicroVmState;
 
 use crate::sql::bus::sync_session_principal;
 use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::schema::{
     agent_run_inbox_wakes, agent_run_process_identity, agent_run_steps, agent_run_unread_output,
-    agent_runs, bus_deliveries, bus_principals,
+    agent_runs, bus_deliveries, bus_principals, microvm_sessions,
 };
 use crate::sql::tables::AGENT_RUNS_TABLE;
 use crate::sql::worker::SqlStore;
@@ -42,13 +43,8 @@ const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
 const OUTPUT_RELEASE_OPERATION: &str = "agent_run_output_release";
 const OUTPUT_PENDING: &str = "pending";
 const OUTPUT_UNREAD: &str = "unread";
-const OCCUPIED_STATES: [RunState; 5] = [
-    RunState::Preparing,
-    RunState::Running,
-    RunState::Pausing,
-    RunState::Cancelling,
-    RunState::RecoveryBlocked,
-];
+const OCCUPIED_STATES: [RunState; 4] =
+    [RunState::Preparing, RunState::Running, RunState::Pausing, RunState::Cancelling];
 const TERMINAL_STATES: [RunState; 3] = [RunState::Completed, RunState::Failed, RunState::Cancelled];
 
 struct TransitionOutputPolicy {
@@ -1140,14 +1136,39 @@ impl AgentRunRepository {
                     .into_iter()
                     .map(|state| encode(&state))
                     .collect::<Result<Vec<_>>>()?;
+                let stopped_microvm = encode(&MicroVmState::Stopped)?;
+                let recovery_blocked = encode(&RunState::RecoveryBlocked)?;
+                let microvm = encode(&IsolationClass::MicroVm)?;
                 let active: i64 = agent_runs::table
-                    .filter(agent_runs::state.eq_any(&occupied))
+                    .filter(
+                        agent_runs::state.eq_any(&occupied).or(agent_runs::state
+                            .eq(&recovery_blocked)
+                            .and(
+                                agent_runs::required_isolation.ne(&microvm).or(agent_runs::run_id
+                                    .eq_any(
+                                        microvm_sessions::table
+                                            .filter(microvm_sessions::state.ne(&stopped_microvm))
+                                            .select(microvm_sessions::run_id),
+                                    )),
+                            )),
+                    )
                     .filter(agent_runs::owner_instance_id.is_not_null())
                     .count()
                     .get_result(connection)
                     .map_err(run_backend_error)?;
                 let mut repository_occupants = agent_runs::table
-                    .filter(agent_runs::state.eq_any(&occupied))
+                    .filter(
+                        agent_runs::state.eq_any(&occupied).or(agent_runs::state
+                            .eq(&recovery_blocked)
+                            .and(
+                                agent_runs::required_isolation.ne(&microvm).or(agent_runs::run_id
+                                    .eq_any(
+                                        microvm_sessions::table
+                                            .filter(microvm_sessions::state.ne(&stopped_microvm))
+                                            .select(microvm_sessions::run_id),
+                                    )),
+                            )),
+                    )
                     .filter(agent_runs::owner_instance_id.is_not_null())
                     .filter(agent_runs::repository_id.eq(&next.run.repository_id))
                     .into_boxed();

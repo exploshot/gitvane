@@ -89,9 +89,9 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProcessIdentity {
-    pid: u32,
-    start_time: u64,
-    boot_id: String,
+    pub(crate) pid: u32,
+    pub(crate) start_time: u64,
+    pub(crate) boot_id: String,
 }
 
 pub(crate) type ProcessIdentityRecorder =
@@ -147,7 +147,7 @@ fn process_boot_id() -> WorkerResult<String> {
     }
 }
 
-fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
+pub(crate) fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
     #[cfg(target_os = "linux")]
     {
         let data = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
@@ -201,7 +201,7 @@ fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
     }
 }
 
-fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
+pub(crate) fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
     let boot_id = process_boot_id()?;
     let start_time = process_start_time(pid)?
         .filter(|start| *start > 0)

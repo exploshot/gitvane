@@ -4893,6 +4893,69 @@ async fn runner_recovery_proves_absent_session_never_started() {
     assert_eq!(fixture.records.lock().expect("records").len(), 0);
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn legacy_reused_pid_and_missing_overlay_settle_stopping_session() {
+    let fixture = Fixture::new(None);
+    let description = fixture.spec.description();
+    let id = description.session_id.clone();
+    let run_id = description.run_id;
+    let scratch_path = ScratchLayer::planned_path(&fixture.scratch_root, &id);
+    let mut child = Command::new("/bin/sleep").arg("30").spawn().expect("other process");
+    let residue = [ResidueKind::Record, ResidueKind::VmProcess, ResidueKind::Overlay]
+        .into_iter()
+        .map(|kind| TeardownResidue { kind, identifier: id.as_str().to_owned() })
+        .collect::<Vec<_>>();
+    assert_eq!(residue.len(), 3);
+    let mut session = description.clone();
+    session.state = MicroVmState::Stopping;
+    fixture.records.lock().expect("records").push(MicroVmRecord {
+        session,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: serde_json::json!({
+            "session_id": id.as_str(),
+            "run_fence": FENCE,
+            "backend": format!("pid:{}", child.id()),
+        })
+        .to_string(),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue,
+    });
+    let records = Arc::clone(&fixture.records);
+    let services = SessionServices::new(
+        Arc::new(NativeSessionBackend),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        services,
+    )
+    .expect("runner");
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    let recovery = runner.recover_lost(run_id, RunAttempt::new(1), fence).await;
+    child.kill().expect("stop other process");
+    child.wait().expect("reap other process");
+    let proof = recovery.expect("recovery").expect("proof");
+    runner.complete_recovery(proof).await.expect("complete recovery");
+    let rows = records.lock().expect("records");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session.state, MicroVmState::Stopped);
+    assert!(rows[0].residue.is_empty());
+}
+
 #[tokio::test]
 async fn fenced_owner_cannot_launch_after_preparing_record() {
     let fixture = Fixture::new(None);

@@ -2381,7 +2381,11 @@ impl RunLifecycle {
                         }
                         Ok(_) => None,
                         Err(error) => {
-                            eprintln!("agent run recovery proof unavailable: {error}");
+                            if current.run.state != RunState::RecoveryBlocked
+                                && current.run.required_isolation != IsolationClass::MicroVm
+                            {
+                                eprintln!("agent run recovery proof unavailable: {error}");
+                            }
                             None
                         }
                     },

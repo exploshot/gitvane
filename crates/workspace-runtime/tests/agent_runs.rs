@@ -3675,11 +3675,13 @@ async fn blocked_microvm_without_session_record(fixture: &Fixture) -> store::Age
 
 #[tokio::test]
 async fn absent_microvm_record_settles_and_releases_queued_repository_run() {
-    let mut fixture = microvm_fixture().await;
+    let fixture = microvm_fixture().await;
     let blocked = blocked_microvm_without_session_record(&fixture).await;
-    fixture.services =
-        fixture.services.clone().with_runner_for_test(Arc::new(CompletedAuthorRunner));
-    let queued = fixture.services.submit(author_request(&fixture.path)).await.expect("queued run");
+    let queued = fixture
+        .services
+        .admit_queued_for_test(author_request(&fixture.path))
+        .await
+        .expect("queued run");
     let Fixture { _scratch, path: _path, scope, services: original, scheduler, store } = fixture;
     drop(original);
     let recovery = recovery_microvm_runner(Arc::clone(&store), _scratch.path());
@@ -3699,7 +3701,7 @@ async fn absent_microvm_record_settles_and_releases_queued_repository_run() {
     .with_runner_for_test(Arc::new(RecoverableAuthorRunner { recovery }));
     let detail = restarted.detail(queued.run_id, None, None, PAGE_LIMIT).await.expect("detail");
     assert_eq!(detail.run.state, RunState::Queued);
-    assert_eq!(detail.repository_conflict_run_id, Some(blocked.run.run_id));
+    assert_eq!(detail.repository_conflict_run_id, None);
     let queued_rows = store.list_queued_agent_runs_in_admission_order().await.expect("queued rows");
     assert_eq!(queued_rows.len(), 1);
     let old_fence = blocked.lease_fence.expect("old fence");
@@ -3720,6 +3722,135 @@ async fn absent_microvm_record_settles_and_releases_queued_repository_run() {
     assert_eq!(admitted.required_isolation, IsolationClass::MicroVm);
     let detail = restarted.detail(queued.run_id, None, None, PAGE_LIMIT).await.expect("detail");
     assert_eq!(detail.repository_conflict_run_id, None);
+}
+
+#[tokio::test]
+async fn recovery_blocked_run_does_not_block_unrelated_local_task_in_same_repository() {
+    let mut fixture = microvm_fixture().await;
+    let blocked = blocked_microvm_without_session_record(&fixture).await;
+    fixture.services = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        ),
+        SINGLE_RUN_CAPACITY,
+        microvm_config(),
+    )
+    .expect("bounded services");
+    let queued = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("unrelated queued run");
+    assert_eq!(queued.state, RunState::Queued);
+    fixture.services.drain_queued_for_test().await.expect("dispatch queue");
+    let admitted = fixture.store.get_agent_run(queued.run_id).await.expect("admitted row");
+    assert_ne!(admitted.run.state, RunState::Queued);
+    assert!(admitted.run.attempt > queued.attempt);
+    let retained = fixture.store.get_agent_run(blocked.run.run_id).await.expect("blocked row");
+    assert_eq!(retained.run.state, RunState::RecoveryBlocked);
+}
+
+#[tokio::test]
+async fn recovery_blocked_run_with_unsettled_microvm_session_retains_capacity() {
+    let mut fixture = microvm_fixture().await;
+    let blocked = blocked_microvm_without_session_record(&fixture).await;
+    let description = SessionDescription::new(
+        blocked.run.run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        MICROVM_GUEST_DIGEST.to_owned(),
+    )
+    .expect("session description");
+    let session_id = description.session_id.clone();
+    fixture
+        .store
+        .record_microvm_preparing(NewMicroVmRecord {
+            session: description,
+            run_fence: blocked.lease_fence.expect("run fence"),
+            sidecar_digest: None,
+            process_identity: RECOVERED_PROCESS_IDENTITY.to_owned(),
+            scratch_path: fixture._scratch.path().to_str().expect("scratch path").to_owned(),
+            worktree_identity: RECOVERED_WORKTREE_IDENTITY.to_owned(),
+            user_layer: None,
+        })
+        .await
+        .expect("record microVM");
+    fixture
+        .store
+        .transition_microvm_state(session_id.clone(), MicroVmState::Preparing, MicroVmState::Failed)
+        .await
+        .expect("failed microVM");
+    fixture
+        .store
+        .transition_microvm_state(session_id, MicroVmState::Failed, MicroVmState::Stopping)
+        .await
+        .expect("stopping microVM");
+    fixture.services = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        ),
+        SINGLE_RUN_CAPACITY,
+        microvm_config(),
+    )
+    .expect("bounded services");
+    let queued = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("unrelated queued run");
+    let queued_record = fixture.store.get_agent_run(queued.run_id).await.expect("queued record");
+    let (preparing, step) = apply_run_transition(
+        &queued_record,
+        &RunTransition::Prepare {
+            lease_id: LEASE_ID.to_owned(),
+            fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            owner_instance_id: OWNER.to_owned(),
+        },
+        queued_record.run.updated_at_ms,
+    )
+    .expect("prepare candidate");
+    assert!(matches!(
+        fixture
+            .store
+            .transition_agent_run_admitting(
+                queued.run_id,
+                queued.revision,
+                preparing,
+                step,
+                SINGLE_RUN_CAPACITY,
+                MAX_RETAINED_RUN_OUTPUTS,
+            )
+            .await,
+        Err(Error::AgentRun { reason: AgentRunError::Capacity })
+    ));
+    fixture.services.drain_queued_for_test().await.expect("dispatch queue");
+    let pending = fixture.store.get_agent_run(queued.run_id).await.expect("queued row");
+    assert_eq!(pending.run.state, RunState::Queued);
+    let detail =
+        fixture.services.detail(queued.run_id, None, None, PAGE_LIMIT).await.expect("detail");
+    assert_eq!(detail.repository_conflict_run_id, Some(blocked.run.run_id));
+}
+
+#[tokio::test]
+async fn recovery_completion_logs_each_changed_cause_once_per_run() {
+    let fixture = microvm_fixture().await;
+    let first = AgentRunId::generate().expect("first run ID");
+    let second = AgentRunId::generate().expect("second run ID");
+    let unavailable = Error::AgentRun { reason: AgentRunError::Persistence };
+    let capacity = Error::AgentRun { reason: AgentRunError::Capacity };
+    assert!(fixture.services.record_recovery_completion_error_for_test(first, &unavailable).await);
+    assert!(!fixture.services.record_recovery_completion_error_for_test(first, &unavailable).await);
+    assert!(fixture.services.record_recovery_completion_error_for_test(first, &capacity).await);
+    assert!(!fixture.services.record_recovery_completion_error_for_test(first, &capacity).await);
+    assert!(fixture.services.record_recovery_completion_error_for_test(second, &capacity).await);
 }
 
 #[tokio::test]

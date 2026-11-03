@@ -43,6 +43,7 @@ pub use microvm::{
 };
 mod agent_worktree_lease;
 pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};
+pub mod cli_artifact;
 pub mod daemon_artifact;
 pub mod daemon_bootstrap;
 pub mod daemon_probe;

@@ -402,10 +402,20 @@ impl ScratchLayer {
         let root_path = parent
             .parent()
             .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
-        let root = ScratchRoot::new(root_path.to_path_buf())?;
-        if recorded_path != root.path.join(session.as_str()).join(SCRATCH_NAME) {
+        if !root_path.is_absolute()
+            || root_path
+                .components()
+                .any(|component| !matches!(component, Component::RootDir | Component::Normal(_)))
+            || recorded_path != root_path.join(session.as_str()).join(SCRATCH_NAME)
+        {
             return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
         }
+        match std::fs::symlink_metadata(root_path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(failed(MicroVmStage::Reconcile)),
+            Ok(_) => {}
+        }
+        let root = ScratchRoot::new(root_path.to_path_buf())?;
         discard_directory(&root, session, None)
     }
 

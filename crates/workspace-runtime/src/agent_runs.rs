@@ -925,6 +925,20 @@ struct PendingRecoveryProof {
     proof: RunnerStopProof,
 }
 
+async fn record_recovery_error_cause_once(
+    logged: &AsyncMutex<HashMap<AgentRunId, String>>,
+    run_id: AgentRunId,
+    error: &Error,
+) -> bool {
+    let cause = error.to_string();
+    let mut logged = logged.lock().await;
+    if logged.get(&run_id) == Some(&cause) {
+        return false;
+    }
+    logged.insert(run_id, cause);
+    true
+}
+
 #[derive(Clone)]
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
@@ -960,6 +974,8 @@ pub struct RunServices {
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     terminal_recovery: Arc<AsyncMutex<HashMap<AgentRunId, RunFailure>>>,
     terminal_recovery_errors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
+    microvm_recovery_errors: Arc<AsyncMutex<HashMap<AgentRunId, String>>>,
+    recovery_completion_errors: Arc<AsyncMutex<HashMap<AgentRunId, String>>>,
     pending_terminal_settlements: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, PendingRecoveryProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
@@ -1208,6 +1224,8 @@ impl RunServices {
             abandoned_authors: Arc::new(AsyncMutex::new(HashSet::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashMap::new())),
             terminal_recovery_errors: Arc::new(AsyncMutex::new(HashSet::new())),
+            microvm_recovery_errors: Arc::new(AsyncMutex::new(HashMap::new())),
+            recovery_completion_errors: Arc::new(AsyncMutex::new(HashMap::new())),
             pending_terminal_settlements: Arc::new(AsyncMutex::new(HashSet::new())),
             pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -1936,10 +1954,30 @@ impl RunServices {
             match pending_proof.runner.complete_recovery(pending_proof.proof).await {
                 Ok(()) => {
                     self.pending_recovery_proofs.lock().await.remove(&run_id);
+                    self.recovery_completion_errors.lock().await.remove(&run_id);
                 }
-                Err(error) => eprintln!("agent run recovery completion unavailable: {error}"),
+                Err(error) => self.log_recovery_completion_error_once(run_id, &error).await,
             }
         }
+    }
+
+    async fn record_recovery_completion_error(&self, run_id: AgentRunId, error: &Error) -> bool {
+        record_recovery_error_cause_once(&self.recovery_completion_errors, run_id, error).await
+    }
+
+    async fn log_recovery_completion_error_once(&self, run_id: AgentRunId, error: &Error) {
+        if self.record_recovery_completion_error(run_id, error).await {
+            eprintln!("agent run recovery completion unavailable: {error}");
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn record_recovery_completion_error_for_test(
+        &self,
+        run_id: AgentRunId,
+        error: &Error,
+    ) -> bool {
+        self.record_recovery_completion_error(run_id, error).await
     }
 
     async fn retry_terminal_direct_recoveries(&self) -> Result<bool> {
@@ -1985,8 +2023,10 @@ impl RunServices {
                 match runner.recover_lost(run_id, attempt, fence).await {
                     Ok(Some(proof)) if proof.matches_attempt(run_id, attempt, fence) => {
                         if let Err(error) = runner.complete_recovery(proof).await {
-                            eprintln!("agent run direct recovery completion unavailable: {error}");
+                            self.log_recovery_completion_error_once(run_id, &error).await;
                             pending = true;
+                        } else {
+                            self.recovery_completion_errors.lock().await.remove(&run_id);
                         }
                     }
                     Ok(_) => pending = true,
@@ -2038,18 +2078,26 @@ impl RunServices {
                     if proof.matches_attempt(run.run.run_id, run.run.attempt, fence) =>
                 {
                     if let Err(error) = runner.complete_recovery(proof).await {
-                        eprintln!("agent run recovery completion unavailable: {error}");
+                        self.log_microvm_recovery_error_once(run.run.run_id, &error).await;
                         pending = true;
+                    } else {
+                        self.microvm_recovery_errors.lock().await.remove(&run.run.run_id);
                     }
                 }
                 Ok(_) => pending = true,
                 Err(error) => {
-                    eprintln!("agent run recovery proof unavailable: {error}");
+                    self.log_microvm_recovery_error_once(run.run.run_id, &error).await;
                     pending = true;
                 }
             }
         }
         Ok(pending)
+    }
+
+    async fn log_microvm_recovery_error_once(&self, run_id: AgentRunId, error: &Error) {
+        if record_recovery_error_cause_once(&self.microvm_recovery_errors, run_id, error).await {
+            eprintln!("agent run recovery proof unavailable: {error}");
+        }
     }
 
     #[cfg(feature = "test-support")]
@@ -6210,7 +6258,8 @@ impl RunServices {
                             }
                             Ok(_) => None,
                             Err(error) => {
-                                eprintln!("agent run recovery proof unavailable: {error}");
+                                self.log_microvm_recovery_error_once(record.run.run_id, &error)
+                                    .await;
                                 None
                             }
                         },
@@ -6347,7 +6396,7 @@ impl RunServices {
                     && let Some(runner) = recovery_runner
                     && let Err(error) = runner.complete_recovery(proof).await
                 {
-                    eprintln!("agent run recovery completion unavailable: {error}");
+                    self.log_recovery_completion_error_once(settled.run_id, &error).await;
                     self.pending_recovery_proofs
                         .lock()
                         .await
@@ -6375,6 +6424,7 @@ impl RunServices {
                     settled.state,
                     RunState::Completed | RunState::Failed | RunState::Cancelled
                 ) {
+                    self.microvm_recovery_errors.lock().await.remove(&settled.run_id);
                     live_agents.remove(&settled.run_id);
                 }
                 queued |= settled.state == RunState::Queued;
@@ -6940,7 +6990,7 @@ impl RunServices {
         let current = self.store.get_agent_run(intent.run_id).await?;
         let mut cancelled = self.terminal_transition(&current, RunTransition::Cancelled).await?;
         if let Err(error) = runner.complete_recovery(proof).await {
-            eprintln!("agent run recovery completion unavailable: {error}");
+            self.log_recovery_completion_error_once(cancelled.run_id, &error).await;
             self.pending_recovery_proofs
                 .lock()
                 .await
@@ -8443,17 +8493,22 @@ async fn active_run_counts(
     let mut cursor = None;
     let mut total = in_flight_admissions.len();
     let mut repository = None;
+    let unsettled_microvm_runs = store
+        .list_unsettled_microvms()
+        .await?
+        .into_iter()
+        .map(|record| record.session.run_id)
+        .collect::<HashSet<_>>();
     loop {
         let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
         for record in page.rows {
-            if matches!(
+            if (matches!(
                 record.run.state,
-                RunState::Preparing
-                    | RunState::Running
-                    | RunState::Pausing
-                    | RunState::Cancelling
-                    | RunState::RecoveryBlocked
-            ) && record.owner_instance_id.is_some()
+                RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
+            ) || record.run.state == RunState::RecoveryBlocked
+                && (record.run.required_isolation != IsolationClass::MicroVm
+                    || unsettled_microvm_runs.contains(&record.run.run_id)))
+                && record.owner_instance_id.is_some()
             {
                 if !in_flight_admissions.contains(&record.run.run_id) {
                     total = total.checked_add(1).ok_or_else(persistence)?;

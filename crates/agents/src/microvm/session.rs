@@ -4,6 +4,8 @@ use std::future::Future;
 use std::io::Write;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
+#[cfg(target_os = "macos")]
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
@@ -37,6 +39,8 @@ use crate::cli_driver::{
     ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GuestStdinMode,
 };
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
+#[cfg(target_os = "macos")]
+use crate::process::{current_process_identity_json, process_identity_live_json};
 use crate::{
     AgentEnvironmentCommand, AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch,
     MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunnerExitEvidence,
@@ -157,6 +161,15 @@ const SIDECAR_MANIFEST: &str = "manifest.json";
 const RECORD_IDENTITY_PREFIX: &str = "session:";
 #[cfg(target_os = "macos")]
 const MACOS_PROCESS_IDENTITY_PREFIX: &str = "pid:";
+#[cfg(target_os = "macos")]
+const MACOS_HOST_BINARY_NAMES: &[&str] = &[
+    "GitVane",
+    "ngg",
+    "gitvane",
+    "gitvane-structural-helper",
+    shared_types::daemon_artifact::DAEMON_ARTIFACT_FILENAME,
+    shared_types::cli_artifact::CLI_ARTIFACT_FILENAME,
+];
 const OUTPUT_SEQUENCE_START: u64 = 2;
 const OUTPUT_SEQUENCE_STEP: u64 = 1;
 #[derive(Serialize, Deserialize)]
@@ -2183,10 +2196,18 @@ impl MicroVmSession {
         }
         #[cfg(target_os = "macos")]
         {
+            let backend_identity = match current_process_identity_json() {
+                Ok(identity) => identity,
+                Err(_) => {
+                    return guard
+                        .abort(failed(MicroVmStage::Boot, &spec.description.session_id))
+                        .await;
+                }
+            };
             let identity = match serde_json::to_string(&PersistedRecoveryIdentity {
                 session_id: spec.description.session_id.as_str().to_owned(),
                 run_fence: spec.fence.get(),
-                backend: format!("{MACOS_PROCESS_IDENTITY_PREFIX}{}", std::process::id()),
+                backend: backend_identity,
             }) {
                 Ok(identity) => identity,
                 Err(_) => {
@@ -4837,35 +4858,58 @@ fn macos_unproven_process(id: &MicroVmSessionId) -> Error {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_recorded_pid(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<libc::pid_t> {
+fn macos_recovery_identity(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<String> {
     let identity: PersistedRecoveryIdentity =
         serde_json::from_str(&record.process_identity).map_err(|_| macos_unproven_process(id))?;
     if identity.session_id != id.as_str() || identity.run_fence != record.run_fence {
         return Err(macos_unproven_process(id));
     }
-    let pid = identity
-        .backend
-        .strip_prefix(MACOS_PROCESS_IDENTITY_PREFIX)
-        .ok_or_else(|| macos_unproven_process(id))?
-        .parse::<libc::pid_t>()
-        .map_err(|_| macos_unproven_process(id))?;
-    if pid <= 0 {
-        return Err(macos_unproven_process(id));
-    }
-    Ok(pid)
+    Ok(identity.backend)
 }
 
 #[cfg(target_os = "macos")]
 fn macos_process_exited(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<bool> {
-    let pid = macos_recorded_pid(record, id)?;
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return Ok(false);
+    let identity = macos_recovery_identity(record, id)?;
+    macos_backend_process_exited(&identity, id)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_backend_process_exited(identity: &str, id: &MicroVmSessionId) -> Result<bool> {
+    if let Some(pid) = identity.strip_prefix(MACOS_PROCESS_IDENTITY_PREFIX) {
+        let pid = pid.parse::<libc::pid_t>().map_err(|_| macos_unproven_process(id))?;
+        if pid <= 0 {
+            return Err(macos_unproven_process(id));
+        }
+        return legacy_macos_process_exited(pid, id);
     }
-    match io::Error::last_os_error().raw_os_error() {
-        Some(libc::ESRCH) => Ok(true),
-        Some(libc::EPERM) => Ok(false),
-        _ => Err(macos_unproven_process(id)),
+    process_identity_live_json(&identity).map(|live| !live).map_err(|_| macos_unproven_process(id))
+}
+
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+pub fn macos_backend_process_exited_for_test(
+    identity: &str,
+    id: &MicroVmSessionId,
+) -> Result<bool> {
+    macos_backend_process_exited(identity, id)
+}
+
+#[cfg(target_os = "macos")]
+fn legacy_macos_process_exited(pid: libc::pid_t, id: &MicroVmSessionId) -> Result<bool> {
+    let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    if length <= 0 {
+        if unsafe { libc::kill(pid, 0) } == -1
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            return Ok(true);
+        }
+        return Err(macos_unproven_process(id));
     }
+    let path =
+        std::ffi::CStr::from_bytes_until_nul(&path).map_err(|_| macos_unproven_process(id))?;
+    let observed = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
+    let name = observed.file_name().ok_or_else(|| macos_unproven_process(id))?;
+    Ok(!MACOS_HOST_BINARY_NAMES.iter().any(|host| name == std::ffi::OsStr::new(*host)))
 }
 
 #[cfg(target_os = "macos")]

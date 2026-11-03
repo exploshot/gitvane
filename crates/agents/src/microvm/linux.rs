@@ -90,7 +90,6 @@ const MAX_API_FAILURE_BYTES: u64 = 4096;
 const API_FAILURE_READ_TIMEOUT: Duration = Duration::from_millis(500);
 pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 pub const SESSION_DIRECTORY_ID_BYTES: usize = 24;
-const PROC_START_FIELD_INDEX: usize = 19;
 const MIN_SIGNALABLE_PID: i32 = 2;
 const PIDFD_FLAGS: libc::c_uint = 0;
 const RNG_SOURCE: &str = "src=/dev/urandom";
@@ -1262,6 +1261,8 @@ impl SocketPaths {
 struct ProcessProof {
     pid: u32,
     start_ticks: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boot_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2162,9 +2163,13 @@ fn reap(
 }
 
 fn process_proof(pid: u32, session: &MicroVmSessionId) -> Result<ProcessProof> {
-    let start_ticks =
-        read_start_ticks(pid, session)?.ok_or_else(|| failed(MicroVmStage::Boot, session))?;
-    Ok(ProcessProof { pid, start_ticks })
+    let identity =
+        crate::process::process_identity(pid).map_err(|_| failed(MicroVmStage::Boot, session))?;
+    Ok(ProcessProof {
+        pid: identity.pid,
+        start_ticks: identity.start_time,
+        boot_id: Some(identity.boot_id),
+    })
 }
 
 const BOOT_ID_PATH: &str = "/proc/sys/kernel/random/boot_id";
@@ -2180,26 +2185,32 @@ fn read_boot_id(session: &MicroVmSessionId) -> Result<String> {
 }
 
 fn read_start_ticks(pid: u32, session: &MicroVmSessionId) -> Result<Option<u64>> {
-    let path = PathBuf::from(format!("/proc/{pid}/stat"));
-    let data = match std::fs::read_to_string(path) {
-        Ok(data) => data,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(failed(MicroVmStage::Reconcile, session)),
-    };
-    let fields = data.rsplit_once(')').ok_or_else(|| failed(MicroVmStage::Reconcile, session))?.1;
-    let start = fields
-        .split_whitespace()
-        .nth(PROC_START_FIELD_INDEX)
-        .ok_or_else(|| failed(MicroVmStage::Reconcile, session))?
-        .parse::<u64>()
-        .map_err(|_| failed(MicroVmStage::Reconcile, session))?;
-    Ok(Some(start))
+    crate::process::process_start_time(pid).map_err(|_| failed(MicroVmStage::Reconcile, session))
+}
+
+fn process_proof_exited(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<bool> {
+    if let Some(boot) = &proof.boot_id {
+        if read_boot_id(session)? != *boot {
+            return Ok(true);
+        }
+    }
+    Ok(read_start_ticks(proof.pid, session)? != Some(proof.start_ticks))
+}
+
+#[cfg(feature = "test-support")]
+pub fn linux_process_exited_for_test(identity: &str, session: &MicroVmSessionId) -> Result<bool> {
+    let proof: ProcessProof =
+        serde_json::from_str(identity).map_err(|_| failed(MicroVmStage::Reconcile, session))?;
+    process_proof_exited(&proof, session)
 }
 
 fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<()> {
     let pid = i32::try_from(proof.pid).map_err(|_| failed(MicroVmStage::Reconcile, session))?;
     if pid < MIN_SIGNALABLE_PID || proof.start_ticks == 0 {
         return Err(failed(MicroVmStage::Reconcile, session));
+    }
+    if process_proof_exited(proof, session)? {
+        return Ok(());
     }
     let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, PIDFD_FLAGS) };
     if descriptor < 0 {
@@ -2211,8 +2222,8 @@ fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<(
         return Err(failed(MicroVmStage::Reconcile, session));
     }
     let fd = unsafe { File::from_raw_fd(descriptor as i32) };
-    if read_start_ticks(proof.pid, session)? != Some(proof.start_ticks) {
-        return Err(failed(MicroVmStage::Reconcile, session));
+    if process_proof_exited(proof, session)? {
+        return Ok(());
     }
     let signaled = unsafe {
         libc::syscall(

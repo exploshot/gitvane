@@ -118,6 +118,24 @@ fn stale_fixed_session_is_recovered_and_fresh_session_does_not_collide() {
 }
 
 #[test]
+fn missing_recorded_overlay_root_clears_residue() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let root = root(&root_path);
+    let base = base(&temp.path().join("base.img"));
+    let id = session(SESSION_A);
+    let layer = ScratchLayer::create(&id, &root, &base, quota()).expect("scratch layer");
+    let recorded = layer.scratch_path();
+    assert!(recorded.is_file());
+    assert!(layer.discard().expect("discard layer").is_empty());
+    drop(root);
+    fs::remove_dir(&root_path).expect("remove scratch root");
+    assert!(
+        ScratchLayer::reclaim_recorded(&id, &recorded).expect("reclaim absent root").is_empty()
+    );
+}
+
+#[test]
 fn verified_base_device_retains_hashed_bytes_after_source_changes() {
     let temp = temp();
     let root = root(&temp.path().join("scratch"));

@@ -572,6 +572,7 @@ fn stale_programme_revision_cannot_replace_a_newer_snapshot() {
     let mut stale = original;
     stale.programme.revision += 1;
     stale.programme.title = "Stale programme".to_owned();
+    refresh_programme_content_hashes(&mut stale).expect("stale hash");
     let error = save_programme(&store, stale, Some(original_revision)).expect_err("stale write");
     assert_eq!(error.code(), "programme_revision_stale");
     assert_eq!(error.class(), ErrorClass::Conflict);

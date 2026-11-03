@@ -57,6 +57,7 @@ pub enum IpcErrorCode {
     FlowCheckpoint,
     FlowExecutionChanged,
     FlowExecutionUnavailable,
+    FlowAgentRunFailed,
     AgentBusUnknownPrincipal,
     AgentBusUnknownThread,
     AgentBusGrantDenied,
@@ -384,6 +385,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Checkpoint } => FlowCheckpoint,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged } => FlowExecutionChanged,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable } => FlowExecutionUnavailable,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::AgentRunFailed { .. } } => FlowAgentRunFailed,
     shared_errors::Error::MicroVmRefused {
         reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
         ..
@@ -497,7 +499,7 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentTooling { reason: shared_errors::AgentToolingRejection::ModelUnavailable } => AgentToolingModelUnavailable,
     shared_errors::Error::AgentTooling { reason: shared_errors::AgentToolingRejection::LimitExceeded } => AgentToolingLimitExceeded,
     shared_errors::Error::AgentTooling { reason: shared_errors::AgentToolingRejection::ProtocolRejected } => AgentToolingProtocolRejected,
-    shared_errors::Error::AgentTooling { reason: shared_errors::AgentToolingRejection::StreamRejected } => AgentToolingStreamRejected,
+    shared_errors::Error::AgentTooling { reason: shared_errors::AgentToolingRejection::StreamRejected { .. } } => AgentToolingStreamRejected,
     shared_errors::Error::AgentTooling { reason: shared_errors::AgentToolingRejection::ServerActivationRejected } => AgentToolingServerActivationRejected,
     shared_errors::Error::AgentTooling { reason: shared_errors::AgentToolingRejection::ServerLaunchRejected } => AgentToolingServerLaunchRejected,
     shared_errors::Error::HistoryPurgeRefused { .. } => HistoryPurgeRefused,

@@ -1256,7 +1256,7 @@ impl GuestLayerCache {
     }
 
     fn remove_unlocked(&self, name: &str, object_locks: &mut Vec<(String, File)>) -> Result<usize> {
-        let _base_view = if name == "base" { Some(self.base_view_write_lock()?) } else { None };
+        let base_view = if name == "base" { Some(self.base_view_write_lock()?) } else { None };
         let mut installed = self.installed()?;
         let previous = installed.len();
         for layer in installed.iter().filter(|layer| layer.name == name) {
@@ -1270,6 +1270,9 @@ impl GuestLayerCache {
         }
         if installed.len() != previous {
             self.write_index(&installed)?;
+        }
+        if let Some(base_view) = base_view {
+            flock(&base_view, FlockOperation::Unlock).map_err(|_| unavailable())?;
         }
         Ok(previous - installed.len())
     }

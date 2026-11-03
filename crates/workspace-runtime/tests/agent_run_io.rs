@@ -7,8 +7,9 @@ use agents::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentToolingRejection, Error,
-    MicroVmRefusal, MicroVmStage, Result,
+    AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentStreamRecord,
+    AgentStreamRejection, AgentStreamTransition, AgentToolingRejection, Error, MicroVmRefusal,
+    MicroVmStage, Result,
 };
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::{
@@ -1622,7 +1623,12 @@ async fn compacted_output_refuses_discardable_record_after_terminal() {
         assert_eq!(
             invalid_cause(output),
             AgentRunOutputInvalidCause::CliRecordRejected {
-                rejection: AgentToolingRejection::StreamRejected
+                rejection: AgentToolingRejection::StreamRejected {
+                    cause: AgentStreamRejection::Transition {
+                        record: AgentStreamRecord::ItemStarted,
+                        transition: AgentStreamTransition::AfterTerminal,
+                    }
+                }
             }
         );
         assert!(raw.is_none());

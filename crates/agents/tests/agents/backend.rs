@@ -2243,6 +2243,23 @@ fn guest_image_enables_mount_namespaces_for_setup_overlay() {
 }
 
 #[test]
+fn guest_kernel_supports_the_agent_cli_sandbox() {
+    let image = include_str!("../../../../nix/agent-guest-image.nix");
+    let lines: Vec<&str> = image.lines().map(str::trim).collect();
+    let required = [
+        "CONFIG_USER_NS=y",
+        "CONFIG_PID_NS=y",
+        "CONFIG_UTS_NS=y",
+        "CONFIG_SECCOMP=y",
+        "CONFIG_SECCOMP_FILTER=y",
+    ];
+    assert_eq!(required.len(), 5);
+    for option in required {
+        assert!(lines.contains(&option), "{option}");
+    }
+}
+
+#[test]
 fn preview_recovery_requires_proven_exit_before_removing_share() {
     let root = tempfile::tempdir().expect("scratch root");
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");

@@ -1,10 +1,43 @@
+use std::ffi::OsStr;
 use std::path::Path;
 
+use git2::{Repository, RepositoryOpenFlags};
 use shared_types::RepositoryUnavailableReason;
 
 const GIT_DIRECTORY: &str = ".git";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
 const HEAD_FILE: &str = "HEAD";
+
+pub fn git_directory_unavailable_reason(path: &Path) -> Option<RepositoryUnavailableReason> {
+    match std::fs::metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(RepositoryUnavailableReason::Missing);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Some(RepositoryUnavailableReason::PermissionDenied);
+        }
+        Err(_) => return Some(RepositoryUnavailableReason::InvalidRepository),
+        Ok(metadata) if !metadata.is_dir() => {
+            return Some(RepositoryUnavailableReason::InvalidRepository);
+        }
+        Ok(_) => {}
+    }
+    match std::fs::File::open(path.join(HEAD_FILE)) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Some(RepositoryUnavailableReason::PermissionDenied);
+        }
+        Err(_) => return Some(RepositoryUnavailableReason::InvalidRepository),
+        Ok(_) => {}
+    }
+    match Repository::open_ext(
+        path,
+        RepositoryOpenFlags::NO_SEARCH | RepositoryOpenFlags::NO_DOTGIT,
+        &[] as &[&OsStr],
+    ) {
+        Ok(_) => None,
+        Err(_) => Some(RepositoryUnavailableReason::InvalidRepository),
+    }
+}
 
 pub fn repository_unavailable_reason(path: &Path) -> RepositoryUnavailableReason {
     match std::fs::metadata(path) {

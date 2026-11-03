@@ -306,7 +306,7 @@ impl<'a> Graph<'a> {
 
 fn active_question(question: &ProgrammeQuestion, pr: &ProgrammePr) -> bool {
     matches!(question.state, ProgrammeQuestionState::Open | ProgrammeQuestionState::Answered)
-        && question.pr_id.as_deref().is_none_or(|id| id == pr.id.as_str())
+        && question.pr_id.as_deref() == Some(pr.id.as_str())
 }
 
 fn current_decision<'a>(

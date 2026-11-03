@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::io::ErrorKind;
+use std::path::Path;
 
 use diesel::prelude::*;
 use serde::Serialize;
@@ -161,21 +161,15 @@ fn rejected(reason: ProgrammeRejection) -> Error {
 }
 
 fn repository_state(path: Option<&str>) -> ProgrammeRepositoryState {
-    let reason = match path {
-        None => RepositoryUnavailableReason::Missing,
-        Some(path) => match std::fs::metadata(path) {
-            Ok(metadata) if metadata.is_dir() => return ProgrammeRepositoryState::Available,
-            Ok(_) => RepositoryUnavailableReason::InvalidRepository,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                RepositoryUnavailableReason::Missing
-            }
-            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-                RepositoryUnavailableReason::PermissionDenied
-            }
-            Err(_) => RepositoryUnavailableReason::InvalidRepository,
+    match path {
+        None => {
+            ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing }
+        }
+        Some(path) => match git_engine::git_directory_unavailable_reason(Path::new(path)) {
+            None => ProgrammeRepositoryState::Available,
+            Some(reason) => ProgrammeRepositoryState::Unavailable { reason },
         },
-    };
-    ProgrammeRepositoryState::Unavailable { reason }
+    }
 }
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {

@@ -544,10 +544,12 @@ fn cross_repository_stack_is_refused_but_other_dependency_kinds_are_saved() {
 }
 
 #[test]
-fn programme_repository_becomes_unavailable_when_its_git_directory_disappears() {
+fn programme_repository_requires_the_saved_path_to_remain_a_git_directory() {
     let directory = scratch();
-    let git_directory = directory.path().join("repository.git");
-    std::fs::create_dir(&git_directory).expect("git directory");
+    let repository =
+        git2::Repository::init(directory.path().join("repository")).expect("fixture repository");
+    let git_directory = repository.path().to_path_buf();
+    drop(repository);
     let mut connection = open_in(directory.path());
     diesel::insert_into(sql_schema::repository::table)
         .values((
@@ -568,7 +570,17 @@ fn programme_repository_becomes_unavailable_when_its_git_directory_disappears() 
     assert!(
         present.prs.iter().all(|pr| pr.repository_state == ProgrammeRepositoryState::Available)
     );
-    std::fs::remove_dir(&git_directory).expect("remove git directory");
+    std::fs::remove_dir_all(&git_directory).expect("remove git directory");
+    std::fs::create_dir(&git_directory).expect("replace with ordinary directory");
+    let replaced = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
+    assert_eq!(replaced.prs.len(), 2);
+    assert!(replaced.prs.iter().all(|pr| {
+        pr.repository_state
+            == ProgrammeRepositoryState::Unavailable {
+                reason: RepositoryUnavailableReason::InvalidRepository,
+            }
+    }));
+    std::fs::remove_dir(&git_directory).expect("remove ordinary directory");
     let missing = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
     assert_eq!(missing.prs.len(), 2);
     assert!(missing.prs.iter().all(|pr| pr.repository_state == missing_repository()));

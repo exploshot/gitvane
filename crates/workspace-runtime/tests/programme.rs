@@ -448,6 +448,58 @@ fn suggested_and_withdrawn_questions_do_not_block() {
 }
 
 #[test]
+fn programme_questions_do_not_change_per_pr_buckets_or_approvals() {
+    let mut data = snapshot(vec![
+        pr("first", ProgrammePrStatus::NotStarted),
+        pr("second", ProgrammePrStatus::NotStarted),
+    ]);
+    approve(&mut data, "first");
+    approve(&mut data, "second");
+    data.questions.push(ProgrammeQuestion {
+        id: "programme-question".to_owned(),
+        programme_id: "programme".to_owned(),
+        pr_id: None,
+        prompt: "Release?".to_owned(),
+        options: vec![ProgrammeQuestionOption { id: "yes".to_owned(), label: "Yes".to_owned() }],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: "programme-question-hash".to_owned(),
+        source: ProgrammeQuestionSource::Manual,
+        rule_id: None,
+        state: ProgrammeQuestionState::Open,
+    });
+    assert_eq!(data.prs.len(), 2);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), vec!["first", "second"]);
+    data.questions[0].state = ProgrammeQuestionState::Answered;
+    data.decisions.push(ProgrammeDecision {
+        question_id: "programme-question".to_owned(),
+        option_id: "yes".to_owned(),
+        note: None,
+        answered_by: "reviewer".to_owned(),
+        answered_at_ms: 0,
+        question_content_hash: "programme-question-hash".to_owned(),
+    });
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), vec!["first", "second"]);
+    data.questions.push(ProgrammeQuestion {
+        id: "second-question".to_owned(),
+        programme_id: "programme".to_owned(),
+        pr_id: Some("second".to_owned()),
+        prompt: "Scope?".to_owned(),
+        options: vec![ProgrammeQuestionOption { id: "yes".to_owned(), label: "Yes".to_owned() }],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: "second-question-hash".to_owned(),
+        source: ProgrammeQuestionSource::Manual,
+        rule_id: None,
+        state: ProgrammeQuestionState::Open,
+    });
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), vec!["first"]);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsAnswer), vec!["second"]);
+}
+
+#[test]
 fn changed_selected_answer_or_note_invalidates_approval() {
     let mut data = snapshot(vec![pr("a", ProgrammePrStatus::NotStarted)]);
     data.questions.push(ProgrammeQuestion {

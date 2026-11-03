@@ -28,4 +28,8 @@ pub enum ProgrammeRejection {
     InvalidClock,
     #[error("stack dependencies must stay within one repository")]
     CrossRepositoryStack,
+    #[error("programme dependency relation is invalid")]
+    InvalidDependency,
+    #[error("programme blocking dependencies contain a cycle")]
+    DependencyCycle,
 }

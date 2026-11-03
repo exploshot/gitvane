@@ -205,6 +205,10 @@ fn invalid() -> Error {
     Error::Validation { reason: INVALID.to_owned() }
 }
 
+fn invalid_dependency() -> Error {
+    Error::Programme { reason: ProgrammeRejection::InvalidDependency }
+}
+
 fn encode<T: Serialize>(value: &T) -> Result<String> {
     let encoded = serde_json::to_string(value).map_err(|_| invalid())?;
     if encoded.len() > DURABLE_RECORD_BUDGET_BYTES {
@@ -248,7 +252,8 @@ fn blocking_dependencies_acyclic(snapshot: &ProgrammeSnapshot) -> Result<()> {
         if dependency.kind == ProgrammeDependencyKind::Relates {
             continue;
         }
-        let count = predecessors.get_mut(dependency.to_pr_id.as_str()).ok_or_else(invalid)?;
+        let count =
+            predecessors.get_mut(dependency.to_pr_id.as_str()).ok_or_else(invalid_dependency)?;
         *count += 1;
         dependents
             .entry(dependency.from_pr_id.as_str())
@@ -262,8 +267,8 @@ fn blocking_dependencies_acyclic(snapshot: &ProgrammeSnapshot) -> Result<()> {
         visited += 1;
         if let Some(children) = dependents.get(id) {
             for child in children {
-                let count = predecessors.get_mut(child).ok_or_else(invalid)?;
-                *count = count.checked_sub(1).ok_or_else(invalid)?;
+                let count = predecessors.get_mut(child).ok_or_else(invalid_dependency)?;
+                *count = count.checked_sub(1).ok_or_else(invalid_dependency)?;
                 if *count == 0 {
                     ready.push(child);
                 }
@@ -271,7 +276,7 @@ fn blocking_dependencies_acyclic(snapshot: &ProgrammeSnapshot) -> Result<()> {
         }
     }
     if visited != snapshot.prs.len() {
-        return Err(invalid());
+        return Err(Error::Programme { reason: ProgrammeRejection::DependencyCycle });
     }
     Ok(())
 }
@@ -678,21 +683,30 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             || dependency.from_pr_id == dependency.to_pr_id
             || !optional_text_ok(dependency.evidence.as_deref())
         {
-            return Err(invalid());
+            return Err(invalid_dependency());
         }
         if dependency.kind == ProgrammeDependencyKind::Stack {
             let from = snapshot
                 .prs
                 .iter()
                 .find(|pr| pr.id == dependency.from_pr_id)
-                .ok_or_else(invalid)?;
-            let to =
-                snapshot.prs.iter().find(|pr| pr.id == dependency.to_pr_id).ok_or_else(invalid)?;
+                .ok_or_else(invalid_dependency)?;
+            let to = snapshot
+                .prs
+                .iter()
+                .find(|pr| pr.id == dependency.to_pr_id)
+                .ok_or_else(invalid_dependency)?;
             if from.repository_id != to.repository_id {
                 return Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack });
             }
-            if from.stack_id.is_none() || from.stack_id != to.stack_id {
-                return Err(invalid());
+            if from.stack_id.is_none()
+                || from.stack_id != to.stack_id
+                || !matches!(
+                    (from.stack_position, to.stack_position),
+                    (Some(from_position), Some(to_position)) if from_position < to_position
+                )
+            {
+                return Err(invalid_dependency());
             }
         }
     }

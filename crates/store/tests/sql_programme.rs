@@ -1,6 +1,6 @@
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::{Error, ErrorClass, ProgrammeRejection};
 use shared_types::programme::{
     Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
     ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
@@ -91,6 +91,7 @@ fn fixture() -> ProgrammeSnapshot {
     second.source = ProgrammePrSource::Local { branch_ref: "refs/heads/local-branch".to_owned() };
     second.content_hash = hash('d');
     second.status = ProgrammePrStatus::NotStarted;
+    second.stack_position = Some(1);
     second.steps.clear();
     second.verify_checks.clear();
     let mut snapshot = ProgrammeSnapshot {
@@ -503,22 +504,68 @@ fn blocking_dependency_cycle_is_rejected_before_persistence() {
         kind: ProgrammeDependencyKind::Production,
         evidence: None,
     });
-    assert!(matches!(save_programme(&store, snapshot), Err(Error::Validation { .. })));
+    let failure = save_programme(&store, snapshot).expect_err("blocking cycle must be refused");
+    assert_eq!(failure.code(), "programme_dependency_cycle");
+    assert_eq!(failure.class(), ErrorClass::InvalidInput);
+    assert!(matches!(failure, Error::Programme { reason: ProgrammeRejection::DependencyCycle }));
     assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
 }
 
 #[test]
-fn stack_dependency_rejects_unrelated_stacks() {
+fn programme_dependencies_reject_invalid_edges() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let mut snapshot = fixture();
     snapshot.prs[1].stack_id = Some("other-stack".to_owned());
     refresh_programme_content_hashes(&mut snapshot).expect("changed stack hash");
-    assert!(matches!(save_programme(&store, snapshot), Err(Error::Validation { .. })));
+    assert!(matches!(
+        save_programme(&store, snapshot),
+        Err(Error::Programme { reason: ProgrammeRejection::InvalidDependency })
+    ));
     let mut snapshot = fixture();
     snapshot.prs[1].stack_id = None;
     refresh_programme_content_hashes(&mut snapshot).expect("missing stack hash");
-    assert!(matches!(save_programme(&store, snapshot), Err(Error::Validation { .. })));
+    assert!(matches!(
+        save_programme(&store, snapshot),
+        Err(Error::Programme { reason: ProgrammeRejection::InvalidDependency })
+    ));
+    let mut position_cases_checked = 0;
+    for (from_position, to_position) in
+        [(None, Some(1)), (Some(0), None), (Some(1), Some(1)), (Some(2), Some(1))]
+    {
+        let mut snapshot = fixture();
+        snapshot.prs[0].stack_position = from_position;
+        snapshot.prs[1].stack_position = to_position;
+        refresh_programme_content_hashes(&mut snapshot).expect("stack position hash");
+        assert!(matches!(
+            save_programme(&store, snapshot),
+            Err(Error::Programme { reason: ProgrammeRejection::InvalidDependency })
+        ));
+        position_cases_checked += 1;
+    }
+    assert!(position_cases_checked > 0);
+    let mut snapshot = fixture();
+    snapshot.dependencies[0].from_pr_id = SECOND_PR_ID.to_owned();
+    snapshot.dependencies[0].to_pr_id = FIRST_PR_ID.to_owned();
+    refresh_programme_content_hashes(&mut snapshot).expect("reverse stack hash");
+    assert!(matches!(
+        save_programme(&store, snapshot),
+        Err(Error::Programme { reason: ProgrammeRejection::InvalidDependency })
+    ));
+    let mut snapshot = fixture();
+    snapshot.dependencies[0].to_pr_id = FIRST_PR_ID.to_owned();
+    refresh_programme_content_hashes(&mut snapshot).expect("self edge hash");
+    assert!(matches!(
+        save_programme(&store, snapshot),
+        Err(Error::Programme { reason: ProgrammeRejection::InvalidDependency })
+    ));
+    let mut snapshot = fixture();
+    snapshot.dependencies[0].to_pr_id = "missing-pr".to_owned();
+    refresh_programme_content_hashes(&mut snapshot).expect("unknown endpoint hash");
+    assert!(matches!(
+        save_programme(&store, snapshot),
+        Err(Error::Programme { reason: ProgrammeRejection::InvalidDependency })
+    ));
     let mut snapshot = fixture();
     snapshot.programme.repository_ids.push("other-repository".to_owned());
     snapshot.prs[1].repository_id = "other-repository".to_owned();

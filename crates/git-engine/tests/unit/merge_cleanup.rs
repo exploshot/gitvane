@@ -2447,7 +2447,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
             InvalidEvidence::DetachedHead => {
                 let tip = linked.head().expect("HEAD").target().expect("tip");
                 linked.set_head_detached(tip).expect("detached staged HEAD");
-                true
+                false
             }
             InvalidEvidence::MissingAdminLink => {
                 std::fs::remove_file(linked.path().join("gitdir")).expect("missing admin link");

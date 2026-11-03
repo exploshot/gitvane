@@ -35,8 +35,13 @@ pub struct ProviderPrIdentity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum ProgrammePrSource {
-    Provider { identity: ProviderPrIdentity },
-    Local { branch_ref: String },
+    Provider {
+        identity: ProviderPrIdentity,
+    },
+    Local {
+        #[serde(rename = "branchRef")]
+        branch_ref: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

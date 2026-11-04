@@ -24,9 +24,11 @@ use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
     BUILTIN_LOCAL_CHECK_RESULTS, DEPENDENCY_ECOSYSTEMS, DependencyInsight, Ecosystem,
-    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
-    LocalCheckVerdict, LocalCommitOid, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
-    PackageSource, ResolutionState, RunLocalChecksOutcome,
+    ListLocalCheckDefinitionsRequest, LocalCheckDefinition, LocalCheckResult, LocalCheckRun,
+    LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
+    LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    PackageSource, PutLocalCheckDefinitionRequest, RemoveLocalCheckDefinitionRequest,
+    ResolutionState, RunLocalChecksOutcome,
 };
 
 use crate::flow_execution::FlowProgress;
@@ -38,6 +40,7 @@ const HEARTBEAT_SECS: u64 = 1;
 const STOP_WINDOW_SECS: u64 = 5;
 const OUTPUT_UPDATES: usize = agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
 const INVALID_DEFINITIONS: &str = "local check definition set is invalid";
+const INVALID_REPOSITORY_IDENTITY: &str = "local check repository identity is not UTF-8";
 const INVALID_HEAD_OID: &str = "local check head oid is invalid";
 const COMMIT_OID_BYTES: usize = 40;
 const CLOCK_UNAVAILABLE: &str = "local check timestamp is unavailable";
@@ -120,6 +123,39 @@ const VM_UNAVAILABLE: &str = "contained guest is unavailable";
 const CARGO_CACHE_UNAVAILABLE: &str = "Cargo dependency cache is unavailable";
 const NODE_MODULES_UNAVAILABLE: &str = "npm dependencies are unavailable";
 const NPM_LINT_SCRIPT_MISSING: &str = "reviewed package has no lint script";
+
+fn definition_repository_identity(repository_path: &str) -> Result<LocalRepositoryIdentity, Error> {
+    let identity = git_engine::repository_identity(repository_path)?;
+    let identity = identity
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_IDENTITY.to_owned() })?;
+    Ok(LocalRepositoryIdentity::new(identity))
+}
+
+pub async fn put_local_check_definition(
+    store: &store::SqlStore,
+    request: PutLocalCheckDefinitionRequest,
+) -> Result<(), Error> {
+    validate_definition_set(std::slice::from_ref(&request.definition))?;
+    let identity = definition_repository_identity(&request.repository_path)?;
+    store.put_local_check_definition(identity, request.definition).await
+}
+
+pub async fn list_local_check_definitions(
+    store: &store::SqlStore,
+    request: ListLocalCheckDefinitionsRequest,
+) -> Result<Vec<LocalCheckDefinition>, Error> {
+    let identity = definition_repository_identity(&request.repository_path)?;
+    store.list_local_check_definitions(identity).await
+}
+
+pub async fn remove_local_check_definition(
+    store: &store::SqlStore,
+    request: RemoveLocalCheckDefinitionRequest,
+) -> Result<bool, Error> {
+    let identity = definition_repository_identity(&request.repository_path)?;
+    store.remove_local_check_definition(identity, request.name).await
+}
 
 pub struct ReviewDependencySources {
     cargo_home: Option<PathBuf>,
@@ -741,8 +777,14 @@ fn validate_review_definitions(
         || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
         || head_oid.len() != COMMIT_OID_BYTES
         || !head_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS
     {
+        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+    }
+    validate_definition_set(definitions)
+}
+
+fn validate_definition_set(definitions: &[LocalCheckDefinition]) -> Result<(), Error> {
+    if definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS {
         return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
     }
     let mut names = BTreeSet::new();

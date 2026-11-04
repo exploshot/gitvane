@@ -33,7 +33,8 @@ use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::{FlowService, reconcile_execution};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
-use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
+use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResult};
+use workspace_runtime::local_checks::{self, BackendGuest, LocalCheckGuest};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
@@ -1715,6 +1716,52 @@ impl DaemonReadBinding {
         self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
     }
 
+    async fn execute_local_check(
+        &self,
+        request: RpcRequest<RepositoryOperation>,
+        cancellation: Cancellation,
+    ) -> Result<RepositoryResult> {
+        let (session, grant) = self.grant(&request)?;
+        let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
+        self.scope.validate_repository_admission(&grant.admission)?;
+        let stop =
+            RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
+        let RepositoryOperation::LocalCheck(operation) = request.params else {
+            return Err(refusal(SESSION_REFUSED));
+        };
+        stop.checkpoint()?;
+        let store = self.flow_store().await?;
+        stop.checkpoint()?;
+        self.scope.validate_repository_admission(&grant.admission)?;
+        operation_guard.checkpoint()?;
+        let repository_path = grant.repository_path.clone();
+        let result = match operation {
+            LocalCheckOperation::Set { definition } => {
+                local_checks::put_local_check_definition(
+                    &store,
+                    shared_types::PutLocalCheckDefinitionRequest { repository_path, definition },
+                )
+                .await?;
+                LocalCheckResult::Set
+            }
+            LocalCheckOperation::List => LocalCheckResult::List(
+                local_checks::list_local_check_definitions(
+                    &store,
+                    shared_types::ListLocalCheckDefinitionsRequest { repository_path },
+                )
+                .await?,
+            ),
+            LocalCheckOperation::Remove { name } => LocalCheckResult::Remove(
+                local_checks::remove_local_check_definition(
+                    &store,
+                    shared_types::RemoveLocalCheckDefinitionRequest { repository_path, name },
+                )
+                .await?,
+            ),
+        };
+        Ok(RepositoryResult::LocalCheck(result))
+    }
+
     async fn execute_flow(
         &self,
         request: RpcRequest<RepositoryOperation>,
@@ -2927,6 +2974,9 @@ impl ReadHandler for DaemonReadBinding {
         if matches!(request.params, RepositoryOperation::LiveControl(_)) {
             return self.execute_live_control(request, cancellation).await;
         }
+        if matches!(request.params, RepositoryOperation::LocalCheck(_)) {
+            return self.execute_local_check(request, cancellation).await;
+        }
         if matches!(request.params, RepositoryOperation::Flow(_)) {
             return self.execute_flow(request, cancellation).await;
         }
@@ -3233,7 +3283,9 @@ impl ReadHandler for DaemonReadBinding {
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::AgentRun(_) => Err(refusal(SESSION_REFUSED)),
-                RepositoryOperation::Flow(_) => Err(refusal(SESSION_REFUSED)),
+                RepositoryOperation::Flow(_) | RepositoryOperation::LocalCheck(_) => {
+                    Err(refusal(SESSION_REFUSED))
+                }
                 RepositoryOperation::ConflictDispatch { .. } => Err(refusal(SESSION_REFUSED)),
             }
         };

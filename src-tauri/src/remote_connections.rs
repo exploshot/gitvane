@@ -44,6 +44,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 use workspace_runtime::flow_remote::FlowOperation;
+use workspace_runtime::local_check_remote::LocalCheckOperation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -535,6 +536,7 @@ impl RemoteConnections {
                 &operation,
                 RepositoryOperation::Read(_)
                     | RepositoryOperation::ReadInLane { .. }
+                    | RepositoryOperation::LocalCheck(LocalCheckOperation::List)
                     | RepositoryOperation::Flow(
                         FlowOperation::Get { .. }
                             | FlowOperation::List { .. }
@@ -1207,6 +1209,7 @@ fn fenced(operation: &RepositoryOperation) -> bool {
         operation,
         RepositoryOperation::Read(_)
             | RepositoryOperation::ReadInLane { .. }
+            | RepositoryOperation::LocalCheck(LocalCheckOperation::List)
             | RepositoryOperation::Flow(
                 FlowOperation::Get { .. }
                     | FlowOperation::List { .. }

@@ -411,3 +411,89 @@ fn transport_crosses_current_framing_with_bound_grant_and_response() {
     assert!(checked > 0);
     assert_eq!(checked, 3);
 }
+
+fn local_check_definition() -> shared_types::LocalCheckDefinition {
+    shared_types::LocalCheckDefinition {
+        name: "verify".to_owned(),
+        program: "sh".to_owned(),
+        args: vec!["-c".to_owned(), "exit 0".to_owned()],
+        timeout_secs: shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS,
+    }
+}
+
+#[test]
+fn local_check_operations_round_trip_with_repository_permissions() {
+    use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResult};
+
+    let operations = [
+        (LocalCheckOperation::Set { definition: local_check_definition() }, LocalCheckResult::Set),
+        (LocalCheckOperation::List, LocalCheckResult::List(vec![local_check_definition()])),
+        (LocalCheckOperation::Remove { name: "verify".to_owned() }, LocalCheckResult::Remove(true)),
+    ];
+    let mut decoded_count = 0;
+    for (operation, result) in operations {
+        let read = matches!(operation, LocalCheckOperation::List);
+        let operation = RepositoryOperation::LocalCheck(operation);
+        assert_eq!(
+            operation.method(),
+            if read { RpcMethod::RepositoryRead } else { RpcMethod::RepositoryMutation }
+        );
+        assert_eq!(operation.interrupted_outcome_unknown(), !read);
+        let encoded = serde_json::to_value(&operation).unwrap();
+        assert_eq!(encoded["kind"], "localCheck");
+        let decoded: RepositoryOperation = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), encoded);
+        let result: RepositoryResult = serde_json::from_value(
+            serde_json::to_value(RepositoryResult::LocalCheck(result)).unwrap(),
+        )
+        .unwrap();
+        assert!(result.matches(&decoded));
+        decoded_count += 1;
+    }
+    assert!(decoded_count >= 3);
+}
+
+#[test]
+fn local_check_results_reject_mismatches_and_untrusted_definition_lists() {
+    use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResult};
+
+    let operation = LocalCheckOperation::List;
+    let valid = vec![local_check_definition()];
+    assert!(!valid.is_empty());
+    assert!(LocalCheckResult::List(valid.clone()).matches(&operation));
+    assert!(!LocalCheckResult::Set.matches(&operation));
+    assert!(!LocalCheckResult::Remove(true).matches(&operation));
+    assert!(
+        !LocalCheckResult::List(valid.clone())
+            .matches(&LocalCheckOperation::Set { definition: local_check_definition() })
+    );
+    let mut invalid = local_check_definition();
+    invalid.program = "/bin/sh".to_owned();
+    assert!(!LocalCheckResult::List(vec![invalid]).matches(&operation));
+    let duplicate = vec![local_check_definition(), local_check_definition()];
+    assert!(duplicate.len() >= 2);
+    assert!(!LocalCheckResult::List(duplicate).matches(&operation));
+    let oversized: Vec<_> = (0..=shared_types::MAX_LOCAL_CHECK_DEFINITIONS)
+        .map(|index| shared_types::LocalCheckDefinition {
+            name: format!("check-{index}"),
+            ..local_check_definition()
+        })
+        .collect();
+    assert!(oversized.len() > shared_types::MAX_LOCAL_CHECK_DEFINITIONS);
+    assert!(!LocalCheckResult::List(oversized).matches(&operation));
+}
+
+#[test]
+fn local_check_remote_operation_rejects_caller_repository_path() {
+    let payload = json!({
+        "kind": "localCheck",
+        "request": {
+            "kind": "set",
+            "request": {
+                "definition": local_check_definition(),
+                "repository_path": "/ungranted/repository"
+            }
+        }
+    });
+    assert!(serde_json::from_value::<RepositoryOperation>(payload).is_err());
+}

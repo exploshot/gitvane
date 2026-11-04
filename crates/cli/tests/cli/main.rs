@@ -32,6 +32,8 @@ mod branch_integration;
 mod changelog;
 #[path = "../checkout.rs"]
 mod checkout;
+#[path = "../checks.rs"]
+mod checks;
 #[path = "../ci_insights.rs"]
 mod ci_insights;
 #[path = "../cli.rs"]

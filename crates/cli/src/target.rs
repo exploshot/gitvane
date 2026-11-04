@@ -38,6 +38,7 @@ use workspace_runtime::{
         named_job_for_request, named_job_for_scope,
     },
     lease_gate::LeaseMutationAdmission,
+    local_check_remote::{LocalCheckOperation, LocalCheckResult},
     mutations::{
         MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
         execute_guarded_mutation,
@@ -78,6 +79,7 @@ const SETTINGS_COMMAND: &str = "repo.settings";
 const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
 const FLOW_COMMAND: &str = "flow";
+const CHECKS_COMMAND: &str = "checks";
 const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
 const JOB_PROGRESS_COMMAND: &str = "job.progress";
 const JOB_NOT_FOUND_CODE: &str = "job_not_found";
@@ -661,6 +663,23 @@ impl Target {
                         Ok(result)
                     }
                     _ => Err(result_mismatch(FLOW_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn local_check(
+        &self,
+        operation: LocalCheckOperation,
+    ) -> Result<LocalCheckResult, Failure> {
+        match self {
+            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::LocalCheck(operation.clone())).await? {
+                    RepositoryResult::LocalCheck(result) if result.matches(&operation) => {
+                        Ok(result)
+                    }
+                    _ => Err(result_mismatch(CHECKS_COMMAND)),
                 }
             }
         }

@@ -1,13 +1,10 @@
 use std::fs;
 use std::path::Path;
 
-const UNUSED_COMMANDS: [&str; 12] = [
+const UNUSED_COMMANDS: [&str; 9] = [
     "stack_commands::delete_stack",
     "ipc::get_account_registry",
     "ipc::put_account_registry",
-    "local_check_commands::list_local_check_definitions",
-    "local_check_commands::put_local_check_definition",
-    "local_check_commands::remove_local_check_definition",
     "local_review_thread_commands::create_local_review_thread",
     "pull_request_commands::get_pull_request_details",
     "pull_request_inbox_commands::reorder_saved_pr_inbox_filters",
@@ -20,7 +17,8 @@ const UNUSED_COMMANDS: [&str; 12] = [
 fn commands_without_desktop_consumers_are_not_registered() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
     let source = fs::read_to_string(path).expect("read IPC command registry");
-    assert_eq!(UNUSED_COMMANDS.len(), 12);
+    let syntax = syn::parse_file(&source).expect("IPC command registry parses");
+    assert!(syntax.items.len() >= 40);
     for command in UNUSED_COMMANDS {
         assert!(
             !source.contains(&format!("            {command},")),

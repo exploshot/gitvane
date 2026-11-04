@@ -190,6 +190,9 @@ async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<B
 async replyLocalReviewThread(request: ReplyLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async listLocalReviewThreads(request: ListLocalReviewThreadsRequest, job: JobId) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
+async putLocalCheckDefinition(request: PutLocalCheckDefinitionRequest) : Promise<Result<null, IpcError>> {
+async listLocalCheckDefinitions(request: ListLocalCheckDefinitionsRequest) : Promise<Result<LocalCheckDefinition[], IpcError>> {
+async removeLocalCheckDefinition(request: RemoveLocalCheckDefinitionRequest) : Promise<Result<boolean, IpcError>> {
 async runLocalChecks(request: RunLocalChecksRequest) : Promise<Result<RunLocalChecksOutcome, IpcError>> {
 async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<Result<LocalCheckRun | null, IpcError>> {
 async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext, expectedPriorDigest: string | null) : Promise<Result<string, IpcError>> {

@@ -6,6 +6,7 @@ pub mod agent_tool;
 pub mod branch;
 pub mod changelog;
 pub mod checkout;
+pub mod checks;
 pub mod clone;
 pub mod commit;
 pub mod conflicts;
@@ -150,6 +151,7 @@ const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const CHECKS_ABOUT: &str = "Configure repository local checks";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const PROGRAMME_ABOUT: &str = "Manage programme questions and decisions";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
@@ -165,6 +167,11 @@ pub enum Command {
     Settings {
         #[command(subcommand)]
         command: repo::SettingsCommand,
+    },
+    #[command(about = CHECKS_ABOUT)]
+    Checks {
+        #[command(subcommand)]
+        command: checks::ChecksCommand,
     },
     #[command(about = FLOW_ABOUT)]
     Flow {
@@ -665,6 +672,7 @@ where
     let command = match command {
         Command::Layer { command } => return layer::run(command, global).await,
         Command::Flow { command } => return flow::run(command, global).await,
+        Command::Checks { command } => return checks::run(command, global).await,
         Command::Programme { command } => return programme::run(command).await,
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
@@ -823,6 +831,7 @@ async fn dispatch(
     match command {
         Command::Layer { command } => layer::run(command, global).await,
         Command::Flow { command } => flow::run(command, global).await,
+        Command::Checks { command } => checks::run(command, global).await,
         Command::Programme { command } => programme::run(command).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             insights::run_ci(number, global).await

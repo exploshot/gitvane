@@ -3108,3 +3108,118 @@ async fn remote_job_control_refuses_a_new_grant_at_the_same_worktree_path() {
         Err(Error::JobNotFound { .. })
     ));
 }
+
+fn local_check_request(
+    session: &ServerWelcome,
+    grant: RemoteGrantId,
+    operation: LocalCheckOperation,
+) -> RpcRequest<RepositoryOperation> {
+    let mut request = request(session, grant, 1);
+    request.method = operation.method();
+    request.params = RepositoryOperation::LocalCheck(operation);
+    request
+}
+
+fn check_definition() -> shared_types::LocalCheckDefinition {
+    shared_types::LocalCheckDefinition {
+        name: "verify".to_owned(),
+        program: "sh".to_owned(),
+        args: vec!["-c".to_owned(), "exit 0".to_owned()],
+        timeout_secs: shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS,
+    }
+}
+
+#[tokio::test]
+async fn local_check_definitions_round_trip_and_remain_scoped_to_the_grant() {
+    let (root, scope, _, binding) = fixture();
+    let other = tempfile::tempdir().unwrap();
+    git2::Repository::init(other.path()).unwrap();
+    enroll(&scope, other.path());
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let binding = binding.with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let session = welcome("session-check-definitions-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let other_grant = binding.grant_repository(&session.session_id, other.path()).await.unwrap();
+    let set = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Set { definition: check_definition() },
+    );
+    assert!(matches!(
+        binding.execute(set, Cancellation::default()).await.unwrap(),
+        RepositoryResult::LocalCheck(LocalCheckResult::Set)
+    ));
+    let list = local_check_request(&session, grant.clone(), LocalCheckOperation::List);
+    let RepositoryResult::LocalCheck(LocalCheckResult::List(definitions)) =
+        binding.execute(list, Cancellation::default()).await.unwrap()
+    else {
+        panic!("local check list result");
+    };
+    assert!(!definitions.is_empty());
+    assert_eq!(definitions, vec![check_definition()]);
+    let other_list = local_check_request(&session, other_grant, LocalCheckOperation::List);
+    let RepositoryResult::LocalCheck(LocalCheckResult::List(other_definitions)) =
+        binding.execute(other_list, Cancellation::default()).await.unwrap()
+    else {
+        panic!("local check list result");
+    };
+    assert!(!definitions.is_empty());
+    assert!(other_definitions.is_empty());
+    let remove = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Remove { name: "verify".to_owned() },
+    );
+    assert!(matches!(
+        binding.execute(remove.clone(), Cancellation::default()).await.unwrap(),
+        RepositoryResult::LocalCheck(LocalCheckResult::Remove(true))
+    ));
+    assert!(matches!(
+        binding.execute(remove, Cancellation::default()).await.unwrap(),
+        RepositoryResult::LocalCheck(LocalCheckResult::Remove(false))
+    ));
+}
+
+#[tokio::test]
+async fn local_check_definition_mutations_refuse_cancelled_invalid_and_revoked_requests() {
+    let (root, _, _, binding) = fixture();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let binding = binding.with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let session = welcome("session-check-refusals-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let set = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Set { definition: check_definition() },
+    );
+    let cancellation = Cancellation::default();
+    cancellation.request();
+    assert!(matches!(
+        binding.execute(set.clone(), cancellation).await,
+        Err(Error::JobCancelled { .. })
+    ));
+    let mut invalid = check_definition();
+    invalid.program.clear();
+    let invalid = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Set { definition: invalid },
+    );
+    assert!(matches!(
+        binding.execute(invalid, Cancellation::default()).await,
+        Err(Error::Validation { .. })
+    ));
+    let remove = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Remove { name: "verify".to_owned() },
+    );
+    assert!(matches!(
+        binding.execute(remove, Cancellation::default()).await.unwrap(),
+        RepositoryResult::LocalCheck(LocalCheckResult::Remove(false))
+    ));
+    assert!(binding.revoke_grant(&session.session_id, &grant).await.unwrap());
+    assert!(binding.execute(set, Cancellation::default()).await.is_err());
+}

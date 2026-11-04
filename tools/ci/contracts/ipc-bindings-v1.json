@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "93c1a692c350695b0d93a6d99414d242255e7b06",
-  "commandCount": 429,
+  "commandCount": 432,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -195,6 +195,9 @@
     "reply_local_review_thread",
     "resolve_local_review_thread",
     "list_local_review_threads",
+    "put_local_check_definition",
+    "list_local_check_definitions",
+    "remove_local_check_definition",
     "run_local_checks",
     "get_latest_local_check_run",
     "save_preview_proposal",

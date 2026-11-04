@@ -677,11 +677,13 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
         }
     }
     for dependency in &snapshot.dependencies {
+        if !optional_text_ok(dependency.evidence.as_deref()) {
+            return Err(invalid());
+        }
         if dependency.programme_id != programme.id
             || !pr_repositories.contains_key(dependency.from_pr_id.as_str())
             || !pr_repositories.contains_key(dependency.to_pr_id.as_str())
             || dependency.from_pr_id == dependency.to_pr_id
-            || !optional_text_ok(dependency.evidence.as_deref())
         {
             return Err(invalid_dependency());
         }

@@ -9,7 +9,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 import test_guest_profile_control as profile
@@ -22,8 +21,7 @@ MCP_CHANNEL = 5
 STDIN_CHANNEL = 3
 TASK_REQUEST_BYTES = 20
 SOCKET_TIMEOUT_SECONDS = 5
-CLOSE_PROBE = b"\n"
-CLOSE_PROBE_INTERVAL_SECONDS = 0.05
+BRIDGE_PID_FILE = 'bridge-pid'
 
 
 def read_socket_line(stream):
@@ -59,17 +57,6 @@ def read_pipe_line(stream):
     return bytes(line)
 
 
-def peer_closed(stream):
-    deadline = time.monotonic() + SOCKET_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        try:
-            stream.send(CLOSE_PROBE)
-        except (BrokenPipeError, ConnectionResetError):
-            return True
-        time.sleep(CLOSE_PROBE_INTERVAL_SECONDS)
-    return False
-
-
 def build_relay(case, compiler, root, relay_program):
     mcp_header = profile.MCP_HEADER.read_text().replace(
         'gitvane-mcp-channel', f'gitvane-mcp-{root.name}')
@@ -92,15 +79,29 @@ def build_relay(case, compiler, root, relay_program):
 @unittest.skipUnless(sys.platform.startswith('linux'), 'guest sockets require Linux')
 class GuestMcpProtocolTests(unittest.TestCase):
     def test_guest_service_and_relay_forward_hello_and_tool_messages(self):
-        self.run_guest_service(lambda host, guest: self.assertIsNone(guest.poll()))
+        self.run_guest_service(lambda host, guest, bridge: self.assertIsNone(guest.poll()))
 
     def test_bridge_closes_host_channel_once_relay_input_ends(self):
         self.run_guest_service(self.exercise_relay_input_end)
 
-    def exercise_relay_input_end(self, host, guest):
-        guest.stdin.close()
+    def test_bridge_and_relay_exit_once_host_input_ends(self):
+        self.run_guest_service(self.exercise_host_input_end)
+
+    def exercise_host_input_end(self, host, guest, bridge):
+        host.shutdown(socket.SHUT_WR)
         self.assertEqual(host.recv(1), b'')
-        self.assertTrue(peer_closed(host), 'MCP bridge kept the host channel after relay EOF')
+        self.assert_bridge_exited(bridge)
+        self.assertIsNone(guest.poll())
+
+    def assert_bridge_exited(self, bridge):
+        ready, _, _ = select.select([bridge], [], [], SOCKET_TIMEOUT_SECONDS)
+        self.assertEqual(ready, [bridge], 'MCP bridge did not terminate after EOF')
+
+    def exercise_relay_input_end(self, host, guest, bridge):
+        guest.stdin.close()
+        guest.stdin = None
+        self.assertEqual(host.recv(1), b'')
+        self.assert_bridge_exited(bridge)
         self.assertIsNone(guest.poll())
 
     def run_guest_service(self, finish):
@@ -116,11 +117,23 @@ class GuestMcpProtocolTests(unittest.TestCase):
             (worktree / profile.SHARE_CHALLENGE_FILE).write_bytes(profile.MOUNT_CHALLENGE)
             service = root / 'guest-task-service'
             relay_program = root / 'guest-mcp-relay'
+            harness = (f'#define MCP_BRIDGE_PID_FILE {json.dumps(BRIDGE_PID_FILE)}\n'
+                       + profile.listener_harness_source(
+                           root, worktree, relay_program=relay_program))
+            bridge_start = harness.index('static int bridge_mcp(')
+            bridge_body = harness.index('{', bridge_start) + 1
+            harness = harness[:bridge_body] + r'''
+    FILE *identity = fopen(PROFILE_ROOT "/" MCP_BRIDGE_PID_FILE, "w");
+    if (identity == NULL) { return -1; }
+    if (fprintf(identity, "%ld", (long)getpid()) < 0) {
+        fclose(identity); return -1;
+    }
+    if (fclose(identity) != 0) { return -1; }
+''' + harness[bridge_body:]
             built = subprocess.run(
                 [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
                  '-x', 'c', '-', '-o', str(service)],
-                input=profile.listener_harness_source(
-                    root, worktree, relay_program=relay_program), text=True,
+                input=harness, text=True,
                 capture_output=True, check=False,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
@@ -195,7 +208,11 @@ class GuestMcpProtocolTests(unittest.TestCase):
                             b'[{"name":"gitvane_repo_status"}]}}\n')
                 host.sendall(response)
                 self.assertEqual(read_pipe_line(guest.stdout), response)
-                finish(host, guest)
+                bridge = os.pidfd_open(int((root / BRIDGE_PID_FILE).read_text()))
+                try:
+                    finish(host, guest, bridge)
+                finally:
+                    os.close(bridge)
 
     def test_relay_exits_on_stdin_end_while_channel_stays_open(self):
         compiler = shutil.which('cc')

@@ -1,124 +1,110 @@
 import hashlib
 import json
+import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from guest_bundle_delivery import (
+    COMMANDS, COPY_BYTES, OLD_BUNDLE_CAP_BYTES, ROOT, SERVICE, SHA,
+    compile_harness, harness_source, run_harness, section,
+)
+from guest_cli_resume import WORKSPACE_AGENT_GIT, cli_request
 
-ROOT = Path(__file__).resolve().parents[3]
-SERVICE = ROOT / 'nix/guest-task-service.c'
-SHA = ROOT / 'nix/guest-sha256.h'
+
 CONTENT = b'verified bundle'
-BUNDLE_CAP_BYTES = 32 * 1024 * 1024
 HASH_BLOCK_BYTES = 64
 HASH_LENGTH_BYTES = 8
-COPY_BYTES = 65536
+MEBIBYTE = 1024 * 1024
+LARGE_PAYLOAD_BYTES = 33 * MEBIBYTE
+LARGER_PAYLOAD_BYTES = 65 * MEBIBYTE
+BUNDLE_PREFIX = (
+    b'{"node":{"stackId":"stack-2138","operationId":"operation-2138",'
+    b'"branchName":"feature/conflict"},"paths":[{"path":"src/lib.rs",'
+    b'"stages":{"ancestor":{"oid":"ancestor","mode":33188,"content":"'
+)
+BUNDLE_SUFFIX = b'"},"ours":null,"theirs":null}}]}'
+IMAGE = ROOT / 'nix/agent-guest-image.nix'
 
 
-def section(source, start, end):
-    return source[source.index(start):source.index(end, source.index(start))]
+def scratch_permissions():
+    image = IMAGE.read_text()
+    values = []
+    for name in ('scratchDeviceUid', 'scratchDeviceGid', 'scratchDeviceMode'):
+        matches = re.findall(r'^  ' + name + r' = "?([0-9]+)"?;$', image, re.MULTILINE)
+        if len(matches) != 1:
+            raise ValueError(f'{name}: expected 1 definition, actual {len(matches)}')
+        values.append(int(matches[0], 8 if name.endswith('Mode') else 10))
+    return values
 
 
-def harness_source(path):
-    source = SERVICE.read_text()
-    return '\n'.join([
-        '#define _GNU_SOURCE',
-        '#include <errno.h>',
-        '#include <fcntl.h>',
-        '#include <linux/memfd.h>',
-        '#include <stdint.h>',
-        '#include <stdio.h>',
-        '#include <stdlib.h>',
-        '#include <string.h>',
-        '#include <sys/mman.h>',
-        '#include <sys/mount.h>',
-        '#include <sys/stat.h>',
-        '#include <unistd.h>',
-        SHA.read_text(),
-        section(source, '#define BUNDLE_COPY_BYTES', '#define MAX_PROCESS_CAP'),
-        section(source, '#define STAGED_CONFLICT_BUNDLE_MODE', '#define SETUP_STAGE_NAME'),
-        '#define SETUP_STAGE_PATH_BYTES 256',
-        f'#define STAGED_CONFLICT_BUNDLE {json.dumps(str(path))}',
-        'struct task {',
-        '    uint8_t bundle_present;',
-        '    uint64_t bundle_expected_bytes;',
-        '    uint8_t bundle_expected_sha256[MOUNT_SHA256_BYTES];',
-        '};',
-        'static int mount_calls;',
-        'static uint64_t expected_snapshot_bytes;',
-        'static uint64_t snapshot_bytes;',
-        'static int grow_after_inspection;',
-        'static ssize_t tracked_write(int file, const void *buffer, size_t length) {',
-        '    ssize_t written = write(file, buffer, length);',
-        '    if (written > 0) { snapshot_bytes += (uint64_t)written; }',
-        '    return written;',
-        '}',
-        'static int growing_fstat(int file, struct stat *metadata) {',
-        '    int result = fstat(file, metadata);',
-        '    if (result != 0 || !grow_after_inspection) { return result; }',
-        '    grow_after_inspection = 0;',
-        '    if (chmod(STAGED_CONFLICT_BUNDLE, 0600) != 0) { return -1; }',
-        '    int writer = open(STAGED_CONFLICT_BUNDLE, O_WRONLY);',
-        '    if (writer < 0) { return -1; }',
-        '    int grown = ftruncate(writer, MAX_STAGED_CONFLICT_BUNDLE_BYTES + 1);',
-        '    int closed = close(writer);',
-        '    int restored = chmod(STAGED_CONFLICT_BUNDLE, STAGED_CONFLICT_BUNDLE_MODE);',
-        '    return grown == 0 && closed == 0 && restored == 0 ? 0 : -1;',
-        '}',
-        'static int fake_mount(const char *source, const char *target,',
-        '    const char *filesystem, unsigned long flags, const void *data) {',
-        '    (void)filesystem; (void)data;',
-        '    mount_calls++;',
-        '    if (strcmp(target, STAGED_CONFLICT_BUNDLE) != 0) { return -1; }',
-        '    if (mount_calls == 1) {',
-        '        if (source == NULL || flags != MS_BIND) { return -1; }',
-        '        int snapshot = open(source, O_RDONLY);',
-        '        if (snapshot < 0) { return -1; }',
-        '        struct stat metadata;',
-        '        int valid = fstat(snapshot, &metadata) == 0',
-        '            && metadata.st_size == (off_t)expected_snapshot_bytes',
-        '            && fcntl(snapshot, F_GET_SEALS)',
-        '                == (F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL);',
-        '        close(snapshot);',
-        '        return valid ? 0 : -1;',
-        '    }',
-        '    return mount_calls == 2 && source == NULL',
-        '        && flags == (MS_BIND | MS_REMOUNT | MS_RDONLY) ? 0 : -1;',
-        '}',
-        '#define mount fake_mount',
-        '#define write tracked_write',
-        '#define fstat growing_fstat',
-        section(source, 'static int staged_conflict_bundle_file(void)',
-                'static int drop_agent_capabilities(void)'),
-        'int main(int argc, char **argv) {',
-        '    if (argc != 5 || strlen(argv[2]) != MOUNT_SHA256_BYTES * 2) { return 2; }',
-        '    struct task task = {0};',
-        '    task.bundle_present = (uint8_t)atoi(argv[3]);',
-        '    task.bundle_expected_bytes = strtoull(argv[1], NULL, 10);',
-        '    expected_snapshot_bytes = task.bundle_expected_bytes;',
-        '    grow_after_inspection = atoi(argv[4]);',
-        '    for (size_t index = 0; index < MOUNT_SHA256_BYTES; index++) {',
-        '        unsigned byte;',
-        '        if (sscanf(argv[2] + index * 2, "%2x", &byte) != 1) { return 2; }',
-        '        task.bundle_expected_sha256[index] = (uint8_t)byte;',
-        '    }',
-        '    uint64_t actual_bytes = 0;',
-        '    uint8_t actual_sha256[MOUNT_SHA256_BYTES];',
-        '    int result = protect_staged_conflict_bundle(&task,',
-        '        staged_conflict_bundle_file(), &actual_bytes, actual_sha256);',
-        '    printf("%d %llu %d %llu ", result,',
-        '        (unsigned long long)actual_bytes, mount_calls,',
-        '        (unsigned long long)MAX_STAGED_CONFLICT_BUNDLE_BYTES);',
-        '    for (size_t index = 0; index < MOUNT_SHA256_BYTES; index++) {',
-        '        printf("%02x", actual_sha256[index]);',
-        '    }',
-        '    printf(" %llu\\n", (unsigned long long)snapshot_bytes);',
-        '    return 0;',
-        '}',
-    ])
+def write_bundle(path, payload_bytes):
+    if path.exists():
+        path.chmod(0o644)
+    digest = hashlib.sha256()
+    size = 0
+    with path.open('wb') as file:
+        file.write(BUNDLE_PREFIX)
+        digest.update(BUNDLE_PREFIX)
+        size += len(BUNDLE_PREFIX)
+        remaining = payload_bytes
+        while remaining:
+            block = b'A' * min(remaining, COPY_BYTES)
+            file.write(block)
+            digest.update(block)
+            size += len(block)
+            remaining -= len(block)
+        file.write(BUNDLE_SUFFIX)
+        digest.update(BUNDLE_SUFFIX)
+        size += len(BUNDLE_SUFFIX)
+    path.chmod(0o444)
+    return size, digest.digest()
+
+
+def file_digest(path):
+    with path.open('rb') as file:
+        return hashlib.file_digest(file, 'sha256').digest()
+
+
+def request_for(size, digest, present=True):
+    commands = json.loads(COMMANDS.read_text())
+    if len(commands) < 2:
+        raise ValueError('guest command population is below 2')
+    paths = [command['path'] for command in commands]
+    request = cli_request(
+        paths.index('/bin/codex') + 1, ['exec', '-'],
+        (size, digest) if present else None, WORKSPACE_AGENT_GIT,
+    )
+    return struct.pack('>I', len(request)) + request
+
+
+class GuestBundleHarnessSourceTests(unittest.TestCase):
+    def test_harness_extracts_production_parser_snapshot_and_refusal(self):
+        source = harness_source(Path('/workspace/staged'), Path('/workspace/scratch'))
+        self.assertIn('static int parse_task(', source)
+        self.assertIn('static int protect_staged_conflict_bundle(', source)
+        self.assertIn('uint8_t refusal[BUNDLE_REFUSAL_BYTES];', source)
+        self.assertIn('O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC', source)
+
+
+    def test_scratch_device_is_inaccessible_before_runtime_ready(self):
+        image = IMAGE.read_text()
+        uid, gid, mode = scratch_permissions()
+        self.assertGreater(uid, 0)
+        self.assertGreater(gid, 0)
+        self.assertEqual(mode, 0)
+        mount = image.index('${busybox}/bin/mount -t ext4 /dev/vdb /scratch')
+        owner = image.index('${busybox}/bin/chown ${toString scratchDeviceUid}:${toString scratchDeviceGid} /dev/vdb', mount)
+        permissions = image.index('${busybox}/bin/chmod ${scratchDeviceMode} /dev/vdb', owner)
+        ready = image.index('${busybox}/bin/touch /run/gitvane/runtime-ready', permissions)
+        self.assertLess(mount, owner)
+        self.assertLess(owner, permissions)
+        self.assertLess(permissions, ready)
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'guest protection harness requires Linux')
@@ -168,6 +154,7 @@ class GuestBundleProtectionTests(unittest.TestCase):
                 input=source, text=True, capture_output=True, check=False,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
+            checked = 0
             for size in (0, 1, HASH_BLOCK_BYTES - HASH_LENGTH_BYTES - 1,
                          HASH_BLOCK_BYTES - HASH_LENGTH_BYTES, HASH_BLOCK_BYTES - 1,
                          HASH_BLOCK_BYTES, HASH_BLOCK_BYTES + 1, HASH_BLOCK_BYTES * 2 - 1,
@@ -181,70 +168,205 @@ class GuestBundleProtectionTests(unittest.TestCase):
                             [str(program), str(chunk)], input=content,
                             capture_output=True, check=False,
                         )
+                        checked += 1
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(result.stdout.decode().split(), [expected, expected])
+                        digests = result.stdout.decode().split()
+                        self.assertGreaterEqual(len(digests), 2)
+                        self.assertEqual(digests, [expected, expected])
 
-    def test_descriptor_controls_guest_snapshot_and_size(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / '.gitvane-conflict-bundle.json'
-            program = Path(directory) / 'guest-bundle-protection'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-Werror', '-x', 'c', '-', '-o', str(program)],
-                input=harness_source(path), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
+            self.assertGreaterEqual(checked, 72)
 
-            def run(expected=CONTENT, present=True, grow=False):
-                result = subprocess.run(
-                    [str(program), str(len(expected)), hashlib.sha256(expected).hexdigest(),
-                     str(int(present)), str(int(grow))],
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                status, size, mounts, cap, digest, copied = result.stdout.strip().split()
-                self.assertLessEqual(int(copied), BUNDLE_CAP_BYTES)
-                self.assertEqual(int(cap), BUNDLE_CAP_BYTES)
-                return int(status), int(size), int(mounts), int(cap), digest
+    def assert_delivery(self, program, request, expected_frame, failure='none', grow=0):
+        result = run_harness(program, request, failure=failure, grow=grow)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreaterEqual(len(result.stdout), 8)
+        length = struct.unpack('>I', result.stdout[:4])[0]
+        self.assertEqual(length, len(result.stdout) - 4)
+        self.assertEqual(result.stdout[4:8], expected_frame)
+        metrics = json.loads(result.stderr)
+        self.assertLessEqual(metrics['snapshot_peak'], COPY_BYTES)
+        self.assertLessEqual(metrics['input_peak'], COPY_BYTES)
+        return result.stdout[4:], metrics
 
-            empty_digest = hashlib.sha256(b'').hexdigest()
-            self.assertEqual(run(), (-3, 0, 0, BUNDLE_CAP_BYTES, empty_digest))
+    def test_bundles_above_32_mib_have_bounded_streaming_digest_verification(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            scratch = Path(directory)
+            path = scratch / '.gitvane-conflict-bundle.json'
+            program = scratch / 'guest-bundle-protection'
+            compile_harness(path, scratch, program)
+            checked = 0
+            for payload_bytes in (LARGE_PAYLOAD_BYTES, LARGER_PAYLOAD_BYTES):
+                with self.subTest(payload_bytes=payload_bytes):
+                    size, digest = write_bundle(path, payload_bytes)
+                    self.assertGreater(size, OLD_BUNDLE_CAP_BYTES)
+                    _, metrics = self.assert_delivery(program, request_for(size, digest), b'ACK1')
+                    checked += 1
+                    self.assertEqual(metrics['bytes'], size)
+                    self.assertEqual(metrics['copied'], size)
+                    self.assertEqual(metrics['digest'], digest.hex())
+                    self.assertEqual(metrics['mounts'], 2)
+                    self.assertGreater(metrics['snapshot_reclaims'], OLD_BUNDLE_CAP_BYTES // COPY_BYTES)
+                    self.assertEqual(metrics['snapshot_reclaims'], metrics['syncs'])
+                    self.assertEqual(metrics['input_reclaims'], metrics['syncs'])
+                    self.assertEqual(metrics['snapshot_peak'], COPY_BYTES)
+                    self.assertEqual(metrics['input_peak'], COPY_BYTES)
+            self.assertGreaterEqual(checked, 2)
+
+    def test_corrupted_large_staged_bundle_returns_actual_digest_in_guest_refusal(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            scratch = Path(directory)
+            path = scratch / '.gitvane-conflict-bundle.json'
+            program = scratch / 'guest-bundle-protection'
+            compile_harness(path, scratch, program)
+            size, digest = write_bundle(path, LARGE_PAYLOAD_BYTES)
+            self.assertGreater(size, OLD_BUNDLE_CAP_BYTES)
+            path.chmod(0o644)
+            with path.open('r+b') as file:
+                file.seek(size // 2)
+                file.write(b'B')
+            path.chmod(0o444)
+            actual = file_digest(path)
+            self.assertNotEqual(actual, digest)
+            frame, metrics = self.assert_delivery(program, request_for(size, digest), b'BND1')
+            self.assertEqual(frame, b'BND1' + struct.pack('>Q', size) + actual)
+            self.assertEqual(metrics['digest'], actual.hex())
+            self.assertEqual(metrics['mounts'], 0)
+            self.assertEqual(metrics['status'], -3)
+
+    def test_descriptor_controls_missing_file_growth_and_sha_boundaries(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            scratch = Path(directory)
+            path = scratch / '.gitvane-conflict-bundle.json'
+            program = scratch / 'guest-bundle-protection'
+            compile_harness(path, scratch, program)
+            digest = hashlib.sha256(CONTENT).digest()
+            request = request_for(len(CONTENT), digest)
+            frame, metrics = self.assert_delivery(program, request, b'BND1')
+            self.assertEqual(frame, b'BND1' + struct.pack('>Q', 0) + hashlib.sha256(b'').digest())
+            self.assertEqual(metrics['mounts'], 0)
             path.write_bytes(CONTENT)
             path.chmod(0o444)
-            self.assertEqual(run(present=False)[:3], (-1, 0, 0))
-            self.assertEqual(run(), (1, len(CONTENT), 2, BUNDLE_CAP_BYTES,
-                                     hashlib.sha256(CONTENT).hexdigest()))
-            path.chmod(0o644)
-            path.write_bytes(b'changed bundle')
-            path.chmod(0o444)
-            self.assertEqual(run()[:3], (-3, len(b'changed bundle'), 0))
-            self.assertEqual(run()[4], hashlib.sha256(b'changed bundle').hexdigest())
+            _, metrics = self.assert_delivery(program, request_for(len(CONTENT), digest, False), b'MNT1')
+            self.assertEqual(metrics['mounts'], 0)
+            grown_size = COPY_BYTES * 2 + 1
+            frame, metrics = self.assert_delivery(program, request, b'BND1', grow=grown_size)
+            self.assertEqual(frame, b'BND1' + struct.pack('>Q', grown_size) + file_digest(path))
+            self.assertLessEqual(metrics['copied'], len(CONTENT))
+            checked = 0
             for size in (0, 1, HASH_BLOCK_BYTES - HASH_LENGTH_BYTES - 1,
                          HASH_BLOCK_BYTES - HASH_LENGTH_BYTES, HASH_BLOCK_BYTES - 1,
                          HASH_BLOCK_BYTES, HASH_BLOCK_BYTES + 1, COPY_BYTES - 1,
-                         COPY_BYTES, COPY_BYTES + 1, BUNDLE_CAP_BYTES):
+                         COPY_BYTES, COPY_BYTES + 1):
                 with self.subTest(size=size):
                     content = (CONTENT * (size // len(CONTENT) + 1))[:size]
                     path.chmod(0o644)
                     path.write_bytes(content)
                     path.chmod(0o444)
-                    self.assertEqual(run(expected=content),
-                                     (1, size, 2, BUNDLE_CAP_BYTES,
-                                      hashlib.sha256(content).hexdigest()))
-            path.chmod(0o644)
-            with path.open('wb') as file:
-                file.truncate(BUNDLE_CAP_BYTES + 1)
-            path.chmod(0o444)
-            self.assertEqual(run(), (-3, BUNDLE_CAP_BYTES + 1, 0, BUNDLE_CAP_BYTES,
-                                     hashlib.sha256(bytes(BUNDLE_CAP_BYTES + 1)).hexdigest()))
-            path.chmod(0o644)
-            path.write_bytes(CONTENT)
-            path.chmod(0o444)
-            grown = CONTENT + bytes(BUNDLE_CAP_BYTES + 1 - len(CONTENT))
-            self.assertEqual(run(grow=True),
-                             (-3, len(grown), 0, BUNDLE_CAP_BYTES,
-                              hashlib.sha256(grown).hexdigest()))
+                    digest = hashlib.sha256(content).digest()
+                    _, metrics = self.assert_delivery(program, request_for(size, digest), b'ACK1')
+                    checked += 1
+                    self.assertEqual(metrics['copied'], size)
+                    self.assertEqual(metrics['digest'], digest.hex())
+            self.assertGreaterEqual(checked, 10)
+
+    def test_short_reads_reclaim_unaligned_source_pages(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            scratch = Path(directory)
+            path = scratch / '.gitvane-conflict-bundle.json'
+            program = scratch / 'guest-bundle-protection'
+            compile_harness(path, scratch, program)
+            size, digest = write_bundle(path, COPY_BYTES * 3)
+            _, metrics = self.assert_delivery(
+                program, request_for(size, digest), b'ACK1', failure='short-read',
+            )
+            self.assertGreaterEqual(metrics['input_reclaims'], 24)
+            self.assertEqual(metrics['input_reclaims'], metrics['snapshot_reclaims'])
+            self.assertEqual(metrics['input_peak'], COPY_BYTES // 8 + 1)
+            self.assertEqual(metrics['digest'], digest.hex())
+
+    @unittest.skipUnless(os.geteuid() == 0, 'device alias capability regression requires root')
+    def test_capability_drop_blocks_scratch_device_alias_mutation(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        source = SERVICE.read_text()
+        uid, gid, mode = scratch_permissions()
+        harness = '\n'.join([
+            '#define _GNU_SOURCE',
+            '#include <errno.h>',
+            '#include <fcntl.h>',
+            '#include <linux/capability.h>',
+            '#include <linux/securebits.h>',
+            '#include <stdio.h>',
+            '#include <sys/prctl.h>',
+            '#include <sys/stat.h>',
+            '#include <sys/syscall.h>',
+            '#include <unistd.h>',
+            section(source, 'static int drop_agent_capabilities(void)',
+                    'static int remove_overlay_entry('),
+            'int main(int argc, char **argv) {',
+            '    if (argc < 3) { return 2; }',
+            '    int control = open(argv[1], O_RDWR);',
+            '    if (control < 0 || close(control) != 0) { return 2; }',
+            '    if (drop_agent_capabilities() != 0) { return 2; }',
+            '    unsigned checked = 0;',
+            '    for (int index = 1; index < argc; index++) {',
+            '        errno = 0;',
+            '        if (open(argv[index], O_RDWR) >= 0 || errno != EACCES) { return 3; }',
+            '        errno = 0;',
+            '        if (chmod(argv[index], 0600) == 0 || errno != EPERM) { return 4; }',
+            '        errno = 0;',
+            '        if (chown(argv[index], 0, 0) == 0 || errno != EPERM) { return 5; }',
+            '        struct stat metadata;',
+            '        if (stat(argv[index], &metadata) != 0',
+            f'            || metadata.st_uid != {uid} || metadata.st_gid != {gid}',
+            f'            || (metadata.st_mode & 07777) != {mode}) {{ return 6; }}',
+            '        checked++;',
+            '    }',
+            '    printf("%u\\n", checked);',
+            '    return checked >= 2 ? 0 : 7;',
+            '}',
+        ])
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            scratch = Path(directory)
+            device = scratch / 'device'
+            alias = scratch / 'device-alias'
+            device.write_bytes(CONTENT)
+            alias.hardlink_to(device)
+            os.chown(device, uid, gid)
+            device.chmod(mode)
+            program = scratch / 'scratch-device-protection'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c',
+                 '-', '-o', str(program)],
+                input=harness, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run(
+                [str(program), str(device), str(alias)],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            checked = int(result.stdout)
+            self.assertGreaterEqual(checked, 2)
+            self.assertEqual(checked, 2)
+
+    def test_storage_and_reclamation_failures_refuse_before_mounting(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            scratch = Path(directory)
+            path = scratch / '.gitvane-conflict-bundle.json'
+            program = scratch / 'guest-bundle-protection'
+            compile_harness(path, scratch, program)
+            size, digest = write_bundle(path, COPY_BYTES * 2)
+            checked = 0
+            for failure in ('write', 'sync', 'snapshot-advice', 'source-advice'):
+                with self.subTest(failure=failure):
+                    _, metrics = self.assert_delivery(
+                        program, request_for(size, digest), b'MNT1', failure=failure,
+                    )
+                    checked += 1
+                    self.assertEqual(metrics['mounts'], 0)
+                    self.assertEqual(metrics['status'], -1)
+            self.assertGreaterEqual(checked, 4)
 
 
 if __name__ == '__main__':

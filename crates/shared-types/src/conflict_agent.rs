@@ -79,12 +79,19 @@ impl ConflictAgentBundle {
                 || (entry.stages.ancestor.is_none()
                     && entry.stages.ours.is_none()
                     && entry.stages.theirs.is_none())
-                || [&entry.stages.ancestor, &entry.stages.ours, &entry.stages.theirs]
-                    .into_iter()
-                    .flatten()
-                    .any(|blob| blob.content.len() > MAX_CONFLICT_AGENT_BLOB_BYTES)
             {
                 return Err(refused(ConflictAgentRefusal::InvalidBundle));
+            }
+            for blob in [&entry.stages.ancestor, &entry.stages.ours, &entry.stages.theirs]
+                .into_iter()
+                .flatten()
+            {
+                if blob.content.len() > MAX_CONFLICT_AGENT_BLOB_BYTES {
+                    return Err(refused(ConflictAgentRefusal::BlobTooLarge {
+                        actual_bytes: blob.content.len(),
+                        limit_bytes: MAX_CONFLICT_AGENT_BLOB_BYTES,
+                    }));
+                }
             }
         }
         Ok(Self { node, paths })

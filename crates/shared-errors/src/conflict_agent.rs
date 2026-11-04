@@ -2,6 +2,10 @@
 pub enum ConflictAgentRefusal {
     #[error("conflict agent bundle or proposal is invalid")]
     InvalidBundle,
+    #[error(
+        "conflict agent blob has {actual_bytes} bytes; shared-types MAX_CONFLICT_AGENT_BLOB_BYTES limit is {limit_bytes} bytes"
+    )]
+    BlobTooLarge { actual_bytes: usize, limit_bytes: usize },
     #[error("conflict agent proposal touches a path outside the conflict set")]
     OutsideConflictSet,
     #[error("conflict agent proposal has no resolutions")]

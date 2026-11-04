@@ -26,7 +26,6 @@
 #include <linux/vm_sockets.h>
 #include <linux/capability.h>
 #include <linux/securebits.h>
-#include <linux/memfd.h>
 #include <sys/syscall.h>
 
 #define TASK_PORT 1024
@@ -52,7 +51,6 @@
 #define BUNDLE_REFUSAL_FRAME "BND1"
 #define BUNDLE_REFUSAL_BYTES (sizeof(BUNDLE_REFUSAL_FRAME) - 1 + BUNDLE_LENGTH_BYTES + MOUNT_SHA256_BYTES)
 #define BUNDLE_COPY_BYTES 65536
-#define MAX_STAGED_CONFLICT_BUNDLE_BYTES (32ULL * 1024ULL * 1024ULL)
 #define REQUEST_MAGIC "GVT1"
 #define CLI_REQUEST_MAGIC "GVT2"
 #define BUNDLE_REQUEST_MAGIC "GVT3"
@@ -105,6 +103,7 @@
 #define TASK_ROOT "/worktree"
 #define STAGED_CONFLICT_BUNDLE TASK_ROOT "/.gitvane-conflict-bundle.json"
 #define STAGED_CONFLICT_BUNDLE_MODE 0444
+#define STAGED_CONFLICT_BUNDLE_SCRATCH "/scratch"
 #define STAGED_BUNDLE_MISSING -1
 #define STAGED_BUNDLE_OPEN_FAILED -2
 #define STAGED_BUNDLE_MISMATCH -3
@@ -832,7 +831,6 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
         task->bundle_expected_bytes =
             ((uint64_t)number32(bytes + CLI_HEADER_BYTES) << 32)
             | number32(bytes + CLI_HEADER_BYTES + sizeof(uint32_t));
-        if (task->bundle_expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES) { return -1; }
         memcpy(task->bundle_expected_sha256,
             bytes + CLI_HEADER_BYTES + BUNDLE_LENGTH_BYTES,
             MOUNT_SHA256_BYTES);
@@ -1282,7 +1280,8 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
     if (metadata.st_size < 0) {
         close(file); return -1;
     }
-    int snapshot = memfd_create("gitvane-conflict-bundle", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int snapshot = open(STAGED_CONFLICT_BUNDLE_SCRATCH,
+        O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, STAGED_CONFLICT_BUNDLE_MODE);
     if (snapshot < 0) { close(file); return -1; }
     struct mount_sha256_state hash;
     mount_sha256_init(&hash);
@@ -1297,7 +1296,10 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
         if (read_bytes == 0) { break; }
         mount_sha256_update(&hash, buffer, (size_t)read_bytes);
         *actual_bytes += (uint64_t)read_bytes;
-        if (*actual_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES) { continue; }
+        if (posix_fadvise(file, 0, 0, POSIX_FADV_DONTNEED) != 0) {
+            close(file); close(snapshot); return -1;
+        }
+        if (*actual_bytes > task->bundle_expected_bytes) { continue; }
         size_t offset = 0;
         while (offset < (size_t)read_bytes) {
             ssize_t written = write(snapshot, buffer + offset, (size_t)read_bytes - offset);
@@ -1305,19 +1307,21 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
             if (written <= 0) { close(file); close(snapshot); return -1; }
             offset += (size_t)written;
         }
+        if (fdatasync(snapshot) != 0
+            || posix_fadvise(snapshot, 0, 0, POSIX_FADV_DONTNEED) != 0) {
+            close(file); close(snapshot); return -1;
+        }
     }
     if (close(file) != 0) {
         close(snapshot); return -1;
     }
     mount_sha256_finish(&hash, actual_sha256);
-    if (*actual_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES
-        || task->bundle_expected_bytes != *actual_bytes
+    if (task->bundle_expected_bytes != *actual_bytes
         || memcmp(task->bundle_expected_sha256, actual_sha256,
             MOUNT_SHA256_BYTES) != 0) {
         close(snapshot); return STAGED_BUNDLE_MISMATCH;
     }
-    if (fcntl(snapshot, F_ADD_SEALS,
-            F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) != 0) {
+    if (fchmod(snapshot, STAGED_CONFLICT_BUNDLE_MODE) != 0) {
         close(snapshot); return -1;
     }
     char source[SETUP_STAGE_PATH_BYTES];
@@ -2184,11 +2188,12 @@ static int execute(int channel, const struct task *task, int input_channel)
         return -1;
     }
     uint64_t ack_started_ms;
+    uint32_t ack_timeout_ms = task->bundle_present ? task->runtime_ms
+        : task->runtime_ms < ACK_TIMEOUT_MS ? task->runtime_ms : ACK_TIMEOUT_MS;
     if (configure_input_nonblocking(channel) != 0
         || monotonic_ms(&ack_started_ms) != 0
         || (!task->agent_overlay && send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
-            ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                ? task->runtime_ms : ACK_TIMEOUT_MS)) != 0)) {
+            ack_started_ms + ack_timeout_ms) != 0)) {
         close(input[0]); close(input[1]);
         close(standard[0]); close(standard[1]);
         close(error[0]); close(error[1]);
@@ -2215,8 +2220,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             && prepare_agent_workspace(task) != 0) {
             report_step_to(diagnostic, "agent workspace failed");
             send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
-                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+                ack_started_ms + ack_timeout_ms);
             close(channel);
             _exit(126);
         }
@@ -2234,8 +2238,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             memcpy(refusal + sizeof(BUNDLE_REFUSAL_FRAME) - 1 + BUNDLE_LENGTH_BYTES,
                 actual_bundle_sha256, MOUNT_SHA256_BYTES);
             send_frame(channel, refusal, sizeof(refusal),
-                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+                ack_started_ms + ack_timeout_ms);
             close(channel);
             _exit(126);
         }
@@ -2244,8 +2247,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             report_step_to(diagnostic, "agent mount isolation failed");
             if (task->agent_overlay) {
                 send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
-                    ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                        ? task->runtime_ms : ACK_TIMEOUT_MS));
+                    ack_started_ms + ack_timeout_ms);
                 close(channel);
             }
             _exit(126);
@@ -2340,8 +2342,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
         if (task->agent_overlay) {
             int acknowledged = send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
-                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+                ack_started_ms + ack_timeout_ms);
             close(channel);
             if (acknowledged != 0) { _exit(126); }
             report_step_to(diagnostic, "ack sent");

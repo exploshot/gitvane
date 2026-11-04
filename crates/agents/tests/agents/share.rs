@@ -1534,6 +1534,10 @@ fn staged_blob() -> Vec<u8> {
 }
 
 fn staged_input() -> AgentRunInput {
+    staged_input_with_blob(staged_blob())
+}
+
+fn staged_input_with_blob(content: Vec<u8>) -> AgentRunInput {
     let bundle = ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new("stack-2074".to_owned()),
@@ -1546,7 +1550,7 @@ fn staged_input() -> AgentRunInput {
                 ancestor: Some(ConflictBlob {
                     oid: "ancestor".to_owned(),
                     mode: 0o100644,
-                    content: staged_blob(),
+                    content,
                 }),
                 ours: None,
                 theirs: None,
@@ -1722,6 +1726,73 @@ fn staged_bundle_request_and_guest_refusal_preserve_the_altered_digest() {
         .with_bundle_descriptor(Some(reference.clone()))
         .acknowledge(&mut Cursor::new(frame));
     assert_staged_mismatch(refusal, &reference, &actual_sha256, altered.len());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bundle_above_32_mib_reaches_guest_verification_and_corruption_returns_typed_refusal() {
+    const FORMER_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+    const RUNTIME: Duration = Duration::from_secs(60);
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input_with_blob(vec![STAGED_BLOB_FILL; FORMER_LIMIT_BYTES]);
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    assert!(stdin.len() < MAX_INPUT_BYTES);
+    stage_for_launch(&mut share, &input, &stdin).expect("large staged bundle");
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("host verification");
+    let reference =
+        describe_conflict_bundle(input.conflict_bundle().expect("bundle")).expect("descriptor");
+    assert!(reference.bytes > FORMER_LIMIT_BYTES);
+    let command = GuestCommandSpec {
+        program: "/bin/codex",
+        arguments: vec!["exec".to_owned(), "-".to_owned()],
+        environment: Vec::new(),
+        stdin,
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
+        input,
+        resume_session: None,
+    };
+    let request = encode_cli_request(&command, RUNTIME, MIN_GUEST_OUTPUT_UPDATES, false)
+        .expect("guest request");
+    let request_path = fixture._root.path().join("bundle-request.bin");
+    fs::write(&request_path, request).expect("request file");
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let harness =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci/tests/guest_bundle_delivery.py");
+    let guest_reply = || {
+        let output = std::process::Command::new("python3")
+            .arg(&harness)
+            .arg(&staged)
+            .arg(&request_path)
+            .output()
+            .expect("guest C harness");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(!output.stdout.is_empty(), "guest response population");
+        output.stdout
+    };
+    let mut protocol = GuestTaskProtocol::with_output_updates(MIN_GUEST_OUTPUT_UPDATES)
+        .expect("protocol")
+        .with_bundle_descriptor(Some(reference.clone()));
+    protocol.acknowledge(&mut Cursor::new(guest_reply())).expect("guest digest verified");
+    let mut altered = fs::read(&staged).expect("staged bytes");
+    let middle = altered.len() / 2;
+    altered[middle] ^= 1;
+    fs::set_permissions(&staged, fs::Permissions::from_mode(ALTERED_BUNDLE_MODE))
+        .expect("writable staged file");
+    fs::write(&staged, &altered).expect("corrupted staged file");
+    fs::set_permissions(&staged, fs::Permissions::from_mode(STAGED_BUNDLE_MODE))
+        .expect("restored staged mode");
+    let actual_sha256 = format!("{:x}", Sha256::digest(&altered));
+    assert_eq!(altered.len(), reference.bytes);
+    let mut protocol = GuestTaskProtocol::with_output_updates(MIN_GUEST_OUTPUT_UPDATES)
+        .expect("protocol")
+        .with_bundle_descriptor(Some(reference.clone()));
+    assert_staged_mismatch(
+        protocol.acknowledge(&mut Cursor::new(guest_reply())),
+        &reference,
+        &actual_sha256,
+        altered.len(),
+    );
 }
 
 #[test]

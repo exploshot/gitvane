@@ -1,12 +1,9 @@
-use agents::conflict_delivery::{
-    MAX_STAGED_CONFLICT_BUNDLE_BYTES, describe_conflict_bundle, describe_conflict_bundle_within,
-    guest_stdin_bytes,
-};
+use agents::conflict_delivery::{describe_conflict_bundle, guest_stdin_bytes, launch_descriptor};
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
+use shared_types::conflict_agent::MAX_CONFLICT_AGENT_BLOB_BYTES;
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob, StackId, StackOperationId,
@@ -79,7 +76,6 @@ fn bundle_above_the_old_stdin_limit_is_described_by_size_and_digest() {
     let described = describe_conflict_bundle(&bundle).expect("described bundle");
     let expected = reference_serialization(&bundle);
     assert!(described.bytes > MAX_INPUT_BYTES);
-    assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_BYTES);
     assert_eq!(described.bytes, expected.len());
     assert_eq!(described.sha256.len(), SHA256_HEX_BYTES);
 }
@@ -112,45 +108,24 @@ fn blob_content_is_base64_text_not_a_number_array() {
 }
 
 #[test]
-fn bundle_above_the_limit_is_refused_with_limit_and_size() {
-    let bundle = bundle(vec![BLOB_FILL; MAX_INPUT_BYTES]);
-    let size = describe_conflict_bundle(&bundle).expect("described bundle").bytes;
-    let limit = size - 1;
-    let error = describe_conflict_bundle_within(&bundle, limit).expect_err("refused bundle");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        } if input_bytes == size && limit_bytes == limit
-    ));
-    let message = error.to_string();
-    assert!(message.contains(&size.to_string()));
-    assert!(message.contains(&limit.to_string()));
-    assert!(describe_conflict_bundle_within(&bundle, size).is_ok());
+fn bundle_above_the_former_snapshot_limit_is_described_and_admitted() {
+    const FORMER_SNAPSHOT_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+    let bundle = bundle(vec![BLOB_FILL; FORMER_SNAPSHOT_LIMIT_BYTES]);
+    let described = describe_conflict_bundle(&bundle).expect("large descriptor");
+    assert!(described.bytes > FORMER_SNAPSHOT_LIMIT_BYTES);
+    let input =
+        AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned()).expect("text"), vec![])
+            .expect("input")
+            .with_conflict_bundle(bundle);
+    let stdin = guest_stdin_bytes(&input).expect("stdin");
+    assert!(stdin.len() < MAX_INPUT_BYTES);
+    assert_eq!(launch_descriptor(&input, &stdin).expect("launch descriptor"), Some(described));
 }
 
 #[test]
-fn staged_bundle_limit_fits_below_the_guest_memory_floor() {
-    const {
-        assert!(
-            MAX_STAGED_CONFLICT_BUNDLE_BYTES < agents::microvm::backend::MIN_MEMORY_BYTES as usize
-        );
-        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > MAX_INPUT_BYTES);
-    }
-}
-
-#[test]
-fn bundle_above_the_guest_snapshot_limit_is_refused() {
-    let bundle = bundle(vec![BLOB_FILL; MAX_STAGED_CONFLICT_BUNDLE_BYTES * 3 / 4]);
-    let expected_bytes = reference_serialization(&bundle).len();
-    assert!(expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES);
-    let error = describe_conflict_bundle(&bundle).expect_err("guest snapshot limit");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        } if input_bytes == expected_bytes && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
-    ));
+fn blob_at_the_shared_types_limit_can_be_delivered() {
+    let bundle = bundle(vec![BLOB_FILL; MAX_CONFLICT_AGENT_BLOB_BYTES]);
+    let described = describe_conflict_bundle(&bundle).expect("shared limit accepted");
+    assert!(described.bytes > MAX_CONFLICT_AGENT_BLOB_BYTES);
+    assert_eq!(described.sha256.len(), SHA256_HEX_BYTES);
 }

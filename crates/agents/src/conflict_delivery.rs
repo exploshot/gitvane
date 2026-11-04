@@ -5,9 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use rustix::fs::RawMode;
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use shared_errors::{
-    AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
-};
+use shared_errors::{AgentToolingRejection, ConflictAgentRefusal, Error, Result};
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -19,7 +17,6 @@ pub const STAGED_CONFLICT_BUNDLE_FILE: &str = ".gitvane-conflict-bundle.json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
-pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,22 +98,6 @@ impl<'a> From<&'a ConflictAgentBundle> for GuestBundle<'a> {
     }
 }
 
-#[derive(Default)]
-struct CountingWriter {
-    bytes: usize,
-}
-
-impl Write for CountingWriter {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.bytes = self.bytes.saturating_add(buffer.len());
-        Ok(buffer.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 struct DigestWriter<W: Write> {
     inner: W,
     digest: Sha256,
@@ -185,33 +166,10 @@ fn guest_path() -> String {
     format!("{SHARE_MOUNT_POINT}/{STAGED_CONFLICT_BUNDLE_FILE}")
 }
 
-fn checked_size(bytes: usize, limit_bytes: usize) -> Result<()> {
-    if bytes > limit_bytes {
-        return Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes: bytes, limit_bytes },
-        });
-    }
-    Ok(())
-}
-
 pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
-    describe_conflict_bundle_within(bundle, MAX_STAGED_CONFLICT_BUNDLE_BYTES)
-}
-
-pub fn describe_conflict_bundle_within(
-    bundle: &ConflictAgentBundle,
-    limit_bytes: usize,
-) -> Result<ConflictBundleFile> {
-    let mut counter = CountingWriter::default();
-    serialize_guest_bundle(bundle, &mut counter).map_err(|_| protocol_rejected())?;
-    checked_size(counter.bytes, limit_bytes)?;
     let mut digest = DigestWriter::new(io::sink());
     serialize_guest_bundle(bundle, &mut digest).map_err(|_| protocol_rejected())?;
     let (sha256, bytes) = digest.finish().map_err(|_| protocol_rejected())?;
-    if bytes != counter.bytes {
-        return Err(protocol_rejected());
-    }
     Ok(ConflictBundleFile { path: guest_path(), sha256, bytes })
 }
 
@@ -274,7 +232,6 @@ pub fn launch_descriptor(
     {
         return Err(protocol_rejected());
     }
-    checked_size(descriptor.bytes, MAX_STAGED_CONFLICT_BUNDLE_BYTES)?;
     Ok(Some(descriptor))
 }
 

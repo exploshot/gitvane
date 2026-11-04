@@ -16,8 +16,6 @@ use agents::{
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock,
     apply_run_transition,
 };
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Text};
 use git_engine::{
@@ -7780,7 +7778,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
         .with_selected_cli(AgentCli::Codex);
     agents::validate_guest_run_input(&large_input).expect("bundle above the old stdin limit");
-    let oversized_bundle = ConflictAgentBundle::seal(
+    let snapshot_bundle = ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new("stack-2033".to_owned()),
             operation_id: StackOperationId::new("operation-2033".to_owned()),
@@ -7794,8 +7792,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
                     mode: 0o100644,
                     content: vec![
                         b'x';
-                        agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES * 3
-                            / 4
+                        shared_types::conflict_agent::MAX_CONFLICT_AGENT_BLOB_BYTES / 2
                     ],
                 }),
                 ours: None,
@@ -7803,65 +7800,16 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
             },
         }],
     )
-    .expect("oversized conflict bundle");
-    let oversized_path = &oversized_bundle.paths()[0];
-    let oversized_blob = oversized_path.stages.ancestor.as_ref().expect("ancestor blob");
-    let expected_serialized_bytes = serde_json::to_vec(&serde_json::json!({
-        "node": oversized_bundle.node(),
-        "paths": [{
-            "path": oversized_path.path,
-            "stages": {
-                "ancestor": {
-                    "oid": oversized_blob.oid,
-                    "mode": oversized_blob.mode,
-                    "content": STANDARD.encode(&oversized_blob.content),
-                },
-                "ours": null,
-                "theirs": null,
-            },
-        }],
-    }))
-    .expect("reference guest bundle serialization")
-    .len();
-    assert!(
-        expected_serialized_bytes > agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES
-    );
-    let mut oversized = request(&fixture.path);
-    oversized.kind = RunKind::Conflict;
-    oversized.required_isolation = IsolationClass::MicroVm;
-    oversized.input = oversized
+    .expect("bundle above former snapshot limit");
+    let descriptor = agents::conflict_delivery::describe_conflict_bundle(&snapshot_bundle)
+        .expect("large descriptor");
+    assert!(descriptor.bytes > shared_types::conflict_agent::MAX_CONFLICT_AGENT_BLOB_BYTES / 2);
+    let snapshot_input = request(&fixture.path)
         .input
-        .with_conflict_bundle(oversized_bundle)
+        .with_conflict_bundle(snapshot_bundle)
         .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
         .with_selected_cli(AgentCli::Codex);
-    let oversized_id = oversized.run_id;
-    let mut queued_oversized = oversized.clone();
-    queued_oversized.run_id = AgentRunId::generate().expect("queued run ID");
-    assert!(matches!(
-        fixture.services.submit(oversized).await,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        }) if input_bytes == expected_serialized_bytes
-            && limit_bytes == agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES
-    ));
-    let failed = fixture.services.get(oversized_id).await.expect("settled oversized run");
-    assert_eq!(failed.state, RunState::Failed);
-    assert_eq!(failed.failure, Some(RunFailure::InvalidRequest));
-    assert_account_available(&subscription_pool);
-    tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
-    assert_eq!(fixture.services.get(oversized_id).await.expect("terminal run"), failed);
-    let queued = fixture
-        .services
-        .admit_queued_for_test(queued_oversized)
-        .await
-        .expect("queued oversized run");
-    fixture.services.reconcile().await.expect("wake queued oversized run");
-    fixture.services.drain_queued_for_test().await.expect("drain queued oversized run");
-    let queued_failed = fixture.services.get(queued.run_id).await.expect("settled queued run");
-    assert_eq!(queued_failed.state, RunState::Failed);
-    assert_eq!(queued_failed.failure, Some(RunFailure::InvalidRequest));
-    assert_account_available(&subscription_pool);
+    agents::validate_guest_run_input(&snapshot_input).expect("bundle above former snapshot limit");
     std::fs::remove_dir(&profile_directory).expect("remove subscription profile directory");
     std::os::unix::fs::symlink(fixture._scratch.path(), &profile_directory)
         .expect("reject symlinked profile directory");

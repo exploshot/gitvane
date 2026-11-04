@@ -2994,20 +2994,19 @@ impl MicroVmSession {
         bundle_descriptor: Option<crate::conflict_delivery::ConflictBundleFile>,
     ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
+        let acknowledge_timeout =
+            if bundle_descriptor.is_some() { runtime } else { runtime.min(CLI_ACK_DEADLINE) };
         let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
         let (mut stream, mut protocol) = tokio::time::timeout(
-            CLI_ACK_DEADLINE,
+            acknowledge_timeout,
             tokio::task::spawn_blocking(move || {
                 let mut stream = backend.connect_vsock(RELAY_PORT)?;
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol =
                     GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
                         .with_bundle_descriptor(bundle_descriptor);
-                protocol.acknowledge_until(
-                    &mut stream,
-                    Instant::now() + runtime.min(CLI_ACK_DEADLINE),
-                )?;
+                protocol.acknowledge_until(&mut stream, Instant::now() + acknowledge_timeout)?;
                 Ok::<_, Error>((stream, protocol))
             }),
         )

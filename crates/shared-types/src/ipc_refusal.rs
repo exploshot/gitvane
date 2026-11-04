@@ -133,7 +133,8 @@ pub enum IpcConflictAgentRefusal {
 impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
     fn from(reason: &shared_errors::ConflictAgentRefusal) -> Self {
         match reason {
-            shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
+            shared_errors::ConflictAgentRefusal::InvalidBundle
+            | shared_errors::ConflictAgentRefusal::BlobTooLarge { .. } => Self::InvalidBundle,
             shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
             shared_errors::ConflictAgentRefusal::EmptyResolutions => Self::EmptyResolutions,
             shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,

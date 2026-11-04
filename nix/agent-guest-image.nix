@@ -26,6 +26,9 @@ let
   previewGid = 1000;
   previewScratchMode = "0700";
   temporaryMode = "1777";
+  scratchDeviceUid = 65534;
+  scratchDeviceGid = 65534;
+  scratchDeviceMode = "0000";
   scratchMagicOffset = 1080;
   scratchMagicHex = "53ef";
   worktreeMountAttempts = 1200;
@@ -109,6 +112,7 @@ let
     CONFIG_BLK_DEV=y
     CONFIG_BLOCK=y
     CONFIG_EXT4_FS=y
+    CONFIG_ADVISE_SYSCALLS=y
     CONFIG_MISC_FILESYSTEMS=y
     CONFIG_SQUASHFS=y
     CONFIG_SQUASHFS_XZ=y
@@ -305,6 +309,8 @@ let
     step scratch-mount
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
     step scratch-permissions
+    ${busybox}/bin/chown ${toString scratchDeviceUid}:${toString scratchDeviceGid} /dev/vdb
+    ${busybox}/bin/chmod ${scratchDeviceMode} /dev/vdb
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
     ${busybox}/bin/chmod ${previewScratchMode} /scratch
     step store-directories

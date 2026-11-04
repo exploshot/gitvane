@@ -112,3 +112,30 @@ fn conflict_agent_run_without_proposal_round_trips() {
     assert_eq!(restored.run_id, draft.run_id);
     assert!(restored.proposal.is_none());
 }
+
+#[test]
+fn oversized_blob_names_the_shared_types_limit_and_actual_size() {
+    use shared_errors::{ConflictAgentRefusal, Error};
+    use shared_types::conflict_agent::MAX_CONFLICT_AGENT_BLOB_BYTES;
+    use shared_types::ipc_refusal::IpcConflictAgentRefusal;
+
+    let mut entry = path("src/lib.rs");
+    let actual_bytes = MAX_CONFLICT_AGENT_BLOB_BYTES + 1;
+    entry.stages.ancestor.as_mut().expect("ancestor").content = vec![0; actual_bytes];
+    let error = ConflictAgentBundle::seal(node(), vec![entry]).expect_err("oversized blob");
+    let Error::ConflictAgentRefused { reason } = &error else {
+        panic!("expected conflict refusal: {error:?}");
+    };
+    assert_eq!(
+        reason,
+        &ConflictAgentRefusal::BlobTooLarge {
+            actual_bytes,
+            limit_bytes: MAX_CONFLICT_AGENT_BLOB_BYTES,
+        }
+    );
+    assert_eq!(IpcConflictAgentRefusal::from(reason), IpcConflictAgentRefusal::InvalidBundle);
+    let message = error.to_string();
+    assert!(message.contains("MAX_CONFLICT_AGENT_BLOB_BYTES"));
+    assert!(message.contains(&actual_bytes.to_string()));
+    assert!(message.contains(&MAX_CONFLICT_AGENT_BLOB_BYTES.to_string()));
+}

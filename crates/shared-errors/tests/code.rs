@@ -327,11 +327,25 @@ fn programme_rejections_have_distinct_registered_codes_and_classes() {
         ),
         (ProgrammeRejection::InvalidClock, "programme_invalid_clock", ErrorClass::InvalidInput),
     ];
+    let cases: Vec<_> = cases
+        .into_iter()
+        .map(|(reason, code, class)| (Error::Programme { reason }, code, class))
+        .chain([(
+            Error::ProgrammeRevisionStale {
+                programme_id: "programme".to_owned(),
+                expected_revision: Some(1),
+                actual_revision: Some(2),
+            },
+            "programme_revision_stale",
+            ErrorClass::Conflict,
+        )])
+        .collect();
     let registered_count = ERROR_CODES.iter().filter(|code| code.starts_with("programme_")).count();
     assert!(registered_count > 0);
     assert_eq!(registered_count, cases.len());
-    for (reason, code, class) in cases {
-        let error = Error::Programme { reason };
+    let distinct_codes: HashSet<_> = cases.iter().map(|(_, code, _)| *code).collect();
+    assert_eq!(distinct_codes.len(), cases.len());
+    for (error, code, class) in cases {
         assert_eq!(error.code(), code);
         assert_eq!(error.class(), class);
         assert_eq!(shared_errors::error_class_for_code(code), Some(class));

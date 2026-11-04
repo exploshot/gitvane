@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import re
@@ -39,6 +40,7 @@ class ShardedCargoTests(unittest.TestCase):
 
             def launch(command, **kwargs):
                 self.assertEqual(command[0], 'limit-preserving-runner')
+                self.assertEqual(kwargs['env']['RUST_TEST_THREADS'], '4')
                 for name, value in environment.items():
                     self.assertEqual(kwargs['env'][name], value)
                 Path(command[command.index('--logfile') + 1]).write_text('ok one\n')
@@ -46,7 +48,7 @@ class ShardedCargoTests(unittest.TestCase):
                     'test result: ok. 1 passed; 0 failed; 0 ignored; '
                     '0 measured; 0 filtered out; finished in 0.00s\n'))
 
-            with mock.patch.dict(shards.os.environ, {'RUST_TEST_USER': 'test-user'}), \
+            with mock.patch.dict(shards.os.environ, {'RUST_TEST_USER': 'test-user', 'RUST_TEST_THREADS': '4'}), \
                     mock.patch.object(shards.pwd, 'getpwnam', return_value=mock.Mock()), \
                     mock.patch.object(shards.os, 'chown'), \
                     mock.patch.object(shards.rust_test_runner, 'unprivileged_command',
@@ -688,13 +690,14 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(sum('selected=1 accounted=1 passed=1' in output
                                  for output in outputs), len(items))
 
-    def test_exact_filters_use_unsharded_thread_default(self):
+    def test_exact_filters_preserve_the_allocated_thread_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / 'harness'
             executable.write_text(
                 '#!/usr/bin/env python3\n'
-                'import sys\n'
+                'import os, sys\n'
                 'names = sys.argv[1:sys.argv.index("--exact")]\n'
+                'assert os.environ["RUST_TEST_THREADS"] == "4"\n'
                 'assert not any(arg.startswith("--test-threads") for arg in sys.argv)\n'
                 'for name in names: print(f"test {name} ... ok")\n'
                 'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
@@ -706,8 +709,9 @@ class ShardedCargoTests(unittest.TestCase):
             item = binary('store', 'store_integration', ['one', 'two'],
                           str(executable))
             item['cwd'] = directory
-            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
-                             (True, 2, 0, 2))
+            with mock.patch.dict(os.environ, {'RUST_TEST_THREADS': '4'}):
+                self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                                 (True, 2, 0, 2))
 
     def test_ssh_bootstrap_serializes_shared_resource_uploads(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -717,6 +721,8 @@ class ShardedCargoTests(unittest.TestCase):
                 'import sys\n'
                 'from pathlib import Path\n'
                 'assert sys.argv.count("--test-threads=1") == 1\n'
+                'import os\n'
+                'assert os.environ["RUST_TEST_THREADS"] == "4"\n'
                 'names = sys.argv[1:sys.argv.index("--exact")]\n'
                 'for name in names: print(f"test {name} ... ok")\n'
                 'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text('
@@ -728,8 +734,9 @@ class ShardedCargoTests(unittest.TestCase):
             item = binary('providers-remote', 'ssh_bootstrap', ['one', 'two'],
                           str(executable))
             item['cwd'] = directory
-            self.assertEqual(shards.run_binary(item, item['names'], False),
-                             (True, 2, 0, 2))
+            with mock.patch.dict(os.environ, {'RUST_TEST_THREADS': '4'}):
+                self.assertEqual(shards.run_binary(item, item['names'], False),
+                                 (True, 2, 0, 2))
             source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
             self.assertIn("const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'", source)
             calls = [line for line in source.splitlines()

@@ -1300,7 +1300,7 @@ fn oversized_commondir_makes_repository_unavailable_without_blocking_programme()
     std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
     std::fs::create_dir(git_directory.join("objects")).expect("objects");
     std::fs::create_dir(git_directory.join("refs")).expect("refs");
-    std::fs::write(git_directory.join("commondir"), ".\n").expect("common directory");
+    std::fs::write(git_directory.join("commondir"), "./\n").expect("common directory");
     let mut connection = open_in(directory.path());
     diesel::insert_into(sql_schema::repository::table)
         .values((
@@ -1321,17 +1321,20 @@ fn oversized_commondir_makes_repository_unavailable_without_blocking_programme()
     assert!(
         available.prs.iter().all(|pr| pr.repository_state == ProgrammeRepositoryState::Available)
     );
-    std::fs::write(
-        git_directory.join("commondir"),
+    let oversized_targets = [
         format!("{}.\n", " ".repeat(OVERSIZED_COMMON_DIRECTORY_BYTES)),
-    )
-    .expect("oversized common directory");
-    let unavailable = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
-    assert_eq!(unavailable.prs.len(), 2);
-    assert!(unavailable.prs.iter().all(|pr| {
-        pr.repository_state
-            == ProgrammeRepositoryState::Unavailable {
-                reason: RepositoryUnavailableReason::InvalidRepository,
-            }
-    }));
+        format!("./{}\n", " ".repeat(OVERSIZED_COMMON_DIRECTORY_BYTES)),
+    ];
+    for target in oversized_targets {
+        std::fs::write(git_directory.join("commondir"), target)
+            .expect("oversized common directory");
+        let unavailable = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
+        assert_eq!(unavailable.prs.len(), available.prs.len());
+        assert!(unavailable.prs.iter().all(|pr| {
+            pr.repository_state
+                == ProgrammeRepositoryState::Unavailable {
+                    reason: RepositoryUnavailableReason::InvalidRepository,
+                }
+        }));
+    }
 }

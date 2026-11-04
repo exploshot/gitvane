@@ -133,6 +133,10 @@ SERIAL_BUDGET_TESTS = {
     'providers/providers_integration': (
         'credential_store::retry_replaces_a_timed_out_pending_call',
     ),
+    'providers-remote/clone_progress': (
+        'client_invalidation_overflow_resyncs_once_during_an_admitted_command',
+        'admitted_command_completes_while_invalidations_remain_continuously_ready',
+    ),
     'providers-remote/daemon_artifact': (
         'artifact_verification_rejects_missing_links_directories_and_fifos_without_blocking',
     ),

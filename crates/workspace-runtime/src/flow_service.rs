@@ -491,7 +491,8 @@ impl FlowService {
         ) {
             return Err(rejected(FlowRejection::Checkpoint));
         }
-        let mut claimed = execution.clone();
+        let previous_state = execution.state;
+        let mut claimed = execution;
         let review_decided = claimed.state == FlowExecutionState::WaitingReview;
         if review_decided {
             flow_execution::decide_review(&mut claimed, approved, now_ms()?)?;
@@ -502,7 +503,7 @@ impl FlowService {
                 flow_execution::record_delivery_approval(&mut claimed, now_ms()?)?;
             }
             claimed.state = FlowExecutionState::Running;
-            if execution.state == FlowExecutionState::WaitingGateRetry {
+            if previous_state == FlowExecutionState::WaitingGateRetry {
                 claimed.revision = claimed
                     .revision
                     .checked_add(1)
@@ -512,16 +513,10 @@ impl FlowService {
         }
         self.store.update_flow_execution(claimed.clone(), expected_revision).await?;
         self.publish_admission(&claimed)?;
-        let mut continued = claimed.clone();
-        continued.state = execution.state;
-        Ok((
-            if review_decided || claimed.state == FlowExecutionState::Rejected {
-                claimed
-            } else {
-                continued
-            },
-            review_decided,
-        ))
+        if !review_decided && claimed.state != FlowExecutionState::Rejected {
+            claimed.state = previous_state;
+        }
+        Ok((claimed, review_decided))
     }
 
     async fn lock_checkpoint_driver(

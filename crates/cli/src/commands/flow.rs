@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -232,7 +232,7 @@ fn flow_error(reason: FlowRejection) -> Error {
     Error::Flow { reason }
 }
 
-fn read_yaml(path: &PathBuf) -> Result<String, Error> {
+fn read_yaml(path: &Path) -> Result<String, Error> {
     let bytes = std::fs::read(path).map_err(|error| Error::Ipc { detail: error.to_string() })?;
     if bytes.len() > flows::MAX_FLOW_YAML_BYTES {
         return Err(flow_error(FlowRejection::Yaml));

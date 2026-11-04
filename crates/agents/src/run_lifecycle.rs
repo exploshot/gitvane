@@ -1402,7 +1402,7 @@ fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
     let attempt = handle.attempt;
     Box::pin(async move {
         process.cancel();
-        while status.borrow_and_update().clone() == RunnerLiveness::Alive {
+        while *status.borrow_and_update() == RunnerLiveness::Alive {
             if status.changed().await.is_err() {
                 return Ok(RunnerStopReport {
                     run_id,
@@ -2740,18 +2740,15 @@ impl RunLifecycle {
                 if retained <= RETAINED_AUTHOR_WORKTREE_LIMIT {
                     continue;
                 }
-                let identity = match self.worktree_identity(&record) {
-                    Ok(identity) => identity,
-                    Err(_) => {
-                        self.transition(
-                            run.run_id,
-                            record.run.revision,
-                            RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                            now_ms.max(record.run.updated_at_ms),
-                        )
-                        .await?;
-                        continue;
-                    }
+                let Ok(identity) = self.worktree_identity(&record) else {
+                    self.transition(
+                        run.run_id,
+                        record.run.revision,
+                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                        now_ms.max(record.run.updated_at_ms),
+                    )
+                    .await?;
+                    continue;
                 };
                 let repository_path = repository_path.to_owned();
                 let outcome = self
@@ -3155,12 +3152,9 @@ impl RunLifecycle {
         let run = record.run.clone();
         let (sender, receiver) = oneshot::channel();
         tokio::spawn(async move {
-            let publication = match permit.enter_publication() {
-                Ok(publication) => publication,
-                Err(_) => {
-                    let _sent = sender.send(Err(fenced(&run)));
-                    return;
-                }
+            let Ok(publication) = permit.enter_publication() else {
+                let _sent = sender.send(Err(fenced(&run)));
+                return;
             };
             if publication.checkpoint().is_err() {
                 let _released = publication.release();

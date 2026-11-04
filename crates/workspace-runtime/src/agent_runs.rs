@@ -3942,16 +3942,13 @@ impl RunServices {
                     let mcp_host_exit = Arc::clone(&mcp_host_exit);
                     tokio::spawn(async move {
                         let result = async {
-                            let fence = match RepositoryLeaseFence::new(mcp_grant.fence()) {
-                                Ok(fence) => fence,
-                                Err(_) => {
-                                    let error = Error::AgentTooling {
-                                        reason: AgentToolingRejection::StaleGrant,
-                                    };
-                                    retain_mcp_transport_cause(&mcp_host_exit, &error).await;
-                                    mcp_host_exit.mark_setup_failed();
-                                    return Err(error);
-                                }
+                            let Ok(fence) = RepositoryLeaseFence::new(mcp_grant.fence()) else {
+                                let error = Error::AgentTooling {
+                                    reason: AgentToolingRejection::StaleGrant,
+                                };
+                                retain_mcp_transport_cause(&mcp_host_exit, &error).await;
+                                mcp_host_exit.mark_setup_failed();
+                                return Err(error);
                             };
                             let channel = tokio::select! {
                                 biased;

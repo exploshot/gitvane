@@ -334,9 +334,8 @@ async fn publish_command_creates_a_review_from_a_completed_author_run() {
     let output = run_command(&fixture, RunCommand::Publish { run_id: run_id.to_hex() }).await;
     assert_bounded(&output);
     let outcome: AuthorPublishOutcome = serde_json::from_value(output.result).expect("outcome");
-    let record = match outcome {
-        AuthorPublishOutcome::Published { record } => record,
-        other => panic!("expected published review, got {other:?}"),
+    let AuthorPublishOutcome::Published { record } = outcome else {
+        panic!("expected published review, got {outcome:?}");
     };
     assert_eq!(record.head_oid.as_str(), head.to_string());
     assert_eq!(record.id.as_str(), format!("local-{run_id}"));
@@ -612,7 +611,7 @@ fn mcp_single_ownership_row_keeps_typed_truncation_and_field_cursor() {
                     row.path_cursor.clone(),
                     *field,
                     offset,
-                    revision.clone(),
+                    revision,
                 )
                 .unwrap()
                 .result,
@@ -771,7 +770,7 @@ fn oversized_ownership_reason_exposes_typed_incompleteness_and_full_field_chunks
             rows[0].path_cursor.clone(),
             OwnershipField::LockReason,
             offset,
-            revision.clone(),
+            revision,
         )
         .unwrap();
         assert_bounded(&output);
@@ -825,7 +824,7 @@ fn unavailable_worktree_lock_reason_remains_readable_after_truncation() {
             cursor.clone(),
             OwnershipField::LockReason,
             offset,
-            revision.clone(),
+            revision,
         )
         .unwrap();
         let result: OwnershipFieldResult = serde_json::from_value(output.result).unwrap();
@@ -883,7 +882,7 @@ fn oversized_worktree_path_retains_a_field_cursor_and_round_trips_in_chunks() {
             rows[0].path_cursor.clone(),
             OwnershipField::Path,
             offset,
-            revision.clone(),
+            revision,
         )
         .unwrap();
         let result: OwnershipFieldResult = serde_json::from_value(output.result).unwrap();

@@ -721,20 +721,17 @@ async fn merge_with_target(
             reason: LocalMergeRefusal::ThreadStateUnavailable,
         });
     };
-    let checks = match store
+    let Ok(checks) = store
         .latest_local_check_verdict(
             LocalRepositoryIdentity::new(common),
             request.id.clone(),
             request.expected_head_oid.clone(),
         )
         .await
-    {
-        Ok(verdict) => verdict,
-        Err(_) => {
-            return Ok(MergeLocalPullRequestOutcome::Refused {
-                reason: LocalMergeRefusal::CheckStateUnavailable,
-            });
-        }
+    else {
+        return Ok(MergeLocalPullRequestOutcome::Refused {
+            reason: LocalMergeRefusal::CheckStateUnavailable,
+        });
     };
     checkpoint()?;
     let outcome = admitted(scope, admission, path, || {

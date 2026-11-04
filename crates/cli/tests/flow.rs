@@ -320,7 +320,7 @@ async fn remote_flow_start_requires_local_custom_definition() {
     second.name = "Locally saved built-in version two".to_owned();
     local.save_flow_draft(second.clone()).await.expect("save second draft");
     let saved = local
-        .save_flow_version(second.id.clone(), workspace_runtime::flows::validate)
+        .save_flow_version(second.id, workspace_runtime::flows::validate)
         .await
         .expect("save second version");
     assert_eq!(saved.number, SECOND_FLOW_NUMBER);

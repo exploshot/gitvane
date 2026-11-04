@@ -231,11 +231,11 @@ pub async fn persisted_failed_run_error(
             if step.attempt == run.attempt && step.state == RunStepState::Failed {
                 failed_step = Some(step.kind);
                 match step.failure {
-                    Some(failure @ RunFailure::RunnerHostRejected { .. }) => {
-                        if host_failure_step.is_none() {
-                            host_failure_step = Some(step.kind);
-                            stage_failure = Some(failure);
-                        }
+                    Some(failure @ RunFailure::RunnerHostRejected { .. })
+                        if host_failure_step.is_none() =>
+                    {
+                        host_failure_step = Some(step.kind);
+                        stage_failure = Some(failure);
                     }
                     Some(failure @ RunFailure::RunnerStageFailed { .. })
                         if host_failure_step.is_none() =>
@@ -1092,11 +1092,12 @@ impl LiveFlowRunner {
                 .with_repository(execution, || prepare_local_agent_review(request))?
                 .map_err(|_| unavailable())?;
             let run_request = prepared.run_request();
+            let run_id = run_request.run_id;
             let reviewed = self
                 .await_live(
                     progress,
-                    LocalReviewer::review(self.runs.as_ref(), run_request.clone()),
-                    LiveCancellation::Agent(run_request.run_id),
+                    LocalReviewer::review(self.runs.as_ref(), run_request),
+                    LiveCancellation::Agent(run_id),
                 )
                 .await;
             let run_settled = match &reviewed {

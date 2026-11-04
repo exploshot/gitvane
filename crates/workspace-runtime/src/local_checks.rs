@@ -137,6 +137,14 @@ pub async fn put_local_check_definition(
     request: PutLocalCheckDefinitionRequest,
 ) -> Result<(), Error> {
     validate_definition_set(std::slice::from_ref(&request.definition))?;
+    if request.definition.program != GUEST_SHELL_NAME {
+        return Err(Error::Validation {
+            reason: format!(
+                "local check {:?} uses unsupported guest program {:?}; use {GUEST_SHELL_NAME:?} instead",
+                request.definition.name, request.definition.program
+            ),
+        });
+    }
     let identity = definition_repository_identity(&request.repository_path)?;
     store.put_local_check_definition(identity, request.definition).await
 }

@@ -13,10 +13,11 @@ use shared_errors::{
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{
-    BUILTIN_LOCAL_CHECK_RESULTS, LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal,
-    LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalPullRequestId,
-    LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
-    MAX_LOCAL_CHECK_RUN_RESULTS, RunLocalChecksOutcome, RunLocalChecksRequest,
+    BUILTIN_LOCAL_CHECK_RESULTS, ListLocalCheckDefinitionsRequest, LocalCheckDefinition,
+    LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
+    LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS,
+    MAX_LOCAL_CHECK_OUTPUT_BYTES, MAX_LOCAL_CHECK_RUN_RESULTS, PutLocalCheckDefinitionRequest,
+    RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -34,8 +35,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Notify, watch};
 use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::local_checks::{
-    LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate, ReviewDependencySources,
-    WorktreeDirectoryIdentity, classify_wait, finish_check, resolve_local_check_programs,
+    BackendGuest, LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate,
+    ReviewDependencySources, WorktreeDirectoryIdentity, classify_wait, finish_check,
+    list_local_check_definitions, put_local_check_definition, resolve_local_check_programs,
     run_flow_check_suite_contained, run_local_check_suite, run_local_check_suite_contained,
     run_local_check_suite_with_backend, run_review_check_suite_contained,
     run_review_check_suite_contained_with_gate, run_review_check_suite_with_sources,
@@ -76,6 +78,77 @@ const UNRELATED_CRATE: &str = "other-1.0.0";
 const CARGO_NET_OFFLINE_ENV: &str = "CARGO_NET_OFFLINE";
 const CARGO_NETWORK_ENABLED: &str = "false";
 const CANCELLED_EVENT_OUTPUT: &[u8] = b"guest lint started\n";
+const UNSUPPORTED_PROGRAM_CASES: usize = 2;
+
+#[tokio::test]
+async fn saved_check_programs_match_production_guest_resolution() {
+    let root = tempfile::tempdir().expect("definition fixture");
+    let repository = root.path().join("repository");
+    Repository::init(&repository).expect("definition repository");
+    let repository_path = repository.to_str().expect("repository path").to_owned();
+    let store = store::open_app_sql_store(&root.path().join("data")).expect("definition store");
+    let guest = BackendGuest::new(Arc::new(RejectedAckBackend));
+    let definition = LocalCheckDefinition {
+        name: "lint".to_owned(),
+        program: "sh".to_owned(),
+        args: vec![SCRIPT_OPTION.to_owned(), "true".to_owned()],
+        timeout_secs: NORMAL_TIMEOUT_SECS,
+    };
+    put_local_check_definition(
+        &store,
+        PutLocalCheckDefinitionRequest {
+            repository_path: repository_path.clone(),
+            definition: definition.clone(),
+        },
+    )
+    .await
+    .expect("supported program saved");
+    let saved = list_local_check_definitions(
+        &store,
+        ListLocalCheckDefinitionsRequest { repository_path: repository_path.clone() },
+    )
+    .await
+    .expect("saved definitions");
+    assert!(!saved.is_empty());
+    assert_eq!(saved, vec![definition.clone()]);
+    assert_eq!(guest.program_path(&definition.program), Some(PathBuf::from(GUEST_PROGRAM)));
+    let resolved = resolve_local_check_programs(saved, Some(&guest)).expect("supported resolution");
+    assert!(!resolved.is_empty());
+    assert_eq!(resolved.len(), 1);
+    let mut rejected = 0;
+    for program in ["cargo", "other"] {
+        let unsupported =
+            LocalCheckDefinition { program: program.to_owned(), ..definition.clone() };
+        let error = put_local_check_definition(
+            &store,
+            PutLocalCheckDefinitionRequest {
+                repository_path: repository_path.clone(),
+                definition: unsupported.clone(),
+            },
+        )
+        .await
+        .expect_err("unsupported program refused at set time");
+        let Error::Validation { reason } = error else {
+            panic!("typed validation error expected");
+        };
+        assert!(reason.contains(&format!("{:?}", definition.name)));
+        assert!(reason.contains(&format!("{program:?}")));
+        assert!(reason.contains("use \"sh\" instead"));
+        assert_eq!(guest.program_path(program), None);
+        assert!(matches!(
+            resolve_local_check_programs(vec![unsupported], Some(&guest)),
+            Err(LocalCheckRunRefusal::GuestTaskUnsupported)
+        ));
+        rejected += 1;
+    }
+    assert!(rejected >= UNSUPPORTED_PROGRAM_CASES);
+    let preserved =
+        list_local_check_definitions(&store, ListLocalCheckDefinitionsRequest { repository_path })
+            .await
+            .expect("supported definition preserved");
+    assert!(!preserved.is_empty());
+    assert_eq!(preserved, vec![definition]);
+}
 
 struct CleanupUnavailableGate {
     path: PathBuf,

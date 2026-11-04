@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::{Command as ProcessCommand, Output};
 
+const UNSUPPORTED_PROGRAM_CASES: usize = 2;
+
 fn invoke(repository: &Path, data: &Path, arguments: &[&str]) -> Output {
     ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
@@ -107,7 +109,7 @@ fn checks_local_upsert_list_and_remove_are_repository_scoped() {
         &data,
         &["checks", "set", "lint", "--program", "sh", "--", "-c", "true"],
     ));
-    successful(invoke(&second, &data, &["checks", "set", "lint", "--program", "other"]));
+    successful(invoke(&second, &data, &["checks", "set", "lint", "--program", "sh"]));
     successful(invoke(
         &first,
         &data,
@@ -130,7 +132,39 @@ fn checks_local_upsert_list_and_remove_are_repository_scoped() {
     let definitions = second_list["result"].as_array().expect("second definitions");
     assert!(definitions.len() >= 1);
     assert_eq!(definitions.len(), 1);
-    assert_eq!(definitions[0]["program"], "other");
+    assert_eq!(definitions[0]["program"], "sh");
+}
+
+#[test]
+fn checks_set_refuses_unsupported_guest_programs_without_overwriting() {
+    let root = tempfile::tempdir().expect("checks fixture");
+    let repository = root.path().join("repo");
+    git2::Repository::init(&repository).expect("repository");
+    let data = root.path().join("data");
+    successful(invoke(&repository, &data, &["checks", "set", "lint", "--program", "sh"]));
+    let mut rejected = 0;
+    for program in ["cargo", "other"] {
+        let output = invoke(
+            &repository,
+            &data,
+            &["checks", "set", "lint", "--program", program, "--", "test"],
+        );
+        assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_INVALID_INPUT)));
+        let value: Value = serde_json::from_slice(&output.stdout).expect("failure JSON");
+        assert_eq!(value["code"], "validation");
+        let message = value["message"].as_str().expect("validation message");
+        assert!(message.contains("\"lint\""));
+        assert!(message.contains(&format!("\"{program}\"")));
+        assert!(message.contains("use \"sh\" instead"));
+        rejected += 1;
+    }
+    assert!(rejected >= UNSUPPORTED_PROGRAM_CASES);
+    let listed = successful(invoke(&repository, &data, &["checks", "list"]));
+    let definitions = listed["result"].as_array().expect("saved definitions");
+    assert!(!definitions.is_empty());
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0]["name"], "lint");
+    assert_eq!(definitions[0]["program"], "sh");
 }
 
 #[test]

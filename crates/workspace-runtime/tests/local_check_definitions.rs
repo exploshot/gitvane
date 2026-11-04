@@ -74,8 +74,7 @@ async fn definitions_upsert_by_name_and_list_in_name_order() {
     assert_eq!(initial, vec![definition("alpha"), definition("zeta")]);
 
     let replacement = LocalCheckDefinition {
-        program: "cargo".to_owned(),
-        args: vec!["test".to_owned(), "--locked".to_owned()],
+        args: vec!["-c".to_owned(), "cargo test --locked".to_owned()],
         timeout_secs: MAX_LOCAL_CHECK_TIMEOUT_SECS,
         ..definition("alpha")
     };
@@ -116,8 +115,10 @@ async fn definitions_are_scoped_to_repository_identity() {
     put_local_check_definition(&fixture.store, fixture.request(definition("shared-name")))
         .await
         .expect("first repository definition");
-    let other_definition =
-        LocalCheckDefinition { program: "cargo".to_owned(), ..definition("shared-name") };
+    let other_definition = LocalCheckDefinition {
+        args: vec!["-c".to_owned(), "cargo test --locked".to_owned()],
+        ..definition("shared-name")
+    };
     put_local_check_definition(
         &fixture.store,
         PutLocalCheckDefinitionRequest {
@@ -310,7 +311,10 @@ async fn definition_limit_refuses_insert_but_allows_upsert_and_removal() {
     let result =
         put_local_check_definition(&fixture.store, fixture.request(definition("overflow"))).await;
     assert!(matches!(result, Err(Error::Validation { .. })));
-    let replacement = LocalCheckDefinition { program: "cargo".to_owned(), ..definition("check-0") };
+    let replacement = LocalCheckDefinition {
+        args: vec!["-c".to_owned(), "cargo test --locked".to_owned()],
+        ..definition("check-0")
+    };
     put_local_check_definition(&fixture.store, fixture.request(replacement.clone()))
         .await
         .expect("upsert at limit");

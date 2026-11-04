@@ -20,6 +20,8 @@ const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PR_ID: &str = "local-pr";
 const CHECK_NAME: &str = "lint";
 const CHECK_PROGRAM: &str = "cargo";
+const DEFINITION_PROGRAM: &str = "sh";
+const UNSUPPORTED_PROGRAM_CASES: usize = 2;
 const GUEST_SHELL_PATH: &str = "/bin/sh";
 const CHECK_TIMEOUT_SECS: u64 = 60;
 const GUEST_WAIT_SECS: u64 = 15;
@@ -929,7 +931,7 @@ fn definition_fixture(granted: bool) -> (tempfile::TempDir, Arc<store::SqlStore>
 fn check_definition() -> LocalCheckDefinition {
     LocalCheckDefinition {
         name: CHECK_NAME.to_owned(),
-        program: CHECK_PROGRAM.to_owned(),
+        program: DEFINITION_PROGRAM.to_owned(),
         args: vec!["test".to_owned()],
         timeout_secs: CHECK_TIMEOUT_SECS,
     }
@@ -1043,6 +1045,52 @@ async fn local_check_definition_ipc_rejects_invalid_input_without_overwriting() 
     )
     .await
     .expect("valid definitions preserved");
+    assert!(!listed.is_empty());
+    assert_eq!(listed, vec![definition]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_check_definition_ipc_refuses_unsupported_guest_programs_without_overwriting() {
+    let (_root, store, path) = definition_fixture(true);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&store)));
+    let definition = check_definition();
+    ngg::local_check_commands::put_local_check_definition(
+        PutLocalCheckDefinitionRequest {
+            repository_path: path.clone(),
+            definition: definition.clone(),
+        },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("seed supported check");
+    let mut rejected = 0;
+    for program in ["cargo", "other"] {
+        let error = ngg::local_check_commands::put_local_check_definition(
+            PutLocalCheckDefinitionRequest {
+                repository_path: path.clone(),
+                definition: LocalCheckDefinition {
+                    program: program.to_owned(),
+                    ..definition.clone()
+                },
+            },
+            app.state::<Arc<store::SqlStore>>(),
+        )
+        .await
+        .expect_err("unsupported guest program refused");
+        assert_eq!(error.code, ngg::error::IpcErrorCode::Validation);
+        assert!(error.message.contains(&format!("{CHECK_NAME:?}")));
+        assert!(error.message.contains(&format!("{program:?}")));
+        assert!(error.message.contains("use \"sh\" instead"));
+        rejected += 1;
+    }
+    assert!(rejected >= UNSUPPORTED_PROGRAM_CASES);
+    let listed = ngg::local_check_commands::list_local_check_definitions(
+        ListLocalCheckDefinitionsRequest { repository_path: path },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("supported definition preserved");
     assert!(!listed.is_empty());
     assert_eq!(listed, vec![definition]);
 }

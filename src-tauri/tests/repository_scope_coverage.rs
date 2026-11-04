@@ -182,8 +182,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 71;
-const TYPED_READ_COMMANDS: usize = 40;
+const READ_REGISTRY_COMMANDS: usize = 72;
+const TYPED_READ_COMMANDS: usize = 41;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
@@ -192,6 +192,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "BuildRebase",
     "ChangeToken",
     "Changelog",
+    "CherryPickInProgress",
     "CommitGraph",
     "CommitIdentity",
     "CommitPatch",
@@ -315,8 +316,8 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "remaining_conflicts",
     ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 46;
-const MUTATION_REGISTRY_VARIANTS: usize = 75;
+const MUTATION_REGISTRY_COMMANDS: usize = 50;
+const MUTATION_REGISTRY_VARIANTS: usize = 79;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -353,6 +354,10 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "RevertNoCommit",
     "ContinueRevert",
     "AbortRevert",
+    "CherryPickCommits",
+    "ContinueCherryPick",
+    "AbortCherryPick",
+    "SkipCherryPick",
     "HistoryEdit",
     "PurgeHistory",
     "UndoHistoryPurge",

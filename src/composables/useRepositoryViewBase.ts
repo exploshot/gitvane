@@ -54,7 +54,7 @@ const historyPurge = useHistoryPurgeStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, status,
   diffFiles, diffFileSummaries, workingDiffPath, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
 const {
-  integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, rebase, operation, rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected, resolveOperation, continueOperation, abortOperation, selectView,
+  integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, rebase, operation, rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected, resolveOperation, continueOperation, abortOperation, skipOperation, selectView,
 } = useRepositoryIntegration()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => repoPath.value !== null && repository.loadState === 'ready'
   && !repository.remoteEntriesLoaded && repository.remoteEntriesError === null,
@@ -570,7 +570,7 @@ return {
   retryInspection, retryDiff, refresh, repoPath, selectedSha, selectedPath, commitDiffLoadState, commitDiffError, status, diffFileSummaries, workingDiffPath, diffTarget,
   diffLoadState, diffError, stagingPending, discardConfirmation, surface, managingWorktrees, integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts,
   continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, rebase, operation, rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison,
-  toggleCommitSha, selectCommitRange, compareSelected, resolveOperation, continueOperation, abortOperation, selectView, inspectionPath, inspectionOperationPath, inspectionComparison, inspectionFiles, inspectionSelectedPath,
+  toggleCommitSha, selectCommitRange, compareSelected, resolveOperation, continueOperation, abortOperation, skipOperation, selectView, inspectionPath, inspectionOperationPath, inspectionComparison, inspectionFiles, inspectionSelectedPath,
   inspectionRow, inspectionError, inspectionLoading, submoduleEntries, submoduleIssues, submoduleTruncation, submoduleListState, submoduleListError, submodulePath, submoduleEntry, submoduleInspection, submoduleInspectState,
   submoduleInspectError, submoduleOpenable, submoduleSubtrees, submoduleSubtreeComplete, submoduleSubtreeState, submoduleSubtreeError, submoduleActionError, stashEntries, stashListState, stashListError, stashMutationError, isSaveStashPending,
   isStashActionPending, saveStash, applyStash, popStash, dropStash, stashPreviewPart, activeStashPreview, showStashPart, selectStash, statusRows, workingStats,

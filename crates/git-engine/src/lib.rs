@@ -11,6 +11,7 @@ mod branches;
 mod change_token;
 mod changelog;
 mod checkout;
+mod cherry_pick;
 #[cfg(unix)]
 mod clone_process;
 mod command_failure;
@@ -123,6 +124,10 @@ pub use change_token::get_repository_change_token;
 pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
+pub use cherry_pick::{
+    abort_cherry_pick, cherry_pick_commits, cherry_pick_in_progress, continue_cherry_pick,
+    skip_cherry_pick,
+};
 #[cfg(unix)]
 pub use clone_process::{
     CloneCancelHandle, CloneProcess, GIT_PROGRAM, STDERR_FAILURE_MARKERS, classify_clone_failure,

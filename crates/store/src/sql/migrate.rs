@@ -28,6 +28,13 @@ const MIGRATION_VERSIONS_MISMATCH: &str = "database migration versions do not ma
 
 pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
+diesel::table! {
+    #[sql_name = "__diesel_schema_migrations"]
+    migration_journal (version) {
+        version -> Text,
+    }
+}
+
 pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> {
     if !migration_table_present(connection)? && user_table_count(connection)? > 0 {
         return Err(sql_failure(
@@ -56,25 +63,41 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
     ProviderAccountRepository::verify_host_conformance(connection)
 }
 
+pub(crate) fn ensure_peer_schema_compatible(connection: &mut SqliteConnection) -> Result<()> {
+    let (applied, embedded) = peer_schema_counts(connection)?;
+    if applied != embedded {
+        return Err(Error::Migration { version_found: applied, version_expected: embedded });
+    }
+    Ok(())
+}
+
+fn peer_schema_counts(connection: &mut SqliteConnection) -> Result<(u32, u32)> {
+    let applied = migration_journal::table
+        .select(migration_journal::version)
+        .load::<String>(connection)
+        .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+        .map_err(sql_boxed_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    if applied.iter().any(|version| {
+        !embedded.iter().any(|migration| migration.name().version().to_string() == *version)
+    }) {
+        return Err(Error::PeerDatabaseNewer {
+            version_found: u32::try_from(applied.len())
+                .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?,
+            version_expected: u32::try_from(embedded.len())
+                .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?,
+        });
+    }
+    Ok((
+        u32::try_from(applied.len()).map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?,
+        u32::try_from(embedded.len()).map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?,
+    ))
+}
+
 pub(crate) fn apply_peer_migrations(connection: &mut SqliteConnection) -> Result<()> {
     if migration_table_present(connection)? {
-        let applied = connection
-            .applied_migrations()
-            .map_err(sql_boxed_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
-        let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-            .map_err(sql_boxed_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
-        if applied
-            .iter()
-            .any(|version| !embedded.iter().any(|migration| &migration.name().version() == version))
-        {
-            return Err(Error::PeerDatabaseNewer {
-                version_found: u32::try_from(applied.len())
-                    .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?,
-                version_expected: u32::try_from(embedded.len())
-                    .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?,
-            });
-        }
-        if applied.len() == embedded.len() {
+        let (applied, embedded) = peer_schema_counts(connection)?;
+        if applied == embedded {
             return ProviderAccountRepository::verify_host_conformance(connection);
         }
     }

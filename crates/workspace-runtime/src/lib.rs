@@ -19,6 +19,7 @@ pub mod ci_insights;
 pub mod conflict_agent;
 pub mod credential_settlement;
 pub mod data_dir;
+pub mod database_compatibility;
 pub mod file_hotspots;
 pub mod file_inspection;
 pub mod flow_execution;

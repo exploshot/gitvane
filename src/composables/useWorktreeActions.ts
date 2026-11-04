@@ -6,6 +6,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import { isLiveTabOwner } from '@/stores/tabScope'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { isMergeCleanupError } from '@/composables/useWorktrees'
 import type { DestructiveOperation, IpcError, IpcErrorCode } from '@/types/generated/bindings'
 
 class WorktreeActionFailure extends Error {
@@ -74,7 +75,8 @@ export function useWorktreeActions() {
     const tabId = repository.activeTabId
     const failure = await repository.openWorktreeWithNavigation(path, worktreePath,
       () => navigation.openWorktree(path, worktreePath))
-    if (failure !== null && repository.activeTabId === tabId && repository.repoPath === path) {
+    if (failure !== null && !isMergeCleanupError(failure)
+      && repository.activeTabId === tabId && repository.repoPath === path) {
       actionError.value = failure
     }
   }
@@ -88,7 +90,7 @@ export function useWorktreeActions() {
     const result = await repository.setWorktreeLock(path, worktreePath, locked)
     if (attempt !== epoch) return
     if (result.status === 'error') {
-      actionError.value = result.error
+      if (!isMergeCleanupError(result.error)) actionError.value = result.error
     } else {
       notice.value = locked ? WORKTREE_COPY.lockedNotice(worktreePath) : WORKTREE_COPY.unlockedNotice(worktreePath)
       await repository.loadWorktrees()

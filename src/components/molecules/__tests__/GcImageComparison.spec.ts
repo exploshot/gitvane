@@ -270,18 +270,19 @@ describe('GcImageComparison', () => {
     expect(wrapper.findAll('img')).toHaveLength(0)
   })
 
-  it.each(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'svg'])
-  ('previews a valid %s image even when Git supplies text hunks', async extension => {
-    const diff = { ...file(before, after, `image.${extension}`), binary: false,
-      hunks: [{ header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1,
-        newStart: 1, newLines: 1, selection: null, lines: [] }] } as DiffFile
-    const wrapper = render(diff, 'split')
-    await flushPromises()
-    expect(diff.hunks.length).toBeGreaterThan(0)
-    assertPopulation(wrapper, diff)
-    expect(wrapper.findAll('img')).toHaveLength(2)
-    expect(wrapper.emitted('unsupported')).toBeUndefined()
-  })
+  it.each(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'svg'])(
+    'previews a valid %s image even when Git supplies text hunks', async extension => {
+      const diff = { ...file(before, after, `image.${extension}`), binary: false,
+        hunks: [{ header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1,
+          newStart: 1, newLines: 1, selection: null, lines: [] }] } as DiffFile
+      const wrapper = render(diff, 'split')
+      await flushPromises()
+      expect(diff.hunks.length).toBeGreaterThan(0)
+      assertPopulation(wrapper, diff)
+      expect(wrapper.findAll('img')).toHaveLength(2)
+      expect(wrapper.emitted('unsupported')).toBeUndefined()
+    },
+  )
 
   it('requests text fallback for unsupported bytes in a png diff with hunks', async () => {
     readImageBlob.mockResolvedValue({ status: 'ok', data: { kind: 'unsupported', size: png.length } })

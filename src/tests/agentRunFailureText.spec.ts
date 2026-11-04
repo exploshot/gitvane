@@ -1,25 +1,68 @@
 import { describe, expect, it } from 'vitest'
 import runtimeSource from '../../crates/shared-types/src/agent_runtime.rs?raw'
 import runErrorSource from '../../crates/shared-errors/src/agent_run.rs?raw'
+import toolingErrorSource from '../../crates/shared-errors/src/agent_tooling.rs?raw'
 import {
   AGENT_RUN_COPY, AGENT_RUN_FAILURE_CODES, AGENT_RUN_FAILURE_STAGES,
-  AGENT_RUN_OUTPUT_INVALID_COPY, agentRunFailureText,
+  AGENT_RUN_OUTPUT_INVALID_COPY, agentRunFailureText, agentStreamRejectionReason,
+  agentToolingRejectionReason,
 } from '@/constants/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 
 type AgentRunOutputInvalidCause = Extract<NonNullable<AgentRun['failure']>, { outputInvalid: unknown }>['outputInvalid']['cause']
+type AgentToolingRejection = Extract<AgentRunOutputInvalidCause, { cliRecordRejected: unknown }>['cliRecordRejected']['rejection']
+type AgentStreamRejection = Extract<AgentToolingRejection, { streamRejected: unknown }>['streamRejected']['cause']
 
-const EXPECTED_RUN_FAILURES = 49
+const EXPECTED_RUN_FAILURES = 51
 const EXPECTED_OUTPUT_INVALID_CAUSES = 14
+const EXPECTED_TOOLING_REJECTIONS = 13
+const EXPECTED_STREAM_REJECTIONS = 11
+const CLI_EVENT_DIGEST_BYTES = 32
+const CLI_EVENT_DIGEST: Extract<AgentStreamRejection, { unknownEvent: unknown }>['unknownEvent']['sha256'] = [
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+]
 const OUTPUT_INVALID_SHA256 = 'a'.repeat(64)
 const OUTPUT_INVALID_HOST = 'api.example.test'
 const OUTPUT_INVALID_DROPPED_BYTES = 17
+const STREAM_REJECTION_CASES: Readonly<Record<string, readonly [AgentStreamRejection, string]>> = {
+  recordSize: ['recordSize', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.recordSize],
+  recordNotJson: ['recordNotJson', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.recordNotJson],
+  streamLimit: ['streamLimit', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.streamLimit],
+  field: [{ field: { record: 'threadStarted', field: 'type' } }, AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.field],
+  outOfRange: [{ outOfRange: { record: 'threadStarted', field: 'type' } }, AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.outOfRange],
+  transition: [{ transition: { record: 'threadStarted', transition: 'beforeStart' } }, AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.transition],
+  eventCount: [{ eventCount: { record: 'threadStarted' } }, AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.eventCount],
+  ending: [{ ending: { ending: 'notStarted' } }, AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.ending],
+  sessionMissing: ['sessionMissing', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.sessionMissing],
+  resumeWithoutLimit: ['resumeWithoutLimit', AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.resumeWithoutLimit],
+  unknownEvent: [{ unknownEvent: { sha256: CLI_EVENT_DIGEST } },
+    AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.unknownEvent],
+}
+const TOOLING_REJECTION_CASES = {
+  denied: ['denied', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.denied],
+  staleGrant: ['staleGrant', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.staleGrant],
+  timedOut: ['timedOut', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.timedOut],
+  cancelled: ['cancelled', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.cancelled],
+  rejectedResult: ['rejectedResult', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.rejectedResult],
+  pathRejected: ['pathRejected', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.pathRejected],
+  modelRejected: ['modelRejected', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.modelRejected],
+  modelUnavailable: ['modelUnavailable', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.modelUnavailable],
+  limitExceeded: ['limitExceeded', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.limitExceeded],
+  protocolRejected: ['protocolRejected', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.protocolRejected],
+  streamRejected: [{ streamRejected: { cause: 'recordNotJson' } },
+    `${AGENT_RUN_OUTPUT_INVALID_COPY.streamRejected}: ${AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.recordNotJson}`],
+  serverActivationRejected: ['serverActivationRejected', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.serverActivationRejected],
+  serverLaunchRejected: ['serverLaunchRejected', AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.serverLaunchRejected],
+} as const satisfies Readonly<Record<string, readonly [AgentToolingRejection, string]>>
 const OUTPUT_INVALID_CASES = {
   textBudget: ['textBudget', AGENT_RUN_OUTPUT_INVALID_COPY.textBudget],
   stderrBudget: ['stderrBudget', AGENT_RUN_OUTPUT_INVALID_COPY.stderrBudget],
   cliRecordTooLarge: ['cliRecordTooLarge', AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordTooLarge],
-  cliRecordRejected: [{ cliRecordRejected: { rejection: 'streamRejected' } },
-    `${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections.streamRejected}.`],
+  cliRecordRejected: [{ cliRecordRejected: { rejection: { streamRejected: { cause: 'recordNotJson' } } } },
+    `${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${TOOLING_REJECTION_CASES.streamRejected[1]}.`],
   cliEventUnknown: [{ cliEventUnknown: { sha256: OUTPUT_INVALID_SHA256 } },
     AGENT_RUN_OUTPUT_INVALID_COPY.cliEventUnknown(OUTPUT_INVALID_SHA256)],
   cliRecordMalformed: ['cliRecordMalformed', AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordMalformed],
@@ -93,6 +136,8 @@ const EXPECTED_FAILURE_TEXT = {
   inboxProtocolRejected: ['running', 'inboxProtocolRejected'],
   runnerLost: ['running', 'runnerLost'],
   runnerFailed: ['running', 'runnerFailed'],
+  runnerHostRejected: ['running', 'runnerHostRejected'],
+  runnerStageFailed: ['running', 'runnerStageFailed'],
   runnerExitCode: ['running', 'runnerFailed'],
   outputInvalid: ['running', 'outputInvalid'],
   egressSocketStalled: ['running', 'egressSocketStalled'],
@@ -223,6 +268,8 @@ function rustEnumCodes(source: string, enumName: string): string[] {
 describe('agent run failure text', () => {
   const codes = rustEnumCodes(runtimeSource, 'RunFailure')
   const outputInvalidCodes = rustEnumCodes(runErrorSource, 'AgentRunOutputInvalidCause')
+  const toolingRejectionCodes = rustEnumCodes(toolingErrorSource, 'AgentToolingRejection')
+  const streamRejectionCodes = rustEnumCodes(toolingErrorSource, 'AgentStreamRejection')
 
   it('covers every Rust RunFailure variant with a stage', () => {
     expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
@@ -236,7 +283,7 @@ describe('agent run failure text', () => {
     for (const code of codes) {
       const [stage, cause] = EXPECTED_FAILURE_TEXT[code as keyof typeof EXPECTED_FAILURE_TEXT]
       if (code === 'agentCliExited') {
-        const failure = { agentCliExited: { code: 1, diagnostic: 'CLI failed', relayReason: 'eof' } } as AgentRun['failure']
+        const failure: AgentRun['failure'] = { agentCliExited: { code: 1, diagnostic: 'CLI failed', stderrTail: null, relayReason: 'eof' } }
         expect(agentRunFailureText(failure, 'failed'))
           .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.agentCliExited} 1: CLI failed`)
         continue
@@ -244,6 +291,30 @@ describe('agent run failure text', () => {
       if (code === 'stagedBundleMismatch') {
         expect(agentRunFailureText(STAGED_MISMATCH_FAILURE, 'failed'), code)
           .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${STAGED_MISMATCH_TEXT}`)
+        continue
+      }
+      if (code === 'inboxRelayExited') {
+        expect(agentRunFailureText({ inboxRelayExited: { reason: 'eof' } }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.inboxRelayExited}`)
+        continue
+      }
+      if (code === 'runnerStageFailed') {
+        expect(agentRunFailureText({ runnerStageFailed: { stage: 'shareRevalidation' } }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.runnerStageFailed('shareRevalidation')}`)
+        continue
+      }
+      if (code === 'runnerHostRejected') {
+        const failure: AgentRun['failure'] = {
+          runnerHostRejected: {
+            cause: {
+              operation: 'scan', phase: 'shareRevalidation', predicate: 'singleLink',
+              relativePath: [], pathTruncated: false, source: { refused: 'unsafeWorktree' },
+              osError: null, observed: null, expected: null, expectedTypes: [],
+            },
+          },
+        }
+        expect(agentRunFailureText(failure, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.runnerHostRejected('shareRevalidation', 'scan', 'singleLink')}`)
         continue
       }
       if (code === 'runnerExitCode') {
@@ -273,11 +344,35 @@ describe('agent run failure text', () => {
     }
   })
 
+  it('names every tooling rejection and its stream cause', () => {
+    expect(CLI_EVENT_DIGEST).toHaveLength(CLI_EVENT_DIGEST_BYTES)
+    expect(toolingRejectionCodes).toHaveLength(EXPECTED_TOOLING_REJECTIONS)
+    expect(Object.keys(TOOLING_REJECTION_CASES)).toHaveLength(EXPECTED_TOOLING_REJECTIONS)
+    expect([...toolingRejectionCodes].sort()).toEqual(Object.keys(TOOLING_REJECTION_CASES).sort())
+    for (const code of toolingRejectionCodes) {
+      const [rejection, text] = TOOLING_REJECTION_CASES[code as keyof typeof TOOLING_REJECTION_CASES]
+      expect(agentToolingRejectionReason(rejection), code).toBe(text)
+    }
+
+    expect(streamRejectionCodes).toHaveLength(EXPECTED_STREAM_REJECTIONS)
+    expect(Object.keys(STREAM_REJECTION_CASES)).toHaveLength(EXPECTED_STREAM_REJECTIONS)
+    expect([...streamRejectionCodes].sort()).toEqual(Object.keys(STREAM_REJECTION_CASES).sort())
+    for (const code of streamRejectionCodes) {
+      const [cause, text] = STREAM_REJECTION_CASES[code as keyof typeof STREAM_REJECTION_CASES]
+      expect(agentStreamRejectionReason(cause), code).toBe(text)
+    }
+  })
+
   it('names the typed cause and stage for admission and runner loss', () => {
     expect(agentRunFailureText('admission' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.admission}: ${AGENT_RUN_COPY.admission}`)
     expect(agentRunFailureText('runnerLost' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerLost}`)
+  })
+
+  it('uses generic text for an unknown run failure', () => {
+    expect(agentRunFailureText('notAFailureCode' as AgentRun['failure'], 'failed'))
+      .toBe(AGENT_RUN_COPY.runFailed)
   })
 
   it('describes isolation refusal without attributing it to a microVM', () => {

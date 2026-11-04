@@ -280,6 +280,8 @@ export const AGENT_RUN_COPY = {
   userLayerBaseIncompatible: 'The user layer is incompatible with the base image.',
   runnerLost: 'The agent runner was lost.',
   runnerFailed: 'The agent runner failed.',
+  runnerHostRejected: (phase: string, operation: string, predicate: string) =>
+    `The host rejected the agent runner at ${phase}: ${operation} (${predicate}).`,
   runnerExitCode: (code: number) => `The agent runner exited with code ${code}.`,
   runnerStageFailed: (stage: string) => `The agent runner failed at ${stage}.`,
   outputInvalid: 'The agent output is invalid.',
@@ -388,6 +390,7 @@ export const AGENT_RUN_OUTPUT_INVALID_COPY = {
   stderrBudget: 'Stderr exceeds the text budget.',
   cliRecordTooLarge: 'A CLI record exceeds the record size limit.',
   cliRecordRejected: 'A CLI record was rejected',
+  streamRejected: 'agent tool stream was rejected',
   cliEventUnknown: (sha256: string) => `A CLI event is unknown (SHA-256 ${sha256}).`,
   cliRecordMalformed: 'A CLI record is malformed.',
   guestOutputTruncated: (droppedBytes: number) => `Guest output was truncated by ${droppedBytes} bytes.`,
@@ -409,19 +412,54 @@ export const AGENT_RUN_OUTPUT_INVALID_COPY = {
     modelUnavailable: 'agent tool model is unavailable',
     limitExceeded: 'agent tool limit was exceeded',
     protocolRejected: 'agent tool protocol was rejected',
-    streamRejected: 'agent tool stream was rejected',
     serverActivationRejected: 'agent tool server activation was rejected',
     serverLaunchRejected: 'agent tool server launch was rejected',
+  },
+  streamRejections: {
+    recordSize: 'a stream record is empty or exceeds its size limit',
+    recordNotJson: 'a stream record is not valid JSON',
+    streamLimit: 'the stream exceeds its record or byte limit',
+    field: 'a stream record has a missing or invalid field',
+    outOfRange: 'a stream record field is out of range',
+    transition: 'a stream record arrived in an invalid sequence',
+    eventCount: 'a stream record does not map to exactly one event',
+    ending: 'the stream ended in an invalid state',
+    sessionMissing: 'the stream has no session',
+    resumeWithoutLimit: 'resume was requested without a pending account limit',
+    unknownEvent: 'the stream contains an unknown event',
   },
 } as const
 
 type AgentRunOutputInvalidCause = Extract<NonNullable<AgentRun['failure']>, { outputInvalid: unknown }>['outputInvalid']['cause']
+type AgentToolingRejection = Extract<AgentRunOutputInvalidCause, { cliRecordRejected: unknown }>['cliRecordRejected']['rejection']
+type AgentStreamRejection = Extract<AgentToolingRejection, { streamRejected: unknown }>['streamRejected']['cause']
+
+export function agentStreamRejectionReason(cause: AgentStreamRejection): string {
+  if (typeof cause === 'string') return AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections[cause]
+  if ('field' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.field
+  if ('outOfRange' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.outOfRange
+  if ('transition' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.transition
+  if ('eventCount' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.eventCount
+  if ('ending' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.ending
+  if ('unknownEvent' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.unknownEvent
+  const unhandled: never = cause
+  return unhandled
+}
+
+export function agentToolingRejectionReason(rejection: AgentToolingRejection): string {
+  if (typeof rejection === 'string') return AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections[rejection]
+  if ('streamRejected' in rejection) {
+    return `${AGENT_RUN_OUTPUT_INVALID_COPY.streamRejected}: ${agentStreamRejectionReason(rejection.streamRejected.cause)}`
+  }
+  const unhandled: never = rejection
+  return unhandled
+}
 
 export function agentRunOutputInvalidReason(cause: AgentRunOutputInvalidCause): string {
   if (typeof cause === 'object') {
     if ('cliRecordRejected' in cause) {
       const rejection = cause.cliRecordRejected.rejection
-      const text = AGENT_RUN_OUTPUT_INVALID_COPY.toolingRejections[rejection]
+      const text = agentToolingRejectionReason(rejection)
       return `${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${text}.`
     }
     if ('cliEventUnknown' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.cliEventUnknown(cause.cliEventUnknown.sha256)
@@ -429,9 +467,10 @@ export function agentRunOutputInvalidReason(cause: AgentRunOutputInvalidCause): 
     if ('egressDenied' in cause) return AGENT_RUN_OUTPUT_INVALID_COPY.egressDenied(cause.egressDenied.host)
   } else {
     const text = AGENT_RUN_OUTPUT_INVALID_COPY[cause]
-    if (typeof text === 'string') return text
+    return text
   }
-  return AGENT_RUN_COPY.outputInvalid
+  const unhandled: never = cause
+  return unhandled
 }
 
 export const AGENT_RUN_FAILURE_STAGES = {
@@ -445,7 +484,9 @@ export const AGENT_RUN_FAILURE_STAGES = {
   worktree: 'Worktree check failed',
 } as const
 export type AgentRunFailureStage = keyof typeof AGENT_RUN_FAILURE_STAGES
-const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureStage>> = {
+type FailureCode<Failure> = Failure extends string ? Failure : keyof Failure
+type AgentRunFailureCode = FailureCode<NonNullable<AgentRun['failure']>>
+const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<AgentRunFailureCode, AgentRunFailureStage>> = {
   admission: 'admission', isolationUnavailable: 'preflight',
   modelRequired: 'preflight', subscriptionRefreshFailed: 'preflight', modelUnavailable: 'preflight',
   invalidRequest: 'preflight', outputUnread: 'preflight',
@@ -463,34 +504,46 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
   sessionUnavailable: 'session', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
   inboxRelayExited: 'running', agentCliExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
-  runnerFailed: 'running', runnerExitCode: 'running', runnerStageFailed: 'running', outputInvalid: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
+  runnerFailed: 'running', runnerHostRejected: 'running', runnerExitCode: 'running', runnerStageFailed: 'running', outputInvalid: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
   stopUnconfirmed: 'stopping', persistence: 'saving',
 }
 export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CODE)
 
+function isAgentRunFailureCode(code: string): code is AgentRunFailureCode {
+  return Object.prototype.hasOwnProperty.call(AGENT_RUN_FAILURE_STAGE_BY_CODE, code)
+}
+
 export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRun['state']): string | null {
+  if (failure === null) return null
   const cause = agentRunUnavailableReason(failure)
   if (cause === null) return null
-  const code = agentRunFailureCode(failure) ?? ''
+  const code = agentRunFailureCode(failure)
+  if (code === null || !isAgentRunFailureCode(code)) return cause
   const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
     ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[code]
-  return stage === undefined ? cause : AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
+  return AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
 }
 
 export type AgentRecordedLogPhase = 'loading' | 'ready' | 'unavailable' | 'empty'
 
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
-  const value: unknown = failure
-  if (typeof value === 'object' && value !== null) {
-    if ('agentCliExited' in value && typeof value.agentCliExited === 'object' && value.agentCliExited !== null) {
-      const exit = value.agentCliExited as Record<string, unknown>
+  if (typeof failure === 'object') {
+    if ('agentCliExited' in failure) {
+      const exit = failure.agentCliExited
       const code = typeof exit.code === 'number' && Number.isInteger(exit.code) && exit.code !== 0 ? exit.code : null
       const diagnostic = typeof exit.diagnostic === 'string' ? exit.diagnostic : null
       if (code === null) return AGENT_RUN_COPY.runFailed
       return `${AGENT_RUN_COPY.agentCliExited} ${code}${diagnostic ? `: ${diagnostic}` : '.'}`
     }
-    if ('inboxRelayExited' in value) return AGENT_RUN_COPY.inboxRelayExited
+    if ('inboxRelayExited' in failure) return AGENT_RUN_COPY.inboxRelayExited
+    if ('runnerHostRejected' in failure) {
+      const cause = failure.runnerHostRejected.cause
+      return AGENT_RUN_COPY.runnerHostRejected(cause.phase, cause.operation, cause.predicate)
+    }
+  }
+  if (typeof failure === 'string' && !Object.prototype.hasOwnProperty.call(AGENT_RUN_FAILURE_STAGE_BY_CODE, failure)) {
+    return AGENT_RUN_COPY.runFailed
   }
   if (typeof failure === 'object' && 'stagedBundleMismatch' in failure) {
     const mismatch = failure.stagedBundleMismatch
@@ -505,7 +558,7 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
   if (typeof failure === 'object' && 'outputInvalid' in failure) {
     return agentRunOutputInvalidReason(failure.outputInvalid.cause)
   }
-  switch (String(failure)) {
+  switch (failure) {
     case 'modelRequired': return AGENT_RUN_COPY.modelRequired
     case 'subscriptionRefreshFailed': return AGENT_RUN_COPY.subscriptionRefreshFailed
     case 'modelUnavailable': return AGENT_RUN_COPY.modelUnavailable
@@ -543,7 +596,6 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'leaseOccupied': return AGENT_RUN_COPY.leaseOccupied
     case 'leaseFenced': return AGENT_RUN_COPY.leaseFenced
     case 'inboxRelayUnavailable': return AGENT_RUN_COPY.inboxRelayUnavailable
-    case 'inboxRelayExited': return AGENT_RUN_COPY.inboxRelayExited
     case 'userLayerBaseIncompatible': return AGENT_RUN_COPY.userLayerBaseIncompatible
     case 'runnerLost': return AGENT_RUN_COPY.runnerLost
     case 'runnerFailed': return AGENT_RUN_COPY.runnerFailed
@@ -551,7 +603,10 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'limitAttemptsExhausted': return AGENT_RUN_COPY.limitAttemptsExhausted
     case 'stopUnconfirmed': return AGENT_RUN_COPY.stopUnconfirmed
     case 'persistence': return AGENT_RUN_COPY.persistence
-    default: return AGENT_RUN_COPY.runFailed
+    default: {
+      const unhandled: never = failure
+      return unhandled
+    }
   }
 }
 

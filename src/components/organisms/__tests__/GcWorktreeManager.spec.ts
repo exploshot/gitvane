@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
+import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
@@ -23,7 +24,7 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeDraft } from '@/stores/repository'
-import type { AgentWorktreeLease, DestructiveOperation, OperationConsequence, RepositoryStatus, Worktree } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, DestructiveOperation, OperationConsequence, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
@@ -95,7 +96,7 @@ beforeEach(() => {
   commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
     const worktree = records.find((record) => record.path === path)
     if (worktree === undefined) throw new Error('Missing test record')
-    return { status: 'ok', data: { worktree, isCurrent: path === current.path, status } }
+    return { status: 'ok', data: { worktree, cleanupRecovery: [], isCurrent: path === current.path, status } }
   })
   commands.getWorktreeStates.mockImplementation(async (repo: string, paths: string[]) => ({
     status: 'ok', data: await Promise.all(paths.map(async path => {
@@ -105,14 +106,15 @@ beforeEach(() => {
         : { path, state: result.data, error: null }
     })),
   }))
-  commands.addWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
-  commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
-  commands.removeWorktreeRegistration.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
+  commands.addWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, cleanupRecovery: [], isCurrent: false, status } })
+  commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, cleanupRecovery: [], isCurrent: false, status } })
+  commands.removeWorktreeRegistration.mockResolvedValue({ status: 'ok', data: { worktree: linked, cleanupRecovery: [], isCurrent: false, status } })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: {
+    cleanupRecovery: [],
     prunedRegistrations: [prunable], recoveredStagedPaths: [], unrecoveredStagedPaths: [], stagedPathOutcomes: [],
   } })
-  commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: locked, isCurrent: false, status } })
-  commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
+  commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: locked, cleanupRecovery: [], isCurrent: false, status } })
+  commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: linked, cleanupRecovery: [], isCurrent: false, status } })
   commands.previewDestructiveOperation.mockImplementation((_repo: string, operation: DestructiveOperation) =>
     Promise.resolve({ status: 'ok', data: consequenceFor(operation) }))
   commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
@@ -176,7 +178,7 @@ it('shows an unreadable linked worktree without a message or toast', async () =>
   commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
     const worktree = path === linked.path ? unavailable : records.find(record => record.path === path)
     if (worktree === undefined) throw new Error('Missing test record')
-    return { status: 'ok', data: { worktree, isCurrent: path === current.path, status } }
+    return { status: 'ok', data: { worktree, cleanupRecovery: [], isCurrent: path === current.path, status } }
   })
 
   const { wrapper } = await mountManager()
@@ -200,11 +202,11 @@ it('unlocks a permission-denied worktree and confirms registration-only removal'
   commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
     const worktree = path === locked.path ? active : records.find(record => record.path === path)
     if (worktree === undefined) throw new Error('Missing test record')
-    return { status: 'ok', data: { worktree, isCurrent: path === current.path, status } }
+    return { status: 'ok', data: { worktree, cleanupRecovery: [], isCurrent: path === current.path, status } }
   })
   commands.setWorktreeLock.mockImplementationOnce(async () => {
     active = unlocked
-    return { status: 'ok', data: { worktree: unlocked, isCurrent: false, status } }
+    return { status: 'ok', data: { worktree: unlocked, cleanupRecovery: [], isCurrent: false, status } }
   })
   const { wrapper } = await mountManager()
   const row = wrapper.get(`[data-worktree-path="${locked.path}"]`)
@@ -451,7 +453,7 @@ describe('GcWorktreeManager', () => {
       if (path === linked.path) return { status: 'error', error: failure }
       const worktree = records.find((record) => record.path === path)
       if (worktree === undefined) throw new Error('Missing test record')
-      return { status: 'ok', data: { worktree, isCurrent: path === current.path, status } }
+      return { status: 'ok', data: { worktree, cleanupRecovery: [], isCurrent: path === current.path, status } }
     })
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, WORKTREE_COPY.open).trigger('click')
@@ -773,10 +775,48 @@ describe('GcWorktreeManager', () => {
     expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
   })
 
+  it('warns about cleanup recovery after removing a worktree with its branch', async () => {
+    const recovery = {
+      path: '/repo/stale journal', status: 'requiresAttention', errorCode: 'merge_cleanup_recovery',
+      detail: 'Invalid journal', recoveryCommand: ['gv', '--repo', '/repo with space', 'worktree', 'prune'],
+    }
+    commands.removeWorktreeWithBranch.mockResolvedValueOnce({ status: 'ok', data: {
+      worktree: linked, cleanupRecovery: [recovery], isCurrent: false, status,
+    } })
+    const { wrapper } = await mountManager()
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+
+    const warnings = useMessagesStore().items.filter(item => item.severity === 'warning' && item.text.includes(recovery.path))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.text).toContain("'gv' '--repo' '/repo with space' 'worktree' 'prune'")
+    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
+  })
+
+  it('keeps published merge cleanup failures out of the removal confirmation error', async () => {
+    const error = { code: 'merge_cleanup_recovery', message: 'Merge cleanup needs attention' }
+    commands.removeWorktreeWithBranch.mockResolvedValueOnce({ status: 'error', error })
+    const { wrapper } = await mountManager()
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.getComponent(GcDestructiveConfirmation).props('error')).toBeNull()
+    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(true)
+    const messages = useMessagesStore().items.filter(item => item.text === error.message)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.failure?.code).toBe(error.code)
+  })
+
   it('keeps a confirmed removal result with its originating repository tab', async () => {
     const { wrapper, store } = await mountTabbedManager()
     const refresh = vi.spyOn(store, 'loadWorktrees').mockResolvedValue()
-    let finishRemoval: ((result: { status: 'ok'; data: { worktree: Worktree; isCurrent: boolean; status: RepositoryStatus } }) => void) | undefined
+    let finishRemoval: ((result: { status: 'ok'; data: WorktreeState }) => void) | undefined
     commands.removeWorktreeWithBranch.mockReturnValueOnce(new Promise(resolve => { finishRemoval = resolve }))
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
@@ -784,7 +824,7 @@ describe('GcWorktreeManager', () => {
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await nextTick()
     store.activateTab('tab-b')
-    finishRemoval?.({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
+    finishRemoval?.({ status: 'ok', data: { worktree: linked, cleanupRecovery: [], isCurrent: false, status } })
     await flushPromises()
 
     expect(refresh.mock.calls).toEqual([[], ['tab-a']])
@@ -951,7 +991,9 @@ describe('GcWorktreeManager', () => {
     for (let index = 0; index < leaseWaitResponses; index += 1) {
       commands.setWorktreeLock.mockResolvedValueOnce({ status: 'error', error: occupiedRefusal })
     }
-    commands.setWorktreeLock.mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.setWorktreeLock.mockResolvedValueOnce({ status: 'ok', data: {
+      worktree: locked, cleanupRecovery: [], isCurrent: false, status,
+    } })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { wrapper, pinia } = await mountManager()
     const messages = useMessagesStore(pinia)

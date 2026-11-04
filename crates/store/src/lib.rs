@@ -248,7 +248,8 @@ pub use sql::network_mount::{
     require_local_macos_filesystem,
 };
 pub use sql::programme::{
-    delete_programme, list_programmes, load_programme, save_programme, save_programme_at_revision,
+    delete_programme, list_programmes, load_programme, refresh_programme_content_hashes,
+    save_programme_at_revision,
 };
 pub use sql::review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,

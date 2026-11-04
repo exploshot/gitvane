@@ -54,6 +54,19 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
     assert_eq!(ipc.code, IpcErrorCode::MicroVmUserLayerBaseIncompatible);
 }
 
+#[test]
+fn stale_programme_revision_keeps_a_typed_conflict_code() {
+    let failure = Error::ProgrammeRevisionStale {
+        programme_id: "programme".to_owned(),
+        expected_revision: Some(1),
+        actual_revision: Some(2),
+    };
+    assert_eq!(failure.code(), "programme_revision_stale");
+    assert_eq!(failure.class(), shared_errors::ErrorClass::Conflict);
+    let ipc = IpcError::from(failure);
+    assert_eq!(ipc.code, IpcErrorCode::ProgrammeRevisionStale);
+}
+
 const FILTERED_PATH_COUNT: usize = 1;
 const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 32;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;

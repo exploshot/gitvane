@@ -258,6 +258,14 @@ pub enum Error {
     PreviewDraftStale,
     #[error("preview proposal changed since it was reviewed")]
     PreviewProposalStale,
+    #[error(
+        "programme {programme_id} changed since revision {expected_revision:?}; current revision {actual_revision:?}"
+    )]
+    ProgrammeRevisionStale {
+        programme_id: String,
+        expected_revision: Option<i64>,
+        actual_revision: Option<i64>,
+    },
     #[error("{reason}")]
     HistoryIndexRetry { reason: HistoryIndexRetry },
     #[error("microVM refused at {stage}: {reason}")]

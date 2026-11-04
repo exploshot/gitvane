@@ -5651,6 +5651,7 @@ dependencies = [
  "diesel",
  "diesel_migrations",
  "getrandom 0.3.4",
+ "jiff",
  "libc",
  "proc-macro2",
  "redb",

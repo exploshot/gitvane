@@ -10,7 +10,9 @@ use shared_types::programme::{
     ProgrammeQuestionState, ProgrammeQuestionTransitionRequest, ProgrammeSnapshot,
     ProgrammeSuggestionResolution, ProgrammeSuggestionResolutionRequest,
 };
-use store::{SqlStore, load_programme, save_programme_at_revision};
+use store::{
+    SqlStore, load_programme, refresh_programme_content_hashes, save_programme_at_revision,
+};
 
 const MAX_PROMPT_BYTES: usize = 4_096;
 const MAX_OPTION_BYTES: usize = 1_024;
@@ -238,6 +240,7 @@ pub fn set_agent_questions_enabled(
         counts: question_counts(&snapshot),
         revision: snapshot.programme.revision,
     };
+    refresh_programme_content_hashes(&mut snapshot)?;
     save_programme_at_revision(store, snapshot, request.expected_revision)?;
     Ok(listed)
 }
@@ -259,71 +262,6 @@ fn refresh_status(snapshot: &mut ProgrammeSnapshot, pr_id: Option<&str>) {
     }
 }
 
-fn refresh_hashes(snapshot: &mut ProgrammeSnapshot, pr_id: Option<&str>) -> Result<()> {
-    if let Some(pr_id) = pr_id {
-        let mut questions: Vec<_> = snapshot
-            .questions
-            .iter()
-            .filter(|question| {
-                question.pr_id.as_deref() == Some(pr_id)
-                    && matches!(
-                        question.state,
-                        ProgrammeQuestionState::Open | ProgrammeQuestionState::Answered
-                    )
-            })
-            .collect();
-        questions.sort_by(|left, right| left.id.cmp(&right.id));
-        let mut decisions: Vec<_> = snapshot
-            .decisions
-            .iter()
-            .filter(|decision| questions.iter().any(|question| question.id == decision.question_id))
-            .map(|decision| (&decision.question_id, &decision.option_id, &decision.note))
-            .collect();
-        decisions.sort_by(|left, right| left.0.cmp(right.0));
-        let mut dependencies: Vec<_> = snapshot
-            .dependencies
-            .iter()
-            .filter(|edge| edge.from_pr_id == pr_id || edge.to_pr_id == pr_id)
-            .collect();
-        dependencies.sort_by(|left, right| {
-            (&left.from_pr_id, &left.to_pr_id).cmp(&(&right.from_pr_id, &right.to_pr_id))
-        });
-        let pr = snapshot
-            .prs
-            .iter_mut()
-            .find(|pr| pr.id == pr_id)
-            .ok_or_else(|| refused(ProgrammeRejection::PullRequestNotFound))?;
-        let checks: Vec<_> = pr
-            .verify_checks
-            .iter()
-            .map(|check| (&check.id, &check.label, check.where_to_run))
-            .collect();
-        pr.content_hash =
-            digest(&(&pr.title, &pr.steps, checks, questions, decisions, dependencies))?;
-    }
-    let mut pr_hashes: Vec<_> = snapshot.prs.iter().map(|pr| (&pr.id, &pr.content_hash)).collect();
-    pr_hashes.sort_by(|left, right| left.0.cmp(right.0));
-    let mut programme_questions: Vec<_> = snapshot
-        .questions
-        .iter()
-        .filter(|question| {
-            question.pr_id.is_none()
-                && matches!(
-                    question.state,
-                    ProgrammeQuestionState::Open | ProgrammeQuestionState::Answered
-                )
-        })
-        .collect();
-    programme_questions.sort_by(|left, right| left.id.cmp(&right.id));
-    snapshot.programme.content_hash = digest(&(
-        &snapshot.programme.title,
-        pr_hashes,
-        programme_questions,
-        &snapshot.dependencies,
-    ))?;
-    Ok(())
-}
-
 fn commit(
     store: &SqlStore,
     mut snapshot: ProgrammeSnapshot,
@@ -339,16 +277,22 @@ fn commit(
         .questions
         .iter()
         .find(|question| question.id == question_id)
-        .ok_or_else(|| refused(ProgrammeRejection::QuestionNotFound))?
-        .clone();
+        .ok_or_else(|| refused(ProgrammeRejection::QuestionNotFound))?;
+    let pr_id = question.pr_id.clone();
     if material_changed {
-        refresh_status(&mut snapshot, question.pr_id.as_deref());
-        refresh_hashes(&mut snapshot, question.pr_id.as_deref())?;
+        refresh_status(&mut snapshot, pr_id.as_deref());
     }
+    refresh_programme_content_hashes(&mut snapshot)?;
     snapshot.programme.revision = expected_revision
         .checked_add(1)
         .ok_or_else(|| refused(ProgrammeRejection::StaleRevision))?;
     snapshot.programme.updated_at_ms = now_ms.max(snapshot.programme.updated_at_ms);
+    let question = snapshot
+        .questions
+        .iter()
+        .find(|question| question.id == question_id)
+        .ok_or_else(|| refused(ProgrammeRejection::QuestionNotFound))?
+        .clone();
     let decision =
         snapshot.decisions.iter().find(|decision| decision.question_id == question_id).cloned();
     let (pr_content_hash, repository_state) = match question.pr_id.as_deref() {

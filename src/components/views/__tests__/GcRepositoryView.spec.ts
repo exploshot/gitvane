@@ -1383,7 +1383,7 @@ describe('GcRepositoryView', () => {
     commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
     await flushPromises()
     useMessagesStore(pinia).clear()
-    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree: tree, isCurrent: false,
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree: tree, cleanupRecovery: [], isCurrent: false,
       status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
       .mockResolvedValueOnce({ status: 'ok', data: { invalid: true } })
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
@@ -1401,7 +1401,7 @@ describe('GcRepositoryView', () => {
     const { store, wrapper, pinia } = mountView()
     await flushPromises()
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
-    const state = { worktree: tree, isCurrent: false,
+    const state = { worktree: tree, cleanupRecovery: [], isCurrent: false,
       status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
     store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state, error: null }],
       commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
@@ -1474,7 +1474,7 @@ describe('GcRepositoryView', () => {
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
       worktree: tree,
-      isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
+      cleanupRecovery: [], isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
     } })
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     await flushPromises()
@@ -2226,7 +2226,7 @@ describe('repository view tab round trips', () => {
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
     commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code: 'worktree', message: 'Inspection failed' } })
-      .mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, isCurrent: false,
+      .mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, cleanupRecovery: [], isCurrent: false,
         status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
@@ -2268,7 +2268,7 @@ describe('repository view tab round trips', () => {
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
     store.$patch({ worktreeLoadState: 'error' })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
-    resolveState({ status: 'ok', data: { worktree: tree, isCurrent: false,
+    resolveState({ status: 'ok', data: { worktree: tree, cleanupRecovery: [], isCurrent: false,
       status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
     await flushPromises()
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/linked')
@@ -2373,7 +2373,7 @@ describe('repository view tab round trips', () => {
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
-    commands.getWorktreeState.mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, isCurrent: false,
+    commands.getWorktreeState.mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, cleanupRecovery: [], isCurrent: false,
       status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [{ path: 'after.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] } } })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })
     commands.getDiffFile.mockResolvedValue({ status: 'ok', data: retainedFile })
@@ -2604,7 +2604,7 @@ it('waits for reloaded worktree rows before applying a pending inspection restor
   expect(wrapper.find('[data-ui="empty-state"]').exists()).toBe(true)
   expect(repository.repoPath).toBe('/restore-repo')
 
-  commands.getWorktreeState.mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, isCurrent: false,
+  commands.getWorktreeState.mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, cleanupRecovery: [], isCurrent: false,
     status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   repository.$patch({ loadState: 'ready', worktreeLoadState: 'ready', worktreeRows: [row] })
@@ -2646,7 +2646,7 @@ it('keeps the active worktree inspection through a same-tab repository reload', 
   const repository = useRepositoryStore(pinia)
   const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha,
     locked: false, lockReason: null, prunable: false }
-  const row = { worktree: tree, state: { worktree: tree, isCurrent: false,
+  const row = { worktree: tree, state: { worktree: tree, cleanupRecovery: [], isCurrent: false,
     status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }, error: null }
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [retainedFile] })
   commands.getDiffFile.mockResolvedValue({ status: 'ok', data: retainedFile })
@@ -3167,7 +3167,7 @@ describe('remote worktree inspection and submodule coherence', () => {
     const tree = { path, branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     const { store, wrapper } = mountView()
     await flushPromises()
-    const state = { worktree: tree, isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
+    const state = { worktree: tree, cleanupRecovery: [], isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
     commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [tree] })
     commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: state })
     commands.getWorktreeStates.mockResolvedValue({ status: 'ok', data: [{ path, state: null, error: null }] })
@@ -3204,7 +3204,7 @@ describe('remote worktree inspection and submodule coherence', () => {
       repoPath: PARENT_ENDPOINT,
       worktreeRows: [{
         worktree: remoteTree,
-        state: { worktree: remoteTree, isCurrent: false, status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [] } },
+        state: { worktree: remoteTree, cleanupRecovery: [], isCurrent: false, status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [] } },
         error: null,
       }],
     })
@@ -3258,7 +3258,7 @@ describe('remote worktree inspection and submodule coherence', () => {
     const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, lockReason: null, prunable: false }
     store.$patch({ repoPath: PARENT_ENDPOINT, loadState: 'ready', worktreeRows: [{
       worktree: remoteTree,
-      state: { worktree: remoteTree, isCurrent: false, status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [] } },
+      state: { worktree: remoteTree, cleanupRecovery: [], isCurrent: false, status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [] } },
       error: null,
     }] })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
@@ -3297,7 +3297,7 @@ describe('remote worktree inspection and submodule coherence', () => {
       repoPath: PARENT_ENDPOINT,
       worktreeRows: [{
         worktree: ungrantedTree,
-        state: { worktree: ungrantedTree, isCurrent: false, status: { head: 'ungranted', headSha: 'sha-un', detached: false, entries: [] } },
+        state: { worktree: ungrantedTree, cleanupRecovery: [], isCurrent: false, status: { head: 'ungranted', headSha: 'sha-un', detached: false, entries: [] } },
         error: null,
       }],
     })

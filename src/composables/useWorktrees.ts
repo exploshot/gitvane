@@ -3,9 +3,16 @@ import { isRecord } from '@/composables/validation'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
-import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
+import { visibleRecoveryText } from '@/utils/visibleRepositoryText'
+import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, MergeCleanupRecoveryOutcome, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
+  'programme_not_found', 'programme_pr_not_found', 'programme_pr_key_ambiguous',
+  'programme_question_not_found', 'programme_stale_revision', 'programme_stale_question_hash',
+  'programme_invalid_question', 'programme_invalid_option', 'programme_invalid_state',
+  'programme_agent_suggestions_disabled', 'programme_duplicate_question',
+  'programme_random_unavailable', 'programme_invalid_clock', 'programme_cross_repository_stack',
+  'programme_invalid_dependency', 'programme_dependency_cycle', 'programme_revision_stale',
   'flow_version', 'flow_identity', 'flow_limits', 'flow_size', 'flow_node_id',
   'flow_node_shape', 'flow_settings', 'flow_trigger', 'flow_worker',
   'flow_unknown_node', 'flow_unknown_outcome', 'flow_duplicate_outcome',
@@ -26,11 +33,13 @@ export const IPC_ERROR_CODES = [
   'agent_tooling_model_rejected', 'agent_tooling_model_unavailable', 'agent_tooling_limit_exceeded', 'agent_tooling_protocol_rejected',
   'agent_tooling_stream_rejected', 'agent_tooling_server_activation_rejected',
   'agent_tooling_server_launch_rejected',
-  'microvm_refused', 'microvm_guest_layer_unavailable', 'microvm_guest_image_missing', 'microvm_user_layer_base_incompatible',
+  'microvm_refused', 'microvm_host_rejected', 'microvm_guest_layer_unavailable', 'microvm_guest_image_missing', 'microvm_user_layer_base_incompatible',
   'microvm_guest_layer_in_use', 'microvm_guest_base_view_in_use', 'microvm_egress_socket_stalled',
   'microvm_egress_dns_timed_out', 'microvm_failed', 'microvm_teardown',
   'feedback_attachment_invalid', 'feedback_attachment_limit', 'feedback_unsupported', 'feedback_log_unavailable', 'feedback_snapshot_failed',
-  'repo', 'cli_output_closed', 'repository_not_found', 'git', 'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stale_hunk_selection', 'stage_pathspec_unmatched', 'rebase',
+  'repo', 'cli_output_closed', 'repository_not_found', 'git',
+  'merge_cleanup_validation', 'merge_cleanup_recovery',
+  'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stale_hunk_selection', 'stage_pathspec_unmatched', 'rebase',
   'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_range_contains_merge', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',
   'repository_checkout_coordination_busy',
@@ -96,6 +105,10 @@ export function isIpcErrorCode(value: string): value is IpcErrorCode {
   return (IPC_ERROR_CODES as readonly string[]).includes(value)
 }
 
+export function isMergeCleanupError(error: IpcError): boolean {
+  return error.code === 'merge_cleanup_validation' || error.code === 'merge_cleanup_recovery'
+}
+
 export interface WorktreeRow {
   worktree: Worktree
   state: WorktreeState | null
@@ -147,10 +160,46 @@ export function isWorktreeList(value: unknown): value is Worktree[] {
     && new Set(value.map((worktree) => worktree.path)).size === value.length
 }
 
+function isCleanupRecoveryOutcome(value: unknown): value is MergeCleanupRecoveryOutcome {
+  if (!isRecord(value) || typeof value.path !== 'string' || value.path.trim().length === 0
+    || !Array.isArray(value.recoveryCommand)
+    || !value.recoveryCommand.every(argument => typeof argument === 'string' && argument.length > 0)
+    || !isNullableString(value.errorCode) || !isNullableString(value.detail)) return false
+  if (value.status === 'completed') {
+    return value.errorCode === null && value.detail === null && value.recoveryCommand.length === 0
+  }
+  return value.status === 'requiresAttention' && typeof value.errorCode === 'string'
+    && isIpcErrorCode(value.errorCode) && typeof value.detail === 'string'
+    && value.detail.length > 0 && value.recoveryCommand.length > 0
+}
+
+function isCleanupRecovery(value: unknown): value is MergeCleanupRecoveryOutcome[] | undefined {
+  return value === undefined || Array.isArray(value) && value.every(isCleanupRecoveryOutcome)
+}
+
+function shellQuote(argument: string): string {
+  if (visibleRecoveryText(argument) !== argument) {
+    const escaped = visibleRecoveryText(argument.replaceAll('\\', '\\\\')).replaceAll("'", "\\'")
+    return `$'${escaped}'`
+  }
+  return `'${argument.replaceAll("'", "'\"'\"'")}'`
+}
+
+export function worktreeCleanupAttention(outcomes: MergeCleanupRecoveryOutcome[] | undefined): IpcError | null {
+  const pending = outcomes?.filter(outcome => outcome.status === 'requiresAttention') ?? []
+  if (pending.length === 0) return null
+  return {
+    code: 'merge_cleanup_recovery',
+    message: pending.map(outcome => WORKTREE_COPY.cleanupAttention(visibleRecoveryText(outcome.path),
+      outcome.detail === null ? null : visibleRecoveryText(outcome.detail),
+      outcome.recoveryCommand.map(shellQuote).join(' '))).join(WORKTREE_COPY.attentionSeparator),
+  }
+}
+
 export function isWorktreePruneResult(value: unknown): value is WorktreePruneResult {
   if (!isRecord(value) || !isWorktreeList(value.prunedRegistrations)
     || !Array.isArray(value.recoveredStagedPaths) || !Array.isArray(value.unrecoveredStagedPaths)
-    || !Array.isArray(value.stagedPathOutcomes)) return false
+    || !Array.isArray(value.stagedPathOutcomes) || !isCleanupRecovery(value.cleanupRecovery)) return false
   const paths = [...value.recoveredStagedPaths, ...value.unrecoveredStagedPaths]
   if (!paths.every(path => typeof path === 'string' && path.trim().length > 0)) return false
   if (!value.stagedPathOutcomes.every(outcome => isRecord(outcome)
@@ -163,12 +212,14 @@ export function isWorktreePruneResult(value: unknown): value is WorktreePruneRes
 }
 
 export function worktreePruneAttention(result: WorktreePruneResult): IpcError | null {
+  const cleanup = worktreeCleanupAttention(result.cleanupRecovery)
   const paths = result.stagedPathOutcomes
     .filter(outcome => outcome.status === 'requiresAttention')
-    .map(outcome => outcome.path)
-  return paths.length === 0 ? null : {
+    .map(outcome => visibleRecoveryText(outcome.path))
+  if (paths.length === 0) return cleanup
+  return {
     code: 'worktree_prune_requires_attention',
-    message: WORKTREE_COPY.pruneAttention(paths),
+    message: [WORKTREE_COPY.pruneAttention(paths), cleanup?.message].filter(Boolean).join(WORKTREE_COPY.attentionSeparator),
   }
 }
 
@@ -184,6 +235,7 @@ function isRepositoryStatus(value: unknown): value is RepositoryStatus {
 export function isWorktreeState(value: unknown): value is WorktreeState {
   return isRecord(value) && isWorktree(value.worktree)
     && typeof value.isCurrent === 'boolean' && isRepositoryStatus(value.status)
+    && isCleanupRecovery(value.cleanupRecovery)
 }
 
 export function isAgentWorktreeLease(value: unknown): value is AgentWorktreeLease {

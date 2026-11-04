@@ -222,7 +222,7 @@ async fn integrate_approval_delivers_to_non_checked_out_package_branch()
     };
     assert_eq!(record.state, git_engine::LocalPullRequestState::Merged);
     assert_eq!(record.merge_oid, Some(merged.to_string()));
-    assert_eq!(repository.head()?.name(), Some(ACTIVE_REF));
+    assert_eq!(repository.head()?.name()?, ACTIVE_REF);
     assert_eq!(repository.refname_to_id(ACTIVE_REF)?, base);
     assert_eq!(repository.index()?.write_tree()?, index_tree);
     assert_eq!(std::fs::read(path.join(FILE_NAME))?, DIRTY_CONTENT);

@@ -634,7 +634,7 @@ fn short_target_merges_a_non_checked_out_local_branch() -> Result<(), Box<dyn st
         git_engine::StructuralPolicy::Disabled,
     )?);
     assert_eq!(fixture.target_oid(), oid);
-    assert_eq!(fixture.repository.head()?.name(), Some(HEAD_REF));
+    assert_eq!(fixture.repository.head()?.name()?, HEAD_REF);
     assert_eq!(fixture.repository.refname_to_id(HEAD_REF)?, fixture.head);
     let OpenLocalPullRequestOutcome::Found(record) =
         open_local_pull_request(fixture.path(), &fixture.id())?
@@ -785,7 +785,7 @@ fn symbolic_local_target_refusal_names_the_condition() -> Result<(), Box<dyn std
         "local branch reference must be direct, not symbolic",
     )?;
     assert_eq!(
-        fixture.repository.find_reference(SYMBOLIC_TARGET_REF)?.symbolic_target(),
+        fixture.repository.find_reference(SYMBOLIC_TARGET_REF)?.symbolic_target()?,
         Some(BASE_REF)
     );
     Ok(())

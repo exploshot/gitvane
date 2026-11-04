@@ -1223,6 +1223,45 @@ fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
 }
 
 #[cfg(unix)]
+fn unrelated_branch_reservation_is_bound(
+    repo: &Repository,
+    registration: &GitWorktree,
+    name: &str,
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    let metadata = match std::fs::symlink_metadata(&admin) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+    };
+    if !metadata.is_dir() {
+        return Ok(false);
+    }
+    let admin_link = admin.join(GITDIR_FILE);
+    let metadata = match std::fs::symlink_metadata(&admin_link) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+    };
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let link = read_worktree_link(&admin_link)?;
+    if !link
+        .as_deref()
+        .is_some_and(|link| Path::new(link) == registration.path().join(GITLINK_FILE))
+    {
+        return Ok(false);
+    }
+    match admin_head_details(repo, registration) {
+        Ok((reserved_branch, _)) => Ok(reserved_branch.as_deref() != Some(branch_name)),
+        Err(Error::Worktree { .. } | Error::Git { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
 pub(crate) fn cleanup_target_is_live(
     repo: &Repository,
     checkout: Option<&Path>,
@@ -1240,6 +1279,11 @@ pub(crate) fn cleanup_target_is_live(
             repo.find_worktree(name).map_err(|error| git_err(FIND_OPERATION, error))?;
         let path = registration.path();
         if checkout.is_some_and(|checkout| checkout != path) {
+            if let Some(branch_name) = branch_name
+                && !unrelated_branch_reservation_is_bound(repo, &registration, name, branch_name)?
+            {
+                return Ok(false);
+            }
             continue;
         }
         let record = worktree_record(repo, &registration)?;

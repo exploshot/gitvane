@@ -1,7 +1,5 @@
-use std::ffi::OsStr;
 use std::path::Path;
 
-use git2::{Repository, RepositoryOpenFlags};
 use shared_types::RepositoryUnavailableReason;
 
 const GIT_DIRECTORY: &str = ".git";
@@ -29,13 +27,10 @@ pub fn git_directory_unavailable_reason(path: &Path) -> Option<RepositoryUnavail
         Err(_) => return Some(RepositoryUnavailableReason::InvalidRepository),
         Ok(_) => {}
     }
-    match Repository::open_ext(
-        path,
-        RepositoryOpenFlags::NO_SEARCH | RepositoryOpenFlags::NO_DOTGIT,
-        &[] as &[&OsStr],
-    ) {
-        Ok(_) => None,
-        Err(_) => Some(RepositoryUnavailableReason::InvalidRepository),
+    if crate::repository::saved_git_directory_is_repository(path) {
+        None
+    } else {
+        Some(RepositoryUnavailableReason::InvalidRepository)
     }
 }
 

@@ -102,6 +102,8 @@ const HEAD_DETACH_REFLOG_PREFIX: &str = "checkout: moving from ";
 #[cfg(unix)]
 const HEAD_DETACH_REFLOG_SEPARATOR: &str = " to ";
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
+#[cfg(unix)]
+const WORKTREE_ADMIN_GITDIR: &str = "gitdir";
 const ADMIN_SNAPSHOT: &str = "admin";
 const PARTIAL_ADMIN: &str = "partial-admin";
 const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
@@ -2006,10 +2008,12 @@ impl MergeCleanupRecovery {
             if same_checkout || same_branch {
                 return Err(error.clone());
             }
-            if !scope.validated
-                && !crate::worktrees::cleanup_target_is_live(repo, checkout, branch_name)?
-            {
-                return Err(error.clone());
+            if !scope.validated {
+                let target_live =
+                    crate::worktrees::cleanup_target_is_live(repo, checkout, branch_name);
+                if !matches!(target_live, Ok(true)) {
+                    return Err(error.clone());
+                }
             }
         }
         Ok(())
@@ -2266,6 +2270,13 @@ fn bind_merge_cleanup_scope(
         })?
         .ok_or_else(|| invalid_cleanup(&record.checkout, cleanup_check::REGISTRATION))?;
     let admin = repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
+    let metadata = merge_cleanup_metadata(&admin)?
+        .ok_or_else(|| invalid_cleanup(&admin, cleanup_check::REGISTRATION))?;
+    validate_cleanup(metadata.is_dir(), &admin, cleanup_check::REGISTRATION)?;
+    let admin_link = admin.join(WORKTREE_ADMIN_GITDIR);
+    let metadata = merge_cleanup_metadata(&admin_link)?
+        .ok_or_else(|| invalid_cleanup(&admin_link, cleanup_check::REGISTRATION))?;
+    validate_cleanup(metadata.is_file(), &admin_link, cleanup_check::REGISTRATION)?;
     let candidates = [
         record.checkout.clone(),
         record.staging.join(STAGED_CHECKOUT),

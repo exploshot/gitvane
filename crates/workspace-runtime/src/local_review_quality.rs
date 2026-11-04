@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use shared_errors::{Error, Result};
+use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, GetLatestLocalCheckRunRequest, LocalCheckRun,
     LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid, LocalMergeProjection,
@@ -735,7 +735,9 @@ async fn merge_with_target(
                 guard.programme_id.clone(),
                 guard.revision,
                 guard.execution_id.clone(),
-                crate::unix_millis::now()?,
+                crate::unix_millis::now().map_err(|_| Error::Programme {
+                    reason: ProgrammeRejection::TimestampUnavailable,
+                })?,
                 move || {
                     let outcome =
                         admitted(mutation_scope.as_deref(), Path::new(&worktree), || {

@@ -12,6 +12,7 @@ export const IPC_ERROR_CODES = [
   'programme_invalid_question', 'programme_invalid_option', 'programme_invalid_state',
   'programme_agent_suggestions_disabled', 'programme_duplicate_question',
   'programme_random_unavailable', 'programme_invalid_clock', 'programme_cross_repository_stack',
+  'programme_invalid_dependency', 'programme_dependency_cycle', 'programme_revision_stale',
   'flow_version', 'flow_identity', 'flow_limits', 'flow_size', 'flow_node_id',
   'flow_node_shape', 'flow_settings', 'flow_trigger', 'flow_worker',
   'flow_unknown_node', 'flow_unknown_outcome', 'flow_duplicate_outcome',

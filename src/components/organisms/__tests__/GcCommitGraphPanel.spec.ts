@@ -16,6 +16,7 @@ import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
 import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
+import { useCherryPickStore } from '@/stores/cherryPick'
 import { useRebaseStore } from '@/stores/rebase'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -658,6 +659,26 @@ describe('graph commit actions', () => {
     confirmationOf(wrapper).vm.$emit('confirm')
     await flushPromises()
     expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'drop', commitOid: childCommit.sha })
+  })
+
+  it('dispatches the selected root commit through the shared cherry-pick store', async () => {
+    const { act } = await ready()
+    const run = vi.spyOn(useCherryPickStore(), 'run').mockResolvedValue(true)
+    act(COMMIT_ACTION_IDS.cherryPick, rootCommit.sha, null)
+    await flushPromises()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledWith(REPO_PATH, 'pick', [rootCommit.sha])
+  })
+
+  it('rejects cherry-pick of a merge even when an action bypasses the menu', async () => {
+    const { act } = await ready([mergeCommit, childCommit, rootCommit])
+    const run = vi.spyOn(useCherryPickStore(), 'run').mockResolvedValue(true)
+    act(COMMIT_ACTION_IDS.cherryPick, mergeCommit.sha, null)
+    await flushPromises()
+    expect(run).not.toHaveBeenCalled()
+    const failures = useMessagesStore().items
+    expect(failures.length).toBeGreaterThan(0)
+    expect(failures.some(message => message.severity === 'error')).toBe(true)
   })
 
   it('builds revert mainline candidates from the loaded graph parents without extra IPC', async () => {

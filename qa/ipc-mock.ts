@@ -176,6 +176,7 @@ import type {
   TrackerIssueOutcome,
   WorkspaceReview,
   Worktree,
+  WorktreePruneResult,
   WorktreeState,
   WorktreeStateRead,
   WorktreeViewRead,
@@ -508,9 +509,8 @@ function rebasePlan(): RebasePlan {
 function worktreeState(): WorktreeState {
   return {
     worktree: { path: DEFAULT_PATH, branchName: MAIN_BRANCH, headOid: HEAD_SHA, locked: false, lockReason: null, prunable: false },
-    isCurrent: true,
+    cleanupRecovery: [], isCurrent: true,
     status,
-    cleanupRecovery: [],
   }
 }
 function pushOutcome(): PushOutcome {
@@ -1369,7 +1369,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   remove_worktree_registration: worktreeState,
   remove_worktree_with_branch: worktreeState,
   set_worktree_lock: worktreeState,
-  prune_worktrees: (): Worktree[] => [],
+  prune_worktrees: (): WorktreePruneResult => ({
+    cleanupRecovery: [], prunedRegistrations: [], recoveredStagedPaths: [],
+    unrecoveredStagedPaths: [], stagedPathOutcomes: [],
+  }),
   list_agent_worktree_leases: (): AgentWorktreeLease[] => [],
   break_agent_worktree_lease: (): null => null,
   get_worktree_state: worktreeState,

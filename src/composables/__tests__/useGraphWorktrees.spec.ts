@@ -7,7 +7,7 @@ import type { RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 const status: RepositoryStatus = { head: 'main', headSha: 'head', detached: false, entries: [{ path: 'a.rs', origPath: null, indexStatus: 'modified', worktreeStatus: 'modified' }] }
 function tree(path: string): WorktreeRow {
   const worktree = { path, branchName: 'main', headOid: 'head', locked: false, lockReason: null, prunable: false }
-  return { worktree, state: { worktree, isCurrent: false, status, cleanupRecovery: [] }, error: null }
+  return { worktree, state: { worktree, cleanupRecovery: [], isCurrent: false, status }, error: null }
 }
 
 describe('collectGraphWorktrees', () => {

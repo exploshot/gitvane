@@ -411,6 +411,20 @@ fn remote_call_reports_the_validated_origin_code_and_class() {
 }
 
 #[test]
+fn merge_recovery_refusal_preserves_its_registered_remote_code_and_class() {
+    let error = Error::MergeRecovery { reason: shared_errors::MergeRecoveryRejection::Stale };
+    assert_eq!(error.code(), "merge_recovery_refused");
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(ERROR_CODES.len() >= ErrorClass::ALL.len());
+    assert!(ERROR_CODES.contains(&error.code()));
+    let code = shared_errors::canonical_error_code(error.code()).expect("registered code");
+    let class = shared_errors::error_class_for_code(code).expect("registered class");
+    let remote = Error::RemoteCall { code, class, message: error.to_string() };
+    assert_eq!(remote.code(), error.code());
+    assert_eq!(remote.class(), ErrorClass::Refused);
+}
+
+#[test]
 fn repository_session_refusal_does_not_claim_the_directory_is_missing() {
     let error = Error::RepositoryNotInSession { path: None };
     assert_eq!(error.code(), "repository_not_in_session");

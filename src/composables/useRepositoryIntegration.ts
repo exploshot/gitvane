@@ -8,6 +8,7 @@ import { REBASE_MODE_SURFACE } from '@/constants/repositoryHeader'
 import { useRepositoryStore } from '@/stores/repository'
 import { useConflictStore } from '@/stores/conflict'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import { useCherryPickStore } from '@/stores/cherryPick'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
 
@@ -19,6 +20,11 @@ const { repositorySurface: surface } = storeToRefs(shell)
 const navigation = useRepositoryNavigation()
 const integrationConflicts = useConflictStore()
 const branchIntegration = useBranchIntegrationStore()
+const cherryPick = useCherryPickStore()
+watch([() => repository.activeTabId, repoPath, () => repository.loadState, () => repository.status], () => {
+  const path = repoPath.value
+  if (path !== null && repository.loadState === 'ready') void cherryPick.recover(path)
+}, { immediate: true })
 const integrationConflictPath = ref<string | null>(null)
 const integrationConflictSourcePath = ref<string | null>(null)
 watch([repoPath, () => repository.loadState], ([path, loadState]) => {
@@ -142,19 +148,25 @@ async function resolveOperation(): Promise<void> {
 async function continueOperation(): Promise<void> {
   const current = operation.value
   if (current === null || !current.canContinue) return
-  if (current.kind === 'rebase') await continueIntegrationRebase()
+  if (current.kind === 'cherryPick' && repoPath.value !== null) await cherryPick.run(repoPath.value, 'continue')
+  else if (current.kind === 'rebase') await continueIntegrationRebase()
   else if (current.kind === 'merge') await continueIntegrationMerge()
   else if (current.kind === 'interactiveRebase' && repoPath.value !== null) await rebase.continuePlan(repoPath.value, repository.activeTabId)
 }
 async function abortOperation(): Promise<void> {
   const current = operation.value
   if (current === null || !current.canAbort) return
-  if (current.kind === 'rebase') await abortIntegrationRebase()
+  if (current.kind === 'cherryPick' && repoPath.value !== null) await cherryPick.run(repoPath.value, 'abort')
+  else if (current.kind === 'rebase') await abortIntegrationRebase()
   else if (current.kind === 'merge') await abortIntegrationMerge()
   else if (current.kind === 'interactiveRebase' && repoPath.value !== null) {
     rebase.requestAbort(repoPath.value)
     shell.navigate({ view: 'repository', surface: REBASE_MODE_SURFACE })
   }
+}
+async function skipOperation(): Promise<void> {
+  const current = operation.value
+  if (current?.kind === 'cherryPick' && current.canAbort && repoPath.value !== null) await cherryPick.run(repoPath.value, 'skip')
 }
 function selectView(target: RepositorySurface): void {
   if (target === 'conflicts' && operation.value !== null) { void resolveOperation(); return }
@@ -162,6 +174,6 @@ function selectView(target: RepositorySurface): void {
 }
 
 return {
-  integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, rebase, operation, rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected, resolveOperation, continueOperation, abortOperation, selectView,
+  integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, rebase, operation, rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected, resolveOperation, continueOperation, abortOperation, skipOperation, selectView,
 }
 }

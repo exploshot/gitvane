@@ -16,6 +16,8 @@ import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vu
 import type { CommitNode } from '@/types/generated/bindings'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
+import { useCherryPickStore } from '@/stores/cherryPick'
+import { CHERRY_PICK_COPY, CHERRY_PICK_MAX_PARENT_COUNT } from '@/constants/cherryPick'
 import { useCommitActions } from '@/composables/commitActions'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
 import { graphPinFor, reconcileGraphPin, toggleGraphPin } from '@/composables/graphPin'
@@ -151,6 +153,7 @@ const refWorktrees = computed(() => store.worktreeRows.map(row => ({ path: row.w
 const refActionPending = computed(() => refOperationPending.value || store.branchCheckoutPending || store.loadState !== 'ready'
   || store.worktreeMutationPending || Object.values(store.stagingPending).some(Boolean))
 const refActionError = computed(() => refOperationError.value ?? store.branchCheckoutError?.message ?? null)
+const cherryPick = useCherryPickStore()
 const commits = useCommitActions(computed(() => store.repoPath), async () => { await store.refreshRepository() })
 const confirmation = useDestructiveConfirmation(computed(() => store.repoPath ?? ''))
 const prompt = ref<CommitActionPrompt | null>(null)
@@ -259,6 +262,13 @@ async function actOnCommit(request: CommitActionRequest): Promise<void> {
       const candidates = mainlineCandidates(request.sha)
       if (candidates.length === 0) { commits.fail(HISTORY_ACTION_COPY.refusals.commitNotLoaded); return }
       return confirmation.request({ kind: 'revertCommit', commitOid: request.sha, mainlineParentIndex: FIRST_MAINLINE_PARENT_INDEX }, candidates)
+    }
+    case COMMIT_ACTION_IDS.cherryPick: {
+      const commit = graphBySha.value.get(request.sha)
+      if (commit === undefined) { commits.fail(HISTORY_ACTION_COPY.refusals.commitNotLoaded); return }
+      if (commit.parents.length > CHERRY_PICK_MAX_PARENT_COUNT) { commits.fail(CHERRY_PICK_COPY.mergeUnsupported); return }
+      await cherryPick.run(repo, 'pick', [request.sha])
+      return
     }
     case COMMIT_ACTION_IDS.moveDown: { await commits.moveCommitDown(request.sha); return }
     case COMMIT_ACTION_IDS.rebaseInteractive: return modes.openInteractiveRebase(request.sha)

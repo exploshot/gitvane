@@ -22,6 +22,7 @@ import { COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
+import { CHERRY_PICK_COPY } from '@/constants/cherryPick'
 import { COMMIT_ACTION_IDS, EMITTED_COMMIT_ACTIONS } from '@/constants/commitActions'
 import type { CommitActionRequest } from '@/constants/commitActions'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from './repositoryFixtures'
@@ -568,6 +569,24 @@ describe('GcCommitGraphRow context menu', () => {
     const actions = commitMenuActions(await inspectedRow())
     expect(disabledReason(actions, COMMIT_ACTION_IDS.moveDown)).toBe(CONTEXT_MENU_COPY.unavailable.moveWithoutOlderNeighbor)
     expect(commandIds(actions)).toContain(COMMIT_ACTION_IDS.editMessage)
+  })
+
+  it('offers cherry-pick for root commits without a ref', () => {
+    const actions = commitMenuActions(mountCommitRow({ commit: rootCommit, refs: [] }))
+    expect(actions.length).toBeGreaterThan(0)
+    expect(commandIds(actions)).toContain(COMMIT_ACTION_IDS.cherryPick)
+  })
+
+  it('disables cherry-pick for merge commits and rejects direct menu emission', async () => {
+    const commit = { ...childCommit, parents: [rootCommit.sha, HEAD_SHA] }
+    const wrapper = mountCommitRow({ commit })
+    const actions = commitMenuActions(wrapper)
+    expect(actions.length).toBeGreaterThan(0)
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.cherryPick)).toBe(CHERRY_PICK_COPY.mergeUnsupported)
+    expect(commandIds(actions)).not.toContain(COMMIT_ACTION_IDS.cherryPick)
+    wrapper.getComponent(GcContextMenu).vm.$emit('select', COMMIT_ACTION_IDS.cherryPick)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('commitAction')).toBeUndefined()
   })
 
   it('disables revert on a root commit and renders no clickable control for it', () => {

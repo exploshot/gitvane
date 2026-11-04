@@ -1,4 +1,6 @@
 mod branch_integration;
+mod merge_recovery;
+pub use merge_recovery::MergeRecoveryRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
@@ -478,6 +480,9 @@ pub enum Error {
         "merge paused on conflicts at HEAD {head_oid}; resolve conflicts and continue or abort"
     )]
     MergeConflict { head_oid: String },
+
+    #[error("merge recovery refused: {reason}")]
+    MergeRecovery { reason: MergeRecoveryRejection },
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },

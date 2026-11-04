@@ -228,6 +228,9 @@ class FrontendSourceCoverage(unittest.TestCase):
         self.assertIn("../../crates/shared-errors/src/agent_run.rs?raw", spec)
         self.assertIn('crates/shared-errors/src/agent_run.rs', includes)
         self.assertTrue((ROOT / 'crates/shared-errors/src/agent_run.rs').is_file())
+        self.assertIn("../../crates/shared-errors/src/agent_tooling.rs?raw", spec)
+        self.assertIn('crates/shared-errors/src/agent_tooling.rs', includes)
+        self.assertTrue((ROOT / 'crates/shared-errors/src/agent_tooling.rs').is_file())
 
     def imported_directories(self):
         tsconfig = json.loads((ROOT / 'tsconfig.json').read_text())

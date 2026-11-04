@@ -176,6 +176,7 @@ import type {
   TrackerIssueOutcome,
   WorkspaceReview,
   Worktree,
+  WorktreePruneResult,
   WorktreeState,
   WorktreeStateRead,
   WorktreeViewRead,
@@ -508,7 +509,7 @@ function rebasePlan(): RebasePlan {
 function worktreeState(): WorktreeState {
   return {
     worktree: { path: DEFAULT_PATH, branchName: MAIN_BRANCH, headOid: HEAD_SHA, locked: false, lockReason: null, prunable: false },
-    isCurrent: true,
+    cleanupRecovery: [], isCurrent: true,
     status,
   }
 }
@@ -798,6 +799,12 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   parse_flow_yaml: unavailableQaCommand,
   render_flow_yaml: unavailableQaCommand,
   simulate_flow: unavailableQaCommand,
+  programme_list_questions: unavailableQaCommand,
+  programme_ask: unavailableQaCommand,
+  programme_answer: unavailableQaCommand,
+  programme_reopen: unavailableQaCommand,
+  programme_resolve_suggestion: unavailableQaCommand,
+  programme_set_agent_questions_enabled: unavailableQaCommand,
   create_stack: unavailableQaCommand,
   get_gui_bus_principal: (): string => BUS_DELIVERY.recipient,
   get_bus_mailbox_mode: (): string => 'accept',
@@ -1358,7 +1365,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   remove_worktree_registration: worktreeState,
   remove_worktree_with_branch: worktreeState,
   set_worktree_lock: worktreeState,
-  prune_worktrees: (): Worktree[] => [],
+  prune_worktrees: (): WorktreePruneResult => ({
+    cleanupRecovery: [], prunedRegistrations: [], recoveredStagedPaths: [],
+    unrecoveredStagedPaths: [], stagedPathOutcomes: [],
+  }),
   list_agent_worktree_leases: (): AgentWorktreeLease[] => [],
   break_agent_worktree_lease: (): null => null,
   get_worktree_state: worktreeState,

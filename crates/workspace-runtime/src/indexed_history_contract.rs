@@ -236,6 +236,7 @@ impl ReadOperation {
             | Self::StructuralMergePaths { .. }
             | Self::RebaseRecoveries { .. }
             | Self::NativeRebaseInProgress { .. }
+            | Self::CherryPickInProgress { .. }
             | Self::PreviewBranchIntegration { .. }
             | Self::PreviewBranchIntegrationUndo { .. }
             | Self::BranchIntegrationSessions {}
@@ -655,6 +656,7 @@ impl ReadResult {
                 | Self::StructuralMergePaths(_)
                 | Self::RebaseRecoveries(_)
                 | Self::NativeRebaseInProgress(_)
+                | Self::CherryPickInProgress(_)
                 | Self::PreviewBranchIntegration(_)
                 | Self::PreviewBranchIntegrationUndo(_)
                 | Self::BranchIntegrationSessions(_)

@@ -25,6 +25,8 @@ const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
 const CLAP_ERROR_PREFIX: &str = "error: ";
+const MISSING_REQUIRED_ARGUMENTS: &str = "missing required arguments";
+const MISSING_REQUIRED_ARGUMENT_CONTEXT: &str = "missing required arguments have no names";
 const REMOTE_GIT_OPERATION: &str = "remote_git";
 const TRUNCATED_GIT_STDOUT_MARKER: &str = "[git stdout truncated: bytes omitted]";
 const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]";
@@ -121,6 +123,22 @@ impl Failure {
                 _ => source.to_string(),
             };
             format!("{argument}: {}", message.split_whitespace().collect::<Vec<_>>().join(" "))
+        } else if error.kind() == ErrorKind::MissingRequiredArgument {
+            let Some(ContextValue::Strings(arguments)) = error.get(ContextKind::InvalidArg) else {
+                return Err(Error::Repo {
+                    operation: CLAP_CONTEXT_OPERATION,
+                    path: None,
+                    detail: MISSING_REQUIRED_ARGUMENT_CONTEXT.to_owned(),
+                });
+            };
+            if arguments.is_empty() {
+                return Err(Error::Repo {
+                    operation: CLAP_CONTEXT_OPERATION,
+                    path: None,
+                    detail: MISSING_REQUIRED_ARGUMENT_CONTEXT.to_owned(),
+                });
+            }
+            format!("{MISSING_REQUIRED_ARGUMENTS}: {}", arguments.join(", "))
         } else {
             let rendered = error.to_string();
             let first_line = rendered.lines().next().ok_or_else(|| Error::Repo {

@@ -472,7 +472,7 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
     .await
     .expect("flow execution");
     assert_eq!(execution.state, FlowExecutionState::WaitingReview);
-    assert_eq!(execution.package.programme_approval, Some(gate));
+    assert_eq!(execution.package.programme_approval.as_ref(), Some(&gate));
     let persisted = store.get_flow_execution(execution.id.clone()).await.expect("stored flow");
     assert_eq!(persisted, execution);
     let claimed =

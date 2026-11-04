@@ -19,6 +19,36 @@ const EXPECTED_HELD_DIRECTORIES: usize = 2;
 const EXPECTED_REPEATED_DIRECTORIES: usize = 3;
 
 #[test]
+fn guest_git_merge_preparation_remains_scannable_before_cleanup() {
+    let temporary = tempfile::tempdir().expect("guest merge fixture");
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let prepared = std::process::Command::new("python3")
+        .arg("-B")
+        .arg("-c")
+        .arg(concat!(
+            "import sys; from pathlib import Path; ",
+            "sys.path.insert(0, sys.argv[1]); ",
+            "from test_guest_setup_overlay import staged_guest_git_fixture; ",
+            "staged_guest_git_fixture(Path(sys.argv[2]))"
+        ))
+        .arg(repository.join("tools/ci/tests"))
+        .arg(temporary.path())
+        .output()
+        .expect("run actual guest merge copy helper");
+    assert!(prepared.status.success(), "{}", String::from_utf8_lossy(&prepared.stderr));
+    let root = temporary.path().join("worktree");
+    let staged = Path::new(".gitvane-agent-merge-123-1/next/.gitvane-guest-git");
+    assert!(root.join(staged).join("objects/aa/object").is_file());
+    let held = File::open(&root).expect("held worktree");
+    let device = held.metadata().expect("worktree identity").dev();
+    let directories = scan::scan_held_tree(&held, device, MicroVmStage::Mount)
+        .expect("guest merge preparation must pass the live share check");
+    assert!(directories.len() >= 2);
+    assert!(directories.contains_key(&staged.join("objects/aa")));
+    assert!(directories.contains_key(Path::new(".gitvane-guest-git/objects/aa")));
+}
+
+#[test]
 fn repeated_scan_reads_complete_held_tree() {
     let temporary = tempfile::tempdir().expect("temporary root");
     let root = temporary.path().join(HELD_DIRECTORY);

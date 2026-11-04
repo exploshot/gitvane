@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import subprocess
@@ -493,6 +494,18 @@ int main(int argc, char **argv)
 {
     if (argc != 2 && argc != 3 && argc != 4) { return 2; }
     host_root = argv[1];
+    if (argc == 3 && strcmp(argv[2], "stage-copy") == 0) {
+        char path[4096];
+        if (mapped_path(TASK_ROOT, path, sizeof(path)) != 0) { return 73; }
+        int worktree = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int next = worktree >= 0 ? openat(worktree,
+            SETUP_MERGE_STAGE_PREFIX "123-1/" SETUP_MERGE_NEXT,
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+        int copied = next >= 0 && copy_overlay_entry(worktree, next, GUEST_GIT_DIRECTORY) == 0;
+        if (next >= 0 && close(next) != 0) { copied = 0; }
+        if (worktree >= 0 && close(worktree) != 0) { copied = 0; }
+        return copied ? 0 : 74;
+    }
     if (argc == 3 && strcmp(argv[2], "recover") == 0) {
         return recover_agent_overlays() == 0 ? 0 : 70;
     }
@@ -698,7 +711,53 @@ int main(int argc, char **argv)
 '''))
 
 
+def staged_guest_git_fixture(root):
+    worktree = root / 'worktree'
+    original = worktree / '.gitvane-guest-git'
+    (original / 'objects/aa').mkdir(parents=True)
+    for name, content in [('HEAD', b'0123456789abcdef\n'), ('index', b'guest index'),
+                          ('objects/aa/object', b'guest object')]:
+        path = original / name
+        path.write_bytes(content)
+        path.chmod(0o440)
+        os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_001_000_000_000))
+    next_directory = worktree / '.gitvane-agent-merge-123-1/next'
+    next_directory.mkdir(parents=True)
+    program = root / 'overlay-harness'
+    compiler = shutil.which('cc')
+    if compiler is None:
+        raise RuntimeError('C compiler required for guest overlay regression')
+    subprocess.run(
+        [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+         '-x', 'c', '-', '-o', str(program)],
+        input=setup_harness_source(), text=True, capture_output=True, check=True,
+    )
+    subprocess.run([str(program), str(root), 'stage-copy'],
+                   capture_output=True, text=True, check=True)
+    return original, next_directory / original.name
+
+
 class GuestSetupOverlayTests(unittest.TestCase):
+    def test_merge_preparation_copies_guest_git_without_shared_inodes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original, staged = staged_guest_git_fixture(Path(directory))
+            files = [path for path in original.rglob('*') if path.is_file()]
+            self.assertEqual(len(files), 3)
+            for source in files:
+                with self.subTest(path=source.relative_to(original)):
+                    target = staged / source.relative_to(original)
+                    before = source.stat()
+                    after = target.stat()
+                    self.assertEqual(before.st_nlink, 1)
+                    self.assertEqual(after.st_nlink, 1)
+                    self.assertNotEqual((before.st_dev, before.st_ino),
+                                        (after.st_dev, after.st_ino))
+                    self.assertEqual(before.st_mode, after.st_mode)
+                    self.assertEqual((before.st_uid, before.st_gid),
+                                     (after.st_uid, after.st_gid))
+                    self.assertEqual(before.st_mtime_ns, after.st_mtime_ns)
+                    self.assertEqual(source.read_bytes(), target.read_bytes())
+
     def test_replaced_file_keeps_existing_owner(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)

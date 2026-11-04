@@ -1669,11 +1669,52 @@ static int collect_overlay_changes(int directory, struct overlay_change **change
     return closedir(entries) == 0 ? 0 : -1;
 }
 
+static int copy_overlay_regular_file(int source, int target, const char *name,
+    const struct stat *expected)
+{
+    int from = openat(source, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (from < 0) { return -1; }
+    struct stat metadata;
+    if (fstat(from, &metadata) != 0 || !S_ISREG(metadata.st_mode)
+        || metadata.st_dev != expected->st_dev || metadata.st_ino != expected->st_ino) {
+        close(from);
+        return -1;
+    }
+    int to = openat(target, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+        SETUP_COPY_STAGE_MODE);
+    if (to < 0) { close(from); return -1; }
+    char bytes[SETUP_COPY_BYTES];
+    ssize_t count;
+    int copied = 1;
+    while ((count = read(from, bytes, sizeof(bytes))) > 0) {
+        ssize_t offset = 0;
+        while (offset < count) {
+            ssize_t written = write(to, bytes + offset, (size_t)(count - offset));
+            if (written <= 0) { copied = 0; break; }
+            offset += written;
+        }
+        if (!copied) { break; }
+    }
+    struct timespec times[2] = { metadata.st_atim, metadata.st_mtim };
+    copied = copied && count == 0
+        && fchown(to, metadata.st_uid, metadata.st_gid) == 0
+        && fchmod(to, metadata.st_mode & SETUP_PRESERVED_MODE_BITS) == 0
+        && futimens(to, times) == 0
+        && fsync(to) == 0;
+    if (close(from) != 0) { copied = 0; }
+    if (close(to) != 0) { copied = 0; }
+    if (!copied) { unlinkat(target, name, 0); }
+    return copied ? 0 : -1;
+}
+
 static int copy_overlay_entry(int source, int target, const char *name)
 {
     struct stat metadata;
     if (fstatat(source, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) { return -1; }
-    if (S_ISREG(metadata.st_mode) || S_ISLNK(metadata.st_mode)) {
+    if (S_ISREG(metadata.st_mode)) {
+        return copy_overlay_regular_file(source, target, name, &metadata);
+    }
+    if (S_ISLNK(metadata.st_mode)) {
         return linkat(source, name, target, name, 0);
     }
     if (!S_ISDIR(metadata.st_mode)

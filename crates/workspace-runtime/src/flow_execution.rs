@@ -185,13 +185,17 @@ pub fn start(
             gate_results: Vec::new(),
         })
         .collect();
+    let plan = match &package.plan {
+        Some(plan) => plan.clone(),
+        None => Vec::new(),
+    };
     Ok(FlowExecution {
         id,
         flow_id: definition.id.clone(),
         version,
         definition,
         package,
-        plan: Vec::new(),
+        plan,
         state: FlowExecutionState::Running,
         current_node_id: trigger,
         revision: 0,

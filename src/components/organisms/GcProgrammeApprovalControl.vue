@@ -9,6 +9,7 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcProgrammeApprovalSummary from '@/components/molecules/GcProgrammeApprovalSummary.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import { PROGRAMME_COPY as copy, PROGRAMME_REPOSITORY_UNAVAILABLE } from '@/constants/programme'
 import { useProgrammeOperationsStore } from '@/stores/programmeOperations'
 
@@ -28,7 +29,7 @@ const programmeOptions = computed(() => [{ value: '', label: copy.selectProgramm
 const prOptions = computed(() => [{ value: '', label: copy.selectPr },
   ...(currentSnapshot.value?.prs.map(pr => ({ value: pr.id, label: `${pr.key} · ${pr.title}` })) ?? [])])
 const canBuild = computed(() => !busy.value && props.repositoryPath !== null
-  && selectedPr.value?.repositoryState.kind === 'available' && targetBranch.value.startsWith('refs/heads/'))
+  && selectedPr.value?.repositoryState.kind === 'available' && targetBranch.value.startsWith(LOCAL_BRANCH_REF_PREFIX))
 const canStart = computed(() => canBuild.value && approvalState.value === 'approved'
   && selectedPr.value?.status !== 'in-progress' && selectedPr.value?.status !== 'merged'
   && selectedPr.value?.status !== 'ready-merge')

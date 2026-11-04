@@ -40,18 +40,19 @@ fn programme_approve_parses_revision_and_content_hash() {
 #[tokio::test]
 async fn programme_approve_cli_persists_a_per_pr_receipt() {
     let directory = tempfile::tempdir().expect("programme data directory");
+    let git_repository = git2::Repository::init(directory.path()).expect("Git repository");
+    let git_directory = git_repository.path().canonicalize().expect("canonical Git directory");
     let store = store::open_app_sql_store(directory.path()).expect("store");
     let repository = store::RepositoryRecord {
         id: store::RecordId::parse(REPOSITORY_ID).expect("repository ID"),
         canonical_git_dir: store::LocalDirectoryPath::parse(
-            directory.path().join(".git").to_str().expect("Git directory path"),
+            git_directory.to_str().expect("Git directory path"),
         )
         .expect("local directory"),
         display_name: "Fixture".to_owned(),
         last_opened_at: 1,
         pinned_rank: None,
     };
-    std::fs::create_dir(directory.path().join(".git")).expect("Git directory");
     store.upsert_repository(repository).await.expect("repository");
     let mut snapshot = ProgrammeSnapshot {
         programme: Programme {

@@ -540,6 +540,9 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
     let id = programme_build_local_pr_id(&execution).expect("binding");
     assert!(!execution.nodes.is_empty());
     execution.nodes[0].local_pull_request_ids.push(id);
+    execution.nodes[0]
+        .agent_run_ids
+        .push(shared_types::agent_runtime::AgentRunId::from_bytes([3; 16]).to_hex());
     let snapshot =
         store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
     fixture
@@ -547,6 +550,33 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
         .create_programme_flow_execution(execution, snapshot.programme.revision)
         .await
         .expect("claim")
+}
+
+#[tokio::test]
+async fn alternate_author_publication_cannot_bypass_current_or_stale_programme_approval() {
+    let fixture = build_fixture().await;
+    let execution = recorded_build(&fixture).await;
+    assert!(!execution.nodes.is_empty());
+    assert_eq!(execution.nodes[0].agent_run_ids.len(), 1);
+    let alternate = format!("local-{}", execution.nodes[0].agent_run_ids[0]);
+    assert!(matches!(
+        merge_guard(&fixture.store, &fixture.path, &alternate, &execution.package.target_branch)
+            .await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+    let mut snapshot =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(snapshot.prs.len(), 1);
+    let revision = snapshot.programme.revision;
+    snapshot.prs[0].title = "Changed approved work".to_owned();
+    refresh_hashes(&mut snapshot);
+    snapshot.programme.revision += 1;
+    store::save_programme_at_revision(&fixture.store, snapshot, revision).expect("change");
+    assert!(matches!(
+        merge_guard(&fixture.store, &fixture.path, &alternate, &execution.package.target_branch)
+            .await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
 }
 
 #[tokio::test]

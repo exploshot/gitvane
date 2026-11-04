@@ -13,18 +13,27 @@ use git_engine::{
     create_local_review_thread, list_local_review_threads, open_local_pull_request,
 };
 use git2::{Repository, RepositoryInitOptions, Signature};
-use shared_errors::{AgentRunError, Error, FlowRejection, MicroVmSessionId, Result};
+use shared_errors::{
+    AgentRunError, Error, FlowRejection, MicroVmSessionId, ProgrammeRejection, Result,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
     RunKind, RunState, WorktreeDisposition,
 };
-use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNode, FlowNodeType, FlowPackage};
+use shared_types::flow::{
+    FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeType, FlowPackage,
+    ProgrammeFlowApproval,
+};
 use shared_types::local_agent_review::{
     LocalAgentReviewListOutcome, LocalAgentReviewOutcome, LocalAgentReviewReport,
     LocalAgentSuggestionOutcome, LocalAgentSuggestionState, SettleLocalAgentSuggestionRequest,
     StartLocalAgentReviewRequest,
 };
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
+use shared_types::programme::{
+    Programme, ProgrammeCiStatus, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
+    ProgrammePrStatus, ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot,
+};
 use shared_types::{
     DiffSide, LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus,
     LocalCheckVerdict, LocalCommitOid, LocalPullRequestId as SharedLocalPullRequestId,
@@ -39,19 +48,23 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Barrier, Notify, mpsc, watch};
-use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
+use workspace_runtime::agent_author::{
+    AuthorArtifact, AuthorPublishOutcome, AuthorTask, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX,
+    parse_author_task, publish_author_run,
+};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunGate, RunServices};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::{FlowCheckpointBarrier, FlowService};
-use workspace_runtime::flows::{built_in_definition, ensure_builtin};
+use workspace_runtime::flows::{self, built_in_definition, ensure_builtin};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
     list_admitted_local_agent_reviews, settle_admitted_local_agent_suggestion,
     start_local_agent_review,
 };
 use workspace_runtime::local_checks::LocalCheckGuest;
+use workspace_runtime::programme;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -101,6 +114,14 @@ const FLOW_AUTHOR_ATTEMPT: u32 = 1;
 const FLOW_DEFINITION_VERSION: u32 = 1;
 const FAILED_PLAN_TASK: &str = "- plan-from-a-failed-run";
 const FLOW_AGENT_RUN_FAILED_CODE: &str = "flow_agent_run_failed";
+const PROGRAMME_FLOW_ID: &str = "approved-with-supplied-plan";
+const PROGRAMME_ID: &str = "programme-author-round-trip";
+const PROGRAMME_PR_ID: &str = "approved-pr";
+const PROGRAMME_GROUP_ID: &str = "approved-group";
+const PROGRAMME_REPOSITORY_ID: &str = "11111111111111111111111111111111";
+const PROGRAMME_INITIAL_HASH: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PROGRAMME_PLAN_TASK_COUNT: usize = 1;
 
 async fn flow_run_diagnostics(store: &store::SqlStore, repository_path: &str) -> String {
     let repository_id = match git_engine::repository_identity(repository_path) {
@@ -530,11 +551,17 @@ impl AgentRunner for FlowAuthorRunner {
                         );
                         commit_in_worktree(&context.worktree.canonical_path, REVISION_CONTENT);
                     } else {
-                        assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
+                        assert!(matches!(
+                            parse_author_task(&context.task).expect("new author task"),
+                            Some(AuthorTask::New { .. })
+                        ));
                         commit_in_worktree(&context.worktree.canonical_path, AUTHOR_CONTENT);
                     }
                 } else {
-                    assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
+                    assert!(matches!(
+                        parse_author_task(&context.task).expect("new author task"),
+                        Some(AuthorTask::New { .. })
+                    ));
                     let file_name = format!("task-{}.txt", context.run_id.to_hex());
                     let repository = Repository::open(&context.worktree.canonical_path)
                         .expect("flow author worktree");
@@ -1618,6 +1645,201 @@ fn live_flow_runs_authors_concurrently_and_delivers_three_pull_requests() {
 #[test]
 fn live_flow_retries_review_feedback_before_approved_delivery_and_cleanup() {
     run_live_flow_test(retry_review_feedback_and_deliver);
+}
+
+#[test]
+fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication() {
+    run_live_flow_test(
+        live_programme_flow_uses_supplied_plan_and_binds_standalone_publication_inner,
+    );
+}
+
+async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication_inner() {
+    let RoundTrip { repository_path, store, services, _scratch, .. } = reviewed_round_trip().await;
+    let repository = Repository::open(&repository_path).expect("programme repository");
+    let target_branch =
+        repository.head().expect("programme HEAD").name().expect("target branch").to_owned();
+    store
+        .upsert_repository(store::RepositoryRecord {
+            id: store::RecordId::parse(PROGRAMME_REPOSITORY_ID).expect("repository ID"),
+            canonical_git_dir: store::LocalDirectoryPath::parse(
+                repository
+                    .path()
+                    .canonicalize()
+                    .expect("canonical Git directory")
+                    .to_str()
+                    .expect("Git directory path"),
+            )
+            .expect("repository directory"),
+            display_name: TITLE.to_owned(),
+            last_opened_at: FEEDBACK_TIME,
+            pinned_rank: None,
+        })
+        .await
+        .expect("programme repository record");
+    let mut snapshot = ProgrammeSnapshot {
+        programme: Programme {
+            id: PROGRAMME_ID.to_owned(),
+            title: TITLE.to_owned(),
+            revision: 1,
+            content_hash: PROGRAMME_INITIAL_HASH.to_owned(),
+            repository_ids: vec![PROGRAMME_REPOSITORY_ID.to_owned()],
+            agent_questions_enabled: false,
+            created_at_ms: FEEDBACK_TIME,
+            updated_at_ms: FEEDBACK_TIME,
+        },
+        groups: vec![ProgrammeGroup {
+            id: PROGRAMME_GROUP_ID.to_owned(),
+            programme_id: PROGRAMME_ID.to_owned(),
+            label: TITLE.to_owned(),
+            order: 0,
+        }],
+        prs: vec![ProgrammePr {
+            id: PROGRAMME_PR_ID.to_owned(),
+            programme_id: PROGRAMME_ID.to_owned(),
+            key: PROGRAMME_PR_ID.to_owned(),
+            source: ProgrammePrSource::Local { branch_ref: target_branch.clone() },
+            repository_id: PROGRAMME_REPOSITORY_ID.to_owned(),
+            repository_state: ProgrammeRepositoryState::Available,
+            group_id: PROGRAMME_GROUP_ID.to_owned(),
+            title: TITLE.to_owned(),
+            stack_id: None,
+            stack_position: None,
+            status: ProgrammePrStatus::NotStarted,
+            ci: ProgrammeCiStatus::Unknown,
+            content_hash: PROGRAMME_INITIAL_HASH.to_owned(),
+            steps: Vec::new(),
+            verify_checks: Vec::new(),
+            size: ProgrammeSize::S,
+            estimated_minutes: None,
+            updated_at_ms: FEEDBACK_TIME,
+        }],
+        dependencies: Vec::new(),
+        questions: Vec::new(),
+        decisions: Vec::new(),
+        approvals: Vec::new(),
+        read_marks: Vec::new(),
+        build_window: None,
+    };
+    store::refresh_programme_content_hashes(&mut snapshot).expect("programme hashes");
+    let hash = snapshot
+        .prs
+        .iter()
+        .find(|pr| pr.id == PROGRAMME_PR_ID)
+        .expect("approved PR")
+        .content_hash
+        .clone();
+    let revision = snapshot.programme.revision;
+    store::save_programme_at_revision(&store, snapshot, None).expect("seed programme");
+    programme::approve(&store, PROGRAMME_ID, PROGRAMME_PR_ID, revision, &hash)
+        .expect("approve programme PR");
+    let gate = ProgrammeFlowApproval {
+        programme_id: PROGRAMME_ID.to_owned(),
+        pr_id: PROGRAMME_PR_ID.to_owned(),
+        approved_content_hash: hash,
+    };
+    let package = programme::ready_build_package(&store, &gate, repository_path.clone())
+        .await
+        .expect("approved package");
+    let supplied_plan = package.plan.clone().expect("supplied programme plan");
+    assert_eq!(supplied_plan.len(), PROGRAMME_PLAN_TASK_COUNT);
+    let mut definition = built_in_definition();
+    definition.id = PROGRAMME_FLOW_ID.to_owned();
+    let original_node_count = definition.nodes.len();
+    assert!(original_node_count > PROGRAMME_PLAN_TASK_COUNT);
+    let node_id = |kind| {
+        definition.nodes.iter().find(|node| node.kind == kind).expect("flow node").id.clone()
+    };
+    let planner = node_id(FlowNodeType::AgentsPlan);
+    let trigger = node_id(FlowNodeType::PackageReceived);
+    let implement = node_id(FlowNodeType::AgentsRun);
+    definition.nodes.retain(|node| node.id != planner);
+    definition.edges.retain(|edge| edge.from != planner && edge.to != planner);
+    definition.edges.push(FlowEdge {
+        from: trigger,
+        outcome: "received".to_owned(),
+        to: implement.clone(),
+    });
+    assert_eq!(definition.nodes.len(), original_node_count - PROGRAMME_PLAN_TASK_COUNT);
+    assert!(definition.nodes.iter().all(|node| node.kind != FlowNodeType::AgentsPlan));
+    store.create_flow(definition).await.expect("configured flow");
+    store
+        .save_flow_version(PROGRAMME_FLOW_ID.to_owned(), flows::validate)
+        .await
+        .expect("publish configured flow");
+    let services = Arc::new(services.with_runner_for_test(Arc::new(FlowAuthorRunner {
+        active: Arc::new(AtomicUsize::new(0)),
+        peak: Arc::new(AtomicUsize::new(0)),
+        authors_started: None,
+        retry_review: false,
+        reviews: Arc::new(AtomicUsize::new(0)),
+    })));
+    let live = Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), None));
+    let service = FlowService::new(Arc::clone(&store), live);
+    let execution = tokio::time::timeout(
+        FLOW_DEADLINE,
+        service.start(PROGRAMME_FLOW_ID.to_owned(), FLOW_DEFINITION_VERSION, package),
+    )
+    .await
+    .expect("configured flow deadline")
+    .expect("configured programme flow");
+    assert_waiting_review(&execution, &store).await;
+    assert_eq!(execution.plan, supplied_plan);
+    let authored =
+        execution.nodes.iter().find(|node| node.node_id == implement).expect("author node");
+    assert_eq!(authored.agent_run_ids.len(), PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(authored.local_pull_request_ids.len(), authored.agent_run_ids.len());
+    let canonical_id = programme::programme_build_local_pr_id(&execution).expect("bound ID");
+    assert_eq!(authored.local_pull_request_ids[0], canonical_id);
+    let run_id =
+        AgentRunId::try_from(authored.agent_run_ids[0].clone()).expect("programme author run ID");
+    let record = store.get_agent_run(run_id).await.expect("programme author record");
+    assert_eq!(record.run.kind, RunKind::Author);
+    assert_eq!(record.run.state, RunState::Completed);
+    let AuthorArtifact::New { id, .. } =
+        services.get_author_artifact(run_id).await.expect("standalone author artifact")
+    else {
+        panic!("new programme author artifact");
+    };
+    assert_eq!(id, canonical_id);
+    let AuthorPublishOutcome::Published { record: published } =
+        publish_author_run(&repository_path, &record, &store, GitEnvironmentPolicy::ScrubInherited)
+            .await
+            .expect("standalone publication")
+    else {
+        panic!("programme author publication");
+    };
+    assert_eq!(published.id.as_str(), canonical_id);
+    let alternate_id = LocalPullRequestId::parse(&format!("local-{run_id}"))
+        .expect("alternate publication identity");
+    assert!(matches!(
+        open_local_pull_request(&repository_path, &alternate_id).expect("alternate artifact"),
+        OpenLocalPullRequestOutcome::Missing
+    ));
+    assert!(
+        programme::merge_guard(&store, &repository_path, &canonical_id, &target_branch)
+            .await
+            .expect("current approval")
+            .is_some()
+    );
+    let mut snapshot =
+        store::load_programme(&store, PROGRAMME_ID).expect("load programme").expect("programme");
+    assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+    let revision = snapshot.programme.revision;
+    snapshot.prs[0].title = INSTRUCTIONS.to_owned();
+    snapshot.programme.revision += 1;
+    store::refresh_programme_content_hashes(&mut snapshot).expect("changed programme hashes");
+    store::save_programme_at_revision(&store, snapshot, revision)
+        .expect("stale programme approval");
+    assert!(matches!(
+        programme::merge_guard(&store, &repository_path, &canonical_id, &target_branch).await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+    assert!(matches!(
+        programme::merge_guard(&store, &repository_path, alternate_id.as_str(), &target_branch)
+            .await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
 }
 
 async fn retry_review_feedback_and_deliver() {

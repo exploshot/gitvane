@@ -13,6 +13,8 @@ use crate::reply::{Failure, Output};
 
 const APPROVE_COMMAND: &str = "programme.approve";
 const APPROVE_HELP: &str = "Approve one programme PR for its current content";
+const APPROVE_SUCCESS_LABEL: &str = "Approved";
+const APPROVE_REVISION_LABEL: &str = "at revision";
 const QUESTION_LIST: &str = "programme.questions";
 const QUESTION_ASK: &str = "programme.ask";
 const QUESTION_ANSWER: &str = "programme.answer";
@@ -174,7 +176,10 @@ pub async fn run(command: ProgrammeCommand) -> Result<Output, Failure> {
             Output::new(
                 APPROVE_COMMAND,
                 &receipt,
-                format!("Approved {} at revision {}\n", pr_key, receipt.programme_revision),
+                format!(
+                    "{APPROVE_SUCCESS_LABEL} {pr_key} {APPROVE_REVISION_LABEL} {}\n",
+                    receipt.programme_revision
+                ),
             )
         }
         ProgrammeCommand::Questions { programme_id, pr_key } => {

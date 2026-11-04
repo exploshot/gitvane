@@ -309,6 +309,93 @@ fn programme_approval_round_trip() {
     assert_eq!(loaded.approvals, expected.approvals);
 }
 
+fn stale_approval_survives_question_transition(state: ProgrammeQuestionState) {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    assert_eq!(original.approvals.len(), 1);
+    assert_eq!(original.decisions.len(), 1);
+    let original_approval = original.approvals[0].clone();
+    let expected_revision = original.programme.revision;
+    save_programme_at_revision(&store, original.clone(), None).expect("save approved programme");
+    let mut changed = original;
+    changed.questions[1].state = state;
+    changed.decisions.clear();
+    changed.programme.revision += 1;
+    refresh_programme_content_hashes(&mut changed).expect("changed question hashes");
+    assert_ne!(changed.prs[0].content_hash, original_approval.approved_content_hash);
+    save_programme_at_revision(&store, changed.clone(), expected_revision)
+        .expect("save stale approval");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, changed);
+    assert_eq!(loaded.approvals.len(), 1);
+    assert_eq!(loaded.approvals[0], original_approval);
+    assert_eq!(loaded.decisions.len(), 0);
+    assert_eq!(loaded.questions[1].state, state);
+}
+
+#[test]
+fn stale_approval_retains_reopened_question_decision_ids() {
+    stale_approval_survives_question_transition(ProgrammeQuestionState::Open);
+}
+
+#[test]
+fn stale_approval_retains_withdrawn_question_decision_ids() {
+    stale_approval_survives_question_transition(ProgrammeQuestionState::Withdrawn);
+}
+
+#[test]
+fn current_approval_rejects_a_removed_decision() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    assert_eq!(original.decisions.len(), 1);
+    save_programme_at_revision(&store, original.clone(), None).expect("save approved programme");
+    let mut invalid = original.clone();
+    invalid.questions[1].state = ProgrammeQuestionState::Open;
+    invalid.decisions.clear();
+    invalid.programme.revision += 1;
+    refresh_programme_content_hashes(&mut invalid).expect("changed question hashes");
+    invalid.approvals[0].approved_content_hash = invalid.prs[0].content_hash.clone();
+    assert!(matches!(
+        save_programme_at_revision(&store, invalid, original.programme.revision),
+        Err(Error::Validation { .. })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, original);
+}
+
+#[test]
+fn stale_approval_rejects_foreign_and_missing_question_references() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    save_programme_at_revision(&store, original.clone(), None).expect("save approved programme");
+    let mut changed = original.clone();
+    changed.questions[1].state = ProgrammeQuestionState::Open;
+    changed.decisions.clear();
+    changed.programme.revision += 1;
+    let mut foreign = changed.questions[1].clone();
+    foreign.id = "foreign-question".to_owned();
+    foreign.pr_id = Some(SECOND_PR_ID.to_owned());
+    changed.questions.push(foreign);
+    refresh_programme_content_hashes(&mut changed).expect("changed question hashes");
+    assert_ne!(changed.approvals[0].approved_content_hash, changed.prs[0].content_hash);
+    let mut rejected = 0;
+    for question_id in ["foreign-question", "programme-question", "missing-question"] {
+        let mut invalid = changed.clone();
+        invalid.approvals[0].decision_ids = vec![question_id.to_owned()];
+        assert!(matches!(
+            save_programme_at_revision(&store, invalid, original.programme.revision),
+            Err(Error::Validation { .. })
+        ));
+        rejected += 1;
+    }
+    assert_eq!(rejected, 3);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, original);
+}
+
 #[test]
 fn programme_read_mark_round_trip() {
     let (expected, loaded) = round_trip();

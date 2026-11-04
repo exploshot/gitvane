@@ -798,14 +798,15 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     }
     let mut approval_ids = HashSet::new();
     for approval in &snapshot.approvals {
-        if !pr_repositories.contains_key(approval.pr_id.as_str())
-            || !approval_ids.insert(approval.pr_id.as_str())
+        let pr = snapshot.prs.iter().find(|pr| pr.id == approval.pr_id).ok_or_else(invalid)?;
+        let current = approval.approved_content_hash == pr.content_hash;
+        if !approval_ids.insert(approval.pr_id.as_str())
             || !id_ok(&approval.approved_by)
             || !hash_ok(&approval.approved_content_hash)
             || approval.approved_at_ms < 0
             || approval.decision_ids.len() > MAX_PROGRAMME_ENTRIES
             || approval.decision_ids.iter().any(|id| {
-                !decision_ids.contains(id.as_str())
+                (current && !decision_ids.contains(id.as_str()))
                     || !snapshot.questions.iter().any(|question| {
                         question.id == *id
                             && question.pr_id.as_deref() == Some(approval.pr_id.as_str())

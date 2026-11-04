@@ -389,6 +389,14 @@ pub async fn merge_guard(
             .into_iter()
             .enumerate()
         {
+            for node in &execution.nodes {
+                for run_id in &node.agent_run_ids {
+                    let run_id = shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+                    if crate::agent_author::local_pr_id_for_run(run_id) == local_pr_id {
+                        return Err(rejected(ProgrammeRejection::ApprovalRequired));
+                    }
+                }
+            }
             if programme_build_local_pr_id(&execution)? != local_pr_id {
                 continue;
             }

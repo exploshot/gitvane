@@ -611,7 +611,15 @@ impl LiveFlowRunner {
                     prior.revision_oid,
                     prior.head_oid
                 ),
-                None => format!("author:{base}:{}", execution.package.title),
+                None => match &execution.package.programme_approval {
+                    Some(_) => format!(
+                        "{}{id}:{base}:{}",
+                        crate::agent_author::PROGRAMME_AUTHOR_PREFIX,
+                        execution.package.title,
+                        id = crate::programme::programme_build_local_pr_id(execution)?,
+                    ),
+                    None => format!("author:{base}:{}", execution.package.title),
+                },
             };
             let prompt =
                 flow_author_prompt(&execution.package.brief, role, task, feedback.as_deref());
@@ -688,12 +696,17 @@ impl LiveFlowRunner {
             .await;
         self.ensure_author_active(run_id, progress).await?;
         let artifact = artifact?;
+        if execution.package.programme_approval.is_some() {
+            match &artifact {
+                RuntimeAuthorArtifact::New { id, .. }
+                | RuntimeAuthorArtifact::Revision { id, .. } => {
+                    crate::programme::require_flow_merge_identity(execution, id)?;
+                }
+                RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
+            }
+        }
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
-                let id = match &execution.package.programme_approval {
-                    Some(_) => crate::programme::programme_build_local_pr_id(execution)?,
-                    None => id,
-                };
                 let request = git_engine::CreateLocalPullRequestRequest {
                     id: git_engine::LocalPullRequestId::parse(&id)?,
                     title,

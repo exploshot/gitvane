@@ -25,6 +25,36 @@ fn now_ms() -> Result<i64> {
     crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
 }
 
+fn successful_programme_build(execution: &FlowExecution) -> bool {
+    let mut built = false;
+    for node in &execution.definition.nodes {
+        let outcome = match node.kind {
+            FlowNodeType::AgentsRun => flow_execution::OUTCOME_COMPLETED,
+            FlowNodeType::AgentsReview => flow_execution::OUTCOME_ACCEPTED,
+            FlowNodeType::DeliveryHarvest => flow_execution::OUTCOME_COMPLETED,
+            FlowNodeType::DeliveryIntegrate => flow_execution::OUTCOME_PASSED,
+            _ => continue,
+        };
+        if node.kind == FlowNodeType::DeliveryIntegrate
+            && node.id == execution.current_node_id
+            && flow_execution::delivery_approved(execution)
+        {
+            continue;
+        }
+        let Some(event) = execution.events.iter().rev().find(|event| event.node_id == node.id)
+        else {
+            continue;
+        };
+        if !matches!(event.state, FlowNodeState::Completed | FlowNodeState::Waiting)
+            || event.outcome.as_deref() != Some(outcome)
+        {
+            return false;
+        }
+        built |= node.kind == FlowNodeType::AgentsRun;
+    }
+    built
+}
+
 fn programme_status(execution: &FlowExecution) -> ProgrammePrStatus {
     let integrated = execution.definition.nodes.iter().any(|node| {
         node.kind == FlowNodeType::DeliveryIntegrate
@@ -37,8 +67,13 @@ fn programme_status(execution: &FlowExecution) -> ProgrammePrStatus {
         return ProgrammePrStatus::Merged;
     }
     match execution.state {
-        FlowExecutionState::WaitingDelivery | FlowExecutionState::Completed => {
+        FlowExecutionState::WaitingDelivery | FlowExecutionState::Completed
+            if successful_programme_build(execution) =>
+        {
             ProgrammePrStatus::ReadyMerge
+        }
+        FlowExecutionState::WaitingDelivery | FlowExecutionState::Completed => {
+            ProgrammePrStatus::NeedsFix
         }
         FlowExecutionState::Running
         | FlowExecutionState::WaitingReview

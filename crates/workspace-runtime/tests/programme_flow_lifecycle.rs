@@ -485,10 +485,8 @@ async fn changed_running_build_releases_claim_and_reapproval_can_rebuild() {
     assert_eq!(attempts[1].state, FlowExecutionState::Unavailable);
 }
 
-#[tokio::test]
-async fn completed_build_without_integrate_is_ready_to_merge() {
+fn build_only_definition() -> shared_types::flow::FlowDefinition {
     use shared_types::flow::{FlowEdge, FlowNodeType};
-    let fixture = Fixture::new().await;
     let mut definition = flows::built_in_definition();
     definition.id = "build-only".to_owned();
     definition.nodes.retain(|node| {
@@ -508,6 +506,13 @@ async fn completed_build_without_integrate_is_ready_to_merge() {
         FlowEdge { from: run.clone(), outcome: "completed".to_owned(), to: cleanup.clone() },
         FlowEdge { from: run, outcome: "failed".to_owned(), to: cleanup },
     ];
+    definition
+}
+
+#[tokio::test]
+async fn completed_build_without_integrate_is_ready_to_merge() {
+    let fixture = Fixture::new().await;
+    let definition = build_only_definition();
     fixture.store.create_flow(definition).await.expect("create flow");
     fixture
         .store
@@ -520,7 +525,184 @@ async fn completed_build_without_integrate_is_ready_to_merge() {
             .await
             .expect("build");
     assert_eq!(result.state, FlowExecutionState::Completed);
+    assert_eq!(result.plan.len(), 1);
+    assert_eq!(Some(&result.plan), result.package.plan.as_ref());
     assert_eq!(fixture.status(), ProgrammePrStatus::ReadyMerge);
+    assert_eq!(
+        programme::build_state(&fixture.snapshot(), SECOND).expect("dependent build"),
+        ProgrammeBuildState::Ready
+    );
+}
+
+#[tokio::test]
+async fn failed_author_routed_to_cleanup_keeps_production_dependency_blocked() {
+    let fixture = Fixture::new().await;
+    fixture.store.create_flow(build_only_definition()).await.expect("create flow");
+    fixture.store.save_flow_version("build-only".to_owned(), flows::validate).await.expect("flow");
+    let execution =
+        FlowService::new(Arc::clone(&fixture.store), Runner::outcomes(&["failed", "cleanup"]))
+            .start("build-only".to_owned(), 1, fixture.package().await)
+            .await
+            .expect("failed build cleanup");
+    assert_eq!(execution.state, FlowExecutionState::Completed);
+    assert_eq!(fixture.status(), ProgrammePrStatus::NeedsFix);
+    assert_eq!(fixture.snapshot().dependencies.len(), 1);
+    assert_eq!(
+        programme::build_state(&fixture.snapshot(), SECOND).expect("dependent build"),
+        ProgrammeBuildState::Queued {
+            waiting_on_pr_ids: vec![FIRST.to_owned()],
+            waiting_on_checks: false,
+        }
+    );
+}
+
+#[tokio::test]
+async fn successful_build_does_not_require_an_unvisited_alternative_author() {
+    use shared_types::flow::{FlowEdge, FlowNodeType};
+    let fixture = Fixture::new().await;
+    let mut definition = build_only_definition();
+    let mut alternate = definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == FlowNodeType::AgentsRun)
+        .expect("author")
+        .clone();
+    alternate.id = "alternate".to_owned();
+    definition.nodes.push(alternate);
+    assert_eq!(definition.nodes.len(), 4);
+    definition
+        .edges
+        .iter_mut()
+        .find(|edge| edge.from == "implement" && edge.outcome == "failed")
+        .expect("author failure")
+        .to = "alternate".to_owned();
+    for outcome in ["completed", "failed"] {
+        definition.edges.push(FlowEdge {
+            from: "alternate".to_owned(),
+            outcome: outcome.to_owned(),
+            to: "cleanup".to_owned(),
+        });
+    }
+    fixture.store.create_flow(definition).await.expect("create flow");
+    fixture.store.save_flow_version("build-only".to_owned(), flows::validate).await.expect("flow");
+    let execution =
+        FlowService::new(Arc::clone(&fixture.store), Runner::outcomes(&["completed", "cleanup"]))
+            .start("build-only".to_owned(), 1, fixture.package().await)
+            .await
+            .expect("successful branch");
+    assert_eq!(execution.state, FlowExecutionState::Completed);
+    assert_eq!(execution.nodes.len(), 4);
+    assert_eq!(
+        execution
+            .nodes
+            .iter()
+            .find(|node| node.node_id == "alternate")
+            .expect("alternate")
+            .attempts,
+        0
+    );
+    assert_eq!(fixture.status(), ProgrammePrStatus::ReadyMerge);
+    assert_eq!(
+        programme::build_state(&fixture.snapshot(), SECOND).expect("dependent build"),
+        ProgrammeBuildState::Ready
+    );
+}
+
+async fn configured_review_retry(recovered: bool) {
+    use shared_types::flow::{FlowEdge, FlowNodeType};
+    let fixture = Fixture::new().await;
+    let mut definition = flows::built_in_definition();
+    definition.id = "review-cleanup".to_owned();
+    definition.nodes.retain(|node| {
+        matches!(
+            node.kind,
+            FlowNodeType::PackageReceived
+                | FlowNodeType::AgentsRun
+                | FlowNodeType::AgentsReview
+                | FlowNodeType::ControlRetry
+                | FlowNodeType::DeliveryCleanup
+        )
+    });
+    assert_eq!(definition.nodes.len(), 5);
+    definition
+        .nodes
+        .iter_mut()
+        .find(|node| node.kind == FlowNodeType::ControlRetry)
+        .expect("retry")
+        .settings
+        .max_attempts = Some(1);
+    definition.edges = [
+        ("package", "received", "implement"),
+        ("implement", "completed", "review"),
+        ("implement", "failed", "repair"),
+        ("review", "accepted", "cleanup"),
+        ("review", "changes_needed", "repair"),
+        ("repair", "retry", "implement"),
+        ("repair", "exhausted", "cleanup"),
+    ]
+    .into_iter()
+    .map(|(from, outcome, to)| FlowEdge {
+        from: from.to_owned(),
+        outcome: outcome.to_owned(),
+        to: to.to_owned(),
+    })
+    .collect();
+    fixture.store.create_flow(definition).await.expect("create flow");
+    fixture
+        .store
+        .save_flow_version("review-cleanup".to_owned(), flows::validate)
+        .await
+        .expect("publish flow");
+    let service = FlowService::new(
+        Arc::clone(&fixture.store),
+        Runner::outcomes(&[
+            "completed",
+            "changes_needed",
+            "completed",
+            if recovered { "accepted" } else { "changes_needed" },
+            "cleanup",
+        ]),
+    );
+    let execution = service
+        .start("review-cleanup".to_owned(), 1, fixture.package().await)
+        .await
+        .expect("review flow");
+    assert_eq!(execution.nodes.len(), 5);
+    assert_eq!(
+        execution.nodes.iter().find(|node| node.node_id == "review").expect("review").attempts,
+        2
+    );
+    assert_eq!(fixture.snapshot().dependencies.len(), 1);
+    if recovered {
+        assert_eq!(execution.state, FlowExecutionState::WaitingReview);
+        let completed = service.approve(execution.id, execution.revision).await.expect("approve");
+        assert_eq!(completed.state, FlowExecutionState::Completed);
+        assert_eq!(fixture.status(), ProgrammePrStatus::ReadyMerge);
+        assert_eq!(
+            programme::build_state(&fixture.snapshot(), SECOND).expect("dependency"),
+            ProgrammeBuildState::Ready
+        );
+    } else {
+        assert_eq!(execution.state, FlowExecutionState::Completed);
+        assert_eq!(fixture.status(), ProgrammePrStatus::NeedsFix);
+        assert_eq!(
+            programme::build_state(&fixture.snapshot(), SECOND).expect("dependency"),
+            ProgrammeBuildState::Queued {
+                waiting_on_pr_ids: vec![FIRST.to_owned()],
+                waiting_on_checks: false
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn exhausted_review_routed_to_cleanup_keeps_production_dependency_blocked() {
+    configured_review_retry(false).await;
+}
+
+#[tokio::test]
+async fn successful_review_retry_releases_production_dependency() {
+    configured_review_retry(true).await;
 }
 
 async fn reapprove_changed(fixture: &mut Fixture) {

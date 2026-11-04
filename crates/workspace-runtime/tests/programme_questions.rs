@@ -1,10 +1,10 @@
 use diesel::prelude::*;
 use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
-    Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeAskRequest,
-    ProgrammeCiStatus, ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus,
-    ProgrammeQuestionState, ProgrammeQuestionTransitionRequest, ProgrammeRepositoryState,
-    ProgrammeSize, ProgrammeSnapshot, ProgrammeSuggestionResolution,
+    Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeApprovalState,
+    ProgrammeAskRequest, ProgrammeCiStatus, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
+    ProgrammePrStatus, ProgrammeQuestionState, ProgrammeQuestionTransitionRequest,
+    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeSuggestionResolution,
     ProgrammeSuggestionResolutionRequest,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
@@ -12,6 +12,7 @@ use store::{
     SqlStore, load_programme, open_app_sql_store, open_migrated, pr_content_hash,
     refresh_programme_content_hashes, save_programme_at_revision, sql_database_path, sql_schema,
 };
+use workspace_runtime::programme::{approval_state, approve, queued_builds};
 use workspace_runtime::programme_questions::{
     ProgrammeQuestionRule, ProgrammeRuleObservation, answer_question, ask_question, list_questions,
     propose_agent_question, question_counts, reopen_question, resolve_pr_key, resolve_suggestion,
@@ -89,6 +90,27 @@ fn open_store(agent_questions_enabled: bool) -> (tempfile::TempDir, SqlStore) {
     let store = open_app_sql_store(directory.path()).expect("open store");
     save_programme_at_revision(&store, fixture(agent_questions_enabled), None)
         .expect("save fixture");
+    (directory, store)
+}
+
+fn open_available_store() -> (tempfile::TempDir, SqlStore) {
+    let (directory, store) = open_store(false);
+    let repository =
+        git2::Repository::init(directory.path().join("repository")).expect("initialize repository");
+    let git_directory = repository.path().canonicalize().expect("Git directory");
+    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
+    let inserted = diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir
+                .eq(git_directory.to_str().expect("git directory path")),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    assert_eq!(inserted, 1);
     (directory, store)
 }
 
@@ -176,6 +198,194 @@ fn ask_answer_reopen_recomputes_counts_with_missing_repository() {
     assert_eq!(loaded.prs[0].status, ProgrammePrStatus::WaitsYou);
     assert_eq!(loaded.questions.len(), 2);
     assert!(loaded.decisions.is_empty());
+}
+
+#[test]
+fn approved_answer_can_reopen_and_reapprove_after_a_new_answer() {
+    let (_directory, store) = open_available_store();
+    let asked = ask_question(&store, ask_request(Some(PR_ID), 1), 10).expect("ask");
+    let answered = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(PR_ID.to_owned()),
+            question_id: asked.question.id.clone(),
+            option_id: asked.question.options[0].id.clone(),
+            note: None,
+            expected_revision: asked.revision,
+            expected_question_hash: asked.question.content_hash,
+        },
+        "reviewer",
+        11,
+    )
+    .expect("answer");
+    let approved = approve(
+        &store,
+        PROGRAMME_ID,
+        "GV-1",
+        answered.revision,
+        answered.pr_content_hash.as_deref().expect("answered PR hash"),
+    )
+    .expect("approve answered PR");
+    let before = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(before.decisions.len(), 1);
+    let queued = queued_builds(&before).expect("approved queue");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].pr_id, PR_ID);
+    let reopened = reopen_question(
+        &store,
+        ProgrammeQuestionTransitionRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(PR_ID.to_owned()),
+            question_id: asked.question.id,
+            expected_revision: approved.programme_revision,
+            expected_question_hash: answered.question.content_hash,
+        },
+        12,
+    )
+    .expect("reopen approved answer");
+    let changed = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(changed.programme.revision, reopened.revision);
+    assert_eq!(changed.questions.len(), 1);
+    assert_eq!(changed.questions[0], reopened.question);
+    assert_eq!(changed.questions[0].state, ProgrammeQuestionState::Open);
+    assert_eq!(changed.decisions.len(), 0);
+    assert_eq!(changed.approvals.len(), 1);
+    assert_eq!(changed.approvals[0], approved.approval);
+    assert_eq!(approval_state(&changed, PR_ID).expect("state"), ProgrammeApprovalState::Changed);
+    assert_eq!(queued_builds(&changed).expect("reopened queue").len(), 0);
+    assert!(matches!(
+        approve(
+            &store,
+            PROGRAMME_ID,
+            "GV-1",
+            reopened.revision,
+            reopened.pr_content_hash.as_deref().expect("reopened PR hash"),
+        ),
+        Err(Error::Programme { reason: ProgrammeRejection::QuestionsOpen })
+    ));
+    let answered_again = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(PR_ID.to_owned()),
+            question_id: reopened.question.id,
+            option_id: reopened.question.options[1].id.clone(),
+            note: None,
+            expected_revision: reopened.revision,
+            expected_question_hash: reopened.question.content_hash,
+        },
+        "reviewer",
+        13,
+    )
+    .expect("answer reopened question");
+    let changed_answer = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(changed_answer.decisions.len(), 1);
+    assert_eq!(
+        approval_state(&changed_answer, PR_ID).expect("state"),
+        ProgrammeApprovalState::Changed
+    );
+    assert_eq!(queued_builds(&changed_answer).expect("changed answer queue").len(), 0);
+    let reapproved = approve(
+        &store,
+        PROGRAMME_ID,
+        "GV-1",
+        answered_again.revision,
+        answered_again.pr_content_hash.as_deref().expect("new answer PR hash"),
+    )
+    .expect("reapprove changed answer");
+    assert_ne!(reapproved.approval.approved_content_hash, approved.approval.approved_content_hash);
+    let ready = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(approval_state(&ready, PR_ID).expect("state"), ProgrammeApprovalState::Approved);
+    let queued = queued_builds(&ready).expect("reapproved queue");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].pr_id, PR_ID);
+}
+
+#[test]
+fn approved_rule_answer_can_withdraw_and_reapprove_without_the_decision() {
+    let (_directory, store) = open_available_store();
+    let asked = sync_rule_question(
+        &store,
+        ProgrammeRuleObservation {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: PR_ID.to_owned(),
+            rule: ProgrammeQuestionRule::MissingReviewer,
+            evidence_id: "provider-pr-1".to_owned(),
+            active: true,
+            expected_revision: 1,
+        },
+        10,
+    )
+    .expect("rule")
+    .expect("new rule");
+    let answered = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(PR_ID.to_owned()),
+            question_id: asked.question.id,
+            option_id: asked.question.options[0].id.clone(),
+            note: None,
+            expected_revision: asked.revision,
+            expected_question_hash: asked.question.content_hash,
+        },
+        "reviewer",
+        11,
+    )
+    .expect("answer rule question");
+    let approved = approve(
+        &store,
+        PROGRAMME_ID,
+        "GV-1",
+        answered.revision,
+        answered.pr_content_hash.as_deref().expect("answered PR hash"),
+    )
+    .expect("approve answered rule");
+    let before = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(before.decisions.len(), 1);
+    let queued = queued_builds(&before).expect("approved queue");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].pr_id, PR_ID);
+    let withdrawn = sync_rule_question(
+        &store,
+        ProgrammeRuleObservation {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: PR_ID.to_owned(),
+            rule: ProgrammeQuestionRule::MissingReviewer,
+            evidence_id: "provider-pr-1".to_owned(),
+            active: false,
+            expected_revision: approved.programme_revision,
+        },
+        12,
+    )
+    .expect("clear evidence after approval")
+    .expect("withdraw approved rule");
+    let changed = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(changed.programme.revision, withdrawn.revision);
+    assert_eq!(changed.questions.len(), 1);
+    assert_eq!(changed.questions[0], withdrawn.question);
+    assert_eq!(changed.questions[0].state, ProgrammeQuestionState::Withdrawn);
+    assert_eq!(changed.decisions.len(), 0);
+    assert_eq!(changed.approvals.len(), 1);
+    assert_eq!(changed.approvals[0], approved.approval);
+    assert_eq!(approval_state(&changed, PR_ID).expect("state"), ProgrammeApprovalState::Changed);
+    assert_eq!(queued_builds(&changed).expect("withdrawn queue").len(), 0);
+    let reapproved = approve(
+        &store,
+        PROGRAMME_ID,
+        "GV-1",
+        withdrawn.revision,
+        withdrawn.pr_content_hash.as_deref().expect("withdrawn PR hash"),
+    )
+    .expect("reapprove without withdrawn question");
+    assert_eq!(approved.approval.decision_ids.len(), 1);
+    assert_eq!(reapproved.approval.decision_ids.len(), 0);
+    let ready = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(approval_state(&ready, PR_ID).expect("state"), ProgrammeApprovalState::Approved);
+    let queued = queued_builds(&ready).expect("reapproved queue");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].pr_id, PR_ID);
 }
 
 #[test]

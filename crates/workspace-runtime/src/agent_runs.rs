@@ -4881,7 +4881,95 @@ impl RunServices {
     pub async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
-        Ok(record.run)
+        self.reconcile_idle_flow_run(record).await
+    }
+
+    pub(crate) async fn settle_flow_local_tasks(
+        &self,
+        execution: &shared_types::flow::FlowExecution,
+    ) -> Result<()> {
+        if !crate::flow_execution::local_tasks_ended(execution)? {
+            return Ok(());
+        }
+        let current = self.store.get_flow_execution(execution.id.clone()).await?;
+        if current.revision != execution.revision {
+            return Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged });
+        }
+        for node in &current.nodes {
+            for id in &node.agent_run_ids {
+                let run_id = AgentRunId::try_from(id.clone())?;
+                let record = match self.store.get_agent_run(run_id).await {
+                    Ok(record) => record,
+                    Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+                        if current.definition.nodes.iter().any(|definition| {
+                            definition.id == node.node_id
+                                && definition.kind == shared_types::flow::FlowNodeType::AgentsPlan
+                        }) =>
+                    {
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                self.settle_idle_flow_run(record, &current).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn idle_flow_candidate(&self, record: &AgentRunRecord) -> Result<bool> {
+        Ok(record.run.kind == RunKind::LocalTask
+            && record.run.state == RunState::Idle
+            && record.owner_instance_id.is_none()
+            && self.permits_run(record.run.run_id)?
+            && self.in_reconciliation_scope(record))
+    }
+
+    async fn reconcile_idle_flow_run(&self, record: AgentRunRecord) -> Result<AgentRun> {
+        if !self.idle_flow_candidate(&record)? {
+            return Ok(record.run);
+        }
+        let Some(parent) =
+            self.store.get_flow_execution_for_run(record.run.run_id.to_hex()).await?
+        else {
+            return Ok(record.run);
+        };
+        let Some(_driver) = self.store.try_lock_flow_execution_driver(&parent.id)? else {
+            return Ok(record.run);
+        };
+        let parent = self.store.get_flow_execution(parent.id).await?;
+        self.settle_idle_flow_run(record, &parent).await
+    }
+
+    async fn settle_idle_flow_run(
+        &self,
+        record: AgentRunRecord,
+        parent: &shared_types::flow::FlowExecution,
+    ) -> Result<AgentRun> {
+        if !self.idle_flow_candidate(&record)? || !crate::flow_execution::local_tasks_ended(parent)?
+        {
+            return Ok(record.run);
+        }
+        let live = self.live.lock().await;
+        let current = self.store.get_agent_run(record.run.run_id).await?;
+        if !self.idle_flow_candidate(&current)? || live.contains_key(&current.run.run_id) {
+            return Ok(current.run);
+        }
+        let owner = self.store.get_flow_execution_for_run(current.run.run_id.to_hex()).await?;
+        if owner.as_ref().is_none_or(|owner| owner.id != parent.id) {
+            return Err(run_error(AgentRunError::InvalidRequest));
+        }
+        let result = self.terminal_transition(&current, RunTransition::ParentFlowEnded).await;
+        drop(live);
+        match result {
+            Ok(run) => {
+                self.queue_notify.notify_one();
+                Ok(run)
+            }
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                Ok(self.store.get_agent_run(current.run.run_id).await?.run)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub(crate) async fn wait_for_author_settlement(&self, run_id: AgentRunId) -> Result<()> {
@@ -5502,7 +5590,14 @@ impl RunServices {
         limit: u32,
     ) -> Result<AgentRunPage> {
         let repository_id = self.admit_path(&repository_path)?;
-        self.store.list_agent_runs(repository_id, cursor, limit).await
+        let (rows, next) =
+            self.store.list_agent_runs(repository_id, cursor, limit).await?.into_parts();
+        let mut reconciled = Vec::with_capacity(rows.len());
+        for run in rows {
+            let record = self.store.get_agent_run(run.run_id).await?;
+            reconciled.push(self.reconcile_idle_flow_run(record).await?);
+        }
+        AgentRunPage::new(reconciled, next)
     }
 
     pub async fn list_worktree_ownership(
@@ -5806,6 +5901,17 @@ impl RunServices {
                     continue;
                 }
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
+                let reconciled = self.reconcile_idle_flow_run(record.clone()).await?;
+                if reconciled.state != record.run.state {
+                    report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
+                    if matches!(
+                        reconciled.state,
+                        RunState::Failed | RunState::Cancelled | RunState::Completed
+                    ) {
+                        continue;
+                    }
+                    record = self.store.get_agent_run(reconciled.run_id).await?;
+                }
                 let owner_live = if matches!(
                     record.run.state,
                     RunState::Queued

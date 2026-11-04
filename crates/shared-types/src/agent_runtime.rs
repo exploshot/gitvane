@@ -308,6 +308,7 @@ pub enum RunFailure {
     LeaseFenced,
     WorktreeChanged,
     SourceUnavailable,
+    ParentFlowEnded,
     SessionUnavailable,
     InboxDeliveryFailed,
     InboxRelayUnavailable,

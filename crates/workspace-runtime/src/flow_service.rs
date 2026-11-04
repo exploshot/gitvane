@@ -233,13 +233,15 @@ impl FlowService {
         execution: FlowExecution,
         driven: Result<()>,
     ) -> Result<FlowExecution> {
-        match driven {
-            Ok(()) => Ok(execution),
+        let execution = match driven {
+            Ok(()) => execution,
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
-                self.unavailable_execution(execution.id).await
+                self.unavailable_execution(execution.id).await?
             }
-            Err(error) => Err(error),
-        }
+            Err(error) => return Err(error),
+        };
+        self.runner.settle_local_tasks(&execution).await?;
+        Ok(execution)
     }
 
     pub async fn start(
@@ -579,16 +581,22 @@ impl FlowService {
         let current_revision = execution.revision;
         if !acknowledged || self.runner.cleanup_stopped(&execution).await.is_err() {
             if execution.state == FlowExecutionState::Unavailable {
+                self.runner.settle_local_tasks(&execution).await?;
                 return Ok(execution);
             }
             flow_execution::unavailable(&mut execution, now_ms()?)?;
-            return self.store.update_flow_execution(execution, current_revision).await;
+            let execution = self.store.update_flow_execution(execution, current_revision).await?;
+            self.runner.settle_local_tasks(&execution).await?;
+            return Ok(execution);
         }
         if execution.state == FlowExecutionState::Unavailable {
+            self.runner.settle_local_tasks(&execution).await?;
             return Ok(execution);
         }
         flow_execution::stop(&mut execution, now_ms()?)?;
-        self.store.update_flow_execution(execution, current_revision).await
+        let execution = self.store.update_flow_execution(execution, current_revision).await?;
+        self.runner.settle_local_tasks(&execution).await?;
+        Ok(execution)
     }
 
     pub async fn resume(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {

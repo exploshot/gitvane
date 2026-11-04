@@ -448,7 +448,7 @@ impl LiveFlowRunner {
 
     async fn plan(
         &self,
-        execution: &FlowExecution,
+        execution: &mut FlowExecution,
         progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
         let mut result = FlowNodeResult::new(OUTCOME_COMPLETED);
@@ -464,7 +464,7 @@ impl LiveFlowRunner {
             DEFAULT_PROVIDER,
         )?;
         let run_id = request.run_id;
-        progress.ensure_active()?;
+        progress.record_planner(execution, run_id.to_hex()).await?;
         let output = self
             .await_live(
                 progress,
@@ -485,7 +485,6 @@ impl LiveFlowRunner {
             return Err(unavailable());
         }
         result.plan = Some(plan);
-        result.agent_run_ids.push(run_id.to_hex());
         Ok(result)
     }
 
@@ -976,8 +975,23 @@ impl LiveFlowRunner {
         self.check_repository(execution)?;
         for entry in &execution.nodes {
             for id in &entry.agent_run_ids {
-                let run = self.runs.get(AgentRunId::try_from(id.clone())?).await?;
+                let run = match self.runs.get(AgentRunId::try_from(id.clone())?).await {
+                    Ok(run) => run,
+                    Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+                        if execution.definition.nodes.iter().any(|node| {
+                            node.id == entry.node_id && node.kind == FlowNodeType::AgentsPlan
+                        }) =>
+                    {
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 match (run.kind, run.disposition) {
+                    (RunKind::LocalTask, _) if run.state == RunState::Idle => {}
+                    (
+                        RunKind::LocalTask,
+                        WorktreeDisposition::RetainedDirty | WorktreeDisposition::RetainedUnknown,
+                    ) if matches!(run.state, RunState::Failed | RunState::Cancelled) => {}
                     (RunKind::Author, WorktreeDisposition::CleanRemovable) => {
                         self.check_repository(execution)?;
                         self.runs.remove_completed_author_worktree(run.run_id).await?;
@@ -992,6 +1006,13 @@ impl LiveFlowRunner {
 }
 
 impl FlowNodeRunner for LiveFlowRunner {
+    fn settle_local_tasks<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(self.runs.settle_flow_local_tasks(execution))
+    }
+
     fn admit_repository(&self, repository_path: &str) -> Result<()> {
         self.with_repository_path(repository_path, || Ok(()))
     }

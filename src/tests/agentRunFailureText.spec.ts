@@ -13,7 +13,7 @@ type AgentRunOutputInvalidCause = Extract<NonNullable<AgentRun['failure']>, { ou
 type AgentToolingRejection = Extract<AgentRunOutputInvalidCause, { cliRecordRejected: unknown }>['cliRecordRejected']['rejection']
 type AgentStreamRejection = Extract<AgentToolingRejection, { streamRejected: unknown }>['streamRejected']['cause']
 
-const EXPECTED_RUN_FAILURES = 47
+const EXPECTED_RUN_FAILURES = 48
 const EXPECTED_OUTPUT_INVALID_CAUSES = 14
 const EXPECTED_TOOLING_REJECTIONS = 13
 const EXPECTED_STREAM_REJECTIONS = 11
@@ -134,6 +134,7 @@ const EXPECTED_FAILURE_TEXT = {
   inboxRelayExited: ['running', 'inboxRelayExited'],
   inboxProtocolRejected: ['running', 'inboxProtocolRejected'],
   runnerLost: ['running', 'runnerLost'],
+  parentFlowEnded: ['recovering', 'parentFlowEnded'],
   runnerFailed: ['running', 'runnerFailed'],
   outputInvalid: ['running', 'outputInvalid'],
   egressSocketStalled: ['running', 'egressSocketStalled'],

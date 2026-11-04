@@ -232,6 +232,59 @@ async fn run_command(fixture: &RunFixture, command: RunCommand) -> gitvane_cli::
 }
 
 #[tokio::test]
+async fn run_list_explains_parent_flow_end_and_retained_worktree() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::try_from(RUN_ID.to_owned()).expect("run ID");
+    let run = fixture
+        .services
+        .admit_queued_for_test(request_for(&fixture, run_id))
+        .await
+        .expect("queued planner");
+    let identity = git_engine::create_agent_worktree(
+        fixture.repository.path.to_str().expect("repository path"),
+        run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("planner worktree");
+    let mut record = fixture.store.get_agent_run(run_id).await.expect("queued record");
+    let transitions = [
+        agents::RunTransition::Prepare {
+            lease_id: RUN_ID.to_owned(),
+            fence: RepositoryLeaseFence::new(1).expect("fence"),
+            owner_instance_id: TASK_REF.to_owned(),
+        },
+        agents::RunTransition::WorktreeCreated(identity),
+        agents::RunTransition::Started(IsolationClass::DirectProcess),
+        agents::RunTransition::Idle {
+            session_id: shared_types::agent_tooling::CliSessionId::new(
+                "550e8400-e29b-41d4-a716-446655440000".to_owned(),
+            )
+            .expect("session ID"),
+        },
+        agents::RunTransition::ParentFlowEnded,
+    ];
+    for transition in transitions {
+        let (next, step) = agents::apply_run_transition(&record, &transition, run.updated_at_ms)
+            .expect("planner transition");
+        fixture
+            .store
+            .transition_agent_run(run_id, record.run.revision, next.clone(), step)
+            .await
+            .expect("persist planner transition");
+        record = next;
+    }
+    let output = run_command(&fixture, RunCommand::List { cursor: None, limit: 1 }).await;
+    let page: AgentRunPage = serde_json::from_value(output.result.clone()).expect("run page");
+    assert!(!page.rows().is_empty());
+    assert_eq!(page.rows().len(), 1);
+    assert_eq!(page.rows()[0], record.run);
+    assert!(output.text.contains("Failed"));
+    assert!(output.text.contains("RetainedUnknown"));
+    assert!(output.text.contains("ParentFlowEnded"));
+    assert_bounded(&output);
+}
+
+#[tokio::test]
 async fn publish_command_creates_a_review_from_a_completed_author_run() {
     let fixture = run_fixture().await;
     let run_id = AgentRunId::from_bytes([AUTHOR_PUBLISH_RUN_SEED; 16]);

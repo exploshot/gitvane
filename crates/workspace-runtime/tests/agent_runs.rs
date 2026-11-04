@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "agent_runs/flow_local_tasks.rs"]
+mod flow_local_tasks;
+
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::backend::VmStream;
 use agents::microvm::overlay::ScratchRoot;

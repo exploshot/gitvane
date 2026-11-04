@@ -1288,12 +1288,14 @@ fn run_line(run: &AgentRun) -> String {
         ""
     };
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}{}",
+        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}\t{}{}",
         run.run_id,
         run.kind,
         run.state,
         run.revision,
         run.worktree_path.as_deref().map_or_else(String::new, field),
+        run.disposition,
+        run.failure.as_ref().map_or_else(String::new, |failure| field(&format!("{failure:?}"))),
         isolation,
     )
 }

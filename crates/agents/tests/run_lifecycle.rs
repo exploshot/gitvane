@@ -66,6 +66,36 @@ const OUTPUT_CAPACITY: usize = 4;
 const WORKER_TTL: Duration = Duration::from_secs(10);
 const WORKER_HEARTBEAT: Duration = Duration::from_secs(1);
 
+#[test]
+fn parent_flow_end_atomically_retires_idle_session_and_retains_worktree() {
+    let mut idle = record(RunState::Idle, REPOSITORY_ID, Some(WORKTREE_PATH));
+    idle.owner_instance_id = None;
+    let (ended, step) = apply_run_transition(&idle, &RunTransition::ParentFlowEnded, NEXT_TIME)
+        .expect("retire orphaned planner");
+    assert_eq!(ended.run.state, RunState::Failed);
+    assert_eq!(ended.run.failure, Some(RunFailure::ParentFlowEnded));
+    assert_eq!(ended.run.disposition, WorktreeDisposition::RetainedUnknown);
+    assert_eq!(ended.run.worktree_id, idle.run.worktree_id);
+    assert_eq!(ended.run.worktree_path, idle.run.worktree_path);
+    assert_eq!(ended.resume_session_id, None);
+    assert_eq!(ended.ended_at_ms, Some(NEXT_TIME));
+    assert_eq!(step.kind, RunStepKind::Reconcile);
+    assert_eq!(step.failure, Some(RunFailure::ParentFlowEnded));
+    assert!(apply_run_transition(&ended, &RunTransition::ParentFlowEnded, NEXT_TIME).is_err());
+}
+
+#[test]
+fn parent_flow_end_refuses_paused_owned_and_nonlocal_runs() {
+    let mut idle = record(RunState::Idle, REPOSITORY_ID, Some(WORKTREE_PATH));
+    assert!(apply_run_transition(&idle, &RunTransition::ParentFlowEnded, NEXT_TIME).is_err());
+    idle.owner_instance_id = None;
+    idle.run.kind = RunKind::Author;
+    assert!(apply_run_transition(&idle, &RunTransition::ParentFlowEnded, NEXT_TIME).is_err());
+    idle.run.kind = RunKind::LocalTask;
+    idle.run.state = RunState::Paused;
+    assert!(apply_run_transition(&idle, &RunTransition::ParentFlowEnded, NEXT_TIME).is_err());
+}
+
 fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([1; 16])
 }

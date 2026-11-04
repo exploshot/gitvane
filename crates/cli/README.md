@@ -129,3 +129,13 @@ cargo clippy --locked -p gitvane-cli --all-targets -- -D warnings
 The binary integration test creates a disposable real linked worktree, checks
 runtime-derived population and commit identities, and compares recursive file
 inventory, bytes, and modification times before/after the read.
+
+`gv merge status` reads an interrupted merge from its worktree, including pending
+conflict paths and a recovery session that survives CLI and daemon restarts.
+After resolving and staging conflicts, use `gv merge resume --session-json JSON`
+(`continue` is also accepted), or `gv merge abort --session-json JSON` to restore
+the pre-merge state. Pass the `result.data.session` object from JSON status output
+to bind recovery to that exact merge. Omitting `--session-json` reads the current
+session before submitting the guarded operation. Recovery refuses replaced or
+incompatible sessions and unrelated staged edits. Unrelated unstaged and untracked
+changes remain in place. Autostash merges require their native recovery workflow.

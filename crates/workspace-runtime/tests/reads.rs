@@ -471,6 +471,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::BuildRebase(_)
             | ReadResult::RebaseAvailability(_)
             | ReadResult::ParseRebase(_)
+            | ReadResult::MergeRecovery(_)
             | ReadResult::MergeConflicts(_)
             | ReadResult::StructuralMergePaths(_)
             | ReadResult::RebaseRecoveries(_)

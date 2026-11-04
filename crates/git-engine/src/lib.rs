@@ -46,6 +46,7 @@ mod local_pull_request_merge;
 pub mod managed_review;
 mod merge;
 mod merge_cleanup;
+mod merge_recovery;
 mod native_rebase;
 pub mod network_timeouts;
 mod overlap;
@@ -224,6 +225,7 @@ pub use merge_cleanup::{
     merge_cleanup_journal_path, move_merge_cleanup_recovery_with, recovery_checkout_with,
     remove_merge_cleanup_snapshot_with, stage_merge_cleanup_worktree_with,
 };
+pub use merge_recovery::{abort_merge_recovery, merge_recovery_state, resume_merge};
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,

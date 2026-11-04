@@ -232,6 +232,7 @@ impl ReadOperation {
             | Self::BuildRebase { .. }
             | Self::RebaseAvailability { .. }
             | Self::ParseRebase { .. }
+            | Self::MergeRecovery {}
             | Self::MergeConflicts { .. }
             | Self::StructuralMergePaths { .. }
             | Self::RebaseRecoveries { .. }
@@ -651,6 +652,7 @@ impl ReadResult {
                 | Self::BuildRebase(_)
                 | Self::RebaseAvailability(_)
                 | Self::ParseRebase(_)
+                | Self::MergeRecovery(_)
                 | Self::MergeConflicts(_)
                 | Self::StructuralMergePaths(_)
                 | Self::RebaseRecoveries(_)

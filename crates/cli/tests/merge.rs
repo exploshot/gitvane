@@ -388,7 +388,7 @@ fn refreshed_index(repo: &Repository) -> git2::Index {
     index
 }
 
-fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
+pub(super) fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
     let fixture = common::repository();
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();
@@ -423,8 +423,7 @@ fn gv_merge_conflict_matches_stock_git_failure_and_reports_typed_pause() {
     let (gv_fixture, ours, _) = conflicting();
     let output = common::gv_in(&gv_fixture.path, ["merge", "start", THEIRS]);
     assert_eq!(output.status.code(), Some(5));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("merge paused on conflicts"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("conflicted"));
     assert_eq!(gv_fixture.repo.state(), RepositoryState::Merge);
     assert_eq!(gv_fixture.repo.head().unwrap().target(), Some(ours));
     assert!(refreshed_index(&gv_fixture.repo).has_conflicts());
@@ -432,7 +431,7 @@ fn gv_merge_conflict_matches_stock_git_failure_and_reports_typed_pause() {
     let (json_fixture, _, _) = conflicting();
     let (exit, reply) = json_in(&json_fixture.path, ["merge", "start", THEIRS]);
     assert_eq!(exit, 5, "{reply}");
-    assert_failure(&reply, "merge_conflict", "conflict");
+    assert_failure(&reply, "incomplete_outcome", "conflict");
     assert_eq!(json_fixture.repo.state(), RepositoryState::Merge);
 }
 
@@ -441,7 +440,7 @@ fn gv_merge_conflict_resolve_continue_records_both_parents_and_default_message()
     let (fixture, ours, theirs) = conflicting();
     let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
     assert_eq!(exit, 5, "{started}");
-    assert_failure(&started, "merge_conflict", "conflict");
+    assert_failure(&started, "incomplete_outcome", "conflict");
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
     let index = refreshed_index(&fixture.repo);
     let conflicts: Vec<_> = index.conflicts().unwrap().map(Result::unwrap).collect();
@@ -475,7 +474,7 @@ fn compare_merge_message_with_stock_git(cleanup: Option<&str>) {
     for fixture in [&gv_fixture, &git_fixture] {
         let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
         assert_eq!(exit, 5, "{started}");
-        assert_failure(&started, "merge_conflict", "conflict");
+        assert_failure(&started, "incomplete_outcome", "conflict");
         let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
         assert_eq!(exit, 0, "{resolved}");
     }
@@ -530,7 +529,7 @@ fn gv_merge_start_accepts_a_branch_named_continue() {
     fixture.repo.branch("continue", &commit, false).unwrap();
     let (exit, started) = json_in(&fixture.path, ["merge", "start", "continue"]);
     assert_eq!(exit, 5, "{started}");
-    assert_failure(&started, "merge_conflict", "conflict");
+    assert_failure(&started, "incomplete_outcome", "conflict");
 }
 
 #[test]
@@ -547,7 +546,7 @@ fn gv_merge_ignores_inherited_repository_location_variables() {
         .unwrap();
     assert_eq!(output.status.code(), Some(5));
     let started: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&started, "merge_conflict", "conflict");
+    assert_failure(&started, "incomplete_outcome", "conflict");
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
     assert_eq!(other.repo.head().unwrap().target(), other_head);
 }
@@ -567,7 +566,7 @@ fn gv_merge_uses_git_dir_selection_for_the_subprocess() {
         .unwrap();
     assert_eq!(output.status.code(), Some(5));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "merge_conflict", "conflict");
+    assert_failure(&reply, "incomplete_outcome", "conflict");
     assert_eq!(selected.repo.state(), RepositoryState::Merge);
     assert!(std::fs::read_to_string(foreign.path.join(TRACKED)).unwrap().contains("<<<<<<<"));
     assert_eq!(std::fs::read_to_string(selected.path.join(TRACKED)).unwrap(), OURS_CONTENT);
@@ -589,7 +588,7 @@ fn gv_merge_uses_alternate_index_for_the_subprocess() {
         .unwrap();
     assert_eq!(output.status.code(), Some(5));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "merge_conflict", "conflict");
+    assert_failure(&reply, "incomplete_outcome", "conflict");
     let mut alternate_index = git2::Index::open(&alternate).unwrap();
     alternate_index.read(true).unwrap();
     assert!(!alternate_index.is_empty());

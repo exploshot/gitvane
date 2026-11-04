@@ -93,10 +93,13 @@ pub enum MutationOperation {
         cleanup: bool,
     },
     ContinueMerge {
+        expected: shared_types::MergeRecoveryToken,
         #[serde(default)]
         cleanup: bool,
     },
-    AbortMerge {},
+    AbortMerge {
+        expected: shared_types::MergeRecoveryToken,
+    },
     IntegrateBranches {
         request: BranchIntegrationRequest,
     },
@@ -946,14 +949,15 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::StartMerge(outcome))
         }
-        MutationOperation::ContinueMerge { cleanup } => {
+        MutationOperation::ContinueMerge { expected, cleanup } => {
             let candidate = match git_engine::read_merge_cleanup_record(path)? {
                 Some(candidate) => Some(candidate),
                 None if cleanup => Some(git_engine::merge_cleanup_candidate(path)?),
                 None => None,
             };
-            let mut outcome = git_engine::continue_merge(
+            let mut outcome = git_engine::resume_merge(
                 path,
+                &expected,
                 environment,
                 crate::repository_settings::policy_at(path)?,
             )?;
@@ -971,8 +975,8 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::ContinueMerge(outcome))
         }
-        MutationOperation::AbortMerge {} => {
-            let outcome = git_engine::abort_merge(path, environment)?;
+        MutationOperation::AbortMerge { expected } => {
+            let outcome = git_engine::abort_merge_recovery(path, &expected, environment)?;
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
         }

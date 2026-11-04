@@ -92,6 +92,8 @@ mod local_clone;
 mod local_review_quality_conversions;
 #[path = "../long_read_status.rs"]
 mod long_read_status;
+#[path = "../merge_recovery_protocol.rs"]
+mod merge_recovery_protocol;
 #[path = "../message_insights.rs"]
 mod message_insights;
 #[path = "../microvm_launch.rs"]

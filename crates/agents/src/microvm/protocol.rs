@@ -316,7 +316,7 @@ impl GuestHandshake {
             .get(VERSION_FIELD)
             .and_then(serde_json::Value::as_u64)
             .and_then(|version| u8::try_from(version).ok())
-            .ok_or_else(|| Error::MicroVmRefused {
+            .ok_or(Error::MicroVmRefused {
                 stage: MicroVmStage::Handshake,
                 reason: MicroVmRefusal::InvalidGuestProtocol,
             })?;

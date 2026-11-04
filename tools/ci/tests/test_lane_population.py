@@ -3,6 +3,7 @@ import importlib.util
 import hashlib
 import io
 import re
+import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -147,6 +148,39 @@ def additional_count(package, target):
     return matches[0]
 
 
+def resource_test_names(source, parser, resource):
+    items = parser.tokens(source)
+    functions = {}
+    tests = set()
+    index = 0
+    while index < len(items):
+        attributes, start = parser.attributes(items, index)
+        cursor = start
+        while items[cursor:cursor + 1] in (['pub'], ['async'], ['unsafe']):
+            cursor += 1
+        if items[cursor:cursor + 1] != ['fn']:
+            index = parser.skip_item(items, start)
+            continue
+        name = items[cursor + 1]
+        while items[cursor:cursor + 1] != ['{']:
+            if cursor >= len(items):
+                raise ValueError(f'{name}: missing function body')
+            cursor += 1
+        body, index = parser.balanced(items, cursor, '{', '}')
+        functions[name] = body
+        if parser.test_attribute(attributes):
+            tests.add(name)
+    required = {name for name, body in functions.items() if resource in body}
+    while True:
+        callers = {name for name, body in functions.items()
+                   if any(token in required and body[index + 1:index + 2] == ['(']
+                          for index, token in enumerate(body))}
+        expanded = required | callers
+        if expanded == required:
+            return tests & required
+        required = expanded
+
+
 class LanePopulationTests(unittest.TestCase):
     def assert_elapsed_budget(self, body, expected):
         source = f'#[test] fn budget() {{ {body} }}'
@@ -228,6 +262,50 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertGreater(len(found), 0)
         self.assertEqual(len(found), len(set(found)))
         self.assertEqual(set(found) - pinned, set())
+
+    def test_preview_capacity_fixtures_have_isolated_process_budgets(self):
+        source = MODULE_PATH.parents[2] / 'crates/agents/tests/agents/backend.rs'
+        names = resource_test_names(source.read_text(), module.source_parser(),
+                                    'PREVIEW_TEST_MAX_CONNECTIONS')
+        self.assertGreaterEqual(len(names), 8)
+        required = {f'backend::{name}' for name in names}
+        pinned = set(module.SERIAL_BUDGET_TESTS['agents/agents_integration'])
+        self.assertEqual(required - pinned, set())
+
+    def test_package_runner_executes_every_isolated_preview_test_after_failures(self):
+        spec = importlib.util.spec_from_file_location(
+            'package_test', MODULE_PATH.with_name('package_test.py'))
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        runner = importlib.util.module_from_spec(spec)
+        with mock.patch.dict('sys.modules', {'lane_population': module}):
+            spec.loader.exec_module(runner)
+        source = MODULE_PATH.parents[2] / 'crates/agents/tests/agents/main.rs'
+        parser = module.source_parser()
+        names = parser.source_tests(source, parser.dev_features(source.parents[2]))
+        self.assertGreaterEqual(len(names), 400)
+        pinned = module.SERIAL_BUDGET_TESTS['agents/agents_integration']
+        self.assertTrue(set(pinned).issubset(names))
+        listing = '\n'.join([*(f'{name}: test' for name in names),
+                             f'{len(names)} tests, 0 benchmarks'])
+        command = runner.test_command('agents', 'agents_integration')
+        for failure in (None, 'ordinary', pinned[0], pinned[-1]):
+            with self.subTest(failure=failure):
+                def run(arguments, **_kwargs):
+                    if arguments[-1] == '--list':
+                        return subprocess.CompletedProcess(arguments, 0, listing, '')
+                    selected = arguments[-2] if arguments[-1] == '--exact' else 'ordinary'
+                    return subprocess.CompletedProcess(arguments, int(selected == failure))
+
+                with mock.patch.object(runner.subprocess, 'run', side_effect=run) as launch:
+                    self.assertEqual(runner.run('agents', 'agents_integration'),
+                                     int(failure is not None))
+                commands = [call.args[0] for call in launch.call_args_list]
+                self.assertEqual(commands, [
+                    [*command, '--', '--list'],
+                    [*command, '--', *(arg for name in pinned for arg in ('--skip', name))],
+                    *([*command, '--', name, '--exact'] for name in pinned),
+                ])
 
     def test_workspace_runtime_pins_match_repin_population(self):
         repin_path = MODULE_PATH.with_name('repin.py')

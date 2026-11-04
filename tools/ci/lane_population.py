@@ -171,6 +171,13 @@ SERIAL_BUDGET_TESTS = {
     ),
     'agents/agents_integration': (
         'backend::preview_forwarding_releases_idle_stream_slots_and_stops_promptly',
+        'backend::preview_forwarding_reclaims_fully_closed_client_slot_at_capacity',
+        'backend::preview_forwarding_rejects_seventeenth_pending_client_before_guest_headers',
+        'backend::preview_forwarding_releases_half_closed_client_after_later_reset',
+        'backend::preview_forwarding_half_closed_replacement_evicts_oldest_stream',
+        'backend::preview_forwarding_reset_replacement_does_not_evict_established_streams',
+        'backend::preview_forwarding_gracefully_closed_replacement_does_not_evict_established_streams',
+        'backend::preview_forwarding_pending_replacements_below_cap_do_not_evict_established_streams',
         'session::native_handshake_reader_rejects_silent_guest_within_deadline',
         'session::guest_mcp_exchange_times_out_and_closes_session',
         'session::stop_during_worktree_scan_confirms_teardown_and_ends_checks',
@@ -211,8 +218,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 758
-TOOLS_CI_TEST_DIGEST = '71002d95bb52494d67f94a21ca789875baa8c6916b59896463cf40ab1fbd323f'
+TOOLS_CI_TEST_COUNT = 760
+TOOLS_CI_TEST_DIGEST = '9c3bf1b06b9b8fd5c48bf7858ed9882f2fe307e8fa5140ccd4b231146f7bbe69'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

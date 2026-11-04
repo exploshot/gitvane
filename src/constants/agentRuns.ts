@@ -23,6 +23,12 @@ export const AGENT_EGRESS_ALLOWED_STATUS_MAX = 599
 export const AGENT_EGRESS_HOST_MAX_BYTES = 253
 export const AGENT_EGRESS_PORT_MAX = 65_535
 export const AGENT_EGRESS_HOST_PATTERN = /^(?:<invalid>|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\]|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)$/
+export const AGENT_EGRESS_INVALID_HOST = '<invalid>'
+export const AGENT_EGRESS_DOMAIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$/
+export const AGENT_EGRESS_IP_BRACKETS_PATTERN = /^\[+|\]+$/g
+export const AGENT_EGRESS_IPV4_PATTERN = /^[0-9]+(?:\.[0-9]+){3}$/
+export const AGENT_EGRESS_IPV6_CHARACTERS_PATTERN = /^[0-9A-Fa-f:.]+$/
+export const AGENT_EGRESS_HOST_URL_PREFIX = 'http://'
 export const AGENT_EGRESS_DENIAL_COPY = {
   title: 'Egress denied',
   unavailable: 'Egress denial details unavailable.',

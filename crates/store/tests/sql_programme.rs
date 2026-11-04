@@ -37,6 +37,7 @@ const TABLES: [&str; 9] = [
 const HASH_LENGTH: usize = 64;
 const OVERSIZED_ID_BYTES: usize = 257;
 const OVERSIZED_TEXT_BYTES: usize = 65_537;
+const OVERSIZED_COMMON_DIRECTORY_BYTES: usize = 4_097;
 
 fn hash(character: char) -> String {
     character.to_string().repeat(HASH_LENGTH)
@@ -425,6 +426,7 @@ fn build_window_rejects_unknown_zone_and_malformed_local_clocks() {
         ("Europe/Berlin", "23:00:00", None),
         ("Europe/Berlin", "23:00", Some("25:00")),
     ];
+    let mut cases_checked = 0;
     for (zone, start, end) in cases {
         let mut snapshot = fixture();
         let window = snapshot.build_window.as_mut().expect("window");
@@ -432,7 +434,9 @@ fn build_window_rejects_unknown_zone_and_malformed_local_clocks() {
         window.local_start = start.to_owned();
         window.local_end = end.map(str::to_owned);
         assert!(matches!(save_programme(&store, snapshot), Err(Error::Validation { .. })));
+        cases_checked += 1;
     }
+    assert!(cases_checked > 0);
     assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
 }
 
@@ -692,9 +696,12 @@ fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
     let mut invalid = expected.clone();
     invalid.dependencies[0].to_pr_id = "other-programme-pr".to_owned();
     invalid.programme.revision += 1;
-    assert!(
-        save_programme_at_revision(&store, invalid, Some(expected.programme.revision)).is_err()
-    );
+    refresh_programme_content_hashes(&mut invalid).expect("foreign dependency hash");
+    let failure = save_programme_at_revision(&store, invalid, Some(expected.programme.revision))
+        .expect_err("foreign dependency must be rejected");
+    assert_eq!(failure.code(), "programme_invalid_dependency");
+    assert_eq!(failure.class(), ErrorClass::InvalidInput);
+    assert!(matches!(failure, Error::Programme { reason: ProgrammeRejection::InvalidDependency }));
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded, expected);
 }
@@ -835,4 +842,49 @@ fn programme_repository_becomes_unavailable_when_its_git_directory_disappears() 
     let missing = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
     assert_eq!(missing.prs.len(), 2);
     assert!(missing.prs.iter().all(|pr| pr.repository_state == missing_repository()));
+}
+
+#[test]
+fn oversized_commondir_makes_repository_unavailable_without_blocking_programme() {
+    let directory = scratch();
+    let git_directory = directory.path().join("repository.git");
+    std::fs::create_dir(&git_directory).expect("git directory");
+    std::fs::write(git_directory.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+    std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
+    std::fs::create_dir(git_directory.join("objects")).expect("objects");
+    std::fs::create_dir(git_directory.join("refs")).expect("refs");
+    std::fs::write(git_directory.join("commondir"), ".\n").expect("common directory");
+    let mut connection = open_in(directory.path());
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir
+                .eq(git_directory.to_str().expect("git directory path")),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture()).expect("save");
+    let available = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(available.prs.len(), 2);
+    assert!(
+        available.prs.iter().all(|pr| pr.repository_state == ProgrammeRepositoryState::Available)
+    );
+    std::fs::write(
+        git_directory.join("commondir"),
+        format!("{}.\n", " ".repeat(OVERSIZED_COMMON_DIRECTORY_BYTES)),
+    )
+    .expect("oversized common directory");
+    let unavailable = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
+    assert_eq!(unavailable.prs.len(), 2);
+    assert!(unavailable.prs.iter().all(|pr| {
+        pr.repository_state
+            == ProgrammeRepositoryState::Unavailable {
+                reason: RepositoryUnavailableReason::InvalidRepository,
+            }
+    }));
 }

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::Path;
 
 use diesel::prelude::*;
@@ -49,6 +50,7 @@ const CONFIG_FILE: &str = "config";
 const OBJECTS_DIRECTORY: &str = "objects";
 const REFS_DIRECTORY: &str = "refs";
 const COMMON_DIRECTORY_FILE: &str = "commondir";
+const MAX_COMMON_DIRECTORY_BYTES: u64 = 4_096;
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = programme)]
@@ -482,7 +484,15 @@ fn git_directory_available(path: &Path) -> std::result::Result<bool, RepositoryU
     }
     let common_file = path.join(COMMON_DIRECTORY_FILE);
     let common_path = if repository_marker(&common_file, false)? {
-        let contents = std::fs::read_to_string(common_file).map_err(repository_io_reason)?;
+        let mut contents = String::new();
+        std::fs::File::open(common_file)
+            .map_err(repository_io_reason)?
+            .take(MAX_COMMON_DIRECTORY_BYTES + 1)
+            .read_to_string(&mut contents)
+            .map_err(repository_io_reason)?;
+        if contents.len() as u64 > MAX_COMMON_DIRECTORY_BYTES {
+            return Ok(false);
+        }
         let target = Path::new(contents.trim());
         if target.as_os_str().is_empty() {
             return Ok(false);

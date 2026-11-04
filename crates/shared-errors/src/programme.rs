@@ -1,9 +1,7 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProgrammeRejection {
-    #[error("programme.not_found")]
-    NotFound { programme_id: String },
-    #[error("programme.stale_revision")]
-    StaleRevision { programme_id: String },
+    #[error("programme was not found")]
+    NotFound,
     #[error("programme.duplicate_pr")]
     DuplicatePr { pr_id: String },
     #[error("programme.duplicate_group")]
@@ -16,8 +14,6 @@ pub enum ProgrammeRejection {
     SelfEdge { pr_id: String },
     #[error("programme.duplicate_dependency_id")]
     DuplicateDependencyId { edge_id: String },
-    #[error("programme.cross_repository_stack")]
-    CrossRepositoryStack { from_pr_id: String, to_pr_id: String },
     #[error("programme.invalid_stack_relation")]
     InvalidStackRelation { from_pr_id: String, to_pr_id: String },
     #[error("programme.unknown_work_context")]
@@ -48,4 +44,10 @@ pub enum ProgrammeRejection {
     RandomUnavailable,
     #[error("question timestamp is invalid")]
     InvalidClock,
+    #[error("stack dependencies must stay within one repository")]
+    CrossRepositoryStack,
+    #[error("programme dependency relation is invalid")]
+    InvalidDependency,
+    #[error("programme blocking dependencies contain a cycle")]
+    DependencyCycle,
 }

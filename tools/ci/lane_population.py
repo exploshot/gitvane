@@ -186,10 +186,10 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2367),
     'agents': ('agents_integration', 504),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1132),
+    'store': ('store_integration', 1137),
     'ngg': ('ngg_integration', 699),
     'providers': ('providers_integration', 988),
-    'shared-errors': ('shared_errors_integration', 44),
+    'shared-errors': ('shared_errors_integration', 45),
     'shared-types': ('shared_types_integration', 463),
     'workspace-runtime': ('workspace_runtime_integration', 1380),
     'gitvane-cli': ('gitvane_cli_integration', 1419),
@@ -249,9 +249,9 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': '9cf221f3ff5b161431b78ff541d54830e6ab49cc2337c9b0bd520d1dc3d67a6b',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'f4559a7b9205307af1380b46952a52c68912aea5085fa894a31c6304af07e983',
-    'store': '470f0ddf1e23aebf1a78ff87cfb4829d78e14aca7514c169cbb51ab252209f03',
+    'store': 'e07c46b2d4dfe2f84d89ddd3285e7c2816e839434a4f2305e2f08fdda1a1222a',
     'providers': 'c5aecaad2faa831da9cb310f178a53a79b03dbf4b15e3445e03e17a860c15804',
-    'shared-errors': '7c92d57cf55c822a6d915651848a0f3dd1dd459e9fdbbe9feb0cdf7a7ddc5b4f',
+    'shared-errors': 'b7b94ef0849577cd51f7330b3a966e83e267161680fab20c2c4613ec0957d0dc',
     'shared-types': 'b7692ef4601e0be7545f6a4cd342163054db10bafd5297e4fd5c1d132c46a173',
     'gitvane-cli': '7729616677311f674027b701dfc5babcf20826c84f5847d75d25da4e58c97972',
     'workspace-runtime': 'f8b92a231cf73d82b144a64de4b3a5392f3acfdcf4cb2fb6b49a7d5042ea9030',
@@ -269,7 +269,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2366),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1131),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1136),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

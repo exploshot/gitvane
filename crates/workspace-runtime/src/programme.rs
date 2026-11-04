@@ -116,10 +116,7 @@ impl<'a> Graph<'a> {
                 let parent = &snapshot.prs[from];
                 let child = &snapshot.prs[to];
                 if parent.repository_id != child.repository_id {
-                    return Err(rejected(ProgrammeRejection::CrossRepositoryStack {
-                        from_pr_id: parent.id.clone(),
-                        to_pr_id: child.id.clone(),
-                    }));
+                    return Err(rejected(ProgrammeRejection::CrossRepositoryStack));
                 }
                 if parent.stack_id.is_none()
                     || parent.stack_id != child.stack_id
@@ -602,8 +599,7 @@ pub fn load_and_analyse_programme(
     programme_id: &str,
     current_pr_id: Option<&str>,
 ) -> Result<ProgrammeAnalysis> {
-    let snapshot = store::load_programme(store, programme_id)?.ok_or_else(|| {
-        rejected(ProgrammeRejection::NotFound { programme_id: programme_id.to_owned() })
-    })?;
+    let snapshot = store::load_programme(store, programme_id)?
+        .ok_or_else(|| rejected(ProgrammeRejection::NotFound))?;
     analyse_programme(&snapshot, current_pr_id)
 }

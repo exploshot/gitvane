@@ -362,7 +362,7 @@ fn cross_repository_stack_is_typed_refusal() {
     data.dependencies.push(edge("a", "b", ProgrammeDependencyKind::Stack));
     assert!(matches!(
         analyse_programme(&data, None),
-        Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack { .. } })
+        Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack })
     ));
     data.dependencies[0].kind = ProgrammeDependencyKind::Production;
     assert!(analyse_programme(&data, None).is_ok());

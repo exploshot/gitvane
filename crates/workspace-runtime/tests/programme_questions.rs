@@ -9,8 +9,8 @@ use shared_types::programme::{
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
-    SqlStore, load_programme, open_app_sql_store, open_migrated, save_programme, sql_database_path,
-    sql_schema,
+    SqlStore, load_programme, open_app_sql_store, open_migrated, refresh_programme_content_hashes,
+    save_programme_at_revision, sql_database_path, sql_schema,
 };
 use workspace_runtime::programme_questions::{
     ProgrammeQuestionRule, ProgrammeRuleObservation, answer_question, ask_question, list_questions,
@@ -80,14 +80,15 @@ fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
         read_marks: Vec::new(),
         build_window: None,
     };
-    store::refresh_programme_content_hashes(&mut snapshot).expect("canonical fixture hashes");
+    refresh_programme_content_hashes(&mut snapshot).expect("fixture hashes");
     snapshot
 }
 
 fn open_store(agent_questions_enabled: bool) -> (tempfile::TempDir, SqlStore) {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = open_app_sql_store(directory.path()).expect("open store");
-    save_programme(&store, fixture(agent_questions_enabled), None).expect("save fixture");
+    save_programme_at_revision(&store, fixture(agent_questions_enabled), None)
+        .expect("save fixture");
     (directory, store)
 }
 
@@ -218,7 +219,11 @@ fn optional_question_does_not_move_pr_into_needs_answer() {
 fn answering_succeeds_after_a_registered_repository_directory_disappears() {
     let (directory, store) = open_store(false);
     let git_directory = directory.path().join("repository.git");
-    git2::Repository::init_bare(&git_directory).expect("git directory");
+    std::fs::create_dir(&git_directory).expect("git directory");
+    std::fs::write(git_directory.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+    std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
+    std::fs::create_dir(git_directory.join("objects")).expect("objects");
+    std::fs::create_dir(git_directory.join("refs")).expect("refs");
     let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
     diesel::insert_into(sql_schema::repository::table)
         .values((
@@ -275,7 +280,7 @@ fn stale_revision_and_question_hash_refuse_without_writing() {
     };
     assert!(matches!(
         answer_question(&store, request.clone(), "reviewer", 11),
-        Err(Error::Programme { reason: ProgrammeRejection::StaleRevision { .. } })
+        Err(Error::ProgrammeRevisionStale { .. })
     ));
     let mut wrong_hash = request;
     wrong_hash.expected_revision = asked.revision;
@@ -323,10 +328,12 @@ fn agent_suggestions_are_opt_in_and_accept_or_dismiss_recomputes_counts() {
         Err(Error::Programme { reason: ProgrammeRejection::AgentSuggestionsDisabled })
     ));
     let (_directory, store) = open_store(true);
+    let original = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    let original_hash = original.prs[0].content_hash.clone();
     let first =
         propose_agent_question(&store, ask_request(Some(PR_ID), 1), 10).expect("first suggestion");
     assert_eq!(first.question.state, ProgrammeQuestionState::Suggested);
-    assert_eq!(first.pr_content_hash.as_deref(), Some(fixture(true).prs[0].content_hash.as_str()));
+    assert_eq!(first.pr_content_hash.as_deref(), Some(original_hash.as_str()));
     assert_eq!(open_count(&first.counts, None), 0);
     let second = propose_agent_question(&store, ask_request(Some(PR_ID), first.revision), 11)
         .expect("second suggestion");
@@ -460,9 +467,9 @@ fn display_key_resolution_refuses_ambiguity() {
     let mut snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(snapshot.prs.len(), 2);
     snapshot.prs[1].key = snapshot.prs[0].key.clone();
-    let previous_revision = snapshot.programme.revision;
+    let expected_revision = snapshot.programme.revision;
     snapshot.programme.revision += 1;
-    save_programme(&store, snapshot, Some(previous_revision))
+    save_programme_at_revision(&store, snapshot, expected_revision)
         .expect("duplicate display keys remain distinct identities");
     assert!(matches!(
         resolve_pr_key(&store, PROGRAMME_ID, "GV-1"),

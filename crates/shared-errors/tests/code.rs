@@ -219,15 +219,16 @@ fn flow_execution_failures_have_typed_codes_and_classes() {
 fn programme_rejections_have_distinct_registered_codes_and_classes() {
     let cases = [
         (
-            ProgrammeRejection::NotFound { programme_id: "programme".into() },
-            "programme_not_found",
-            ErrorClass::NotFound,
+            ProgrammeRejection::InvalidDependency,
+            "programme_invalid_dependency",
+            ErrorClass::InvalidInput,
         ),
         (
-            ProgrammeRejection::StaleRevision { programme_id: "programme".into() },
-            "programme_stale_revision",
-            ErrorClass::Conflict,
+            ProgrammeRejection::DependencyCycle,
+            "programme_dependency_cycle",
+            ErrorClass::InvalidInput,
         ),
+        (ProgrammeRejection::NotFound, "programme_not_found", ErrorClass::NotFound),
         (
             ProgrammeRejection::DuplicatePr { pr_id: "pr".into() },
             "programme_duplicate_pr",
@@ -259,10 +260,7 @@ fn programme_rejections_have_distinct_registered_codes_and_classes() {
             ErrorClass::Conflict,
         ),
         (
-            ProgrammeRejection::CrossRepositoryStack {
-                from_pr_id: "a".into(),
-                to_pr_id: "b".into(),
-            },
+            ProgrammeRejection::CrossRepositoryStack,
             "programme_cross_repository_stack",
             ErrorClass::Refused,
         ),
@@ -553,4 +551,16 @@ fn stale_hunk_selection_has_a_distinct_code_and_conflict_class() {
     assert_eq!(error.code(), "stale_hunk_selection");
     assert_eq!(error.class(), ErrorClass::Conflict);
     assert!(ERROR_CODES.contains(&"stale_hunk_selection"));
+}
+
+#[test]
+fn programme_revision_stale_has_registered_conflict_code() {
+    let error = Error::ProgrammeRevisionStale {
+        programme_id: "programme".to_owned(),
+        expected_revision: Some(1),
+        actual_revision: Some(2),
+    };
+    assert_eq!(error.code(), "programme_revision_stale");
+    assert_eq!(error.class(), ErrorClass::Conflict);
+    assert!(ERROR_CODES.contains(&error.code()));
 }

@@ -10,7 +10,9 @@ use shared_types::programme::{
     ProgrammeQuestionState, ProgrammeQuestionTransitionRequest, ProgrammeSnapshot,
     ProgrammeSuggestionResolution, ProgrammeSuggestionResolutionRequest,
 };
-use store::{SqlStore, load_programme, save_programme_at_revision};
+use store::{
+    SqlStore, load_programme, refresh_programme_content_hashes, save_programme_at_revision,
+};
 
 const MAX_PROMPT_BYTES: usize = 4_096;
 const MAX_OPTION_BYTES: usize = 1_024;
@@ -114,16 +116,16 @@ fn new_question_id() -> Result<String> {
 }
 
 fn load_required(store: &SqlStore, programme_id: &str) -> Result<ProgrammeSnapshot> {
-    load_programme(store, programme_id)?.ok_or_else(|| {
-        refused(ProgrammeRejection::NotFound { programme_id: programme_id.to_owned() })
-    })
+    load_programme(store, programme_id)?.ok_or_else(|| refused(ProgrammeRejection::NotFound))
 }
 
 fn check_revision(snapshot: &ProgrammeSnapshot, expected_revision: i64) -> Result<()> {
     if snapshot.programme.revision != expected_revision {
-        return Err(refused(ProgrammeRejection::StaleRevision {
+        return Err(Error::ProgrammeRevisionStale {
             programme_id: snapshot.programme.id.clone(),
-        }));
+            expected_revision: Some(expected_revision),
+            actual_revision: Some(snapshot.programme.revision),
+        });
     }
     Ok(())
 }
@@ -232,11 +234,14 @@ pub fn set_agent_questions_enabled(
             }
         }
     }
-    snapshot.programme.revision = request.expected_revision.checked_add(1).ok_or_else(|| {
-        refused(ProgrammeRejection::StaleRevision { programme_id: snapshot.programme.id.clone() })
-    })?;
+    snapshot.programme.revision =
+        request.expected_revision.checked_add(1).ok_or_else(|| Error::ProgrammeRevisionStale {
+            programme_id: snapshot.programme.id.clone(),
+            expected_revision: Some(request.expected_revision),
+            actual_revision: Some(snapshot.programme.revision),
+        })?;
     snapshot.programme.updated_at_ms = now_ms.max(snapshot.programme.updated_at_ms);
-    store::refresh_programme_content_hashes(&mut snapshot)?;
+    refresh_programme_content_hashes(&mut snapshot)?;
     let listed = ProgrammeQuestionList {
         questions: snapshot.questions.clone(),
         counts: question_counts(&snapshot),
@@ -283,10 +288,13 @@ fn commit(
     if material_changed {
         refresh_status(&mut snapshot, pr_id.as_deref());
     }
-    store::refresh_programme_content_hashes(&mut snapshot)?;
-    snapshot.programme.revision = expected_revision.checked_add(1).ok_or_else(|| {
-        refused(ProgrammeRejection::StaleRevision { programme_id: snapshot.programme.id.clone() })
-    })?;
+    refresh_programme_content_hashes(&mut snapshot)?;
+    snapshot.programme.revision =
+        expected_revision.checked_add(1).ok_or_else(|| Error::ProgrammeRevisionStale {
+            programme_id: snapshot.programme.id.clone(),
+            expected_revision: Some(expected_revision),
+            actual_revision: Some(snapshot.programme.revision),
+        })?;
     snapshot.programme.updated_at_ms = now_ms.max(snapshot.programme.updated_at_ms);
     let question = snapshot
         .questions

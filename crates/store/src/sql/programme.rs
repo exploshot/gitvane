@@ -176,11 +176,18 @@ fn repository_state(path: Option<&str>) -> ProgrammeRepositoryState {
         None => {
             ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing }
         }
+        Some(path) if !Path::new(path).is_absolute() => ProgrammeRepositoryState::Unavailable {
+            reason: RepositoryUnavailableReason::InvalidRepository,
+        },
         Some(path) => match git_engine::git_directory_unavailable_reason(Path::new(path)) {
             None => ProgrammeRepositoryState::Available,
             Some(reason) => ProgrammeRepositoryState::Unavailable { reason },
         },
     }
+}
+
+fn invalid_dependency() -> Error {
+    Error::Programme { reason: ProgrammeRejection::InvalidDependency }
 }
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {
@@ -216,6 +223,43 @@ fn optional_text_ok(value: Option<&str>) -> bool {
                 *byte != b'\r' || text.as_bytes().get(index + 1) == Some(&b'\n')
             })
     })
+}
+
+fn blocking_dependencies_acyclic(snapshot: &ProgrammeSnapshot) -> Result<()> {
+    let mut predecessors: HashMap<&str, usize> =
+        snapshot.prs.iter().map(|pr| (pr.id.as_str(), 0)).collect();
+    let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
+    for dependency in &snapshot.dependencies {
+        if dependency.kind == ProgrammeDependencyKind::Relates {
+            continue;
+        }
+        let count =
+            predecessors.get_mut(dependency.to_pr_id.as_str()).ok_or_else(invalid_dependency)?;
+        *count += 1;
+        dependents
+            .entry(dependency.from_pr_id.as_str())
+            .or_default()
+            .push(dependency.to_pr_id.as_str());
+    }
+    let mut ready: Vec<&str> =
+        predecessors.iter().filter_map(|(id, count)| (*count == 0).then_some(*id)).collect();
+    let mut visited = 0;
+    while let Some(id) = ready.pop() {
+        visited += 1;
+        if let Some(children) = dependents.get(id) {
+            for child in children {
+                let count = predecessors.get_mut(child).ok_or_else(invalid_dependency)?;
+                *count = count.checked_sub(1).ok_or_else(invalid_dependency)?;
+                if *count == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+    }
+    if visited != snapshot.prs.len() {
+        return Err(Error::Programme { reason: ProgrammeRejection::DependencyCycle });
+    }
+    Ok(())
 }
 
 fn hash_ok(value: &str) -> bool {
@@ -636,14 +680,15 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     }
     let mut dependency_ids = HashMap::new();
     for dependency in &snapshot.dependencies {
+        if !id_ok(&dependency.id) || !optional_text_ok(dependency.evidence.as_deref()) {
+            return Err(invalid());
+        }
         if dependency.programme_id != programme.id
-            || !id_ok(&dependency.id)
             || !pr_ids.contains_key(dependency.from_pr_id.as_str())
             || !pr_ids.contains_key(dependency.to_pr_id.as_str())
             || dependency.from_pr_id == dependency.to_pr_id
-            || !optional_text_ok(dependency.evidence.as_deref())
         {
-            return Err(invalid());
+            return Err(invalid_dependency());
         }
         let identity =
             (dependency.from_pr_id.as_str(), dependency.to_pr_id.as_str(), dependency.kind);
@@ -659,22 +704,17 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             let from = pr_ids[dependency.from_pr_id.as_str()];
             let to = pr_ids[dependency.to_pr_id.as_str()];
             if from.repository_id != to.repository_id {
-                return Err(rejected(ProgrammeRejection::CrossRepositoryStack {
-                    from_pr_id: from.id.clone(),
-                    to_pr_id: to.id.clone(),
-                }));
+                return Err(rejected(ProgrammeRejection::CrossRepositoryStack));
             }
             if from.stack_id.is_none()
                 || from.stack_id != to.stack_id
                 || !matches!((from.stack_position, to.stack_position), (Some(a), Some(b)) if a < b)
             {
-                return Err(rejected(ProgrammeRejection::InvalidStackRelation {
-                    from_pr_id: from.id.clone(),
-                    to_pr_id: to.id.clone(),
-                }));
+                return Err(invalid_dependency());
             }
         }
     }
+    blocking_dependencies_acyclic(snapshot)?;
     let mut question_ids = HashSet::new();
     for question in &snapshot.questions {
         if question.programme_id != programme.id
@@ -1108,33 +1148,29 @@ impl BuildWindowRow {
 pub fn save_programme_at_revision(
     store: &SqlStore,
     snapshot: ProgrammeSnapshot,
-    expected_revision: i64,
+    expected_revision: impl Into<Option<i64>>,
 ) -> Result<()> {
-    save_programme(store, snapshot, Some(expected_revision))
-}
-
-pub fn save_programme(
-    store: &SqlStore,
-    snapshot: ProgrammeSnapshot,
-    expected_revision: Option<i64>,
-) -> Result<()> {
+    let expected_revision = expected_revision.into();
     validate_snapshot(&snapshot)?;
+    if expected_revision.is_some_and(|revision| {
+        revision < 0 || revision.checked_add(1) != Some(snapshot.programme.revision)
+    }) {
+        return Err(invalid());
+    }
     store.call_blocking(move |connection| {
         write_transaction(connection, SAVE, PROGRAMME_TABLE, |connection| {
-            let current_revision: Option<i64> = programme::table
+            let actual_revision: Option<i64> = programme::table
                 .find(&snapshot.programme.id)
                 .select(programme::revision)
                 .first(connection)
                 .optional()
                 .map_err(|error| map_backend_error(SAVE, PROGRAMME_TABLE, error))?;
-            if current_revision != expected_revision
-                || current_revision.is_some_and(|revision| {
-                    revision.checked_add(1) != Some(snapshot.programme.revision)
-                })
-            {
-                return Err(rejected(ProgrammeRejection::StaleRevision {
+            if actual_revision != expected_revision {
+                return Err(Error::ProgrammeRevisionStale {
                     programme_id: snapshot.programme.id.clone(),
-                }));
+                    expected_revision,
+                    actual_revision,
+                });
             }
             diesel::delete(programme::table.filter(programme::id.eq(&snapshot.programme.id)))
                 .execute(connection)

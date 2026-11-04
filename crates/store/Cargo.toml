@@ -15,7 +15,6 @@ test-support = []
 test-fixtures = []
 
 [dependencies]
-jiff = { workspace = true }
 git-engine = { workspace = true }
 serde = { workspace = true }
 shared-errors = { workspace = true }
@@ -24,6 +23,7 @@ redb = { workspace = true }
 bincode = { workspace = true }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
+jiff = { workspace = true }
 url = { workspace = true }
 diesel = { workspace = true }
 diesel_migrations = { workspace = true }

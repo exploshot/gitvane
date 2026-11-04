@@ -186,7 +186,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2367),
     'agents': ('agents_integration', 504),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1137),
+    'store': ('store_integration', 1139),
     'ngg': ('ngg_integration', 699),
     'providers': ('providers_integration', 988),
     'shared-errors': ('shared_errors_integration', 45),
@@ -211,8 +211,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 750
-TOOLS_CI_TEST_DIGEST = '222b3dc5b173c5d58a6ff73cf561f9f323f8d0e703a7317421f4c4b53641704c'
+TOOLS_CI_TEST_COUNT = 761
+TOOLS_CI_TEST_DIGEST = '5372c318f6fd6d2e2f353740d929396355b00afd7df254492c12ea369dc1eb7e'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -249,7 +249,7 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': '9cf221f3ff5b161431b78ff541d54830e6ab49cc2337c9b0bd520d1dc3d67a6b',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'f4559a7b9205307af1380b46952a52c68912aea5085fa894a31c6304af07e983',
-    'store': 'e07c46b2d4dfe2f84d89ddd3285e7c2816e839434a4f2305e2f08fdda1a1222a',
+    'store': '4ecf138a388948ba693d42d844420ade78982a68f13ae6a972ac27591bc69fa9',
     'providers': 'c5aecaad2faa831da9cb310f178a53a79b03dbf4b15e3445e03e17a860c15804',
     'shared-errors': 'b7b94ef0849577cd51f7330b3a966e83e267161680fab20c2c4613ec0957d0dc',
     'shared-types': 'b7692ef4601e0be7545f6a4cd342163054db10bafd5297e4fd5c1d132c46a173',
@@ -269,7 +269,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2366),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1136),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1138),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

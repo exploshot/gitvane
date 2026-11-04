@@ -1254,6 +1254,44 @@ fn approval_rejects_a_decision_for_another_pr() {
 }
 
 #[test]
+fn approval_rejects_a_binding_without_its_question() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    snapshot.approvals[0].decisions[0].question_id = "missing-question".to_owned();
+    assert!(matches!(
+        save_programme_at_revision(&store, snapshot, None),
+        Err(Error::Validation { .. })
+    ));
+    assert!(load_programme(&store, PROGRAMME_ID).expect("load").is_none());
+}
+
+#[test]
+fn approval_preserves_historical_binding_when_its_question_changes() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    let approval = snapshot.approvals[0].clone();
+    snapshot.questions[1].prompt = "Ship the revised plan?".to_owned();
+    snapshot.questions[1].options[0].id = "revised".to_owned();
+    snapshot.questions[1].recommended_option_id = Some("revised".to_owned());
+    snapshot.questions[1].state = ProgrammeQuestionState::Open;
+    snapshot.decisions.clear();
+    refresh_programme_content_hashes(&mut snapshot).expect("revised question hash");
+    assert_ne!(snapshot.prs[0].content_hash, approval.approved_content_hash);
+    assert_ne!(snapshot.questions[1].content_hash, approval.decisions[0].question_content_hash);
+    save_programme_at_revision(&store, snapshot, None).expect("save historical approval");
+    drop(store);
+    let store = open_app_sql_store(directory.path()).expect("reopen");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.approvals.len(), 1);
+    assert_eq!(loaded.approvals[0], approval);
+    assert_eq!(loaded.questions.len(), 2);
+    assert_eq!(loaded.questions[1].state, ProgrammeQuestionState::Open);
+    assert!(loaded.decisions.is_empty());
+}
+
+#[test]
 fn oversized_commondir_makes_repository_unavailable_without_blocking_programme() {
     let directory = scratch();
     let git_directory = directory.path().join("repository.git");

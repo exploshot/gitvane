@@ -809,6 +809,10 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
                 || !hash_ok(&binding.question_content_hash)
                 || !approval_question_ids.insert(binding.question_id.as_str())
                 || !optional_text_ok(binding.note.as_deref())
+                || !snapshot.questions.iter().any(|question| {
+                    question.id == binding.question_id
+                        && question.pr_id.as_deref() == Some(approval.pr_id.as_str())
+                })
             {
                 return Err(invalid());
             }

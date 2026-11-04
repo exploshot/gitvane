@@ -2419,6 +2419,7 @@ fn remove_with_branch_ignores_unrelated_missing_worktree_reservations() {
 #[cfg(unix)]
 #[test]
 fn remove_with_branch_refuses_unbound_cleanup_reservations() {
+    #[derive(Debug)]
     enum InvalidEvidence {
         MissingIntent,
         MalformedJournal,
@@ -2427,6 +2428,8 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         MissingAdminLink,
         MissingCommonLink,
         SymlinkAdmin,
+        MissingHead,
+        SymlinkHead,
     }
     let mut checked = 0;
     for evidence in [
@@ -2437,6 +2440,8 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         InvalidEvidence::MissingAdminLink,
         InvalidEvidence::MissingCommonLink,
         InvalidEvidence::SymlinkAdmin,
+        InvalidEvidence::MissingHead,
+        InvalidEvidence::SymlinkHead,
     ] {
         let (fixture, unrelated, request) = attached_cleanup_removal_fixture();
         std::fs::write(&fixture.pointer, b"{").expect("corrupt pointer");
@@ -2484,7 +2489,47 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 std::os::unix::fs::symlink(saved, &admin).expect("symlink admin directory");
                 true
             }
+            InvalidEvidence::MissingHead => {
+                std::fs::remove_file(linked.path().join("HEAD")).expect("missing HEAD");
+                true
+            }
+            InvalidEvidence::SymlinkHead => {
+                let head = linked.path().join("HEAD");
+                let saved = fixture._checkout_root.path().join("displaced-head");
+                std::fs::rename(&head, &saved).expect("displaced HEAD");
+                std::os::unix::fs::symlink(saved, head).expect("symlink HEAD");
+                true
+            }
         };
+        let raw_names: std::collections::BTreeSet<_> = std::fs::read_dir(&admin_root)
+            .expect("raw administrative reservations")
+            .map(|entry| entry.expect("administrative entry").file_name())
+            .collect();
+        assert_eq!(raw_names.len(), population, "{evidence:?}");
+        assert_eq!(
+            raw_names,
+            [std::ffi::OsString::from("feature"), std::ffi::OsString::from("unrelated")]
+                .into_iter()
+                .collect(),
+            "{evidence:?}"
+        );
+        let visible_names: std::collections::BTreeSet<_> = fixture
+            .repo
+            .worktrees()
+            .expect("libgit2-visible registrations")
+            .iter()
+            .map(|name| name.expect("valid registration name").expect("UTF-8 name").to_owned())
+            .collect();
+        let omitted = matches!(
+            &evidence,
+            InvalidEvidence::MissingAdminLink
+                | InvalidEvidence::MissingCommonLink
+                | InvalidEvidence::SymlinkAdmin
+                | InvalidEvidence::MissingHead
+        );
+        assert_eq!(visible_names.len(), population - usize::from(omitted), "{evidence:?}");
+        assert!(visible_names.contains("unrelated"), "{evidence:?}");
+        assert_eq!(visible_names.contains("feature"), !omitted, "{evidence:?}");
         let tip = fixture
             .repo
             .find_branch("unrelated", git2::BranchType::Local)
@@ -2498,7 +2543,10 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         if ambiguous {
             let error = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
                 .expect_err("unidentified branch reservation refuses branch deletion");
-            assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
+            assert!(
+                matches!(&error, shared_errors::Error::MergeCleanupRecovery { .. }),
+                "{evidence:?}: {error:?}; raw={raw_names:?}; visible={visible_names:?}"
+            );
             assert!(unrelated.join("tracked").is_file());
             assert_eq!(
                 fixture
@@ -2548,7 +2596,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         assert_eq!(std::fs::read(&fixture.pointer).expect("retained pointer"), b"{");
         checked += 1;
     }
-    assert_eq!(checked, 7);
+    assert_eq!(checked, 9);
 }
 
 #[cfg(unix)]

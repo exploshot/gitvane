@@ -1225,9 +1225,10 @@ fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
 #[cfg(unix)]
 fn unrelated_branch_reservation_is_bound(
     repo: &Repository,
-    registration: &GitWorktree,
     name: &str,
     branch_name: &str,
+    checkout: &Path,
+    registered_checkout: Option<&Path>,
 ) -> Result<bool, Error> {
     let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
     let metadata = match std::fs::symlink_metadata(&admin) {
@@ -1247,18 +1248,21 @@ fn unrelated_branch_reservation_is_bound(
     if !metadata.is_file() {
         return Ok(false);
     }
-    let link = read_worktree_link(&admin_link)?;
-    if !link
-        .as_deref()
-        .is_some_and(|link| Path::new(link) == registration.path().join(GITLINK_FILE))
+    let Some(link) = read_worktree_link(&admin_link)? else {
+        return Ok(false);
+    };
+    let link = Path::new(&link);
+    if !link.is_absolute()
+        || link.file_name() != Some(std::ffi::OsStr::new(GITLINK_FILE))
+        || !link.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+        || link == checkout.join(GITLINK_FILE)
+        || registered_checkout.is_some_and(|path| link != path.join(GITLINK_FILE))
     {
         return Ok(false);
     }
-    match admin_head_details(repo, registration) {
-        Ok((reserved_branch, _)) => Ok(reserved_branch.as_deref() != Some(branch_name)),
-        Err(Error::Worktree { .. } | Error::Git { .. }) => Ok(false),
-        Err(error) => Err(error),
-    }
+    let reference = crate::checkout_reservations::head_reference(repo.commondir(), name)?;
+    Ok(reference.as_deref().and_then(|name| name.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
+        != Some(branch_name))
 }
 
 #[cfg(unix)]
@@ -1278,9 +1282,17 @@ pub(crate) fn cleanup_target_is_live(
         let registration =
             repo.find_worktree(name).map_err(|error| git_err(FIND_OPERATION, error))?;
         let path = registration.path();
-        if checkout.is_some_and(|checkout| checkout != path) {
+        if let Some(checkout) = checkout
+            && checkout != path
+        {
             if let Some(branch_name) = branch_name
-                && !unrelated_branch_reservation_is_bound(repo, &registration, name, branch_name)?
+                && !unrelated_branch_reservation_is_bound(
+                    repo,
+                    name,
+                    branch_name,
+                    checkout,
+                    Some(path),
+                )?
             {
                 return Ok(false);
             }
@@ -1324,12 +1336,18 @@ pub(crate) fn cleanup_target_is_live(
             return Ok(false);
         }
     }
-    if checkout.is_none()
-        && crate::checkout_reservations::reservation_names(repo.commondir())?
-            .iter()
-            .any(|name| !registered_names.contains(name.as_str()))
-    {
-        return Ok(false);
+    if checkout.is_none() || branch_name.is_some() {
+        for name in crate::checkout_reservations::reservation_names(repo.commondir())? {
+            if registered_names.contains(name.as_str()) {
+                continue;
+            }
+            let (Some(checkout), Some(branch_name)) = (checkout, branch_name) else {
+                return Ok(false);
+            };
+            if !unrelated_branch_reservation_is_bound(repo, &name, branch_name, checkout, None)? {
+                return Ok(false);
+            }
+        }
     }
     Ok(matched)
 }

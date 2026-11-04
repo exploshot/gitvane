@@ -2277,6 +2277,14 @@ fn bind_merge_cleanup_scope(
     let metadata = merge_cleanup_metadata(&admin_link)?
         .ok_or_else(|| invalid_cleanup(&admin_link, cleanup_check::REGISTRATION))?;
     validate_cleanup(metadata.is_file(), &admin_link, cleanup_check::REGISTRATION)?;
+    let reservation_reference =
+        crate::checkout_reservations::head_reference(repo.commondir(), name).map_err(|error| {
+            cleanup_step(
+                &admin.join(HEAD_REFERENCE),
+                cleanup_check::BRANCH_IDENTITY,
+                std::io::Error::other(error),
+            )
+        })?;
     let candidates = [
         record.checkout.clone(),
         record.staging.join(STAGED_CHECKOUT),
@@ -2324,9 +2332,18 @@ fn bind_merge_cleanup_scope(
             let branch = head.name().map_err(|error| {
                 cleanup_step(&admin, cleanup_check::BRANCH_IDENTITY, std::io::Error::other(error))
             })?;
-            validate_cleanup(branch == record.branch_ref, &admin, cleanup_check::BRANCH_IDENTITY)?;
+            validate_cleanup(
+                branch == record.branch_ref && reservation_reference.as_deref() == Some(branch),
+                &admin,
+                cleanup_check::BRANCH_IDENTITY,
+            )?;
             Some(branch.to_owned())
         } else {
+            validate_cleanup(
+                reservation_reference.is_none(),
+                &admin,
+                cleanup_check::BRANCH_IDENTITY,
+            )?;
             let branch = repo.find_reference(&record.branch_ref).map_err(|error| {
                 cleanup_step(&admin, cleanup_check::BRANCH_LOOKUP, std::io::Error::other(error))
             })?;

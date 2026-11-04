@@ -438,7 +438,7 @@ define_error_codes! {
     Error::StoreBusy { .. } => "store_busy", Busy,
     Error::RecordNotFound { .. } => "record_not_found", NotFound,
     Error::Migration { .. } => "migration", Internal,
-    Error::PeerDatabaseNewer { .. } => "peer_database_newer", Refused,
+    Error::PeerDatabaseNewer { .. } | Error::DaemonDatabaseNewer { .. } => "peer_database_newer", Refused,
     Error::Agent { .. } => "agent", Internal,
     Error::Ipc { .. } => "ipc", Internal,
     Error::SchedulerParallelismUnavailable { .. } => "scheduler_parallelism_unavailable", Internal,

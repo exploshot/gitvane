@@ -1701,9 +1701,9 @@ fn staged_bundle_request_and_guest_refusal_preserve_the_altered_digest() {
         program: "/bin/codex",
         arguments: vec!["exec".to_owned(), "-".to_owned()],
         environment: Vec::new(),
-        stdin: stdin.clone(),
+        stdin,
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
-        input: input.clone(),
+        input,
         resume_session: None,
     };
     let request =

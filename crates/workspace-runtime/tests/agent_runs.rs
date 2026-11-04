@@ -13702,7 +13702,7 @@ async fn restart_retires_terminal_microvm_recovery_record() {
         .expect("failed microVM");
     fixture
         .store
-        .transition_microvm_state(session_id.clone(), MicroVmState::Failed, MicroVmState::Stopping)
+        .transition_microvm_state(session_id, MicroVmState::Failed, MicroVmState::Stopping)
         .await
         .expect("stopping microVM");
     let Fixture { _scratch: scratch, scope, services: original, scheduler, store, .. } = fixture;
@@ -14200,7 +14200,7 @@ fn agent_stats_group_terminal_duration_and_outcome_by_type() {
     ];
     let run_population = runs.len();
     assert!(run_population >= 4);
-    let stats = aggregate_agent_runs(repository_id.clone(), runs).unwrap();
+    let stats = aggregate_agent_runs(repository_id, runs).unwrap();
     let group_population = stats.by_agent_type.len();
     assert!(group_population >= 2);
     let reviewer = stats.by_agent_type.iter().find(|row| row.kind == RunKind::Reviewer).unwrap();

@@ -337,12 +337,20 @@ pub(super) fn metadata(value: &Metadata) -> HostMetadata {
 }
 
 fn stat_metadata(value: &Stat) -> HostMetadata {
+    #[cfg(target_os = "macos")]
+    let device = value.st_dev as u64;
+    #[cfg(not(target_os = "macos"))]
+    let device = value.st_dev;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let links = value.st_nlink;
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let links = u64::from(value.st_nlink);
     HostMetadata {
-        device: Some(value.st_dev as u64),
-        inode: Some(value.st_ino as u64),
+        device: Some(device),
+        inode: Some(value.st_ino),
         owner: Some(value.st_uid),
         file_type: Some(file_type(FileType::from_raw_mode(value.st_mode))),
-        links: Some(value.st_nlink as u64),
+        links: Some(links),
         mount: None,
     }
 }

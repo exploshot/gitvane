@@ -696,7 +696,7 @@ async fn store_conflict_and_cancel_intent_are_typed_and_idempotent() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     let record = record(RunState::Queued, REPOSITORY_ID, None);
-    store.insert_agent_run(record.clone()).await.expect("insert");
+    store.insert_agent_run(record).await.expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
     let active =
         fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
@@ -847,7 +847,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let lease = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
     let blocked = lifecycle
         .reconcile_one(
-            prepared.clone(),
+            prepared,
             RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,

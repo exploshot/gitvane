@@ -1,7 +1,8 @@
 use shared_errors::microvm::{MicroVmSessionId, ResidueKind, TeardownResidue};
 use shared_errors::{
-    Error, ErrorClass, GuestBootEvent, GuestBootStage, GuestImageProbeFailure, MicroVmFailureCause,
-    MicroVmRefusal, MicroVmStage, VzErrorDomain, VzOperation,
+    Error, ErrorClass, GuestBootEvent, GuestBootStage, GuestImageProbeFailure, HostFailureCause,
+    HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal, MicroVmStage, VzErrorDomain,
+    VzOperation,
 };
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -19,6 +20,17 @@ fn microvm_errors_have_stable_codes_and_classes() {
                 reason: MicroVmRefusal::InsufficientIsolation,
             },
             "microvm_refused",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::MicroVmHostRejected {
+                cause: Box::new(HostFailureCause::new(
+                    HostOperation::Scan,
+                    MicroVmStage::ShareRevalidation,
+                    HostPredicate::SameIdentity,
+                )),
+            },
+            "microvm_host_rejected",
             ErrorClass::Refused,
         ),
         (
@@ -43,10 +55,13 @@ fn microvm_errors_have_stable_codes_and_classes() {
         ),
     ];
     assert!(errors.iter().any(|(_, code, _)| *code == "microvm_refused"));
+    assert!(errors.iter().any(|(_, code, _)| *code == "microvm_host_rejected"));
     assert!(errors.iter().any(|(_, code, _)| *code == "microvm_teardown"));
     for (error, code, class) in errors {
         assert_eq!(error.code(), code);
         assert_eq!(error.class(), class);
+        assert_eq!(shared_errors::canonical_error_code(code), Some(code));
+        assert_eq!(shared_errors::error_class_for_code(code), Some(class));
     }
 }
 

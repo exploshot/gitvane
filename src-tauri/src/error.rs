@@ -79,6 +79,8 @@ pub enum IpcErrorCode {
     AgentBusGuiOwnerBusy,
     #[serde(rename = "microvm_refused")]
     MicroVmRefused,
+    #[serde(rename = "microvm_host_rejected")]
+    MicroVmHostRejected,
     #[serde(rename = "microvm_guest_layer_unavailable")]
     MicroVmGuestLayerUnavailable,
     #[serde(rename = "microvm_guest_image_missing")]
@@ -416,6 +418,7 @@ define_ipc_error_codes! {
     } => MicroVmEgressDnsTimedOut,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
+    shared_errors::Error::MicroVmHostRejected { .. } => MicroVmHostRejected,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::UnknownPrincipal } => AgentBusUnknownPrincipal,
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::UnknownThread } => AgentBusUnknownThread,

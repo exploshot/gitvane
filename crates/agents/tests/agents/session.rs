@@ -5061,7 +5061,7 @@ async fn legacy_reused_pid_and_missing_overlay_settle_stopping_session() {
         .map(|kind| TeardownResidue { kind, identifier: id.as_str().to_owned() })
         .collect::<Vec<_>>();
     assert_eq!(residue.len(), 3);
-    let mut session = description.clone();
+    let mut session = description;
     session.state = MicroVmState::Stopping;
     fixture.records.lock().expect("records").push(MicroVmRecord {
         session,
@@ -5114,7 +5114,7 @@ async fn legacy_reused_pid_and_missing_overlay_settle_stopping_session() {
 fn stopping_recovery_record(fixture: &Fixture) -> MicroVmRecord {
     let description = fixture.spec.description();
     let id = description.session_id.clone();
-    let mut session = description.clone();
+    let mut session = description;
     session.state = MicroVmState::Stopping;
     MicroVmRecord {
         session,
@@ -11811,7 +11811,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
     sql.mutate_configured_account_registry(
         revision,
         store::AccountRegistryMutation::Add(shared_types::account_registry::AccountProfile {
-            id: account.clone(),
+            id: account,
             tool: shared_types::account_registry::AccountToolKind::ClaudeCode,
             label: "selected model".to_owned(),
             credential:

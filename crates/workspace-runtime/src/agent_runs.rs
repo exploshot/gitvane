@@ -6112,13 +6112,7 @@ impl RunServices {
         let (queued, step) =
             apply_run_transition(&record, &RunTransition::ResumeQueued, resume_at_ms)?;
         self.store
-            .transition_agent_run_requeueing_output(
-                run_id,
-                revision,
-                queued.clone(),
-                step,
-                retain_unread,
-            )
+            .transition_agent_run_requeueing_output(run_id, revision, queued, step, retain_unread)
             .await?;
         if retain_unread {
             let previous = self.outputs.lock().await.remove(&run_id);

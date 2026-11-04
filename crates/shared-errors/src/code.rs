@@ -201,6 +201,7 @@ define_error_codes! {
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::EgressSocketStalled, .. } => "microvm_egress_socket_stalled", Refused,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::EgressDnsTimedOut, .. } => "microvm_egress_dns_timed_out", Unavailable,
     Error::MicroVmRefused { .. } => "microvm_refused", Refused,
+    Error::MicroVmHostRejected { .. } => "microvm_host_rejected", Refused,
     Error::MicroVmFailed { .. } => "microvm_failed", Internal,
     Error::MicroVmTeardown { .. } => "microvm_teardown", Internal,
     Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid } => "agent_environment_configuration_invalid", InvalidInput,

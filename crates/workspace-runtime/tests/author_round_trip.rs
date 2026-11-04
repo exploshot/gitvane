@@ -1576,7 +1576,7 @@ async fn stopping_flow_removes_its_completed_author_worktree_inner() {
     store.create_flow_execution(execution).await.expect("store running flow");
     let services = Arc::new(services);
     let runner = Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), None));
-    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let service = FlowService::new(Arc::clone(&store), runner);
     let stopped = service.stop(id, 0).await.expect("stop and clean worktree");
     assert_eq!(stopped.state, FlowExecutionState::Stopped);
     assert!(!Path::new(&worktree_path).exists());

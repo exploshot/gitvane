@@ -163,7 +163,7 @@ const hover = useIssueHovercard(context, async (reference, signal, refresh) => {
     const mapping = providerMapping
     await mapping
     if (signal.aborted || disposed || owner !== context.value || mapping !== providerMapping) {
-      return { kind: 'pending', ...reference }
+      return { kind: 'pending', connectionId: reference.connectionId, issueId: reference.issueId }
     }
   }
   const target = provider.value?.connectionId === reference.connectionId ? providerRepository.value : null

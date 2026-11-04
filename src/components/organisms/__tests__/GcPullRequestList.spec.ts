@@ -19,7 +19,7 @@ import { listCachedPullRequests } from '@/api/pullRequests'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import type { NormalizedPullRequest, ProviderRepository } from '@/types/generated/bindings'
 
-vi.mock('@/types/generated/bindings', () => ({ commands: {} }))
+vi.mock('@/types/generated/bindings', () => ({ commands: {}, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 vi.mock('@/api/pullRequests', () => ({
   PullRequestApiError: class extends Error {},
   syncPullRequests: vi.fn(),

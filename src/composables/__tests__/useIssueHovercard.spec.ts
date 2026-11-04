@@ -3,6 +3,7 @@ import { effectScope, h, nextTick, ref, vShow, withDirectives } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import type { IssueHoverOutcome, IssueHoverReference } from '@/composables/useIssueHovercard'
+import type { IssueReference } from '@/composables/issueReferences'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
@@ -210,6 +211,15 @@ it('retains the cached card after an explicit retry fails', async () => {
   expect(fetchIssue).toHaveBeenCalledTimes(2)
   expect(fetchIssue).toHaveBeenLastCalledWith(reference, expect.any(AbortSignal), true)
 })
+it.each(['network', 'invalidResponse'] as const)('preserves a %s refusal when retrying a tokenized reference', async reason => {
+  const tokenized: IssueReference = { ...reference, kind: 'tracker', repository: null, start: 0, end: reference.issueId.length }
+  const fetchIssue = vi.fn<() => Promise<IssueHoverOutcome>>()
+  if (reason === 'network') fetchIssue.mockRejectedValueOnce(new Error('Preview unavailable'))
+  else fetchIssue.mockResolvedValueOnce({ kind: 'notFound', connectionId: reference.connectionId, issueId: 'NGG-22' })
+  const { hover } = fixture(fetchIssue)
+  expect(await hover.retry(tokenized)).toEqual({ kind: 'unavailable', ...reference, reason })
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+})
 it('aborts thirty two completed stale requests when the context changes', async () => {
   const staleRefreshCount = 32
   const signals: AbortSignal[] = []
@@ -394,6 +404,7 @@ it('dismisses a recycled anchor whose visible reference changes', async () => {
 
 it('restores anchor focus on explicit user close without doing so on context invalidation', async () => {
   const { hover, anchor, context } = fixture()
+  anchor.addEventListener('focus', () => hover.enter(reference, anchor, false))
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   const card = document.createElement('section')
@@ -402,6 +413,9 @@ it('restores anchor focus on explicit user close without doing so on context inv
   close.focus()
   hover.close()
   expect(document.activeElement).toBe(anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.target.value).toBeNull()
+  expect(hover.visible.value).toBe(false)
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   close.focus()

@@ -40,6 +40,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   const visible = ref(false)
   const card = shallowRef<HTMLElement | null>(null)
   let generation = 0
+  let restoringFocus = false
   const timing = useHovercardTiming(ISSUE_HOVER.delayMs, ISSUE_HOVER.closeDelayMs, COMMIT_HOVER.pinAfterMs, dismiss)
   let observer: MutationObserver | null = null
   const cache = new Map<string, { outcome: IssueHoverOutcome; expires: number }>()
@@ -88,7 +89,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       return result
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted && revision === cacheRevision) onFailure?.(reference, reason)
-      return { kind: 'unavailable' as const, ...reference, reason: 'network' as const }
+      return { kind: 'unavailable' as const, connectionId: reference.connectionId,
+        issueId: reference.issueId, reason: 'network' as const }
     }).finally(() => {
       if (controller.signal.aborted) signal?.removeEventListener('abort', onAbort)
       else {
@@ -182,7 +184,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       if (owner !== context.value) return null
       const identity = result.kind === 'found' ? result.issue : result
       const accepted: IssueHoverOutcome = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId))
-        && identity.issueId === reference.issueId ? result : { kind: 'unavailable', ...reference, reason: 'invalidResponse' }
+        && identity.issueId === reference.issueId ? result : { kind: 'unavailable', connectionId: reference.connectionId,
+          issueId: reference.issueId, reason: 'invalidResponse' }
       if (stale !== null && (accepted.kind === 'unavailable' || accepted.kind === 'pending')) return stale
       if (selected && target.value?.reference === active) {
         outcome.value = accepted
@@ -206,7 +209,10 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     const focused = document.activeElement
     const restore = focused !== null && card.value?.contains(focused)
     dismiss()
-    if (restoreFocus && restore && anchor !== undefined && isAnchorAvailable(anchor)) anchor.focus()
+    if (restoreFocus && restore && anchor !== undefined && isAnchorAvailable(anchor)) {
+      restoringFocus = true
+      try { anchor.focus() } finally { restoringFocus = false }
+    }
   }
   function keydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') close()
@@ -215,6 +221,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     if (!(event.target instanceof Node) || !card.value?.contains(event.target)) dismiss()
   }
   function enter(reference: IssueHoverReference, anchor: HTMLElement, pointer = true): void {
+    if (restoringFocus) return
     timing.cancelClose()
     const nested = card.value?.contains(anchor) === true && target.value !== null
     const stableAnchor = nested && target.value !== null ? target.value.anchor : anchor

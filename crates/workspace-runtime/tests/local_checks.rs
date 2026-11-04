@@ -7,11 +7,11 @@ use git2::{IndexAddOption, Repository, Signature, WorktreePruneOptions};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use shared_errors::{
-    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, WorkerError, WorkerProcessWaitError,
-    WorkerResult,
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ResidueKind, TeardownResidue,
+    WorkerError, WorkerProcessWaitError, WorkerResult,
 };
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
-use shared_types::remote_workers::WorkerOutcome;
+use shared_types::remote_workers::{WorkerOutcome, WorkerSignal};
 use shared_types::{
     BUILTIN_LOCAL_CHECK_RESULTS, ListLocalCheckDefinitionsRequest, LocalCheckDefinition,
     LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
@@ -93,6 +93,10 @@ const FLOW_GATE_LABEL: &str = "check diagnostics";
 const FLOW_CHECK_OUTPUT_COMMAND: &str = "printf 'check output\\n'";
 const FLOW_REASON_CHARACTER: char = '界';
 const FLOW_REASON_PREFIX: &str = "launch refused: ";
+const TEARDOWN_CASE_FLOOR: usize = 15;
+const UNKNOWN_OUTCOME_CASE_FLOOR: usize = 3;
+const TERMINATION_SIGNAL: u8 = 15;
+const NATIVE_FORCED_STOP_EXIT_BUDGET: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn saved_check_programs_match_production_guest_resolution() {
@@ -1366,7 +1370,9 @@ async fn review_checks_cancel_between_configured_checks() {
 #[derive(Clone, Copy)]
 enum Mode {
     Exit,
+    RequireTeardownBudget,
     ExecuteLint,
+    ExecuteWithResidue,
     LintExit(i32),
     PrerequisiteExit(i32),
     FailSecondPackage,
@@ -1477,6 +1483,12 @@ struct FakeBackend {
 impl ContainedWorkerBackend for FakeBackend {
     fn preflight(&self, task: &GuestTask) -> WorkerResult<()> {
         assert_eq!(task.profile().executable(), Path::new(GUEST_PROGRAM));
+        if matches!(self.mode, Mode::RequireTeardownBudget) {
+            let limits = task.limits();
+            assert!(
+                limits.drain_deadline > limits.termination_grace + NATIVE_FORCED_STOP_EXIT_BUDGET
+            );
+        }
         self.launches.lock().expect("launches").push(task.profile().arguments().to_vec());
         Ok(())
     }
@@ -1577,7 +1589,7 @@ impl ContainedWorkerSession for FakeSession {
             )
             .into_bytes();
         }
-        if matches!(self.mode, Mode::ExecuteLint) {
+        if matches!(self.mode, Mode::ExecuteLint | Mode::ExecuteWithResidue) {
             let script = task.profile().arguments().get(1).expect("lint script").to_string_lossy();
             let script =
                 script.replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
@@ -1635,7 +1647,7 @@ impl ContainedWorkerSession for FakeSession {
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
         Box::pin(async move {
-            if matches!(self.mode, Mode::ExecuteLint | Mode::LintExit(_))
+            if matches!(self.mode, Mode::ExecuteLint | Mode::ExecuteWithResidue | Mode::LintExit(_))
                 && self.sequence == 0
                 && !self.output.is_empty()
             {
@@ -1665,16 +1677,20 @@ impl ContainedWorkerSession for FakeSession {
             } else {
                 match self.mode {
                     Mode::Exit
+                    | Mode::RequireTeardownBudget
                     | Mode::UncertainStop
                     | Mode::ExecuteLint
+                    | Mode::ExecuteWithResidue
                     | Mode::LintExit(_)
                     | Mode::PrerequisiteExit(_) => {
                         let code = match self.mode {
                             Mode::LintExit(code) | Mode::PrerequisiteExit(code) => code,
                             _ => self.exit_code,
                         };
-                        let sequence = if matches!(self.mode, Mode::ExecuteLint | Mode::LintExit(_))
-                        {
+                        let sequence = if matches!(
+                            self.mode,
+                            Mode::ExecuteLint | Mode::ExecuteWithResidue | Mode::LintExit(_)
+                        ) {
                             LINT_EXIT_SEQUENCE
                         } else {
                             EXIT_SEQUENCE
@@ -1714,6 +1730,12 @@ impl ContainedWorkerSession for FakeSession {
         Box::pin(async move {
             if matches!(mode, Mode::Hang) {
                 gate.notified().await;
+            }
+            if matches!(mode, Mode::ExecuteWithResidue) {
+                return Err(Error::MicroVmTeardown {
+                    session_id: session_id(),
+                    residue: vm_residue(),
+                });
             }
             let mut report = clean_report();
             if matches!(mode, Mode::UncertainStop) {
@@ -1760,6 +1782,24 @@ async fn cancelled_fake_linter_poll_preserves_output_before_exit() {
 
 fn session_id() -> MicroVmSessionId {
     MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id")
+}
+
+fn vm_residue() -> Vec<TeardownResidue> {
+    vec![TeardownResidue { kind: ResidueKind::VmProcess, identifier: SESSION_ID.to_owned() }]
+}
+
+fn remove_retained_check_worktrees(fixture: &Fixture) {
+    let repository = Repository::open(fixture.path()).expect("open fixture");
+    let worktrees = repository.worktrees().expect("retained worktrees");
+    assert!(worktrees.len() >= FLOW_SINGLE_CHECK_FLOOR);
+    for name in worktrees.iter() {
+        let worktree = repository.find_worktree(name.expect("worktree name")).expect("worktree");
+        assert!(worktree.path().is_dir());
+        fs::remove_dir_all(worktree.path()).expect("remove fake retained worktree");
+        let mut options = WorktreePruneOptions::new();
+        options.valid(true).working_tree(false);
+        worktree.prune(Some(&mut options)).expect("prune fake worktree");
+    }
 }
 
 fn clean_report() -> TeardownReport {
@@ -1904,7 +1944,82 @@ async fn failing_flow_gate(
         .expect("flow gate result");
     assert_eq!(result.outcome, FLOW_GATE_FAILED);
     fixture.assert_active_checkout_untouched();
+    if run
+        .checks
+        .iter()
+        .any(|check| matches!(check.status, LocalCheckStatus::TeardownFailed { .. }))
+    {
+        remove_retained_check_worktrees(&fixture);
+    }
     (result, run)
+}
+
+async fn assert_flow_gate_preserves_exit_with_teardown_residue(exit_code: i32) {
+    let fixture = Fixture::new();
+    let definition = fixture.script_definition(
+        FLOW_FAILED_CHECK,
+        &format!("{FLOW_CHECK_OUTPUT_COMMAND}; exit {exit_code}"),
+        NORMAL_TIMEOUT_SECS,
+    );
+    let (result, run) = failing_flow_gate(
+        fixture,
+        vec![definition],
+        Arc::new(FakeGuest::new(Some(GUEST_PROGRAM), Mode::ExecuteWithResidue)),
+        FLOW_SINGLE_CHECK_FLOOR,
+    )
+    .await;
+    assert!(run.checks.len() >= FLOW_SINGLE_CHECK_FLOOR);
+    let check = run.checks.first().expect("completed check");
+    let LocalCheckStatus::TeardownFailed { residue, .. } = &check.status else {
+        panic!("completed check must preserve typed teardown refusal");
+    };
+    assert!(residue.len() >= FLOW_SINGLE_CHECK_FLOOR);
+    assert_eq!(
+        check.status,
+        LocalCheckStatus::TeardownFailed {
+            exit_code,
+            session_id: session_id(),
+            residue: vm_residue(),
+        }
+    );
+    assert!(check.output_excerpt.contains("check output"));
+    let LocalCheckVerdict::Red { failed } = &run.verdict else {
+        panic!("teardown residue must keep the gate red");
+    };
+    assert!(failed.len() >= FLOW_SINGLE_CHECK_FLOOR);
+    assert_eq!(run.verdict, LocalCheckVerdict::Red { failed: vec![FLOW_FAILED_CHECK.to_owned()] });
+    let gate = result.gate_result.expect("gate diagnostics");
+    assert_eq!(gate, format!("{:?}\n{FLOW_FAILED_CHECK}: {:?}", run.verdict, check.status));
+}
+
+#[tokio::test]
+async fn flow_gate_preserves_successful_command_with_teardown_residue() {
+    assert_flow_gate_preserves_exit_with_teardown_residue(SUCCESS_EXIT_CODE).await;
+}
+
+#[tokio::test]
+async fn flow_gate_preserves_failed_command_with_teardown_residue() {
+    assert_flow_gate_preserves_exit_with_teardown_residue(FAILURE_EXIT_CODE).await;
+}
+
+#[tokio::test]
+async fn check_teardown_budget_covers_native_grace_and_forced_exit_wait() {
+    let fixture = Fixture::new();
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::RequireTeardownBudget);
+    let run = run_suite(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition(FLOW_PASSED_CHECK, "sh", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    )
+    .await
+    .expect("check with bounded native teardown budget");
+    assert!(run.checks.len() >= FLOW_SINGLE_CHECK_FLOOR);
+    assert_eq!(run.checks[0].status, LocalCheckStatus::Passed);
+    assert_eq!(run.verdict, LocalCheckVerdict::Green);
+    fixture.assert_active_checkout_untouched();
+    assert_eq!(fixture.worktree_count(), 0);
 }
 
 #[tokio::test]
@@ -2357,7 +2472,18 @@ async fn uncertain_stop_retains_check_worktree() {
     .await
     .expect("run");
     assert_eq!(run.checks.len(), 1);
-    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    let LocalCheckStatus::TeardownFailed { residue, .. } = &run.checks[0].status else {
+        panic!("uncertain teardown must retain the completed check outcome");
+    };
+    assert!(residue.len() >= FLOW_SINGLE_CHECK_FLOOR);
+    assert_eq!(
+        run.checks[0].status,
+        LocalCheckStatus::TeardownFailed {
+            exit_code: SUCCESS_EXIT_CODE,
+            session_id: session_id(),
+            residue: vm_residue(),
+        }
+    );
     assert_eq!(fixture.worktree_count(), 1);
     let repository = Repository::open(fixture.path()).expect("open fixture");
     let worktrees = repository.worktrees().expect("list retained worktrees");
@@ -2432,6 +2558,88 @@ fn completed_check_keeps_exit_status_when_advisory_release_fails() {
         release_error(WorkerOutcome::Exited { code: NONZERO_EXIT }),
         LocalCheckStatus::Failed { exit_code: i32::from(NONZERO_EXIT) }
     );
+}
+
+#[test]
+fn completed_check_preserves_outcome_through_nested_teardown_failures() {
+    let teardown = || {
+        WorkerError::Operation(Error::MicroVmTeardown {
+            session_id: session_id(),
+            residue: vm_residue(),
+        })
+    };
+    let mut classified = 0;
+    for (outcome, exit_code) in [
+        (WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE as u8 }, SUCCESS_EXIT_CODE),
+        (WorkerOutcome::Exited { code: NONZERO_EXIT }, i32::from(NONZERO_EXIT)),
+        (
+            WorkerOutcome::Signaled {
+                signal: WorkerSignal::try_from(TERMINATION_SIGNAL).expect("termination signal"),
+            },
+            -i32::from(TERMINATION_SIGNAL),
+        ),
+    ] {
+        for error in [
+            teardown(),
+            WorkerError::StoppingFailed {
+                cause: Box::new(teardown()),
+                completion: Box::new(WorkerError::JoinFailed),
+            },
+            WorkerError::StoppingFailed {
+                cause: Box::new(WorkerError::Cancelled),
+                completion: Box::new(teardown()),
+            },
+            WorkerError::ReleaseFailed {
+                cause: Box::new(teardown()),
+                release: Box::new(WorkerError::JoinFailed),
+            },
+            WorkerError::ReleaseFailed {
+                cause: Box::new(WorkerError::JoinFailed),
+                release: Box::new(WorkerError::StoppingFailed {
+                    cause: Box::new(WorkerError::Cancelled),
+                    completion: Box::new(teardown()),
+                }),
+            },
+        ] {
+            let status =
+                classify_wait(Err(WorkerProcessWaitError { outcome: Some(outcome), error }));
+            let LocalCheckStatus::TeardownFailed { residue, .. } = &status else {
+                panic!("typed teardown failure expected");
+            };
+            assert!(residue.len() >= FLOW_SINGLE_CHECK_FLOOR);
+            assert_eq!(
+                status,
+                LocalCheckStatus::TeardownFailed {
+                    exit_code,
+                    session_id: session_id(),
+                    residue: vm_residue(),
+                }
+            );
+            classified += 1;
+        }
+    }
+    assert!(classified >= TEARDOWN_CASE_FLOOR);
+}
+
+#[test]
+fn teardown_failure_without_command_exit_cannot_claim_check_completion() {
+    let mut refused = 0;
+    for outcome in [None, Some(WorkerOutcome::LaunchFailed {}), Some(WorkerOutcome::Fenced {})] {
+        let status = classify_wait(Err(WorkerProcessWaitError {
+            outcome,
+            error: WorkerError::Operation(Error::MicroVmTeardown {
+                session_id: session_id(),
+                residue: vm_residue(),
+            }),
+        }));
+        let LocalCheckStatus::LaunchFailed { reason } = status else {
+            panic!("unknown command outcome must remain a launch refusal");
+        };
+        assert!(reason.contains(SESSION_ID));
+        assert!(reason.contains("VmProcess"));
+        refused += 1;
+    }
+    assert!(refused >= UNKNOWN_OUTCOME_CASE_FLOOR);
 }
 
 #[test]

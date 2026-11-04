@@ -421,6 +421,137 @@ fn worker_teardown_cleans_retained_template_with_session_backend() {
     assert!(residue.iter().any(|item| item.kind == ResidueKind::Overlay));
 }
 
+#[cfg(target_os = "macos")]
+const TEST_VM_STOP_EXIT_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_vm_stop_waits_for_stopping_after_rejected_shutdown_request() {
+    use agents::microvm::backend::macos_stop_virtual_machine_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    let mut states = VecDeque::from([
+        VZVirtualMachineState::Running,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopped,
+    ]);
+    let mut observed = 0;
+    let result = macos_stop_virtual_machine_for_test(
+        &session_id(),
+        Duration::ZERO,
+        TEST_VM_STOP_EXIT_TIMEOUT,
+        || {
+            observed += 1;
+            Ok(states.pop_front().expect("bounded VM state sample"))
+        },
+        || Ok(false),
+        |_| panic!("a stopping VM must not be force stopped"),
+    );
+
+    assert!(observed >= 4);
+    assert!(states.is_empty());
+    assert_eq!(result.expect("wait for terminal VM state"), GuestExit::Lost);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_vm_stop_waits_after_grace_expires_while_stopping() {
+    use agents::microvm::backend::macos_stop_virtual_machine_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    let mut states = VecDeque::from([
+        VZVirtualMachineState::Running,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopped,
+    ]);
+    let mut observed = 0;
+    let result = macos_stop_virtual_machine_for_test(
+        &session_id(),
+        Duration::ZERO,
+        TEST_VM_STOP_EXIT_TIMEOUT,
+        || {
+            observed += 1;
+            Ok(states.pop_front().expect("bounded VM state sample"))
+        },
+        || Ok(true),
+        |_| panic!("a stopping VM must not be force stopped"),
+    );
+
+    assert!(observed >= 5);
+    assert!(states.is_empty());
+    assert_eq!(result.expect("wait beyond shutdown grace"), GuestExit::Lost);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_vm_stop_waits_for_terminal_state_after_force_callback() {
+    use agents::microvm::backend::macos_stop_virtual_machine_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    let mut states = VecDeque::from([
+        VZVirtualMachineState::Running,
+        VZVirtualMachineState::Running,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopped,
+    ]);
+    let mut observed = 0;
+    let mut forced = 0;
+    let result = macos_stop_virtual_machine_for_test(
+        &session_id(),
+        Duration::ZERO,
+        TEST_VM_STOP_EXIT_TIMEOUT,
+        || {
+            observed += 1;
+            Ok(states.pop_front().expect("bounded VM state sample"))
+        },
+        || Ok(false),
+        |_| {
+            forced += 1;
+            Ok(())
+        },
+    );
+
+    assert!(observed >= 4);
+    assert!(states.is_empty());
+    assert_eq!(forced, 1);
+    assert_eq!(result.expect("wait after force completion"), GuestExit::Lost);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_vm_stop_timeout_keeps_typed_process_residue() {
+    use agents::microvm::backend::macos_stop_virtual_machine_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    let id = session_id();
+    let mut observed = 0;
+    let result = macos_stop_virtual_machine_for_test(
+        &id,
+        Duration::ZERO,
+        Duration::ZERO,
+        || {
+            observed += 1;
+            Ok(VZVirtualMachineState::Stopping)
+        },
+        || Ok(false),
+        |_| panic!("a stopping VM must not be force stopped"),
+    );
+
+    assert!(observed >= 3);
+    let Error::MicroVmTeardown { session_id: stopped, residue } =
+        result.expect_err("bounded wait refuses live VM")
+    else {
+        panic!("expected typed teardown residue");
+    };
+    assert_eq!(stopped, id);
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::VmProcess);
+    assert_eq!(residue[0].identifier, id.as_str());
+}
+
 #[test]
 fn native_worker_connect_retries_listener_and_preserves_typed_failure() {
     let attempts = Arc::new(AtomicUsize::new(0));

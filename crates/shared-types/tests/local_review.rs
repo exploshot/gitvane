@@ -1,7 +1,12 @@
 use serde_json::{Value, json};
+use shared_errors::{MicroVmSessionId, ResidueKind, TeardownResidue};
 use shared_types::LocalCheckStatus;
 use shared_types::local_review::*;
 use shared_types::{DiffContext, DiffFile, DiffFileStatus, DiffTarget};
+
+const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CHECK_SUCCESS_EXIT: i32 = 0;
+const CHECK_RESIDUE_FLOOR: usize = 1;
 
 fn oid(value: &str) -> LocalCommitOid {
     LocalCommitOid::new(value)
@@ -381,4 +386,30 @@ fn unavailable_local_check_status_has_a_typed_wire_payload() {
     let status = LocalCheckStatus::Unavailable { reason: "manifest missing".to_owned() };
     let value = round_trip(status);
     assert_eq!(value, json!({"kind":"Unavailable","data":{"reason":"manifest missing"}}));
+}
+
+#[test]
+fn teardown_failed_local_check_preserves_success_and_typed_residue_on_wire() {
+    let status = LocalCheckStatus::TeardownFailed {
+        exit_code: CHECK_SUCCESS_EXIT,
+        session_id: MicroVmSessionId::try_from(CHECK_SESSION_ID.to_owned()).expect("session id"),
+        residue: vec![TeardownResidue {
+            kind: ResidueKind::VmProcess,
+            identifier: CHECK_SESSION_ID.to_owned(),
+        }],
+    };
+    let value = round_trip(status);
+    let residue = value["data"]["residue"].as_array().expect("typed residue array");
+    assert!(residue.len() >= CHECK_RESIDUE_FLOOR);
+    assert_eq!(
+        value,
+        json!({
+            "kind": "TeardownFailed",
+            "data": {
+                "exitCode": CHECK_SUCCESS_EXIT,
+                "sessionId": CHECK_SESSION_ID,
+                "residue": [{ "kind": "vmProcess", "identifier": CHECK_SESSION_ID }],
+            },
+        })
+    );
 }

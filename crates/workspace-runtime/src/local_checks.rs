@@ -38,6 +38,7 @@ const TASK: &str = "local-check";
 const WORKER_CAPACITY: usize = 1;
 const HEARTBEAT_SECS: u64 = 1;
 const STOP_WINDOW_SECS: u64 = 5;
+const TEARDOWN_WINDOW_SECS: u64 = 30;
 const OUTPUT_UPDATES: usize = agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
 const INVALID_DEFINITIONS: &str = "local check definition set is invalid";
 const INVALID_REPOSITORY_IDENTITY: &str = "local check repository identity is not UTF-8";
@@ -1823,7 +1824,7 @@ async fn execute_in_worktree(
             limits: WorkerProcessLimits {
                 max_runtime: Duration::from_secs(definition.timeout_secs),
                 termination_grace: Duration::from_secs(STOP_WINDOW_SECS),
-                drain_deadline: Duration::from_secs(STOP_WINDOW_SECS),
+                drain_deadline: Duration::from_secs(TEARDOWN_WINDOW_SECS),
                 output_updates: OUTPUT_UPDATES,
             },
         })
@@ -1949,12 +1950,43 @@ pub fn classify_wait(
             }
         },
         Err(error) => {
+            if let Some(outcome) = error.outcome
+                && let Some((session_id, residue)) = teardown_failure(&error.error)
+            {
+                let exit_code = match outcome {
+                    WorkerOutcome::Exited { code } => Some(i32::from(code)),
+                    WorkerOutcome::Signaled { signal } => Some(-i32::from(signal.value())),
+                    WorkerOutcome::Fenced {} | WorkerOutcome::LaunchFailed {} => None,
+                };
+                if let Some(exit_code) = exit_code {
+                    return LocalCheckStatus::TeardownFailed {
+                        exit_code,
+                        session_id: session_id.clone(),
+                        residue: residue.to_vec(),
+                    };
+                }
+            }
             return LocalCheckStatus::LaunchFailed {
                 reason: bounded_reason(&error.error.to_string()),
             };
         }
     };
     outcome_status(outcome)
+}
+
+fn teardown_failure(
+    error: &WorkerError,
+) -> Option<(&shared_errors::MicroVmSessionId, &[shared_errors::TeardownResidue])> {
+    match error {
+        WorkerError::Operation(Error::MicroVmTeardown { session_id, residue }) => {
+            Some((session_id, residue))
+        }
+        WorkerError::StoppingFailed { cause, completion }
+        | WorkerError::ReleaseFailed { cause, release: completion } => {
+            teardown_failure(cause).or_else(|| teardown_failure(completion))
+        }
+        _ => None,
+    }
 }
 
 fn outcome_status(outcome: WorkerOutcome) -> LocalCheckStatus {

@@ -492,6 +492,7 @@ pub fn start_owned_contained_worker_with_start_check(
     let recorded = Arc::clone(&outcome);
     let confirmed = Arc::clone(&teardown_confirmed);
     let finished = Arc::clone(&outcome);
+    let terminal_confirmed = Arc::clone(&teardown_confirmed);
     let launch_state = Arc::clone(&checks.worker_start);
     #[cfg(feature = "test-support")]
     let start_observer = Arc::clone(&service);
@@ -524,7 +525,9 @@ pub fn start_owned_contained_worker_with_start_check(
             )
         },
         move || {
-            if let Some(outcome) = finished.get() {
+            if terminal_confirmed.load(Ordering::Acquire)
+                && let Some(outcome) = finished.get()
+            {
                 let _sent = terminal.send(WorkerOutputUpdate::Finished { outcome: *outcome });
             }
         },
@@ -717,7 +720,7 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
             .filter(|error| crate::cancellation_refusal(error))
             .map(|_| WorkerOutcome::Fenced {})
     });
-    if clean && let Some(outcome_value) = terminal {
+    if let Some(outcome_value) = terminal {
         outcome.set(outcome_value).map_err(|_| WorkerError::JoinFailed)?;
     }
     result

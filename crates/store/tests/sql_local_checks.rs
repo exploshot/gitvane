@@ -1,5 +1,6 @@
 use diesel::RunQueryDsl;
 use diesel::deserialize::QueryableByName;
+use shared_errors::{MicroVmSessionId, ResidueKind, TeardownResidue};
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS,
@@ -18,6 +19,10 @@ const PULL_REQUEST: &str = "local-pr";
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const RUNS_TO_RECORD: i64 = MAX_LOCAL_CHECK_RUNS_PER_HEAD + 3;
+const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CHECK_SUCCESS_EXIT: i32 = 0;
+const CHECK_RESULT_FLOOR: usize = 1;
+const TEARDOWN_RUN_START: i64 = 40;
 
 #[derive(QueryableByName)]
 struct RunPopulation {
@@ -74,6 +79,50 @@ fn run_with_verdict_disagreeing_with_checks_is_refused() {
         record_local_check_run(&mut connection, &repository, &pull_request, &inconsistent),
         Err(shared_errors::Error::Validation { .. })
     ));
+}
+
+#[test]
+fn passed_command_with_teardown_residue_persists_red_and_refuses_green() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let repository = LocalRepositoryIdentity::new(REPOSITORY);
+    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
+    let mut report = run(HEAD_A, TEARDOWN_RUN_START, LocalCheckVerdict::Green);
+    report.checks.first_mut().expect("check result").status = LocalCheckStatus::TeardownFailed {
+        exit_code: CHECK_SUCCESS_EXIT,
+        session_id: MicroVmSessionId::try_from(CHECK_SESSION_ID.to_owned()).expect("session id"),
+        residue: vec![TeardownResidue {
+            kind: ResidueKind::VmProcess,
+            identifier: CHECK_SESSION_ID.to_owned(),
+        }],
+    };
+    assert!(matches!(
+        record_local_check_run(&mut connection, &repository, &pull_request, &report),
+        Err(shared_errors::Error::Validation { .. })
+    ));
+    report.verdict = LocalCheckVerdict::Red { failed: vec!["test".to_owned()] };
+    record_local_check_run(&mut connection, &repository, &pull_request, &report)
+        .expect("record red teardown refusal");
+    drop(connection);
+    let mut connection = open_in(directory.path());
+    let stored = latest_local_check_run(
+        &mut connection,
+        &repository,
+        &pull_request,
+        &LocalCommitOid::new(HEAD_A),
+    )
+    .expect("latest run")
+    .expect("persisted teardown refusal");
+    assert!(stored.checks.len() >= CHECK_RESULT_FLOOR);
+    let LocalCheckStatus::TeardownFailed { residue, .. } = &stored.checks[0].status else {
+        panic!("persisted typed teardown refusal expected");
+    };
+    assert!(residue.len() >= CHECK_RESULT_FLOOR);
+    let LocalCheckVerdict::Red { failed } = &stored.verdict else {
+        panic!("teardown residue must remain red");
+    };
+    assert!(failed.len() >= CHECK_RESULT_FLOOR);
+    assert_eq!(stored, report);
 }
 
 #[test]

@@ -780,7 +780,7 @@ fn stop_worker_state_with_cleanup(
         });
     }
     if let Some(backend) = backend {
-        if let Err(error) = backend.stop(grace) {
+        if let Err(error) = stop_backend(&backend, grace) {
             if guest_residue {
                 return Err(Error::MicroVmTeardown {
                     session_id: id.clone(),

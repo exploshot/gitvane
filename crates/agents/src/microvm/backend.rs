@@ -1618,6 +1618,25 @@ pub fn macos_vm_terminal_for_test(state: objc2_virtualization::VZVirtualMachineS
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_stop_virtual_machine_for_test(
+    session_id: &MicroVmSessionId,
+    grace: Duration,
+    exit_timeout: Duration,
+    state: impl FnMut() -> Result<objc2_virtualization::VZVirtualMachineState>,
+    request_stop: impl FnOnce() -> Result<bool>,
+    force_stop: impl FnOnce(Instant) -> Result<()>,
+) -> Result<GuestExit> {
+    super::macos::stop_virtual_machine(
+        session_id,
+        grace,
+        exit_timeout,
+        state,
+        request_stop,
+        force_stop,
+    )
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_template_saved_state_cache_for_test(
     session_id: &MicroVmSessionId,
     failed_key: &str,

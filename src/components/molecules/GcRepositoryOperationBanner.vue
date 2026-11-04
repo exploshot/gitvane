@@ -2,10 +2,11 @@
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { RepositoryOperation } from '@/composables/useRepositoryOperation'
+import { CHERRY_PICK_COPY } from '@/constants/cherryPick'
 import { REPOSITORY_HEADER_COPY as copy } from '@/constants/repositoryHeader'
 
 withDefaults(defineProps<{ operation: RepositoryOperation; resolving?: boolean }>(), { resolving: false })
-const emit = defineEmits<{ resolve: []; continue: []; abort: [] }>()
+const emit = defineEmits<{ resolve: []; continue: []; abort: []; skip: [] }>()
 </script>
 
 <template>
@@ -20,6 +21,7 @@ const emit = defineEmits<{ resolve: []; continue: []; abort: [] }>()
       <GcButton v-if="!resolving" size="row" variant="primary" data-ui="repo.operation.resolve" @click="emit('resolve')">{{ copy.resolve }}</GcButton>
       <template v-if="operation.kind !== 'workingTree'">
         <GcButton size="row" data-ui="repo.operation.continue" :disabled="!operation.canContinue" :title="operation.canContinue ? undefined : copy.resolveFirst" @click="emit('continue')">{{ copy.continue }}</GcButton>
+        <GcButton v-if="operation.kind === 'cherryPick'" size="row" data-ui="repo.operation.skip" :disabled="!operation.canAbort" @click="emit('skip')">{{ CHERRY_PICK_COPY.skip }}</GcButton>
         <GcButton size="row" variant="dangerGhost" data-ui="repo.operation.abort" :disabled="!operation.canAbort" @click="emit('abort')">{{ copy.abort }}</GcButton>
       </template>
     </div>

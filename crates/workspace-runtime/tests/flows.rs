@@ -2629,3 +2629,36 @@ fn simulation_honors_the_step_limit() {
     definition.limits.max_steps = 1;
     assert_flow_rejection(simulate(&definition, BTreeMap::new()), FlowRejection::SimulationLimit);
 }
+
+#[tokio::test]
+async fn newer_database_refuses_flow_before_admission_and_preserves_existing_execution() {
+    let (directory, store, runner, package) = scoped_flow_fixture(false, false);
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let admitted = service
+        .start(built_in_definition().id, 1, package.clone())
+        .await
+        .expect("compatible schema admits flow");
+    assert_eq!(admitted.state, FlowExecutionState::WaitingReview);
+    let before = store.list_flow_executions(built_in_definition().id).await.expect("executions");
+    assert!(!before.is_empty());
+    let remaining = runner.inner.outcomes.lock().expect("outcomes").len();
+    assert!(remaining >= 1);
+    let path = store::sql_database_path(directory.path());
+    let mut connection =
+        diesel::SqliteConnection::establish(path.to_str().expect("path")).expect("database");
+    sql_query("INSERT INTO __diesel_schema_migrations(version) VALUES ('99999999999999')")
+        .execute(&mut connection)
+        .expect("newer database fixture");
+    let error = service
+        .start(built_in_definition().id, 1, package)
+        .await
+        .expect_err("schema checked before admitting another flow");
+    assert!(matches!(error, Error::PeerDatabaseNewer { version_found, version_expected }
+        if version_found == version_expected + 1));
+    assert_eq!(
+        store.list_flow_executions(built_in_definition().id).await.expect("executions"),
+        before
+    );
+    assert_eq!(runner.inner.outcomes.lock().expect("outcomes").len(), remaining);
+    assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
+}

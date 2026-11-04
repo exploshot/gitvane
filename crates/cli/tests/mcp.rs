@@ -4374,8 +4374,7 @@ fn merge_conflict_tool_call_reports_typed_error() {
         "params": {"name": "merge.start", "arguments": {"revision": "other"}}
     }));
     assert_eq!(response["result"]["isError"], true);
-    assert_failure(&response["result"]["structuredContent"], "incomplete_outcome", "conflict");
-    assert_eq!(response["result"]["structuredContent"]["result"]["data"]["status"], "conflicted");
+    assert_failure(&response["result"]["structuredContent"], "merge_conflict", "conflict");
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Merge);
     let mut index = fixture.repo.index().unwrap();
     index.read(true).unwrap();

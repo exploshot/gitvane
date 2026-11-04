@@ -21,8 +21,14 @@ pub struct MergeRecoveryToken {
 )]
 pub enum MergeRecoveryState {
     Idle,
-    Conflicted { session: MergeRecoveryToken, pending_conflicts: Vec<String> },
-    Ready { session: MergeRecoveryToken },
+    Conflicted {
+        session: MergeRecoveryToken,
+        #[serde(rename = "pendingConflicts")]
+        pending_conflicts: Vec<String>,
+    },
+    Ready {
+        session: MergeRecoveryToken,
+    },
 }
 
 impl MergeRecoveryState {

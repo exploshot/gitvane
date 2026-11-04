@@ -7,8 +7,10 @@ use std::path::Path;
 fn start(path: &Path) {
     let (exit, reply) = json_in(path, ["merge", "start", "theirs"]);
     assert_eq!(exit, 5, "{reply}");
-    assert_failure(&reply, "incomplete_outcome", "conflict");
-    assert_eq!(reply["result"]["data"]["status"], "conflicted");
+    assert_failure(&reply, "merge_conflict", "conflict");
+    let state = status(path);
+    assert_eq!(state["kind"], "conflicted");
+    assert_eq!(state["pendingConflicts"][0], TRACKED);
 }
 
 fn status(path: &Path) -> Value {

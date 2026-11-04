@@ -69,6 +69,9 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
     let result = target.mutate(operation.clone()).await?;
     let outcome = validate_merge_result(&result, &operation, command_name)?;
     if matches!(outcome.status, MergeStatus::Conflicted) {
+        if outcome.structurally_resolved_paths.is_empty() {
+            return Err(Error::MergeConflict { head_oid: outcome.head_oid.clone() }.into());
+        }
         return Ok(Output::new(command_name, &result, views::merge(outcome))?
             .with_exit_class(ErrorClass::Conflict));
     }

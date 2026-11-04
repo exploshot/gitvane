@@ -1867,6 +1867,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "rebase_range_contains_merge" => Ok(IpcErrorCode::RebaseRangeContainsMerge),
         "rebase_conflict" => Ok(IpcErrorCode::RebaseConflict),
         "merge_conflict" => Ok(IpcErrorCode::Conflict),
+        "merge_recovery_refused" => Ok(IpcErrorCode::Conflict),
         "stack_restack_conflict" => Ok(IpcErrorCode::Conflict),
         "conflict" => Ok(IpcErrorCode::Conflict),
         "worktree" => Ok(IpcErrorCode::Worktree),

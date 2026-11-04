@@ -117,7 +117,7 @@ fn checks_local_upsert_list_and_remove_are_repository_scoped() {
     ));
     let first_list = successful(invoke(&first, &data, &["checks", "list"]));
     let definitions = first_list["result"].as_array().expect("definitions");
-    assert!(definitions.len() >= 1);
+    assert!(!definitions.is_empty());
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0]["name"], "lint");
     assert_eq!(definitions[0]["timeout_secs"], 9);
@@ -130,7 +130,7 @@ fn checks_local_upsert_list_and_remove_are_repository_scoped() {
     assert!(after["result"].as_array().expect("removed definitions").is_empty());
     let second_list = successful(invoke(&second, &data, &["checks", "list"]));
     let definitions = second_list["result"].as_array().expect("second definitions");
-    assert!(definitions.len() >= 1);
+    assert!(!definitions.is_empty());
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0]["program"], "sh");
 }
@@ -189,7 +189,7 @@ fn checks_reject_invalid_definitions_without_replacing_saved_check() {
     assert!(rejected >= 3);
     let listed = successful(invoke(&repository, &data, &["checks", "list"]));
     let definitions = listed["result"].as_array().expect("saved definitions");
-    assert!(definitions.len() >= 1);
+    assert!(!definitions.is_empty());
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0]["program"], "sh");
 }
@@ -377,7 +377,7 @@ async fn checks_remote_routes_set_list_and_remove_to_the_selected_grant() {
     )
     .await;
     assert_eq!(successful(output)["command"], "checks.set");
-    assert!(operations.len() >= 1);
+    assert!(!operations.is_empty());
     assert_eq!(operations.len(), 1);
     let RepositoryOperation::LocalCheck(LocalCheckOperation::Set { definition: sent }) =
         &operations[0]
@@ -389,15 +389,15 @@ async fn checks_remote_routes_set_list_and_remove_to_the_selected_grant() {
         invoke_remote(&["checks", "list"], LocalCheckResult::List(vec![definition])).await;
     let listed = successful(output);
     let definitions = listed["result"].as_array().expect("remote definitions");
-    assert!(definitions.len() >= 1);
+    assert!(!definitions.is_empty());
     assert_eq!(definitions[0]["name"], "lint");
-    assert!(operations.len() >= 1);
+    assert!(!operations.is_empty());
     assert_eq!(operations.len(), 1);
     assert!(matches!(operations[0], RepositoryOperation::LocalCheck(LocalCheckOperation::List)));
     let (output, operations) =
         invoke_remote(&["checks", "remove", "lint"], LocalCheckResult::Remove(true)).await;
     assert_eq!(successful(output)["result"], true);
-    assert!(operations.len() >= 1);
+    assert!(!operations.is_empty());
     assert_eq!(operations.len(), 1);
     assert!(
         matches!(&operations[0], RepositoryOperation::LocalCheck(LocalCheckOperation::Remove { name }) if name == "lint")
@@ -417,7 +417,7 @@ async fn checks_remote_rejects_mismatched_and_invalid_results() {
         }]),
     ] {
         let (output, operations) = invoke_remote(&["checks", "list"], result).await;
-        assert!(operations.len() >= 1);
+        assert!(!operations.is_empty());
         assert_eq!(operations.len(), 1);
         assert!(!output.status.success());
         let reply: Value = serde_json::from_slice(&output.stdout).expect("failure reply");

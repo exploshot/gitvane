@@ -46,6 +46,8 @@ mod dependency_boundary;
 mod file_hotspots;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../flow_delivery.rs"]
+mod flow_delivery;
 #[path = "../flow_prompt.rs"]
 mod flow_prompt;
 #[path = "../flow_run_failure.rs"]

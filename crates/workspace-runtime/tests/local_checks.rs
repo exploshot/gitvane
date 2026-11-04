@@ -1909,7 +1909,8 @@ fn remove_retained_check_worktrees(fixture: &Fixture) {
     let worktrees = repository.worktrees().expect("retained worktrees");
     assert!(worktrees.len() >= FLOW_SINGLE_CHECK_FLOOR);
     for name in worktrees.iter() {
-        let worktree = repository.find_worktree(name.expect("worktree name")).expect("worktree");
+        let name = name.expect("read worktree name").expect("worktree name");
+        let worktree = repository.find_worktree(name).expect("worktree");
         assert!(worktree.path().is_dir());
         fs::remove_dir_all(worktree.path()).expect("remove fake retained worktree");
         let mut options = WorktreePruneOptions::new();

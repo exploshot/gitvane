@@ -5,10 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use shared_errors::{Error, ProgrammeRejection};
 use shared_types::flow::FlowExecution;
 use shared_types::programme::{
-    ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeApprovalReceipt,
+    Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeApprovalReceipt,
     ProgrammeAskRequest, ProgrammePrApprovalState, ProgrammeQuestionList,
     ProgrammeQuestionMutation, ProgrammeQuestionTransitionRequest, ProgrammeQueuedBuild,
-    ProgrammeSuggestionResolutionRequest,
+    ProgrammeSnapshot, ProgrammeSuggestionResolutionRequest,
 };
 use tauri::{AppHandle, Manager, State};
 use workspace_runtime::agent_runs::RunServices;
@@ -18,6 +18,23 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::repository_scope;
 
 const RUN_SERVICES_UNAVAILABLE: &str = "run services unavailable";
+
+#[tauri::command]
+#[specta::specta]
+pub async fn programme_list(
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<Programme>, IpcError> {
+    workspace_runtime::programme::list(&store).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn programme_show(
+    programme_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<ProgrammeSnapshot, IpcError> {
+    workspace_runtime::programme::show(&store, &programme_id).map_err(IpcError::from)
+}
 
 #[tauri::command]
 #[specta::specta]
@@ -44,7 +61,9 @@ pub async fn programme_queued_builds(
     programme_id: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<ProgrammeQueuedBuild>, IpcError> {
-    workspace_runtime::programme::load_queued_builds(&store, &programme_id).map_err(IpcError::from)
+    workspace_runtime::programme::load_queued_builds(&store, &programme_id)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

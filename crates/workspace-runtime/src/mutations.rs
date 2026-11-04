@@ -1349,9 +1349,14 @@ pub fn merge_local_pull_request_mutation_on_target(
         expected_target_oid,
         checks,
         unresolved_threads,
-        environment,
+        LocalMergePolicy { environment, structural: crate::repository_settings::policy_at(path)? },
         || Ok(()),
     )
+}
+
+pub struct LocalMergePolicy {
+    pub environment: GitEnvironmentPolicy,
+    pub structural: git_engine::StructuralPolicy,
 }
 
 pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
@@ -1360,9 +1365,10 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
     expected_target_oid: Option<&str>,
     checks: LocalCheckVerdict,
     unresolved_threads: u64,
-    environment: GitEnvironmentPolicy,
+    policy: LocalMergePolicy,
     checkpoint: impl FnOnce() -> Result<(), Error>,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
+    let LocalMergePolicy { environment, structural } = policy;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     let strategy = match request.strategy {
         LocalMergeStrategy::Merge => git_engine::LocalMergeStrategy::Merge,
@@ -1392,14 +1398,14 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
             &gate,
             environment,
             checkpoint,
-            crate::repository_settings::policy_at(path)?,
+            structural,
         )?,
         None => git_engine::merge_local_pull_request(
             path,
             &engine_request,
             &gate,
             environment,
-            crate::repository_settings::policy_at(path)?,
+            structural,
         )?,
     };
     Ok(merge_outcome(outcome))

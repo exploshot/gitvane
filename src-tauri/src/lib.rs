@@ -157,6 +157,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             flow_commands::parse_flow_yaml,
             flow_commands::render_flow_yaml,
             flow_commands::simulate_flow,
+            programme_commands::programme_list,
+            programme_commands::programme_show,
             programme_commands::programme_approve,
             programme_commands::programme_queued_builds,
             programme_commands::programme_approval_states,

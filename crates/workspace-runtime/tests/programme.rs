@@ -17,8 +17,8 @@ use store::pr_content_hash;
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::programme::{
     approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
-    programme_local_pr_id, queued_builds, require_flow_merge_identity, require_flow_package,
-    start_ready_build,
+    programme_build_local_pr_id, programme_local_pr_id, queued_builds, ready_build_package,
+    require_flow_merge_identity, require_flow_package, start_ready_build,
 };
 
 const PROGRAMME_ID: &str = "programme-1";
@@ -330,6 +330,24 @@ fn flow_package_preserves_programme_gate_on_wire() {
     assert_eq!(restored.programme_approval, Some(gate));
 }
 
+fn bound_execution(gate: ProgrammeFlowApproval) -> FlowExecution {
+    workspace_runtime::flow_execution::start(
+        "11111111111111111111111111111111".to_owned(),
+        1,
+        workspace_runtime::flows::built_in_definition(),
+        FlowPackage {
+            repository_path: "/workspace/repository".to_owned(),
+            title: "Approved".to_owned(),
+            brief: "Implement".to_owned(),
+            target_branch: "refs/heads/main".to_owned(),
+            plan: Some(vec!["Implement".to_owned()]),
+            programme_approval: Some(gate),
+        },
+        1,
+    )
+    .expect("execution")
+}
+
 #[test]
 fn one_programme_approval_cannot_merge_another_local_pr() {
     let snapshot = fixture();
@@ -339,13 +357,24 @@ fn one_programme_approval_cannot_merge_another_local_pr() {
         pr_id: SECOND_ID.to_owned(),
         approved_content_hash: snapshot.prs[1].content_hash.clone(),
     };
+    let execution = bound_execution(gate);
     let other = programme_local_pr_id(PROGRAMME_ID, FIRST_ID).expect("other PR binding");
     assert!(matches!(
-        require_flow_merge_identity(&gate, &other),
+        require_flow_merge_identity(&execution, &other),
         Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
     ));
-    let bound = programme_local_pr_id(PROGRAMME_ID, SECOND_ID).expect("local PR binding");
-    require_flow_merge_identity(&gate, &bound).expect("same PR");
+    let bound = programme_build_local_pr_id(&execution).expect("local PR binding");
+    require_flow_merge_identity(&execution, &bound).expect("same PR");
+    let mut changed = execution.clone();
+    changed.package.target_branch = "refs/heads/other".to_owned();
+    assert_ne!(programme_build_local_pr_id(&changed).expect("target identity"), bound);
+    changed = execution.clone();
+    changed.package.programme_approval.as_mut().expect("gate").approved_content_hash =
+        FIRST_HASH.to_owned();
+    assert_ne!(programme_build_local_pr_id(&changed).expect("hash identity"), bound);
+    changed = execution;
+    changed.id = "22222222222222222222222222222222".to_owned();
+    assert_ne!(programme_build_local_pr_id(&changed).expect("build identity"), bound);
 }
 
 struct ProgrammeFlowRunner {
@@ -374,8 +403,14 @@ impl FlowNodeRunner for ProgrammeFlowRunner {
     }
 }
 
-#[tokio::test]
-async fn ready_approval_enters_the_persisted_flow_execution() {
+struct BuildFixture {
+    _directory: tempfile::TempDir,
+    store: Arc<store::SqlStore>,
+    path: String,
+    gate: ProgrammeFlowApproval,
+}
+
+async fn build_fixture() -> BuildFixture {
     const REPOSITORY_ID: &str = "11111111111111111111111111111111";
     let directory = tempfile::tempdir().expect("directory");
     let repository_path = directory.path().join("repository");
@@ -407,6 +442,17 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
         pr_id: SECOND_ID.to_owned(),
         approved_content_hash: hash,
     };
+    BuildFixture {
+        _directory: directory,
+        store,
+        path: repository_path.to_str().expect("path").to_owned(),
+        gate,
+    }
+}
+
+#[tokio::test]
+async fn ready_approval_enters_the_persisted_flow_execution() {
+    let BuildFixture { _directory, store, path, gate } = build_fixture().await;
     let runner = Arc::new(ProgrammeFlowRunner {
         outcomes: Mutex::new(VecDeque::from([
             "completed",
@@ -417,14 +463,19 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
             "cleanup",
         ])),
     });
-    let path = repository_path.to_str().expect("repository path").to_owned();
     let other = programme_local_pr_id(PROGRAMME_ID, FIRST_ID).expect("other PR binding");
-    assert_eq!(merge_guard(&store, &path, &other).await.expect("unrelated PR"), None);
-    let bound = programme_local_pr_id(PROGRAMME_ID, SECOND_ID).expect("local PR binding");
     assert_eq!(
-        merge_guard(&store, &path, &bound).await.expect("merge guard"),
-        Some((PROGRAMME_ID.to_owned(), receipt.programme_revision))
+        merge_guard(&store, &path, &other, "refs/heads/GV-2")
+            .await
+            .expect("unrelated PR")
+            .is_none(),
+        true
     );
+    let bound = programme_local_pr_id(PROGRAMME_ID, SECOND_ID).expect("legacy local PR binding");
+    assert!(matches!(
+        merge_guard(&store, &path, &bound, "refs/heads/GV-2").await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
     let ungated = FlowPackage {
         repository_path: path.clone(),
         title: "Unapproved".to_owned(),
@@ -434,20 +485,8 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
         programme_approval: None,
     };
     require_flow_package(&store, &ungated).await.expect("unrelated flow");
-    let approved = FlowPackage {
-        repository_path: path.clone(),
-        title: SECOND_KEY.to_owned(),
-        brief: format!(
-            "Implement approved programme PR {SECOND_ID} at content hash {}.\n",
-            gate.approved_content_hash
-        ),
-        target_branch: "refs/heads/GV-2".to_owned(),
-        plan: Some(vec![format!(
-            "Implement approved programme PR {SECOND_ID} at content hash {}.\n",
-            gate.approved_content_hash
-        )]),
-        programme_approval: Some(gate.clone()),
-    };
+    let approved =
+        ready_build_package(&store, &gate, path.clone()).await.expect("approved package");
     require_flow_package(&store, &approved).await.expect("approved package");
     let mut changed_plan = approved.clone();
     changed_plan.plan = Some(vec!["other work".to_owned()]);
@@ -489,4 +528,399 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
     )
     .await;
     assert!(matches!(repeated, Err(Error::Programme { reason: ProgrammeRejection::BuildBlocked })));
+}
+
+async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
+    workspace_runtime::flows::ensure_builtin(&fixture.store).await.expect("flow");
+    let package = ready_build_package(&fixture.store, &fixture.gate, fixture.path.clone())
+        .await
+        .expect("package");
+    let mut execution = workspace_runtime::flow_execution::start(
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+        1,
+        workspace_runtime::flows::built_in_definition(),
+        package,
+        3,
+    )
+    .expect("execution");
+    let id = programme_build_local_pr_id(&execution).expect("binding");
+    assert!(!execution.nodes.is_empty());
+    execution.nodes[0].local_pull_request_ids.push(id);
+    let snapshot =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    fixture
+        .store
+        .create_programme_flow_execution(execution, snapshot.programme.revision)
+        .await
+        .expect("claim")
+}
+
+#[tokio::test]
+async fn manual_merge_requires_the_artifacts_original_hash_and_target() {
+    let fixture = build_fixture().await;
+    let execution = recorded_build(&fixture).await;
+    let id = programme_build_local_pr_id(&execution).expect("binding");
+    let guard = merge_guard(&fixture.store, &fixture.path, &id, &execution.package.target_branch)
+        .await
+        .expect("guard")
+        .expect("programme guard");
+    assert_eq!(guard.execution_id, execution.id);
+    assert!(matches!(
+        merge_guard(&fixture.store, &fixture.path, &id, "refs/heads/other").await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+    let mut snapshot =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    assert_eq!(snapshot.prs.len(), 1);
+    let revision = snapshot.programme.revision;
+    snapshot.prs[0].title = "Changed requirement".to_owned();
+    refresh_hashes(&mut snapshot);
+    let changed_hash = snapshot.prs[0].content_hash.clone();
+    assert_ne!(changed_hash, fixture.gate.approved_content_hash);
+    snapshot.programme.revision += 1;
+    store::save_programme_at_revision(&fixture.store, snapshot, revision).expect("edit");
+    workspace_runtime::programme::approve(
+        &fixture.store,
+        PROGRAMME_ID,
+        SECOND_KEY,
+        revision + 1,
+        &changed_hash,
+    )
+    .expect("reapprove");
+    assert!(matches!(
+        merge_guard(&fixture.store, &fixture.path, &id, &execution.package.target_branch).await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+}
+
+#[tokio::test]
+async fn approved_answers_notes_and_verification_reach_the_agent_package() {
+    use shared_types::programme::{
+        ProgrammeDecision, ProgrammeQuestionSource, ProgrammeQuestionState, ProgrammeVerifyCheck,
+        ProgrammeVerifyLocation, ProgrammeVerifyOutcome,
+    };
+    let fixture = build_fixture().await;
+    let mut snapshot =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    assert_eq!(snapshot.prs.len(), 1);
+    let revision = snapshot.programme.revision;
+    snapshot.prs[0].verify_checks.push(ProgrammeVerifyCheck {
+        id: "verify-1".to_owned(),
+        label: "Verify rollback after cancellation".to_owned(),
+        where_to_run: ProgrammeVerifyLocation::Sandbox,
+        outcome: ProgrammeVerifyOutcome::Planned,
+        evidence: None,
+        observed_at_ms: None,
+    });
+    snapshot.questions.push(ProgrammeQuestion {
+        id: "question-1".to_owned(),
+        programme_id: PROGRAMME_ID.to_owned(),
+        pr_id: Some(SECOND_ID.to_owned()),
+        prompt: "Which storage mode?".to_owned(),
+        options: vec![ProgrammeQuestionOption {
+            id: "option-1".to_owned(),
+            label: "Transactional".to_owned(),
+        }],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: FIRST_HASH.to_owned(),
+        source: ProgrammeQuestionSource::Manual,
+        rule_id: None,
+        state: ProgrammeQuestionState::Answered,
+    });
+    refresh_hashes(&mut snapshot);
+    snapshot.decisions.push(ProgrammeDecision {
+        question_id: "question-1".to_owned(),
+        option_id: "option-1".to_owned(),
+        note: Some("Preserve cancellation before commit".to_owned()),
+        answered_by: "local".to_owned(),
+        answered_at_ms: 3,
+        question_content_hash: snapshot.questions[0].content_hash.clone(),
+    });
+    refresh_hashes(&mut snapshot);
+    snapshot.programme.revision += 1;
+    let hash = snapshot.prs[0].content_hash.clone();
+    store::save_programme_at_revision(&fixture.store, snapshot, revision).expect("save");
+    workspace_runtime::programme::approve(
+        &fixture.store,
+        PROGRAMME_ID,
+        SECOND_KEY,
+        revision + 1,
+        &hash,
+    )
+    .expect("approve");
+    let gate = ProgrammeFlowApproval { approved_content_hash: hash, ..fixture.gate.clone() };
+    let package =
+        ready_build_package(&fixture.store, &gate, fixture.path.clone()).await.expect("package");
+    let (_, content) = package.brief.split_once('\n').expect("instructions and content");
+    let data: serde_json::Value = serde_json::from_str(content).expect("structured brief");
+    let decisions = data["decisions"].as_array().expect("decisions");
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0]["question"], "Which storage mode?");
+    assert_eq!(decisions[0]["selected_option"], "Transactional");
+    assert_eq!(decisions[0]["note"], "Preserve cancellation before commit");
+    let checks = data["verification"].as_array().expect("checks");
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0][1], "Verify rollback after cancellation");
+    assert_eq!(checks[0][2], "sandbox");
+    assert_eq!(package.plan, Some(vec![package.brief.clone()]));
+}
+
+#[tokio::test]
+async fn provider_source_starts_a_claimed_flow_using_its_linked_head_branch() {
+    use shared_types::programme::ProviderPrIdentity;
+    let fixture = build_fixture().await;
+    let account = store::RecordId::generate().expect("account");
+    fixture
+        .store
+        .upsert_provider_account(store::ProviderAccountRecord {
+            id: account.clone(),
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").expect("host"),
+            origin: "https://api.github.com".to_owned(),
+            remote_account_id: "account-1".to_owned(),
+            credential_reference: store::CredentialReference::parse("credential-1")
+                .expect("credential"),
+            login: None,
+        })
+        .await
+        .expect("provider account");
+    let provider_repository = store::ProviderRepositoryRecord {
+        id: store::RecordId::generate().expect("provider repository"),
+        provider_account_id: account.clone(),
+        remote_repository_id: "remote-repo-1".to_owned(),
+        display_name: "repo".to_owned(),
+        full_path: "owner/repo".to_owned(),
+    };
+    let mut snapshot =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    assert_eq!(snapshot.prs.len(), 1);
+    let repository = fixture
+        .store
+        .find_repository(store::RecordId::parse(&snapshot.prs[0].repository_id).expect("repo id"))
+        .await
+        .expect("repository")
+        .expect("registered");
+    fixture
+        .store
+        .persist_repository_provider_link(repository, provider_repository.clone(), 3)
+        .await
+        .expect("link");
+    let git = git2::Repository::open(&fixture.path).expect("git repository");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
+    let tree = git.treebuilder(None).expect("builder").write().expect("tree");
+    let tree = git.find_tree(tree).expect("tree");
+    let head = git
+        .commit(
+            Some("refs/heads/feature/provider"),
+            &signature,
+            &signature,
+            "provider work",
+            &tree,
+            &[],
+        )
+        .expect("head");
+    fixture
+        .store
+        .upsert_pull_request(store::PullRequestRecord {
+            id: store::RecordId::generate().expect("pull request"),
+            provider_repository_id: provider_repository.id,
+            remote_pull_request_id: "remote-pr-7".to_owned(),
+            number: 7,
+            title: "Provider work".to_owned(),
+            state: store::PullRequestState::Open,
+            head_oid: store::CommitOid::parse(&head.to_string()).expect("oid"),
+            fetched_at: 3,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            facts: store::PullRequestFacts {
+                head_ref_name: Some("feature/provider".to_owned()),
+                ..Default::default()
+            },
+            display: Default::default(),
+        })
+        .await
+        .expect("provider PR");
+    let revision = snapshot.programme.revision;
+    snapshot.prs[0].source = ProgrammePrSource::Provider {
+        identity: ProviderPrIdentity {
+            provider_account_id: account.as_str().to_owned(),
+            repository_remote_id: "remote-repo-1".to_owned(),
+            remote_pull_request_id: "remote-pr-7".to_owned(),
+        },
+    };
+    refresh_hashes(&mut snapshot);
+    snapshot.programme.revision += 1;
+    let hash = snapshot.prs[0].content_hash.clone();
+    store::save_programme_at_revision(&fixture.store, snapshot, revision)
+        .expect("save provider source");
+    workspace_runtime::programme::approve(
+        &fixture.store,
+        PROGRAMME_ID,
+        SECOND_KEY,
+        revision + 1,
+        &hash,
+    )
+    .expect("approve");
+    let gate = ProgrammeFlowApproval { approved_content_hash: hash, ..fixture.gate.clone() };
+    let branch = "refs/heads/feature/provider";
+    let other = git
+        .commit(
+            None,
+            &signature,
+            &signature,
+            "different work",
+            &tree,
+            &[&git.find_commit(head).expect("head commit")],
+        )
+        .expect("different head");
+    git.reference(branch, other, true, "mismatch").expect("move branch");
+    assert!(matches!(
+        ready_build_package(&fixture.store, &gate, fixture.path.clone()).await,
+        Err(Error::Programme { reason: ProgrammeRejection::BuildUnavailable })
+    ));
+    git.find_reference(branch).expect("branch").delete().expect("remove branch");
+    assert!(matches!(
+        ready_build_package(&fixture.store, &gate, fixture.path.clone()).await,
+        Err(Error::Programme { reason: ProgrammeRejection::BuildUnavailable })
+    ));
+    git.reference(branch, head, false, "restore").expect("restore head");
+    let execution = start_ready_build(
+        fixture.store.clone(),
+        Arc::new(ProgrammeFlowRunner {
+            outcomes: Mutex::new(VecDeque::from(["completed", "completed", "accepted"])),
+        }),
+        gate.clone(),
+        fixture.path.clone(),
+        "refs/heads/feature/provider".to_owned(),
+        None,
+    )
+    .await
+    .expect("provider build");
+    assert_eq!(execution.state, FlowExecutionState::WaitingReview);
+    assert_eq!(execution.package.programme_approval, Some(gate));
+    assert_eq!(execution.package.target_branch, "refs/heads/feature/provider");
+    let snapshot =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    assert_eq!(snapshot.prs.len(), 1);
+    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::InProgress);
+}
+
+#[tokio::test]
+async fn cancellation_during_programme_merge_preparation_preserves_refs() {
+    use shared_errors::FlowRejection;
+    use shared_types::{
+        LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
+        LocalMergeStrategy, LocalPullRequestId, LocalRepositoryIdentity,
+        MergeLocalPullRequestRequest,
+    };
+    use std::cell::Cell;
+    let fixture = build_fixture().await;
+    let execution = recorded_build(&fixture).await;
+    let id = programme_build_local_pr_id(&execution).expect("binding");
+    let repository = git2::Repository::open(&fixture.path).expect("repository");
+    let mut config = repository.config().expect("config");
+    config.set_str("user.name", "Programme fixture").expect("name");
+    config.set_str("user.email", "programme@example.test").expect("email");
+    let signature = repository.signature().expect("signature");
+    let empty_tree = repository.treebuilder(None).expect("tree builder").write().expect("tree");
+    let base = repository
+        .commit(
+            Some(&execution.package.target_branch),
+            &signature,
+            &signature,
+            "base",
+            &repository.find_tree(empty_tree).expect("tree"),
+            &[],
+        )
+        .expect("base");
+    let mut tree = repository.treebuilder(None).expect("head tree");
+    let blob = repository.blob(b"approved work\n").expect("blob");
+    tree.insert("work.txt", blob, 0o100644).expect("entry");
+    let head_tree = repository.find_tree(tree.write().expect("tree")).expect("head tree");
+    let head = repository
+        .commit(
+            None,
+            &signature,
+            &signature,
+            "work",
+            &head_tree,
+            &[&repository.find_commit(base).expect("base commit")],
+        )
+        .expect("head");
+    repository.set_head_detached(base).expect("detach");
+    let engine_id = git_engine::LocalPullRequestId::parse(&id).expect("id");
+    assert!(matches!(
+        git_engine::create_local_pull_request(
+            &fixture.path,
+            &git_engine::CreateLocalPullRequestRequest {
+                id: engine_id.clone(),
+                title: "Approved work".to_owned(),
+                base: base.to_string(),
+                head: head.to_string(),
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .expect("create"),
+        git_engine::CreateLocalPullRequestOutcome::Created(_)
+    ));
+    let before = git_engine::open_local_pull_request(&fixture.path, &engine_id).expect("before");
+    let common = git_engine::repository_identity(&fixture.path).expect("common");
+    fixture
+        .store
+        .record_local_check_run(
+            LocalRepositoryIdentity::new(common.to_str().expect("common path")),
+            LocalPullRequestId::new(&id),
+            LocalCheckRun {
+                head_oid: LocalCommitOid::new(head.to_string()),
+                started_at: 3,
+                finished_at: 4,
+                checks: vec![LocalCheckResult {
+                    name: "unit".to_owned(),
+                    status: LocalCheckStatus::Passed,
+                    output_excerpt: String::new(),
+                }],
+                verdict: LocalCheckVerdict::Green,
+            },
+        )
+        .await
+        .expect("checks");
+    let checkpoints = Cell::new(0);
+    let result = workspace_runtime::local_review_quality::merge_on_target_with_checkpoint(
+        std::path::Path::new(&fixture.path),
+        &common,
+        &fixture.store,
+        MergeLocalPullRequestRequest {
+            repository_path: fixture.path.clone(),
+            id: LocalPullRequestId::new(&id),
+            strategy: LocalMergeStrategy::Merge,
+            expected_head_oid: LocalCommitOid::new(head.to_string()),
+            expected_base_oid: LocalCommitOid::new(base.to_string()),
+            target_branch: execution.package.target_branch.clone(),
+            squash_message: None,
+        },
+        &base.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || {
+            checkpoints.set(checkpoints.get() + 1);
+            if checkpoints.get() == 1 {
+                Ok(())
+            } else {
+                Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
+            }
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(Error::Flow { reason: FlowRejection::ExecutionChanged })));
+    assert_eq!(checkpoints.get(), 2);
+    assert_eq!(repository.refname_to_id(&execution.package.target_branch).expect("target"), base);
+    assert_eq!(
+        git_engine::open_local_pull_request(&fixture.path, &engine_id).expect("after"),
+        before
+    );
 }

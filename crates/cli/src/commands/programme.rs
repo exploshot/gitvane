@@ -12,6 +12,7 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 
 const APPROVE_COMMAND: &str = "programme.approve";
+const APPROVE_HELP: &str = "Approve one programme PR for its current content";
 const QUESTION_LIST: &str = "programme.questions";
 const QUESTION_ASK: &str = "programme.ask";
 const QUESTION_ANSWER: &str = "programme.answer";
@@ -19,50 +20,66 @@ const QUESTION_REOPEN: &str = "programme.reopen";
 const QUESTION_SUGGESTION: &str = "programme.suggestion";
 const PROGRAMME_ID_HELP: &str = "Programme identifier";
 const PR_KEY_HELP: &str = "Pull request key within the programme";
+const PR_CONTENT_HASH_HELP: &str = "Current PR content SHA-256";
 const QUESTION_ID_HELP: &str = "Question identifier";
 const REVISION_HELP: &str = "Expected programme revision";
 const QUESTION_HASH_HELP: &str = "Expected question content hash";
 
+const QUESTION_LIST_HELP: &str = "List questions and open counts";
+const QUESTION_ASK_HELP: &str = "Ask a manual question";
+const QUESTION_PROMPT_HELP: &str = "Question prompt";
+const OPTION_LABEL_HELP: &str = "Answer option label";
+const RECOMMENDED_OPTION_HELP: &str = "One-based recommended option number";
+const RECOMMENDATION_NOTE_HELP: &str = "Reason for the recommendation";
+const OPTIONAL_QUESTION_HELP: &str = "Make the question optional";
+const QUESTION_ANSWER_HELP: &str = "Answer a question";
+const OPTION_ID_HELP: &str = "Chosen option identifier";
+const ANSWER_NOTE_HELP: &str = "Optional answer note";
+const QUESTION_REOPEN_HELP: &str = "Reopen an answered question";
+const QUESTION_SUGGESTION_HELP: &str = "Accept or dismiss an agent suggestion";
+const ACCEPT_SUGGESTION_HELP: &str = "Accept the suggested question";
+const DISMISS_SUGGESTION_HELP: &str = "Dismiss the suggested question";
+
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ProgrammeCommand {
-    #[command(about = "Approve one programme PR for its current content")]
+    #[command(about = APPROVE_HELP)]
     Approve {
         #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
-        #[arg(help = "Unique PR key within the programme")]
+        #[arg(help = PR_KEY_HELP)]
         pr_key: String,
         #[arg(long, help = REVISION_HELP)]
         revision: i64,
-        #[arg(long, help = "Current PR content SHA-256")]
+        #[arg(long, help = PR_CONTENT_HASH_HELP)]
         content_hash: String,
     },
-    #[command(about = "List questions and open counts")]
+    #[command(about = QUESTION_LIST_HELP)]
     Questions {
         #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
         #[arg(help = PR_KEY_HELP)]
         pr_key: Option<String>,
     },
-    #[command(about = "Ask a manual question")]
+    #[command(about = QUESTION_ASK_HELP)]
     Ask {
         #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
         #[arg(help = PR_KEY_HELP)]
         pr_key: Option<String>,
-        #[arg(long, help = "Question prompt")]
+        #[arg(long, help = QUESTION_PROMPT_HELP)]
         prompt: String,
-        #[arg(long = "option", required = true, help = "Answer option label")]
+        #[arg(long = "option", required = true, help = OPTION_LABEL_HELP)]
         options: Vec<String>,
-        #[arg(long, help = "One-based recommended option number")]
+        #[arg(long, help = RECOMMENDED_OPTION_HELP)]
         recommend: Option<u32>,
-        #[arg(long, help = "Reason for the recommendation")]
+        #[arg(long, help = RECOMMENDATION_NOTE_HELP)]
         recommendation_note: Option<String>,
-        #[arg(long, help = "Make the question optional")]
+        #[arg(long, help = OPTIONAL_QUESTION_HELP)]
         optional: bool,
         #[arg(long, help = REVISION_HELP)]
         revision: i64,
     },
-    #[command(about = "Answer a question")]
+    #[command(about = QUESTION_ANSWER_HELP)]
     Answer {
         #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
@@ -70,16 +87,16 @@ pub enum ProgrammeCommand {
         pr_key: String,
         #[arg(help = QUESTION_ID_HELP)]
         question_id: String,
-        #[arg(long = "option", help = "Chosen option identifier")]
+        #[arg(long = "option", help = OPTION_ID_HELP)]
         option_id: String,
-        #[arg(long, help = "Optional answer note")]
+        #[arg(long, help = ANSWER_NOTE_HELP)]
         note: Option<String>,
         #[arg(long, help = REVISION_HELP)]
         revision: i64,
         #[arg(long = "question-hash", help = QUESTION_HASH_HELP)]
         question_hash: String,
     },
-    #[command(about = "Reopen an answered question")]
+    #[command(about = QUESTION_REOPEN_HELP)]
     Reopen {
         #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
@@ -92,7 +109,7 @@ pub enum ProgrammeCommand {
         #[arg(long = "question-hash", help = QUESTION_HASH_HELP)]
         question_hash: String,
     },
-    #[command(about = "Accept or dismiss an agent suggestion")]
+    #[command(about = QUESTION_SUGGESTION_HELP)]
     Suggestion {
         #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
@@ -104,14 +121,14 @@ pub enum ProgrammeCommand {
             long,
             conflicts_with = "dismiss",
             required_unless_present = "dismiss",
-            help = "Accept the suggested question"
+            help = ACCEPT_SUGGESTION_HELP
         )]
         accept: bool,
         #[arg(
             long,
             conflicts_with = "accept",
             required_unless_present = "accept",
-            help = "Dismiss the suggested question"
+            help = DISMISS_SUGGESTION_HELP
         )]
         dismiss: bool,
         #[arg(long, help = REVISION_HELP)]

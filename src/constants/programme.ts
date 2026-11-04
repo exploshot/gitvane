@@ -1,9 +1,29 @@
+import type { RepositoryUnavailableReason } from '@/types/generated/bindings'
+import type { RepositoryUnavailableReason as RepositoryUnavailableView } from '@/constants/repositoryUnavailable'
+
+export const PROGRAMME_REPOSITORY_UNAVAILABLE = {
+  missing: 'path',
+  invalidRepository: 'repository',
+  permissionDenied: 'path',
+} as const satisfies Record<RepositoryUnavailableReason, RepositoryUnavailableView>
+
 export const PROGRAMME_COPY = {
   control: 'Programme approval',
-  programmeId: 'Programme ID',
+  programme: 'Programme',
+  selectProgramme: 'Select a programme',
+  selectPr: 'Select a PR',
+  listAction: 'Load programmes',
+  loadAction: 'Load programme approval',
+  decisionSummary: 'Decision summary',
+  noDecisions: 'No decisions recorded',
+  unanswered: 'No current answer',
+  steps: 'Implementation steps',
+  verification: 'Verification checks',
+  confirm: 'I approve this plan, verification checks, and the decisions shown above.',
+  approvalStates: { pending: 'Pending approval', changed: 'Changed — review and approve again', approved: 'Approved' },
   prKey: 'PR key',
   revision: 'Programme revision',
-  contentHash: 'Approved content hash',
+  contentHash: 'Content being approved',
   targetBranch: 'Target branch',
   approveAction: 'Approve PR',
   startAction: 'Start approved build',

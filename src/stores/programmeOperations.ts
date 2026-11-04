@@ -1,13 +1,18 @@
 import { defineStore } from 'pinia'
+import { ref, shallowRef } from 'vue'
 
-import { approveProgrammePr, queuedProgrammeBuilds, startProgrammeBuild } from '@/api/programme'
+import { ProgrammeApiError, approveProgrammePr, listProgrammes, programmeApprovalStates,
+  queuedProgrammeBuilds, showProgramme, startProgrammeBuild } from '@/api/programme'
+import { FLOW_FAILURE_STATES } from '@/constants/flows'
 import { PROGRAMME_COPY } from '@/constants/programme'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
-import type { FlowExecution, ProgrammeApprovalReceipt, ProgrammeQueuedBuild } from '@/types/generated/bindings'
+import type { FlowExecution, Programme, ProgrammeApprovalReceipt, ProgrammePrApprovalState,
+  ProgrammeQueuedBuild, ProgrammeSnapshot } from '@/types/generated/bindings'
 
 interface ProgrammeBuildRequest {
   programmeId: string
+  prId: string
   prKey: string
   repositoryPath: string
   targetBranch: string
@@ -16,9 +21,30 @@ interface ProgrammeBuildRequest {
 
 export const useProgrammeOperationsStore = defineStore('programmeOperations', () => {
   const tasks = useBackgroundTasksStore()
+  const programmes = ref<Programme[]>([])
+  const snapshot = shallowRef<ProgrammeSnapshot | null>(null)
+  const approvalStates = ref<ProgrammePrApprovalState[]>([])
   const pending = new Map<string, number>()
   const requests = new Map<string, ProgrammeBuildRequest>()
   const starting = new Map<string, Promise<FlowExecution>>()
+  let snapshotGeneration = 0
+
+  async function loadProgrammes(): Promise<void> {
+    programmes.value = await tasks.track({ phase: 'running', kind: 'flows',
+      subject: PROGRAMME_COPY.listAction }, listProgrammes)
+  }
+
+  async function loadSnapshot(programmeId: string): Promise<void> {
+    const generation = ++snapshotGeneration
+    snapshot.value = null
+    approvalStates.value = []
+    const [loaded, states] = await tasks.track({ phase: 'running', kind: 'flows',
+      subject: PROGRAMME_COPY.loadAction, identityKey: programmeId },
+    () => Promise.all([showProgramme(programmeId), programmeApprovalStates(programmeId)]))
+    if (generation !== snapshotGeneration) return
+    snapshot.value = loaded
+    approvalStates.value = states
+  }
 
   function taskKey(programmeId: string, prId: string): string {
     return JSON.stringify([programmeId, prId])
@@ -31,29 +57,35 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
       repoPath: request?.repositoryPath, subject: PROGRAMME_COPY.build(request?.prKey ?? prId), identityKey: key }))
   }
 
-  function start(request: ProgrammeBuildRequest, prId: string): Promise<FlowExecution> {
-    const key = taskKey(request.programmeId, prId)
+  function start(request: ProgrammeBuildRequest): Promise<FlowExecution> {
+    const key = taskKey(request.programmeId, request.prId)
     const existing = starting.get(key)
     if (existing !== undefined) return existing
-    const promise = runStart(request, prId)
+    const promise = runStart(request)
     starting.set(key, promise)
     void promise.finally(() => starting.delete(key)).catch(() => undefined)
     return promise
   }
 
-  async function runStart(request: ProgrammeBuildRequest, prId: string): Promise<FlowExecution> {
-    queue(request.programmeId, prId, request)
-    const key = taskKey(request.programmeId, prId)
+  async function runStart(request: ProgrammeBuildRequest): Promise<FlowExecution> {
+    queue(request.programmeId, request.prId, request)
+    const key = taskKey(request.programmeId, request.prId)
     const task = pending.get(key)
     if (task === undefined) throw new Error(PROGRAMME_COPY.failure)
     tasks.setPhase(task, 'running')
     try {
       const execution = await startProgrammeBuild(request.programmeId, request.prKey,
         request.repositoryPath, request.targetBranch, request.flowId)
-      tasks.settle(task)
+      if (FLOW_FAILURE_STATES.has(execution.state)) {
+        const failure = [...execution.events].reverse().find(event => event.state === 'failed')
+        throw new ProgrammeApiError({ code: 'flow_execution_unavailable',
+          message: failure?.outcome ?? PROGRAMME_COPY.failure, refusal: failure?.refusal })
+      }
+      if (execution.state === 'stopped') tasks.abandon(task)
+      else tasks.settle(task)
       return execution
     } catch (reason: unknown) {
-      tasks.fail(task, errorMessage(reason, PROGRAMME_COPY.failure), null, true, ipcErrorCode(reason), true)
+      tasks.fail(task, errorMessage(reason, PROGRAMME_COPY.failure), null, true, ipcErrorCode(reason))
       throw reason
     } finally {
       pending.delete(key)
@@ -64,8 +96,7 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
     contentHash: string): Promise<ProgrammeApprovalReceipt> {
     const receipt = await tasks.track({ phase: 'running', kind: 'flows',
       repoPath: request.repositoryPath, subject: PROGRAMME_COPY.approve(request.prKey) },
-    () => approveProgrammePr(request.programmeId, request.prKey, revision, contentHash),
-    { toast: true })
+    () => approveProgrammePr(request.programmeId, request.prKey, revision, contentHash))
     requests.set(taskKey(request.programmeId, receipt.approval.prId), request)
     queue(request.programmeId, receipt.approval.prId, request)
     return receipt
@@ -74,10 +105,10 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
   async function refresh(programmeId: string): Promise<ProgrammeQueuedBuild[]> {
     const builds = await tasks.track({ phase: 'running', kind: 'flows',
       subject: PROGRAMME_COPY.refreshAction, identityKey: programmeId },
-    () => queuedProgrammeBuilds(programmeId), { toast: true })
+    () => queuedProgrammeBuilds(programmeId))
     const active = new Set(builds.map(build => taskKey(programmeId, build.prId)))
     for (const [key, task] of pending) {
-      if (key.startsWith(`[${JSON.stringify(programmeId)},`) && !active.has(key)) {
+      if (key.startsWith(`[${JSON.stringify(programmeId)},`) && !active.has(key) && !starting.has(key)) {
         tasks.settle(task)
         pending.delete(key)
         requests.delete(key)
@@ -88,15 +119,11 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
       const request = requests.get(key)
       queue(programmeId, build.prId, request)
       if (request !== undefined && build.buildState.kind === 'ready') {
-        void start(request, build.prId).catch(() => undefined)
+        void start(request).catch(() => undefined)
       }
     }
     return builds
   }
 
-  function startByKey(request: ProgrammeBuildRequest): Promise<FlowExecution> {
-    return start(request, request.prKey)
-  }
-
-  return { approve, start, startByKey, refresh }
+  return { programmes, snapshot, approvalStates, loadProgrammes, loadSnapshot, approve, start, refresh }
 })

@@ -24,6 +24,9 @@ use crate::local_checks::{
     run_local_check_suite_contained, run_review_check_suite_contained_with_checkpoint,
     run_review_check_suite_contained_with_gate,
 };
+use crate::mutations::{
+    LocalMergePolicy, merge_local_pull_request_mutation_on_target_with_checkpoint as merge_mutation,
+};
 use crate::repository_scope::RepositoryScope;
 
 const INVALID_PATH: &str = "local review repository path is not UTF-8";
@@ -691,7 +694,8 @@ async fn merge_with_target(
     let worktree = path_str(path)?;
     let common = path_str(common)?;
     let programme_guard =
-        crate::programme::merge_guard(store, worktree, request.id.as_str()).await?;
+        crate::programme::merge_guard(store, worktree, request.id.as_str(), &request.target_branch)
+            .await?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     let unresolved = admitted(scope.as_deref(), path, || {
         git_engine::unresolved_local_review_thread_count(worktree, &id)
@@ -719,34 +723,45 @@ async fn merge_with_target(
             });
         }
     };
+    let structural = crate::repository_settings::policy(store, Path::new(common))?;
     checkpoint()?;
     let mutation_scope = scope.clone();
-    let outcome = match programme_guard {
-        Some((programme_id, revision)) => {
+    let outcome = match &programme_guard {
+        Some(guard) => {
             let worktree = worktree.to_owned();
             let target_oid = expected_target_oid.map(str::to_owned);
-            store::with_programme_revision_guard(store, programme_id, revision, move || {
-                admitted(mutation_scope.as_deref(), Path::new(&worktree), || {
-                    crate::mutations::merge_local_pull_request_mutation_on_target_with_checkpoint(
-                        &worktree,
-                        request,
-                        target_oid.as_deref(),
-                        checks,
-                        unresolved,
-                        environment,
-                        || Ok(()),
-                    )
-                })
-            })?
+            store::with_programme_merge_guard(
+                store,
+                guard.programme_id.clone(),
+                guard.revision,
+                guard.execution_id.clone(),
+                crate::unix_millis::now()?,
+                move || {
+                    let outcome =
+                        admitted(mutation_scope.as_deref(), Path::new(&worktree), || {
+                            merge_mutation(
+                                &worktree,
+                                request,
+                                target_oid.as_deref(),
+                                checks,
+                                unresolved,
+                                LocalMergePolicy { environment, structural },
+                                checkpoint,
+                            )
+                        })?;
+                    let merged = matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. });
+                    Ok((outcome, merged))
+                },
+            )?
         }
         None => admitted(scope.as_deref(), path, || {
-            crate::mutations::merge_local_pull_request_mutation_on_target_with_checkpoint(
+            merge_mutation(
                 worktree,
                 request,
                 expected_target_oid,
                 checks,
                 unresolved,
-                environment,
+                LocalMergePolicy { environment, structural },
                 checkpoint,
             )
         })?,

@@ -327,17 +327,27 @@ fn agent_suggestions_are_opt_in_and_accept_or_dismiss_recomputes_counts() {
         Err(Error::Programme { reason: ProgrammeRejection::AgentSuggestionsDisabled })
     ));
     let (_directory, store) = open_store(true);
+    let before = load_programme(&store, PROGRAMME_ID).expect("load before").expect("programme");
+    let expected_hash = before
+        .prs
+        .iter()
+        .find(|pr| pr.id == PR_ID)
+        .expect("PR before suggestion")
+        .content_hash
+        .clone();
     let first =
         propose_agent_question(&store, ask_request(Some(PR_ID), 1), 10).expect("first suggestion");
     assert_eq!(first.question.state, ProgrammeQuestionState::Suggested);
     let snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
-    assert_eq!(snapshot.prs.len(), 2);
-    let expected_hash = pr_content_hash(&snapshot, PR_ID).expect("canonical PR hash");
-    assert_eq!(snapshot.prs[0].content_hash, expected_hash);
+    assert_eq!(snapshot.prs.len(), before.prs.len());
+    let persisted_pr = snapshot.prs.iter().find(|pr| pr.id == PR_ID).expect("persisted PR");
+    assert_eq!(persisted_pr.content_hash, expected_hash);
+    assert_eq!(pr_content_hash(&snapshot, PR_ID).expect("canonical PR hash"), expected_hash);
     assert_eq!(first.pr_content_hash.as_deref(), Some(expected_hash.as_str()));
     assert_eq!(open_count(&first.counts, None), 0);
     let second = propose_agent_question(&store, ask_request(Some(PR_ID), first.revision), 11)
         .expect("second suggestion");
+    assert_eq!(second.pr_content_hash.as_deref(), Some(expected_hash.as_str()));
     assert_eq!(open_count(&second.counts, None), 0);
     let accepted = resolve_suggestion(
         &store,
@@ -355,6 +365,7 @@ fn agent_suggestions_are_opt_in_and_accept_or_dismiss_recomputes_counts() {
     )
     .expect("accept");
     assert_eq!(accepted.question.state, ProgrammeQuestionState::Open);
+    assert_ne!(accepted.pr_content_hash.as_deref(), Some(expected_hash.as_str()));
     assert_eq!(open_count(&accepted.counts, None), 1);
     let dismissed = resolve_suggestion(
         &store,
@@ -372,6 +383,7 @@ fn agent_suggestions_are_opt_in_and_accept_or_dismiss_recomputes_counts() {
     )
     .expect("dismiss");
     assert_eq!(dismissed.question.state, ProgrammeQuestionState::Withdrawn);
+    assert_eq!(dismissed.pr_content_hash, accepted.pr_content_hash);
     assert_eq!(open_count(&dismissed.counts, None), 1);
     assert_eq!(open_count(&dismissed.counts, Some(PR_ID)), 1);
 }

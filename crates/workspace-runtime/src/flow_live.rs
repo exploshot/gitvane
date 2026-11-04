@@ -691,9 +691,7 @@ impl LiveFlowRunner {
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
                 let id = match &execution.package.programme_approval {
-                    Some(gate) => {
-                        crate::programme::programme_local_pr_id(&gate.programme_id, &gate.pr_id)?
-                    }
+                    Some(_) => crate::programme::programme_build_local_pr_id(execution)?,
                     None => id,
                 };
                 let request = git_engine::CreateLocalPullRequestRequest {
@@ -717,8 +715,8 @@ impl LiveFlowRunner {
                 id
             }
             RuntimeAuthorArtifact::Revision { id, expected_revision_oid, head_oid } => {
-                if let Some(gate) = &execution.package.programme_approval {
-                    crate::programme::require_flow_merge_identity(gate, &id)?;
+                if execution.package.programme_approval.is_some() {
+                    crate::programme::require_flow_merge_identity(execution, &id)?;
                 }
                 let request = AdvanceLocalPullRequestHeadRequest {
                     id: git_engine::LocalPullRequestId::parse(&id)?,
@@ -900,13 +898,13 @@ impl LiveFlowRunner {
             git_engine::repository_identity(&execution.package.repository_path)
         })?;
         let pull_requests = self.pull_requests(execution)?;
-        if let Some(gate) = &execution.package.programme_approval {
+        if execution.package.programme_approval.is_some() {
             if pull_requests.len() != PROGRAMME_FLOW_TASK_COUNT {
                 return Err(shared_errors::Error::Programme {
                     reason: shared_errors::ProgrammeRejection::ApprovalRequired,
                 });
             }
-            crate::programme::require_flow_merge_identity(gate, pull_requests[0].id.as_str())?;
+            crate::programme::require_flow_merge_identity(execution, pull_requests[0].id.as_str())?;
         }
         let first = pull_requests.first().ok_or_else(unavailable)?;
         let mut expected_start = first.base_oid.clone();

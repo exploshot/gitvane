@@ -49,6 +49,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   parseFlowYaml: notFixtured('parseFlowYaml'),
   renderFlowYaml: notFixtured('renderFlowYaml'),
   simulateFlow: notFixtured('simulateFlow'),
+  programmeList: notFixtured('programmeList'),
+  programmeShow: notFixtured('programmeShow'),
   programmeApprove: notFixtured('programmeApprove'),
   programmeQueuedBuilds: notFixtured('programmeQueuedBuilds'),
   programmeApprovalStates: notFixtured('programmeApprovalStates'),

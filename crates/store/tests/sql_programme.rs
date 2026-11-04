@@ -358,7 +358,11 @@ fn multi_kind_dependency_hash_survives_persistence_order() {
     save_programme(&store, snapshot.clone()).expect("save");
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.dependencies.len(), 2);
+    assert!(!snapshot.prs.is_empty());
+    assert_eq!(loaded.prs.len(), snapshot.prs.len());
     for pr in &loaded.prs {
+        let saved_pr = snapshot.prs.iter().find(|saved| saved.id == pr.id).expect("saved PR");
+        assert_eq!(pr.content_hash, saved_pr.content_hash);
         assert_eq!(pr.content_hash, pr_content_hash(&loaded, &pr.id).expect("reloaded hash"));
     }
     assert_eq!(loaded.approvals, snapshot.approvals);

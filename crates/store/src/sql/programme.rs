@@ -291,7 +291,7 @@ pub fn pr_content_hash(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Stri
     Ok(format!("{:x}", Sha256::digest(material)))
 }
 
-fn status_text(value: ProgrammePrStatus) -> &'static str {
+pub(crate) fn status_text(value: ProgrammePrStatus) -> &'static str {
     match value {
         ProgrammePrStatus::NotStarted => "not-started",
         ProgrammePrStatus::WaitsYou => "waits-you",
@@ -302,7 +302,7 @@ fn status_text(value: ProgrammePrStatus) -> &'static str {
     }
 }
 
-fn status_from(value: &str) -> Result<ProgrammePrStatus> {
+pub(crate) fn status_from(value: &str) -> Result<ProgrammePrStatus> {
     match value {
         "not-started" => Ok(ProgrammePrStatus::NotStarted),
         "waits-you" => Ok(ProgrammePrStatus::WaitsYou),
@@ -1033,25 +1033,99 @@ pub fn with_programme_revision_guard<T, F>(
     work: F,
 ) -> Result<T>
 where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T> + Send + 'static,
+    F: FnOnce() -> Result<T>,
+{
+    with_programme_guard(store, programme_id, expected_revision, None, || {
+        work().map(|outcome| (outcome, false))
+    })
+}
+
+pub fn with_programme_merge_guard<T, F>(
+    store: &SqlStore,
+    programme_id: String,
+    expected_revision: i64,
+    execution_id: String,
+    updated_at_ms: i64,
+    work: F,
+) -> Result<T>
+where
+    F: FnOnce() -> Result<(T, bool)>,
+{
+    with_programme_guard(
+        store,
+        programme_id,
+        expected_revision,
+        Some((execution_id, updated_at_ms)),
+        work,
+    )
+}
+
+fn with_programme_guard<T, F>(
+    store: &SqlStore,
+    programme_id: String,
+    expected_revision: i64,
+    merge: Option<(String, i64)>,
+    work: F,
+) -> Result<T>
+where
+    F: FnOnce() -> Result<(T, bool)>,
 {
     if !id_ok(&programme_id) {
         return Err(invalid());
     }
-    store.call_blocking(move |connection| {
-        write_transaction(connection, SAVE, "programme", |connection| {
-            let current: Option<i64> = programme::table
-                .find(&programme_id)
-                .select(programme::revision)
-                .first(connection)
-                .optional()
-                .map_err(|error| map_backend_error(LOAD, "programme", error))?;
-            if current != Some(expected_revision) {
-                return Err(Error::Programme { reason: ProgrammeRejection::StaleRevision });
+    std::thread::scope(|scope| {
+        let (admitted, admission) = std::sync::mpsc::sync_channel(0);
+        let (completed, completion) = std::sync::mpsc::sync_channel(0);
+        let guard = std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                store.call_blocking(move |connection| {
+                    write_transaction(connection, SAVE, "programme", |connection| {
+                        let current: Option<i64> = programme::table
+                            .find(&programme_id)
+                            .select(programme::revision)
+                            .first(connection)
+                            .optional()
+                            .map_err(|error| map_backend_error(LOAD, "programme", error))?;
+                        if current != Some(expected_revision) {
+                            return Err(Error::Programme {
+                                reason: ProgrammeRejection::StaleRevision,
+                            });
+                        }
+                        if let Some((execution_id, _)) = &merge {
+                            crate::sql::programme_flow_executions::require_merge_execution(
+                                connection,
+                                &programme_id,
+                                execution_id,
+                            )?;
+                        }
+                        admitted.send(()).map_err(|_| invalid())?;
+                        let merged = completion.recv().map_err(|_| invalid())?;
+                        if merged {
+                            let (execution_id, at_ms) = merge.ok_or_else(invalid)?;
+                            crate::sql::programme_flow_executions::set_latest_status(
+                                connection,
+                                &execution_id,
+                                ProgrammePrStatus::Merged,
+                                at_ms,
+                                true,
+                            )?;
+                        }
+                        Ok(())
+                    })
+                })
+            })
+            .map_err(|_| invalid())?;
+        let outcome = match admission.recv() {
+            Ok(()) => {
+                let result = work();
+                let merged = result.as_ref().is_ok_and(|(_, merged)| *merged);
+                completed.send(merged).map_err(|_| invalid())?;
+                Some(result.map(|(outcome, _)| outcome))
             }
-            work()
-        })
+            Err(_) => None,
+        };
+        guard.join().map_err(|_| invalid())??;
+        outcome.ok_or_else(invalid)?
     })
 }
 

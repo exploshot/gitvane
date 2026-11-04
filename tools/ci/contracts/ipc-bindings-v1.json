@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "a74ef8adea233ee1e1f5e58e0a80e7849ea8bde4",
-  "commandCount": 433,
+  "commandCount": 435,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -29,6 +29,8 @@
     "parse_flow_yaml",
     "render_flow_yaml",
     "simulate_flow",
+    "programme_list",
+    "programme_show",
     "programme_approve",
     "programme_queued_builds",
     "programme_approval_states",

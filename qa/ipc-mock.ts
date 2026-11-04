@@ -799,6 +799,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   parse_flow_yaml: unavailableQaCommand,
   render_flow_yaml: unavailableQaCommand,
   simulate_flow: unavailableQaCommand,
+  programme_list: unavailableQaCommand,
+  programme_show: unavailableQaCommand,
   programme_approve: unavailableQaCommand,
   programme_queued_builds: unavailableQaCommand,
   programme_approval_states: unavailableQaCommand,

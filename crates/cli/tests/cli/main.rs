@@ -32,6 +32,8 @@ mod branch_integration;
 mod changelog;
 #[path = "../checkout.rs"]
 mod checkout;
+#[path = "../cherry_pick.rs"]
+mod cherry_pick;
 #[path = "../ci_insights.rs"]
 mod ci_insights;
 #[path = "../cli.rs"]
@@ -106,6 +108,8 @@ mod mcp;
 mod merge;
 #[path = "../merge_cleanup_recovery.rs"]
 mod merge_cleanup_recovery;
+#[path = "../merge_recovery.rs"]
+mod merge_recovery;
 #[path = "../parity_1859.rs"]
 mod parity_1859;
 #[path = "../pr_inbox.rs"]

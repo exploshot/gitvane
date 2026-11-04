@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 
 const IPC_ERROR_CODE_CASES = [
+  'programme_invalid_dependency',
+  'programme_dependency_cycle',
+  'programme_revision_stale',
   'agent_lease_owner_stale',
   'agent_history_invalid_request',
   'agent_history_artifact_missing',

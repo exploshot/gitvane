@@ -280,7 +280,7 @@ fn stale_revision_and_question_hash_refuse_without_writing() {
     };
     assert!(matches!(
         answer_question(&store, request.clone(), "reviewer", 11),
-        Err(Error::Programme { reason: ProgrammeRejection::StaleRevision })
+        Err(Error::ProgrammeRevisionStale { .. })
     ));
     let mut wrong_hash = request;
     wrong_hash.expected_revision = asked.revision;

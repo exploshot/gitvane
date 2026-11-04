@@ -219,6 +219,8 @@ mod sql_saved_pr_view_scope;
 mod sql_saved_view_filter;
 #[path = "../sql_schema.rs"]
 mod sql_schema;
+#[path = "../sql_schema_compatibility.rs"]
+mod sql_schema_compatibility;
 #[path = "../sql_schema_conformance.rs"]
 mod sql_schema_conformance;
 #[path = "../sql_stack_operation_repository.rs"]

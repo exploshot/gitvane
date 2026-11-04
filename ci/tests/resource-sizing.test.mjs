@@ -1,9 +1,36 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild } from '../src/resource-sizing.ts'
+import { sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads } from '../src/resource-sizing.ts'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
+test('Rust test workers share a bounded lane budget across active shards', () => {
+  const cases = [[1, 1, 1], [2, 2, 1], [7, 2, 3], [198, 1, 8], [198, 2, 4]]
+  let checked = 0
+  for (const [jobs, shards, expected] of cases) {
+    const actual = sizeRustTestThreads(jobs, shards)
+    assert.equal(actual, expected)
+    assert.ok(actual > 0)
+    assert.ok(actual * shards <= Math.min(jobs, 8))
+    checked += 1
+  }
+  assert.ok(checked > 0)
+  assert.equal(checked, cases.length)
+  assert.equal(sizeRustTestThreads(198), 8)
+})
+
+test('Rust test worker sizing refuses invalid and over-budget shard allocations', () => {
+  const cases = [[0, 1], [-1, 1], [1.5, 1], [Number.NaN, 1], [Infinity, 1],
+    [8, 0], [8, -1], [8, 1.5], [8, Number.NaN], [8, Infinity], [1, 2], [198, 9]]
+  let rejected = 0
+  for (const [jobs, shards] of cases) {
+    assert.throws(() => sizeRustTestThreads(jobs, shards))
+    rejected += 1
+  }
+  assert.ok(rejected > 0)
+  assert.equal(rejected, cases.length)
+})
+
 test('engine sizing maximises concurrent cargo jobs within fixed shared headroom', () => {
   const cases = [
     { capacity: { cpu_count: 16, memory_bytes: 32 * GIB },

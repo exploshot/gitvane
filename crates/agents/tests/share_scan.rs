@@ -1,7 +1,10 @@
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
 #[path = "../src/microvm/share/scan.rs"]
 mod scan;
@@ -68,4 +71,169 @@ fn swapped_path_does_not_hide_hardlink_in_held_tree() {
         .expect("held tree scans after hardlink removal");
     assert_eq!(directories.len(), EXPECTED_HELD_DIRECTORIES);
     assert!(directories.contains_key(Path::new(NESTED_DIRECTORY)));
+}
+
+const ENTRY: &str = "index.lock";
+const NESTED: &str = "nested";
+const NEW_DIRECTORY: &str = "after-race";
+const EXPECTED_SCAN_ATTEMPTS: usize = 3;
+
+struct Fixture {
+    root: TempDir,
+    directory: File,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().expect("scan fixture");
+        fs::create_dir(root.path().join(NESTED)).expect("nested directory");
+        fs::write(root.path().join(ENTRY), b"old index").expect("entry");
+        let directory = File::open(root.path()).expect("held directory");
+        Self { root, directory }
+    }
+
+    fn scan(
+        &self,
+        hook: impl FnMut(&File, &OsStr),
+    ) -> shared_errors::Result<BTreeMap<PathBuf, (u64, u64)>> {
+        let device = self.directory.metadata().expect("directory identity").dev();
+        scan::scan_with_interleaving(&self.directory, device, MicroVmStage::Mount, hook)
+    }
+}
+
+fn assert_unsafe(result: shared_errors::Result<BTreeMap<PathBuf, (u64, u64)>>) {
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+}
+
+#[test]
+fn removed_lockfile_restarts_the_complete_scan() {
+    let fixture = Fixture::new();
+    let mut removed = false;
+    let directories = fixture
+        .scan(|_, name| {
+            if name == ENTRY && !removed {
+                fs::remove_file(fixture.root.path().join(ENTRY)).expect("release lockfile");
+                fs::create_dir(fixture.root.path().join(NEW_DIRECTORY)).expect("new directory");
+                removed = true;
+            }
+        })
+        .expect("rescan after unlink");
+    assert!(removed);
+    assert!(directories.len() >= 2);
+    assert!(directories.contains_key(&PathBuf::from(NESTED)));
+    assert!(directories.contains_key(&PathBuf::from(NEW_DIRECTORY)));
+}
+
+#[test]
+fn atomically_replaced_index_restarts_the_complete_scan() {
+    let fixture = Fixture::new();
+    let mut visits = 0;
+    let directories = fixture
+        .scan(|_, name| {
+            if name == ENTRY {
+                visits += 1;
+                if visits == 1 {
+                    let replacement = fixture.root.path().join("replacement");
+                    fs::write(&replacement, b"new index").expect("replacement");
+                    fs::rename(replacement, fixture.root.path().join(ENTRY)).expect("publish");
+                }
+            }
+        })
+        .expect("rescan after rename");
+    assert_eq!(visits, 2);
+    assert!(directories.len() >= 2);
+    assert!(directories.contains_key(&PathBuf::from(NESTED)));
+    assert_eq!(fs::read(fixture.root.path().join(ENTRY)).expect("new index"), b"new index");
+}
+
+#[test]
+fn transient_git_object_link_restarts_until_single_link() {
+    let fixture = Fixture::new();
+    let outside = tempfile::tempdir().expect("outside directory");
+    let temporary = outside.path().join("temporary-object");
+    fs::hard_link(fixture.root.path().join(ENTRY), &temporary).expect("publish object link");
+    let mut visits = 0;
+    let directories = fixture
+        .scan(|_, name| {
+            if name == ENTRY {
+                visits += 1;
+                if visits == 1 {
+                    fs::remove_file(&temporary).expect("unlink temporary object");
+                }
+            }
+        })
+        .expect("rescan after object publication");
+    assert_eq!(visits, 2);
+    assert!(directories.len() >= 2);
+    assert!(directories.contains_key(&PathBuf::from(NESTED)));
+}
+
+#[test]
+fn persistent_external_hardlink_is_refused_after_bounded_scans() {
+    let fixture = Fixture::new();
+    let outside = tempfile::tempdir().expect("outside directory");
+    fs::hard_link(fixture.root.path().join(ENTRY), outside.path().join("external"))
+        .expect("external link");
+    let mut visits = 0;
+    let result = fixture.scan(|_, name| {
+        if name == ENTRY {
+            visits += 1;
+        }
+    });
+    assert_eq!(visits, EXPECTED_SCAN_ATTEMPTS);
+    assert_unsafe(result);
+}
+
+#[test]
+fn persistent_symlink_is_refused_without_retry() {
+    let fixture = Fixture::new();
+    let entry = fixture.root.path().join(ENTRY);
+    fs::remove_file(&entry).expect("remove entry");
+    symlink(fixture.root.path().join(NESTED), entry).expect("symlink");
+    let mut visits = 0;
+    let result = fixture.scan(|_, name| {
+        if name == ENTRY {
+            visits += 1;
+        }
+    });
+    assert_eq!(visits, 1);
+    assert_unsafe(result);
+}
+
+#[test]
+fn symlink_replacing_a_regular_file_is_refused_without_retry() {
+    let fixture = Fixture::new();
+    let mut visits = 0;
+    let result = fixture.scan(|_, name| {
+        if name == ENTRY {
+            visits += 1;
+            let entry = fixture.root.path().join(ENTRY);
+            fs::remove_file(&entry).expect("remove entry");
+            symlink(fixture.root.path().join(NESTED), entry).expect("substitute symlink");
+        }
+    });
+    assert_eq!(visits, 1);
+    assert_unsafe(result);
+}
+
+#[test]
+fn continuously_replaced_files_exhaust_the_scan_budget() {
+    let fixture = Fixture::new();
+    let mut visits = 0;
+    let result = fixture.scan(|_, name| {
+        if name == ENTRY {
+            visits += 1;
+            let replacement = fixture.root.path().join("replacement");
+            fs::write(&replacement, b"replacement").expect("replacement");
+            fs::rename(replacement, fixture.root.path().join(ENTRY)).expect("publish");
+        }
+    });
+    assert_eq!(visits, EXPECTED_SCAN_ATTEMPTS);
+    assert_unsafe(result);
 }

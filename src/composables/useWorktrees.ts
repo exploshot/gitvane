@@ -21,7 +21,7 @@ export const IPC_ERROR_CODES = [
   'programme_pr_key_ambiguous', 'programme_question_not_found', 'programme_stale_revision',
   'programme_stale_question_hash', 'programme_invalid_question', 'programme_invalid_option',
   'programme_invalid_state', 'programme_agent_suggestions_disabled', 'programme_duplicate_question',
-  'programme_random_unavailable', 'programme_invalid_clock',
+  'programme_random_unavailable', 'programme_invalid_clock', 'programme_revision_stale',
   'preview_draft_stale', 'preview_proposal_stale',
   'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
   'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',

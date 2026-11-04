@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::io::Write;
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 #[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -359,18 +359,15 @@ fn read_worker_events(
     };
     forward_worker_events(
         || {
-            let mut stream = lock(&stream, &id)?;
-            let descriptor = guest_stream_descriptor(&**stream)
-                .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
-            let mut reader = DeadlineVmReader { stream: &mut **stream, descriptor, deadline };
+            let stream = lock(&stream, &id)?;
+            let descriptor =
+                guest_stream_fd(&**stream).ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+            let mut reader = DeadlineVmReader { descriptor, deadline };
             protocol.next(&mut reader, deadline)
         },
         || {
             let mut stream = lock(&stream, &id)?;
-            let descriptor = guest_stream_descriptor(&**stream)
-                .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
-            let mut reader = DeadlineVmReader { stream: &mut **stream, descriptor, deadline };
-            task_protocol::await_close(&mut reader, deadline)
+            await_guest_task_close_bounded(&mut **stream, &id, deadline)
         },
         || {
             lock(&state, &id)?.guest_residue = true;
@@ -381,49 +378,59 @@ fn read_worker_events(
 }
 
 struct DeadlineVmReader<'a> {
-    stream: &'a mut dyn VmStream,
-    descriptor: RawFd,
+    descriptor: BorrowedFd<'a>,
     deadline: Instant,
 }
 
 impl Read for DeadlineVmReader<'_> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let remaining = loop {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        loop {
             let remaining = self.deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
             let millis = remaining.as_millis().min(i32::MAX as u128) as i32;
-            let mut pollfd = libc::pollfd { fd: self.descriptor, events: libc::POLLIN, revents: 0 };
+            let mut pollfd =
+                libc::pollfd { fd: self.descriptor.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             let ready = unsafe { libc::poll(&mut pollfd, 1, millis.max(1)) };
             if ready > 0 {
                 if pollfd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
                     return Err(io::ErrorKind::BrokenPipe.into());
                 }
-                break remaining;
+                let received = unsafe {
+                    libc::recv(
+                        self.descriptor.as_raw_fd(),
+                        bytes.as_mut_ptr().cast(),
+                        bytes.len(),
+                        libc::MSG_DONTWAIT,
+                    )
+                };
+                if received >= 0 {
+                    return Ok(received as usize);
+                }
+                let error = io::Error::last_os_error();
+                if !matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) {
+                    return Err(error);
+                }
             }
             if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
                 return Err(io::Error::last_os_error());
             }
-        };
-        let timeout = libc::timeval {
-            tv_sec: timeval_field(remaining.as_secs())?,
-            tv_usec: timeval_field(remaining.subsec_micros().max(1))?,
-        };
-        let configured = unsafe {
-            libc::setsockopt(
-                self.descriptor,
-                libc::SOL_SOCKET,
-                libc::SO_RCVTIMEO,
-                (&raw const timeout).cast(),
-                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
-            )
-        };
-        if configured != 0 {
-            return Err(io::Error::last_os_error());
         }
-        self.stream.read(bytes)
     }
+}
+
+pub fn await_guest_task_close_bounded(
+    stream: &mut dyn VmStream,
+    id: &MicroVmSessionId,
+    deadline: Instant,
+) -> Result<()> {
+    let descriptor = guest_stream_fd(stream).ok_or_else(|| failed(MicroVmStage::Stream, id))?;
+    let mut reader = DeadlineVmReader { descriptor, deadline };
+    task_protocol::await_close(&mut reader, deadline)
 }
 
 pub fn read_handshake_frame_bounded(
@@ -431,10 +438,9 @@ pub fn read_handshake_frame_bounded(
     id: &MicroVmSessionId,
     timeout: Duration,
 ) -> Result<GuestFrame> {
-    let descriptor =
-        guest_stream_descriptor(stream).ok_or_else(|| failed(MicroVmStage::Handshake, id))?;
+    let descriptor = guest_stream_fd(stream).ok_or_else(|| failed(MicroVmStage::Handshake, id))?;
     let deadline = Instant::now() + timeout;
-    let mut reader = DeadlineVmReader { stream, descriptor, deadline };
+    let mut reader = DeadlineVmReader { descriptor, deadline };
     GuestFrame::read_from(&mut reader, FrameLimits::default()).map_err(|error| match error {
         Error::MicroVmRefused { reason, .. } => refused(MicroVmStage::Handshake, reason),
         error => error,
@@ -6352,10 +6358,14 @@ fn retain_recorded_residue(items: &mut Vec<TeardownResidue>, recorded: &[Teardow
 }
 
 fn guest_stream_descriptor(stream: &dyn VmStream) -> Option<RawFd> {
+    guest_stream_fd(stream).map(|descriptor| descriptor.as_raw_fd())
+}
+
+fn guest_stream_fd(stream: &dyn VmStream) -> Option<BorrowedFd<'_>> {
     if let Some(socket) = stream.as_any().downcast_ref::<std::os::unix::net::UnixStream>() {
-        Some(socket.as_raw_fd())
+        Some(socket.as_fd())
     } else {
-        stream.as_any().downcast_ref::<std::fs::File>().map(|file| file.as_raw_fd())
+        stream.as_any().downcast_ref::<std::fs::File>().map(|file| file.as_fd())
     }
 }
 
@@ -6716,8 +6726,4 @@ impl GuestTransport for NativeGuestTransport {
             .map_err(|_| failed(MicroVmStage::Egress, session))?;
         Ok(())
     }
-}
-
-fn timeval_field<Source, Target: TryFrom<Source>>(value: Source) -> io::Result<Target> {
-    Target::try_from(value).map_err(|_| io::ErrorKind::InvalidInput.into())
 }

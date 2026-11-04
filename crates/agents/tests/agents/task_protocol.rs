@@ -736,6 +736,26 @@ fn task_read_failure_names_prefix_and_after_exit_fields() {
     ));
 }
 
+#[test]
+fn genuine_invalid_argument_read_after_exit_stays_a_typed_refusal() {
+    struct InvalidRead;
+    impl Read for InvalidRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::from_raw_os_error(libc::EINVAL))
+        }
+    }
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut InvalidRead, Instant::now() + TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::Read {
+                field: GuestTaskReadField::AfterExit,
+                os_error: Some(libc::EINVAL),
+            }),
+        })
+    ));
+}
+
 fn guest_define(name: &str) -> usize {
     let prefix = format!("#define {name} ");
     let matches: Vec<&str> =

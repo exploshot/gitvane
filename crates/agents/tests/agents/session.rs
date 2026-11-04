@@ -35,9 +35,9 @@ use agents::microvm::session::{
     MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits,
     SelectedCliProfile, SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity,
     SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
-    clear_idle_read_timeout, connect_session_stream, forward_worker_events,
-    guest_subscription_command, read_handshake_frame_bounded, read_output_ready_bounded,
-    validate_preview_snapshot_mount, validate_worker_mount,
+    await_guest_task_close_bounded, clear_idle_read_timeout, connect_session_stream,
+    forward_worker_events, guest_subscription_command, read_handshake_frame_bounded,
+    read_output_ready_bounded, validate_preview_snapshot_mount, validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
@@ -636,6 +636,141 @@ fn native_handshake_reader_rejects_task_protocol_ack() {
             reason: MicroVmRefusal::InvalidGuestProtocol,
         })
     ));
+}
+
+const NATIVE_READ_DEADLINE: Duration = Duration::from_secs(1);
+const NATIVE_IDLE_TIMEOUT: Duration = Duration::from_secs(7);
+const NATIVE_SILENT_DEADLINE: Duration = Duration::from_millis(20);
+const CHECK_FAILURE_CODE: i32 = 7;
+const CLEANUP_FAILURE_BYTE: u8 = 0;
+const INVALID_TRAILING_BYTE: u8 = u8::MAX;
+
+#[test]
+fn native_bounded_read_preserves_socket_timeout()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    host.set_read_timeout(Some(NATIVE_IDLE_TIMEOUT))?;
+    let original_timeout = host.read_timeout()?;
+    let frame = GuestFrame::new(
+        GuestChannel::Control,
+        session_id(),
+        [0; HOST_NONCE_BYTES],
+        1,
+        Vec::new(),
+        agents::microvm::protocol::FrameLimits::default(),
+    )?;
+    guest.write_all(&frame.encode(agents::microvm::protocol::FrameLimits::default())?)?;
+    assert_eq!(
+        read_handshake_frame_bounded(&mut host, &session_id(), NATIVE_READ_DEADLINE)?,
+        frame
+    );
+    assert_eq!(host.read_timeout()?, original_timeout);
+    Ok(())
+}
+
+#[test]
+fn native_task_close_reads_eof_on_shutdown_socket()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, _guest) = std::os::unix::net::UnixStream::pair()?;
+    host.shutdown(std::net::Shutdown::Both)?;
+    await_guest_task_close_bounded(
+        &mut host,
+        &session_id(),
+        Instant::now() + NATIVE_READ_DEADLINE,
+    )?;
+    Ok(())
+}
+
+fn native_check_exit_after_peer_close(
+    code: i32,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    let mut terminal = vec![GUEST_EXIT_KIND];
+    terminal.extend_from_slice(&code.to_be_bytes());
+    terminal.push(CLEANUP_FAILURE_BYTE);
+    guest.write_all(&guest_frame(&terminal))?;
+    drop(guest);
+    let host = std::cell::RefCell::new(host);
+    let deadline = Instant::now() + NATIVE_READ_DEADLINE;
+    let mut protocol = GuestTaskProtocol::new();
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(WORKER_EVENT_QUEUE_CAPACITY);
+    forward_worker_events(
+        || protocol.next(&mut *host.borrow_mut(), deadline),
+        || await_guest_task_close_bounded(&mut *host.borrow_mut(), &session_id(), deadline),
+        || Ok(()),
+        sender,
+    );
+    assert!(matches!(receiver.blocking_recv(), Some(Ok(SessionEvent::Exited {
+        outcome: GuestExit::Code { code: observed }, ..
+    })) if observed == code));
+    assert!(receiver.blocking_recv().is_none());
+    Ok(())
+}
+
+#[test]
+fn native_check_success_survives_peer_close() -> std::result::Result<(), Box<dyn std::error::Error>>
+{
+    native_check_exit_after_peer_close(0)
+}
+
+#[test]
+fn native_check_failure_survives_peer_close() -> std::result::Result<(), Box<dyn std::error::Error>>
+{
+    native_check_exit_after_peer_close(CHECK_FAILURE_CODE)
+}
+
+#[test]
+fn native_task_close_drains_failure_bytes_before_eof()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    guest.write_all(&[CLEANUP_FAILURE_BYTE])?;
+    drop(guest);
+    assert!(matches!(
+        await_guest_task_close_bounded(
+            &mut host,
+            &session_id(),
+            Instant::now() + NATIVE_READ_DEADLINE
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::CleanupFailed {
+                marker: CLEANUP_FAILURE_BYTE
+            }),
+        })
+    ));
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    guest.write_all(&[INVALID_TRAILING_BYTE])?;
+    drop(guest);
+    assert!(matches!(
+        await_guest_task_close_bounded(
+            &mut host,
+            &session_id(),
+            Instant::now() + NATIVE_READ_DEADLINE
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::TrailingByte {
+                observed: INVALID_TRAILING_BYTE
+            }),
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn native_task_close_still_requires_peer_eof_before_deadline()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, _guest) = std::os::unix::net::UnixStream::pair()?;
+    let started = Instant::now();
+    assert!(matches!(
+        await_guest_task_close_bounded(&mut host, &session_id(), started + NATIVE_SILENT_DEADLINE),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
+    ));
+    assert!(started.elapsed() < NATIVE_READ_DEADLINE);
+    Ok(())
 }
 
 #[test]

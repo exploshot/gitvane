@@ -1,6 +1,12 @@
+import errno
+import importlib.util
 import re
+import select
 import shutil
+import socket
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from enum import IntEnum
@@ -9,6 +15,87 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
+SESSION = ROOT / 'crates/agents/src/microvm/session.rs'
+REPIN_SPEC = importlib.util.spec_from_file_location('completion_repin', ROOT / 'tools/ci/repin.py')
+if REPIN_SPEC is None or REPIN_SPEC.loader is None:
+    raise RuntimeError('Rust parser is required')
+REPIN = importlib.util.module_from_spec(REPIN_SPEC)
+REPIN_SPEC.loader.exec_module(REPIN)
+MIN_READER_TOKENS = 20
+SOCKET_TIMEOUT_SECONDS = 1
+SOCKET_POLL_TIMEOUT_MS = 1000
+EOF_PROBE_BYTES = 1
+RECV_ARGUMENT_COUNT = 4
+
+
+def native_reader_tokens(source):
+    tokens = REPIN.tokens(source)
+    prefix = ['impl', 'Read', 'for', 'DeadlineVmReader']
+    positions = [index for index in range(len(tokens))
+                 if tokens[index:index + len(prefix)] == prefix]
+    if len(positions) != 1:
+        raise ValueError('Expected one native deadline reader')
+    start = tokens.index('{', positions[0])
+    body, _ = REPIN.balanced(tokens, start, '{', '}')
+    if len(body) < MIN_READER_TOKENS:
+        raise ValueError('Empty native deadline reader')
+    return body
+
+
+def receives_without_socket_mutation(body):
+    prefix = ['libc', ':', ':', 'recv', '(']
+    calls = [index for index in range(len(body))
+             if body[index:index + len(prefix)] == prefix]
+    if len(calls) != 1:
+        return False
+    arguments, _ = REPIN.balanced(body, calls[0] + len(prefix) - 1, '(', ')')
+    arguments = REPIN.attribute_arguments(arguments)
+    return (len(arguments) == RECV_ARGUMENT_COUNT
+            and arguments[-1] == ['libc', ':', ':', 'MSG_DONTWAIT']
+            and 'setsockopt' not in body and 'SO_RCVTIMEO' not in body)
+
+
+class NativeTaskCloseTests(unittest.TestCase):
+    def test_bounded_reader_does_not_mutate_closing_socket(self):
+        body = native_reader_tokens(SESSION.read_text())
+        self.assertGreaterEqual(len(body), MIN_READER_TOKENS)
+        self.assertTrue(receives_without_socket_mutation(body))
+
+    def test_restored_socket_timeout_mutation_is_rejected(self):
+        body = native_reader_tokens(SESSION.read_text())
+        self.assertGreaterEqual(len(body), MIN_READER_TOKENS)
+        self.assertTrue(receives_without_socket_mutation(body))
+        mutated = body + REPIN.tokens('libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVTIMEO);')
+        self.assertFalse(receives_without_socket_mutation(mutated))
+
+    def test_blocking_receive_mutation_is_rejected(self):
+        body = native_reader_tokens(SESSION.read_text())
+        self.assertGreaterEqual(len(body), MIN_READER_TOKENS)
+        self.assertTrue(receives_without_socket_mutation(body))
+        position = body.index('MSG_DONTWAIT')
+        mutated = body[:position - 3] + ['0'] + body[position + 1:]
+        self.assertFalse(receives_without_socket_mutation(mutated))
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'Darwin socket shutdown semantics')
+    def test_darwin_shutdown_rejects_timeout_change_but_receives_eof(self):
+        host, guest = socket.socketpair()
+        with host, guest:
+            host.shutdown(socket.SHUT_RDWR)
+            poller = select.poll()
+            poller.register(host, select.POLLIN)
+            ready = poller.poll(SOCKET_POLL_TIMEOUT_MS)
+            self.assertEqual(len(ready), 1)
+            self.assertEqual(ready[0][0], host.fileno())
+            self.assertEqual(ready[0][1] & (select.POLLERR | select.POLLNVAL), 0)
+            self.assertNotEqual(ready[0][1] & (select.POLLIN | select.POLLHUP), 0)
+            with self.assertRaises(OSError) as failed:
+                host.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO,
+                                struct.pack('@ll', SOCKET_TIMEOUT_SECONDS, 0))
+            self.assertEqual(failed.exception.errno, errno.EINVAL)
+            self.assertEqual(host.recv(EOF_PROBE_BYTES, socket.MSG_DONTWAIT), b'')
+        body = native_reader_tokens(SESSION.read_text())
+        self.assertGreaterEqual(len(body), MIN_READER_TOKENS)
+        self.assertTrue(receives_without_socket_mutation(body))
 
 
 def listener_holds_task_channel_until_reap(source):

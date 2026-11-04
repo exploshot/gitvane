@@ -901,6 +901,7 @@ fn contained_outcome(exit: GuestExit) -> WorkerResult<WorkerOutcome> {
         }),
         GuestExit::Lost
         | GuestExit::Failed { .. }
+        | GuestExit::HostRejected { .. }
         | GuestExit::Refused { .. }
         | GuestExit::SubscriptionRefreshFailed => Err(protocol_refusal()),
     }

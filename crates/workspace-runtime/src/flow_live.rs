@@ -222,6 +222,7 @@ pub async fn persisted_failed_run_error(
     let mut step_cursor = None;
     let mut failed_step = None;
     let mut stage_failure = None;
+    let mut host_failure_step = None;
     loop {
         let detail = store
             .get_agent_run_detail(run.run_id, step_cursor, None, store::AGENT_RUN_PAGE_LIMIT)
@@ -229,8 +230,19 @@ pub async fn persisted_failed_run_error(
         for step in detail.steps {
             if step.attempt == run.attempt && step.state == RunStepState::Failed {
                 failed_step = Some(step.kind);
-                if let Some(failure @ RunFailure::RunnerStageFailed { .. }) = step.failure {
-                    stage_failure = Some(failure);
+                match step.failure {
+                    Some(failure @ RunFailure::RunnerHostRejected { .. }) => {
+                        if host_failure_step.is_none() {
+                            host_failure_step = Some(step.kind);
+                            stage_failure = Some(failure);
+                        }
+                    }
+                    Some(failure @ RunFailure::RunnerStageFailed { .. })
+                        if host_failure_step.is_none() =>
+                    {
+                        stage_failure = Some(failure);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -239,7 +251,7 @@ pub async fn persisted_failed_run_error(
             None => break,
         }
     }
-    if let Some(kind) = failed_step {
+    if let Some(kind) = host_failure_step.or(failed_step) {
         failure.push_str(FAILURE_STEP_LABEL);
         let serde_json::Value::String(kind) =
             serde_json::to_value(kind).map_err(|_| unavailable())?

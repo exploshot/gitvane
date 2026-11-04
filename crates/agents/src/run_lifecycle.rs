@@ -111,7 +111,7 @@ impl RunnerOutputStream {
                     }
                 }
                 let liveness =
-                    observed_liveness(IsolationClass::MicroVm, *status.borrow_and_update());
+                    observed_liveness(IsolationClass::MicroVm, status.borrow_and_update().clone());
                 match events.try_recv() {
                     Ok(event) => break map_vm_output(event, &mut self.last_sequence)?,
                     Err(mpsc::error::TryRecvError::Empty) => {}
@@ -226,7 +226,7 @@ const SUCCESS_EXIT_CODE: u8 = 0;
 const FENCE_CHECKPOINT_QUEUE_CAPACITY: usize = 1;
 const PROCESS_EXIT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunnerLiveness {
     Alive,
     Exited(RunnerExitEvidence),
@@ -234,14 +234,14 @@ pub enum RunnerLiveness {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunnerExitEvidence {
     Process(WorkerOutcome),
     MicroVm(GuestExit),
 }
 
 impl RunnerExitEvidence {
-    pub fn run_failure(self) -> RunFailure {
+    pub fn run_failure(&self) -> RunFailure {
         match self {
             Self::MicroVm(GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }) => {
                 RunFailure::EgressSocketStalled
@@ -249,8 +249,13 @@ impl RunnerExitEvidence {
             Self::MicroVm(GuestExit::SubscriptionRefreshFailed) => {
                 RunFailure::SubscriptionRefreshFailed
             }
-            Self::MicroVm(GuestExit::Code { code }) => RunFailure::RunnerExitCode { code },
-            Self::MicroVm(GuestExit::Failed { stage }) => RunFailure::RunnerStageFailed { stage },
+            Self::MicroVm(GuestExit::Code { code }) => RunFailure::RunnerExitCode { code: *code },
+            Self::MicroVm(GuestExit::Failed { stage }) => {
+                RunFailure::RunnerStageFailed { stage: *stage }
+            }
+            Self::MicroVm(GuestExit::HostRejected { cause }) => {
+                RunFailure::RunnerHostRejected { cause: cause.clone() }
+            }
             Self::MicroVm(GuestExit::Signal { .. } | GuestExit::Refused { .. }) => {
                 RunFailure::RunnerFailed
             }
@@ -259,7 +264,7 @@ impl RunnerExitEvidence {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunnerStopVerdict {
     Exited(RunnerExitEvidence),
     Fenced,
@@ -366,7 +371,7 @@ impl RunnerStopReport {
     }
 
     pub fn verdict(&self) -> RunnerStopVerdict {
-        self.verdict
+        self.verdict.clone()
     }
 
     pub fn residue(&self) -> &[TeardownResidue] {
@@ -455,7 +460,7 @@ impl Drop for RunHandle {
 impl RunHandle {
     #[cfg(feature = "test-support")]
     pub fn cached_liveness_for_test(&self) -> RunnerLiveness {
-        *self.status.borrow()
+        self.status.borrow().clone()
     }
 
     #[cfg(feature = "test-support")]
@@ -609,7 +614,7 @@ impl RunHandle {
         let attempt = self.attempt;
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => {
-                let observed_before_stop = *self.status.borrow();
+                let observed_before_stop = self.status.borrow().clone();
                 let stop = backend.stop();
                 let session_id = backend.session_id();
                 let status = self.status.clone();
@@ -641,7 +646,7 @@ impl RunHandle {
                         && teardown.overlay_removed
                         && teardown.residue.is_empty()
                     {
-                        let observed_after_stop = *status.borrow();
+                        let observed_after_stop = status.borrow().clone();
                         let observed = match observed_liveness(
                             IsolationClass::MicroVm,
                             observed_before_stop,
@@ -683,7 +688,7 @@ impl RunHandle {
         let runner = Arc::clone(&self.runner);
         Box::pin(async move {
             loop {
-                let current = *status.borrow_and_update();
+                let current = status.borrow_and_update().clone();
                 match runner.observed_liveness(current) {
                     RunnerLiveness::Exited(_) | RunnerLiveness::Fenced => return Ok(()),
                     RunnerLiveness::Unknown => return Err(stop_unconfirmed(run_id)),
@@ -707,7 +712,7 @@ fn settled_micro_vm_liveness(
     backend: &dyn MicroVmBackendHandle,
     status: &watch::Receiver<RunnerLiveness>,
 ) -> Result<RunnerLiveness> {
-    let observed = observed_liveness(IsolationClass::MicroVm, *status.borrow());
+    let observed = observed_liveness(IsolationClass::MicroVm, status.borrow().clone());
     if observed != RunnerLiveness::Alive {
         return Ok(observed);
     }
@@ -1318,7 +1323,7 @@ impl AgentRunner for DirectProcessRunner {
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
         let result = if handle.isolation() == self.isolation() {
-            Ok(*handle.status.borrow())
+            Ok(handle.status.borrow().clone())
         } else {
             Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{:?}", self.isolation()),
@@ -1397,7 +1402,7 @@ fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
     let attempt = handle.attempt;
     Box::pin(async move {
         process.cancel();
-        while *status.borrow_and_update() == RunnerLiveness::Alive {
+        while status.borrow_and_update().clone() == RunnerLiveness::Alive {
             if status.changed().await.is_err() {
                 return Ok(RunnerStopReport {
                     run_id,
@@ -1409,7 +1414,7 @@ fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
                 });
             }
         }
-        let verdict = match *status.borrow() {
+        let verdict = match status.borrow().clone() {
             RunnerLiveness::Exited(outcome) => RunnerStopVerdict::Exited(outcome),
             RunnerLiveness::Fenced => RunnerStopVerdict::Fenced,
             RunnerLiveness::Alive | RunnerLiveness::Unknown => RunnerStopVerdict::Unknown,
@@ -1477,6 +1482,7 @@ impl RunTransition {
             Some(
                 failure @ (RunFailure::RunnerLost
                 | RunFailure::RunnerStageFailed { .. }
+                | RunFailure::RunnerHostRejected { .. }
                 | RunFailure::RunnerExitCode { .. }
                 | RunFailure::RunnerFailed
                 | RunFailure::EgressSocketStalled),
@@ -1674,7 +1680,9 @@ pub fn apply_run_transition(
             }
         }
         RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {
-            next.run.failure = Some(reason.clone());
+            if !matches!(next.run.failure, Some(RunFailure::RunnerHostRejected { .. })) {
+                next.run.failure = Some(reason.clone());
+            }
             if matches!(transition, RunTransition::Failed(_)) {
                 next.run.waiting_reset_at_ms = None;
                 next.resume_session_id = None;
@@ -1732,7 +1740,12 @@ pub fn apply_run_transition(
         },
         started_at_ms: now_ms,
         finished_at_ms: Some(now_ms),
-        failure: next.run.failure.clone(),
+        failure: match transition {
+            RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {
+                Some(reason.clone())
+            }
+            _ => next.run.failure.clone(),
+        },
     };
     Ok((next, step))
 }
@@ -2127,6 +2140,7 @@ impl RunLifecycle {
                 })
                 | Err(
                     Error::MicroVmFailed { .. }
+                    | Error::MicroVmHostRejected { .. }
                     | Error::MicroVmRefused { .. }
                     | Error::MicroVmTeardown { .. },
                 ) => {
@@ -2317,6 +2331,7 @@ impl RunLifecycle {
             })
             | Err(
                 Error::MicroVmFailed { .. }
+                | Error::MicroVmHostRejected { .. }
                 | Error::MicroVmRefused { .. }
                 | Error::MicroVmTeardown { .. },
             ) => {
@@ -2473,7 +2488,13 @@ impl RunLifecycle {
                 return Ok(current);
             }
             RunState::RecoveryBlocked
-                if matches!(current.run.failure, Some(RunFailure::RunnerStageFailed { .. })) =>
+                if matches!(
+                    current.run.failure,
+                    Some(
+                        RunFailure::RunnerStageFailed { .. }
+                            | RunFailure::RunnerHostRejected { .. }
+                    )
+                ) =>
             {
                 RunTransition::Failed(current.run.failure.ok_or_else(persistence)?)
             }
@@ -2853,6 +2874,35 @@ impl RunLifecycle {
         self.settle_with_failure_artifacts(run_id, revision, permit, handle, now_ms, None).await
     }
 
+    async fn block_failed_micro_vm_stop(
+        &self,
+        current: &AgentRunRecord,
+        liveness: &Result<RunnerLiveness>,
+        now_ms: i64,
+    ) -> Result<AgentRunRecord> {
+        let current = match liveness {
+            Ok(RunnerLiveness::Exited(
+                exit @ RunnerExitEvidence::MicroVm(GuestExit::HostRejected { .. }),
+            )) => {
+                self.transition(
+                    current.run.run_id,
+                    current.run.revision,
+                    RunTransition::RecoveryBlocked(exit.run_failure()),
+                    now_ms,
+                )
+                .await?
+            }
+            _ => current.clone(),
+        };
+        self.transition(
+            current.run.run_id,
+            current.run.revision,
+            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+            now_ms,
+        )
+        .await
+    }
+
     pub async fn settle_with_failure_artifacts<P: RepositoryLeasePermit>(
         &self,
         run_id: AgentRunId,
@@ -2895,29 +2945,16 @@ impl RunLifecycle {
                 })
                 | Err(
                     Error::MicroVmFailed { .. }
+                    | Error::MicroVmHostRejected { .. }
                     | Error::MicroVmRefused { .. }
                     | Error::MicroVmTeardown { .. },
                 ) => {
-                    return self
-                        .transition(
-                            run_id,
-                            revision,
-                            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
-                            now_ms,
-                        )
-                        .await;
+                    return self.block_failed_micro_vm_stop(&current, &liveness, now_ms).await;
                 }
                 Err(error) => return Err(error),
             };
             if !stop.confirmed() {
-                return self
-                    .transition(
-                        run_id,
-                        revision,
-                        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
-                        now_ms,
-                    )
-                    .await;
+                return self.block_failed_micro_vm_stop(&current, &liveness, now_ms).await;
             }
         }
         let attempt = current.run.attempt;
@@ -3224,7 +3261,7 @@ impl RunLifecycle {
             let mut status_open = true;
             let mut stop_open = true;
             loop {
-                let liveness = runner_handle.observed_liveness(*status.borrow_and_update());
+                let liveness = runner_handle.observed_liveness(status.borrow_and_update().clone());
                 let terminal =
                     matches!(liveness, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced);
                 let micro_vm_stopped =

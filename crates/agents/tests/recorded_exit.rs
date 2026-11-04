@@ -23,7 +23,7 @@ impl MicroVmBackendHandle for TearingDownGuest {
     }
 
     fn recorded_exit(&self) -> Result<Option<GuestExit>> {
-        Ok(self.recorded)
+        Ok(self.recorded.clone())
     }
 
     fn session_id(&self) -> MicroVmSessionId {

@@ -219,7 +219,7 @@ impl AgentRunner for ProviderRunner {
         attempt: RunAttempt,
         fence: agents::RepositoryLeaseFence,
     ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        let verdict = self.verdict;
+        let verdict = self.verdict.clone();
         let loses_recovery_handle = self.loses_recovery_handle;
         Box::pin(async move {
             if loses_recovery_handle {
@@ -624,7 +624,7 @@ async fn pre_stopped_vm_preserves_successful_exit_through_settlement() {
     store.insert_agent_run(current.clone()).await.expect("insert running run");
     let (status, _) = watch::channel(RunnerLiveness::Alive);
     let exit = agents::RunnerExitEvidence::MicroVm(GuestExit::Code { code: SUCCESS_EXIT_CODE });
-    status.send_replace(RunnerLiveness::Exited(exit));
+    status.send_replace(RunnerLiveness::Exited(exit.clone()));
     let backend = Box::new(FakeMicroVmBackend {
         isolation: IsolationClass::MicroVm,
         status: status.clone(),

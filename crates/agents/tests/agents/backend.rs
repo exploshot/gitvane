@@ -2739,14 +2739,14 @@ impl BackendDriver for FakeDriver {
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         let mut outcome = self.outcome.lock().expect("lock");
         let exit = GuestExit::Code { code: 0 };
-        *outcome = Some(exit);
+        *outcome = Some(exit.clone());
         Ok(exit)
     }
 
     fn wait(&self) -> GuestExitFuture<'_> {
         Box::pin(async move {
             let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned())?;
-            let outcome = *self.outcome.lock().expect("lock");
+            let outcome = self.outcome.lock().expect("lock").clone();
             outcome.ok_or(Error::MicroVmFailed {
                 stage: MicroVmStage::Stop,
                 session_id,

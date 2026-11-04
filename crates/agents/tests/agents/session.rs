@@ -63,8 +63,9 @@ use providers::egress::{
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, MicroVmFailureCause, MicroVmRefusal,
-    MicroVmSessionId, MicroVmStage, Result, WorkerError, WorkerResult,
+    AgentRunError, AgentToolingRejection, Error, HostFailureSource, HostOperation, HostPredicate,
+    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError,
+    WorkerResult,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
@@ -1980,10 +1981,10 @@ fn outside_worktree_hardlink_refused() {
     );
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Preflight
+                && cause.operation == HostOperation::Scan
+                && cause.predicate == HostPredicate::SingleLink
     ));
 }
 
@@ -1999,10 +2000,10 @@ fn native_worker_mount_refuses_outside_hardlink() {
     fs::hard_link(&outside, worktree.join("linked-mount")).expect("outside hardlink");
     assert!(matches!(
         validate_worker_mount(&held, worktree, &common, FENCE),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Mount,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Mount
+                && cause.operation == HostOperation::Scan
+                && cause.predicate == HostPredicate::SingleLink
     ));
 }
 
@@ -4167,10 +4168,10 @@ async fn changed_worktree_refuses_before_artifact_preflight() {
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Preflight
+                && cause.operation == HostOperation::Owner
+                && cause.predicate == HostPredicate::WorktreeOwner
     ));
     assert!(fixture.log.lock().expect("log").is_empty());
 }
@@ -4183,7 +4184,10 @@ async fn changed_worktree_refuses_immediately_before_launch() {
     assert!(matches!(&result, Err(Error::PrimaryCleanup { .. })));
     assert!(matches!(
         result.as_ref().err().expect("changed worktree").root_cause(),
-        Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }
+        Error::MicroVmHostRejected { cause }
+            if cause.phase == MicroVmStage::Mount
+                && cause.operation == HostOperation::PathIdentity
+                && cause.predicate == HostPredicate::SameIdentity
     ));
     assert!(matches!(
         result.as_ref().err().expect("changed worktree").cleanup(),
@@ -4210,10 +4214,10 @@ async fn hardlink_added_during_mount_refuses_before_guest_task() {
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Mount,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Mount
+                && cause.operation == HostOperation::Scan
+                && cause.predicate == HostPredicate::SingleLink
     ));
     let log = fixture.log.lock().expect("log");
     assert!(log.contains(&"launch"));
@@ -4874,7 +4878,10 @@ async fn changed_worktree_identity_refuses_mcp() {
         .await;
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::ShareRevalidation
+                && cause.operation == HostOperation::PathIdentity
+                && cause.predicate == HostPredicate::SameIdentity
     ));
     let stopped = session.stop(STOP_GRACE).await.expect_err("displaced worktree residue");
     let Error::MicroVmTeardown { residue, .. } = stopped else {
@@ -7926,7 +7933,7 @@ async fn worktree_revalidation_refusal_stops_session() {
             .expect("scan gate wait");
         assert!(*released, "scan gate was not released");
         Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Mount,
+            stage: MicroVmStage::ShareRevalidation,
             reason: MicroVmRefusal::UnsafeWorktree,
         })
     }));
@@ -7960,7 +7967,9 @@ async fn worktree_revalidation_refusal_stops_session() {
     let terminal = terminal.expect("terminal deadline").expect("terminal event");
     assert!(matches!(
         terminal,
-        SessionEvent::Exited { outcome: GuestExit::Failed { stage: MicroVmStage::Mount }, .. }
+        SessionEvent::Exited { outcome: GuestExit::HostRejected { cause }, .. }
+            if cause.phase == MicroVmStage::ShareRevalidation
+                && cause.source == HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree)
     ));
     assert!(ready_sequence.load(Ordering::Acquire) > FIRST_EVENT_SEQUENCE);
     assert!(ready_sequence.load(Ordering::Acquire) < REVALIDATION_OUTPUT_BYTES);
@@ -8411,9 +8420,12 @@ async fn excess_egress_flows_report_refusals_and_only_stalled_replies_stop_sessi
             assert!(matches!(
                 exit,
                 SessionEvent::Exited {
-                    outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
+                    outcome: GuestExit::HostRejected { cause },
                     ..
-                }
+                } if cause.phase == MicroVmStage::Egress
+                    && cause.source == HostFailureSource::Refused(
+                        MicroVmRefusal::EgressSocketStalled,
+                    )
             ));
         }
         blocked.store(false, Ordering::Release);
@@ -8528,10 +8540,11 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
             SessionEvent::EgressDenied { reason: EgressDenyReason::SocketStalled, .. } => {
                 socket_stalled += 1;
             }
-            SessionEvent::Exited {
-                outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
-                ..
-            } => {
+            SessionEvent::Exited { outcome: GuestExit::HostRejected { cause }, .. }
+                if cause.phase == MicroVmStage::Egress
+                    && cause.source
+                        == HostFailureSource::Refused(MicroVmRefusal::EgressSocketStalled) =>
+            {
                 exited += 1;
             }
             SessionEvent::EgressDenied { reason: EgressDenyReason::HostNotAllowed, .. } => {}
@@ -9580,10 +9593,10 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
                 last_sequence = sequence;
                 truncation = Some(dropped_bytes);
             }
-            SessionEvent::Exited {
-                sequence,
-                outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
-            } => {
+            SessionEvent::Exited { sequence, outcome: GuestExit::HostRejected { cause } }
+                if cause.phase == MicroVmStage::Stream
+                    && cause.source == HostFailureSource::Failed(None) =>
+            {
                 assert!(sequence > last_sequence);
                 break;
             }
@@ -9615,7 +9628,9 @@ async fn empty_guest_frames_on_unsupported_channels_fail_the_session() {
             .expect("terminal event");
         assert!(matches!(
             terminal,
-            SessionEvent::Exited { outcome: GuestExit::Failed { stage: MicroVmStage::Stream }, .. }
+            SessionEvent::Exited { outcome: GuestExit::HostRejected { cause }, .. }
+                if cause.phase == MicroVmStage::Stream
+                    && cause.source == HostFailureSource::Refused(MicroVmRefusal::InvalidGuestProtocol)
         ));
         session.stop(STOP_GRACE).await.expect("stop");
         assert!(events.try_recv().is_err());
@@ -9643,11 +9658,13 @@ async fn empty_guest_frame_flood_emits_truncation_and_lost_exit() {
     };
     let SessionEvent::Exited {
         sequence: exit_sequence,
-        outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+        outcome: GuestExit::HostRejected { cause },
     } = terminal
     else {
         panic!("expected lost exit");
     };
+    assert_eq!(cause.phase, MicroVmStage::Stream);
+    assert_eq!(cause.source, HostFailureSource::Failed(None));
     assert!(truncation_sequence < exit_sequence);
     session.stop(STOP_GRACE).await.expect("stop");
     assert!(events.try_recv().is_err());
@@ -12218,3 +12235,6 @@ impl GuestTransport for LiveEgressProbeTransport {
         Ok(())
     }
 }
+
+#[path = "session_host_rejection.rs"]
+mod host_rejection;

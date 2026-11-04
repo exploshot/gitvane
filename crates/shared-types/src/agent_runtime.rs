@@ -414,6 +414,9 @@ pub enum RunFailure {
         actual_bytes: usize,
     },
     RunnerLost,
+    RunnerHostRejected {
+        cause: Box<shared_errors::HostFailureCause>,
+    },
     RunnerStageFailed {
         stage: MicroVmStage,
     },

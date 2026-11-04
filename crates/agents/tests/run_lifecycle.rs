@@ -8,7 +8,9 @@ use agents::{
     WorkerProcessProfile, WorkerTiming, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{
+    AgentRunError, Error, HostFailureCause, HostOperation, HostPredicate, MicroVmStage,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
     RunGroupId, RunKind, RunState, RunStepKind, WorktreeDisposition, WorktreeId,
@@ -1371,4 +1373,56 @@ async fn prepare_requires_a_live_publication_before_cas() {
     assert_eq!(prepared.run.state, RunState::Preparing);
     assert_eq!(prepared.lease_fence, Some(FIRST_FENCE));
     assert_eq!(prepared.run.attempt.value(), 1);
+}
+
+#[test]
+fn first_host_rejection_survives_recovery_and_cleanup_failures() {
+    let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    let failure = RunFailure::RunnerHostRejected {
+        cause: Box::new(
+            HostFailureCause::new(
+                HostOperation::Scan,
+                MicroVmStage::ShareRevalidation,
+                HostPredicate::SingleLink,
+            )
+            .at_path(INITIAL_FILE.as_bytes()),
+        ),
+    };
+    let (rejected, first_step) =
+        apply_run_transition(&running, &RunTransition::RecoveryBlocked(failure.clone()), NEXT_TIME)
+            .expect("first host rejection");
+    assert_eq!(rejected.run.failure, Some(failure.clone()));
+    assert_eq!(first_step.kind, RunStepKind::Reconcile);
+    assert_eq!(first_step.failure, Some(failure.clone()));
+    let (blocked, cleanup_step) = apply_run_transition(
+        &rejected,
+        &RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+        NEXT_TIME,
+    )
+    .expect("cleanup stop failure");
+    assert_eq!(blocked.run.failure, Some(failure.clone()));
+    assert_eq!(cleanup_step.kind, RunStepKind::Reconcile);
+    assert_eq!(cleanup_step.failure, Some(RunFailure::StopUnconfirmed));
+    let (failed, failed_step) = apply_run_transition(
+        &blocked,
+        &RunTransition::Failed(RunFailure::WorktreeChanged),
+        NEXT_TIME,
+    )
+    .expect("cleanup worktree failure");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.failure, Some(failure.clone()));
+    assert_eq!(failed_step.kind, RunStepKind::Reconcile);
+    assert_eq!(failed_step.failure, Some(RunFailure::WorktreeChanged));
+    let (cleaned, cleanup) = apply_run_transition(
+        &failed,
+        &RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+        NEXT_TIME,
+    )
+    .expect("retain failed worktree");
+    assert_eq!(cleaned.run.failure, Some(failure.clone()));
+    assert_eq!(cleanup.kind, RunStepKind::WorktreeCleanup);
+    assert!(matches!(
+        RunTransition::confirmed_cancellation(&blocked.run),
+        RunTransition::Failed(recorded) if recorded == failure
+    ));
 }

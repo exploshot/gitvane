@@ -1719,7 +1719,7 @@ impl LinuxDriver {
         } else if let Some(error) = reader_error {
             Err(error)
         } else {
-            Ok(match state.exit {
+            Ok(match state.exit.clone() {
                 Some(exit) => exit,
                 None => GuestExit::Lost,
             })
@@ -1814,7 +1814,7 @@ impl BackendDriver for LinuxDriver {
             loop {
                 {
                     let mut state = self.lock()?;
-                    if let Some(exit) = state.exit {
+                    if let Some(exit) = state.exit.clone() {
                         return Ok(exit);
                     }
                     if let Some(vm) = &mut state.vm
@@ -1823,7 +1823,7 @@ impl BackendDriver for LinuxDriver {
                             .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
                     {
                         let exit = map_exit(status);
-                        state.exit = Some(exit);
+                        state.exit = Some(exit.clone());
                         return Ok(exit);
                     }
                 }

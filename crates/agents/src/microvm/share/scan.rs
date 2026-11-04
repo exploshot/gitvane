@@ -2,13 +2,16 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, openat, statat};
 #[cfg(target_os = "linux")]
 use rustix::fs::{StatxFlags, statx};
 use rustix::io::Errno;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    Error, HostFailureCause, HostFileType, HostMetadata, HostOperation, HostPredicate,
+    MicroVmStage, Result,
+};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
@@ -18,7 +21,7 @@ const SINGLE_LINK: u64 = 1;
 const MAX_SCAN_ATTEMPTS: usize = 3;
 
 enum ScanFailure {
-    Changed,
+    Changed(Box<HostFailureCause>),
     Refused(Error),
 }
 
@@ -44,14 +47,21 @@ pub(super) fn scan_with_interleaving(
     stage: MicroVmStage,
     mut after_stat: impl FnMut(&File, &OsStr),
 ) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
+    let mut first_change = None;
     for _ in 0..MAX_SCAN_ATTEMPTS {
         match scan_once(directory, device, stage, &mut after_stat) {
             Ok(directories) => return Ok(directories),
-            Err(ScanFailure::Changed) => {}
+            Err(ScanFailure::Changed(cause)) => {
+                if first_change.is_none() {
+                    first_change = Some(cause);
+                }
+            }
             Err(ScanFailure::Refused(error)) => return Err(error),
         }
     }
-    Err(unsafe_worktree(stage))
+    let cause =
+        first_change.ok_or_else(|| rejection(stage, Path::new(""), HostPredicate::SameIdentity))?;
+    Err(Error::MicroVmHostRejected { cause })
 }
 
 fn scan_once(
@@ -60,88 +70,206 @@ fn scan_once(
     stage: MicroVmStage,
     after_stat: &mut impl FnMut(&File, &OsStr),
 ) -> ScanResult<BTreeMap<PathBuf, (u64, u64)>> {
+    let root_path = Path::new("");
     #[cfg(target_os = "linux")]
-    let root_mount = mount_id(directory, stage)?;
+    let root_mount = mount_id(directory, root_path, stage)?;
     let root = File::from(
         openat(directory, OsStr::new("."), DIRECTORY_FLAGS, Mode::empty())
-            .map_err(|_| unsafe_worktree(stage))?,
+            .map_err(|error| entry_failure(error, stage, root_path, HostPredicate::Open))?,
     );
-    let held = directory.metadata().map_err(|_| unsafe_worktree(stage))?;
-    let opened = root.metadata().map_err(|_| unsafe_worktree(stage))?;
+    let held = directory.metadata().map_err(|error| io_failure(error, stage, root_path))?;
+    let opened = root.metadata().map_err(|error| io_failure(error, stage, root_path))?;
     if held.dev() != opened.dev() || held.ino() != opened.ino() {
-        return Err(unsafe_worktree(stage).into());
+        return Err(metadata_rejection(
+            stage,
+            root_path,
+            HostPredicate::SameIdentity,
+            metadata(&opened),
+            metadata(&held),
+        )
+        .into());
     }
     let mut pending = vec![(root, PathBuf::new())];
     let mut directories = BTreeMap::new();
     while let Some((parent, path)) = pending.pop() {
-        let before = parent.metadata().map_err(|_| unsafe_worktree(stage))?;
+        let before = parent.metadata().map_err(|error| io_failure(error, stage, &path))?;
         if !before.is_dir() || before.dev() != device {
-            return Err(unsafe_worktree(stage).into());
+            return Err(metadata_rejection(
+                stage,
+                &path,
+                HostPredicate::SameDevice,
+                metadata(&before),
+                HostMetadata {
+                    device: Some(device),
+                    file_type: Some(HostFileType::Directory),
+                    ..HostMetadata::default()
+                },
+            )
+            .into());
         }
         directories.insert(path.clone(), (before.dev(), before.ino()));
-        let entries = Dir::read_from(&parent).map_err(|_| unsafe_worktree(stage))?;
+        let entries = Dir::read_from(&parent)
+            .map_err(|error| entry_failure(error, stage, &path, HostPredicate::ReadDirectory))?;
         for entry in entries {
-            let entry = entry.map_err(|_| unsafe_worktree(stage))?;
+            let entry = entry.map_err(|error| {
+                entry_failure(error, stage, &path, HostPredicate::ReadDirectory)
+            })?;
             let name = entry.file_name().to_bytes();
             if name == b"." || name == b".." {
                 continue;
             }
             let name = OsStr::from_bytes(name);
+            let entry_path = path.join(name);
             let stat = statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW)
-                .map_err(|error| entry_failure(error, stage))?;
+                .map_err(|error| entry_failure(error, stage, &entry_path, HostPredicate::Stat))?;
             after_stat(&parent, name);
             #[cfg(target_os = "linux")]
-            if mount_id_at(&parent, name, AtFlags::SYMLINK_NOFOLLOW, stage)? != root_mount {
-                return Err(unsafe_worktree(stage).into());
-            }
+            check_mount(
+                mount_id_at(&parent, name, AtFlags::SYMLINK_NOFOLLOW, &entry_path, stage)?,
+                root_mount,
+                stage,
+                &entry_path,
+            )?;
             if stat.st_dev as u64 != device {
-                return Err(unsafe_worktree(stage).into());
+                return Err(metadata_rejection(
+                    stage,
+                    &entry_path,
+                    HostPredicate::SameDevice,
+                    stat_metadata(&stat),
+                    HostMetadata { device: Some(device), ..HostMetadata::default() },
+                )
+                .into());
             }
             let flags = match FileType::from_raw_mode(stat.st_mode) {
                 FileType::Directory => DIRECTORY_FLAGS,
                 FileType::RegularFile if stat.st_nlink as u64 == SINGLE_LINK => FILE_FLAGS,
-                FileType::RegularFile => return Err(ScanFailure::Changed),
-                _ => return Err(unsafe_worktree(stage).into()),
+                FileType::RegularFile => {
+                    return Err(ScanFailure::Changed(Box::new(metadata_cause(
+                        stage,
+                        &entry_path,
+                        HostPredicate::SingleLink,
+                        stat_metadata(&stat),
+                        HostMetadata {
+                            links: Some(SINGLE_LINK),
+                            file_type: Some(HostFileType::Regular),
+                            ..HostMetadata::default()
+                        },
+                    ))));
+                }
+                _ => {
+                    return Err(metadata_rejection(
+                        stage,
+                        &entry_path,
+                        HostPredicate::SupportedType,
+                        stat_metadata(&stat),
+                        HostMetadata::default(),
+                    )
+                    .into());
+                }
             };
-            let opened = File::from(
-                openat(&parent, name, flags, Mode::empty())
-                    .map_err(|error| entry_failure(error, stage))?,
-            );
-            let metadata = opened.metadata().map_err(|_| unsafe_worktree(stage))?;
+            let opened =
+                File::from(openat(&parent, name, flags, Mode::empty()).map_err(|error| {
+                    entry_failure(error, stage, &entry_path, HostPredicate::Open)
+                })?);
+            let opened_metadata =
+                opened.metadata().map_err(|error| io_failure(error, stage, &entry_path))?;
             #[cfg(target_os = "linux")]
-            if mount_id(&opened, stage)? != root_mount {
-                return Err(unsafe_worktree(stage).into());
-            }
+            check_mount(mount_id(&opened, &entry_path, stage)?, root_mount, stage, &entry_path)?;
             let current = statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW)
-                .map_err(|error| entry_failure(error, stage))?;
+                .map_err(|error| entry_failure(error, stage, &entry_path, HostPredicate::Stat))?;
             let file_type = FileType::from_raw_mode(stat.st_mode);
-            if metadata.dev() != device
-                || current.st_dev as u64 != device
-                || FileType::from_raw_mode(current.st_mode) != file_type
-                || FileType::from_raw_mode(metadata.mode() as _) != file_type
+            if opened_metadata.dev() != device
+                || FileType::from_raw_mode(opened_metadata.mode() as _) != file_type
             {
-                return Err(unsafe_worktree(stage).into());
+                return Err(metadata_rejection(
+                    stage,
+                    &entry_path,
+                    HostPredicate::SupportedType,
+                    metadata(&opened_metadata),
+                    stat_metadata(&stat),
+                )
+                .into());
             }
-            if !same_identity(&stat, &metadata) || !same_identity(&current, &metadata) {
-                return Err(ScanFailure::Changed);
+            if current.st_dev as u64 != device
+                || FileType::from_raw_mode(current.st_mode) != file_type
+            {
+                return Err(metadata_rejection(
+                    stage,
+                    &entry_path,
+                    HostPredicate::SupportedType,
+                    stat_metadata(&current),
+                    stat_metadata(&stat),
+                )
+                .into());
             }
-            if metadata.is_dir() {
-                pending.push((opened, path.join(name)));
-            } else if !metadata.is_file() || metadata.nlink() != SINGLE_LINK {
-                return Err(unsafe_worktree(stage).into());
+            if !same_identity(&stat, &opened_metadata) {
+                return Err(ScanFailure::Changed(Box::new(metadata_cause(
+                    stage,
+                    &entry_path,
+                    HostPredicate::SameIdentity,
+                    metadata(&opened_metadata),
+                    stat_metadata(&stat),
+                ))));
+            }
+            if !same_identity(&current, &opened_metadata) {
+                return Err(ScanFailure::Changed(Box::new(metadata_cause(
+                    stage,
+                    &entry_path,
+                    HostPredicate::SameIdentity,
+                    stat_metadata(&current),
+                    metadata(&opened_metadata),
+                ))));
+            }
+            if opened_metadata.is_dir() {
+                pending.push((opened, entry_path));
+            } else if !opened_metadata.is_file() || opened_metadata.nlink() != SINGLE_LINK {
+                return Err(metadata_rejection(
+                    stage,
+                    &entry_path,
+                    HostPredicate::SingleLink,
+                    metadata(&opened_metadata),
+                    HostMetadata {
+                        links: Some(SINGLE_LINK),
+                        file_type: Some(HostFileType::Regular),
+                        ..HostMetadata::default()
+                    },
+                )
+                .into());
             }
         }
-        let after = parent.metadata().map_err(|_| unsafe_worktree(stage))?;
+        let after = parent.metadata().map_err(|error| io_failure(error, stage, &path))?;
         if before.dev() != after.dev() || before.ino() != after.ino() {
-            return Err(unsafe_worktree(stage).into());
+            return Err(metadata_rejection(
+                stage,
+                &path,
+                HostPredicate::SameIdentity,
+                metadata(&after),
+                metadata(&before),
+            )
+            .into());
         }
     }
     Ok(directories)
 }
 
 #[cfg(target_os = "linux")]
-fn mount_id(directory: &File, stage: MicroVmStage) -> ScanResult<u64> {
-    mount_id_at(directory, OsStr::new(""), AtFlags::EMPTY_PATH, stage)
+fn check_mount(observed: u64, expected: u64, stage: MicroVmStage, path: &Path) -> ScanResult<()> {
+    if observed != expected {
+        return Err(metadata_rejection(
+            stage,
+            path,
+            HostPredicate::SameMount,
+            HostMetadata { mount: Some(observed), ..HostMetadata::default() },
+            HostMetadata { mount: Some(expected), ..HostMetadata::default() },
+        )
+        .into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn mount_id(directory: &File, path: &Path, stage: MicroVmStage) -> ScanResult<u64> {
+    mount_id_at(directory, OsStr::new(""), AtFlags::EMPTY_PATH, path, stage)
 }
 
 #[cfg(target_os = "linux")]
@@ -149,21 +277,36 @@ fn mount_id_at(
     directory: &File,
     name: &OsStr,
     flags: AtFlags,
+    path: &Path,
     stage: MicroVmStage,
 ) -> ScanResult<u64> {
     let stat = statx(directory, name, flags, StatxFlags::MNT_ID)
-        .map_err(|error| entry_failure(error, stage))?;
+        .map_err(|error| entry_failure(error, stage, path, HostPredicate::Stat))?;
     if stat.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
-        return Err(unsafe_worktree(stage).into());
+        return Err(rejection(stage, path, HostPredicate::SameMount).into());
     }
     Ok(stat.stx_mnt_id)
 }
 
-fn entry_failure(error: Errno, stage: MicroVmStage) -> ScanFailure {
-    match error {
-        Errno::NOENT => ScanFailure::Changed,
-        _ => ScanFailure::Refused(unsafe_worktree(stage)),
+fn entry_failure(
+    error: Errno,
+    stage: MicroVmStage,
+    path: &Path,
+    predicate: HostPredicate,
+) -> ScanFailure {
+    let mut cause = cause(stage, path, predicate);
+    cause.os_error = Some(error.raw_os_error());
+    if error == Errno::NOENT {
+        ScanFailure::Changed(Box::new(cause))
+    } else {
+        ScanFailure::Refused(Error::MicroVmHostRejected { cause: Box::new(cause) })
     }
+}
+
+fn io_failure(error: std::io::Error, stage: MicroVmStage, path: &Path) -> Error {
+    let mut cause = cause(stage, path, HostPredicate::Metadata);
+    cause.os_error = error.raw_os_error();
+    Error::MicroVmHostRejected { cause: Box::new(cause) }
 }
 
 fn same_identity(stat: &Stat, metadata: &Metadata) -> bool {
@@ -173,6 +316,74 @@ fn same_identity(stat: &Stat, metadata: &Metadata) -> bool {
         && FileType::from_raw_mode(stat.st_mode) == FileType::from_raw_mode(metadata.mode() as _)
 }
 
-fn unsafe_worktree(stage: MicroVmStage) -> Error {
-    Error::MicroVmRefused { stage, reason: MicroVmRefusal::UnsafeWorktree }
+fn file_type(value: FileType) -> HostFileType {
+    match value {
+        FileType::Directory => HostFileType::Directory,
+        FileType::RegularFile => HostFileType::Regular,
+        FileType::Symlink => HostFileType::Symlink,
+        _ => HostFileType::Other,
+    }
+}
+
+pub(super) fn metadata(value: &Metadata) -> HostMetadata {
+    HostMetadata {
+        device: Some(value.dev()),
+        inode: Some(value.ino()),
+        owner: Some(value.uid()),
+        file_type: Some(file_type(FileType::from_raw_mode(value.mode() as _))),
+        links: Some(value.nlink()),
+        mount: None,
+    }
+}
+
+fn stat_metadata(value: &Stat) -> HostMetadata {
+    HostMetadata {
+        device: Some(value.st_dev as u64),
+        inode: Some(value.st_ino as u64),
+        owner: Some(value.st_uid),
+        file_type: Some(file_type(FileType::from_raw_mode(value.st_mode))),
+        links: Some(value.st_nlink as u64),
+        mount: None,
+    }
+}
+
+fn cause(stage: MicroVmStage, path: &Path, predicate: HostPredicate) -> HostFailureCause {
+    HostFailureCause::new(HostOperation::Scan, stage, predicate)
+        .at_path(path.as_os_str().as_bytes())
+}
+
+fn metadata_cause(
+    stage: MicroVmStage,
+    path: &Path,
+    predicate: HostPredicate,
+    observed: HostMetadata,
+    expected: HostMetadata,
+) -> HostFailureCause {
+    let mut cause = cause(stage, path, predicate);
+    cause.observed = Some(observed);
+    cause.expected = Some(expected);
+    cause.expected_types = match expected.file_type {
+        Some(file_type) => vec![file_type],
+        None if predicate == HostPredicate::SupportedType => {
+            vec![HostFileType::Directory, HostFileType::Regular]
+        }
+        None => Vec::new(),
+    };
+    cause
+}
+
+fn metadata_rejection(
+    stage: MicroVmStage,
+    path: &Path,
+    predicate: HostPredicate,
+    observed: HostMetadata,
+    expected: HostMetadata,
+) -> Error {
+    Error::MicroVmHostRejected {
+        cause: Box::new(metadata_cause(stage, path, predicate, observed, expected)),
+    }
+}
+
+fn rejection(stage: MicroVmStage, path: &Path, predicate: HostPredicate) -> Error {
+    Error::MicroVmHostRejected { cause: Box::new(cause(stage, path, predicate)) }
 }

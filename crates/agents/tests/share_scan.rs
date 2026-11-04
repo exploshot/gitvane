@@ -1,7 +1,11 @@
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{
+    Error, HostFailureCause, HostFailureSource, HostFileType, HostOperation, HostPredicate,
+    MicroVmRefusal, MicroVmStage,
+};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, File};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -90,10 +94,11 @@ fn swapped_path_does_not_hide_hardlink_in_held_tree() {
 
     assert!(matches!(
         scan::scan_held_tree(&held, device, MicroVmStage::Mount),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Mount,
-            reason: MicroVmRefusal::UnsafeWorktree
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Mount
+                && cause.operation == HostOperation::Scan
+                && cause.predicate == HostPredicate::SingleLink
+                && cause.source == HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree)
     ));
     fs::remove_file(moved.join(NESTED_DIRECTORY).join(HARDLINK_FILE))
         .expect("remove held hardlink");
@@ -134,10 +139,10 @@ impl Fixture {
 fn assert_unsafe(result: shared_errors::Result<BTreeMap<PathBuf, (u64, u64)>>) {
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Mount,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Mount
+                && cause.operation == HostOperation::Scan
+                && cause.source == HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree)
     ));
 }
 
@@ -266,4 +271,61 @@ fn continuously_replaced_files_exhaust_the_scan_budget() {
     });
     assert_eq!(visits, EXPECTED_SCAN_ATTEMPTS);
     assert_unsafe(result);
+}
+
+const NON_UTF8_FILE: &[u8] = b"rejected-\xff";
+const SINGLE_LINK_COUNT: u64 = 1;
+const HARDLINK_COUNT: u64 = 2;
+
+fn runtime_scan_cause(fixture: &Fixture) -> HostFailureCause {
+    let device = fixture.directory.metadata().expect("held metadata").dev();
+    match scan::scan_held_tree(&fixture.directory, device, MicroVmStage::ShareRevalidation) {
+        Err(Error::MicroVmHostRejected { cause }) => *cause,
+        result => panic!("expected detailed runtime scan rejection, received {result:?}"),
+    }
+}
+
+#[test]
+fn runtime_hardlink_rejection_retains_relative_bytes_and_link_metadata() {
+    let fixture = Fixture::new();
+    let relative = Path::new(NESTED).join(OsStr::from_bytes(NON_UTF8_FILE));
+    let rejected = fixture.root.path().join(&relative);
+    let outside = tempfile::tempdir().expect("outside root");
+    let source = outside.path().join(OUTSIDE_FILE);
+    fs::write(&source, b"outside").expect("outside file");
+    fs::hard_link(&source, &rejected).expect("persistent unsafe link");
+    let metadata = fs::metadata(&rejected).expect("rejected metadata");
+    assert_eq!(metadata.nlink(), HARDLINK_COUNT);
+    let cause = runtime_scan_cause(&fixture);
+    assert_eq!(cause.operation, HostOperation::Scan);
+    assert_eq!(cause.phase, MicroVmStage::ShareRevalidation);
+    assert_eq!(cause.relative_path, relative.as_os_str().as_bytes());
+    assert!(!cause.path_truncated);
+    assert_eq!(cause.predicate, HostPredicate::SingleLink);
+    assert_eq!(cause.source, HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree));
+    assert_eq!(cause.os_error, None);
+    let observed = cause.observed.expect("observed hardlink metadata");
+    let expected = cause.expected.expect("expected single-link metadata");
+    assert_eq!(observed.links, Some(HARDLINK_COUNT));
+    assert_eq!(observed.file_type, Some(HostFileType::Regular));
+    assert_eq!(observed.inode, Some(metadata.ino()));
+    assert_eq!(observed.device, Some(metadata.dev()));
+    assert_eq!(expected.links, Some(SINGLE_LINK_COUNT));
+    assert_eq!(expected.file_type, Some(HostFileType::Regular));
+}
+
+#[test]
+fn runtime_symlink_rejection_is_distinct_from_link_count_rejection() {
+    let fixture = Fixture::new();
+    let relative = Path::new(NESTED).join(HARDLINK_FILE);
+    symlink(fixture.root.path().join(ENTRY), fixture.root.path().join(&relative))
+        .expect("unsupported symlink");
+    let cause = runtime_scan_cause(&fixture);
+    assert_eq!(cause.phase, MicroVmStage::ShareRevalidation);
+    assert_eq!(cause.operation, HostOperation::Scan);
+    assert_eq!(cause.relative_path, relative.as_os_str().as_bytes());
+    assert_eq!(cause.predicate, HostPredicate::SupportedType);
+    assert_eq!(cause.expected_types, vec![HostFileType::Directory, HostFileType::Regular]);
+    assert_eq!(cause.source, HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree));
+    assert_eq!(cause.observed.expect("symlink metadata").file_type, Some(HostFileType::Symlink));
 }

@@ -855,7 +855,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
     }
 
     fn recorded_exit(&self) -> shared_errors::Result<Option<GuestExit>> {
-        Ok(*self.recorded_exit.lock().expect("recorded exit"))
+        Ok(self.recorded_exit.lock().expect("recorded exit").clone())
     }
 
     fn session_id(&self) -> MicroVmSessionId {

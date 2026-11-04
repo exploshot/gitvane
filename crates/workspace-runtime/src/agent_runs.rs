@@ -573,6 +573,9 @@ fn finish_inbox_subscription(
 
 fn inbox_run_failure(error: &Error) -> RunFailure {
     match error.root_cause() {
+        Error::MicroVmHostRejected { cause } => {
+            RunFailure::RunnerHostRejected { cause: cause.clone() }
+        }
         Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. } => {
             RunFailure::InboxProtocolRejected
         }
@@ -1541,7 +1544,8 @@ impl RunServices {
             Ok(artifacts) => (failure, artifacts),
             Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
                 let failure = match failure {
-                    existing @ RunFailure::OutputInvalid { .. } => existing,
+                    existing @ (RunFailure::OutputInvalid { .. }
+                    | RunFailure::RunnerHostRejected { .. }) => existing,
                     _ => RunFailure::OutputInvalid { cause },
                 };
                 (failure, None)
@@ -1877,6 +1881,7 @@ impl RunServices {
                 | RunFailure::AgentCliExited { .. }
                 | RunFailure::RunnerLost
                 | RunFailure::RunnerStageFailed { .. }
+                | RunFailure::RunnerHostRejected { .. }
                 | RunFailure::RunnerExitCode { .. }
                 | RunFailure::RunnerFailed
                 | RunFailure::EgressSocketStalled
@@ -1941,6 +1946,7 @@ impl RunServices {
                     | RunFailure::AgentCliExited { .. }
                     | RunFailure::RunnerLost
                     | RunFailure::RunnerStageFailed { .. }
+                    | RunFailure::RunnerHostRejected { .. }
                     | RunFailure::RunnerExitCode { .. }
                     | RunFailure::RunnerFailed
                     | RunFailure::EgressSocketStalled
@@ -6342,6 +6348,7 @@ impl RunServices {
                                     | RunFailure::AgentCliExited { .. }
                                     | RunFailure::RunnerLost
                                     | RunFailure::RunnerStageFailed { .. }
+                                    | RunFailure::RunnerHostRejected { .. }
                                     | RunFailure::RunnerExitCode { .. }
                                     | RunFailure::RunnerFailed
                                     | RunFailure::EgressSocketStalled
@@ -6398,6 +6405,7 @@ impl RunServices {
                                 | RunFailure::AgentCliExited { .. }
                                 | RunFailure::RunnerLost
                                 | RunFailure::RunnerStageFailed { .. }
+                                | RunFailure::RunnerHostRejected { .. }
                                 | RunFailure::RunnerExitCode { .. }
                                 | RunFailure::RunnerFailed
                                 | RunFailure::EgressSocketStalled
@@ -6424,6 +6432,7 @@ impl RunServices {
                                         | RunFailure::AgentCliExited { .. }
                                         | RunFailure::RunnerLost
                                         | RunFailure::RunnerStageFailed { .. }
+                                        | RunFailure::RunnerHostRejected { .. }
                                         | RunFailure::RunnerExitCode { .. }
                                         | RunFailure::RunnerFailed
                                         | RunFailure::EgressSocketStalled
@@ -8693,6 +8702,9 @@ fn run_error(reason: AgentRunError) -> Error {
 
 fn launch_error_transition(error: &Error) -> RunTransition {
     match error.root_cause() {
+        Error::MicroVmHostRejected { cause } => {
+            RunTransition::Failed(RunFailure::RunnerHostRejected { cause: cause.clone() })
+        }
         Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
         }

@@ -16,7 +16,8 @@ use rustix::fs::{Mode, OFlags, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage,
+    AgentToolingRejection, ConflictAgentRefusal, Error, HostFailureCause, HostFailureSource,
+    HostFileType, HostOperation, HostPredicate, MicroVmRefusal, MicroVmStage,
 };
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::{
@@ -28,7 +29,7 @@ use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
 use std::io::{self, Cursor, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
@@ -197,11 +198,23 @@ fn fence() -> RepositoryLeaseFence {
 }
 
 fn assert_unsafe<T>(result: shared_errors::Result<T>, stage: MicroVmStage) {
-    assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused { stage: actual, reason: MicroVmRefusal::UnsafeWorktree })
-            if actual == stage
-    ));
+    match result {
+        Err(Error::MicroVmRefused { stage: actual, reason: MicroVmRefusal::UnsafeWorktree }) => {
+            assert_eq!(actual, stage);
+        }
+        Err(Error::MicroVmHostRejected { cause }) => {
+            assert_eq!(cause.phase, stage);
+            assert!(matches!(
+                cause.source,
+                HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree)
+                    | HostFailureSource::WorktreeChanged
+                    | HostFailureSource::RepositoryNotFound
+                    | HostFailureSource::Repository { .. }
+                    | HostFailureSource::InvalidRequest
+            ));
+        }
+        _ => panic!("expected unsafe worktree rejection"),
+    }
 }
 
 #[test]
@@ -901,8 +914,11 @@ fn changed_or_removed_worktree_is_refused_on_revalidation() {
         if !remove {
             fs::create_dir(original).expect("replacement inode");
         }
-        assert_unsafe(share.revalidate(), MicroVmStage::Mount);
-        assert_unsafe(share.reader().read(Path::new(INITIAL_FILE)), MicroVmStage::Mount);
+        assert_unsafe(share.revalidate(), MicroVmStage::ShareRevalidation);
+        assert_unsafe(
+            share.reader().read(Path::new(INITIAL_FILE)),
+            MicroVmStage::ShareRevalidation,
+        );
     }
     assert!(tested > 0);
 }
@@ -956,7 +972,9 @@ fn anchored_reader_refuses_escape_paths_and_symlinks() {
     let mut tested = 0;
     for path in cases {
         tested += 1;
-        assert_unsafe(share.reader().read(&path), MicroVmStage::Mount);
+        let stage =
+            if path.is_absolute() { MicroVmStage::Mount } else { MicroVmStage::ShareRevalidation };
+        assert_unsafe(share.reader().read(&path), stage);
     }
     assert!(tested > 0);
 }
@@ -1009,12 +1027,15 @@ fn live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_remo
     assert_eq!(anchored.mode & 0o777, EXECUTABLE_MODE);
     assert_eq!(anchored.modified, modified);
     guest.command("escape").expect("guest escape probe");
-    assert_unsafe(share.reader().read(Path::new("escape")), MicroVmStage::Mount);
-    assert_unsafe(share.reader().read(Path::new("../checkout/README.md")), MicroVmStage::Mount);
+    assert_unsafe(share.reader().read(Path::new("escape")), MicroVmStage::ShareRevalidation);
+    assert_unsafe(
+        share.reader().read(Path::new("../checkout/README.md")),
+        MicroVmStage::ShareRevalidation,
+    );
     let moved = fixture.identity.canonical_path.with_extension("removed");
     fs::rename(&fixture.identity.canonical_path, &moved).expect("detach live worktree");
     fs::remove_dir_all(&moved).expect("remove live worktree");
-    assert_unsafe(share.revalidate(), MicroVmStage::Mount);
+    assert_unsafe(share.revalidate(), MicroVmStage::ShareRevalidation);
     let scratch = guest.stop();
     assert!(!scratch.exists());
 }
@@ -1780,4 +1801,70 @@ fn launch_without_a_conflict_bundle_refuses_a_reserved_file() {
         verify_staged_for_launch(&mut share, &input, &stdin),
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
+}
+
+fn runtime_rejection(share: &WorktreeShare) -> HostFailureCause {
+    match share.revalidate() {
+        Err(Error::MicroVmHostRejected { cause }) => *cause,
+        result => panic!("expected detailed runtime rejection, received {result:?}"),
+    }
+}
+
+#[test]
+fn runtime_owner_rejection_retains_inspection_cause_separately_from_scan() {
+    let fixture = Fixture::new();
+    let share = fixture.share();
+    fs::remove_file(fixture.identity.canonical_path.join(GIT_DIRECTORY))
+        .expect("invalidate repository owner pointer");
+    let cause = runtime_rejection(&share);
+    assert_eq!(cause.phase, MicroVmStage::ShareRevalidation);
+    assert_eq!(cause.operation, HostOperation::Owner);
+    assert_eq!(cause.predicate, HostPredicate::WorktreeOwner);
+    assert_eq!(cause.source, HostFailureSource::WorktreeChanged);
+    assert_eq!(cause.relative_path, Vec::<u8>::new());
+    assert!(!cause.path_truncated);
+}
+
+#[test]
+fn runtime_replaced_root_retains_observed_and_expected_identity() {
+    let fixture = Fixture::new();
+    let share = fixture.share();
+    let root = &fixture.identity.canonical_path;
+    let held = fs::metadata(root).expect("held root metadata");
+    fs::rename(root, root.with_extension("moved")).expect("move held root");
+    fs::create_dir(root).expect("replacement root");
+    let replacement = fs::metadata(root).expect("replacement metadata");
+    assert_ne!(held.ino(), replacement.ino());
+    let cause = runtime_rejection(&share);
+    assert_eq!(cause.phase, MicroVmStage::ShareRevalidation);
+    assert_eq!(cause.operation, HostOperation::PathIdentity);
+    assert_eq!(cause.predicate, HostPredicate::SameIdentity);
+    assert_eq!(cause.source, HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree));
+    assert_eq!(cause.relative_path, Vec::<u8>::new());
+    let observed = cause.observed.expect("replacement identity");
+    let expected = cause.expected.expect("held identity");
+    assert_eq!(observed.inode, Some(replacement.ino()));
+    assert_eq!(observed.device, Some(replacement.dev()));
+    assert_eq!(observed.owner, Some(replacement.uid()));
+    assert_eq!(observed.file_type, Some(HostFileType::Directory));
+    assert_eq!(expected.inode, Some(held.ino()));
+    assert_eq!(expected.device, Some(held.dev()));
+    assert_eq!(expected.owner, Some(held.uid()));
+    assert_eq!(expected.file_type, Some(HostFileType::Directory));
+}
+
+#[test]
+fn runtime_missing_root_retains_os_error_and_open_predicate() {
+    let fixture = Fixture::new();
+    let share = fixture.share();
+    let root = &fixture.identity.canonical_path;
+    fs::rename(root, root.with_extension("moved")).expect("detach held root");
+    let cause = runtime_rejection(&share);
+    assert_eq!(cause.phase, MicroVmStage::ShareRevalidation);
+    assert_eq!(cause.operation, HostOperation::PathIdentity);
+    assert_eq!(cause.predicate, HostPredicate::Open);
+    assert_eq!(cause.source, HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree));
+    assert_eq!(cause.os_error, Some(Errno::NOENT.raw_os_error()));
+    assert_eq!(cause.relative_path, Vec::<u8>::new());
+    assert_eq!(cause.observed, None);
 }

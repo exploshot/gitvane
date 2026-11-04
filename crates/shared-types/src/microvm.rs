@@ -189,7 +189,7 @@ fn validate_digest(digest: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestExit {
     Code { code: i32 },
@@ -197,6 +197,7 @@ pub enum GuestExit {
     Refused { reason: MicroVmRefusal },
     SubscriptionRefreshFailed,
     Failed { stage: MicroVmStage },
+    HostRejected { cause: Box<shared_errors::HostFailureCause> },
     Lost,
 }
 

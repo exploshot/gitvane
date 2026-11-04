@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use git_engine::AgentWorktreeIdentity;
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::AgentRunError;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
-    AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
+    AgentToolingRejection, Error, HostFailureCause, HostFailureSource, HostOperation,
+    HostPredicate, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
@@ -1809,6 +1810,8 @@ struct SessionInner {
     event_lock: Mutex<()>,
     egress_send_lock: Mutex<()>,
     exit: Mutex<Option<GuestExit>>,
+    first_host_failure: Mutex<Option<HostFailureCause>>,
+    diagnostic_failure: Mutex<Option<HostFailureCause>>,
     report: Mutex<Option<TeardownReport>>,
     stop_lock: tokio::sync::Mutex<()>,
     worktree_scan_lock: Arc<tokio::sync::RwLock<()>>,
@@ -1905,7 +1908,7 @@ impl StartupGuard {
         let scratch = self.scratch.as_ref().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))?;
         let fence = spec.launch_fence.clone();
         let mut launch = || {
-            share.revalidate()?;
+            share.revalidate_for_mount()?;
             let backend = Arc::new(self.services.backend.launch(spec, share, scratch)?);
             self.backend = Some(backend);
             share.revalidate_after_mount()
@@ -2533,6 +2536,8 @@ impl MicroVmSession {
             event_lock: Mutex::new(()),
             egress_send_lock: Mutex::new(()),
             exit: Mutex::new(None),
+            first_host_failure: Mutex::new(None),
+            diagnostic_failure: Mutex::new(None),
             report: Mutex::new(None),
             stop_lock: tokio::sync::Mutex::new(()),
             worktree_scan_lock: Arc::new(tokio::sync::RwLock::new(())),
@@ -2978,9 +2983,13 @@ impl MicroVmSession {
         let request = {
             let _scan_guard = self.inner.worktree_scan_lock.write().await;
             let mut held_share = lock(&self.inner.share, &self.inner.description.session_id)?;
-            let share = held_share
-                .as_mut()
-                .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+            let share = held_share.as_mut().ok_or_else(|| Error::MicroVmHostRejected {
+                cause: Box::new(HostFailureCause::new(
+                    HostOperation::Scan,
+                    MicroVmStage::ShareRevalidation,
+                    HostPredicate::SharePresent,
+                )),
+            })?;
             let share = Arc::get_mut(share)
                 .ok_or_else(|| failed(MicroVmStage::Mount, &self.inner.description.session_id))?;
             crate::conflict_delivery::stage_for_launch(
@@ -3048,11 +3057,20 @@ impl MicroVmSession {
                             Ok(exit) => exit,
                             Err(error) => break Err(error),
                         };
-                        *exit = Some(if residue {
-                            GuestExit::Failed { stage: MicroVmStage::Stream }
-                        } else {
-                            outcome
-                        });
+                        if !matches!(
+                            exit.as_ref(),
+                            Some(
+                                GuestExit::HostRejected { .. }
+                                    | GuestExit::SubscriptionRefreshFailed
+                                    | GuestExit::Refused { .. }
+                            )
+                        ) {
+                            *exit = Some(if residue {
+                                GuestExit::Failed { stage: MicroVmStage::Stream }
+                            } else {
+                                outcome
+                            });
+                        }
                         break Ok(!residue);
                     }
                     Ok((event, _)) => {
@@ -3065,11 +3083,7 @@ impl MicroVmSession {
             };
             let failed_cli = !matches!(result, Ok(true));
             let recorded = match &result {
-                Err(error) => lock(&inner.exit, &inner.description.session_id).map(|mut exit| {
-                    if exit.is_none() {
-                        *exit = Some(failed_guest_exit(error, MicroVmStage::Stream));
-                    }
-                }),
+                Err(error) => record_host_failure(&inner, error, MicroVmStage::Stream),
                 Ok(_) => Ok(()),
             };
             let runtime_handle = inner.runtime.clone();
@@ -3292,7 +3306,7 @@ impl SessionInner {
                 let slot = lock(&self.exit_slot, &self.description.session_id)?
                     .take()
                     .ok_or_else(|| failed(MicroVmStage::Stream, &self.description.session_id))?;
-                slot.send(SessionEvent::Exited { sequence, outcome });
+                slot.send(SessionEvent::Exited { sequence, outcome: outcome.clone() });
             }
             self.status_tx
                 .send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(outcome)));
@@ -3358,7 +3372,8 @@ async fn monitor(
                         break Err(error);
                     }
                     Some(Ok((_, Err(error)))) => break Err(error),
-                    Some(Err(_)) | None => break Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+                    Some(Err(error)) => break Err(egress_join_error(Some(error))),
+                    None => break Err(egress_join_error(None)),
                 }
             }
             result = refusals.join_next(), if !refusals.is_empty() => {
@@ -3372,9 +3387,8 @@ async fn monitor(
                         next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
                     }
                     Some(Ok(Err(error))) => break Err(error),
-                    Some(Err(_)) | None => {
-                        break Err(failed(MicroVmStage::Mount, &inner.description.session_id));
-                    }
+                    Some(Err(error)) => break Err(worktree_scan_join_error(Some(error))),
+                    None => break Err(worktree_scan_join_error(None)),
                 }
             }
             _ = tokio::time::sleep_until(next_worktree_check), if worktree_scans.is_empty() && !inner.stopping.load(Ordering::Acquire) => {
@@ -3387,7 +3401,7 @@ async fn monitor(
                     let share = lock(&scan_inner.share, &scan_inner.description.session_id)?
                         .as_ref()
                         .cloned()
-                        .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+                        .ok_or_else(|| Error::MicroVmHostRejected { cause: Box::new(HostFailureCause::new(HostOperation::Scan, MicroVmStage::ShareRevalidation, HostPredicate::SharePresent)) })?;
                     let revalidator = Arc::clone(&scan_inner.services.worktree_revalidator);
                     revalidator(&share)
                 });
@@ -3483,39 +3497,139 @@ async fn monitor(
             }
         }
     };
-    let terminal = match &outcome {
-        Ok(_) => GuestExit::Failed { stage: MicroVmStage::Stream },
-        Err(error) => failed_guest_exit(error, MicroVmStage::Stream),
+    let recorded = match &outcome {
+        Err(error) => record_host_failure(&inner, error, MicroVmStage::Stream),
+        Ok(_) => lock(&inner.exit, &inner.description.session_id).map(|mut slot| {
+            if slot.is_none() {
+                *slot = Some(GuestExit::Failed { stage: MicroVmStage::Stream });
+            }
+        }),
     };
-    let recorded = lock(&inner.exit, &inner.description.session_id).map(|mut slot| {
-        let missing = slot.is_none();
-        if missing
-            || matches!(terminal, GuestExit::Refused { .. } | GuestExit::SubscriptionRefreshFailed)
-        {
-            *slot = Some(terminal);
-        }
-        missing
-    });
-    let failure = match recorded {
-        Ok(missing) => outcome.is_err() || missing,
-        Err(_) => true,
-    };
+    let failure = outcome.is_err() || recorded.is_err();
     let _ = stop_inner_with_failure(&inner, DEFAULT_STOP_GRACE, failure).await;
 }
 
-fn failed_guest_exit(error: &Error, stage: MicroVmStage) -> GuestExit {
+pub fn failed_guest_exit(error: &Error, stage: MicroVmStage) -> GuestExit {
     match error.root_cause() {
-        Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. } => {
-            GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }
-        }
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             GuestExit::SubscriptionRefreshFailed
         }
-        Error::MicroVmRefused { stage, .. } | Error::MicroVmFailed { stage, .. } => {
-            GuestExit::Failed { stage: *stage }
+        _ => {
+            GuestExit::HostRejected { cause: Box::new(HostFailureCause::from_error(error, stage)) }
         }
-        _ => GuestExit::Failed { stage },
     }
+}
+
+pub fn worktree_scan_join_error(error: Option<tokio::task::JoinError>) -> Error {
+    host_join_error(error, HostOperation::ScanJoin, MicroVmStage::ShareRevalidation)
+}
+
+fn egress_join_error(error: Option<tokio::task::JoinError>) -> Error {
+    host_join_error(error, HostOperation::EgressJoin, MicroVmStage::Egress)
+}
+
+fn host_join_error(
+    error: Option<tokio::task::JoinError>,
+    operation: HostOperation,
+    phase: MicroVmStage,
+) -> Error {
+    let mut cause = HostFailureCause::new(operation, phase, HostPredicate::TaskCompleted);
+    cause.source = match error {
+        Some(error) if error.is_panic() => HostFailureSource::TaskPanicked,
+        Some(_) => HostFailureSource::TaskCancelled,
+        None => HostFailureSource::TaskMissing,
+    };
+    Error::MicroVmHostRejected { cause: Box::new(cause) }
+}
+
+const MAX_HOST_CLEANUP_CAUSES: usize = 4;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostFailureDiagnostic<'a> {
+    session_id: &'a MicroVmSessionId,
+    run_id: AgentRunId,
+    timestamp_ms: u128,
+    first_failure: &'a HostFailureCause,
+    cleanup_failures: Vec<HostFailureCause>,
+    cleanup_truncated: bool,
+}
+
+fn record_host_failure(inner: &SessionInner, error: &Error, stage: MicroVmStage) -> Result<()> {
+    let id = &inner.description.session_id;
+    if inner.stopping.load(Ordering::Acquire)
+        && !matches!(error.root_cause(), Error::MicroVmHostRejected { .. })
+    {
+        return Ok(());
+    }
+    let mut first = lock(&inner.first_host_failure, id)?;
+    if first.is_some() {
+        return Ok(());
+    }
+    let cause = HostFailureCause::from_error(error, stage);
+    *first = Some(cause.clone());
+    *lock(&inner.exit, id)? = Some(failed_guest_exit(error, stage));
+    let written = write_host_failure_diagnostic(inner, error, &cause);
+    if let Err(write_error) = &written {
+        *lock(&inner.diagnostic_failure, id)? =
+            Some(HostFailureCause::from_error(write_error, MicroVmStage::Stop));
+    }
+    written
+}
+
+fn write_host_failure_diagnostic(
+    inner: &SessionInner,
+    error: &Error,
+    cause: &HostFailureCause,
+) -> Result<()> {
+    let id = &inner.description.session_id;
+    let timestamp_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| failed(MicroVmStage::Stop, id))?
+        .as_millis();
+    let mut cleanup_failures = Vec::new();
+    let mut pending = vec![error];
+    let mut primary = true;
+    let mut cleanup_truncated = false;
+    while let Some(current) = pending.pop() {
+        if let Some(cleanup) = current.cleanup() {
+            pending.push(cleanup);
+        }
+        if let Some(first) = current.primary() {
+            pending.push(first);
+            continue;
+        }
+        if primary {
+            primary = false;
+            continue;
+        }
+        if cleanup_failures.len() == MAX_HOST_CLEANUP_CAUSES {
+            cleanup_truncated = true;
+            break;
+        }
+        cleanup_failures.push(HostFailureCause::from_error(current, MicroVmStage::Stop));
+    }
+    let mut diagnostic = HostFailureDiagnostic {
+        session_id: id,
+        run_id: inner.description.run_id,
+        timestamp_ms,
+        first_failure: cause,
+        cleanup_truncated,
+        cleanup_failures,
+    };
+    let bytes = loop {
+        let bytes = serde_json::to_vec(&diagnostic).map_err(|_| failed(MicroVmStage::Stop, id))?;
+        if bytes.len() <= super::overlay::MAX_HOST_FAILURE_DIAGNOSTIC_BYTES {
+            break bytes;
+        }
+        diagnostic.cleanup_failures.pop().ok_or_else(|| failed(MicroVmStage::Stop, id))?;
+        diagnostic.cleanup_truncated = true;
+    };
+    let scratch = lock(&inner.scratch, id)?;
+    scratch
+        .as_ref()
+        .ok_or_else(|| failed(MicroVmStage::Stop, id))?
+        .write_host_failure_diagnostic(&bytes)
 }
 
 fn complete_egress_refusal(
@@ -3531,7 +3645,8 @@ fn complete_egress_refusal(
             Err(event_error) => Err(error.with_cleanup(event_error)),
         },
         Some(Ok(Err(error))) => Err(error),
-        Some(Err(_)) | None => Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+        Some(Err(error)) => Err(egress_join_error(Some(error))),
+        None => Err(egress_join_error(None)),
     }
 }
 
@@ -3990,6 +4105,7 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
             exit,
             GuestExit::Lost
                 | GuestExit::Failed { .. }
+                | GuestExit::HostRejected { .. }
                 | GuestExit::Refused { .. }
                 | GuestExit::SubscriptionRefreshFailed
         ) {
@@ -4281,12 +4397,15 @@ async fn stop_inner_with_failure(
     };
     drop(worktree_scan_guard);
     let outcome = match lock(&inner.exit, id)?.as_ref() {
-        Some(exit) => *exit,
+        Some(exit) => exit.clone(),
         None => match backend_exit {
             Ok(exit) => exit,
             Err(_) => GuestExit::Lost,
         },
     };
+    if lock(&inner.diagnostic_failure, id)?.is_some() {
+        residue.push(residue_item(ResidueKind::Record, id));
+    }
     if inner.emit_exit(outcome).is_err() {
         residue.push(residue_item(ResidueKind::Socket, id));
     }
@@ -4750,7 +4869,7 @@ impl SessionBackend for NativeSessionBackend {
     ) -> Result<BackendHandle> {
         #[cfg(target_os = "macos")]
         let launch_started = Instant::now();
-        share.revalidate()?;
+        share.revalidate_for_mount()?;
         let plan = spec.prepare_device_plan(share, scratch)?;
         #[cfg(target_os = "linux")]
         {
@@ -5326,7 +5445,7 @@ impl MicroVmBackendHandle for RunnerVmHandle {
 
     fn recorded_exit(&self) -> Result<Option<GuestExit>> {
         let inner = &self.session.inner;
-        Ok(*lock(&inner.exit, &inner.description.session_id)?)
+        Ok(lock(&inner.exit, &inner.description.session_id)?.clone())
     }
 
     fn probe_liveness(&self) -> AgentRunFuture<bool> {

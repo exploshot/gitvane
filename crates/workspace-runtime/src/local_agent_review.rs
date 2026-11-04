@@ -88,26 +88,11 @@ impl LocalReviewer for RunServices {
             request.required_isolation = self.effective_isolation()?;
             let run = self.submit(request).await?;
             let waited = tokio::time::timeout(RUN_WAIT, async {
-                let mut settled = None;
                 loop {
                     let current = self.get(run.run_id).await?;
                     match current.state {
-                        RunState::Running if settled.is_none() => {
-                            match self.read_validated_output(run.run_id).await {
-                                Err(shared_errors::Error::AgentRun {
-                                    reason:
-                                        shared_errors::AgentRunError::ArtifactReferenceRequired {
-                                            ..
-                                        },
-                                }) => {}
-                                read => settled = Some(read),
-                            }
-                        }
                         RunState::Completed => {
-                            return match settled {
-                                Some(read) => read.map(Some),
-                                None => self.read_validated_output(run.run_id).await.map(Some),
-                            };
+                            return self.read_validated_output(run.run_id).await.map(Some);
                         }
                         RunState::Failed | RunState::RecoveryBlocked => {
                             if let Some(RunFailure::OutputInvalid { cause }) = &current.failure {

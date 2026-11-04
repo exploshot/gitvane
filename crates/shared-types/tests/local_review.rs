@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
-use shared_errors::{MicroVmSessionId, ResidueKind, TeardownResidue};
+use shared_errors::microvm::ResidueKind;
+use shared_errors::{MicroVmSessionId, TeardownResidue};
 use shared_types::LocalCheckStatus;
 use shared_types::local_review::*;
 use shared_types::{DiffContext, DiffFile, DiffFileStatus, DiffTarget};

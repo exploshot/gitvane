@@ -722,9 +722,13 @@ async fn run_review_check_suite_with_sources_and_gate(
                         &mut lint.output_excerpt,
                         &format!("{directory}: {:?}\n{}\n", result.status, result.output_excerpt),
                     );
-                    if matches!(&result.status, LocalCheckStatus::Failed { .. })
-                        || matches!(&lint.status, LocalCheckStatus::Passed)
-                            && !matches!(&result.status, LocalCheckStatus::Passed)
+                    if !matches!(&lint.status, LocalCheckStatus::TeardownFailed { .. })
+                        && (matches!(
+                            &result.status,
+                            LocalCheckStatus::TeardownFailed { .. }
+                                | LocalCheckStatus::Failed { .. }
+                        ) || matches!(&lint.status, LocalCheckStatus::Passed)
+                            && !matches!(&result.status, LocalCheckStatus::Passed))
                     {
                         lint.status = result.status;
                     }

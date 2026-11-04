@@ -6,9 +6,10 @@ use base64::Engine;
 use git2::{IndexAddOption, Repository, Signature, WorktreePruneOptions};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
+use shared_errors::microvm::ResidueKind;
 use shared_errors::{
-    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ResidueKind, TeardownResidue,
-    WorkerError, WorkerProcessWaitError, WorkerResult,
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue, WorkerError,
+    WorkerProcessWaitError, WorkerResult,
 };
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::{WorkerOutcome, WorkerSignal};
@@ -518,6 +519,117 @@ async fn gated_review_quality_checks_publish_builtin_results_under_common_identi
         .await
         .expect("latest check run");
     assert_eq!(latest, Some(run));
+}
+
+const REVIEW_MANIFEST_FLOOR: usize = 2;
+const REVIEW_MANIFEST_STEP: usize = 1;
+const REVIEW_LINT_NAME: &str = "cargo-lint";
+const REVIEW_MANIFEST_NAME: &str = "Cargo.toml";
+const REVIEW_MANIFEST_CONTENT: &str = "[package]\nname = 'fixture'\nversion = '1.0.0'\n";
+const REVIEW_FIXTURE_INVALID: &str = "invalid review aggregation fixture";
+
+struct OrderedReviewGuest {
+    modes: Vec<Mode>,
+    launches: AtomicUsize,
+}
+
+impl LocalCheckGuest for OrderedReviewGuest {
+    fn program_path(&self, program: &str) -> Option<PathBuf> {
+        FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit).program_path(program)
+    }
+
+    fn backend(
+        &self,
+        worktree_directory: Arc<File>,
+    ) -> Result<Arc<dyn ContainedWorkerBackend>, Error> {
+        let index = self.launches.fetch_add(REVIEW_MANIFEST_STEP, Ordering::SeqCst);
+        let mode = self.modes.get(index).ok_or_else(review_fixture_error)?;
+        FakeGuest::new(Some(GUEST_PROGRAM), *mode).backend(worktree_directory)
+    }
+}
+
+fn review_fixture_error() -> Error {
+    Error::Validation { reason: REVIEW_FIXTURE_INVALID.to_owned() }
+}
+
+async fn assert_review_preserves_teardown(modes: Vec<Mode>) -> Result<(), Error> {
+    let manifests = modes
+        .iter()
+        .enumerate()
+        .map(|(index, _)| format!("{index}/{REVIEW_MANIFEST_NAME}"))
+        .collect::<Vec<_>>();
+    let files =
+        manifests.iter().map(|path| (path.as_str(), REVIEW_MANIFEST_CONTENT)).collect::<Vec<_>>();
+    let fixture = Fixture::with_files(&files);
+    let guest = OrderedReviewGuest { modes, launches: AtomicUsize::new(0) };
+    let outcome = run_review_check_suite_with_sources(
+        fixture.path().to_str().ok_or_else(review_fixture_error)?,
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+        &ReviewDependencySources::new(None),
+    )
+    .await?;
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        return Err(review_fixture_error());
+    };
+    let launches = guest.launches.load(Ordering::SeqCst);
+    assert!(launches >= REVIEW_MANIFEST_FLOOR);
+    assert_eq!(launches, guest.modes.len());
+    assert!(run.checks.len() >= BUILTIN_LOCAL_CHECK_RESULTS);
+    let lint = run
+        .checks
+        .iter()
+        .find(|check| check.name == REVIEW_LINT_NAME)
+        .ok_or_else(review_fixture_error)?;
+    let LocalCheckStatus::TeardownFailed { residue, .. } = &lint.status else {
+        return Err(review_fixture_error());
+    };
+    assert!(residue.len() >= FLOW_SINGLE_CHECK_FLOOR);
+    assert_eq!(
+        lint.status,
+        LocalCheckStatus::TeardownFailed {
+            exit_code: SUCCESS_EXIT_CODE,
+            session_id: session_id(),
+            residue: vm_residue(),
+        }
+    );
+    let LocalCheckVerdict::Red { failed } = &run.verdict else {
+        return Err(review_fixture_error());
+    };
+    assert!(failed.len() >= FLOW_SINGLE_CHECK_FLOOR);
+    assert!(failed.iter().any(|name| name == REVIEW_LINT_NAME));
+    remove_retained_check_worktrees(&fixture);
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_teardown_before_failed_preserves_evidence() -> Result<(), Error> {
+    assert_review_preserves_teardown(vec![
+        Mode::ExitWithResidue(SUCCESS_EXIT_CODE),
+        Mode::LintExit(FAILURE_EXIT_CODE),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn review_teardown_after_failed_preserves_evidence() -> Result<(), Error> {
+    assert_review_preserves_teardown(vec![
+        Mode::LintExit(FAILURE_EXIT_CODE),
+        Mode::ExitWithResidue(SUCCESS_EXIT_CODE),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn review_teardown_after_passed_preserves_evidence_through_failure() -> Result<(), Error> {
+    assert_review_preserves_teardown(vec![
+        Mode::Exit,
+        Mode::ExitWithResidue(SUCCESS_EXIT_CODE),
+        Mode::LintExit(FAILURE_EXIT_CODE),
+    ])
+    .await
 }
 
 #[tokio::test]
@@ -1373,6 +1485,7 @@ enum Mode {
     RequireTeardownBudget,
     ExecuteLint,
     ExecuteWithResidue,
+    ExitWithResidue(i32),
     LintExit(i32),
     PrerequisiteExit(i32),
     FailSecondPackage,
@@ -1681,10 +1794,13 @@ impl ContainedWorkerSession for FakeSession {
                     | Mode::UncertainStop
                     | Mode::ExecuteLint
                     | Mode::ExecuteWithResidue
+                    | Mode::ExitWithResidue(_)
                     | Mode::LintExit(_)
                     | Mode::PrerequisiteExit(_) => {
                         let code = match self.mode {
-                            Mode::LintExit(code) | Mode::PrerequisiteExit(code) => code,
+                            Mode::LintExit(code)
+                            | Mode::PrerequisiteExit(code)
+                            | Mode::ExitWithResidue(code) => code,
                             _ => self.exit_code,
                         };
                         let sequence = if matches!(
@@ -1731,7 +1847,7 @@ impl ContainedWorkerSession for FakeSession {
             if matches!(mode, Mode::Hang) {
                 gate.notified().await;
             }
-            if matches!(mode, Mode::ExecuteWithResidue) {
+            if matches!(mode, Mode::ExecuteWithResidue | Mode::ExitWithResidue(_)) {
                 return Err(Error::MicroVmTeardown {
                     session_id: session_id(),
                     residue: vm_residue(),

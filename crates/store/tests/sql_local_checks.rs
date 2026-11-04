@@ -1,6 +1,7 @@
 use diesel::RunQueryDsl;
 use diesel::deserialize::QueryableByName;
-use shared_errors::{MicroVmSessionId, ResidueKind, TeardownResidue};
+use shared_errors::microvm::ResidueKind;
+use shared_errors::{MicroVmSessionId, TeardownResidue};
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS,

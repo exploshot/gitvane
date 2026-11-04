@@ -255,6 +255,7 @@ impl FlowService {
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,
             Err(error) => return Err(error),
         };
+        self.store.ensure_schema_compatible().await?;
         flows::ensure_builtin(self.store.as_ref()).await?;
         let record = self.store.get_flow(flow_id).await?;
         if record.summary.archived {

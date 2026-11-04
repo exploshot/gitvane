@@ -6,6 +6,7 @@ pub mod agent_tool;
 pub mod branch;
 pub mod changelog;
 pub mod checkout;
+pub mod cherry_pick;
 pub mod clone;
 pub mod commit;
 pub mod conflicts;
@@ -114,6 +115,7 @@ const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
 const MERGE_ABOUT: &str = "Start, continue or abort a merge";
 const RESET_ABOUT: &str = "Reset a branch to a commit";
 const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
+const CHERRY_PICK_ABOUT: &str = "Cherry-pick commits onto HEAD";
 const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
 const CONFLICTS_ABOUT: &str = "Inspect and resolve merge conflicts";
 const FETCH_ABOUT: &str = "Fetch refs from a remote";
@@ -439,6 +441,11 @@ pub enum Command {
     Revert {
         #[command(flatten)]
         args: reset::RevertArgs,
+    },
+    #[command(about = CHERRY_PICK_ABOUT)]
+    CherryPick {
+        #[command(flatten)]
+        args: cherry_pick::CherryPickArgs,
     },
     #[command(about = REBASE_ABOUT)]
     Rebase {
@@ -1008,6 +1015,7 @@ async fn dispatch(
         Command::Commit { args } => commit::run(args, target).await,
         Command::Reset { args } => reset::reset(args, target).await,
         Command::Revert { args } => reset::revert(args, target).await,
+        Command::CherryPick { args } => cherry_pick::run(args, target).await,
         Command::Rebase { command } => rebase::run(command, target).await,
         Command::Conflicts { command } => conflicts::run(command, target).await,
         Command::Fetch { remote_name, prune, no_tags, token } => {

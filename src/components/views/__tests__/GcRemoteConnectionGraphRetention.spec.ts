@@ -12,6 +12,7 @@ import { useMessagesStore } from '@/stores/messages'
 import type { RemoteConnectionRecord } from '@/stores/remoteConnections'
 
 const commands = vi.hoisted(() => ({
+  cherryPickInProgress: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
   listWorktrees: vi.fn(), previewDestructiveOperation: vi.fn(), resetBranch: vi.fn(), revertCommit: vi.fn(),
   applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
@@ -29,6 +30,7 @@ const LIST_NAME = 'GcIndexedCommitGraph'
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.cherryPickInProgress.mockResolvedValue({ status: 'ok', data: false })
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
 })
 

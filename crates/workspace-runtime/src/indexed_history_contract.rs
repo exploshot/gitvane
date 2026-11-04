@@ -232,10 +232,12 @@ impl ReadOperation {
             | Self::BuildRebase { .. }
             | Self::RebaseAvailability { .. }
             | Self::ParseRebase { .. }
+            | Self::MergeRecovery {}
             | Self::MergeConflicts { .. }
             | Self::StructuralMergePaths { .. }
             | Self::RebaseRecoveries { .. }
             | Self::NativeRebaseInProgress { .. }
+            | Self::CherryPickInProgress { .. }
             | Self::PreviewBranchIntegration { .. }
             | Self::PreviewBranchIntegrationUndo { .. }
             | Self::BranchIntegrationSessions {}
@@ -651,10 +653,12 @@ impl ReadResult {
                 | Self::BuildRebase(_)
                 | Self::RebaseAvailability(_)
                 | Self::ParseRebase(_)
+                | Self::MergeRecovery(_)
                 | Self::MergeConflicts(_)
                 | Self::StructuralMergePaths(_)
                 | Self::RebaseRecoveries(_)
                 | Self::NativeRebaseInProgress(_)
+                | Self::CherryPickInProgress(_)
                 | Self::PreviewBranchIntegration(_)
                 | Self::PreviewBranchIntegrationUndo(_)
                 | Self::BranchIntegrationSessions(_)

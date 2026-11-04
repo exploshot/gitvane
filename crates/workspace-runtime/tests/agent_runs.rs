@@ -7605,7 +7605,6 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
-    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let registry =
         AccountRegistry::new(vec![profile.clone()], Vec::new(), Vec::new()).expect("registry");
     let pool = Arc::new(
@@ -7721,8 +7720,10 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
     );
+    let mut fixture = microvm_fixture().await;
     let subscription_profile =
         AccountProfile { credential: AccountCredentialReference::SubscriptionProfile, ..profile };
+    let profile_directory = fixture._scratch.path().join(subscription_profile.directory_name());
     let registry = AccountRegistry::new(vec![subscription_profile], Vec::new(), Vec::new())
         .expect("subscription registry");
     let subscription_pool = Arc::new(
@@ -7751,6 +7752,9 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     );
     fixture.services = fixture
         .services
+        .with_runner_for_test(Arc::new(RecordingLaneRunner {
+            dispatches: Arc::new(Mutex::new(Vec::new())),
+        }))
         .with_model_account_policy(Arc::clone(&subscription_pool), MODEL_FAMILY.to_owned(), true)
         .with_lane_dispatcher(subscription_dispatcher);
     std::fs::create_dir(&profile_directory).expect("subscription profile directory");
@@ -7857,8 +7861,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         .await
         .expect("queued oversized run");
     fixture.services.reconcile().await.expect("wake queued oversized run");
-    fixture.services.drain_queued_for_test().await.expect("drain queued oversized run");
-    let queued_failed = fixture.services.get(queued.run_id).await.expect("settled queued run");
+    let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(queued_failed.state, RunState::Failed);
     assert_eq!(queued_failed.failure, Some(RunFailure::InvalidRequest));
     assert_account_available(&subscription_pool);

@@ -115,8 +115,8 @@ fn cherry_pick_applies_multiple_revisions_in_order_with_revert_style_json() {
     let history = history(&fixture);
     assert!(history.len() >= MINIMUM_HISTORY);
     assert_eq!(reply["result"]["data"]["commitOid"], history[0].to_string());
-    assert_eq!(fixture.repo.find_commit(history[0]).unwrap().message(), Some(SECOND_MESSAGE));
-    assert_eq!(fixture.repo.find_commit(history[1]).unwrap().message(), Some(FIRST_MESSAGE));
+    assert_eq!(fixture.repo.find_commit(history[0]).unwrap().message().unwrap(), SECOND_MESSAGE);
+    assert_eq!(fixture.repo.find_commit(history[1]).unwrap().message().unwrap(), FIRST_MESSAGE);
     assert_eq!(history[2], target);
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), PICKED_CONTENT);
     assert_eq!(fs::read_to_string(fixture.path.join(AFTER_PATH)).unwrap(), AFTER_CONTENT);
@@ -180,7 +180,7 @@ fn cherry_pick_skip_applies_the_next_commit_and_preserves_ours() {
     common::assert_success(&reply, "cherry-pick", "skipCherryPick");
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.parent_id(0).unwrap(), target);
-    assert_eq!(head.message(), Some(SECOND_MESSAGE));
+    assert_eq!(head.message().unwrap(), SECOND_MESSAGE);
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), TARGET_CONTENT);
     assert_eq!(fs::read_to_string(fixture.path.join(AFTER_PATH)).unwrap(), AFTER_CONTENT);
     assert!(!git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());

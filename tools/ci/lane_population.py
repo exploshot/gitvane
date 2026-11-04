@@ -192,9 +192,9 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 43),
     'shared-types': ('shared_types_integration', 463),
     'workspace-runtime': ('workspace_runtime_integration', 1359),
-    'gitvane-cli': ('gitvane_cli_integration', 1419),
+    'gitvane-cli': ('gitvane_cli_integration', 1426),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 498, 'git-engine': 2363, 'ngg': 684, 'shared-types': 464, 'workspace-runtime': 1361, 'gitvane-cli': 1419}
+MACOS_CONSOLIDATED_TESTS = {'agents': 498, 'git-engine': 2363, 'ngg': 684, 'shared-types': 464, 'workspace-runtime': 1361, 'gitvane-cli': 1426}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1383}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -253,7 +253,7 @@ EXPECTED_NAME_DIGESTS = {
     'providers': 'c5aecaad2faa831da9cb310f178a53a79b03dbf4b15e3445e03e17a860c15804',
     'shared-errors': '699b1ab43a730ab5bcd9abf844014dce4a63e8de6df9c6186e83c792caa13073',
     'shared-types': 'b7692ef4601e0be7545f6a4cd342163054db10bafd5297e4fd5c1d132c46a173',
-    'gitvane-cli': '7729616677311f674027b701dfc5babcf20826c84f5847d75d25da4e58c97972',
+    'gitvane-cli': '73320d99d122ebd447327aba10287cfd7c1ef31c5dd1bb2eb333bcef4dd6b0af',
     'workspace-runtime': 'c8a3e4db3c77c1e12b0282007c968510b07e20b132d85e76cbb6f3a956b89e5c',
     'workspace-runtime+lease-test-support': 'f29162af2e1ef80a830e6c8e84e1c9c9edc5ffad4355f8303b5bf88e5aa8a42d',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
@@ -263,7 +263,7 @@ MACOS_NAME_DIGESTS = {
     'agents': '8a345e49156ee46839a9782430553584af48618350641a82e7dea4f8b58c9c81',
     'ngg': 'a378b3110b5596821ca7d45de33eb42c7bc7a21f8a976d50bac3c870da051bb3',
     'shared-types': '4045da8f6961c0136a2449890592962667ce925ce3d24430c5eb3dc9191d0c0a',
-    'gitvane-cli': '1a3275aaf7425fa8d1d43bf6d796970c652caa5b4f0e95d31b532d49f1768982',
+    'gitvane-cli': 'cc4d6e84d3e13e26c2464f30bd05a57e18bc96df58072fb21931cfae07e238f4',
     'workspace-runtime': '2ed30691676e269acf817130bef9a40c2a679a502c9d04999009909f7c408b43',
     'workspace-runtime+lease-test-support': '52316900576c1812317bfb9bcaaa0a78fe0ff109115037a4daea5dfd541ffdc9',
 }

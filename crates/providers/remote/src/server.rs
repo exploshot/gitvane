@@ -410,7 +410,6 @@ impl<H: ReadHandler> RemoteServer<H> {
         let result = async {
             loop {
                 tokio::select! {
-                    biased;
                     _ = event_failure.cancelled() => {
                         let Some(events) = event_receiver.as_mut() else { return Err(transport("invalidation stream closed")); };
                         validating = None;
@@ -428,12 +427,12 @@ impl<H: ReadHandler> RemoteServer<H> {
                         }));
                     }
                     event = async { match &mut validating { Some(future) => future.await, None => std::future::pending().await } } => {
-                        let (event, checkpoint) = event?;
                         validating = None;
                         let events = event_receiver.as_ref().ok_or_else(|| transport("invalidation stream closed"))?;
                         if events.discontinuity_pending()? {
                             continue;
                         }
+                        let (event, checkpoint) = event?;
                         checkpoint()?;
                         if events.discontinuity_pending()? {
                             continue;

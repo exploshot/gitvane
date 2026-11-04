@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use providers_remote::{
     AuthSecret, CLONE_PROGRESS_QUEUE_EXHAUSTED, Cancellation, CloneProgressReceiver,
-    CloneProgressSink, InvalidationReceiver, PendingInvalidation, ReadHandler, RemoteClient,
-    RemoteServer, TransportLimits, clone_progress_channel, invalidation_channel,
+    CloneProgressSink, InvalidationReceiver, InvalidationSink, PendingInvalidation, ReadHandler,
+    RemoteClient, RemoteServer, TransportLimits, clone_progress_channel, invalidation_channel,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
@@ -28,7 +28,8 @@ use shared_types::remote_protocol::{
     RpcOperation, RpcRequest, RpcResponse, ServerWelcome,
 };
 use tokio::net::{UnixListener, UnixStream};
-use tokio::time::timeout;
+use tokio::sync::oneshot;
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -36,7 +37,18 @@ type Fixture<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const WAIT: Duration = Duration::from_secs(2);
 const EVENT_QUIET_PERIOD: Duration = Duration::from_millis(250);
+const COMMAND_RETURN_BOUND: Duration = Duration::from_secs(10);
+const SATURATION_EVENTS: u64 = 40;
+const HELD_VALUE: u32 = 73;
+const SNAPSHOT_VALUE: u32 = 74;
+const BARRIER_VALUE: u32 = 75;
+const MISSING_HELD_COMMAND: &str = "held fixture command missing";
+const HELD_COMMAND_CLOSED: &str = "held fixture command closed";
+const MISSING_SNAPSHOT_EVENT: &str = "snapshot fixture invalidation missing";
+const EVENT_VALIDATION_CLOSED: &str = "fixture invalidation validation closed";
 const GRANT: &str = "clone-fixture-grant-one";
+const SECOND_GRANT: &str = "clone-fixture-grant-two";
+const SECOND_REPOSITORY_PATH: &str = "/fixture/second-repository";
 const HOST_GRANT: &str = "clone-fixture-host-grant";
 const JOB: &str = "clone-fixture-job-one";
 const SECOND_JOB: &str = "clone-fixture-job-two";
@@ -124,6 +136,8 @@ fn max_size_path() -> String {
 #[serde(tag = "operation", deny_unknown_fields)]
 enum Operation {
     Echo { value: u32 },
+    Held { value: u32 },
+    Snapshot { value: u32 },
 }
 
 impl RpcOperation for Operation {
@@ -137,6 +151,15 @@ struct Fixtures {
     progress: Mutex<Option<CloneProgressSink>>,
     events: Mutex<Option<InvalidationReceiver>>,
     reads: AtomicUsize,
+    held: Mutex<Option<HeldCommand>>,
+    snapshot_event: Mutex<Option<(InvalidationSink, RepositoryInvalidation)>>,
+    snapshots: AtomicUsize,
+    additional_grants: Vec<GrantedRepository>,
+}
+
+struct HeldCommand {
+    admitted: oneshot::Sender<Instant>,
+    release: oneshot::Receiver<()>,
 }
 
 struct Handler(Arc<Fixtures>);
@@ -150,7 +173,9 @@ impl ReadHandler for Handler {
     }
 
     fn repository_grants(&self, welcome: &ServerWelcome) -> Result<Option<RepositoryGrants>> {
-        Ok(Some(catalog(welcome)?))
+        let mut grants = catalog(welcome)?;
+        grants.repositories.extend(self.0.additional_grants.clone());
+        Ok(Some(grants))
     }
 
     fn take_invalidations(&self, _: &ServerWelcome) -> Result<Option<InvalidationReceiver>> {
@@ -179,7 +204,9 @@ impl ReadHandler for Handler {
 
     fn matches_result(&self, operation: &Operation, result: &u32) -> bool {
         match operation {
-            Operation::Echo { value } => value == result,
+            Operation::Echo { value }
+            | Operation::Held { value }
+            | Operation::Snapshot { value } => value == result,
         }
     }
 
@@ -187,6 +214,47 @@ impl ReadHandler for Handler {
         self.0.reads.fetch_add(1, Ordering::SeqCst);
         match request.params {
             Operation::Echo { value } => Ok(value),
+            Operation::Held { value } => {
+                let held = self
+                    .0
+                    .held
+                    .lock()
+                    .map_err(|_| lock_failure())?
+                    .take()
+                    .ok_or(Error::RemoteTransport { reason: MISSING_HELD_COMMAND })?;
+                held.admitted
+                    .send(Instant::now())
+                    .map_err(|_| Error::RemoteTransport { reason: HELD_COMMAND_CLOSED })?;
+                held.release
+                    .await
+                    .map_err(|_| Error::RemoteTransport { reason: HELD_COMMAND_CLOSED })?;
+                Ok(value)
+            }
+            Operation::Snapshot { value } => {
+                self.0.snapshots.fetch_add(1, Ordering::SeqCst);
+                let (sink, event) = self
+                    .0
+                    .snapshot_event
+                    .lock()
+                    .map_err(|_| lock_failure())?
+                    .take()
+                    .ok_or(Error::RemoteTransport { reason: MISSING_SNAPSHOT_EVENT })?;
+                let (validated, consumed) = oneshot::channel();
+                sink.publish(PendingInvalidation::new(
+                    event,
+                    async move {
+                        validated.send(()).map_err(|_| Error::RemoteTransport {
+                            reason: EVENT_VALIDATION_CLOSED,
+                        })?;
+                        Ok(())
+                    },
+                    || Ok(()),
+                )?)?;
+                consumed
+                    .await
+                    .map_err(|_| Error::RemoteTransport { reason: EVENT_VALIDATION_CLOSED })?;
+                Ok(value)
+            }
         }
     }
 }
@@ -312,6 +380,53 @@ fn notification(welcome: &ServerWelcome, sequence: u64) -> Result<RepositoryInva
         dirty_worktrees: vec![grant()?],
         timestamp: RequestId::new(1)?,
     })
+}
+
+async fn publish_observed_invalidation(
+    sink: &InvalidationSink,
+    event: RepositoryInvalidation,
+    observed: &Arc<AtomicUsize>,
+) -> TestResult {
+    let (validated, consumed) = oneshot::channel();
+    let observed = Arc::clone(observed);
+    sink.publish(PendingInvalidation::new(
+        event,
+        async move {
+            observed.fetch_add(1, Ordering::SeqCst);
+            validated
+                .send(())
+                .map_err(|_| Error::RemoteTransport { reason: EVENT_VALIDATION_CLOSED })?;
+            Ok(())
+        },
+        || Ok(()),
+    )?)?;
+    timeout(WAIT, consumed).await??;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct InvalidationFlood {
+    sink: InvalidationSink,
+    welcome: ServerWelcome,
+    validated: Arc<AtomicUsize>,
+    stop: Cancellation,
+}
+
+impl InvalidationFlood {
+    fn publish(&self) -> Result<()> {
+        let flood = self.clone();
+        self.sink.publish(PendingInvalidation::new(
+            notification(&self.welcome, 1)?,
+            async move {
+                flood.validated.fetch_add(1, Ordering::SeqCst);
+                if !flood.stop.requested() {
+                    flood.publish()?;
+                }
+                Ok(())
+            },
+            || Ok(()),
+        )?)
+    }
 }
 
 #[tokio::test]
@@ -800,10 +915,22 @@ async fn watch_failure_sends_resync_without_closing_session() -> TestResult {
 }
 
 #[tokio::test]
-async fn client_invalidation_overflow_coalesces_to_resync() -> TestResult {
+async fn client_invalidation_overflow_resyncs_once_during_an_admitted_command() -> TestResult {
     let (event_sink, events) = invalidation_channel();
-    let fixtures = Arc::new(Fixtures::default());
-    *fixtures.events.lock().expect("fixture event lock") = Some(events);
+    let second_grant = RemoteGrantId::try_from(SECOND_GRANT.to_owned())?;
+    let fixtures = Arc::new(Fixtures {
+        additional_grants: vec![GrantedRepository {
+            grant_id: second_grant.clone(),
+            label: ProtocolText::try_from(SECOND_GRANT.to_owned())?,
+            repository_path: SECOND_REPOSITORY_PATH.to_owned(),
+        }],
+        ..Fixtures::default()
+    });
+    *fixtures.events.lock().map_err(|_| lock_failure())? = Some(events);
+    let (admitted, admission) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    *fixtures.held.lock().map_err(|_| lock_failure())? =
+        Some(HeldCommand { admitted, release: released });
     let (stream, task) = pair(server(Arc::clone(&fixtures))?).await?;
     let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
         stream,
@@ -813,36 +940,136 @@ async fn client_invalidation_overflow_coalesces_to_resync() -> TestResult {
     )
     .await?;
     let mut received = client.take_invalidations().ok_or("missing invalidations")?;
-    const SATURATION_EVENTS: u64 = 40;
-    const SENT_EVENTS: u64 = SATURATION_EVENTS + 1;
-    for sequence in 1..=SATURATION_EVENTS {
-        let (validated, consumed) = tokio::sync::oneshot::channel();
-        event_sink.publish(PendingInvalidation::new(
-            notification(client.welcome(), sequence)?,
-            async move {
-                let _ = validated.send(());
-                Ok(())
-            },
-            || Ok(()),
-        )?)?;
-        timeout(WAIT, consumed).await??;
+    let client = Arc::new(client);
+    let command_client = Arc::clone(&client);
+    let mut command = tokio::spawn(async move {
+        command_client.request(grant()?, Operation::Held { value: HELD_VALUE }).await
+    });
+    let observed = Arc::new(AtomicUsize::new(0));
+    let outcome: TestResult = async {
+        let admitted_at = timeout(WAIT, admission).await??;
+        assert_eq!(client.repository_grants().repositories.len(), 2);
+        let mut other_repository = notification(client.welcome(), 1)?;
+        other_repository.grant_id = second_grant.clone();
+        other_repository.dirty_worktrees = vec![second_grant.clone()];
+        publish_observed_invalidation(&event_sink, other_repository.clone(), &observed).await?;
+        for sequence in 1..=SATURATION_EVENTS {
+            publish_observed_invalidation(
+                &event_sink,
+                notification(client.welcome(), sequence)?,
+                &observed,
+            )
+            .await?;
+        }
+        assert_eq!(
+            value(
+                timeout(WAIT, client.request(grant()?, Operation::Echo { value: BARRIER_VALUE }))
+                    .await??
+            )?,
+            BARRIER_VALUE
+        );
+        assert!(observed.load(Ordering::SeqCst) >= SATURATION_EVENTS as usize);
+        assert!(!command.is_finished());
+        let resync = timeout(WAIT, received.next()).await??;
+        assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+        assert_eq!(resync.sequence.value(), SATURATION_EVENTS);
+        let mut next_epoch = notification(client.welcome(), 1)?;
+        next_epoch.epoch = RequestId::new(resync.epoch.value() + 1)?;
+        *fixtures.snapshot_event.lock().map_err(|_| lock_failure())? =
+            Some((event_sink.clone(), next_epoch.clone()));
+        assert_eq!(
+            value(
+                timeout(
+                    WAIT,
+                    client.request(grant()?, Operation::Snapshot { value: SNAPSHOT_VALUE })
+                )
+                .await??
+            )?,
+            SNAPSHOT_VALUE
+        );
+        let preserved = timeout(WAIT, received.next()).await??;
+        assert_eq!(preserved, other_repository);
+        let changed = timeout(WAIT, received.next()).await??;
+        assert_eq!(changed, next_epoch);
+        assert_eq!(fixtures.snapshots.load(Ordering::SeqCst), 1);
+        release.send(()).map_err(|_| HELD_COMMAND_CLOSED)?;
+        assert_eq!(
+            value(timeout_at(admitted_at + COMMAND_RETURN_BOUND, &mut command).await???)?,
+            HELD_VALUE
+        );
+        assert!(admitted_at.elapsed() < COMMAND_RETURN_BOUND);
+        assert!(timeout(EVENT_QUIET_PERIOD, received.next()).await.is_err());
+        Ok(())
     }
-    tokio::time::sleep(EVENT_QUIET_PERIOD).await;
-    let resync = timeout(WAIT, received.next()).await??;
-    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
-    assert_eq!(resync.sequence.value(), SATURATION_EVENTS);
-    assert!(timeout(EVENT_QUIET_PERIOD, received.next()).await.is_err());
-    event_sink.publish(PendingInvalidation::new(
-        notification(client.welcome(), SENT_EVENTS)?,
-        async { Ok(()) },
-        || Ok(()),
-    )?)?;
-    let changed = timeout(WAIT, received.next()).await??;
-    assert_eq!(changed.kind, InvalidationKind::Changed);
-    assert_eq!(changed.sequence.value(), SENT_EVENTS);
-    assert_eq!(value(client.request(grant()?, Operation::Echo { value: 73 }).await?)?, 73);
-    client.shutdown().await?;
+    .await;
+    command.abort();
+    let shutdown = timeout(WAIT, client.shutdown()).await;
     task.abort();
     let _joined = task.await;
+    outcome?;
+    shutdown??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn admitted_command_completes_while_invalidations_remain_continuously_ready() -> TestResult {
+    let (event_sink, events) = invalidation_channel();
+    let fixtures = Arc::new(Fixtures::default());
+    *fixtures.events.lock().map_err(|_| lock_failure())? = Some(events);
+    let (admitted, admission) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    *fixtures.held.lock().map_err(|_| lock_failure())? =
+        Some(HeldCommand { admitted, release: released });
+    let (stream, task) = pair(server(Arc::clone(&fixtures))?).await?;
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &secret(),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let mut received = client.take_invalidations().ok_or("missing invalidations")?;
+    let flood = InvalidationFlood {
+        sink: event_sink,
+        welcome: client.welcome().clone(),
+        validated: Arc::new(AtomicUsize::new(0)),
+        stop: Cancellation::default(),
+    };
+    let client = Arc::new(client);
+    let command_client = Arc::clone(&client);
+    let mut command = tokio::spawn(async move {
+        command_client.request(grant()?, Operation::Held { value: HELD_VALUE }).await
+    });
+    let outcome: TestResult = async {
+        let admitted_at = timeout(WAIT, admission).await??;
+        flood.publish()?;
+        timeout(WAIT, async {
+            while flood.validated.load(Ordering::SeqCst) < SATURATION_EVENTS as usize {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert!(flood.validated.load(Ordering::SeqCst) >= SATURATION_EVENTS as usize);
+        assert!(!command.is_finished());
+        release.send(()).map_err(|_| HELD_COMMAND_CLOSED)?;
+        assert_eq!(
+            value(timeout_at(admitted_at + COMMAND_RETURN_BOUND, &mut command).await???)?,
+            HELD_VALUE
+        );
+        assert!(admitted_at.elapsed() < COMMAND_RETURN_BOUND);
+        assert!(!flood.stop.requested());
+        let resync = timeout(WAIT, received.next()).await??;
+        assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+        assert!(resync.sequence.value() >= SATURATION_EVENTS);
+        Ok(())
+    }
+    .await;
+    flood.stop.request();
+    command.abort();
+    let shutdown = timeout(WAIT, client.shutdown()).await;
+    task.abort();
+    let _joined = task.await;
+    outcome?;
+    shutdown??;
     Ok(())
 }

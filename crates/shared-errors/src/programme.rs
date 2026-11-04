@@ -8,10 +8,6 @@ pub enum ProgrammeRejection {
     ApprovalRequired,
     #[error("programme PR is waiting on a blocking prerequisite or check")]
     BuildBlocked,
-    #[error("programme blocking dependencies contain a cycle")]
-    BlockingCycle,
-    #[error("programme dependency is invalid")]
-    InvalidDependency,
     #[error("programme PR is already merged")]
     AlreadyMerged,
     #[error("programme repository is unavailable")]
@@ -48,4 +44,8 @@ pub enum ProgrammeRejection {
     InvalidClock,
     #[error("stack dependencies must stay within one repository")]
     CrossRepositoryStack,
+    #[error("programme dependency relation is invalid")]
+    InvalidDependency,
+    #[error("programme blocking dependencies contain a cycle")]
+    DependencyCycle,
 }

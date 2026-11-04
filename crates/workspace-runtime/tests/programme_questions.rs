@@ -9,8 +9,8 @@ use shared_types::programme::{
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
-    SqlStore, load_programme, open_app_sql_store, open_migrated, pr_content_hash, save_programme,
-    sql_database_path, sql_schema,
+    SqlStore, load_programme, open_app_sql_store, open_migrated, pr_content_hash,
+    refresh_programme_content_hashes, save_programme_at_revision, sql_database_path, sql_schema,
 };
 use workspace_runtime::programme_questions::{
     ProgrammeQuestionRule, ProgrammeRuleObservation, answer_question, ask_question, list_questions,
@@ -80,18 +80,15 @@ fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
         read_marks: Vec::new(),
         build_window: None,
     };
-    for id in [PR_ID, OTHER_PR_ID] {
-        let content_hash = pr_content_hash(&snapshot, id).expect("fixture PR hash");
-        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("fixture PR");
-        pr.content_hash = content_hash;
-    }
+    refresh_programme_content_hashes(&mut snapshot).expect("fixture hashes");
     snapshot
 }
 
 fn open_store(agent_questions_enabled: bool) -> (tempfile::TempDir, SqlStore) {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = open_app_sql_store(directory.path()).expect("open store");
-    save_programme(&store, fixture(agent_questions_enabled)).expect("save fixture");
+    save_programme_at_revision(&store, fixture(agent_questions_enabled), None)
+        .expect("save fixture");
     (directory, store)
 }
 
@@ -223,6 +220,10 @@ fn answering_succeeds_after_a_registered_repository_directory_disappears() {
     let (directory, store) = open_store(false);
     let git_directory = directory.path().join("repository.git");
     std::fs::create_dir(&git_directory).expect("git directory");
+    std::fs::write(git_directory.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+    std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
+    std::fs::create_dir(git_directory.join("objects")).expect("objects");
+    std::fs::create_dir(git_directory.join("refs")).expect("refs");
     let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
     diesel::insert_into(sql_schema::repository::table)
         .values((
@@ -239,7 +240,7 @@ fn answering_succeeds_after_a_registered_repository_directory_disappears() {
     let present = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(present.prs.len(), 2);
     assert_eq!(present.prs[0].repository_state, ProgrammeRepositoryState::Available);
-    std::fs::remove_dir(&git_directory).expect("remove git directory");
+    std::fs::remove_dir_all(&git_directory).expect("remove git directory");
     let asked = ask_question(&store, ask_request(Some(PR_ID), 1), 10).expect("ask");
     let answered = answer_question(
         &store,
@@ -480,7 +481,10 @@ fn display_key_resolution_refuses_ambiguity() {
     let mut snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(snapshot.prs.len(), 2);
     snapshot.prs[1].key = snapshot.prs[0].key.clone();
-    save_programme(&store, snapshot).expect("duplicate display keys remain distinct identities");
+    let expected_revision = snapshot.programme.revision;
+    snapshot.programme.revision += 1;
+    save_programme_at_revision(&store, snapshot, expected_revision)
+        .expect("duplicate display keys remain distinct identities");
     assert!(matches!(
         resolve_pr_key(&store, PROGRAMME_ID, "GV-1"),
         Err(Error::Programme { reason: ProgrammeRejection::AmbiguousPullRequestKey })

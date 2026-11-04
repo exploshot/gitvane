@@ -98,9 +98,9 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
         build_window: None,
     };
     assert_eq!(snapshot.prs.len(), 1);
-    let material_hash = store::pr_content_hash(&snapshot, "pr-1").expect("material hash");
-    snapshot.prs[0].content_hash = material_hash.clone();
-    store::save_programme(&store, snapshot).expect("seed programme");
+    store::refresh_programme_content_hashes(&mut snapshot).expect("programme hashes");
+    let material_hash = snapshot.prs[0].content_hash.clone();
+    store::save_programme_at_revision(&store, snapshot, None).expect("seed programme");
     store.close().await.expect("close store");
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .args([

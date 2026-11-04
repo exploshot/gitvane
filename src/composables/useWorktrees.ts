@@ -15,7 +15,7 @@ export const IPC_ERROR_CODES = [
   'flow_not_found', 'flow_version_not_found', 'flow_duplicate_id',
   'flow_package', 'flow_execution_not_found', 'flow_checkpoint', 'flow_execution_changed', 'flow_execution_unavailable', 'flow_agent_run_failed',
   'programme_not_found', 'programme_pr_not_found', 'programme_stale', 'programme_questions_open',
-  'programme_approval_required', 'programme_build_blocked', 'programme_blocking_cycle',
+  'programme_approval_required', 'programme_build_blocked', 'programme_dependency_cycle',
   'programme_cross_repository_stack', 'programme_invalid_dependency', 'programme_already_merged',
   'programme_repository_unavailable', 'programme_build_unavailable', 'programme_timestamp_unavailable',
   'programme_pr_key_ambiguous', 'programme_question_not_found', 'programme_stale_revision',

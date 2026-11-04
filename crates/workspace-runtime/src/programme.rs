@@ -98,7 +98,7 @@ fn validate_blocking_graph(snapshot: &ProgrammeSnapshot) -> Result<()> {
         }
     }
     if visited != prs.len() {
-        return Err(rejected(ProgrammeRejection::BlockingCycle));
+        return Err(rejected(ProgrammeRejection::DependencyCycle));
     }
     Ok(())
 }

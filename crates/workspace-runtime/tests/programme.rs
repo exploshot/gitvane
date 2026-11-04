@@ -86,14 +86,7 @@ fn fixture() -> ProgrammeSnapshot {
 }
 
 fn refresh_hashes(snapshot: &mut ProgrammeSnapshot) {
-    for question in &mut snapshot.questions {
-        question.content_hash = store::question_content_hash(question).expect("question hash");
-    }
-    let ids: Vec<_> = snapshot.prs.iter().map(|pr| pr.id.clone()).collect();
-    for id in ids {
-        let hash = pr_content_hash(snapshot, &id).expect("material hash");
-        snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("fixture PR").content_hash = hash;
-    }
+    store::refresh_programme_content_hashes(snapshot).expect("programme hashes");
 }
 
 fn approve_current(
@@ -174,7 +167,10 @@ fn blocking_cycle_refuses_approval_with_typed_error() {
     snapshot.dependencies.push(dependency(SECOND_ID, FIRST_ID, ProgrammeDependencyKind::Stack));
     assert_eq!(snapshot.dependencies.len(), 2);
     let result = approve_current(&mut snapshot, SECOND_KEY, 1, 2);
-    assert!(matches!(result, Err(Error::Programme { reason: ProgrammeRejection::BlockingCycle })));
+    assert!(matches!(
+        result,
+        Err(Error::Programme { reason: ProgrammeRejection::DependencyCycle })
+    ));
     assert_eq!(snapshot.approvals.len(), 0);
 }
 
@@ -433,7 +429,7 @@ async fn build_fixture() -> BuildFixture {
     snapshot.prs[0].repository_id = REPOSITORY_ID.to_owned();
     refresh_hashes(&mut snapshot);
     let hash = snapshot.prs[0].content_hash.clone();
-    store::save_programme(&store, snapshot).expect("programme");
+    store::save_programme_at_revision(&store, snapshot, None).expect("programme");
     let receipt = workspace_runtime::programme::approve(&store, PROGRAMME_ID, SECOND_KEY, 1, &hash)
         .expect("approval");
     assert_eq!(receipt.build_state, ProgrammeBuildState::Ready);

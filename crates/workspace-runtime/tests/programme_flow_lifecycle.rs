@@ -101,13 +101,10 @@ impl Fixture {
             read_marks: Vec::new(),
             build_window: None,
         };
-        for id in [FIRST, SECOND] {
-            let hash = store::pr_content_hash(&snapshot, id).expect("hash");
-            snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("PR").content_hash = hash;
-        }
+        store::refresh_programme_content_hashes(&mut snapshot).expect("programme hashes");
         let hash =
             snapshot.prs.iter().find(|pr| pr.id == FIRST).expect("first PR").content_hash.clone();
-        store::save_programme(&store, snapshot).expect("programme");
+        store::save_programme_at_revision(&store, snapshot, None).expect("programme");
         programme::approve(&store, PROGRAMME, FIRST, 1, &hash).expect("approval");
         flows::ensure_builtin(&store).await.expect("flow");
         Self {
@@ -430,8 +427,7 @@ impl FlowNodeRunner for ChangingRunner {
             let revision = snapshot.programme.revision;
             snapshot.prs.iter_mut().find(|pr| pr.id == FIRST).expect("PR").title =
                 "Changed while running".to_owned();
-            let hash = store::pr_content_hash(&snapshot, FIRST)?;
-            snapshot.prs.iter_mut().find(|pr| pr.id == FIRST).expect("PR").content_hash = hash;
+            store::refresh_programme_content_hashes(&mut snapshot)?;
             snapshot.programme.revision += 1;
             store::save_programme_at_revision(&self.store, snapshot, revision)?;
             Ok(FlowNodeResult::new("completed"))
@@ -532,8 +528,8 @@ async fn reapprove_changed(fixture: &mut Fixture) {
     let revision = snapshot.programme.revision;
     snapshot.prs.iter_mut().find(|pr| pr.id == FIRST).expect("PR").title =
         "Reapproved changed plan".to_owned();
-    let hash = store::pr_content_hash(&snapshot, FIRST).expect("hash");
-    snapshot.prs.iter_mut().find(|pr| pr.id == FIRST).expect("PR").content_hash = hash.clone();
+    store::refresh_programme_content_hashes(&mut snapshot).expect("programme hashes");
+    let hash = snapshot.prs.iter().find(|pr| pr.id == FIRST).expect("PR").content_hash.clone();
     snapshot.programme.revision += 1;
     store::save_programme_at_revision(&fixture.store, snapshot, revision).expect("change");
     programme::approve(&fixture.store, PROGRAMME, FIRST, revision + 1, &hash).expect("reapprove");

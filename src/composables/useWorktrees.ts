@@ -177,6 +177,10 @@ function isCleanupRecovery(value: unknown): value is MergeCleanupRecoveryOutcome
 }
 
 function shellQuote(argument: string): string {
+  if (visibleRecoveryText(argument) !== argument) {
+    const escaped = visibleRecoveryText(argument.replaceAll('\\', '\\\\')).replaceAll("'", "\\'")
+    return `$'${escaped}'`
+  }
   return `'${argument.replaceAll("'", "'\"'\"'")}'`
 }
 
@@ -187,7 +191,7 @@ export function worktreeCleanupAttention(outcomes: MergeCleanupRecoveryOutcome[]
     code: 'merge_cleanup_recovery',
     message: pending.map(outcome => WORKTREE_COPY.cleanupAttention(visibleRecoveryText(outcome.path),
       outcome.detail === null ? null : visibleRecoveryText(outcome.detail),
-      outcome.recoveryCommand.map(argument => shellQuote(visibleRecoveryText(argument))).join(' '))).join(WORKTREE_COPY.attentionSeparator),
+      outcome.recoveryCommand.map(shellQuote).join(' '))).join(WORKTREE_COPY.attentionSeparator),
   }
 }
 

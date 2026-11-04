@@ -116,10 +116,15 @@ describe('repository worktree slice', () => {
     const warning = worktreeCleanupAttention([unsafeRecovery])
     expect(warning?.message).toContain('/repo/line\\n\\u202E')
     expect(warning?.message).toContain('journal\\r\\t\\u001B\\u0085\\u2069')
-    expect(warning?.message).toContain("'gv' '--repo' '/repo/line\\n\\u202E' 'worktree' 'prune'")
+    expect(warning?.message).toContain("'gv' '--repo' $'/repo/line\\n\\u202E' 'worktree' 'prune'")
     expect(warning?.message).not.toContain('\n')
     expect(warning?.message).not.toContain('\u202e')
     expect(isWorktreeState({ ...state(linked), cleanupRecovery: [unsafeRecovery] })).toBe(true)
+
+    const backslashRecovery = { ...recovery, recoveryCommand: ['gv', "/repo/back\\slash\nit's"] }
+    const backslashWarning = worktreeCleanupAttention([backslashRecovery])
+    expect(backslashWarning?.message).toContain("'gv' $'/repo/back\\\\slash\\nit\\'s'")
+    expect(backslashWarning?.message).not.toContain('\n')
 
     const prune = worktreePruneAttention({ cleanupRecovery: [unsafeRecovery], prunedRegistrations: [],
       recoveredStagedPaths: [], unrecoveredStagedPaths: [unsafePath],

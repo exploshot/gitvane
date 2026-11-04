@@ -259,7 +259,11 @@ async fn refused_delivery(missing: bool) -> TestResult {
     assert_eq!(event.outcome.as_deref(), Some(expected.to_string().as_str()));
     let error =
         flow.live.cleanup_stopped(&failed).await.err().ok_or("unreleased worktree accepted")?;
-    assert_eq!(error, expected);
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::WorktreeChanged { run_id } }
+            if run_id == planner.run_id.to_hex()
+    ));
     let retained = flow.source.store.get_agent_run(planner.run_id).await?;
     assert_eq!(
         retained.run.disposition,
@@ -308,10 +312,11 @@ async fn cleanup_names_missing_run_instead_of_assuming_release() -> TestResult {
             LiveFlowRunner::new(Arc::clone(&source.services), Arc::clone(&source.store), None);
         let error =
             live.cleanup_stopped(&source.execution).await.err().ok_or("missing run accepted")?;
-        assert_eq!(
+        assert!(matches!(
             error,
-            Error::AgentRun { reason: AgentRunError::NotFound { run_id: missing.to_hex() } }
-        );
+            Error::AgentRun { reason: AgentRunError::NotFound { run_id } }
+                if run_id == missing.to_hex()
+        ));
         Ok(())
     })
     .await?

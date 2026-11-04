@@ -1144,45 +1144,32 @@ impl BuildWindowRow {
     }
 }
 
-pub fn save_programme(store: &SqlStore, snapshot: ProgrammeSnapshot) -> Result<()> {
-    save_programme_inner(store, snapshot, None)
-}
-
 pub fn save_programme_at_revision(
     store: &SqlStore,
     snapshot: ProgrammeSnapshot,
     expected_revision: impl Into<Option<i64>>,
 ) -> Result<()> {
-    save_programme_inner(store, snapshot, Some(expected_revision.into()))
-}
-
-fn save_programme_inner(
-    store: &SqlStore,
-    snapshot: ProgrammeSnapshot,
-    revision_guard: Option<Option<i64>>,
-) -> Result<()> {
+    let expected_revision = expected_revision.into();
     validate_snapshot(&snapshot)?;
-    if revision_guard.flatten().is_some_and(|revision| {
+    if expected_revision.is_some_and(|revision| {
         revision < 0 || revision.checked_add(1) != Some(snapshot.programme.revision)
     }) {
         return Err(invalid());
     }
     store.call_blocking(move |connection| {
         write_transaction(connection, SAVE, PROGRAMME_TABLE, |connection| {
-            if let Some(expected_revision) = revision_guard {
-                let actual_revision: Option<i64> = programme::table
-                    .find(&snapshot.programme.id)
-                    .select(programme::revision)
-                    .first(connection)
-                    .optional()
-                    .map_err(|error| map_backend_error(SAVE, PROGRAMME_TABLE, error))?;
-                if actual_revision != expected_revision {
-                    return Err(Error::ProgrammeRevisionStale {
-                        programme_id: snapshot.programme.id.clone(),
-                        expected_revision,
-                        actual_revision,
-                    });
-                }
+            let actual_revision: Option<i64> = programme::table
+                .find(&snapshot.programme.id)
+                .select(programme::revision)
+                .first(connection)
+                .optional()
+                .map_err(|error| map_backend_error(SAVE, PROGRAMME_TABLE, error))?;
+            if actual_revision != expected_revision {
+                return Err(Error::ProgrammeRevisionStale {
+                    programme_id: snapshot.programme.id.clone(),
+                    expected_revision,
+                    actual_revision,
+                });
             }
             diesel::delete(programme::table.filter(programme::id.eq(&snapshot.programme.id)))
                 .execute(connection)

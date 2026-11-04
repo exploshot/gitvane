@@ -10,7 +10,7 @@ use shared_types::programme::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     SqlStore, load_programme, open_app_sql_store, open_migrated, refresh_programme_content_hashes,
-    save_programme, sql_database_path, sql_schema,
+    save_programme_at_revision, sql_database_path, sql_schema,
 };
 use workspace_runtime::programme_questions::{
     ProgrammeQuestionRule, ProgrammeRuleObservation, answer_question, ask_question, list_questions,
@@ -87,7 +87,8 @@ fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
 fn open_store(agent_questions_enabled: bool) -> (tempfile::TempDir, SqlStore) {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = open_app_sql_store(directory.path()).expect("open store");
-    save_programme(&store, fixture(agent_questions_enabled)).expect("save fixture");
+    save_programme_at_revision(&store, fixture(agent_questions_enabled), None)
+        .expect("save fixture");
     (directory, store)
 }
 
@@ -466,7 +467,10 @@ fn display_key_resolution_refuses_ambiguity() {
     let mut snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(snapshot.prs.len(), 2);
     snapshot.prs[1].key = snapshot.prs[0].key.clone();
-    save_programme(&store, snapshot).expect("duplicate display keys remain distinct identities");
+    let expected_revision = snapshot.programme.revision;
+    snapshot.programme.revision += 1;
+    save_programme_at_revision(&store, snapshot, expected_revision)
+        .expect("duplicate display keys remain distinct identities");
     assert!(matches!(
         resolve_pr_key(&store, PROGRAMME_ID, "GV-1"),
         Err(Error::Programme { reason: ProgrammeRejection::AmbiguousPullRequestKey })

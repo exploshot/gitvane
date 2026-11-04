@@ -2915,6 +2915,8 @@ static int authenticated_mcp_relay(int channel, pid_t task)
         && expected.st_ino == connected.st_ino;
 }
 
+enum { MCP_BRIDGE_HOST_STREAM, MCP_BRIDGE_RELAY_STREAM, MCP_BRIDGE_STREAMS };
+
 static int bridge_mcp(int host, int listener, pid_t task,
     const uint8_t *hello, size_t length)
 {
@@ -2959,26 +2961,25 @@ static int bridge_mcp(int host, int listener, pid_t task,
         close(relay); return -1;
     }
     int open_host = 1;
-    int open_relay = 1;
-    while (open_host || open_relay) {
-        struct pollfd streams[2] = {
-            { .fd = open_host ? host : -1, .events = POLLIN },
-            { .fd = open_relay ? relay : -1, .events = POLLIN }
+    for (;;) {
+        struct pollfd streams[MCP_BRIDGE_STREAMS] = {
+            [MCP_BRIDGE_HOST_STREAM] = { .fd = open_host ? host : -1, .events = POLLIN },
+            [MCP_BRIDGE_RELAY_STREAM] = { .fd = relay, .events = POLLIN }
         };
-        int ready = poll(streams, 2, -1);
+        int ready = poll(streams, MCP_BRIDGE_STREAMS, -1);
         if (ready < 0 && errno == EINTR) { continue; }
         if (ready < 0) {
             report_step("mcp bridge poll failed");
             close(relay); return -1;
         }
-        for (size_t index = 0; index < 2; index++) {
+        for (size_t index = 0; index < MCP_BRIDGE_STREAMS; index++) {
             if (streams[index].fd < 0) { continue; }
             if (streams[index].revents & (POLLERR | POLLNVAL)) {
                 report_step("mcp bridge stream failed");
                 close(relay); return -1;
             }
             if (streams[index].revents & (POLLIN | POLLHUP)) {
-                int destination = index == 0 ? relay : host;
+                int destination = index == MCP_BRIDGE_HOST_STREAM ? relay : host;
                 int result = copy_mcp_bytes(streams[index].fd, destination);
                 if (result < 0) {
                     report_step("mcp bridge copy failed");
@@ -2989,14 +2990,14 @@ static int bridge_mcp(int host, int listener, pid_t task,
                         report_step("mcp bridge shutdown failed");
                         close(relay); return -1;
                     }
-                    if (index == 0) { open_host = 0; }
-                    else { open_relay = 0; }
+                    if (index == MCP_BRIDGE_RELAY_STREAM) {
+                        close(relay); return 0;
+                    }
+                    open_host = 0;
                 }
             }
         }
     }
-    close(relay);
-    return 0;
 }
 
 static int create_mcp_listener(void)

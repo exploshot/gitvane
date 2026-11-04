@@ -17,7 +17,7 @@ EXPECTED_MODULES = {
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 57),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 91),
+    'crates/workspace-runtime': ('workspace-runtime', 92),
     'crates/cli': ('cli', 86),
 }
 MIN_CONSOLIDATED_CRATES = 8

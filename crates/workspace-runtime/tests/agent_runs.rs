@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "flow_cleanup.rs"]
+mod flow_cleanup;
+
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::backend::VmStream;
 use agents::microvm::overlay::ScratchRoot;
@@ -14554,7 +14557,7 @@ impl AgentRunner for IdleAuthorRunner {
         Box::pin(async move {
             assert!(matches!(context.lane_launch, Some(LaneLaunch::Subscription(_))));
             dispatches.fetch_add(1, Ordering::AcqRel);
-            if deliver {
+            if deliver && context.task.starts_with(NEW_AUTHOR_PREFIX) {
                 commit_idle_author_change(&context.worktree.canonical_path);
             }
             let (status, _) = watch::channel(RunnerLiveness::Alive);
@@ -14667,6 +14670,7 @@ struct IdleAuthorFlow {
     _scope: Arc<RepositoryScope>,
     _scheduler: GitScheduler,
     services: Arc<RunServices>,
+    store: Arc<store::SqlStore>,
     repository_path: String,
     execution: FlowExecution,
     dispatches: usize,
@@ -14679,6 +14683,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
     repository.branch(IDLE_FLOW_TARGET_NAME, &head, false).expect("flow target branch");
     let mut settings = shared_types::AppSettings::default();
     settings.agents.feature_cli = AgentCli::Codex;
+    settings.agents.reviewer_cli = AgentCli::Codex;
     settings.agents.codex_model =
         Some(ModelField::new(API_MODEL_ID.to_owned()).expect("configured model"));
     store::put_app_settings(store.as_ref(), &settings).expect("save author model");
@@ -14758,6 +14763,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
         _scope: scope,
         _scheduler: scheduler,
         services,
+        store,
         repository_path,
         execution,
         dispatches: dispatches.load(Ordering::Acquire),

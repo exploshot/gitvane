@@ -1349,14 +1349,27 @@ impl LiveFlowRunner {
         self.check_repository(execution)?;
         for entry in &execution.nodes {
             for id in &entry.agent_run_ids {
-                let run = self.runs.get(AgentRunId::try_from(id.clone())?).await?;
-                match (run.kind, run.disposition) {
-                    (RunKind::Author, WorktreeDisposition::CleanRemovable) => {
-                        self.check_repository(execution)?;
-                        self.runs.remove_completed_author_worktree(run.run_id).await?;
+                let mut run = self.runs.get(AgentRunId::try_from(id.clone())?).await?;
+                if run.state == RunState::Idle && run.disposition == WorktreeDisposition::Active {
+                    self.check_repository(execution)?;
+                    run = self.runs.cancel(run.run_id, run.revision).await?;
+                }
+                if run.kind == RunKind::Author
+                    && run.state == RunState::Completed
+                    && run.disposition == WorktreeDisposition::CleanRemovable
+                {
+                    self.check_repository(execution)?;
+                    run = self.runs.remove_completed_author_worktree(run.run_id).await?;
+                }
+                match run.disposition {
+                    WorktreeDisposition::Removed => {}
+                    WorktreeDisposition::None
+                        if run.worktree_id.is_none() && run.worktree_path.is_none() => {}
+                    _ => {
+                        return Err(Error::AgentRun {
+                            reason: AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() },
+                        });
                     }
-                    (_, WorktreeDisposition::Removed | WorktreeDisposition::None) => {}
-                    _ => return Err(unavailable()),
                 }
             }
         }

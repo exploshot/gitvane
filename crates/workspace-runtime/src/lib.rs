@@ -77,6 +77,7 @@ pub mod history_index;
 pub mod history_size;
 pub mod hunk_id;
 pub mod isolation_backend;
+pub mod issue_previews;
 pub mod repository_insights;
 
 #[cfg(unix)]

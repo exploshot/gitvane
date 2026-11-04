@@ -247,7 +247,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
 
   async function lookup(reference: IssueHoverReference, target: ProviderRepository | null,
     path: string | null, signal: AbortSignal, isCurrent: () => boolean, view: string,
-    retry?: () => Promise<void>, retryAvailable?: () => boolean): Promise<IssueHoverOutcome> {
+    retry?: () => Promise<void>, retryAvailable?: () => boolean, refresh = false): Promise<IssueHoverOutcome> {
     const fail = (source: 'provider' | 'tracker', connectionId: string, detail: string, reason?: unknown): void => {
       if (!signal.aborted && isCurrent()) sourceFailure(view, path, source, connectionId, detail,
         reason, 'hover', reference.issueId, retry, retryAvailable ?? isCurrent)
@@ -319,15 +319,16 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
       if (signal.aborted) break
       const batch = connectionIds.slice(offset, offset + TRACKER_HOVER_LOOKUP_CONCURRENCY)
       results.push(...await Promise.allSettled(batch.map(connectionId =>
-        retryBusyRead(() => getIssueTrackerPreview(path, connectionId, reference.issueId, signal),
+        retryBusyRead(() => refresh
+          ? getIssueTrackerPreview(path, connectionId, reference.issueId, signal, true)
+          : getIssueTrackerPreview(path, connectionId, reference.issueId, signal),
           (value: unknown) => isRecord(value) && value.status === 'error' ? value.error : null,
           () => !signal.aborted && isCurrent()))))
     }
-    const hits: TrackerIssuePreview[] = []
+    const outcomes: TrackerIssueOutcome[] = []
     let failed = false
     let pending = false
     let invalidResponse = false
-    let signInConnectionId: string | null = null
     for (const [index, result] of results.entries()) {
       const connectionId = connectionIds[index]
       if (connectionId === undefined) continue
@@ -357,36 +358,59 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
         failed = true
         invalidResponse = true
       } else if (outcome.kind === 'found') {
-        hits.push(outcome.issue)
+        outcomes.push(outcome)
         dismissSource(view, path, 'tracker', connectionId, 'hover', reference.issueId)
       } else if (outcome.kind === 'unavailable') {
         failed = true
         fail('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
       } else if (outcome.kind === 'signInRequired') {
-        if (signInConnectionId === null) signInConnectionId = connectionId
+        outcomes.push(outcome)
         dismissSource(view, path, 'tracker', connectionId, 'hover', reference.issueId)
-      } else dismissSource(view, path, 'tracker', connectionId, 'hover', reference.issueId)
+      } else {
+        outcomes.push(outcome)
+        dismissSource(view, path, 'tracker', connectionId, 'hover', reference.issueId)
+      }
     }
+    return combineTrackerOutcomes(reference, outcomes, failed, pending, invalidResponse)
+  }
+
+  function combineTrackerOutcomes(reference: IssueHoverReference, outcomes: readonly TrackerIssueOutcome[],
+    failed = false, pending = false, invalidResponse = false): IssueHoverOutcome {
+    const hits = outcomes.flatMap(outcome => outcome.kind === 'found' ? [outcome.issue] : [])
+    const signInConnectionId = outcomes.find(outcome => outcome.kind === 'signInRequired')?.connectionId ?? null
+    const hasFailure = failed || outcomes.some(outcome => outcome.kind === 'unavailable')
     const [hit] = hits
     if (hits.length === 1 && hit !== undefined) return { kind: 'found', issue: hit }
     if (hits.length > 1) return { kind: 'sourcePicker', ...reference, sources: hits.map(issue => ({ issue,
       label: `${useIssueTrackerStore().connections.find(connection => connection.connectionId === issue.connectionId)?.label ?? issue.connectionId} · ${issue.connectionId}` })) }
     if (signInConnectionId !== null) return { kind: 'signInRequired', connectionId: signInConnectionId,
       issueId: reference.issueId }
-    if (pending && !failed) return { kind: 'pending', ...reference }
-    return failed ? { kind: 'unavailable', ...reference, reason: invalidResponse ? 'invalidResponse' : 'connectionUnavailable' }
+    if (pending && !hasFailure) return { kind: 'pending', ...reference }
+    return hasFailure ? { kind: 'unavailable', ...reference, reason: invalidResponse ? 'invalidResponse' : 'connectionUnavailable' }
       : { kind: 'notFound', ...reference }
   }
 
   async function warm(path: string, connectionId: string, issueIds: string[], requestId: string,
-    isCurrent: () => boolean, view: string): Promise<boolean> {
+    isCurrent: () => boolean, view: string): Promise<TrackerIssueOutcome[] | null> {
     try {
-      await retryBusyRead(() => warmIssueTrackerPreviews(path, connectionId, issueIds, requestId), () => null, isCurrent)
+      const outcomes: unknown = await retryBusyRead(() => warmIssueTrackerPreviews(path, connectionId, issueIds, requestId), () => null, isCurrent)
+      if (!isCurrent()) return null
+      if (!Array.isArray(outcomes) || outcomes.length !== issueIds.length || outcomes.some((outcome, index) => {
+        if (!isTrackerIssueOutcome(outcome)) return true
+        const identity = outcome.kind === 'found' ? outcome.issue : outcome
+        return identity.connectionId !== connectionId || identity.issueId !== issueIds[index]
+      })) throw new Error(REPOSITORY_ISSUES_COPY.invalidResponse)
+      for (const outcome of outcomes as TrackerIssueOutcome[]) {
+        if (outcome.kind === 'unavailable') {
+          sourceFailure(view, path, 'tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable,
+            undefined, 'warm', outcome.issueId)
+        } else dismissSource(view, path, 'tracker', connectionId, 'warm', outcome.issueId)
+      }
       if (isCurrent()) dismissSource(view, path, 'tracker', connectionId, 'warm', JSON.stringify(issueIds))
-      return true
+      return outcomes as TrackerIssueOutcome[]
     } catch (reason: unknown) {
       if (isCurrent()) {
-        if (isNonFailureOperation(reason)) return false
+        if (isNonFailureOperation(reason)) return null
         backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
           subject: ISSUE_HOVER_COPY.prefetch, identityKey: JSON.stringify([connectionId, issueIds]) },
         REPOSITORY_ISSUES_COPY.connectionUnavailable, null, false, ipcErrorCode(reason))
@@ -394,7 +418,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
           reason, 'warm', JSON.stringify(issueIds),
           () => warm(path, connectionId, issueIds, crypto.randomUUID(), isCurrent, view).then(() => undefined), isCurrent)
       }
-      return false
+      return null
     }
   }
 
@@ -428,5 +452,5 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     }
   }
 
-  return { sourceFailure, ensureAccount, resolveLink, mapRepository, outcome, lookup, warm, open }
+  return { sourceFailure, ensureAccount, resolveLink, mapRepository, outcome, lookup, combineTrackerOutcomes, warm, open }
 })

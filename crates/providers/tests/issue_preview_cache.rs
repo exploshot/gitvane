@@ -5,8 +5,8 @@ use providers::issue_tracker::{
 };
 use shared_errors::Error;
 use shared_types::{
-    TrackerConnection, TrackerIssueOutcome, TrackerIssuePreview, TrackerProject, TrackerSource,
-    TrackerUnavailableReason,
+    IssueDetails, TrackerConnection, TrackerIssueOutcome, TrackerIssuePreview, TrackerProject,
+    TrackerSource, TrackerUnavailableReason,
 };
 use std::sync::{
     Arc,
@@ -32,6 +32,7 @@ struct Fetcher {
     failure: bool,
     panic: bool,
     missing: bool,
+    batch_missing_id: Option<String>,
     missing_after_first: AtomicBool,
 }
 impl Fetcher {
@@ -55,6 +56,7 @@ impl Fetcher {
             failure: false,
             panic: false,
             missing: false,
+            batch_missing_id: None,
             missing_after_first: AtomicBool::new(false),
         }))
     }
@@ -96,6 +98,134 @@ async fn expired_preview_renders_while_refresh_is_in_flight()
     fetcher.wait_started(1).await?;
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
     fetcher.release.as_ref().ok_or("missing release gate")?.add_permits(1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_stale_refresh_keeps_preview_and_allows_retry()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const REFRESH_POLL_INTERVAL: Duration = Duration::from_millis(10);
+    let clock = Arc::new(Clock::default());
+    let cache = PreviewCache::with_clock(clock.clone());
+    let initial = Fetcher::new("stale-retry", false)?;
+    let generation = cache.snapshot("stale-retry")?;
+    assert_eq!(
+        cache.lookup(initial, "NGG-1", generation.clone()).await?,
+        found("stale-retry", "NGG-1")
+    );
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
+    let mut failing = Fetcher::new("stale-retry", false)?;
+    Arc::get_mut(&mut failing).ok_or("fetcher is shared")?.failure = true;
+    assert_eq!(
+        cache.lookup(failing.clone(), "NGG-1", generation.clone()).await?,
+        found("stale-retry", "NGG-1")
+    );
+    failing.wait_started(1).await?;
+    let healthy = Fetcher::new("stale-retry", false)?;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            assert_eq!(
+                cache.lookup(healthy.clone(), "NGG-1", generation.clone()).await?,
+                found("stale-retry", "NGG-1")
+            );
+            if healthy.calls.load(Ordering::SeqCst) > 0 {
+                break Ok::<(), Arc<Error>>(());
+            }
+            tokio::time::sleep(REFRESH_POLL_INTERVAL).await;
+        }
+    })
+    .await??;
+    assert_eq!(failing.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(healthy.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn awaited_refresh_reports_failure_while_stale_lookup_remains_available()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let clock = Arc::new(Clock::default());
+    let cache = PreviewCache::with_clock(clock.clone());
+    let initial = Fetcher::new("refresh-error", false)?;
+    let generation = cache.snapshot("refresh-error")?;
+    assert_eq!(
+        cache.lookup(initial, "NGG-1", generation.clone()).await?,
+        found("refresh-error", "NGG-1")
+    );
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
+    let mut failing = Fetcher::new("refresh-error", true)?;
+    Arc::get_mut(&mut failing).ok_or("fetcher is shared")?.failure = true;
+    let refresh = tokio::spawn({
+        let cache = cache.clone();
+        let failing = failing.clone();
+        let generation = generation.clone();
+        async move {
+            cache
+                .lookup_revalidated_with_request(failing, "NGG-1", generation, Some("refresh"))
+                .await
+        }
+    });
+    failing.wait_started(1).await?;
+    assert_eq!(
+        cache.lookup(failing.clone(), "NGG-1", generation.clone()).await?,
+        found("refresh-error", "NGG-1")
+    );
+    failing.release.as_ref().ok_or("missing refresh release")?.add_permits(1);
+    let error = refresh.await?.err().ok_or("expected refresh error")?;
+    assert!(matches!(
+        error.as_ref(),
+        Error::Validation { reason } if reason == "fixture validation failure"
+    ));
+    let healthy = Fetcher::new("refresh-error", false)?;
+    assert_eq!(
+        cache.lookup_revalidated_with_request(healthy.clone(), "NGG-1", generation, None).await?,
+        found("refresh-error", "NGG-1")
+    );
+    assert_eq!(healthy.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_awaited_refresh_reports_cancellation_and_allows_retry()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let clock = Arc::new(Clock::default());
+    let cache = PreviewCache::with_clock(clock.clone());
+    let generation = cache.snapshot("refresh-cancel")?;
+    assert_eq!(
+        cache.lookup(Fetcher::new("refresh-cancel", false)?, "NGG-1", generation.clone()).await?,
+        found("refresh-cancel", "NGG-1")
+    );
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
+    let blocked = Fetcher::new("refresh-cancel", true)?;
+    let refresh = tokio::spawn({
+        let cache = cache.clone();
+        let blocked = blocked.clone();
+        let generation = generation.clone();
+        async move {
+            cache
+                .lookup_revalidated_with_request(blocked, "NGG-1", generation, Some("cancel-me"))
+                .await
+        }
+    });
+    blocked.wait_started(1).await?;
+    cache.cancel_refresh_request("cancel-me")?;
+    let error = refresh.await?.err().ok_or("expected cancellation error")?;
+    assert!(matches!(
+        error.as_ref(),
+        Error::Ipc { detail } if detail == "issue preview refresh was cancelled"
+    ));
+    assert_eq!(
+        cache
+            .lookup_with_request(blocked.clone(), "NGG-1", generation.clone(), Some("stale-check"))
+            .await?,
+        found("refresh-cancel", "NGG-1")
+    );
+    cache.cancel_refresh_request("stale-check")?;
+    let healthy = Fetcher::new("refresh-cancel", false)?;
+    assert_eq!(
+        cache.lookup_revalidated_with_request(healthy.clone(), "NGG-1", generation, None).await?,
+        found("refresh-cancel", "NGG-1")
+    );
+    assert_eq!(healthy.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 
@@ -147,11 +277,74 @@ async fn batch_warm_populates_all_requested_previews_with_one_fetch()
     for issue_id in &requested {
         assert_eq!(
             cache.lookup(fetcher.clone(), issue_id, generation.clone()).await?,
-            found("jira", issue_id)
+            bulk_found("jira", issue_id)
         );
     }
     assert_eq!(cache.warm(fetcher.clone(), &requested, generation).await?, 0);
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), requested.len() + 1);
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn fresh_read_serves_bulk_preview_without_constructing_a_fetch_request()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let clock = Arc::new(Clock::default());
+    let cache = PreviewCache::with_clock(clock.clone());
+    let fetcher = Fetcher::new_source("jira-fresh", false, TrackerSource::Jira)?;
+    let generation = cache.snapshot("jira-fresh")?;
+    let issue_ids: Vec<String> = (1..=3).map(|number| format!("PC-{number}")).collect();
+    assert!(issue_ids.len() > 1);
+    assert_eq!(cache.warm(fetcher.clone(), &issue_ids, generation.clone()).await?, issue_ids.len());
+    for issue_id in &issue_ids {
+        assert_eq!(
+            cache.lookup_fresh(&fetcher.connection, issue_id, &generation)?,
+            Some(bulk_found("jira-fresh", issue_id))
+        );
+    }
+    let other_origin = ValidatedTrackerConnection::new(&TrackerConnection {
+        connection_id: "jira-fresh".into(),
+        base_url: "https://other.atlassian.net/".into(),
+        label: "Other".into(),
+        source: TrackerSource::Jira,
+    })?;
+    assert_eq!(cache.lookup_fresh(&other_origin, &issue_ids[0], &generation)?, None);
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
+    for issue_id in &issue_ids {
+        assert_eq!(cache.lookup_fresh(&fetcher.connection, issue_id, &generation)?, None);
+    }
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    cache.invalidate_connection("jira-fresh")?;
+    assert_eq!(cache.lookup_fresh(&fetcher.connection, &issue_ids[0], &generation)?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_outcomes_keep_request_order_and_report_missing_ids()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let cache = PreviewCache::default();
+    let mut fetcher = Fetcher::new_source("batch-results", false, TrackerSource::YouTrack)?;
+    Arc::get_mut(&mut fetcher).ok_or("fetcher is shared")?.batch_missing_id = Some("PC-404".into());
+    let generation = cache.snapshot("batch-results")?;
+    let requested = vec!["PC-2".into(), "PC-404".into(), "PC-1".into()];
+    let outcomes = cache.warm_outcomes(fetcher.clone(), &requested, generation.clone()).await?;
+    assert!(outcomes.len() > 1);
+    assert_eq!(outcomes.len(), requested.len());
+    assert_eq!(outcomes[0], bulk_found("batch-results", "PC-2"));
+    assert_eq!(
+        outcomes[1],
+        TrackerIssueOutcome::NotFound {
+            connection_id: "batch-results".into(),
+            issue_id: "PC-404".into(),
+        }
+    );
+    assert_eq!(outcomes[2], bulk_found("batch-results", "PC-1"));
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        cache.warm_outcomes(fetcher.clone(), &["PC-2".into(), "PC-1".into()], generation).await?,
+        vec![bulk_found("batch-results", "PC-2"), bulk_found("batch-results", "PC-1")]
+    );
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 impl PreviewFetcher for Fetcher {
@@ -195,13 +388,10 @@ impl PreviewFetcher for Fetcher {
             }
             issue_ids
                 .iter()
+                .filter(|issue_id| self.batch_missing_id.as_ref() != Some(*issue_id))
                 .map(|issue_id| {
-                    match found(&self.connection.connection().connection_id, issue_id) {
-                        TrackerIssueOutcome::Found { issue } => {
-                            let mut issue = *issue;
-                            issue.summary = "Partial fixture".into();
-                            Ok(issue)
-                        }
+                    match bulk_found(&self.connection.connection().connection_id, issue_id) {
+                        TrackerIssueOutcome::Found { issue } => Ok(*issue),
                         _ => Err(Error::Validation { reason: "batch fixture failed".into() }),
                     }
                 })
@@ -227,6 +417,13 @@ async fn concurrent_warms_reserve_each_missing_key_once()
     fetcher.wait_started(1).await?;
     assert_eq!(cache.warm(fetcher.clone(), &requested, generation.clone()).await?, 0);
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    let batch_waiter = tokio::spawn({
+        let cache = cache.clone();
+        let fetcher = fetcher.clone();
+        let generation = generation.clone();
+        let requested = requested.clone();
+        async move { cache.warm_outcomes(fetcher, &requested, generation).await }
+    });
     let lookup = tokio::spawn({
         let cache = cache.clone();
         let fetcher = fetcher.clone();
@@ -234,9 +431,12 @@ async fn concurrent_warms_reserve_each_missing_key_once()
         async move { cache.lookup(fetcher, "NGG-1", generation).await }
     });
     fetcher.release.as_ref().ok_or("missing batch release")?.add_permits(1);
-    fetcher.release.as_ref().ok_or("missing full release")?.add_permits(requested.len());
     let warmed = first.await??;
-    assert_eq!(lookup.await??, found("warm", "NGG-1"));
+    assert_eq!(
+        batch_waiter.await??,
+        vec![bulk_found("warm", "NGG-1"), bulk_found("warm", "NGG-2")]
+    );
+    assert_eq!(lookup.await??, bulk_found("warm", "NGG-1"));
     assert!(warmed > 1);
     assert_eq!(warmed, requested.len());
     for issue_id in &requested {
@@ -245,10 +445,40 @@ async fn concurrent_warms_reserve_each_missing_key_once()
                 .lookup(fetcher.clone(), issue_id, generation.clone())
                 .await
                 .map_err(|error| format!("{error:?}"))?,
-            found("warm", issue_id)
+            bulk_found("warm", issue_id)
         );
     }
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), requested.len() + 1);
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_waiter_keeps_joined_foreground_fetch_alive_after_hover_cancellation()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let cache = PreviewCache::default();
+    let fetcher = Fetcher::new("joined", true)?;
+    let generation = cache.snapshot("joined")?;
+    let foreground = tokio::spawn({
+        let cache = cache.clone();
+        let fetcher = fetcher.clone();
+        let generation = generation.clone();
+        async move { cache.lookup(fetcher, "NGG-1", generation).await }
+    });
+    fetcher.wait_started(1).await?;
+    let requested = vec!["NGG-1".into(), "NGG-2".into()];
+    let batch = tokio::spawn({
+        let cache = cache.clone();
+        let fetcher = fetcher.clone();
+        let generation = generation.clone();
+        let requested = requested.clone();
+        async move { cache.warm_outcomes(fetcher, &requested, generation).await }
+    });
+    fetcher.wait_started(1).await?;
+    foreground.abort();
+    assert!(foreground.await.err().ok_or("hover was not cancelled")?.is_cancelled());
+    fetcher.release.as_ref().ok_or("missing release gate")?.add_permits(requested.len());
+    assert_eq!(batch.await??, vec![found("joined", "NGG-1"), bulk_found("joined", "NGG-2")]);
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), requested.len());
     Ok(())
 }
 
@@ -282,6 +512,44 @@ async fn cancelled_warm_releases_reserved_keys()
     assert!(warmed > 1);
     assert_eq!(warmed, requested.len());
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalidation_fences_bulk_results_and_frees_reservations()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let cache = PreviewCache::default();
+    let old = Fetcher::new("warm-fence", true)?;
+    let generation = cache.snapshot("warm-fence")?;
+    let requested = vec!["NGG-1".into(), "NGG-2".into()];
+    let warm = tokio::spawn({
+        let cache = cache.clone();
+        let old = old.clone();
+        let generation = generation.clone();
+        let requested = requested.clone();
+        async move { cache.warm_outcomes(old, &requested, generation).await }
+    });
+    old.wait_started(1).await?;
+    cache.invalidate_connection("warm-fence")?;
+    let next = cache.snapshot("warm-fence")?;
+    let fresh = Fetcher::new("warm-fence", false)?;
+    assert_eq!(cache.warm(fresh.clone(), &requested, next.clone()).await?, requested.len());
+    old.release.as_ref().ok_or("missing batch release")?.add_permits(1);
+    let outcomes = warm.await??;
+    assert!(outcomes.len() > 1);
+    assert_eq!(outcomes.len(), requested.len());
+    for (issue_id, outcome) in requested.iter().zip(outcomes) {
+        assert_eq!(
+            outcome,
+            TrackerIssueOutcome::Unavailable {
+                connection_id: "warm-fence".into(),
+                issue_id: issue_id.clone(),
+                reason: TrackerUnavailableReason::ConnectionUnavailable,
+            }
+        );
+    }
+    assert_eq!(old.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fresh.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 
@@ -437,6 +705,67 @@ async fn context_cancellation_of_full_stale_capacity_admits_new_lookup()
 }
 
 #[tokio::test]
+async fn awaited_refresh_reports_rate_limit_when_background_capacity_is_full()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let clock = Arc::new(Clock::default());
+    let cache = PreviewCache::with_clock(clock.clone());
+    let initial = Fetcher::new("saturated-refresh", false)?;
+    let blocked = Fetcher::new("saturated-refresh", true)?;
+    let generation = cache.snapshot("saturated-refresh")?;
+    let issue_ids: Vec<String> =
+        (1..=PREVIEW_PENDING_CAPACITY + 1).map(|number| format!("NGG-{number}")).collect();
+    assert!(issue_ids.len() > 1);
+    for issue_id in &issue_ids {
+        assert_eq!(
+            cache.lookup(initial.clone(), issue_id, generation.clone()).await?,
+            found("saturated-refresh", issue_id)
+        );
+    }
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
+    let mut request_ids = Vec::new();
+    for issue_id in issue_ids.iter().take(PREVIEW_PENDING_CAPACITY) {
+        let request_id = format!("refresh-{issue_id}");
+        assert_eq!(
+            cache
+                .lookup_with_request(
+                    blocked.clone(),
+                    issue_id,
+                    generation.clone(),
+                    Some(&request_id)
+                )
+                .await?,
+            found("saturated-refresh", issue_id)
+        );
+        blocked.wait_started(1).await?;
+        request_ids.push(request_id);
+    }
+    let overflow = issue_ids.last().ok_or("missing overflow issue")?;
+    assert!(matches!(
+        cache
+            .lookup_revalidated_with_request(
+                blocked.clone(),
+                overflow,
+                generation.clone(),
+                Some("overflow")
+            )
+            .await?,
+        TrackerIssueOutcome::Unavailable {
+            reason: TrackerUnavailableReason::RateLimited { .. },
+            ..
+        }
+    ));
+    assert_eq!(
+        cache.lookup(blocked.clone(), overflow, generation).await?,
+        found("saturated-refresh", overflow)
+    );
+    assert_eq!(blocked.calls.load(Ordering::SeqCst), PREVIEW_PENDING_CAPACITY);
+    for request_id in request_ids {
+        cache.cancel_refresh_request(&request_id)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn untracked_stale_refreshes_do_not_limit_new_lookup()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let clock = Arc::new(Clock::default());
@@ -508,6 +837,25 @@ fn found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
             latest_comment: None,
             details: None,
         }),
+    }
+}
+
+fn bulk_found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
+    match found(connection_id, issue_id) {
+        TrackerIssueOutcome::Found { issue } => {
+            let mut issue = issue;
+            issue.summary = "Bulk fixture".into();
+            issue.description_excerpt = Some("Rich preview".into());
+            issue.details = Some(IssueDetails {
+                description: Some("Rich preview".into()),
+                comments: Some(vec![]),
+                linked_issues: Some(vec![]),
+                linked_pull_requests: None,
+                partial: false,
+            });
+            TrackerIssueOutcome::Found { issue }
+        }
+        _ => unreachable!(),
     }
 }
 
@@ -611,7 +959,7 @@ async fn invalidation_fences_waiters_and_late_cache_writes()
 }
 
 #[tokio::test]
-async fn distinct_pending_work_is_bounded_and_old_generations_still_count()
+async fn distinct_pending_work_is_bounded_and_invalidation_frees_capacity()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let cache = PreviewCache::default();
     let fetcher = Fetcher::new("one", true)?;
@@ -635,18 +983,19 @@ async fn distinct_pending_work_is_bounded_and_old_generations_still_count()
     ));
     cache.invalidate_connection("one")?;
     let next = cache.snapshot("one")?;
-    assert!(matches!(
-        cache.lookup(fetcher.clone(), "NGG-99", next).await?,
-        TrackerIssueOutcome::Unavailable {
-            reason: TrackerUnavailableReason::RateLimited { .. },
-            ..
-        }
-    ));
-    fetcher.release.as_ref().ok_or("missing release gate")?.add_permits(PREVIEW_PENDING_CAPACITY);
+    let fresh = Fetcher::new("one", false)?;
+    assert_eq!(cache.lookup(fresh.clone(), "NGG-99", next).await?, found("one", "NGG-99"));
     for waiter in pending {
-        waiter.await??;
+        assert!(matches!(
+            waiter.await??,
+            TrackerIssueOutcome::Unavailable {
+                reason: TrackerUnavailableReason::ConnectionUnavailable,
+                ..
+            }
+        ));
     }
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), PREVIEW_PENDING_CAPACITY);
+    assert_eq!(fresh.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 

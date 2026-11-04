@@ -9,7 +9,7 @@ use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::ApiToken;
 use providers::contract::time::Timestamp;
-use providers::issue_tracker::ValidatedTrackerConnection;
+use providers::issue_tracker::{PreviewCache, ValidatedTrackerConnection};
 use providers::jira::{
     JiraClient, JiraCredential, JiraCredentialBackend, adf_to_markdown, delete_credential,
     load_credential, parse_issue_preview, parse_search_results, save_credential,
@@ -373,6 +373,44 @@ async fn recorded_search_request_and_response() {
     );
     assert!(requests[0].contains("\"jql\":\"project = PROJ\""));
     assert!(requests[0].contains("\"maxResults\":20"));
+}
+
+#[tokio::test]
+async fn bulk_warm_uses_one_jql_request_and_caches_rich_jira_previews() {
+    let first = fixture_issue();
+    let mut second = fixture_issue();
+    second["key"] = json!("PROJ-124");
+    let server = Server::new(vec![reply(200, json!({"issues": [first, second]}))]);
+    let cache = PreviewCache::default();
+    let generation = cache.snapshot("jira-cloud").expect("generation");
+    let client = Arc::new(server.client());
+    let requested = vec!["PROJ-124".into(), "PROJ-123".into()];
+    let outcomes = cache
+        .warm_outcomes(client.clone(), &requested, generation.clone())
+        .await
+        .expect("bulk previews");
+    assert!(outcomes.len() > 1);
+    assert_eq!(outcomes.len(), requested.len());
+    for (issue_id, outcome) in requested.iter().zip(outcomes) {
+        let TrackerIssueOutcome::Found { issue } = outcome else {
+            panic!("expected found preview")
+        };
+        assert_eq!(&issue.issue_id, issue_id);
+        assert!(issue.description_excerpt.is_some());
+        assert!(issue.details.as_ref().is_some_and(|details| details.description.is_some()));
+    }
+    for issue_id in &requested {
+        assert!(matches!(
+            cache
+                .lookup(client.clone(), issue_id, generation.clone())
+                .await
+                .expect("cached preview"),
+            TrackerIssueOutcome::Found { .. }
+        ));
+    }
+    let requests = server.captured(1);
+    assert!(requests[0].starts_with("POST /rest/api/3/search/jql HTTP/1.1"));
+    assert!(requests[0].contains("\"jql\":\"key in (PROJ-124, PROJ-123)\""));
 }
 
 #[tokio::test]

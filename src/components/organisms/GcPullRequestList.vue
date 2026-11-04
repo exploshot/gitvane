@@ -10,6 +10,7 @@ import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useClock } from '@/composables/useClock'
@@ -102,7 +103,7 @@ async function focusSelected(index: number): Promise<void> {
   if (top < container.scrollTop) scrollTo(top)
   else if (top + rowHeightPx.value > container.scrollTop + container.clientHeight) scrollTo(top + rowHeightPx.value - container.clientHeight)
   await nextTick()
-  container.querySelector<HTMLButtonElement>(`[data-pr-id="${CSS.escape(item.id)}"]`)?.focus()
+  container.querySelector<HTMLElement>(`[data-pr-id="${CSS.escape(item.id)}"]`)?.focus()
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -148,7 +149,7 @@ function onKeydown(event: KeyboardEvent): void {
         @keydown="onKeydown"
       >
         <div role="presentation" class="relative" :style="{ height: `${totalHeightPx}px` }">
-          <GcListRow :full-title="pr.title"
+          <GcListRow :full-title="pr.title" as="div"
             v-for="(pr, index) in visibleItems"
             :key="pr.id"
             role="option"
@@ -164,7 +165,7 @@ function onKeydown(event: KeyboardEvent): void {
           >
             <span class="flex min-w-0 items-center gap-gc-8">
               <span class="shrink-0 font-mono text-gc-11_5 text-tx3">#{{ pr.number }}</span>
-              <span class="min-w-0 flex-1 truncate text-gc-12 font-semibold">{{ pr.title }}</span>
+              <span class="min-w-0 flex-1 truncate text-gc-12 font-semibold"><GcIssueText :text="pr.title" /></span>
               <GcStatusPill v-if="pr.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]" />
               <GcStatusPill :tone="PR_STATE_TONE[pr.state]" :label="PR_STATE_COPY[pr.state]" />
             </span>
@@ -187,7 +188,7 @@ function onKeydown(event: KeyboardEvent): void {
                 </template>
               </span>
               <GcStatusPill v-for="label in pr.labels ?? []" :key="label" tone="neutral" :label="label" class="max-w-gc-96" />
-              <span v-if="pr.display.description !== null" class="min-w-0 truncate">{{ pr.display.description }}</span>
+              <span v-if="pr.display.description !== null" class="min-w-0 truncate"><GcIssueText :text="pr.display.description" /></span>
             </span>
           </GcListRow>
         </div>

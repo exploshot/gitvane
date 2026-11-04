@@ -58,6 +58,7 @@ const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTr
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 vi.mock('@/api/issuePreview', () => ({ getIssueTrackerPreview: ipc.getIssueTrackerPreview, warmIssueTrackerPreviews: ipc.warmIssueTrackerPreviews, cancelIssueTrackerPreview: ipc.cancelIssueTrackerPreview }))
 let visibility: { show: (elements: HTMLElement[]) => void; hide: (elements: HTMLElement[]) => void }
+let observerRootMargin: string | undefined
 let testPinia: ReturnType<typeof createPinia>
 let previousPlugins: typeof config.global.plugins
 enableAutoUnmount(afterEach)
@@ -75,8 +76,9 @@ beforeEach(() => {
     readonly thresholds = [0]
     private callback: IntersectionObserverCallback
     private observed = new Set<Element>()
-    constructor(callback: IntersectionObserverCallback) {
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
       this.callback = callback
+      observerRootMargin = options?.rootMargin
       visibility = {
         show: elements => this.emit(elements, true),
         hide: elements => this.emit(elements, false),
@@ -98,7 +100,8 @@ beforeEach(() => {
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: { bindings: [{ repositoryPath: repoPath, connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } }))
   ipc.getIssueTrackerPreview.mockImplementation((_repo: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'notFound', connectionId, issueId } }))
-  ipc.warmIssueTrackerPreviews.mockResolvedValue(2)
+  ipc.warmIssueTrackerPreviews.mockImplementation((_repo: string, connectionId: string, issueIds: string[]) =>
+    Promise.resolve(issueIds.map(issueId => ({ kind: 'found', issue: { ...trackerPreview(issueId), connectionId, issueId } }))))
   ipc.cancelIssueTrackerPreview.mockResolvedValue(undefined)
   ipc.openIssueTrackerIssue.mockResolvedValue({ status: 'ok', data: null })
   ipc.openProviderIssueInBrowser.mockResolvedValue({ status: 'ok', data: null })
@@ -179,13 +182,18 @@ describe('workspace issue integration', () => {
   it('warms the visible references once as one bounded tracker batch', async () => {
     const wrapper = render()
     await flushPromises()
+    expect(observerRootMargin).toBe(`${ISSUE_HOVER.prefetchOverscanPx}px 0px`)
     expect(wrapper.findAll('.issue-pill')).toHaveLength(2)
     visibility.show(wrapper.findAll<HTMLElement>('.issue-pill').map(pill => pill.element))
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()
     expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(1)
     expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledWith('/one', 'work', ['NGG-1', 'NGG-2'], 'warm-request-1')
-    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('NGG-1')
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
     visibility.hide(wrapper.findAll<HTMLElement>('.issue-pill').map(pill => pill.element))
     visibility.show(wrapper.findAll<HTMLElement>('.issue-pill').map(pill => pill.element))
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
@@ -228,10 +236,46 @@ describe('workspace issue integration', () => {
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()
     expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledWith('/one', 'work', ['NGG-1'], 'warm-request-1')
-    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+  })
+  it('combines bulk results from two tracker sources without individual lookups', async () => {
+    const connectionIds = ['work', 'personal']
+    ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: connectionIds.map(connectionId => (
+      { connectionId, baseUrl: `https://${connectionId}.example/`, label: connectionId })) })
+    ipc.getIssueTrackerBindings.mockImplementation((repositoryPath: string) => Promise.resolve({ status: 'ok', data: {
+      bindings: connectionIds.map(connectionId => ({ repositoryPath, connectionId, prefixes: ['NGG'] })), lookupFailures: [],
+    } }))
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    const pills = wrapper.findAll<HTMLElement>('.issue-pill')
+    expect(pills).toHaveLength(1)
+    visibility.show(pills.map(pill => pill.element))
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(connectionIds.length)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+    await pills[0]!.trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    expect(document.querySelectorAll('[data-ui="issue-hover.open"]')).toHaveLength(connectionIds.length)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+  })
+  it('rejects a mismatched bulk outcome and reports the source failure', async () => {
+    ipc.warmIssueTrackerPreviews.mockResolvedValueOnce([{ kind: 'found', issue: {
+      ...trackerPreview('Wrong issue'), issueId: 'NGG-2',
+    } }])
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    const pills = wrapper.findAll<HTMLElement>('.issue-pill')
+    expect(pills).toHaveLength(1)
+    visibility.show(pills.map(pill => pill.element))
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toHaveLength(1)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
   })
   it('cancels an in-flight warm request when the repository context changes', async () => {
-    ipc.warmIssueTrackerPreviews.mockReturnValueOnce(new Promise(() => undefined))
+    let finish!: (outcomes: TrackerIssueOutcome[]) => void
+    ipc.warmIssueTrackerPreviews.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
     const wrapper = render()
     await flushPromises()
     const pills = wrapper.findAll<HTMLElement>('.issue-pill')
@@ -242,50 +286,24 @@ describe('workspace issue integration', () => {
     useWorkspaceStore().activeTabId = 'two'
     await flushPromises()
     expect(ipc.cancelIssueTrackerPreview).toHaveBeenCalledWith('warm-request-1')
+    finish([{ kind: 'unavailable', connectionId: 'work', issueId: 'NGG-1', reason: 'network' }])
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toHaveLength(0)
   })
-  it('cancels an individual prefetch before its IPC lookup settles', async () => {
-    let finish!: (value: { status: 'ok'; data: TrackerIssueOutcome }) => void
-    ipc.getIssueTrackerPreview.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-    const wrapper = render('NGG-1')
+  it('drains visible tracker references beyond one bounded batch without individual lookups', async () => {
+    const count = ISSUE_HOVER.prefetchCapacity + 1
+    const text = Array.from({ length: count }, (_, index) => `NGG-${index + 1}`).join(' ')
+    const wrapper = render(text)
     await flushPromises()
     const pills = wrapper.findAll<HTMLElement>('.issue-pill')
-    expect(pills.length).toBeGreaterThan(0)
-    visibility.show([pills[0]!.element])
-    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    expect(pills).toHaveLength(count)
+    visibility.show(pills.map(pill => pill.element))
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs * 2)
     await flushPromises()
-    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
-    visibility.hide([pills[0]!.element])
-    visibility.show([pills[0]!.element])
-    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-    await flushPromises()
-    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
-    finish({ status: 'ok', data: { kind: 'found', issue: {
-      connectionId: 'work', issueId: 'NGG-1', summary: 'Late preview',
-    } as TrackerIssuePreview } })
-    await flushPromises()
-  })
-  it('aborts the individual prefetch when repository context changes', async () => {
-    const controllers: AbortController[] = []
-    const NativeAbortController = globalThis.AbortController
-    vi.stubGlobal('AbortController', class extends NativeAbortController {
-      constructor() { super(); controllers.push(this) }
-    })
-    let finish!: (value: { status: 'ok'; data: TrackerIssueOutcome }) => void
-    ipc.getIssueTrackerPreview.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-    const wrapper = render('NGG-1')
-    await flushPromises()
-    const pills = wrapper.findAll<HTMLElement>('.issue-pill')
-    expect(pills.length).toBeGreaterThan(0)
-    visibility.show([pills[0]!.element])
-    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-    await flushPromises()
-    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
-    expect(controllers.length).toBeGreaterThan(0)
-    useWorkspaceStore().activeTabId = 'two'
-    await flushPromises()
-    expect(controllers.some(controller => controller.signal.aborted)).toBe(true)
-    finish({ status: 'ok', data: { kind: 'notFound', connectionId: 'work', issueId: 'NGG-1' } })
-    await flushPromises()
+    const requests = ipc.warmIssueTrackerPreviews.mock.calls.flatMap((call: unknown[]) => call[2] as string[])
+    expect(requests).toHaveLength(count)
+    expect(new Set(requests).size).toBe(count)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
   })
   it('aborts every in-flight source lookup when the repository context changes', async () => {
     const connectionIds = ['work', 'personal']
@@ -682,6 +700,25 @@ describe('workspace issue integration', () => {
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('NGG-2')
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await nextTick()
     expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+  })
+  it('keeps stale tracker details visible and reports a failed refresh to messages', async () => {
+    foundTrackerPreviews()
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    const pill = wrapper.get('.issue-pill')
+    await pill.trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('NGG-1')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    ipc.getIssueTrackerPreview.mockRejectedValueOnce(new Error('Refresh denied'))
+    vi.setSystemTime(Date.now() + ISSUE_HOVER.cacheTtlMs + 1)
+    await pill.trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('NGG-1')
+    expect(ipc.getIssueTrackerPreview).toHaveBeenLastCalledWith('/one', 'work', 'NGG-1', expect.any(AbortSignal), true)
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toHaveLength(1)
   })
   it('keeps one chip for two tracker owners and lets the user choose a matching source', async () => {
     ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [

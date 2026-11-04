@@ -19,7 +19,7 @@ import { useIssueHoverStore } from '@/stores/issueHover'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { cancelIssueTrackerPreview } from '@/api/issuePreview'
-import type { ProviderRepository, RepositoryTrackerBinding } from '@/types/generated/bindings'
+import type { ProviderRepository, RepositoryTrackerBinding, TrackerIssueOutcome } from '@/types/generated/bindings'
 
 const props = defineProps<{ view: string }>()
 const workspace = useWorkspaceStore()
@@ -155,7 +155,7 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], ([value, rev
   return providerMapping
 }, { immediate: true })
 const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, mappingRetry.value]))
-const hover = useIssueHovercard(context, async (reference, signal) => {
+const hover = useIssueHovercard(context, async (reference, signal, refresh) => {
   const owner = context.value
   const tabId = workspace.activeTabId
   const repoPath = path.value
@@ -198,7 +198,7 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
   }
   return hoverStore.lookup(reference, target, repoPath, signal,
     () => owner === context.value && !disposed, props.view, retry,
-    () => !disposed && tabId !== null && workspace.tabs.some(tab => tab.id === tabId))
+    () => !disposed && tabId !== null && workspace.tabs.some(tab => tab.id === tabId), refresh)
 })
 const content = ref<HTMLElement | null>(null)
 const registeredReferences = new Map<symbol, readonly HTMLElement[]>()
@@ -269,6 +269,7 @@ function schedulePrefetch(): void {
     backgroundTasks.report(task, 0, batches.length + 1)
     let completed = 0
     const blockedIssues = new Set<string>()
+    const warmedOutcomes = new Map<string, Map<string, TrackerIssueOutcome>>()
     for (const batch of batches) {
       if (generation !== prefetchGeneration || repoPath === null) return
       const requestId = crypto.randomUUID()
@@ -277,7 +278,15 @@ function schedulePrefetch(): void {
         () => generation === prefetchGeneration, props.view)
       if (activeWarmRequest === requestId) activeWarmRequest = null
       if (generation !== prefetchGeneration) return
-      if (!warmed) for (const issueId of batch.issueIds) blockedIssues.add(JSON.stringify([batch.connectionId, issueId]))
+      if (warmed === null) {
+        for (const issueId of batch.issueIds) blockedIssues.add(JSON.stringify([batch.connectionId, issueId]))
+      } else for (const [index, outcome] of warmed.entries()) {
+        const issueId = batch.issueIds[index]
+        if (issueId === undefined) continue
+        const sources = warmedOutcomes.get(issueId) ?? new Map<string, TrackerIssueOutcome>()
+        sources.set(batch.connectionId, outcome)
+        warmedOutcomes.set(issueId, sources)
+      }
       completed += 1
       backgroundTasks.report(task, completed, batches.length + 1)
     }
@@ -285,29 +294,51 @@ function schedulePrefetch(): void {
     const readyReferences = references.filter(reference =>
       (reference.connectionIds ?? [reference.connectionId]).every(connectionId =>
         !blockedIssues.has(JSON.stringify([connectionId, reference.issueId]))))
+    for (const reference of readyReferences) {
+      if (reference.issueId.startsWith('#') || reference.issueId.startsWith('!')) continue
+      const sources = warmedOutcomes.get(reference.issueId)
+      if (sources === undefined) continue
+      const connectionIds = reference.connectionIds ?? [reference.connectionId]
+      const outcomes = connectionIds.map(connectionId => sources.get(connectionId))
+        .filter((outcome): outcome is TrackerIssueOutcome => outcome !== undefined)
+      if (outcomes.length !== connectionIds.length) continue
+      const combined = hoverStore.combineTrackerOutcomes(reference, outcomes)
+      hover.prime(reference, combined)
+    }
     if (readyReferences.length === 0) {
+      for (const reference of references) prefetchedKeys.add(referenceKey(reference))
       backgroundTasks.abandon(task)
       prefetchTask = null
+      if ([...visibleElements].some(element => {
+        const reference = elementReferences.get(element)
+        return reference !== undefined && !prefetchedKeys.has(referenceKey(reference))
+      })) schedulePrefetch()
       return
     }
     const controller = new AbortController()
     prefetchAbort = controller
-    await hover.prefetch(readyReferences, controller.signal)
+    await hover.prefetch(readyReferences.filter(reference =>
+      reference.issueId.startsWith('#') || reference.issueId.startsWith('!')), controller.signal)
     if (prefetchAbort === controller) prefetchAbort = null
     if (generation !== prefetchGeneration) return
-    for (const reference of readyReferences) prefetchedKeys.add(referenceKey(reference))
+    for (const reference of references) prefetchedKeys.add(referenceKey(reference))
     if (blockedIssues.size > 0) backgroundTasks.abandon(task)
     else {
       backgroundTasks.report(task, batches.length + 1, batches.length + 1)
       backgroundTasks.settle(task)
     }
     prefetchTask = null
+    if ([...visibleElements].some(element => {
+      const reference = elementReferences.get(element)
+      return reference !== undefined && !prefetchedKeys.has(referenceKey(reference))
+    })) schedulePrefetch()
   }, ISSUE_HOVER.delayMs)
 }
 function register(owner: symbol, references: readonly IssueHoverReference[] | null, elements: readonly HTMLElement[] = []): void {
+  let removedVisible = false
   for (const element of registeredReferences.get(owner) ?? []) {
     visibilityObserver?.unobserve(element)
-    visibleElements.delete(element)
+    if (visibleElements.delete(element)) removedVisible = true
     elementReferences.delete(element)
   }
   registeredReferences.delete(owner)
@@ -321,7 +352,7 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
       visibilityObserver?.observe(element)
     }
   }
-  if (!disposed) schedulePrefetch()
+  if (!disposed && removedVisible) schedulePrefetch()
 }
 onMounted(() => {
   if (content.value === null || typeof IntersectionObserver !== 'function') return
@@ -336,7 +367,7 @@ onMounted(() => {
       changed = true
     }
     if (changed) schedulePrefetch()
-  }, { root: content.value })
+  }, { root: content.value, rootMargin: `${ISSUE_HOVER.prefetchOverscanPx}px 0px` })
   for (const element of elementReferences.keys()) visibilityObserver.observe(element)
 })
 watch(context, () => {

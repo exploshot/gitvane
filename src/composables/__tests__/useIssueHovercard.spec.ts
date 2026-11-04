@@ -178,6 +178,38 @@ it('keeps an expired card visible while its refresh is pending', async () => {
   finish(result)
   await Promise.resolve()
 })
+it('keeps an expired card visible when refresh fails', async () => {
+  const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
+  const fetchIssue = vi.fn()
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ kind: 'unavailable', ...reference, reason: 'network' })
+  const { hover, anchor } = fixture(fetchIssue)
+  await hover.prefetch([reference], new AbortController().signal)
+  vi.setSystemTime(Date.now() + ISSUE_HOVER.cacheTtlMs + 1)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(true)
+  expect(hover.loading.value).toBe(false)
+  expect(hover.outcome.value).toEqual(result)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  expect(fetchIssue).toHaveBeenLastCalledWith(reference, expect.any(AbortSignal), true)
+})
+it('retains the cached card after an explicit retry fails', async () => {
+  const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
+  const fetchIssue = vi.fn()
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ kind: 'unavailable', ...reference, reason: 'network' })
+  const { hover, anchor } = fixture(fetchIssue)
+  await hover.prefetch([reference], new AbortController().signal)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(true)
+  expect(await hover.retry(reference)).toEqual(result)
+  expect(hover.outcome.value).toEqual(result)
+  expect(hover.loading.value).toBe(false)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  expect(fetchIssue).toHaveBeenLastCalledWith(reference, expect.any(AbortSignal), true)
+})
 it('aborts thirty two completed stale requests when the context changes', async () => {
   const staleRefreshCount = 32
   const signals: AbortSignal[] = []
@@ -272,7 +304,7 @@ it('opens linked issues from inside the card without removing their anchor', asy
   expect(hover.loading.value).toBe(false)
   expect(linked.isConnected).toBe(true)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-  expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined }, expect.any(AbortSignal))
+  expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined }, expect.any(AbortSignal), false)
   expect(hover.outcome.value).toEqual({ kind: 'notFound', connectionId: 'tracker', issueId: 'NGG-22' })
   expect(hover.visible.value).toBe(false)
   expect(hover.target.value?.anchor).toBe(anchor)

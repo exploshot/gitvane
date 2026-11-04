@@ -3,6 +3,7 @@ import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
 import { PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_REVIEW_DECISION_COPY, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
@@ -15,6 +16,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
 import { listCachedPullRequests } from '@/api/pullRequests'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import type { NormalizedPullRequest, ProviderRepository } from '@/types/generated/bindings'
 
 vi.mock('@/types/generated/bindings', () => ({ commands: {} }))
@@ -60,6 +62,24 @@ function mountList() {
 }
 
 describe('GcPullRequestList', () => {
+  it('registers issue references in visible pull request titles', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const register = vi.fn()
+    const wrapper = mount(GcPullRequestList, { global: { plugins: [pinia], provide: {
+      [ISSUE_HOVER_CONTEXT as symbol]: {
+        bindings: ref([{ connectionId: 'tracker', prefixes: ['NGG'] }]), provider: ref(null), id: 'issue-hover',
+        active: () => false, enter: vi.fn(), register, leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn(),
+      },
+    } } })
+    usePullRequestDashboardStore().$patch({ repository, items: [pr({ title: 'Fix NGG-1931' })], loadState: 'ready' })
+    await flushPromises()
+    expect(wrapper.findAll('[data-pr-id]')).toHaveLength(1)
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+    expect(register).toHaveBeenCalledWith(expect.any(Symbol),
+      [expect.objectContaining({ connectionId: 'tracker', issueId: 'NGG-1931' })],
+      [expect.any(HTMLElement)])
+  })
   it('publishes one message when the mounted list load fails', async () => {
     vi.mocked(listCachedPullRequests).mockRejectedValueOnce(new Error('List unavailable'))
     const { store } = mountList()

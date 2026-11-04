@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use gitvane_core::issue_previews;
 use gitvane_core::issue_trackers::{
     PREVIEW_REQUEST_CAPACITY, TrackerPersistence, TrackerService, asset_admitted, connect_impl,
     disconnect_impl, list_assigned_admitted, list_connections_impl, list_open_admitted,
@@ -45,6 +46,7 @@ use shared_types::provider::{
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
 };
+use workspace_runtime::issue_previews::TrackerPreviewOperation;
 
 const PROVIDER_TOKEN: &str = "core-provider-secret-never-print";
 const TRACKER_TOKEN: &str = "core-tracker-secret-never-print";
@@ -391,11 +393,12 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
 }
 
 #[derive(Default)]
-struct TrackerCredentials(Mutex<HashMap<String, String>>);
+struct TrackerCredentials(Mutex<HashMap<String, String>>, AtomicUsize);
 
 #[derive(Default)]
 struct MemoryKeychain {
     records: Mutex<HashMap<(String, String), Vec<u8>>>,
+    reads: AtomicUsize,
 }
 
 impl MemoryKeychain {
@@ -413,6 +416,7 @@ impl Keychain for MemoryKeychain {
         service: &str,
         account: &str,
     ) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.records.lock().unwrap().get(&(service.to_owned(), account.to_owned())).cloned())
     }
 
@@ -437,6 +441,7 @@ impl Keychain for MemoryKeychain {
 
 impl TrackerCredentialStore for TrackerCredentials {
     fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
+        self.1.fetch_add(1, Ordering::SeqCst);
         self.0
             .lock()
             .unwrap()
@@ -491,6 +496,22 @@ impl TrackerCredentialStore for PausedTrackerCredentials {
 }
 
 struct TrackerHttp(Vec<u8>);
+
+struct CountingTrackerHttp {
+    root: Vec<u8>,
+    constructions: AtomicUsize,
+}
+
+impl TrackerHttpClient for CountingTrackerHttp {
+    fn client(
+        &self,
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+    ) -> Result<TrackerClient> {
+        self.constructions.fetch_add(1, Ordering::SeqCst);
+        TrackerHttp(self.root.clone()).client(connection, token)
+    }
+}
 
 impl TrackerHttpClient for TrackerHttp {
     fn client(
@@ -672,6 +693,367 @@ async fn preview_test(
     .await
 }
 
+async fn memo_preview_test(
+    service: &TrackerService,
+    path: &str,
+    connection_id: &str,
+    issue_id: &str,
+    request_id: &str,
+    admissions: Arc<AtomicUsize>,
+) -> std::result::Result<TrackerIssueOutcome, PreviewTestError> {
+    preview_request_admitted(
+        service,
+        path.to_owned(),
+        connection_id.to_owned(),
+        issue_id.to_owned(),
+        request_id.to_owned(),
+        move |store, path| async move {
+            admissions.fetch_add(1, Ordering::SeqCst);
+            admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn preview_binding_memo_is_scoped_by_repository_and_sync_generation()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let first_repo = git2::Repository::init(root.path().join("first"))?;
+    let second_repo = git2::Repository::init(root.path().join("second"))?;
+    let first_path = first_repo
+        .workdir()
+        .ok_or("first workdir missing")?
+        .to_str()
+        .ok_or("invalid first path")?;
+    let second_path = second_repo
+        .workdir()
+        .ok_or("second workdir missing")?
+        .to_str()
+        .ok_or("invalid second path")?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let connection = TrackerConnection {
+        connection_id: "binding-memo".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    store::put_tracker_connection(&sql, &connection)?;
+    let first_binding = RepositoryTrackerBinding {
+        repository_path: first_path.to_owned(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let second_binding = RepositoryTrackerBinding {
+        repository_path: second_path.to_owned(),
+        ..first_binding.clone()
+    };
+    store::put_repository_tracker_binding(&sql, &first_binding)?;
+    store::put_repository_tracker_binding(&sql, &second_binding)?;
+    let service = TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+    );
+    let admissions = Arc::new(AtomicUsize::new(0));
+    for (index, issue_id) in ["NGG-1", "NGG-2"].iter().enumerate() {
+        let request_id = format!("memo-first-{index}");
+        assert!(matches!(
+            memo_preview_test(
+                &service,
+                first_path,
+                &connection.connection_id,
+                issue_id,
+                &request_id,
+                Arc::clone(&admissions)
+            )
+            .await?,
+            TrackerIssueOutcome::SignInRequired { .. }
+        ));
+    }
+    assert_eq!(admissions.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        memo_preview_test(
+            &service,
+            second_path,
+            &connection.connection_id,
+            "NGG-3",
+            "memo-second",
+            Arc::clone(&admissions)
+        )
+        .await?,
+        TrackerIssueOutcome::SignInRequired { .. }
+    ));
+    assert_eq!(admissions.load(Ordering::SeqCst), 2);
+    service.refresh_project_lists(&[first_binding.clone()]).await?;
+    assert!(matches!(
+        memo_preview_test(
+            &service,
+            first_path,
+            &connection.connection_id,
+            "NGG-4",
+            "memo-synced",
+            Arc::clone(&admissions)
+        )
+        .await?,
+        TrackerIssueOutcome::SignInRequired { .. }
+    ));
+    assert_eq!(admissions.load(Ordering::SeqCst), 3);
+    put_binding_admitted(
+        &service,
+        RepositoryTrackerBinding { prefixes: vec!["PC".to_owned()], ..first_binding },
+        |store, binding| async move {
+            put_binding_impl(&store, &binding).map_err(PreviewTestError::from)
+        },
+    )
+    .await?;
+    assert!(
+        memo_preview_test(
+            &service,
+            first_path,
+            &connection.connection_id,
+            "NGG-5",
+            "memo-removed-prefix",
+            Arc::clone(&admissions)
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(admissions.load(Ordering::SeqCst), 4);
+    assert!(matches!(
+        memo_preview_test(
+            &service,
+            first_path,
+            &connection.connection_id,
+            "PC-5",
+            "memo-new-prefix",
+            Arc::clone(&admissions)
+        )
+        .await?,
+        TrackerIssueOutcome::SignInRequired { .. }
+    ));
+    assert_eq!(admissions.load(Ordering::SeqCst), 5);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preview_cache_and_client_memo_avoid_repeated_credentials_and_construction()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture = TlsFixture::start(TRACKER_TOKEN, tracker_issue_reply);
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo.workdir().ok_or("repository has no workdir")?.to_str().ok_or("invalid path")?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(CountingTrackerHttp {
+        root: fixture.root.clone(),
+        constructions: AtomicUsize::new(0),
+    });
+    let service = TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "memo-test".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&service, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    let binding = RepositoryTrackerBinding {
+        repository_path: path.to_owned(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    store::put_repository_tracker_binding(&sql, &binding)?;
+    assert!(matches!(
+        preview_test(&service, path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    let read_count = credentials.1.load(Ordering::SeqCst);
+    let client_count = http.constructions.load(Ordering::SeqCst);
+    let issue_fetch_count = || {
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path.starts_with("/api/issues/"))
+            .count()
+    };
+    let fetch_count = issue_fetch_count();
+    assert!(read_count >= 1);
+    assert!(client_count >= 1);
+    assert!(fetch_count >= 1);
+    assert!(matches!(
+        preview_test(&service, path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    assert_eq!(credentials.1.load(Ordering::SeqCst), read_count);
+    assert_eq!(http.constructions.load(Ordering::SeqCst), client_count);
+    assert_eq!(issue_fetch_count(), fetch_count);
+    assert!(matches!(
+        preview_test(&service, path, &connection.connection_id, "NGG-8").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    assert_eq!(credentials.1.load(Ordering::SeqCst), read_count);
+    assert_eq!(http.constructions.load(Ordering::SeqCst), client_count);
+    assert_eq!(issue_fetch_count(), fetch_count + 1);
+    service.refresh_project_lists(&[binding]).await?;
+    assert!(matches!(
+        preview_test(&service, path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    assert_eq!(credentials.1.load(Ordering::SeqCst), read_count + 1);
+    assert_eq!(http.constructions.load(Ordering::SeqCst), client_count + 1);
+    assert_eq!(issue_fetch_count(), fetch_count + 2);
+    let refreshed = issue_previews::execute(
+        &service,
+        TrackerPreviewOperation::Refresh {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id,
+            issue_id: "NGG-7".to_owned(),
+            request_id: "refresh-memo-test".to_owned(),
+        },
+        |store, path| async move {
+            admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+        },
+    )
+    .await?
+    .into_preview()?;
+    assert!(matches!(refreshed, TrackerIssueOutcome::Found { .. }));
+    assert_eq!(issue_fetch_count(), fetch_count + 2);
+    fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn detected_project_cache_hit_avoids_reloading_credentials()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture =
+        TlsFixture::start(TRACKER_TOKEN, |path, origin| tracker_project_reply(path, origin, "NGG"));
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo.workdir().ok_or("repository has no workdir")?.to_str().ok_or("invalid path")?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let service = TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::new(TrackerHttp(fixture.root.clone())),
+    );
+    let connection = TrackerConnection {
+        connection_id: "detected-memo-test".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&service, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    let binding = RepositoryTrackerBinding {
+        repository_path: path.to_owned(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let mut initial_reads = 0;
+    for attempt in 0..2 {
+        let candidate = binding.clone();
+        assert!(matches!(
+            preview_admitted(
+                &service,
+                path.to_owned(),
+                connection.connection_id.clone(),
+                "NGG-7".to_owned(),
+                move |_store, _path| async move {
+                    Ok::<Vec<RepositoryTrackerBinding>, PreviewTestError>(vec![candidate])
+                },
+            )
+            .await?,
+            TrackerIssueOutcome::Found { .. }
+        ));
+        if attempt == 0 {
+            initial_reads = credentials.1.load(Ordering::SeqCst);
+            assert!(initial_reads >= 1);
+        } else {
+            assert_eq!(credentials.1.load(Ordering::SeqCst), initial_reads);
+        }
+    }
+    let project_fetches = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/admin/projects"))
+        .count();
+    assert_eq!(project_fetches, 1);
+    fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn batch_preview_preserves_missing_keys_with_one_provider_fetch()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture = TlsFixture::start(TRACKER_TOKEN, tracker_reply);
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo.workdir().ok_or("repository has no workdir")?.to_str().ok_or("invalid path")?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let service = TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(fixture.root.clone())),
+    );
+    let connection = TrackerConnection {
+        connection_id: "batch-test".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&service, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &sql,
+        &RepositoryTrackerBinding {
+            repository_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    let outcomes = issue_previews::execute(
+        &service,
+        TrackerPreviewOperation::Warm {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id,
+            issue_ids: vec!["NGG-7".to_owned(), "NGG-8".to_owned()],
+            request_id: "batch-test-request".to_owned(),
+        },
+        |store, path| async move {
+            admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+        },
+    )
+    .await?
+    .into_warmed()?;
+    assert_eq!(outcomes.len(), 2);
+    assert!(
+        matches!(&outcomes[0], TrackerIssueOutcome::Found { issue } if issue.issue_id == "NGG-7")
+    );
+    assert!(
+        matches!(&outcomes[1], TrackerIssueOutcome::NotFound { issue_id, .. } if issue_id == "NGG-8")
+    );
+    let fetch_count = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/issues?"))
+        .count();
+    assert_eq!(fetch_count, 1);
+    fixture.finish();
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removed_binding_in_peer_service_blocks_cached_preview_and_warm_fetch()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -763,7 +1145,7 @@ async fn removed_binding_in_peer_service_blocks_cached_preview_and_warm_fetch()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn peer_token_rotation_rebuilds_preview_client_for_uncached_issue()
+async fn peer_token_rotation_is_observed_after_preview_sync()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
     let fixture = TlsFixture::start_accepting(
@@ -823,6 +1205,13 @@ async fn peer_token_rotation_rebuilds_preview_client_for_uncached_issue()
     let priming_fetches = old_issue_fetches();
     assert!(priming_fetches >= 1);
     connect_impl(&peer, connection.clone(), ROTATED_TRACKER_TOKEN.to_owned()).await?;
+    primary
+        .refresh_project_lists(&[RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        }])
+        .await?;
     assert!(matches!(
         preview_test(&primary, &path, &connection.connection_id, "NGG-8").await?,
         TrackerIssueOutcome::Found { .. }
@@ -1032,8 +1421,9 @@ async fn jira_preview_client_construction_is_reused_across_hovers()
         .build()?;
     let constructions = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&constructions);
+    let keychain = Arc::new(MemoryKeychain::default());
     let jira_credentials =
-        Arc::new(OsJiraCredentialStore::with_keychain(Arc::new(MemoryKeychain::default())));
+        Arc::new(OsJiraCredentialStore::with_keychain(Arc::clone(&keychain) as Arc<dyn Keychain>));
     jira_credentials.save(
         &ValidatedTrackerConnection::new(&connection)?,
         &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?,
@@ -1051,22 +1441,29 @@ async fn jira_preview_client_construction_is_reused_across_hovers()
     );
     let requested = ["PC-2243", "PC-2244"];
     let mut hover_count = 0;
+    let mut initial_reads = None;
     for issue_id in requested {
         assert!(matches!(
             preview_test(&service, &path, &connection.connection_id, issue_id).await?,
             TrackerIssueOutcome::Unavailable { .. }
         ));
+        if let Some(reads) = initial_reads {
+            assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
+        } else {
+            initial_reads = Some(keychain.reads.load(Ordering::SeqCst));
+        }
         hover_count += 1;
     }
     let bindings = admitted_bindings(Arc::clone(&sql), path).await?;
     assert!(!bindings.is_empty());
     assert!(hover_count > 1);
+    assert!(keychain.reads.load(Ordering::SeqCst) >= 1);
     assert_eq!(constructions.load(Ordering::SeqCst), 1);
     Ok(())
 }
 
 #[tokio::test]
-async fn jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_client()
+async fn jira_peer_rotation_after_timed_out_read_is_observed_after_sync()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let repo = git2::Repository::init(root.path().join("repo"))?;
@@ -1165,6 +1562,12 @@ async fn jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_clie
     release.send(())?;
     std::thread::sleep(JIRA_CACHE_WAIT);
     retry_all()?;
+    let binding = RepositoryTrackerBinding {
+        repository_path: path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["PC".to_owned()],
+    };
+    primary.refresh_project_lists(&[binding.clone()]).await?;
     assert!(matches!(
         preview_test(&primary, &path, &connection.connection_id, "PC-2244").await?,
         TrackerIssueOutcome::Unavailable { .. }
@@ -1175,6 +1578,7 @@ async fn jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_clie
         TrackerIssueOutcome::Unavailable { .. }
     ));
     peer_credentials.disconnect(&validated)?;
+    primary.refresh_project_lists(&[binding]).await?;
     assert!(matches!(
         preview_test(&primary, &path, &connection.connection_id, "PC-2245").await?,
         TrackerIssueOutcome::SignInRequired { .. }
@@ -1512,18 +1916,23 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         .await
     });
     entered_rx.await?;
-    let unlocked_preview = tokio::time::timeout(
-        Duration::from_secs(3),
-        preview_admitted(
+    let unlocked_preview = tokio::time::timeout(Duration::from_secs(3), async {
+        issue_previews::execute(
             &service,
-            path.clone(),
-            connection.connection_id.clone(),
-            "NGG-7".to_owned(),
+            TrackerPreviewOperation::Lookup {
+                repo_path: path.clone(),
+                connection_id: connection.connection_id.clone(),
+                issue_id: "NGG-7".to_owned(),
+                request_id: None,
+            },
             |store, path| async move {
                 admitted_bindings(store, path).await.map_err(PreviewTestError::from)
             },
-        ),
-    )
+        )
+        .await?
+        .into_preview()
+        .map_err(PreviewTestError::from)
+    })
     .await;
     release_tx.send(()).map_err(|_| "edit release receiver closed")?;
     edit.await??;

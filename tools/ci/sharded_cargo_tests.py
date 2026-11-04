@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 import lane_population
+from rust_test_exec import runuser_command
 
 
 SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
@@ -424,9 +425,9 @@ def run_binary(binary, names, unprivileged, shard_env=None):
             command.append('--test-threads=1')
         command.extend(('--logfile', str(logfile)))
         if unprivileged:
-            command = ['runuser', '-u', os.environ['RUST_TEST_USER'], '--', 'env',
-                       *(f'{name}={value}' for name, value in shard_env.items()),
-                       *command]
+            command = runuser_command(os.environ['RUST_TEST_USER'], [
+                'env', *(f'{name}={value}' for name, value in shard_env.items()),
+                *command])
         key = f'{binary["package"]}/{binary["target"]}'
         try:
             result = subprocess.run(command, cwd=binary['cwd'], env=environment,

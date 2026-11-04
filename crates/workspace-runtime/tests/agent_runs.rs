@@ -1375,7 +1375,14 @@ impl MicroVmBackendHandle for DoorbellGuest {
     }
 }
 
+#[derive(Clone, Copy)]
+enum GuestMcpExpectation {
+    Required,
+    Absent,
+}
+
 struct DoorbellRunner {
+    mcp_expectation: GuestMcpExpectation,
     revisions: mpsc::Sender<u64>,
     send_failure: Option<DoorbellFailure>,
     control: Option<mpsc::Sender<(mpsc::Sender<SessionEvent>, watch::Sender<RunnerLiveness>)>>,
@@ -1561,8 +1568,12 @@ impl AgentRunner for DoorbellRunner {
         let revisions = self.revisions.clone();
         let send_failure = self.send_failure.clone();
         let control = self.control.clone();
+        let mcp_expectation = self.mcp_expectation;
         Box::pin(async move {
-            assert!(context.guest_mcp.is_some());
+            match mcp_expectation {
+                GuestMcpExpectation::Required => assert!(context.guest_mcp.is_some()),
+                GuestMcpExpectation::Absent => assert!(context.guest_mcp.is_none()),
+            }
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
             if let Some(control) = control {
@@ -2857,6 +2868,7 @@ async fn live_flow_plan_reads_valid_output_only_after_run_completed() {
             .with_mcp_host(Arc::new(RecordingMcpHost::default()))
             .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
             .with_runner_for_test(Arc::new(DoorbellRunner {
+                mcp_expectation: GuestMcpExpectation::Absent,
                 revisions,
                 send_failure: Some(DoorbellFailure::StopHeld(
                     Arc::clone(&stop_gate),
@@ -2954,6 +2966,7 @@ async fn live_flow_plan_records_only_failed_event_for_oversized_serial_tail() {
             .with_mcp_host(Arc::new(RecordingMcpHost::default()))
             .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
             .with_runner_for_test(Arc::new(DoorbellRunner {
+                mcp_expectation: GuestMcpExpectation::Absent,
                 revisions,
                 send_failure: Some(DoorbellFailure::OversizedSerialTail),
                 control: Some(control),
@@ -4078,6 +4091,7 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
         .with_mcp_host(Arc::new(RecordingMcpHost::default()))
         .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
         .with_runner_for_test(Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
             revisions,
             send_failure: None,
             control: Some(control),
@@ -4159,6 +4173,7 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
         .with_mcp_host(Arc::new(RecordingMcpHost::default()))
         .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
         .with_runner_for_test(Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
             revisions,
             send_failure: None,
             control: Some(control),
@@ -4240,6 +4255,7 @@ async fn oversized_guest_serial_tail_persists_failure_and_replayed_cause() {
         .with_mcp_host(Arc::new(RecordingMcpHost::default()))
         .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
         .with_runner_for_test(Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
             revisions,
             send_failure: Some(DoorbellFailure::OversizedSerialTail),
             control: Some(control),
@@ -4307,7 +4323,12 @@ async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_dura
     let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
     let services = fixture.services.with_mcp_host(host).with_bus(bus.clone()).with_runner_for_test(
-        Arc::new(DoorbellRunner { revisions, send_failure: None, control: None }),
+        Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
+            revisions,
+            send_failure: None,
+            control: None,
+        }),
     );
     let mut reviewer = request(&fixture.path);
     reviewer.kind = RunKind::Reviewer;
@@ -4416,6 +4437,7 @@ async fn mailbox_mode_write_during_guest_startup_rings_durable_doorbell() {
         .with_bus(bus.clone())
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
         .with_runner_for_test(Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
             revisions,
             send_failure: None,
             control: None,
@@ -6281,6 +6303,7 @@ async fn inbox_poll_failure_fails_running_guest() {
         .with_bus(bus.clone())
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
         .with_runner_for_test(Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
             revisions,
             send_failure: None,
             control: None,
@@ -6323,6 +6346,7 @@ async fn runner_liveness_error_keeps_terminal_observation_failure() {
         .with_bus(bus)
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
         .with_runner_for_test(Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
             revisions,
             send_failure: Some(DoorbellFailure::Permanent(Arc::clone(&attempts))),
             control: Some(control),
@@ -6369,6 +6393,7 @@ async fn subscription_cleanup_failure_retries_and_completes_running_guest() {
         .with_bus(bus.clone())
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
         .with_runner_for_test(Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
             revisions,
             send_failure: None,
             control: Some(control),
@@ -6564,6 +6589,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         .with_mcp_host(host)
         .with_bus(bus.clone())
         .with_runner_for_test(Arc::new(DoorbellRunner {
+            mcp_expectation: GuestMcpExpectation::Required,
             revisions,
             send_failure: send_failure.clone(),
             control: None,

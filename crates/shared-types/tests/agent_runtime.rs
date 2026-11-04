@@ -546,6 +546,12 @@ fn cli_exit_failure_round_trips_with_code_diagnostic_and_relay_cause() {
     failed.failure = Some(RunFailure::AgentCliExited {
         code: 1,
         diagnostic: Some(diagnostic),
+        stderr_tail: Some(
+            shared_types::agent_runtime::CliStderrTail::try_from(
+                "first stderr line\nlast stderr line".to_owned(),
+            )
+            .expect("stderr tail"),
+        ),
         relay_reason: Some(RelayEndReason::Eof),
     });
     let encoded = serde_json::to_value(&failed).expect("typed CLI failure");
@@ -555,6 +561,10 @@ fn cli_exit_failure_round_trips_with_code_diagnostic_and_relay_cause() {
         "workspace routing discovery failed"
     );
     assert_eq!(encoded["failure"]["agentCliExited"]["relayReason"], "eof");
+    assert_eq!(
+        encoded["failure"]["agentCliExited"]["stderrTail"],
+        "first stderr line\nlast stderr line"
+    );
     let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded CLI failure");
     assert_eq!(decoded.failure, failed.failure);
     assert!(CliExitDiagnostic::try_from("x".repeat(MAX_CLI_EXIT_DIAGNOSTIC_BYTES + 1)).is_err());
@@ -651,4 +661,16 @@ fn pool_refusals_match_their_error_codes() {
         })
         .count();
     assert_eq!(matched, 3);
+}
+
+#[test]
+fn cli_stderr_tail_validates_its_boundary_and_rejects_credentials() {
+    use shared_types::agent_runtime::{CliStderrTail, MAX_CLI_STDERR_TAIL_BYTES};
+
+    let text = "x".repeat(MAX_CLI_STDERR_TAIL_BYTES);
+    let tail = CliStderrTail::try_from(text.clone()).expect("bounded tail");
+    assert_eq!(tail.as_str().len(), MAX_CLI_STDERR_TAIL_BYTES);
+    assert!(CliStderrTail::try_from(text + "x").is_err());
+    assert!(CliStderrTail::try_from("Authorization: Bearer secret".to_owned()).is_err());
+    assert!(CliStderrTail::try_from("\u{1b}[31merror".to_owned()).is_err());
 }

@@ -2793,6 +2793,12 @@ fn cli_exit_failure_and_step_round_trip_through_run_store() {
             CliExitDiagnostic::try_from("workspace routing discovery failed".to_owned())
                 .expect("bounded diagnostic"),
         ),
+        stderr_tail: Some(
+            shared_types::agent_runtime::CliStderrTail::try_from(
+                "connection failed\nrequest terminated".to_owned(),
+            )
+            .expect("stderr tail"),
+        ),
         relay_reason: Some(RelayEndReason::Eof),
     };
     failed.run.failure = Some(failure.clone());

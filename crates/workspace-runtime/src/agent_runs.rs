@@ -51,9 +51,9 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunOutputTruncation,
     AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
     AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, BoundedText, CliExitDiagnostic,
-    IsolationClass, MAX_CLI_EXIT_DIAGNOSTIC_BYTES, RelayExitSignal, RunAttempt, RunFailure,
-    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
-    validate_agent_run_repository_path,
+    CliStderrTail, IsolationClass, MAX_CLI_EXIT_DIAGNOSTIC_BYTES, MAX_CLI_STDERR_TAIL_BYTES,
+    RelayExitSignal, RunAttempt, RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition,
+    WorktreeId, validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
@@ -127,7 +127,6 @@ const INBOX_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const MCP_RELAY_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
-const MCP_RELAY_CLEAN_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 const INBOX_OUTPUT_SETTLEMENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
@@ -281,7 +280,8 @@ async fn expired_doorbell_outcome(
             }
         }
     };
-    match tokio::time::timeout(MCP_RELAY_CLEAN_EXIT_GRACE + MCP_RELAY_EXIT_GRACE, settle).await {
+    match tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT + MCP_RELAY_EXIT_GRACE, settle).await
+    {
         Ok(outcome) => outcome,
         Err(_) => {
             if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
@@ -544,6 +544,7 @@ async fn guest_exit_failure(
     Ok(Some(RunFailure::AgentCliExited {
         code: *code,
         diagnostic,
+        stderr_tail: bounded_cli_stderr_tail(&signal.stderr_tail.lock().await)?,
         relay_reason: signal.relay_closed.reason(),
     }))
 }
@@ -727,6 +728,28 @@ fn bounded_cli_diagnostic(text: &str) -> Option<CliExitDiagnostic> {
         return None;
     }
     CliExitDiagnostic::try_from(bounded).ok()
+}
+
+fn bounded_cli_stderr_tail(bytes: &[u8]) -> Result<Option<CliStderrTail>> {
+    let text: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+        .collect();
+    let safe = text.lines().map(redact_tool_text_credentials).collect::<Vec<_>>().join("\n");
+    let mut start = safe.len().saturating_sub(MAX_CLI_STDERR_TAIL_BYTES);
+    while !safe.is_char_boundary(start) {
+        start += 1;
+    }
+    let tail = &safe[start..];
+    if tail.trim().is_empty() {
+        return Ok(None);
+    }
+    CliStderrTail::try_from(tail.to_owned()).map(Some)
+}
+
+#[cfg(feature = "test-support")]
+pub fn bounded_cli_stderr_tail_for_test(bytes: &[u8]) -> Result<Option<CliStderrTail>> {
+    bounded_cli_stderr_tail(bytes)
 }
 
 fn last_turn_failed_message(output: &str) -> Option<CliExitDiagnostic> {
@@ -3976,11 +3999,7 @@ impl RunServices {
                             if !relay_closed(&mcp_host_exit) {
                                 mcp_host_exit.mark(false);
                             } else {
-                                let grace = if result.is_ok() {
-                                    MCP_RELAY_CLEAN_EXIT_GRACE
-                                } else {
-                                    MCP_RELAY_EXIT_GRACE
-                                };
+                                let grace = INBOX_OUTPUT_SETTLEMENT_TIMEOUT;
                                 if let Ok(Err(error)) =
                                     tokio::time::timeout(grace, mcp_handle.terminal_waiter()).await
                                 {
@@ -8079,6 +8098,29 @@ pub async fn validate_runner_output_with_stop_for_test(
     .and_then(|(output, _, _, _)| output)
 }
 
+#[cfg(feature = "test-support")]
+pub async fn validate_runner_output_with_stderr_for_test(
+    run_id: AgentRunId,
+    stream: &mut RunnerOutputStream,
+) -> Result<(AgentRunOutput, Option<CliStderrTail>)> {
+    let stderr_tail = AsyncMutex::new(Vec::new());
+    let (output, _, _, _) = validate_runner_output_until_stop(
+        run_id,
+        stream,
+        false,
+        false,
+        None,
+        OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
+        OutputCapture {
+            stderr_tail: Some(&stderr_tail),
+            diagnostic_signal: None,
+            diagnostic_gate: None,
+        },
+    )
+    .await?;
+    Ok((output?, bounded_cli_stderr_tail(&stderr_tail.into_inner())?))
+}
+
 struct OutputStopSignals<'a> {
     stop: Option<(&'a AtomicBool, &'a Notify)>,
     await_on_interruption: bool,
@@ -8225,6 +8267,18 @@ async fn validate_runner_output_until_stop(
                     &mut stderr_tail_dropped,
                     &mut stderr_partial_line,
                 )?;
+                if let Some(tail) = capture.stderr_tail {
+                    let output = bounded_failed_output(
+                        run_id,
+                        &[],
+                        &stderr_tail,
+                        stderr_tail_dropped,
+                        true,
+                        false,
+                        stderr_tail_dropped > 0 && stderr_partial_line.sensitive(&stderr_tail),
+                    )?;
+                    *tail.lock().await = output.text().as_str().as_bytes().to_vec();
+                }
                 if strict_cli_records
                     && stdout
                         .len()
@@ -8240,9 +8294,6 @@ async fn validate_runner_output_until_stop(
                     .and_then(|length| length.checked_add(chunk.as_slice().len()));
                 if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
                     stderr.extend_from_slice(chunk.as_slice());
-                    if let Some(tail) = capture.stderr_tail {
-                        tail.lock().await.extend_from_slice(chunk.as_slice());
-                    }
                 } else {
                     observe_cause(&mut invalid, Err(AgentRunOutputInvalidCause::StderrBudget));
                 }

@@ -1222,6 +1222,12 @@ async fn headless_detail_reports_guest_exit_diagnostic_and_relay_reason() {
     let failure = RunFailure::AgentCliExited {
         code: GUEST_CLI_FAILURE_EXIT_CODE,
         diagnostic: Some(CliExitDiagnostic::try_from(CLI_EXIT_TEST_DIAGNOSTIC.to_owned()).unwrap()),
+        stderr_tail: Some(
+            shared_types::agent_runtime::CliStderrTail::try_from(
+                "connection failed\nrequest terminated".to_owned(),
+            )
+            .expect("stderr tail"),
+        ),
         relay_reason: Some(RelayEndReason::Eof),
     };
     let mut failed = current.clone();
@@ -1261,6 +1267,7 @@ async fn headless_detail_reports_guest_exit_diagnostic_and_relay_reason() {
     let text = std::str::from_utf8(&output.stdout).unwrap();
     assert!(text.contains(&format!("agent-cli-exited\t{GUEST_CLI_FAILURE_EXIT_CODE}")));
     assert!(text.contains(&format!("diagnostic\t{CLI_EXIT_TEST_DIAGNOSTIC}")));
+    assert!(text.contains("stderr-tail\tconnection failed\\nrequest terminated"));
     assert!(text.contains("relay-end\tEof"));
 }
 

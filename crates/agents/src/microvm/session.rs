@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -108,6 +108,14 @@ const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
 const EGRESS_REQUEST: u8 = 0;
 const EGRESS_CREDIT: u8 = 1;
 const EGRESS_CANCEL: u8 = 2;
+const EGRESS_DUPLEX_DATA: u8 = 3;
+const EGRESS_UPLOAD_CREDIT: u8 = 3;
+const MAX_RETIRED_EGRESS_UPGRADES: usize = 64;
+const EGRESS_UPLOAD_ACK_OVERLAP: usize = 2;
+const MAX_PENDING_EGRESS_UPLOADS: usize = MAX_PENDING_EGRESS_REQUESTS * EGRESS_UPLOAD_ACK_OVERLAP;
+const MAX_EGRESS_DUPLEX_CHUNK_BYTES: usize = 64 * 1024;
+const EGRESS_WEBSOCKET_STATUS: u16 = 101;
+const EGRESS_WEBSOCKET_ACCEPT_BYTES: usize = 28;
 const INVALID_EGRESS_HOST: &str = "<invalid>";
 const EGRESS_OPCODE_BYTES: usize = std::mem::size_of::<u8>();
 const EGRESS_CREDIT_BYTES: usize = std::mem::size_of::<u32>();
@@ -149,6 +157,7 @@ const EGRESS_DENIED_STATUS: u16 = 403;
 const EGRESS_UNAVAILABLE_STATUS: u16 = 503;
 const EGRESS_STREAM_LENGTH: u32 = u32::MAX;
 const EGRESS_CHUNKED_LENGTH: u32 = EGRESS_STREAM_LENGTH - 1;
+const EGRESS_WEBSOCKET_LENGTH: u32 = EGRESS_STREAM_LENGTH - 2;
 const EGRESS_STREAM_DATA: u8 = 1;
 const EGRESS_STREAM_END: u8 = 0;
 const EGRESS_STREAM_FAILED: u8 = 2;
@@ -1546,6 +1555,11 @@ pub enum GatewayEgressBody {
     Complete(Vec<u8>),
     Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
     Chunked(mpsc::Receiver<Result<Option<Vec<u8>>>>),
+    WebSocket {
+        accept: String,
+        sender: mpsc::Sender<Vec<u8>>,
+        receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
+    },
 }
 
 pub enum GatewayEgressVerdict {
@@ -3340,6 +3354,8 @@ async fn monitor(
     let mut stopped = inner.stopped_tx.subscribe();
     let mut requests = tokio::task::JoinSet::new();
     let mut refusals = tokio::task::JoinSet::new();
+    let mut uploads = tokio::task::JoinSet::new();
+    let mut retired_upgrades = VecDeque::new();
     let mut egress_flows: BTreeMap<u64, Arc<EgressFlow>> = BTreeMap::new();
     let mut worktree_scans = tokio::task::JoinSet::new();
     let mut next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
@@ -3364,7 +3380,23 @@ async fn monitor(
             }
             result = requests.join_next(), if !requests.is_empty() => {
                 match result {
-                    Some(Ok((request_id, Ok(())))) => { egress_flows.remove(&request_id); }
+                    Some(Ok((request_id, Ok(())))) => {
+                        if let Some(flow) = egress_flows.remove(&request_id) {
+                            flow.cancelled.send_replace(true);
+                            let upgraded = lock(&flow.duplex, &inner.description.session_id)
+                                .map(|sender| sender.is_some());
+                            match upgraded {
+                                Ok(true) => {
+                                    if retired_upgrades.len() == MAX_RETIRED_EGRESS_UPGRADES {
+                                        retired_upgrades.pop_front();
+                                    }
+                                    retired_upgrades.push_back(request_id);
+                                }
+                                Ok(false) => {}
+                                Err(error) => break Err(error),
+                            }
+                        }
+                    }
                     Some(Ok((_, Err(error @ Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. })))) => {
                         if let Err(event_error) = inner.emit_socket_stalled() {
                             break Err(error.with_cleanup(event_error));
@@ -3372,6 +3404,14 @@ async fn monitor(
                         break Err(error);
                     }
                     Some(Ok((_, Err(error)))) => break Err(error),
+                    Some(Err(error)) => break Err(egress_join_error(Some(error))),
+                    None => break Err(egress_join_error(None)),
+                }
+            }
+            result = uploads.join_next(), if !uploads.is_empty() => {
+                match result {
+                    Some(Ok(Ok(()))) => {}
+                    Some(Ok(Err(error))) => break Err(error),
                     Some(Err(error)) => break Err(egress_join_error(Some(error))),
                     None => break Err(egress_join_error(None)),
                 }
@@ -3420,8 +3460,8 @@ async fn monitor(
                                 requests.len(),
                                 &mut egress_decision_slots,
                             ));
-                        if validation.is_ok() && matches!(frame.payload().first(), Some(&EGRESS_CREDIT) | Some(&EGRESS_CANCEL)) {
-                            accept_egress_control(&mut egress_flows, frame.payload())
+                        if validation.is_ok() && matches!(frame.payload().first(), Some(&EGRESS_CREDIT) | Some(&EGRESS_CANCEL) | Some(&EGRESS_DUPLEX_DATA)) {
+                            accept_egress_control(&inner, &mut egress_flows, &retired_upgrades, &mut uploads, frame.payload())
                         } else if validation.is_ok()
                             && egress_flows.len() < MAX_PENDING_EGRESS_REQUESTS
                             && let Some(decision_slot) = egress_decision_slots.pop()
@@ -3654,6 +3694,9 @@ struct EgressFlow {
     credits: Semaphore,
     cancelled: watch::Sender<bool>,
     decision_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
+    duplex: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    duplex_bytes: AtomicUsize,
+    upload_pending: AtomicBool,
 }
 
 impl EgressFlow {
@@ -3663,6 +3706,9 @@ impl EgressFlow {
             credits: Semaphore::new(credits),
             cancelled,
             decision_slot: Mutex::new(decision_slot),
+            duplex: Mutex::new(None),
+            duplex_bytes: AtomicUsize::new(0),
+            upload_pending: AtomicBool::new(false),
         }
     }
 
@@ -3705,13 +3751,68 @@ fn egress_initial_credit(payload: &[u8]) -> Result<usize> {
     Ok(credits)
 }
 
-fn accept_egress_control(flows: &mut BTreeMap<u64, Arc<EgressFlow>>, payload: &[u8]) -> Result<()> {
+fn accept_egress_control(
+    inner: &Arc<SessionInner>,
+    flows: &mut BTreeMap<u64, Arc<EgressFlow>>,
+    retired_upgrades: &VecDeque<u64>,
+    uploads: &mut tokio::task::JoinSet<Result<()>>,
+    payload: &[u8],
+) -> Result<()> {
     let request_id = payload
         .get(EGRESS_OPCODE_BYTES..EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES)
         .and_then(|bytes| bytes.try_into().ok())
         .map(u64::from_be_bytes)
         .ok_or_else(|| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
     match payload.first() {
+        Some(&EGRESS_DUPLEX_DATA) => {
+            let invalid = || refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol);
+            let data = &payload[EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES..];
+            if data.is_empty() || data.len() > MAX_EGRESS_DUPLEX_CHUNK_BYTES {
+                return Err(invalid());
+            }
+            if retired_upgrades.contains(&request_id) {
+                return Ok(());
+            }
+            let flow = flows.get(&request_id).ok_or_else(invalid)?;
+            let sender =
+                flow.duplex.lock().map_err(|_| invalid())?.as_ref().ok_or_else(invalid)?.clone();
+            flow.duplex_bytes
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| {
+                    total.checked_add(data.len()).filter(|total| *total <= MAX_EGRESS_STREAM_BYTES)
+                })
+                .map_err(|_| invalid())?;
+            if uploads.len() >= MAX_PENDING_EGRESS_UPLOADS
+                || flow.upload_pending.swap(true, Ordering::AcqRel)
+            {
+                return Err(invalid());
+            }
+            let inner = Arc::clone(inner);
+            let flow = Arc::clone(flow);
+            let data = data.to_vec();
+            uploads.spawn(async move {
+                tokio::select! {
+                    biased;
+                    () = flow.cancelled() => return Ok(()),
+                    () = sender.closed() => return Ok(()),
+                    permit = sender.reserve() => {
+                        match permit {
+                            Ok(permit) => { permit.send(data); }
+                            Err(_) => {
+                                send_egress_stream_frame(&inner, request_id,
+                                    vec![EGRESS_STREAM_FAILED], &flow).await?;
+                                flow.cancelled.send_replace(true);
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+                flow.upload_pending.store(false, Ordering::Release);
+                send_egress_stream_frame(&inner, request_id, vec![EGRESS_UPLOAD_CREDIT], &flow)
+                    .await?;
+                Ok(())
+            });
+            Ok(())
+        }
         Some(&EGRESS_CANCEL) if payload.len() == EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES => {
             if let Some(flow) = flows.remove(&request_id) {
                 flow.cancelled.send_replace(true);
@@ -3870,12 +3971,26 @@ async fn send_egress_response(
         }
         Err(_) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
-    let stream_length = if matches!(&body, GatewayEgressBody::Chunked(_)) {
-        EGRESS_CHUNKED_LENGTH
-    } else {
-        EGRESS_STREAM_LENGTH
+    let (body, stream_length, upgrade_accept) = match body {
+        GatewayEgressBody::WebSocket { accept, sender, receiver } => {
+            if status != EGRESS_WEBSOCKET_STATUS
+                || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
+                || !accept
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+            {
+                return Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol));
+            }
+            *lock(&flow.duplex, &inner.description.session_id)? = Some(sender);
+            (GatewayEgressBody::Streaming(receiver), EGRESS_WEBSOCKET_LENGTH, accept.into_bytes())
+        }
+        body @ GatewayEgressBody::Chunked(_) => (body, EGRESS_CHUNKED_LENGTH, Vec::new()),
+        body => (body, EGRESS_STREAM_LENGTH, Vec::new()),
     };
     match body {
+        GatewayEgressBody::WebSocket { .. } => {
+            Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))
+        }
         GatewayEgressBody::Complete(body) => {
             let length = u32::try_from(body.len())
                 .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
@@ -3901,6 +4016,7 @@ async fn send_egress_response(
             let mut first = Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES);
             first.extend_from_slice(&status.to_be_bytes());
             first.extend_from_slice(&stream_length.to_be_bytes());
+            first.extend_from_slice(&upgrade_accept);
             if !send_egress_stream_frame(inner, request_id, first, flow).await? {
                 return Ok(());
             }

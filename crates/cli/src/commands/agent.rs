@@ -124,6 +124,7 @@ const SHOW_COMMAND: &str = "agent.run.show";
 const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
 const AGENT_CLI_EXITED_LABEL: &str = "agent-cli-exited";
 const CLI_EXIT_DIAGNOSTIC_LABEL: &str = "diagnostic";
+const CLI_STDERR_TAIL_LABEL: &str = "stderr-tail";
 const RELAY_END_LABEL: &str = "relay-end";
 const INBOX_RELAY_EXITED_LABEL: &str = "inbox-relay-exited";
 const EGRESS_DENIED_OVERFLOW_LABEL: &str = "egress-denied-overflow";
@@ -1531,11 +1532,15 @@ fn detail_text(detail: &AgentRunDetail) -> String {
         Some(shared_types::agent_runtime::RunFailure::AgentCliExited {
             code,
             diagnostic,
+            stderr_tail,
             relay_reason,
         }) => {
             lines.push(format!("{AGENT_CLI_EXITED_LABEL}\t{code}"));
             if let Some(diagnostic) = diagnostic {
                 lines.push(format!("{CLI_EXIT_DIAGNOSTIC_LABEL}\t{}", field(diagnostic.as_str())));
+            }
+            if let Some(stderr_tail) = stderr_tail {
+                lines.push(format!("{CLI_STDERR_TAIL_LABEL}\t{}", field(stderr_tail.as_str())));
             }
             if let Some(reason) = relay_reason {
                 lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));

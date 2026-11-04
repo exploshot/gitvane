@@ -2981,3 +2981,67 @@ async fn completed_cli_text_session_metadata_is_redacted() {
     .await
     .expect("test operation deadline");
 }
+
+#[tokio::test]
+async fn cli_stderr_tail_survives_exhausted_combined_output_budget() {
+    use workspace_runtime::agent_runs::validate_runner_output_with_stderr_for_test;
+
+    const DECISIVE_STDERR: &[u8] = b"model transport failed after output budget\n";
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender
+        .send(stdout_frame(FIRST_SEQUENCE, &vec![b'x'; MAX_AGENT_RUN_TEXT_BYTES]))
+        .await
+        .expect("fill stdout budget");
+    sender.send(stderr_frame(SECOND_SEQUENCE, DECISIVE_STDERR)).await.expect("late stderr");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        })
+        .await
+        .expect("failed exit");
+    let mut stream = handle.take_output().await.expect("output stream");
+    let (output, tail) = validate_runner_output_with_stderr_for_test(handle.run_id(), &mut stream)
+        .await
+        .expect("failed output and tail");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(
+        tail.expect("decisive stderr tail").as_str().as_bytes(),
+        DECISIVE_STDERR.trim_ascii_end()
+    );
+}
+
+#[tokio::test]
+async fn cli_stderr_tail_masks_credentials_when_their_prefix_was_evicted() {
+    use workspace_runtime::agent_runs::validate_runner_output_with_stderr_for_test;
+
+    const CREDENTIAL_PREFIX: &str = "Authorization: Bearer ";
+    const CREDENTIAL_SUFFIX: &str = "sensitive-credential-suffix";
+    const DECISIVE_STDERR: &str = "model transport closed";
+    let prefix = format!(
+        "{CREDENTIAL_PREFIX}{}",
+        "x".repeat(MAX_AGENT_RUN_TEXT_BYTES - CREDENTIAL_PREFIX.len())
+    );
+    let suffix = format!("{CREDENTIAL_SUFFIX}\n{DECISIVE_STDERR}\n");
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stderr_frame(FIRST_SEQUENCE, prefix.as_bytes())).await.expect("credential prefix");
+    sender
+        .send(stderr_frame(SECOND_SEQUENCE, suffix.as_bytes()))
+        .await
+        .expect("credential suffix and failure");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        })
+        .await
+        .expect("failed exit");
+    let mut stream = handle.take_output().await.expect("output stream");
+    let (output, tail) = validate_runner_output_with_stderr_for_test(handle.run_id(), &mut stream)
+        .await
+        .expect("failed output and tail");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    let tail = tail.expect("stderr tail");
+    assert!(!tail.as_str().contains(CREDENTIAL_SUFFIX));
+    assert!(tail.as_str().ends_with(DECISIVE_STDERR));
+}

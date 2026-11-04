@@ -12238,3 +12238,311 @@ impl GuestTransport for LiveEgressProbeTransport {
 
 #[path = "session_host_rejection.rs"]
 mod host_rejection;
+
+const WEBSOCKET_ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+const WEBSOCKET_STATUS: u16 = 101;
+const WEBSOCKET_LENGTH: u32 = u32::MAX - 2;
+const WEBSOCKET_DATA_OPCODE: u8 = 3;
+
+struct WebSocketGateway {
+    body: Mutex<Option<GatewayEgressBody>>,
+}
+
+impl SessionGateway for WebSocketGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&AccountId>,
+    ) -> Result<Vec<u8>> {
+        Ok(b"websocket capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async move {
+            if request.url == "https://allowed.example.test/" {
+                return Ok(GatewayEgressOutcome {
+                    decisions: Vec::new(),
+                    response: Ok(GatewayEgressResponse {
+                        status: TEST_EGRESS_OK_STATUS,
+                        body: GatewayEgressBody::Complete(b"ok".to_vec()),
+                    }),
+                });
+            }
+            Ok(GatewayEgressOutcome {
+                decisions: vec![GatewayEgressDecision {
+                    host: EgressHost::try_from("chatgpt.com".to_owned())?,
+                    verdict: GatewayEgressVerdict::Allowed {
+                        status: WEBSOCKET_STATUS,
+                        elapsed_ms: TEST_EGRESS_ELAPSED_MS,
+                    },
+                }],
+                response: Ok(GatewayEgressResponse {
+                    status: WEBSOCKET_STATUS,
+                    body: self.body.lock().expect("body").take().expect("one upgrade"),
+                }),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn websocket_egress_relays_duplex_bytes_and_cancels_upstream() {
+    websocket_egress_exchange(false).await;
+}
+
+#[tokio::test]
+async fn websocket_remote_close_tolerates_queued_client_close() {
+    websocket_egress_exchange(true).await;
+}
+
+async fn websocket_egress_exchange(remote_end: bool) {
+    const REQUEST_ID: u64 = 1;
+    const DATA_SEQUENCE: u64 = 2;
+    const CANCEL_SEQUENCE: u64 = 3;
+    const CANCEL_OPCODE: u8 = 2;
+    const STREAM_DATA: u8 = 1;
+    const CHANNEL_CAPACITY: usize = 4;
+    const MASKED_CLIENT_FRAME: &[u8] = b"\x81\x82\x01\x02\x03\x04ik";
+    const SERVER_FRAME: &[u8] = b"\x81\x02ok";
+    let mut fixture = Fixture::new(None);
+    let (upstream, receiver) = mpsc::channel(CHANNEL_CAPACITY);
+    let (sender, mut outbound) = mpsc::channel(CHANNEL_CAPACITY);
+    fixture.gateway_service = Arc::new(WebSocketGateway {
+        body: Mutex::new(Some(GatewayEgressBody::WebSocket {
+            accept: WEBSOCKET_ACCEPT.to_owned(),
+            sender,
+            receiver,
+        })),
+    });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        REQUEST_ID,
+        egress_request_with_credit(
+            "https://chatgpt.com/backend-api/codex/responses",
+            b"websocket capability",
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    let header = wait_for_egress_frames(&replies, REQUEST_ID, 1).await;
+    assert_eq!(header.len(), 1);
+    assert_eq!(
+        header[0],
+        [
+            WEBSOCKET_STATUS.to_be_bytes().as_slice(),
+            WEBSOCKET_LENGTH.to_be_bytes().as_slice(),
+            WEBSOCKET_ACCEPT.as_bytes()
+        ]
+        .concat()
+    );
+    let data = [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), MASKED_CLIENT_FRAME]
+        .concat();
+    queue_egress_frame(&session, &nonce, &frames, &available, DATA_SEQUENCE, data);
+    assert_eq!(
+        tokio::time::timeout(EVENT_WAIT, outbound.recv())
+            .await
+            .expect("outbound deadline")
+            .expect("outbound data"),
+        MASKED_CLIENT_FRAME
+    );
+    let acknowledgement = wait_for_egress_frames(&replies, REQUEST_ID, 2).await;
+    assert_eq!(acknowledgement.len(), 2);
+    assert_eq!(acknowledgement[1], vec![WEBSOCKET_DATA_OPCODE]);
+    upstream.send(Ok(Some(SERVER_FRAME.to_vec()))).await.expect("server data");
+    let received = wait_for_egress_frames(&replies, REQUEST_ID, 3).await;
+    assert_eq!(received.len(), 3);
+    assert_eq!(received[2], [&[STREAM_DATA], SERVER_FRAME].concat());
+    if remote_end {
+        upstream.send(Ok(None)).await.expect("remote EOF");
+        let terminal = wait_for_egress_frames(&replies, REQUEST_ID, 4).await;
+        assert_eq!(terminal.len(), 4);
+        assert_eq!(terminal[3], vec![0]);
+        queue_egress_frame(
+            &session,
+            &nonce,
+            &frames,
+            &available,
+            CANCEL_SEQUENCE,
+            [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), MASKED_CLIENT_FRAME]
+                .concat(),
+        );
+        const FOLLOWUP_SEQUENCE: u64 = 4;
+        queue_egress_frame(
+            &session,
+            &nonce,
+            &frames,
+            &available,
+            FOLLOWUP_SEQUENCE,
+            egress_request_with_credit(
+                "https://allowed.example.test/",
+                b"websocket capability",
+                TEST_EGRESS_MAILBOX_CREDITS,
+            ),
+        );
+        let followup = wait_for_egress_frames(&replies, FOLLOWUP_SEQUENCE, 1).await;
+        assert_eq!(followup.len(), 1);
+        assert_eq!(&followup[0][..2], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+        session.stop(STOP_GRACE).await.expect("stop after late close");
+        return;
+    }
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        CANCEL_SEQUENCE,
+        [&[CANCEL_OPCODE], REQUEST_ID.to_be_bytes().as_slice()].concat(),
+    );
+    tokio::time::timeout(EVENT_WAIT, upstream.closed()).await.expect("upstream cancelled");
+    assert_eq!(
+        tokio::time::timeout(EVENT_WAIT, outbound.recv()).await.expect("outbound cancelled"),
+        None
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn websocket_data_without_an_upgraded_request_is_refused() {
+    const REQUEST_ID: u64 = 1;
+    let fixture = Fixture::new(None);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        REQUEST_ID,
+        [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), b"data"].concat(),
+    );
+    let mut population = 0;
+    let exit = tokio::time::timeout(EVENT_WAIT, async {
+        while let Some(event) = events.recv().await {
+            population += 1;
+            if let SessionEvent::Exited { outcome, .. } = event {
+                return outcome;
+            }
+        }
+        panic!("terminal event missing");
+    })
+    .await
+    .expect("refusal deadline");
+    assert!(population > 0);
+    assert!(matches!(exit, GuestExit::HostRejected { .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn websocket_upload_backpressure_preserves_peer_requests_and_cancellation() {
+    const REQUEST_ID: u64 = 1;
+    const UPLOAD_SEQUENCE: u64 = 2;
+    const PEER_SEQUENCE: u64 = 3;
+    const CANCEL_SEQUENCE: u64 = 4;
+    const CHANNEL_CAPACITY: usize = 1;
+    const CANCEL_OPCODE: u8 = 2;
+    let mut fixture = Fixture::new(None);
+    let (upstream, receiver) = mpsc::channel(CHANNEL_CAPACITY);
+    let (sender, mut outbound) = mpsc::channel(CHANNEL_CAPACITY);
+    sender.try_send(b"pending upstream write".to_vec()).expect("fill upload queue");
+    fixture.gateway_service = Arc::new(WebSocketGateway {
+        body: Mutex::new(Some(GatewayEgressBody::WebSocket {
+            accept: WEBSOCKET_ACCEPT.to_owned(),
+            sender,
+            receiver,
+        })),
+    });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        REQUEST_ID,
+        egress_request_with_credit(
+            "https://chatgpt.com/backend-api/codex/responses",
+            b"websocket capability",
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    assert_eq!(wait_for_egress_frames(&replies, REQUEST_ID, 1).await.len(), 1);
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        UPLOAD_SEQUENCE,
+        [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), b"blocked upload"].concat(),
+    );
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        PEER_SEQUENCE,
+        egress_request_with_credit(
+            "https://allowed.example.test/",
+            b"websocket capability",
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    let peer = wait_for_egress_frames(&replies, PEER_SEQUENCE, 1).await;
+    assert_eq!(peer.len(), 1);
+    assert_eq!(&peer[0][..2], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        CANCEL_SEQUENCE,
+        [&[CANCEL_OPCODE], REQUEST_ID.to_be_bytes().as_slice()].concat(),
+    );
+    tokio::time::timeout(EVENT_WAIT, upstream.closed()).await.expect("upstream cancelled");
+    assert_eq!(outbound.recv().await.expect("initial queued upload"), b"pending upstream write");
+    assert_eq!(
+        tokio::time::timeout(EVENT_WAIT, outbound.recv()).await.expect("upload cancelled"),
+        None
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
+}

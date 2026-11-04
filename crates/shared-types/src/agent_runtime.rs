@@ -274,6 +274,7 @@ pub enum WorktreeDisposition {
 }
 
 pub const MAX_CLI_EXIT_DIAGNOSTIC_BYTES: usize = 512;
+pub const MAX_CLI_STDERR_TAIL_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(try_from = "String", into = "String")]
@@ -299,6 +300,34 @@ impl TryFrom<String> for CliExitDiagnostic {
 
 impl From<CliExitDiagnostic> for String {
     fn from(value: CliExitDiagnostic) -> Self {
+        value.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(transparent)]
+pub struct CliStderrTail(String);
+
+impl CliStderrTail {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CliStderrTail {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if !valid_tool_text(&value, MAX_CLI_STDERR_TAIL_BYTES, false) {
+            return Err(invalid_request());
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<CliStderrTail> for String {
+    fn from(value: CliStderrTail) -> Self {
         value.0
     }
 }
@@ -397,6 +426,8 @@ pub enum RunFailure {
     AgentCliExited {
         code: i32,
         diagnostic: Option<CliExitDiagnostic>,
+        #[serde(rename = "stderrTail")]
+        stderr_tail: Option<CliStderrTail>,
         #[serde(rename = "relayReason")]
         relay_reason: Option<RelayEndReason>,
     },

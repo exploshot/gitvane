@@ -1755,37 +1755,149 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertEqual(forwarded[0]['account_id'], account)
                 self.assertEqual(forwarded[0]['url'], 'https://auth.openai.com/oauth/token')
 
-    def test_websocket_upgrade_is_refused_without_contacting_host(self):
+    def test_websocket_upgrade_relays_masked_frames_in_both_directions(self):
         account = '22222222-2222-2222-2222-222222222222'
+        key = 'dGhlIHNhbXBsZSBub25jZQ=='
+        accept = b's3pPLMBiTxaQ9kYGzzhZRbK+xOo='
+        client_frame = b'\x81\x82abcd\x09\x0b'
+        server_frame = b'\x81\x02ok'
+        forwarded = []
         with tempfile.TemporaryDirectory() as directory:
-            absent = str(Path(directory) / 'absent.sock')
-            with module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+                def answer():
+                    with listener.accept()[0] as channel:
+                        channel.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+                        forwarded.append(json.loads(module.read_message(channel)))
+                        module.write_message(channel, struct.pack('>HI',
+                            module.HTTP_SWITCHING_PROTOCOLS, module.WEBSOCKET_LENGTH) + accept)
+                        forwarded.append(module.read_message(channel))
+                        module.write_message(channel, bytes((module.STREAM_DATA,)) + server_frame)
+                        module.write_message(channel, bytes((module.STREAM_END,)))
+
+                host = threading.Thread(target=answer)
                 worker = threading.Thread(target=server.serve_forever)
+                host.start()
                 worker.start()
                 try:
-                    with mock.patch.object(module, 'SOCKET_PATH', absent):
-                        def upgrade(path):
-                            client = http.client.HTTPConnection(
-                                module.HTTP_HOST, server.server_port, timeout=1)
-                            client.request('GET', path,
-                                           headers={'Connection': 'Upgrade',
-                                                    'Upgrade': 'websocket',
-                                                    'Sec-WebSocket-Version': '13',
-                                                    'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
-                            response = client.getresponse()
-                            response.read()
-                            client.close()
-                            return response.status
-
-                        self.assertEqual(upgrade(f'/chatgpt/{account}/backend-api/codex/responses'),
-                                         module.HTTP_UPGRADE_REQUIRED)
-                        self.assertEqual(upgrade(f'/chatgpt/{account}/backend-api/other'),
-                                         module.HTTP_UPGRADE_REQUIRED)
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            socket.create_connection(server.server_address,
+                                                     timeout=HTTP_FIXTURE_DEADLINE_SECONDS) as client:
+                        client.sendall((f'GET /chatgpt/{account}/backend-api/codex/responses HTTP/1.1\r\n'
+                            f'Host: localhost\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n'
+                            f'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n'
+                            'OpenAI-Beta: responses_websockets=2026-02-06\r\n\r\n').encode())
+                        response = client.makefile('rb')
+                        self.assertIn(b'101', response.readline())
+                        headers = []
+                        while True:
+                            line = response.readline()
+                            if line == b'\r\n':
+                                break
+                            self.assertTrue(line)
+                            headers.append(line)
+                        self.assertIn(b'Sec-WebSocket-Accept: ' + accept + b'\r\n', headers)
+                        client.sendall(client_frame)
+                        self.assertEqual(response.read(len(server_frame)), server_frame)
+                        response.close()
                 finally:
                     server.shutdown()
-                    worker.join(1)
-                self.assertFalse(worker.is_alive())
-                self.assertFalse(Path(absent).exists())
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                self.assertFalse(host.is_alive())
+                self.assertEqual(len(forwarded), 2)
+                self.assertEqual(forwarded[0]['url'], 'https://chatgpt.com/backend-api/codex/responses')
+                self.assertIn(['upgrade', 'websocket'], forwarded[0]['headers'])
+                self.assertIn(['openai-beta', 'responses_websockets=2026-02-06'],
+                              forwarded[0]['headers'])
+                self.assertEqual(forwarded[1], client_frame)
+
+    def test_websocket_upgrade_rejects_unapproved_route_without_contacting_host(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        with module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port, timeout=1)
+                client.request('GET', f'/chatgpt/{account}/backend-api/other',
+                               headers={'Connection': 'Upgrade', 'Upgrade': 'websocket',
+                                        'Sec-WebSocket-Version': '13',
+                                        'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
+                response = client.getresponse()
+                self.assertEqual(response.status, module.HTTP_BAD_REQUEST)
+                response.read()
+                client.close()
+            finally:
+                server.shutdown()
+                worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+    def test_websocket_bridge_upload_preserves_request_identity_and_chunk_bound(self):
+        host, remote = socket.socketpair()
+        with host, remote:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            sequence, _mailbox = bridge.submit(b'{}')
+            module.read_message(remote)
+            bridge.upload(sequence, b'client-frame')
+            frame = module.read_message(remote)
+            self.assertEqual(frame[:66], bytes((module.PROTOCOL_VERSION, module.EGRESS_CHANNEL)) + IDENTITY)
+            self.assertEqual(frame[module.HEADER_BYTES:], bytes((module.EGRESS_DUPLEX_DATA,)) +
+                             struct.pack('>Q', sequence) + b'client-frame')
+            with self.assertRaises(ValueError):
+                bridge.upload(sequence, bytes(module.DUPLEX_CHUNK_BYTES + 1))
+            with self.assertRaises(ValueError):
+                bridge.upload(sequence + 1, b'unowned')
+
+    def test_websocket_shutdown_tolerates_closed_socket_and_propagates_other_errors(self):
+        stream = mock.Mock()
+        closed = 0
+        for error_number in (module.errno.ENOTCONN, module.errno.EBADF):
+            stream.shutdown.side_effect = OSError(error_number, 'already closed')
+            module.shutdown_duplex(stream)
+            closed += 1
+        self.assertGreater(closed, 0)
+        self.assertEqual(stream.shutdown.call_count, closed)
+        stream.shutdown.side_effect = OSError(module.errno.EIO, 'unexpected failure')
+        with self.assertRaises(OSError) as raised:
+            module.shutdown_duplex(stream)
+        self.assertEqual(raised.exception.errno, module.errno.EIO)
+
+    def test_websocket_upload_credit_bounds_inflight_guest_frames(self):
+        server, client = socket.socketpair()
+        with server, client:
+            client.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+            server.settimeout(SOCKET_TIMEOUT_SECONDS)
+            mailbox = module.ReplyMailbox()
+            bridge = mock.Mock()
+            bridge.upload.side_effect = lambda _sequence, _data: uploaded.set()
+            uploaded = threading.Event()
+            handshake = struct.pack('>HI', module.HTTP_SWITCHING_PROTOCOLS,
+                                    module.WEBSOCKET_LENGTH) + b's3pPLMBiTxaQ9kYGzzhZRbK+xOo='
+            worker = threading.Thread(target=module.serve_duplex_client,
+                                      args=(server, bridge, 1, mailbox, handshake))
+            worker.start()
+            try:
+                self.assertEqual(module.read_message(client), handshake)
+                self.assertFalse(uploaded.wait(SOCKET_TIMEOUT_SECONDS * 2))
+                module.write_message(client, b'first')
+                self.assertTrue(uploaded.wait(HTTP_FIXTURE_DEADLINE_SECONDS))
+                uploaded.clear()
+                module.write_message(client, b'second')
+                self.assertFalse(uploaded.wait(SOCKET_TIMEOUT_SECONDS))
+                mailbox.deliver(bytes((module.STREAM_UPLOAD_CREDIT,)))
+                self.assertTrue(uploaded.wait(HTTP_FIXTURE_DEADLINE_SECONDS))
+                self.assertEqual(bridge.upload.call_args_list,
+                                 [mock.call(1, b'first'), mock.call(1, b'second')])
+                mailbox.deliver(bytes((module.STREAM_END,)))
+                self.assertEqual(module.read_message(client), bytes((module.STREAM_END,)))
+            finally:
+                mailbox.deliver(bytes((module.STREAM_END,)))
+                worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+            self.assertFalse(worker.is_alive())
 
     def test_stream_response_requires_true_json_field(self):
         bodies = [
@@ -1912,8 +2024,7 @@ class GuestEgressTests(unittest.TestCase):
         calls = [node for node in methods if isinstance(node, ast.Call) and
                  isinstance(node.func, ast.Attribute) and node.func.attr == 'send_error']
         self.assertGreaterEqual(len(calls), 3)
-        names = {'HTTP_BAD_REQUEST', 'HTTP_REQUEST_TOO_LARGE', 'HTTP_SERVICE_UNAVAILABLE',
-                 'HTTP_UPGRADE_REQUIRED'}
+        names = {'HTTP_BAD_REQUEST', 'HTTP_REQUEST_TOO_LARGE', 'HTTP_SERVICE_UNAVAILABLE'}
         self.assertEqual({call.args[0].id for call in calls
                           if len(call.args) == 1 and isinstance(call.args[0], ast.Name)}, names)
         self.assertTrue(all(len(call.args) == 1 and isinstance(call.args[0], ast.Name)

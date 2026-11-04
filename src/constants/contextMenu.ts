@@ -87,6 +87,7 @@ export const CONTEXT_MENU_COPY = {
     resetCurrentBranchHard: 'Reset current branch to this commit (hard)',
     editCommitMessage: 'Edit commit message',
     revertCommit: 'Revert commit',
+    cherryPick: 'Cherry-pick',
     dropCommit: 'Drop commit',
     moveCommitDown: 'Move commit down',
     rebaseInteractiveFromHere: 'Rebase interactively from here…',

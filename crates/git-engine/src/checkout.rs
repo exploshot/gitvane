@@ -208,6 +208,7 @@ pub(crate) fn delete_branch_after_worktree_removal(
     repo_path: &str,
     request: &BranchDeleteRequest,
     _reservation_lock: &std::fs::File,
+    #[cfg(unix)] checkout: &Path,
     #[cfg(unix)] recovery: &crate::merge_cleanup::MergeCleanupRecovery,
 ) -> Result<(), Error> {
     validate_branch_name(&request.branch_name)?;
@@ -223,16 +224,24 @@ pub(crate) fn delete_branch_after_worktree_removal(
         &repo,
         request,
         #[cfg(unix)]
-        Some(recovery),
+        Some(WorktreeRemovalContext { checkout, recovery }),
     )
+}
+
+#[cfg(unix)]
+struct WorktreeRemovalContext<'a> {
+    checkout: &'a Path,
+    recovery: &'a crate::merge_cleanup::MergeCleanupRecovery,
 }
 
 fn delete_branch_internal(
     repo_path: &str,
     repo: &Repository,
     request: &BranchDeleteRequest,
-    #[cfg(unix)] recovery: Option<&crate::merge_cleanup::MergeCleanupRecovery>,
+    #[cfg(unix)] removal: Option<WorktreeRemovalContext<'_>>,
 ) -> Result<(), Error> {
+    #[cfg(unix)]
+    let recovery = removal.as_ref().map(|context| context.recovery);
     let mut branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             Error::GitRefNotFound {
@@ -272,6 +281,18 @@ fn delete_branch_internal(
         let worktrees = list_worktrees(repo_path)?;
         for worktree in &worktrees {
             if let Some(reason) = &worktree.unavailable_reason {
+                #[cfg(unix)]
+                if *reason == shared_types::WorktreeUnavailableReason::InvalidRepository
+                    && let Some(context) = &removal
+                    && crate::worktrees::cleanup_admin_reservation_is_unrelated(
+                        repo,
+                        Path::new(&worktree.path),
+                        context.checkout,
+                        &request.branch_name,
+                    )?
+                {
+                    continue;
+                }
                 #[cfg(unix)]
                 if recovery.is_some()
                     && worktree

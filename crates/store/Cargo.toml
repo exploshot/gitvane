@@ -15,6 +15,7 @@ test-support = []
 test-fixtures = []
 
 [dependencies]
+git-engine = { workspace = true }
 serde = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
@@ -36,6 +37,7 @@ tokio = { workspace = true, features = ["sync", "time", "net"] }
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
+git2 = { workspace = true }
 store = { path = ".", features = ["test-fixtures", "test-support"] }
 redb = { workspace = true }
 shared-errors = { workspace = true }

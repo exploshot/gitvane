@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::{Arc, Barrier};
 
 use diesel::connection::SimpleConnection;
@@ -25,7 +26,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000127";
+const LATEST_VERSION: &str = "00000000000128";
 const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
@@ -303,6 +304,8 @@ const ARTIFACT_TABLE: &str = "agent_artifacts";
 const RECOVERY_FUTURE_MS: i64 = i64::MAX / 2;
 const SINGLE_ORPHAN_SCAN_BATCH: u32 = 1;
 const ARTIFACT_ID_HEX_BYTES: usize = 32;
+const ORPHAN_SCAN_NOISE_ENTRIES: usize = 8;
+const UNEXPIRED_ORPHAN_SCAN_MS: i64 = 100;
 const WAITING_RESET_AT_MS: i64 = 100;
 const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const SESSION_WAKE_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -2051,36 +2054,92 @@ fn orphan_scan_cursor_survives_restart_and_limits_entries_per_sweep() {
     let root = directory.path().join("agent-artifacts");
     let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
     runtime
-        .block_on(store.sweep_agent_retention(directory.path(), policy, 100, 1))
+        .block_on(store.sweep_agent_retention(
+            directory.path(),
+            policy,
+            UNEXPIRED_ORPHAN_SCAN_MS,
+            SINGLE_ORPHAN_SCAN_BATCH,
+        ))
         .expect("create artifact root");
-    for index in 0..8 {
+    for index in 0..ORPHAN_SCAN_NOISE_ENTRIES {
         std::fs::write(root.join(format!("ignored-{index}")), b"noise").expect("noise");
     }
-    let orphan = root.join("e".repeat(32));
+    let orphan = root.join("e".repeat(ARTIFACT_ID_HEX_BYTES));
     std::fs::write(&orphan, HISTORY_ARTIFACT_BYTES).expect("orphan");
+    let entries = std::fs::read_dir(&root)
+        .expect("artifact directory")
+        .map(|entry| entry.expect("artifact entry").path())
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), ORPHAN_SCAN_NOISE_ENTRIES + 1);
     let first = runtime
-        .block_on(store.sweep_agent_retention(directory.path(), policy, RECOVERY_FUTURE_MS, 1))
+        .block_on(store.sweep_agent_retention(
+            directory.path(),
+            policy,
+            UNEXPIRED_ORPHAN_SCAN_MS,
+            SINGLE_ORPHAN_SCAN_BATCH,
+        ))
         .expect("bounded sweep");
     assert!(first.has_more);
     assert!(orphan.exists());
     let cursor = directory.path().join(".agent-artifact-orphan-scan-cursor");
     assert!(cursor.is_file());
+    let first_offset =
+        std::fs::read_to_string(&cursor).expect("persisted cursor").parse::<i64>().expect("offset");
+    assert!(first_offset > 0);
+    let mut offsets = BTreeSet::from([first_offset]);
     runtime.block_on(store.close()).expect("close owner");
     let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
+    for _ in 1..entries.len() {
+        let resumed = runtime
+            .block_on(reopened.sweep_agent_retention(
+                directory.path(),
+                policy,
+                UNEXPIRED_ORPHAN_SCAN_MS,
+                SINGLE_ORPHAN_SCAN_BATCH,
+            ))
+            .expect("resume unexpired scan");
+        assert!(resumed.has_more);
+        let offset = std::fs::read_to_string(&cursor)
+            .expect("resumed cursor")
+            .parse::<i64>()
+            .expect("offset");
+        assert!(offset > 0);
+        assert!(offsets.insert(offset), "cursor must advance after reopening");
+    }
+    assert_eq!(offsets.len(), entries.len());
+    let exhausted = runtime
+        .block_on(reopened.sweep_agent_retention(
+            directory.path(),
+            policy,
+            UNEXPIRED_ORPHAN_SCAN_MS,
+            SINGLE_ORPHAN_SCAN_BATCH,
+        ))
+        .expect("finish unexpired scan");
+    assert!(!exhausted.has_more);
+    assert_eq!(std::fs::read_to_string(&cursor).expect("reset cursor"), "0");
+    assert!(entries.iter().all(|entry| entry.is_file()));
     let mut sweeps = 0;
-    while orphan.exists() && sweeps < 32 {
+    while orphan.exists() && sweeps < entries.len() {
         runtime
             .block_on(reopened.sweep_agent_retention(
                 directory.path(),
                 policy,
                 RECOVERY_FUTURE_MS,
-                1,
+                SINGLE_ORPHAN_SCAN_BATCH,
             ))
             .expect("resume bounded sweep");
         sweeps += 1;
     }
     assert!(sweeps > 0);
     assert!(!orphan.exists());
+    let remaining = std::fs::read_dir(&root)
+        .expect("retained noise")
+        .collect::<std::io::Result<Vec<_>>>()
+        .expect("retained entries");
+    assert_eq!(remaining.len(), ORPHAN_SCAN_NOISE_ENTRIES);
+    for index in 0..ORPHAN_SCAN_NOISE_ENTRIES {
+        assert_eq!(std::fs::read(root.join(format!("ignored-{index}"))).expect("noise"), b"noise");
+    }
 }
 
 #[test]

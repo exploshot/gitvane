@@ -160,6 +160,7 @@ pub enum ReadOperation {
     StructuralMergePaths {},
     RebaseRecoveries {},
     NativeRebaseInProgress {},
+    CherryPickInProgress {},
     PreviewBranchIntegration {
         source_ref: String,
         target_ref: Option<String>,
@@ -343,6 +344,7 @@ pub enum ReadResult {
     StructuralMergePaths(Vec<String>),
     RebaseRecoveries(RebaseRecoveryListing),
     NativeRebaseInProgress(bool),
+    CherryPickInProgress(bool),
     PreviewBranchIntegration(BranchIntegrationPreview),
     PreviewBranchIntegrationUndo(()),
     BranchIntegrationSessions(Vec<BranchIntegrationSession>),
@@ -429,6 +431,7 @@ impl ReadOperation {
             Self::StructuralMergePaths { .. } => "structurally_resolved_merge_paths",
             Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
             Self::NativeRebaseInProgress { .. } => "native_rebase_in_progress",
+            Self::CherryPickInProgress { .. } => "cherry_pick_in_progress",
             Self::PreviewBranchIntegration { .. } => "preview_branch_integration",
             Self::PreviewBranchIntegrationUndo { .. } => "preview_branch_integration_undo",
             Self::BranchIntegrationSessions { .. } => "list_branch_integration_sessions",
@@ -509,6 +512,7 @@ impl ReadOperation {
             Self::StructuralMergePaths { .. } => GitOperationKind::Read,
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
             Self::NativeRebaseInProgress { .. } => GitOperationKind::Read,
+            Self::CherryPickInProgress { .. } => GitOperationKind::Read,
             Self::PreviewBranchIntegration { .. }
             | Self::PreviewBranchIntegrationUndo { .. }
             | Self::BranchIntegrationSessions { .. }
@@ -585,6 +589,7 @@ impl ReadResult {
         into_structural_merge_paths => StructuralMergePaths: Vec<String>,
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
         into_native_rebase_in_progress => NativeRebaseInProgress: bool,
+        into_cherry_pick_in_progress => CherryPickInProgress: bool,
         into_preview_branch_integration => PreviewBranchIntegration: BranchIntegrationPreview,
         into_preview_branch_integration_undo => PreviewBranchIntegrationUndo: (),
         into_branch_integration_sessions => BranchIntegrationSessions: Vec<BranchIntegrationSession>,
@@ -677,6 +682,7 @@ impl ReadResult {
                 | (Self::StructuralMergePaths(_), ReadOperation::StructuralMergePaths { .. })
                 | (Self::RebaseRecoveries(_), ReadOperation::RebaseRecoveries { .. })
                 | (Self::NativeRebaseInProgress(_), ReadOperation::NativeRebaseInProgress { .. })
+                | (Self::CherryPickInProgress(_), ReadOperation::CherryPickInProgress { .. })
                 | (
                     Self::PreviewBranchIntegration(_),
                     ReadOperation::PreviewBranchIntegration { .. }
@@ -1220,6 +1226,9 @@ fn dispatch_read(
         }
         ReadOperation::NativeRebaseInProgress {} => {
             git_engine::native_rebase_in_progress(path).map(ReadResult::NativeRebaseInProgress)
+        }
+        ReadOperation::CherryPickInProgress {} => {
+            git_engine::cherry_pick_in_progress(path).map(ReadResult::CherryPickInProgress)
         }
         ReadOperation::PreviewBranchIntegration { source_ref, target_ref } => {
             crate::branch_integration::preview_branch_integration_scoped_impl(

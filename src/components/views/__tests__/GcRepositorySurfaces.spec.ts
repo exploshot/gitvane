@@ -19,6 +19,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 
 const commands = vi.hoisted(() => ({
+  cherryPickInProgress: vi.fn(),
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(),
@@ -30,6 +31,7 @@ enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.cherryPickInProgress.mockResolvedValue({ status: 'ok', data: false })
   commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
   commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [] })

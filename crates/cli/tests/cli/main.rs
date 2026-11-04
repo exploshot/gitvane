@@ -32,6 +32,8 @@ mod branch_integration;
 mod changelog;
 #[path = "../checkout.rs"]
 mod checkout;
+#[path = "../cherry_pick.rs"]
+mod cherry_pick;
 #[path = "../ci_insights.rs"]
 mod ci_insights;
 #[path = "../cli.rs"]
@@ -58,6 +60,8 @@ mod diff_git_parity;
 mod diff_layout_settings;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
+#[path = "../fetch.rs"]
+mod fetch;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../file_open_reveal.rs"]

@@ -17,9 +17,9 @@ use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
 use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
-    LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy, LocalPullRequestId,
-    LocalPullRequestRevisionOid, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
-    RunLocalChecksOutcome, RunLocalChecksRequest,
+    LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
+    LocalPullRequestId, LocalPullRequestRevisionOid, MergeLocalPullRequestOutcome,
+    MergeLocalPullRequestRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 
 use tokio::sync::watch;
@@ -37,7 +37,9 @@ use crate::local_agent_review::{
     LocalReviewer, complete_local_agent_review, complete_local_agent_review_with_repository_scope,
     prepare_local_agent_review,
 };
-use crate::local_checks::{LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate};
+use crate::local_checks::{
+    LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate, bounded_reason,
+};
 use crate::local_review_quality;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
@@ -57,6 +59,20 @@ const FLOW_GUEST_TAIL_BYTES: usize = 4096;
 const FAILURE_STEP_LABEL: &str = "; failedStep=";
 const RECORDED_FAILURE_LABEL: &str = "; recordedFailure=";
 const GUEST_TAIL_LABEL: &str = "\nGuest tail: ";
+
+fn check_failure_line(check: &LocalCheckResult) -> Option<String> {
+    let status = match &check.status {
+        LocalCheckStatus::Passed => return None,
+        LocalCheckStatus::LaunchFailed { reason } => {
+            LocalCheckStatus::LaunchFailed { reason: bounded_reason(reason) }
+        }
+        LocalCheckStatus::Unavailable { reason } => {
+            LocalCheckStatus::Unavailable { reason: bounded_reason(reason) }
+        }
+        status => status.clone(),
+    };
+    Some(format!("{}: {status:?}", check.name))
+}
 
 fn untrusted_prompt_data(value: &str) -> String {
     serde_json::Value::String(value.to_owned()).to_string()
@@ -1213,10 +1229,11 @@ impl LiveFlowRunner {
                 .await?
             {
                 RunLocalChecksOutcome::Started { run } => {
+                    gates.push(format!("{:?}", run.verdict));
                     if run.verdict != LocalCheckVerdict::Green {
                         result.outcome = OUTCOME_FAILED.to_owned();
+                        gates.extend(run.checks.iter().filter_map(check_failure_line));
                     }
-                    gates.push(format!("{:?}", run.verdict));
                 }
                 RunLocalChecksOutcome::Refused { reason } => {
                     result.outcome = OUTCOME_FAILED.to_owned();

@@ -2002,7 +2002,7 @@ fn append_excerpt(output: &mut String, text: &str) {
     }
 }
 
-fn bounded_reason(reason: &str) -> String {
+pub(crate) fn bounded_reason(reason: &str) -> String {
     let max = shared_types::MAX_LOCAL_CHECK_FAILURE_REASON_BYTES;
     if reason.len() <= max {
         return reason.to_owned();

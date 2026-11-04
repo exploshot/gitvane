@@ -33,7 +33,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, watch};
-use workspace_runtime::flow_execution::FlowProgress;
+use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::local_checks::{
     BackendGuest, LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate,
     ReviewDependencySources, WorktreeDirectoryIdentity, classify_wait, finish_check,
@@ -79,6 +80,19 @@ const CARGO_NET_OFFLINE_ENV: &str = "CARGO_NET_OFFLINE";
 const CARGO_NETWORK_ENABLED: &str = "false";
 const CANCELLED_EVENT_OUTPUT: &[u8] = b"guest lint started\n";
 const UNSUPPORTED_PROGRAM_CASES: usize = 2;
+const FLOW_FAILED_CHECK: &str = "flow-proof";
+const FLOW_PASSED_CHECK: &str = "passing-check";
+const FLOW_SINGLE_CHECK_FLOOR: usize = 1;
+const FLOW_MIXED_CHECK_FLOOR: usize = 2;
+const FLOW_GATE_VERSION: u32 = 1;
+const FLOW_GATE_TIME: i64 = 1;
+const FLOW_GATE_WORKERS: usize = 1;
+const FLOW_GATE_TARGET: &str = "HEAD";
+const FLOW_GATE_FAILED: &str = "failed";
+const FLOW_GATE_LABEL: &str = "check diagnostics";
+const FLOW_CHECK_OUTPUT_COMMAND: &str = "printf 'check output\\n'";
+const FLOW_REASON_CHARACTER: char = '界';
+const FLOW_REASON_PREFIX: &str = "launch refused: ";
 
 #[tokio::test]
 async fn saved_check_programs_match_production_guest_resolution() {
@@ -1772,6 +1786,243 @@ async fn run_suite(
         RunLocalChecksOutcome::Started { run } => Ok(run),
         RunLocalChecksOutcome::Refused { reason } => panic!("unexpected refusal: {reason:?}"),
     }
+}
+
+struct RefusedReasonGuest {
+    reason: String,
+}
+
+impl LocalCheckGuest for RefusedReasonGuest {
+    fn program_path(&self, program: &str) -> Option<PathBuf> {
+        (program == "sh").then(|| PathBuf::from(GUEST_PROGRAM))
+    }
+
+    fn backend(
+        &self,
+        _worktree_directory: Arc<File>,
+    ) -> Result<Arc<dyn ContainedWorkerBackend>, Error> {
+        Err(Error::Validation { reason: self.reason.clone() })
+    }
+}
+
+async fn failing_flow_gate(
+    mut fixture: Fixture,
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Arc<dyn LocalCheckGuest>,
+    check_floor: usize,
+) -> (FlowNodeResult, LocalCheckRun) {
+    let base = fixture.head_oid.clone();
+    fixture.commit_all();
+    let repository_path = fixture.path().to_str().expect("repository path").to_owned();
+    let created = git_engine::create_local_pull_request(
+        &repository_path,
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse(PR_ID).expect("pull request id"),
+            title: FLOW_GATE_LABEL.to_owned(),
+            base,
+            head: fixture.head_oid.clone(),
+        },
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .expect("create gate pull request");
+    assert!(matches!(created, git_engine::CreateLocalPullRequestOutcome::Created(_)));
+    let data = tempfile::tempdir().expect("gate store directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("gate store"));
+    let common = git_engine::repository_identity(&repository_path).expect("repository identity");
+    let identity = LocalRepositoryIdentity::new(common.to_str().expect("common path"));
+    for definition in definitions {
+        store.put_local_check_definition(identity.clone(), definition).await.expect("definition");
+    }
+    let definitions = store.list_local_check_definitions(identity).await.expect("definitions");
+    assert!(definitions.len() >= check_floor);
+    let run =
+        run_suite(&repository_path, PR_ID, &fixture.head_oid, definitions, Some(guest.as_ref()))
+            .await
+            .expect("probe check statuses");
+    assert!(run.checks.len() >= check_floor);
+    assert!(
+        run.checks.iter().filter(|check| check.status != LocalCheckStatus::Passed).count()
+            >= FLOW_SINGLE_CHECK_FLOOR
+    );
+    let services = workspace_runtime::agent_runs::RunServices::new(
+        Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+        Arc::clone(&store),
+        workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("gate scheduler"),
+        Arc::new(
+            agents::LeaseService::new(
+                FLOW_GATE_WORKERS,
+                Arc::new(agents::SystemLeaseClock::default()),
+            )
+            .expect("gate leases"),
+        ),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
+    )
+    .expect("gate run services");
+    let runner = LiveFlowRunner::new(Arc::new(services), store, Some(guest));
+    let mut execution = flow_execution::start(
+        PR_ID.to_owned(),
+        FLOW_GATE_VERSION,
+        workspace_runtime::flows::built_in_definition(),
+        shared_types::flow::FlowPackage {
+            repository_path,
+            title: FLOW_GATE_LABEL.to_owned(),
+            brief: FLOW_GATE_LABEL.to_owned(),
+            target_branch: FLOW_GATE_TARGET.to_owned(),
+            plan: None,
+        },
+        FLOW_GATE_TIME,
+    )
+    .expect("gate execution");
+    execution.plan.push(FLOW_GATE_LABEL.to_owned());
+    let author_id = execution
+        .definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == shared_types::flow::FlowNodeType::AgentsRun)
+        .expect("author definition")
+        .id
+        .clone();
+    execution
+        .nodes
+        .iter_mut()
+        .find(|node| node.node_id == author_id)
+        .expect("author state")
+        .local_pull_request_ids
+        .push(PR_ID.to_owned());
+    let node = execution
+        .definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == shared_types::flow::FlowNodeType::DeliveryIntegrate)
+        .expect("gate node")
+        .clone();
+    let (_cancellation, receiver) = watch::channel(false);
+    let result = runner
+        .execute(&node, &mut execution, &CheckProgress { cancellation: receiver })
+        .await
+        .expect("flow gate result");
+    assert_eq!(result.outcome, FLOW_GATE_FAILED);
+    fixture.assert_active_checkout_untouched();
+    (result, run)
+}
+
+#[tokio::test]
+async fn flow_gate_names_backend_launch_refusal() {
+    let fixture = Fixture::new();
+    let definition = fixture.definition(FLOW_FAILED_CHECK, "sh", NORMAL_TIMEOUT_SECS);
+    let (result, run) = failing_flow_gate(
+        fixture,
+        vec![definition],
+        Arc::new(FakeGuest::new(Some(GUEST_PROGRAM), Mode::BootFailure)),
+        FLOW_SINGLE_CHECK_FLOOR,
+    )
+    .await;
+    let LocalCheckStatus::LaunchFailed { reason } = &run.checks[0].status else {
+        panic!("backend boot refusal expected");
+    };
+    assert!(reason.contains(&MicroVmRefusal::InvalidGuestProtocol.to_string()));
+    let gate = result.gate_result.expect("gate diagnostics");
+    assert_eq!(
+        gate,
+        format!("{:?}\n{FLOW_FAILED_CHECK}: LaunchFailed {{ reason: {reason:?} }}", run.verdict)
+    );
+}
+
+#[tokio::test]
+async fn flow_gate_names_only_failed_check_with_exit_code() {
+    let fixture = Fixture::new();
+    let definitions = vec![
+        fixture.script_definition(
+            FLOW_PASSED_CHECK,
+            &format!("{FLOW_CHECK_OUTPUT_COMMAND}; exit {SUCCESS_EXIT_CODE}"),
+            NORMAL_TIMEOUT_SECS,
+        ),
+        fixture.script_definition(
+            FLOW_FAILED_CHECK,
+            &format!("{FLOW_CHECK_OUTPUT_COMMAND}; exit {FAILURE_EXIT_CODE}"),
+            NORMAL_TIMEOUT_SECS,
+        ),
+    ];
+    let (result, run) = failing_flow_gate(
+        fixture,
+        definitions,
+        Arc::new(FakeGuest::new(Some(GUEST_PROGRAM), Mode::ExecuteLint)),
+        FLOW_MIXED_CHECK_FLOOR,
+    )
+    .await;
+    assert_eq!(run.checks.len(), FLOW_MIXED_CHECK_FLOOR);
+    assert_eq!(
+        run.checks.iter().filter(|check| check.status == LocalCheckStatus::Passed).count(),
+        FLOW_SINGLE_CHECK_FLOOR
+    );
+    let failed = run.checks.iter().find(|check| check.name == FLOW_FAILED_CHECK).expect("failed");
+    assert_eq!(failed.status, LocalCheckStatus::Failed { exit_code: FAILURE_EXIT_CODE });
+    let gate = result.gate_result.expect("gate diagnostics");
+    assert_eq!(
+        gate,
+        format!(
+            "{:?}\n{FLOW_FAILED_CHECK}: Failed {{ exit_code: {FAILURE_EXIT_CODE} }}",
+            run.verdict
+        )
+    );
+    assert!(!gate.contains(FLOW_PASSED_CHECK));
+}
+
+#[tokio::test]
+async fn flow_gate_bounds_multibyte_launch_reason() {
+    let limit = shared_types::MAX_LOCAL_CHECK_FAILURE_REASON_BYTES;
+    let reason = format!("{FLOW_REASON_PREFIX}{}", FLOW_REASON_CHARACTER.to_string().repeat(limit));
+    let error = Error::Validation { reason: reason.clone() }.to_string();
+    assert!(error.len() > limit);
+    assert!(!error.is_char_boundary(limit));
+    let fixture = Fixture::new();
+    let definition = fixture.definition(FLOW_FAILED_CHECK, "sh", NORMAL_TIMEOUT_SECS);
+    let (result, run) = failing_flow_gate(
+        fixture,
+        vec![definition],
+        Arc::new(RefusedReasonGuest { reason }),
+        FLOW_SINGLE_CHECK_FLOOR,
+    )
+    .await;
+    let LocalCheckStatus::LaunchFailed { reason } = &run.checks[0].status else {
+        panic!("launch refusal expected");
+    };
+    let expected_len = error
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= limit)
+        .last()
+        .expect("bounded reason boundary");
+    assert_eq!(reason, &error[..expected_len]);
+    assert!(reason.len() <= limit);
+    assert!(reason.len() + FLOW_REASON_CHARACTER.len_utf8() > limit);
+    let gate = result.gate_result.expect("gate diagnostics");
+    assert_eq!(
+        gate,
+        format!("{:?}\n{FLOW_FAILED_CHECK}: LaunchFailed {{ reason: {reason:?} }}", run.verdict)
+    );
+}
+
+#[tokio::test]
+async fn flow_gate_names_unavailable_check_reason() {
+    let fixture = Fixture::new();
+    let definition = fixture.definition(FLOW_FAILED_CHECK, "sh", NORMAL_TIMEOUT_SECS);
+    let (result, run) = failing_flow_gate(
+        fixture,
+        vec![definition],
+        Arc::new(UnavailableStartupGuest { not_found: true }),
+        FLOW_SINGLE_CHECK_FLOOR,
+    )
+    .await;
+    let LocalCheckStatus::Unavailable { reason } = &run.checks[0].status else {
+        panic!("unavailable check expected");
+    };
+    let gate = result.gate_result.expect("gate diagnostics");
+    assert_eq!(
+        gate,
+        format!("{:?}\n{FLOW_FAILED_CHECK}: Unavailable {{ reason: {reason:?} }}", run.verdict)
+    );
 }
 
 #[tokio::test]

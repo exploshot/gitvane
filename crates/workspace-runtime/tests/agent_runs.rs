@@ -72,7 +72,9 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::io::{Cursor, Read, Write};
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Command, Stdio};

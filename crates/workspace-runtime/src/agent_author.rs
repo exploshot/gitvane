@@ -4,7 +4,7 @@ use git_engine::{
     MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, OpenLocalPullRequestOutcome,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, AgentRunRequestField, Error, Result};
 use shared_types::agent_runtime::{RunKind, RunState, WorktreeDisposition};
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use specta::Type;
@@ -182,13 +182,13 @@ impl AuthorPublishGit for GitAuthor {
 
 pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
     if let Some(new_task) = value.strip_prefix(NEW_AUTHOR_PREFIX) {
-        let (base_oid, title) = new_task.split_once(':').ok_or_else(unavailable)?;
+        let (base_oid, title) = new_task.split_once(':').ok_or_else(invalid_task_ref)?;
         validate_oid(base_oid)?;
         if title.trim().is_empty()
             || title.len() > MAX_LOCAL_PULL_REQUEST_TITLE_BYTES
             || title.chars().any(char::is_control)
         {
-            return Err(unavailable());
+            return Err(invalid_task_ref());
         }
         return Ok(Some(AuthorTask::New {
             base_oid: base_oid.to_owned(),
@@ -196,12 +196,13 @@ pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
         }));
     }
     if let Some(revision) = value.strip_prefix(REVISION_AUTHOR_PREFIX) {
-        let (id, revision) = revision.split_once(':').ok_or_else(unavailable)?;
-        let (expected_revision_oid, base_oid) = revision.split_once(':').ok_or_else(unavailable)?;
+        let (id, revision) = revision.split_once(':').ok_or_else(invalid_task_ref)?;
+        let (expected_revision_oid, base_oid) =
+            revision.split_once(':').ok_or_else(invalid_task_ref)?;
         validate_oid(expected_revision_oid)?;
         validate_oid(base_oid)?;
         return Ok(Some(AuthorTask::Revision {
-            id: LocalPullRequestId::parse(id)?,
+            id: LocalPullRequestId::parse(id).map_err(|_| invalid_task_ref())?,
             expected_revision_oid: expected_revision_oid.to_owned(),
             base_oid: base_oid.to_owned(),
         }));
@@ -637,9 +638,15 @@ async fn project_author_record(store: &SqlStore, record: LocalPullRequestRecord)
 
 fn validate_oid(value: &str) -> Result<()> {
     if value.len() != COMMIT_OID_BYTES || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(unavailable());
+        return Err(invalid_task_ref());
     }
     Ok(())
+}
+
+fn invalid_task_ref() -> Error {
+    Error::AgentRun {
+        reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
+    }
 }
 
 fn unavailable() -> Error {

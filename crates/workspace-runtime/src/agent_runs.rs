@@ -1,6 +1,6 @@
 use crate::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, GitAuthor,
-    author_artifact, prepare_author_worktree, publish_author_run,
+    author_artifact, parse_author_task, prepare_author_worktree, publish_author_run,
 };
 use crate::agent_bus::BusService;
 #[cfg(feature = "test-support")]
@@ -2794,6 +2794,9 @@ impl RunServices {
         request: AgentRunRequest,
         automatic_author_isolation: bool,
     ) -> Result<AgentRun> {
+        if request.kind == RunKind::Author {
+            let _ = parse_author_task(&request.task_ref)?;
+        }
         let mut request =
             if automatic_author_isolation { request } else { self.authorize_request(request)? };
         let stored_input = match self.store.get_agent_run(request.run_id).await {
@@ -2937,6 +2940,9 @@ impl RunServices {
             request.input,
         )?
         .with_origin(request.display_name, request.provider, request.ticket_ref)?;
+        if request.kind == RunKind::Author {
+            let _ = parse_author_task(&request.task_ref)?;
+        }
         let request = self.authorize_request(request)?;
         let required = request.required_isolation;
         let path = PathBuf::from(&request.repository_path);

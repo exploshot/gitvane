@@ -9737,6 +9737,75 @@ async fn lost_handle_with_dead_runner_settles_after_fence() {
 }
 
 #[tokio::test]
+async fn author_admission_rejects_short_base_oid_before_persistence() {
+    const SHORT_BASE_OID: &str = "57de10aaa";
+    assert_author_admission_rejects_base_oid(SHORT_BASE_OID).await;
+}
+
+#[tokio::test]
+async fn author_admission_rejects_non_hex_base_oid_before_persistence() {
+    const NON_HEX_BASE_OID: &str = "gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert_author_admission_rejects_base_oid(NON_HEX_BASE_OID).await;
+}
+
+async fn assert_author_admission_rejects_base_oid(base_oid: &str) {
+    let fixture = fixture().await;
+    let mut requested = author_request(&fixture.path);
+    requested.task_ref = format!("{NEW_AUTHOR_PREFIX}{base_oid}:{AUTHOR_TITLE}");
+    let run_id = requested.run_id;
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(requested.clone()).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    assert!(matches!(
+        fixture.services.submit_external(requested.clone()).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    assert!(matches!(
+        fixture.services.submit_external_admitted(requested.clone()).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    assert!(matches!(
+        fixture.services.submit_external_author(requested).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { run_id: missing } })
+            if missing == run_id.to_hex()
+    ));
+    assert!(!agent_root(&fixture.path).try_exists().expect("agent worktree root lookup"));
+}
+
+#[tokio::test]
+async fn author_admission_accepts_full_base_oid() {
+    let fixture = fixture().await;
+    let requested = author_request(&fixture.path);
+    let queued = fixture
+        .services
+        .admit_queued_for_test(requested.clone())
+        .await
+        .expect("full OID admission");
+    assert_eq!(queued.run_id, requested.run_id);
+    assert_eq!(queued.kind, RunKind::Author);
+    assert_eq!(queued.state, RunState::Queued);
+    assert!(queued.worktree_id.is_none());
+    assert!(queued.worktree_path.is_none());
+    let stored = fixture.store.get_agent_run(queued.run_id).await.expect("persisted Author run");
+    assert_eq!(stored.run, queued);
+    assert_eq!(stored.task_ref, requested.task_ref);
+    assert!(!agent_root(&fixture.path).try_exists().expect("agent worktree root lookup"));
+}
+
+#[tokio::test]
 async fn retry_with_same_admission_id_returns_existing_run() {
     let fixture = fixture().await;
     let request = request(&fixture.path);

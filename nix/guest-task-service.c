@@ -123,6 +123,7 @@
 #define SETUP_AGENT_GIT_LOWER "git-lower"
 #define GUEST_GIT_DIRECTORY ".gitvane-guest-git"
 #define GUEST_GIT_FILE "gitdir: /worktree/.gitvane-guest-git\n"
+#define GUEST_GIT_OBJECTS "objects"
 #define GUEST_GIT_CONFIG_COUNT "1"
 #define GUEST_GIT_SAFE_KEY "safe.directory"
 #define GUEST_GIT_SAFE_VALUE TASK_ROOT
@@ -1476,7 +1477,7 @@ static int sync_overlay_file(int source, int target, int original,
 }
 
 static int sync_overlay_directory(int source, int target, int original,
-    int preserve_guest_git)
+    const char *deferred)
 {
     int opaque = overlay_directory_opaque(source);
     if (opaque < 0) { return -1; }
@@ -1492,8 +1493,7 @@ static int sync_overlay_directory(int source, int target, int original,
                 break;
             }
             if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
-                && !(preserve_guest_git
-                    && strcmp(entry->d_name, GUEST_GIT_DIRECTORY) == 0)
+                && !(deferred != NULL && strcmp(entry->d_name, deferred) == 0)
                 && remove_overlay_entry(target, entry->d_name) != 0) {
                 closedir(existing);
                 return -1;
@@ -1513,6 +1513,7 @@ static int sync_overlay_directory(int source, int target, int original,
         }
         const char *name = entry->d_name;
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) { continue; }
+        if (deferred != NULL && strcmp(name, deferred) == 0) { continue; }
         struct stat metadata;
         if (fstatat(source, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
             closedir(changes);
@@ -1562,7 +1563,7 @@ static int sync_overlay_directory(int source, int target, int original,
             int from = openat(source, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             int to = openat(target, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             int copied = from >= 0 && to >= 0
-                && sync_overlay_directory(from, to, prior, 0) == 0
+                && sync_overlay_directory(from, to, prior, NULL) == 0
                 && fchown(to, owner, group) == 0
                 && fchmod(to, metadata.st_mode & SETUP_PERMISSION_BITS) == 0;
             if (from >= 0) { close(from); }
@@ -1638,14 +1639,14 @@ static int collect_overlay_changes(int directory, struct overlay_change **change
             closedir(entries);
             return -1;
         }
-        if (original && strcmp(name, GUEST_GIT_DIRECTORY) == 0) { continue; }
-        if (!original && strcmp(name, GUEST_GIT_DIRECTORY) == 0) {
+        if (strcmp(name, GUEST_GIT_DIRECTORY) == 0) {
             struct stat metadata;
-            if (fstatat(directory, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0
-                || !S_ISDIR(metadata.st_mode)) {
+            if (!original && (fstatat(directory, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0
+                || !S_ISDIR(metadata.st_mode))) {
                 closedir(entries);
                 return -1;
             }
+            continue;
         }
         if (strncmp(name, SETUP_MERGE_STAGE_PREFIX,
                 sizeof(SETUP_MERGE_STAGE_PREFIX) - 1) == 0
@@ -2044,6 +2045,37 @@ static int recover_agent_overlays(void)
     return recovered ? 0 : -1;
 }
 
+static int merge_guest_git(int upper, int worktree)
+{
+    struct stat metadata;
+    if (fstatat(upper, GUEST_GIT_DIRECTORY, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
+        return errno == ENOENT ? 0 : -1;
+    }
+    int source = openat(upper, GUEST_GIT_DIRECTORY,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int target = openat(worktree, GUEST_GIT_DIRECTORY,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int objects_source = source >= 0 ? openat(source, GUEST_GIT_OBJECTS,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int objects_unchanged = source >= 0 && objects_source < 0 && errno == ENOENT;
+    int objects_target = objects_source >= 0 && target >= 0 ? openat(target, GUEST_GIT_OBJECTS,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int opaque = source >= 0 ? overlay_directory_opaque(source) : -1;
+    int merged = source >= 0 && target >= 0 && opaque == 0
+        && (objects_unchanged || (objects_target >= 0
+            && sync_overlay_directory(objects_source, objects_target, objects_target,
+                NULL) == 0
+            && fsync(objects_target) == 0))
+        && sync_overlay_directory(source, target, target, GUEST_GIT_OBJECTS) == 0
+        && fchmod(target, metadata.st_mode & SETUP_PERMISSION_BITS) == 0
+        && fsync(target) == 0;
+    if (objects_target >= 0 && close(objects_target) != 0) { merged = 0; }
+    if (objects_source >= 0 && close(objects_source) != 0) { merged = 0; }
+    if (target >= 0 && close(target) != 0) { merged = 0; }
+    if (source >= 0 && close(source) != 0) { merged = 0; }
+    return merged ? 0 : -1;
+}
+
 static int sync_agent_overlay(pid_t child)
 {
     char name[SETUP_STAGE_PATH_BYTES];
@@ -2059,7 +2091,8 @@ static int sync_agent_overlay(pid_t child)
     int opaque = upper >= 0 ? overlay_directory_opaque(upper) : -1;
     int prepared = upper >= 0 && worktree >= 0 && opaque >= 0
         && collect_overlay_changes(upper, &changes, 0) == 0
-        && (!opaque || collect_overlay_changes(worktree, &changes, 1) == 0);
+        && (!opaque || collect_overlay_changes(worktree, &changes, 1) == 0)
+        && merge_guest_git(upper, worktree) == 0;
     char stage[SETUP_STAGE_PATH_BYTES];
     int stage_created = 0;
     if (prepared) {
@@ -2085,17 +2118,18 @@ static int sync_agent_overlay(pid_t child)
     int old = prepared ? openat(staging, SETUP_MERGE_OLD,
         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
     prepared = prepared && next >= 0 && old >= 0;
-    for (struct overlay_change *change = changes; prepared && change != NULL;
+    for (struct overlay_change *change = changes; prepared && !opaque && change != NULL;
         change = change->next) {
         struct stat metadata;
-        if (opaque && strcmp(change->name, GUEST_GIT_DIRECTORY) != 0) { continue; }
         if (fstatat(worktree, change->name, &metadata, AT_SYMLINK_NOFOLLOW) == 0) {
             prepared = copy_overlay_entry(worktree, next, change->name) == 0;
         } else if (errno != ENOENT) {
             prepared = 0;
         }
     }
-    if (prepared) { prepared = sync_overlay_directory(upper, next, worktree, 1) == 0; }
+    if (prepared) {
+        prepared = sync_overlay_directory(upper, next, worktree, GUEST_GIT_DIRECTORY) == 0;
+    }
     if (prepared) {
         prepared = prepare_overlay_manifest(staging, next, old, worktree, changes) == 0;
     }
@@ -2570,7 +2604,11 @@ static int execute(int channel, const struct task *task, int input_channel)
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
     int merge_result = 0;
     if (task->agent_overlay) {
+        report_step("agent overlay merge started");
         merge_result = stop_task_cgroup(cgroup) == 0 ? sync_agent_overlay(child) : -1;
+        report_step(merge_result == 0 ? "agent overlay merge settled"
+            : merge_result > 0 ? "agent overlay merge left residue"
+            : "agent overlay merge failed");
         if (merge_result < 0) { code = 126; }
     }
     uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0,

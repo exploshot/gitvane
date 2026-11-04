@@ -45,6 +45,7 @@ def setup_harness_source():
                                             '#define SETUP_AGENT_GIT_LOWER ',
                                             '#define GUEST_GIT_DIRECTORY ',
                                             '#define GUEST_GIT_FILE ',
+                                            '#define GUEST_GIT_OBJECTS ',
                                             '#define SETUP_COPY_BYTES ',
                                             '#define SETUP_DIRECTORY_MODE ',
                                             '#define SETUP_PERMISSION_BITS ',
@@ -470,6 +471,16 @@ static int agent_write(const char *name, const char *content)
     int written = write(descriptor, content, size) == (ssize_t)size;
     return close(descriptor) == 0 && written ? 0 : -1;
 }
+static int agent_directory(const char *name)
+{
+    char host[4096];
+    char guest[4096];
+    int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
+        SETUP_AGENT_UPPER "/%s", (long)getpid(), name);
+    if (length < 0 || (size_t)length >= sizeof(guest)
+        || mapped_path(guest, host, sizeof(host)) != 0) { return -1; }
+    return mkdir(host, 0700);
+}
 static int agent_link(const char *name, const char *target)
 {
     char host[4096];
@@ -501,7 +512,7 @@ int main(int argc, char **argv)
         int next = worktree >= 0 ? openat(worktree,
             SETUP_MERGE_STAGE_PREFIX "123-1/" SETUP_MERGE_NEXT,
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
-        int copied = next >= 0 && copy_overlay_entry(worktree, next, GUEST_GIT_DIRECTORY) == 0;
+        int copied = next >= 0 && copy_overlay_entry(worktree, next, "tracked") == 0;
         if (next >= 0 && close(next) != 0) { copied = 0; }
         if (worktree >= 0 && close(worktree) != 0) { copied = 0; }
         return copied ? 0 : 74;
@@ -668,6 +679,16 @@ int main(int argc, char **argv)
                 return sync_agent_overlay(getpid()) == 0
                     && ownership_preserved == 1 ? 0 : 65;
             }
+            if (strcmp(argv[3], "guest-git-commit") == 0) {
+                if (agent_directory(GUEST_GIT_DIRECTORY) != 0
+                    || agent_directory(GUEST_GIT_DIRECTORY "/" GUEST_GIT_OBJECTS) != 0
+                    || agent_directory(GUEST_GIT_DIRECTORY "/" GUEST_GIT_OBJECTS "/bb") != 0
+                    || agent_write(GUEST_GIT_DIRECTORY "/" GUEST_GIT_OBJECTS "/bb/new",
+                        "new object") != 0
+                    || agent_write(GUEST_GIT_DIRECTORY "/HEAD", "committed head") != 0
+                    || agent_write("tracked.txt", "replacement") != 0) { return 64; }
+                return sync_agent_overlay(getpid()) == 0 ? 0 : 65;
+            }
             if (strcmp(argv[3], "git-pointer-edit") == 0) {
                 if (agent_write(".git", "malicious pointer") != 0) { return 64; }
                 return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
@@ -711,9 +732,9 @@ int main(int argc, char **argv)
 '''))
 
 
-def staged_guest_git_fixture(root):
+def staged_entry_fixture(root):
     worktree = root / 'worktree'
-    original = worktree / '.gitvane-guest-git'
+    original = worktree / 'tracked'
     (original / 'objects/aa').mkdir(parents=True)
     for name, content in [('HEAD', b'0123456789abcdef\n'), ('index', b'guest index'),
                           ('objects/aa/object', b'guest object')]:
@@ -738,9 +759,9 @@ def staged_guest_git_fixture(root):
 
 
 class GuestSetupOverlayTests(unittest.TestCase):
-    def test_merge_preparation_copies_guest_git_without_shared_inodes(self):
+    def test_merge_preparation_copies_entries_without_shared_inodes(self):
         with tempfile.TemporaryDirectory() as directory:
-            original, staged = staged_guest_git_fixture(Path(directory))
+            original, staged = staged_entry_fixture(Path(directory))
             files = [path for path in original.rglob('*') if path.is_file()]
             self.assertEqual(len(files), 3)
             for source in files:
@@ -757,6 +778,56 @@ class GuestSetupOverlayTests(unittest.TestCase):
                                      (after.st_uid, after.st_gid))
                     self.assertEqual(before.st_mtime_ns, after.st_mtime_ns)
                     self.assertEqual(source.read_bytes(), target.read_bytes())
+
+    def test_guest_git_commit_merges_in_place_without_copying_objects(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            worktree = root / 'worktree'
+            guest_gitdir = worktree / '.gitvane-guest-git'
+            worktree.mkdir()
+            (worktree / 'tracked.txt').write_text('original')
+            existing = {}
+            for prefix in ('aa', 'ab', 'ac'):
+                folder = guest_gitdir / 'objects' / prefix
+                folder.mkdir(parents=True)
+                for index in range(4):
+                    path = folder / f'object-{index}'
+                    path.write_text(f'{prefix} object {index}')
+                    existing[path] = (path.stat().st_ino, path.read_text())
+            (guest_gitdir / 'HEAD').write_text('base head')
+            self.assertGreaterEqual(len(existing), 12)
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore', 'guest-git-commit'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((worktree / 'tracked.txt').read_text(), 'replacement')
+            self.assertEqual((guest_gitdir / 'HEAD').read_text(), 'committed head')
+            self.assertEqual((guest_gitdir / 'objects/bb/new').read_text(), 'new object')
+            for path, (inode, content) in existing.items():
+                with self.subTest(path=path.relative_to(guest_gitdir)):
+                    self.assertEqual(path.stat().st_ino, inode)
+                    self.assertEqual(path.read_text(), content)
+            objects = {path for path in (guest_gitdir / 'objects').rglob('*') if path.is_file()}
+            self.assertEqual(objects, set(existing) | {guest_gitdir / 'objects/bb/new'})
+            stages = [path.name for path in worktree.iterdir()
+                      if path.name.startswith(('.gitvane-agent-merge-',
+                                               '.gitvane-agent-cleanup-',
+                                               '.gitvane-agent-copy-'))]
+            self.assertEqual(stages, [])
 
     def test_replaced_file_keeps_existing_owner(self):
         compiler = shutil.which('cc')

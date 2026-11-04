@@ -208,7 +208,7 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
             if outcome == GuestExit::Lost {
                 return Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Stream,
-                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                    reason: MicroVmRefusal::GuestStreamClosed,
                 });
             }
             RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(

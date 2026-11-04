@@ -7,6 +7,27 @@ use shared_errors::{
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 
+#[test]
+fn protocol_version_skew_is_named_and_retained_in_host_cause() {
+    const EXPECTED_VERSION: u8 = 1;
+    const OBSERVED_VERSION: u8 = EXPECTED_VERSION + 1;
+    let reason = MicroVmRefusal::GuestProtocolVersionSkew {
+        expected: EXPECTED_VERSION,
+        observed: OBSERVED_VERSION,
+    };
+    let error = Error::MicroVmRefused { stage: MicroVmStage::Handshake, reason };
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "microVM refused at handshake: guest protocol version skew: expected {EXPECTED_VERSION}, observed {OBSERVED_VERSION}"
+        )
+    );
+    let cause = HostFailureCause::from_error(&error, MicroVmStage::Stream);
+    assert_eq!(cause.phase, MicroVmStage::Handshake);
+    assert_eq!(cause.source, shared_errors::HostFailureSource::Refused(reason));
+}
+
 fn session_id() -> MicroVmSessionId {
     MicroVmSessionId::try_from(SESSION_ID.to_owned()).unwrap()
 }

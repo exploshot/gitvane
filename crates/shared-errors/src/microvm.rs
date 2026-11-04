@@ -182,6 +182,7 @@ pub enum MicroVmRefusal {
     UnsupportedGuestCommand,
     InvalidGuestLaunchEnvironment,
     InvalidGuestProtocol,
+    GuestProtocolVersionSkew { expected: u8, observed: u8 },
     GuestTaskInputTooLarge { input_bytes: usize, limit_bytes: usize },
     InboxDoorbellDeliveryFailed { exit_code: i32 },
     GuestStreamClosed,
@@ -282,6 +283,10 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("invalid guest launch environment")
             }
             Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
+            Self::GuestProtocolVersionSkew { expected, observed } => write!(
+                formatter,
+                "guest protocol version skew: expected {expected}, observed {observed}"
+            ),
             Self::GuestTaskInputTooLarge { input_bytes, limit_bytes } => write!(
                 formatter,
                 "guest task input {input_bytes} bytes exceeds limit {limit_bytes} bytes"

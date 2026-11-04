@@ -731,6 +731,7 @@ enum DoorbellFailure {
     RelayClosesWithVmErrorBeforeOutputTerminal(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
     RelayTerminalBeforeClose(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
     RelayClosesWhileGuestRemainsAlive(Arc<Notify>),
+    RelayClosesThenProtocolSkewDuringStop(Arc<Notify>),
     RelayWriteFailsWhileGuestRemainsAlive(Arc<Notify>),
     RelayClosesNearDeadline(
         Arc<AtomicUsize>,
@@ -903,6 +904,10 @@ impl MicroVmBackendHandle for DoorbellGuest {
             self.send_failure.as_ref(),
             Some(DoorbellFailure::RelayClosesWithVmError(_, _, _, _, _))
         );
+        let protocol_skew_during_stop = matches!(
+            self.send_failure.as_ref(),
+            Some(DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(_))
+        );
         let event_sender = self._event_sender.clone();
         let recorded_exit = Arc::clone(&self.recorded_exit);
         let stop_failures = match &self.send_failure {
@@ -969,6 +974,11 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     .await
                     .expect("send stderr during stop");
                 tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+            }
+            if protocol_skew_during_stop {
+                status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                    GuestExit::HostRejected { cause: Box::new(guest_protocol_skew_cause()) },
+                )));
             }
             serial_stopped.store(true, Ordering::Release);
             if fence_on_stop {
@@ -1059,6 +1069,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     | DoorbellFailure::RelayClosesWithVmError(_, ready, _, _, _)
                     | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, ready, _)
                     | DoorbellFailure::RelayClosesWhileGuestRemainsAlive(ready)
+                    | DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(ready)
                     | DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(ready)
                     | DoorbellFailure::RelayClosesNearDeadline(_, _, ready, _, _)
                     | DoorbellFailure::RelayClosesThenGuestExits(ready, _)
@@ -1285,6 +1296,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 }
                 Some(
                     DoorbellFailure::RelayClosesWhileGuestRemainsAlive(ready)
+                    | DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(ready)
                     | DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(ready),
                 ) => {
                     ready.notify_one();
@@ -6621,6 +6633,28 @@ async fn clean_mcp_close_with_live_guest_reports_relay_exit_after_grace() {
     .await;
 }
 
+fn guest_protocol_skew_cause() -> shared_errors::HostFailureCause {
+    let expected = agents::microvm::protocol::PROTOCOL_VERSION;
+    shared_errors::HostFailureCause::from_error(
+        &Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestProtocolVersionSkew { expected, observed: expected + 1 },
+        },
+        MicroVmStage::Stream,
+    )
+}
+
+#[tokio::test]
+async fn relay_eof_preserves_protocol_version_skew_recorded_during_stop() {
+    let before_stop = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(Arc::new(Notify::new()))),
+        None,
+        Some(before_stop),
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn relay_write_error_with_live_guest_records_its_cause() {
     queued_guest_mail_reaches_guest(
@@ -7442,6 +7476,9 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Some(DoorbellFailure::RelayClosesWhileGuestRemainsAlive(_)) => {
             Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
         }
+        Some(DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(_)) => {
+            Some(RunFailure::RunnerHostRejected { cause: Box::new(guest_protocol_skew_cause()) })
+        }
         Some(DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(_)) => {
             Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::WriteError) })
         }
@@ -7507,7 +7544,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Arc::new(DelayedClosingMcpHost(Arc::clone(close), Arc::clone(closed)))
     } else if matches!(
         send_failure.as_ref(),
-        Some(DoorbellFailure::RelayClosesWhileGuestRemainsAlive(_))
+        Some(
+            DoorbellFailure::RelayClosesWhileGuestRemainsAlive(_)
+                | DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(_)
+        )
     ) {
         Arc::new(CleanClosingMcpHost(None, false))
     } else if matches!(
@@ -7813,12 +7853,21 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         gate.release.notify_one();
     }
     if let Some(gate) = before_stop {
-        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
-            .await
-            .expect("inbox stop boundary");
+        let protocol_skew_during_stop = matches!(
+            send_failure.as_ref(),
+            Some(DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(_))
+        );
+        let deadline =
+            if protocol_skew_during_stop { TEST_OPERATION_DEADLINE } else { LIVE_STATE_DEADLINE };
+        tokio::time::timeout(deadline, gate.reached.notified()).await.expect("inbox stop boundary");
         let blocked = services.get(running.run_id).await.expect("durable inbox failure");
         assert_eq!(blocked.state, RunState::RecoveryBlocked);
-        assert_eq!(blocked.failure, expected_failure.clone());
+        let provisional_failure = if protocol_skew_during_stop {
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
+        } else {
+            expected_failure.clone()
+        };
+        assert_eq!(blocked.failure, provisional_failure);
         if matches!(
             send_failure.as_ref(),
             Some(

@@ -426,6 +426,33 @@ fn native_handshake_reader_rejects_silent_guest_within_deadline() {
 }
 
 #[test]
+fn native_handshake_reader_preserves_version_skew()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(1);
+    const VERSION_OFFSET: usize = agents::microvm::protocol::FRAME_LENGTH_PREFIX_BYTES;
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    let mut frame = GuestFrame::new(
+        GuestChannel::Control,
+        session_id(),
+        [0; HOST_NONCE_BYTES],
+        1,
+        Vec::new(),
+        agents::microvm::protocol::FrameLimits::default(),
+    )?
+    .encode(agents::microvm::protocol::FrameLimits::default())?;
+    frame[VERSION_OFFSET] = PROTOCOL_VERSION + 1;
+    guest.write_all(&frame)?;
+    assert!(matches!(
+        read_handshake_frame_bounded(&mut host, &session_id(), HANDSHAKE_DEADLINE),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::GuestProtocolVersionSkew { expected, observed },
+        }) if expected == PROTOCOL_VERSION && observed == PROTOCOL_VERSION + 1
+    ));
+    Ok(())
+}
+
+#[test]
 fn native_handshake_reader_rejects_task_protocol_ack() {
     let (mut host, mut guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");
     guest.write_all(b"\0\0\0\x04ACK1").expect("task acknowledgement");

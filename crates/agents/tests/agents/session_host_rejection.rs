@@ -5,6 +5,31 @@ use shared_errors::{HostFailureCause, HostFailureSource, HostOperation, HostPred
 
 const SCAN_PANIC_MESSAGE: &str = "injected worktree scan panic";
 
+#[test]
+fn protocol_version_skew_survives_terminal_and_run_failure_serialization()
+-> std::result::Result<(), serde_json::Error> {
+    let reason = MicroVmRefusal::GuestProtocolVersionSkew {
+        expected: PROTOCOL_VERSION,
+        observed: PROTOCOL_VERSION + 1,
+    };
+    let error = Error::MicroVmRefused { stage: MicroVmStage::Stream, reason };
+    let cause = HostFailureCause::from_error(&error, MicroVmStage::Handshake);
+    let exit = failed_guest_exit(&error, MicroVmStage::Handshake);
+    assert_eq!(exit, GuestExit::HostRejected { cause: Box::new(cause.clone()) });
+    let failure = RunnerExitEvidence::MicroVm(exit).run_failure();
+    assert_eq!(
+        failure,
+        shared_types::agent_runtime::RunFailure::RunnerHostRejected { cause: Box::new(cause) }
+    );
+    let value = serde_json::to_value(&failure)?;
+    let version =
+        &value["runnerHostRejected"]["cause"]["source"]["refused"]["guestProtocolVersionSkew"];
+    assert_eq!(version["expected"], PROTOCOL_VERSION);
+    assert_eq!(version["observed"], PROTOCOL_VERSION + 1);
+    assert_eq!(serde_json::from_value::<shared_types::agent_runtime::RunFailure>(value)?, failure);
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RecordedHostFailure {

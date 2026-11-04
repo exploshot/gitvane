@@ -416,7 +416,9 @@ async fn relay_bind_deadline_outcome(
     }
     Ok(match outcome {
         DoorbellOutcome::Failed(
-            failure @ (RunFailure::InboxRelayExited { .. } | RunFailure::AgentCliExited { .. }),
+            failure @ (RunFailure::InboxRelayExited { .. }
+            | RunFailure::AgentCliExited { .. }
+            | RunFailure::RunnerHostRejected { .. }),
         ) => DoorbellOutcome::Failed(failure),
         _ => DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable),
     })
@@ -577,6 +579,12 @@ fn inbox_run_failure(error: &Error) -> RunFailure {
         Error::MicroVmHostRejected { cause } => {
             RunFailure::RunnerHostRejected { cause: cause.clone() }
         }
+        Error::MicroVmRefused {
+            stage,
+            reason: MicroVmRefusal::GuestProtocolVersionSkew { .. },
+        } => RunFailure::RunnerHostRejected {
+            cause: Box::new(shared_errors::HostFailureCause::from_error(error, *stage)),
+        },
         Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. } => {
             RunFailure::InboxProtocolRejected
         }
@@ -1818,6 +1826,19 @@ impl RunServices {
         .map_err(|_| {
             run_error(AgentRunError::OutputTerminalMissing { run_id: intent.run.run_id.to_hex() })
         })?;
+        let failure = if matches!(
+            failure,
+            RunFailure::InboxRelayExited { .. } | RunFailure::InboxRelayUnavailable
+        ) {
+            match entry.handle.inspect_micro_vm().await? {
+                RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::HostRejected {
+                    cause,
+                })) => RunFailure::RunnerHostRejected { cause },
+                _ => failure,
+            }
+        } else {
+            failure
+        };
         self.retry_terminal_failure_transition(&intent, entry, failure).await?;
         self.store.get_agent_run(intent.run.run_id).await
     }
@@ -8745,6 +8766,12 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::MicroVmHostRejected { cause } => {
             RunTransition::Failed(RunFailure::RunnerHostRejected { cause: cause.clone() })
         }
+        Error::MicroVmRefused {
+            stage,
+            reason: MicroVmRefusal::GuestProtocolVersionSkew { .. },
+        } => RunTransition::Failed(RunFailure::RunnerHostRejected {
+            cause: Box::new(shared_errors::HostFailureCause::from_error(error, *stage)),
+        }),
         Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
         }

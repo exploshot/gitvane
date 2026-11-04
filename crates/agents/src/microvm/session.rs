@@ -435,8 +435,10 @@ pub fn read_handshake_frame_bounded(
         guest_stream_descriptor(stream).ok_or_else(|| failed(MicroVmStage::Handshake, id))?;
     let deadline = Instant::now() + timeout;
     let mut reader = DeadlineVmReader { stream, descriptor, deadline };
-    GuestFrame::read_from(&mut reader, FrameLimits::default())
-        .map_err(|_| refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol))
+    GuestFrame::read_from(&mut reader, FrameLimits::default()).map_err(|error| match error {
+        Error::MicroVmRefused { reason, .. } => refused(MicroVmStage::Handshake, reason),
+        error => error,
+    })
 }
 
 pub fn read_output_ready_bounded(
@@ -3598,7 +3600,14 @@ struct HostFailureDiagnostic<'a> {
 fn record_host_failure(inner: &SessionInner, error: &Error, stage: MicroVmStage) -> Result<()> {
     let id = &inner.description.session_id;
     if inner.stopping.load(Ordering::Acquire)
-        && !matches!(error.root_cause(), Error::MicroVmHostRejected { .. })
+        && !matches!(
+            error.root_cause(),
+            Error::MicroVmHostRejected { .. }
+                | Error::MicroVmRefused {
+                    reason: MicroVmRefusal::GuestProtocolVersionSkew { .. },
+                    ..
+                }
+        )
     {
         return Ok(());
     }
@@ -6542,9 +6551,12 @@ impl GuestTransport for NativeGuestTransport {
 
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
         Box::pin(async move {
-            self.output_rx.lock().await.recv().await.ok_or_else(|| {
-                refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
-            })?
+            self.output_rx
+                .lock()
+                .await
+                .recv()
+                .await
+                .ok_or_else(|| refused(MicroVmStage::Stream, MicroVmRefusal::GuestStreamClosed))?
         })
     }
 

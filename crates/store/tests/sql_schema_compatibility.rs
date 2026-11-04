@@ -17,7 +17,7 @@ fn fixture() -> (tempfile::TempDir, store::SqlStore, SqliteConnection, Vec<Strin
     let mut connection = SqliteConnection::establish(path.to_str().expect("database path"))
         .expect("journal connection");
     let versions = journal(&mut connection);
-    assert!(versions.len() >= 1);
+    assert!(!versions.is_empty());
     (directory, store, connection, versions)
 }
 
@@ -71,7 +71,7 @@ async fn same_count_foreign_migration_is_incompatible() {
 async fn missing_migration_journal_is_refused_without_recreating_it() {
     use diesel::connection::SimpleConnection;
     let (_directory, store, mut connection, versions) = fixture();
-    assert!(versions.len() >= 1);
+    assert!(!versions.is_empty());
     connection
         .batch_execute("DROP TABLE __diesel_schema_migrations")
         .expect("missing journal fixture");
@@ -82,7 +82,7 @@ async fn missing_migration_journal_is_refused_without_recreating_it() {
 #[tokio::test]
 async fn emptied_journal_does_not_pass_the_compatibility_check() {
     let (_directory, store, mut connection, versions) = fixture();
-    assert!(versions.len() >= 1);
+    assert!(!versions.is_empty());
     let removed =
         diesel::delete(migrations::table).execute(&mut connection).expect("empty journal fixture");
     assert_eq!(removed, versions.len());

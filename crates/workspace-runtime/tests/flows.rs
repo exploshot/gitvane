@@ -2640,7 +2640,7 @@ async fn newer_database_refuses_flow_before_admission_and_preserves_existing_exe
         .expect("compatible schema admits flow");
     assert_eq!(admitted.state, FlowExecutionState::WaitingReview);
     let before = store.list_flow_executions(built_in_definition().id).await.expect("executions");
-    assert!(before.len() >= 1);
+    assert!(!before.is_empty());
     let remaining = runner.inner.outcomes.lock().expect("outcomes").len();
     assert!(remaining >= 1);
     let path = store::sql_database_path(directory.path());

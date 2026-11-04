@@ -1272,10 +1272,12 @@ class GateSupervisorTests(unittest.TestCase):
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=1, stream=True,
                              command=[sys.executable, '-c', 'print("fixture output", flush=True)'])
-            with mock.patch.object(gate.sys.stdout.buffer, 'write') as terminal:
-                self.assertEqual(gate.run(args), 0)
+            with tempfile.TemporaryFile() as terminal:
+                with mock.patch.object(gate.sys, 'stdout', SimpleNamespace(buffer=terminal)):
+                    self.assertEqual(gate.run(args), 0)
+                terminal.seek(0)
+                self.assertEqual(terminal.read(), b'fixture output\n')
             self.assertEqual(args.raw.read_text(), 'fixture output\n')
-            terminal.assert_called()
 
     def test_successful_nix_ping_passes(self):
         with mock.patch.object(gate.Path, 'is_socket', return_value=True):

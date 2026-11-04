@@ -2,7 +2,7 @@
 import argparse
 import copy
 import contextvars
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes
 import errno
 import fcntl
@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import select
 import shutil
 import signal
 import socket
@@ -35,6 +36,8 @@ BUSY_STATUS = 17
 STOP_SECONDS = 3
 KILL_WAIT_SECONDS = 0.2
 POST_VERDICT_TERM_SECONDS = 0.2
+POST_EXIT_DRAIN_SECONDS = 1
+TERMINAL_WRITE_SECONDS = 1
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
 AT_FDCWD = -100
@@ -842,6 +845,31 @@ def export_sizes(path):
     return sizes
 
 
+def write_terminal(terminal, chunk, deadline, received):
+    descriptor = terminal.fileno()
+    blocking = os.get_blocking(descriptor)
+    write_deadline = min(deadline, time.monotonic() + TERMINAL_WRITE_SECONDS)
+    pending = memoryview(chunk)
+    try:
+        os.set_blocking(descriptor, False)
+        while pending and not received:
+            remaining = write_deadline - time.monotonic()
+            if remaining <= 0:
+                raise GateSilenceTimeout('Gate terminal output stalled while forwarding command output')
+            _, writable, _ = select.select([], [descriptor], [], min(POLL_SECONDS, remaining))
+            if not writable or received:
+                continue
+            try:
+                written = os.write(descriptor, pending)
+            except BlockingIOError:
+                continue
+            if written <= 0:
+                raise OSError('Gate terminal output accepted no bytes')
+            pending = pending[written:]
+    finally:
+        os.set_blocking(descriptor, blocking)
+
+
 def run(args):
     args.timed_out = False
     if not math.isfinite(args.silence_seconds) or args.silence_seconds <= 0:
@@ -854,21 +882,16 @@ def run(args):
         token = SILENCE_DEADLINE.set(deadline)
     log_token = SILENCE_LOG.set(args.log)
     raw = Path(args.raw)
-    with raw.open('wb') as output:
+    with raw.open('wb') as output, ExitStack() as readers:
         received = []
         previous = {}
         process = None
         termination_complete = False
-        def forward(signum, _frame):
+        def interrupted(signum, _frame):
             received.append(signum)
-            if process is not None:
-                try:
-                    os.killpg(process.pid, signum)
-                except ProcessLookupError:
-                    pass
 
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            previous[signum] = signal.signal(signum, forward)
+            previous[signum] = signal.signal(signum, interrupted)
         try:
             if received:
                 run_failure(args, f'Gate command interrupted by signal {received[0]}')
@@ -889,42 +912,12 @@ def run(args):
                 args.process_pid = process.pid
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
-            if received:
-                try:
-                    os.killpg(process.pid, received[0])
-                except ProcessLookupError:
-                    pass
-            output_lock = threading.Lock()
-            forward_terminal = args.stream
-
-            def copy_output(stream, terminal):
-                live = Path(args.log).open('ab') if getattr(args, 'live_log', False) else None
-                try:
-                    with stream:
-                        while chunk := stream.read1(OUTPUT_CHUNK_BYTES):
-                            with output_lock:
-                                output.write(chunk)
-                                output.flush()
-                                if live is not None:
-                                    live.write(chunk)
-                                    live.flush()
-                                if forward_terminal:
-                                    terminal.write(chunk)
-                                    terminal.flush()
-                finally:
-                    if live is not None:
-                        live.close()
-
-            copiers = [threading.Thread(target=copy_output,
-                                        args=(process.stdout, sys.stdout.buffer), daemon=True)]
+            streams = {readers.enter_context(process.stdout): sys.stdout.buffer}
             if getattr(args, 'preserve_stderr', False):
-                copiers.append(threading.Thread(target=copy_output,
-                                                args=(process.stderr,
-                                                      getattr(sys.stderr, 'buffer',
-                                                              sys.stdout.buffer)),
-                                                daemon=True))
-            for copier in copiers:
-                copier.start()
+                streams[readers.enter_context(process.stderr)] = getattr(
+                    sys.stderr, 'buffer', sys.stdout.buffer)
+            live = (readers.enter_context(Path(args.log).open('ab'))
+                    if getattr(args, 'live_log', False) else None)
             bounded_seconds()
             last_size = 0
             last_growth = time.monotonic()
@@ -932,64 +925,93 @@ def run(args):
             SILENCE_DEADLINE.set(deadline)
             last_export_sizes = {}
             activity_path = getattr(args, 'activity_path', None)
-            while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:
-                if process.returncode:
-                    sessions = getattr(args, 'sessions', None)
-                    if sessions is not None:
-                        stop_registered_sessions(sessions, close=True)
-                    stop(process, deadline=time.monotonic(), red_written=True)
-                    termination_complete = True
-                    for copier in copiers:
-                        copier.join(timeout=KILL_WAIT_SECONDS)
-                    run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
-                    return process.returncode
-                size = raw.stat().st_size
-                current_export_sizes = (export_sizes(activity_path)
-                                        if activity_path is not None else {})
-                output_grew = size > last_size
-                export_grew = any(file_size > last_export_sizes.get(path, 0)
-                                  for path, file_size in current_export_sizes.items())
-                if output_grew or export_grew:
-                    last_size = size
-                    last_growth = time.monotonic()
-                    deadline = last_growth + args.silence_seconds
-                    SILENCE_DEADLINE.set(deadline)
-                    if export_grew:
-                        with output_lock:
+            drain_deadline = None
+            while not received:
+                status = process.poll()
+                if received:
+                    break
+                if status is not None:
+                    if drain_deadline is None:
+                        drain_deadline = time.monotonic() + POST_EXIT_DRAIN_SECONDS
+                        deadline = drain_deadline + STOP_SECONDS
+                        SILENCE_DEADLINE.set(deadline)
+                        sessions = getattr(args, 'sessions', None)
+                        if sessions is not None:
+                            stop_registered_sessions(sessions, close=True)
+                        stop(process, deadline=time.monotonic() + STOP_SECONDS)
+                        termination_complete = True
+                    remaining = drain_deadline - time.monotonic()
+                    if not streams or remaining <= 0:
+                        break
+                else:
+                    size = raw.stat().st_size
+                    current_export_sizes = (export_sizes(activity_path)
+                                            if activity_path is not None else {})
+                    output_grew = size > last_size
+                    export_grew = any(file_size > last_export_sizes.get(path, 0)
+                                      for path, file_size in current_export_sizes.items())
+                    if output_grew or export_grew:
+                        last_size = size
+                        last_growth = time.monotonic()
+                        deadline = last_growth + args.silence_seconds
+                        SILENCE_DEADLINE.set(deadline)
+                        if export_grew:
                             print(f'gate-export: {sum(current_export_sizes.values())} '
                                   'bytes transferred', flush=True)
-                last_export_sizes = current_export_sizes
-                remaining = min(deadline, last_growth + args.silence_seconds) - time.monotonic()
-                if remaining <= 0:
-                    args.timed_out = True
-                    activity = ('command output or export growth' if activity_path is not None
-                                else 'command output')
-                    message = (f'No {activity} for {args.silence_seconds:g}s; '
-                               'recover: check the Nix daemon and Dagger engine')
-                    with output_lock:
-                        forward_terminal = False
+                    last_export_sizes = current_export_sizes
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        args.timed_out = True
+                        activity = ('command output or export growth' if activity_path is not None
+                                    else 'command output')
+                        message = (f'No {activity} for {args.silence_seconds:g}s; '
+                                   f'command pid={process.pid} still running; '
+                                   f'open output streams={len(streams)}; '
+                                   'recover: check the Nix daemon and Dagger engine')
                         verdict(args.log, RED, message)
-                    sessions = getattr(args, 'sessions', None)
-                    if sessions is not None:
-                        stop_registered_sessions(sessions, close=True)
-                    try:
-                        stop(process, deadline=deadline, red_written=True)
-                    except GateSilenceTimeout as error:
-                        print(f'gate-silence: {RED}: {error}', file=sys.stderr)
-                        return 1
-                    termination_complete = True
-                    for copier in copiers:
-                        copier.join(timeout=KILL_WAIT_SECONDS)
-                    print(f'gate-silence: {RED}: {message}', file=sys.stderr)
-                    return 1
-                time.sleep(min(POLL_SECONDS,
-                               args.silence_seconds / SILENCE_POLL_DIVISOR, remaining))
-            for copier in copiers:
-                copier.join(timeout=STOP_SECONDS)
+                        sessions = getattr(args, 'sessions', None)
+                        if sessions is not None:
+                            stop_registered_sessions(sessions, close=True)
+                        try:
+                            stop(process, deadline=deadline, red_written=True)
+                        except GateSilenceTimeout as error:
+                            print(f'gate-silence: {RED}: {error}', file=sys.stderr)
+                            return 1
+                        termination_complete = True
+                        drain_deadline = time.monotonic() + POST_EXIT_DRAIN_SECONDS
+                        deadline = drain_deadline + STOP_SECONDS
+                        SILENCE_DEADLINE.set(deadline)
+                        continue
+                ready, _, _ = select.select(streams, [], [], min(
+                    POLL_SECONDS, args.silence_seconds / SILENCE_POLL_DIVISOR, remaining))
+                if received:
+                    break
+                for stream in ready:
+                    chunk = stream.read1(OUTPUT_CHUNK_BYTES)
+                    if not chunk:
+                        del streams[stream]
+                        continue
+                    output.write(chunk)
+                    output.flush()
+                    if drain_deadline is None:
+                        last_size = output.tell()
+                        last_growth = time.monotonic()
+                        deadline = last_growth + args.silence_seconds
+                        SILENCE_DEADLINE.set(deadline)
+                    if live is not None:
+                        live.write(chunk)
+                        live.flush()
+                    if args.stream:
+                        write_terminal(streams[stream], chunk,
+                                       deadline if drain_deadline is None else drain_deadline,
+                                       received)
+            if args.timed_out:
+                print(f'gate-silence: {RED}: {message}', file=sys.stderr)
+                return 1
             if received:
-                stop(process)
-                termination_complete = True
                 run_failure(args, f'Gate command interrupted by signal {received[0]}')
+                stop(process, red_written=True)
+                termination_complete = True
                 return 128 + received[0]
             if process.returncode:
                 run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
@@ -999,7 +1021,7 @@ def run(args):
             verdict(args.log, RED, str(error))
             if process is not None and not termination_complete:
                 try:
-                    stop(process, deadline=deadline)
+                    stop(process, deadline=deadline, red_written=True)
                 except GateSilenceTimeout as stop_error:
                     error = stop_error
             print(f'gate-silence: {RED}: {error}', file=sys.stderr)
@@ -1017,7 +1039,8 @@ def run(args):
                 verdict(args.log, RED, f'Gate silence bound expired during preflight ({error})')
                 print(f'gate-silence: {RED}: {error}', file=sys.stderr)
                 return 1
-            message = f'Gate command could not start ({error})'
+            failure = 'could not start' if process is None else 'failed'
+            message = f'Gate command {failure} ({error})'
             run_failure(args, message)
             print(f'gate-silence: {message}', file=sys.stderr)
             return 1

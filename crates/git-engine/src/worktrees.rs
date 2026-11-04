@@ -1266,6 +1266,24 @@ fn unrelated_branch_reservation_is_bound(
 }
 
 #[cfg(unix)]
+pub(crate) fn cleanup_admin_reservation_is_unrelated(
+    repo: &Repository,
+    admin: &Path,
+    checkout: &Path,
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
+    if admin.parent() != Some(admin_root.as_path()) {
+        return Ok(false);
+    }
+    let name = admin
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_NAME))?;
+    unrelated_branch_reservation_is_bound(repo, name, branch_name, checkout, None)
+}
+
+#[cfg(unix)]
 pub(crate) fn cleanup_target_is_live(
     repo: &Repository,
     checkout: Option<&Path>,
@@ -2729,6 +2747,8 @@ pub fn remove_worktree_with_branch(
         repo_path,
         &delete_request,
         &removed.lease,
+        #[cfg(unix)]
+        Path::new(&removed.state.worktree.path),
         #[cfg(unix)]
         &removed.recovery,
     )

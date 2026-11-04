@@ -2419,6 +2419,7 @@ fn remove_with_branch_ignores_unrelated_missing_worktree_reservations() {
 #[cfg(unix)]
 #[test]
 fn remove_with_branch_refuses_unbound_cleanup_reservations() {
+    const UNUSED_BRANCH: &str = "unoccupied";
     #[derive(Debug)]
     enum InvalidEvidence {
         MissingIntent,
@@ -2427,6 +2428,8 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         DetachedHead,
         MissingAdminLink,
         MissingCommonLink,
+        MissingCommonLinkSameBranch,
+        MissingCommonLinkSameCheckout,
         SymlinkAdmin,
         MissingHead,
         SymlinkHead,
@@ -2439,6 +2442,8 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         InvalidEvidence::DetachedHead,
         InvalidEvidence::MissingAdminLink,
         InvalidEvidence::MissingCommonLink,
+        InvalidEvidence::MissingCommonLinkSameBranch,
+        InvalidEvidence::MissingCommonLinkSameCheckout,
         InvalidEvidence::SymlinkAdmin,
         InvalidEvidence::MissingHead,
         InvalidEvidence::SymlinkHead,
@@ -2480,6 +2485,21 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
             InvalidEvidence::MissingCommonLink => {
                 std::fs::remove_file(linked.path().join("commondir")).expect("missing common link");
                 false
+            }
+            InvalidEvidence::MissingCommonLinkSameBranch => {
+                std::fs::remove_file(linked.path().join("commondir")).expect("missing common link");
+                std::fs::write(linked.path().join("HEAD"), b"ref: refs/heads/unrelated\n")
+                    .expect("target branch reservation");
+                true
+            }
+            InvalidEvidence::MissingCommonLinkSameCheckout => {
+                std::fs::remove_file(linked.path().join("commondir")).expect("missing common link");
+                std::fs::write(
+                    linked.path().join("gitdir"),
+                    unrelated.join(".git").to_str().expect("target checkout path"),
+                )
+                .expect("target checkout reservation");
+                true
             }
             InvalidEvidence::SymlinkAdmin => {
                 let saved = fixture._checkout_root.path().join("displaced-admin");
@@ -2524,6 +2544,8 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
             &evidence,
             InvalidEvidence::MissingAdminLink
                 | InvalidEvidence::MissingCommonLink
+                | InvalidEvidence::MissingCommonLinkSameBranch
+                | InvalidEvidence::MissingCommonLinkSameCheckout
                 | InvalidEvidence::SymlinkAdmin
                 | InvalidEvidence::MissingHead
         );
@@ -2537,6 +2559,51 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
             .get()
             .target();
         let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+
+        if matches!(&evidence, InvalidEvidence::MissingCommonLink) {
+            let listed = git_engine::list_worktrees(repo_path).expect("listed reservations");
+            assert_eq!(listed.len(), population + 1);
+            let omitted_admin = admin_root.join("feature");
+            let reservation = listed
+                .iter()
+                .find(|worktree| std::path::Path::new(&worktree.path) == omitted_admin)
+                .expect("omitted administrative reservation remains listed");
+            assert_eq!(reservation.branch_name, None);
+            assert_eq!(reservation.head_oid, None);
+            assert_eq!(
+                reservation.unavailable_reason,
+                Some(shared_types::WorktreeUnavailableReason::InvalidRepository)
+            );
+            assert!(!reservation.prunable);
+            let commit = fixture.repo.find_commit(tip.expect("target tip")).expect("commit");
+            fixture.repo.branch(UNUSED_BRANCH, &commit, false).expect("unused branch");
+            let error = git_engine::delete_branch(
+                repo_path,
+                &shared_types::BranchDeleteRequest {
+                    branch_name: UNUSED_BRANCH.to_owned(),
+                    force: true,
+                    expected_tip_oid: Some(commit.id().to_string()),
+                },
+            )
+            .expect_err("ordinary deletion requires verified reservations");
+            assert!(
+                matches!(
+                    &error,
+                    shared_errors::Error::Git { operation: "delete_branch", detail }
+                        if detail == "worktree reservation state could not be verified: InvalidRepository"
+                ),
+                "{error:?}"
+            );
+            assert_eq!(
+                fixture
+                    .repo
+                    .find_branch(UNUSED_BRANCH, git2::BranchType::Local)
+                    .expect("preserved unused branch")
+                    .get()
+                    .target(),
+                tip
+            );
+        }
 
         git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
             .expect_err("unbound cleanup evidence protects its missing checkout");
@@ -2562,8 +2629,9 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 population
             );
         } else {
-            let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-                .expect("independently bound unrelated checkout is removable");
+            let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0);
+            assert!(result.is_ok(), "{evidence:?}: {result:?}");
+            let result = result.expect("independently bound unrelated checkout is removable");
             assert!(!result.cleanup_recovery.is_empty());
             let pending = result
                 .cleanup_recovery
@@ -2596,7 +2664,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         assert_eq!(std::fs::read(&fixture.pointer).expect("retained pointer"), b"{");
         checked += 1;
     }
-    assert_eq!(checked, 9);
+    assert_eq!(checked, 11);
 }
 
 #[cfg(unix)]

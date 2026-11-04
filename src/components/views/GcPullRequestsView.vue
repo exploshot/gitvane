@@ -3,7 +3,7 @@ import { isCredentialPending } from '@/utils/transientErrors'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcProgrammeApprovalControl from '@/components/molecules/GcProgrammeApprovalControl.vue'
+import GcProgrammeApprovalControl from '@/components/organisms/GcProgrammeApprovalControl.vue'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'

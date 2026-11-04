@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
@@ -242,8 +243,18 @@ describe('GcPullRequestsView', () => {
     const wrapper = mount(GcPullRequestsView, { global: { stubs: { teleport: true } } })
     await flushPromises()
     await wrapper.get('[data-ui="pr-page.create"]').trigger('click')
-    await wrapper.get('input').setValue(localReview.title)
-    await wrapper.get('form').trigger('submit')
+    const form = wrapper.getComponent(GcLocalPullRequests).get('form')
+    expect(form.findAll('input')).toHaveLength(1)
+    await form.get('input').setValue(localReview.title)
+    await form.trigger('submit')
+    expect(mockCommands.createLocalPullRequest).toHaveBeenCalledTimes(1)
+    expect(mockCommands.createLocalPullRequest).toHaveBeenCalledWith({
+      repository_path: originalPath,
+      id: expect.any(String),
+      title: localReview.title,
+      base: { kind: 'Branch', data: { name: 'main' } },
+      head: { kind: 'Branch', data: { name: 'feature' } },
+    })
 
     repository.repoPath = nextPath
     resolveCreation(ok({ kind: 'Created', data: { record: localReview, projection: { kind: 'Current' } } }))
@@ -252,6 +263,7 @@ describe('GcPullRequestsView', () => {
     expect(mockCommands.createLocalPullRequest).toHaveBeenCalledTimes(1)
     expect(openLocalReviewTab).not.toHaveBeenCalled()
     expect(useLocalPullRequestsStore().repoPath).toBe(nextPath)
+    expect(useLocalPullRequestsStore().records).toHaveLength(0)
   })
 
   it('routes account restoration through one background task without claiming no accounts', async () => {
@@ -388,10 +400,20 @@ describe('GcPullRequestsView', () => {
     const wrapper = mount(GcPullRequestsView, { global: { stubs: { teleport: true } } })
     await flushPromises()
     await wrapper.get('[data-ui="pr-page.create"]').trigger('click')
-    await wrapper.get('input').setValue('Review local changes')
-    await wrapper.get('form').trigger('submit')
+    const form = wrapper.getComponent(GcLocalPullRequests).get('form')
+    expect(form.findAll('input')).toHaveLength(1)
+    await form.get('input').setValue('Review local changes')
+    await form.trigger('submit')
     await flushPromises()
 
+    expect(mockCommands.createLocalPullRequest).toHaveBeenCalledTimes(1)
+    expect(mockCommands.createLocalPullRequest).toHaveBeenCalledWith({
+      repository_path: repository.repoPath,
+      id: expect.any(String),
+      title: 'Review local changes',
+      base: { kind: 'Branch', data: { name: 'main' } },
+      head: { kind: 'Branch', data: { name: 'feature' } },
+    })
     expect(wrapper.find('form [role="alert"]').exists()).toBe(false)
     expect(useLocalPullRequestsStore().createError).toBeNull()
     expect(useToastStore().items).toEqual(expect.arrayContaining([

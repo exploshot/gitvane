@@ -96,9 +96,9 @@ fn conflicting_sequence(fixture: &BareRemoteFixture) -> (Oid, Oid, Oid, Oid) {
 
 fn assert_no_operation(fixture: &BareRemoteFixture) {
     let repo = &fixture.local;
-    assert!(repo.head().unwrap().peel_to_tree().unwrap().len() >= 1);
+    assert!(!repo.head().unwrap().peel_to_tree().unwrap().is_empty());
     let index = repo.index().unwrap();
-    assert!(index.len() >= 1);
+    assert!(!index.is_empty());
     assert!(!index.has_conflicts());
     assert_eq!(repo.state(), RepositoryState::Clean);
     assert!(!cherry_pick_in_progress(path(fixture)).unwrap());
@@ -107,7 +107,7 @@ fn assert_no_operation(fixture: &BareRemoteFixture) {
 fn assert_paused(fixture: &BareRemoteFixture) {
     assert!(cherry_pick_in_progress(path(fixture)).unwrap());
     let conflicts = get_merge_conflicts(path(fixture)).unwrap();
-    assert!(conflicts.len() >= 1);
+    assert!(!conflicts.is_empty());
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].path, TRACKED_FILE);
 }
@@ -128,7 +128,7 @@ fn clean_pick_preserves_author_message_and_advances_current_head() {
     assert_eq!(commit.author().when().seconds(), source.author().when().seconds());
     assert_eq!(commit.author().when().offset_minutes(), source.author().when().offset_minutes());
     assert_eq!(commit.message_bytes(), source.message_bytes());
-    assert_eq!(commit.committer().name(), Some(USER_NAME));
+    assert_eq!(commit.committer().name().unwrap(), USER_NAME);
     assert_eq!(
         std::fs::read_to_string(fixture.local.workdir().unwrap().join(FILE_A)).unwrap(),
         CONTENT_A

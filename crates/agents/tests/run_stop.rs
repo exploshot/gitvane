@@ -554,7 +554,7 @@ async fn failed_guest_cli_exit_settles_as_runner_failed_not_lost() {
     ];
     let mut observed = 0;
     for (outcome, expected) in cases {
-        assert_eq!(settle_vm_exit_failure(outcome).await, expected, "{outcome:?}");
+        assert_eq!(settle_vm_exit_failure(outcome.clone()).await, expected, "{outcome:?}");
         observed += 1;
     }
     assert!(observed > 0);

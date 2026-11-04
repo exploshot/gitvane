@@ -2293,7 +2293,7 @@ impl RunServices {
             bus.subscribe_recipient(recipient.clone(), INBOX_START_SEQUENCE)?;
         let result = async {
             let mut lease_conflicts = 0;
-            bus.wake_pending_delivery(recipient.clone()).await?;
+            bus.wake_pending_delivery(recipient).await?;
             loop {
                 let record = self.store.get_agent_run(run_id).await?;
                 if matches!(
@@ -4448,7 +4448,7 @@ impl RunServices {
                         } else {
                             Ok(None)
                         };
-                        let transition = match (waiting_reset, resume_session.as_ref()) {
+                        let transition = match (waiting_reset, resume_session) {
                             (Err(error), _) => {
                                 eprintln!("agent run wait reset lookup failed: {error}");
                                 RunTransition::Failed(RunFailure::Admission)
@@ -4458,11 +4458,9 @@ impl RunServices {
                             }
                             (Ok(Some(reset)), Some(session)) => RunTransition::WaitForAccount {
                                 reset_at_ms: reset.at_ms(),
-                                session_id: session.clone(),
+                                session_id: session,
                             },
-                            _ => RunTransition::RetryAfterLimit {
-                                session_id: resume_session.clone(),
-                            },
+                            (_, session_id) => RunTransition::RetryAfterLimit { session_id },
                         };
                         let waiting = matches!(transition, RunTransition::WaitForAccount { .. });
                         let terminal_limit = matches!(transition, RunTransition::Failed(_));

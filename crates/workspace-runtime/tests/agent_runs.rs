@@ -5448,7 +5448,7 @@ async fn subscription_inbox_wake_reaches_driver(
         .await
         .expect("accept new inbox messages");
         bus.send(
-            human.clone(),
+            human,
             SendBusMessageRequest {
                 thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
                 recipients: vec![recipient.clone()],
@@ -14200,7 +14200,7 @@ fn agent_stats_group_terminal_duration_and_outcome_by_type() {
     ];
     let run_population = runs.len();
     assert!(run_population >= 4);
-    let stats = aggregate_agent_runs(repository_id, runs).unwrap();
+    let stats = aggregate_agent_runs(repository_id.clone(), runs).unwrap();
     let group_population = stats.by_agent_type.len();
     assert!(group_population >= 2);
     let reviewer = stats.by_agent_type.iter().find(|row| row.kind == RunKind::Reviewer).unwrap();

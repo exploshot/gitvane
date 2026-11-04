@@ -580,7 +580,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
         let worktree_handle = service
             .register_worktree(Arc::new(TestWorktreeAuthority {
                 path: worktree.canonical_path.clone(),
-                common: common.clone(),
+                common,
             }))
             .expect("worktree handle");
         let context = RunContext {

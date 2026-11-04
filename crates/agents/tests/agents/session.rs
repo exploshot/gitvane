@@ -5061,7 +5061,7 @@ async fn legacy_reused_pid_and_missing_overlay_settle_stopping_session() {
         .map(|kind| TeardownResidue { kind, identifier: id.as_str().to_owned() })
         .collect::<Vec<_>>();
     assert_eq!(residue.len(), 3);
-    let mut session = description;
+    let mut session = description.clone();
     session.state = MicroVmState::Stopping;
     fixture.records.lock().expect("records").push(MicroVmRecord {
         session,
@@ -5114,7 +5114,7 @@ async fn legacy_reused_pid_and_missing_overlay_settle_stopping_session() {
 fn stopping_recovery_record(fixture: &Fixture) -> MicroVmRecord {
     let description = fixture.spec.description();
     let id = description.session_id.clone();
-    let mut session = description;
+    let mut session = description.clone();
     session.state = MicroVmState::Stopping;
     MicroVmRecord {
         session,
@@ -6701,7 +6701,7 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
                 Some(RestoreCacheChange::Republish(
                     Arc::clone(&cache),
                     snapshot_key.clone(),
-                    image.clone(),
+                    image,
                     replacement,
                 ));
         }

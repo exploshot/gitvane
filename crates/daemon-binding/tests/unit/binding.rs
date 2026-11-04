@@ -2430,9 +2430,9 @@ async fn revocation_drains_an_admitted_save_before_returning() {
     let file = root.path().join("change.txt");
     std::fs::write(&file, "before\n").unwrap();
     let path = root.path().to_str().unwrap();
-    let version = match git_engine::read_working_file(path, "change.txt").unwrap() {
-        WorkingFileRead::Editable { version, .. } => version,
-        other => panic!("expected editable working file: {other:?}"),
+    let working_file = git_engine::read_working_file(path, "change.txt").unwrap();
+    let WorkingFileRead::Editable { version, .. } = working_file else {
+        panic!("expected editable working file: {working_file:?}");
     };
     let session = welcome("session-save-revoke-12345678");
     binding.session_opened(&session).unwrap();

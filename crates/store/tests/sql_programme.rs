@@ -339,6 +339,74 @@ fn duplicate_dependency_edges_collapse_by_identity_and_kind() {
 }
 
 #[test]
+fn multi_kind_dependency_hash_survives_persistence_order() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    let mut production = snapshot.dependencies[0].clone();
+    production.kind = ProgrammeDependencyKind::Production;
+    snapshot.dependencies.insert(0, production);
+    assert_eq!(snapshot.dependencies.len(), 2);
+    for id in [FIRST_PR_ID, SECOND_PR_ID] {
+        let hash = pr_content_hash(&snapshot, id).expect("canonical hash");
+        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("PR");
+        pr.content_hash = hash.clone();
+        for approval in snapshot.approvals.iter_mut().filter(|approval| approval.pr_id == id) {
+            approval.approved_content_hash = hash.clone();
+        }
+    }
+    save_programme(&store, snapshot.clone()).expect("save");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.dependencies.len(), 2);
+    for pr in &loaded.prs {
+        assert_eq!(pr.content_hash, pr_content_hash(&loaded, &pr.id).expect("reloaded hash"));
+    }
+    assert_eq!(loaded.approvals, snapshot.approvals);
+}
+
+#[test]
+fn legacy_material_hashes_migrate_without_preserving_old_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme(&store, fixture()).expect("save");
+    let old_hash = hash('0');
+    let mut connection = open_in(directory.path());
+    let questions = diesel::update(sql_schema::programme_question::table.find("question-1"))
+        .set(sql_schema::programme_question::content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy question");
+    let decisions = diesel::update(sql_schema::programme_decision::table.find("question-1"))
+        .set(sql_schema::programme_decision::question_content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy decision");
+    let prs = diesel::update(sql_schema::programme_pr::table.find(FIRST_PR_ID))
+        .set(sql_schema::programme_pr::content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy PR");
+    let approvals = diesel::update(sql_schema::programme_approval::table.find(FIRST_PR_ID))
+        .set(sql_schema::programme_approval::approved_content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy approval");
+    assert_eq!((questions, decisions, prs, approvals), (1, 1, 1, 1));
+    drop(connection);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("migrate").expect("programme");
+    assert_eq!(loaded.questions.len(), 2);
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.decisions.len(), 1);
+    assert_eq!(
+        loaded.questions[1].content_hash,
+        question_content_hash(&loaded.questions[1]).expect("question hash")
+    );
+    assert_eq!(loaded.decisions[0].question_content_hash, loaded.questions[1].content_hash);
+    assert_eq!(loaded.prs[0].content_hash, pr_content_hash(&loaded, FIRST_PR_ID).expect("PR hash"));
+    assert_eq!(loaded.approvals[0].approved_content_hash, old_hash);
+    assert_ne!(loaded.approvals[0].approved_content_hash, loaded.prs[0].content_hash);
+    let mut next = loaded;
+    next.programme.revision += 1;
+    save_programme_at_revision(&store, next, 3).expect("save migrated programme");
+}
+
+#[test]
 fn save_rejects_foreign_dependency_without_changing_the_existing_programme() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -359,7 +427,7 @@ fn material_edit_with_old_hash_cannot_preserve_approval() {
     assert_eq!(expected.prs.len(), 2);
     save_programme(&store, expected.clone()).expect("first save");
     let mut attempted = 0;
-    for edit in ["title", "step", "check", "question", "dependency", "decision"] {
+    for edit in ["title", "step", "check", "question", "dependency", "decision", "source"] {
         attempted += 1;
         let mut changed = expected.clone();
         changed.programme.revision += 1;
@@ -370,12 +438,19 @@ fn material_edit_with_old_hash_cannot_preserve_approval() {
             "question" => changed.questions[1].prompt.push_str(" revised"),
             "dependency" => changed.dependencies[0].evidence = Some("revised".to_owned()),
             "decision" => changed.decisions[0].note = Some("revised".to_owned()),
+            "source" => {
+                if let ProgrammePrSource::Provider { identity } = &mut changed.prs[0].source {
+                    identity.remote_pull_request_id.push_str("-revised");
+                } else {
+                    panic!("fixture PR source changed");
+                }
+            }
             _ => unreachable!(),
         }
         assert!(save_programme_at_revision(&store, changed, expected.programme.revision).is_err());
     }
     assert!(attempted > 0);
-    assert_eq!(attempted, 6);
+    assert_eq!(attempted, 7);
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded, expected);
 }

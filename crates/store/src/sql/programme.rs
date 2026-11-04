@@ -260,8 +260,8 @@ pub fn pr_content_hash(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Stri
         .iter()
         .filter(|dependency| dependency.from_pr_id == pr_id || dependency.to_pr_id == pr_id)
         .collect();
-    dependencies.sort_by(|left, right| {
-        (&left.from_pr_id, &left.to_pr_id).cmp(&(&right.from_pr_id, &right.to_pr_id))
+    dependencies.sort_by_key(|dependency| {
+        (&dependency.from_pr_id, &dependency.to_pr_id, dependency_text(dependency.kind))
     });
     let mut dependency_ids = HashSet::new();
     dependencies.retain(|dependency| {
@@ -276,9 +276,18 @@ pub fn pr_content_hash(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Stri
         .iter()
         .map(|check| (&check.id, &check.label, check.where_to_run))
         .collect();
-    let material =
-        serde_json::to_vec(&(&pr.title, &pr.steps, checks, questions, decisions, dependencies))
-            .map_err(|_| invalid())?;
+    let material = serde_json::to_vec(&(
+        &pr.id,
+        &pr.repository_id,
+        &pr.source,
+        &pr.title,
+        &pr.steps,
+        checks,
+        questions,
+        decisions,
+        dependencies,
+    ))
+    .map_err(|_| invalid())?;
     Ok(format!("{:x}", Sha256::digest(material)))
 }
 
@@ -1164,7 +1173,7 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
             .first(connection)
             .optional()
             .map_err(|error| map_backend_error(LOAD, "programme_build_window", error))?;
-        Ok(Some(ProgrammeSnapshot {
+        let mut snapshot = ProgrammeSnapshot {
             programme: Programme::try_from(row)?,
             groups,
             prs,
@@ -1174,7 +1183,81 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
             approvals,
             read_marks,
             build_window: build_window.map(BuildWindowRow::into_window).transpose()?,
-        }))
+        };
+        migrate_loaded_hashes(connection, &mut snapshot)?;
+        Ok(Some(snapshot))
+    })
+}
+
+fn migrate_loaded_hashes(
+    connection: &mut diesel::sqlite::SqliteConnection,
+    snapshot: &mut ProgrammeSnapshot,
+) -> Result<()> {
+    let mut question_changes = Vec::new();
+    for question in &mut snapshot.questions {
+        let hash = question_content_hash(question)?;
+        if question.content_hash != hash {
+            question_changes.push((
+                question.id.clone(),
+                question.content_hash.clone(),
+                hash.clone(),
+            ));
+            question.content_hash = hash;
+        }
+    }
+    for decision in &mut snapshot.decisions {
+        if let Some((_, _, hash)) = question_changes.iter().find(|(id, old, _)| {
+            id == &decision.question_id && old == &decision.question_content_hash
+        }) {
+            decision.question_content_hash = hash.clone();
+        }
+    }
+    let mut pr_changes = Vec::new();
+    for pr_id in snapshot.prs.iter().map(|pr| pr.id.clone()).collect::<Vec<_>>() {
+        let hash = pr_content_hash(snapshot, &pr_id)?;
+        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == pr_id).ok_or_else(invalid)?;
+        if pr.content_hash != hash {
+            pr_changes.push((pr.id.clone(), pr.content_hash.clone(), hash.clone()));
+            pr.content_hash = hash;
+        }
+    }
+    if question_changes.is_empty() && pr_changes.is_empty() {
+        return Ok(());
+    }
+    write_transaction(connection, SAVE, "programme", |connection| {
+        for (id, old, hash) in question_changes {
+            let changed = diesel::update(
+                programme_question::table
+                    .find(&id)
+                    .filter(programme_question::content_hash.eq(&old)),
+            )
+            .set(programme_question::content_hash.eq(&hash))
+            .execute(connection)
+            .map_err(|error| map_backend_error(SAVE, "programme_question", error))?;
+            if changed != 1 {
+                return Err(Error::Programme { reason: ProgrammeRejection::StaleRevision });
+            }
+            diesel::update(
+                programme_decision::table
+                    .filter(programme_decision::question_id.eq(&id))
+                    .filter(programme_decision::question_content_hash.eq(&old)),
+            )
+            .set(programme_decision::question_content_hash.eq(&hash))
+            .execute(connection)
+            .map_err(|error| map_backend_error(SAVE, "programme_decision", error))?;
+        }
+        for (id, old, hash) in pr_changes {
+            let changed = diesel::update(
+                programme_pr::table.find(&id).filter(programme_pr::content_hash.eq(&old)),
+            )
+            .set(programme_pr::content_hash.eq(&hash))
+            .execute(connection)
+            .map_err(|error| map_backend_error(SAVE, "programme_pr", error))?;
+            if changed != 1 {
+                return Err(Error::Programme { reason: ProgrammeRejection::StaleRevision });
+            }
+        }
+        Ok(())
     })
 }
 

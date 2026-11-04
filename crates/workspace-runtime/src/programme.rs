@@ -8,8 +8,8 @@ use shared_types::flow::{FlowExecution, FlowPackage, ProgrammeFlowApproval};
 use shared_types::programme::{
     ProgrammeApproval, ProgrammeApprovalReceipt, ProgrammeApprovalState, ProgrammeBuildState,
     ProgrammeCiStatus, ProgrammeDependencyKind, ProgrammePr, ProgrammePrApprovalState,
-    ProgrammePrStatus, ProgrammeQuestionState, ProgrammeQueuedBuild, ProgrammeRepositoryState,
-    ProgrammeSnapshot, ProgrammeVerifyOutcome,
+    ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestionState, ProgrammeQueuedBuild,
+    ProgrammeRepositoryState, ProgrammeSnapshot, ProgrammeVerifyOutcome,
 };
 
 use crate::flow_execution::FlowNodeRunner;
@@ -318,37 +318,46 @@ pub async fn repository_memberships(
     let path = store::LocalDirectoryPath::parse(common)
         .map_err(|_| rejected(ProgrammeRejection::RepositoryUnavailable))?;
     let Some(repository) = store.find_repository_by_canonical_git_dir(path).await? else {
-        if store::list_programmes(store)?.is_empty() {
-            return Ok(Vec::new());
-        }
-        return Err(rejected(ProgrammeRejection::RepositoryUnavailable));
+        return Ok(Vec::new());
     };
     store::programme_prs_for_repository(store, repository.id.as_str())
 }
 
 pub async fn require_flow_package(store: &store::SqlStore, package: &FlowPackage) -> Result<()> {
-    if package.programme_approval.is_none() && store::list_programmes(store)?.is_empty() {
-        return Ok(());
-    }
-    let memberships = repository_memberships(store, &package.repository_path).await?;
     match &package.programme_approval {
         Some(gate) => {
-            if !memberships.iter().any(|(programme_id, pr_id)| {
-                programme_id == &gate.programme_id && pr_id == &gate.pr_id
-            }) {
-                return Err(rejected(ProgrammeRejection::ApprovalRequired));
-            }
             require_current_approval(store, gate, &package.repository_path).await?;
             let snapshot = snapshot(store, &gate.programme_id)?;
             let pr = approval_gate(&snapshot, gate)?;
+            if *package != approved_flow_package(pr, gate, package.repository_path.clone())? {
+                return Err(rejected(ProgrammeRejection::ApprovalRequired));
+            }
             if matches!(pr.status, ProgrammePrStatus::InProgress | ProgrammePrStatus::ReadyMerge) {
                 return Err(rejected(ProgrammeRejection::BuildBlocked));
             }
             Ok(())
         }
-        None if memberships.is_empty() => Ok(()),
-        None => Err(rejected(ProgrammeRejection::ApprovalRequired)),
+        None => Ok(()),
     }
+}
+
+pub(crate) async fn require_claimed_flow_package(
+    store: &store::SqlStore,
+    package: &FlowPackage,
+) -> Result<()> {
+    let gate = package
+        .programme_approval
+        .as_ref()
+        .ok_or_else(|| rejected(ProgrammeRejection::ApprovalRequired))?;
+    require_current_approval(store, gate, &package.repository_path).await?;
+    let snapshot = snapshot(store, &gate.programme_id)?;
+    let pr = approval_gate(&snapshot, gate)?;
+    if pr.status != ProgrammePrStatus::InProgress
+        || *package != approved_flow_package(pr, gate, package.repository_path.clone())?
+    {
+        return Err(rejected(ProgrammeRejection::ApprovalRequired));
+    }
+    Ok(())
 }
 
 pub async fn merge_guard(
@@ -369,8 +378,9 @@ pub async fn merge_guard(
             match_entry = Some((programme_id, pr_id));
         }
     }
-    let (programme_id, pr_id) =
-        match_entry.ok_or_else(|| rejected(ProgrammeRejection::ApprovalRequired))?;
+    let Some((programme_id, pr_id)) = match_entry else {
+        return Ok(None);
+    };
     let snapshot = snapshot(store, programme_id)?;
     let pr = snapshot
         .prs
@@ -444,6 +454,30 @@ pub fn ready_build_gate(
     Ok(gate)
 }
 
+fn approved_flow_package(
+    pr: &ProgrammePr,
+    gate: &ProgrammeFlowApproval,
+    repository_path: String,
+) -> Result<FlowPackage> {
+    let ProgrammePrSource::Local { branch_ref } = &pr.source else {
+        return Err(rejected(ProgrammeRejection::BuildUnavailable));
+    };
+    let brief = format!(
+        "Implement approved programme PR {} at content hash {}.\n{}",
+        pr.id,
+        pr.content_hash,
+        pr.steps.iter().map(|step| step.label.as_str()).collect::<Vec<_>>().join("\n")
+    );
+    Ok(FlowPackage {
+        repository_path,
+        title: pr.title.clone(),
+        brief: brief.clone(),
+        target_branch: branch_ref.clone(),
+        plan: Some(vec![brief]),
+        programme_approval: Some(gate.clone()),
+    })
+}
+
 pub async fn start_ready_build(
     store: Arc<store::SqlStore>,
     runner: Arc<dyn FlowNodeRunner>,
@@ -453,10 +487,14 @@ pub async fn start_ready_build(
     configured_flow_id: Option<String>,
 ) -> Result<FlowExecution> {
     require_current_approval(&store, &gate, &repository_path).await?;
-    let snapshot = snapshot(&store, &gate.programme_id)?;
+    let mut snapshot = snapshot(&store, &gate.programme_id)?;
     let pr = approval_gate(&snapshot, &gate)?;
     if matches!(pr.status, ProgrammePrStatus::InProgress | ProgrammePrStatus::ReadyMerge) {
         return Err(rejected(ProgrammeRejection::BuildBlocked));
+    }
+    let package = approved_flow_package(pr, &gate, repository_path)?;
+    if package.target_branch != target_branch {
+        return Err(rejected(ProgrammeRejection::ApprovalRequired));
     }
     let flow_id = match configured_flow_id {
         Some(id) => id,
@@ -464,20 +502,19 @@ pub async fn start_ready_build(
     };
     flows::ensure_builtin(&store).await?;
     let flow = store.get_flow(flow_id.clone()).await?;
-    let brief = format!(
-        "Implement approved programme PR {} at content hash {}.\n{}",
-        pr.id,
-        pr.content_hash,
-        pr.steps.iter().map(|step| step.label.as_str()).collect::<Vec<_>>().join("\n")
-    );
-    require_current_approval(&store, &gate, &repository_path).await?;
-    let package = FlowPackage {
-        repository_path,
-        title: pr.title.clone(),
-        brief: brief.clone(),
-        target_branch,
-        plan: Some(vec![brief]),
-        programme_approval: Some(gate),
-    };
-    FlowService::new(store, runner).start(flow_id, flow.summary.latest_version, package).await
+    let expected_revision = snapshot.programme.revision;
+    let claimed = snapshot
+        .prs
+        .iter_mut()
+        .find(|pr| pr.id == gate.pr_id)
+        .ok_or_else(|| rejected(ProgrammeRejection::PullRequestNotFound))?;
+    claimed.status = ProgrammePrStatus::InProgress;
+    snapshot.programme.revision = expected_revision
+        .checked_add(1)
+        .ok_or_else(|| rejected(ProgrammeRejection::StaleRevision))?;
+    snapshot.programme.updated_at_ms = now_ms()?;
+    store::save_programme_at_revision(&store, snapshot, expected_revision)?;
+    FlowService::new(store, runner)
+        .start_programme(flow_id, flow.summary.latest_version, package)
+        .await
 }

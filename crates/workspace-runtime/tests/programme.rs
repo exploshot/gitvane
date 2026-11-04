@@ -15,10 +15,10 @@ use shared_types::programme::{
 };
 use store::pr_content_hash;
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
-use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::programme::{
     approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
-    programme_local_pr_id, queued_builds, require_flow_merge_identity, start_ready_build,
+    programme_local_pr_id, queued_builds, require_flow_merge_identity, require_flow_package,
+    start_ready_build,
 };
 
 const PROGRAMME_ID: &str = "programme-1";
@@ -419,10 +419,7 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
     });
     let path = repository_path.to_str().expect("repository path").to_owned();
     let other = programme_local_pr_id(PROGRAMME_ID, FIRST_ID).expect("other PR binding");
-    assert!(matches!(
-        merge_guard(&store, &path, &other).await,
-        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
-    ));
+    assert_eq!(merge_guard(&store, &path, &other).await.expect("unrelated PR"), None);
     let bound = programme_local_pr_id(PROGRAMME_ID, SECOND_ID).expect("local PR binding");
     assert_eq!(
         merge_guard(&store, &path, &bound).await.expect("merge guard"),
@@ -436,20 +433,60 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
         plan: Some(vec!["Unapproved flow".to_owned()]),
         programme_approval: None,
     };
-    let refusal =
-        FlowService::new(Arc::clone(&store), Arc::clone(&runner) as Arc<dyn FlowNodeRunner>)
-            .start(workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(), 1, ungated)
-            .await;
+    require_flow_package(&store, &ungated).await.expect("unrelated flow");
+    let approved = FlowPackage {
+        repository_path: path.clone(),
+        title: SECOND_KEY.to_owned(),
+        brief: format!(
+            "Implement approved programme PR {SECOND_ID} at content hash {}.\n",
+            gate.approved_content_hash
+        ),
+        target_branch: "refs/heads/GV-2".to_owned(),
+        plan: Some(vec![format!(
+            "Implement approved programme PR {SECOND_ID} at content hash {}.\n",
+            gate.approved_content_hash
+        )]),
+        programme_approval: Some(gate.clone()),
+    };
+    require_flow_package(&store, &approved).await.expect("approved package");
+    let mut changed_plan = approved.clone();
+    changed_plan.plan = Some(vec!["other work".to_owned()]);
     assert!(matches!(
-        refusal,
+        require_flow_package(&store, &changed_plan).await,
         Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
     ));
-    let execution =
-        start_ready_build(Arc::clone(&store), runner, gate.clone(), path, "main".to_owned(), None)
-            .await
-            .expect("flow execution");
+    let mut changed_target = approved;
+    changed_target.target_branch = "refs/heads/other".to_owned();
+    assert!(matches!(
+        require_flow_package(&store, &changed_target).await,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+    let execution = start_ready_build(
+        Arc::clone(&store),
+        Arc::clone(&runner) as Arc<dyn FlowNodeRunner>,
+        gate.clone(),
+        path.clone(),
+        "refs/heads/GV-2".to_owned(),
+        None,
+    )
+    .await
+    .expect("flow execution");
     assert_eq!(execution.state, FlowExecutionState::WaitingReview);
     assert_eq!(execution.package.programme_approval, Some(gate));
     let persisted = store.get_flow_execution(execution.id.clone()).await.expect("stored flow");
     assert_eq!(persisted, execution);
+    let claimed =
+        store::load_programme(&store, PROGRAMME_ID).expect("claimed programme").expect("programme");
+    assert_eq!(claimed.prs.len(), 1);
+    assert_eq!(claimed.prs[0].status, ProgrammePrStatus::InProgress);
+    let repeated = start_ready_build(
+        Arc::clone(&store),
+        runner,
+        gate,
+        path,
+        "refs/heads/GV-2".to_owned(),
+        None,
+    )
+    .await;
+    assert!(matches!(repeated, Err(Error::Programme { reason: ProgrammeRejection::BuildBlocked })));
 }

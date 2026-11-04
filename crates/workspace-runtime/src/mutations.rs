@@ -1312,15 +1312,8 @@ fn dispatch_mutation(
         MutationOperation::DropStash { request } => {
             git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
         }
-        MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads } => {
-            merge_local_pull_request_mutation(
-                path,
-                request,
-                checks,
-                unresolved_threads,
-                environment,
-            )
-            .map(MutationResult::MergeLocalPullRequest)
+        MutationOperation::MergeLocalPullRequest { .. } => {
+            Err(Error::Programme { reason: shared_errors::ProgrammeRejection::ApprovalRequired })
         }
     }
 }

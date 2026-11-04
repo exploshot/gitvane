@@ -248,7 +248,30 @@ impl FlowService {
         version: u32,
         package: FlowPackage,
     ) -> Result<FlowExecution> {
-        crate::programme::require_flow_package(self.store.as_ref(), &package).await?;
+        self.start_inner(flow_id, version, package, false).await
+    }
+
+    pub(crate) async fn start_programme(
+        &self,
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+    ) -> Result<FlowExecution> {
+        self.start_inner(flow_id, version, package, true).await
+    }
+
+    async fn start_inner(
+        &self,
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+        claimed: bool,
+    ) -> Result<FlowExecution> {
+        if claimed {
+            crate::programme::require_claimed_flow_package(self.store.as_ref(), &package).await?;
+        } else {
+            crate::programme::require_flow_package(self.store.as_ref(), &package).await?;
+        }
         let repository_missing = match self.runner.admit_repository(&package.repository_path) {
             Ok(()) => false,
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,

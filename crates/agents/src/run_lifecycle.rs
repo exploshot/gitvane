@@ -1464,6 +1464,28 @@ pub enum RunTransition {
     Cleanup(WorktreeDisposition),
 }
 
+impl RunTransition {
+    pub fn unconfirmed_stop(run: &AgentRun) -> Self {
+        match Self::confirmed_cancellation(run) {
+            Self::Failed(failure) => Self::RecoveryBlocked(failure),
+            _ => Self::RecoveryBlocked(RunFailure::StopUnconfirmed),
+        }
+    }
+
+    pub fn confirmed_cancellation(run: &AgentRun) -> Self {
+        match run.failure.as_ref() {
+            Some(
+                failure @ (RunFailure::RunnerLost
+                | RunFailure::RunnerStageFailed { .. }
+                | RunFailure::RunnerExitCode { .. }
+                | RunFailure::RunnerFailed
+                | RunFailure::EgressSocketStalled),
+            ) => Self::Failed(failure.clone()),
+            _ => Self::Cancelled,
+        }
+    }
+}
+
 pub const MAX_LIMIT_ATTEMPTS: u64 = 3;
 
 pub fn apply_run_transition(
@@ -2112,7 +2134,7 @@ impl RunLifecycle {
                         .transition(
                             run_id,
                             intent.run.revision,
-                            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                            RunTransition::unconfirmed_stop(&intent.run),
                             now_ms,
                         )
                         .await;
@@ -2124,7 +2146,7 @@ impl RunLifecycle {
                     .transition(
                         run_id,
                         intent.run.revision,
-                        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                        RunTransition::unconfirmed_stop(&intent.run),
                         now_ms,
                     )
                     .await;
@@ -2134,13 +2156,19 @@ impl RunLifecycle {
                 .transition(
                     run_id,
                     intent.run.revision,
-                    RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                    RunTransition::unconfirmed_stop(&intent.run),
                     now_ms,
                 )
                 .await;
         }
-        let cancelled =
-            self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await?;
+        let cancelled = self
+            .transition(
+                run_id,
+                intent.run.revision,
+                RunTransition::confirmed_cancellation(&intent.run),
+                now_ms,
+            )
+            .await?;
         if handle.is_some_and(|handle| handle.isolation() != IsolationClass::MicroVm)
             && let Err(error) = self
                 .runner
@@ -2190,7 +2218,7 @@ impl RunLifecycle {
                             .transition(
                                 run_id,
                                 intent.run.revision,
-                                RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                                RunTransition::unconfirmed_stop(&intent.run),
                                 now_ms,
                             )
                             .await;
@@ -2213,13 +2241,19 @@ impl RunLifecycle {
                 .transition(
                     run_id,
                     intent.run.revision,
-                    RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                    RunTransition::unconfirmed_stop(&intent.run),
                     now_ms,
                 )
                 .await;
         }
-        let cancelled =
-            self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await?;
+        let cancelled = self
+            .transition(
+                run_id,
+                intent.run.revision,
+                RunTransition::confirmed_cancellation(&intent.run),
+                now_ms,
+            )
+            .await?;
         if cancelled.run.worktree_id.is_none() {
             return Ok(cancelled);
         }
@@ -2399,7 +2433,7 @@ impl RunLifecycle {
                 .transition(
                     current.run.run_id,
                     current.run.revision,
-                    RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                    RunTransition::unconfirmed_stop(&current.run),
                     now_ms,
                 )
                 .await;
@@ -2434,7 +2468,7 @@ impl RunLifecycle {
             return Err(error);
         }
         let transition = match current.run.state {
-            RunState::Cancelling => RunTransition::Cancelled,
+            RunState::Cancelling => RunTransition::confirmed_cancellation(&current.run),
             RunState::Queued | RunState::Idle | RunState::Paused | RunState::WaitingForAccount => {
                 return Ok(current);
             }

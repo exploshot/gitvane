@@ -3848,6 +3848,17 @@ async fn recovery_blocked_run_with_unsettled_microvm_session_retains_capacity() 
 }
 
 #[cfg(target_os = "macos")]
+struct RecoveryHost(std::process::Child);
+
+#[cfg(target_os = "macos")]
+impl Drop for RecoveryHost {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(target_os = "macos")]
 async fn stopped_microvm_session_releases_queued_local_task(cancel: bool, failure: RunFailure) {
     const GUEST_SETUP_STAGE_TEST_SUFFIX: &str = "69-1";
     let fixture = microvm_fixture().await;
@@ -3863,6 +3874,10 @@ async fn stopped_microvm_session_releases_queued_local_task(cancel: bool, failur
         .transition_agent_run(original.run.run_id, original.run.revision, blocked.clone(), step)
         .await
         .expect("persist inbox recovery failure");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.disposition, WorktreeDisposition::RetainedUnknown);
+    assert_eq!(blocked.run.failure, Some(failure.clone()));
+    assert_eq!(blocked.ended_at_ms, None);
     let worktree = AgentWorktreeIdentity {
         repository_id: blocked.run.repository_id.clone(),
         worktree_id: blocked.run.worktree_id.expect("worktree ID"),
@@ -3882,13 +3897,19 @@ async fn stopped_microvm_session_releases_queued_local_task(cancel: bool, failur
         ScratchRoot::new(fixture._scratch.path().to_path_buf()).expect("scratch root");
     let scratch_path =
         agents::microvm::overlay::ScratchLayer::planned_path(&scratch_root, &session_id);
-    let mut host = Command::new("/usr/bin/true").spawn().expect("recovery host");
-    let pid = host.id();
-    assert!(host.wait().expect("recovery host exit").success());
+    let mut host = RecoveryHost(
+        Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("recovery host"),
+    );
+    let backend_identity =
+        agents::process_identity_json_for_test(host.0.id()).expect("live process identity");
     let process_identity = serde_json::json!({
         "session_id": session_id.as_str(),
         "run_fence": fence,
-        "backend": format!("pid:{pid}"),
+        "backend": backend_identity,
     })
     .to_string();
     fixture
@@ -3941,6 +3962,8 @@ async fn stopped_microvm_session_releases_queued_local_task(cancel: bool, failur
         .expect("queued local task");
     let Fixture { _scratch, scope, services: original_services, scheduler, store, .. } = fixture;
     drop(original_services);
+    drop(store);
+    let store = Arc::new(store::open_peer_sql_store(_scratch.path()).expect("reopened store"));
     let recovery = recovery_microvm_runner(Arc::clone(&store), _scratch.path());
     assert_eq!(store.list_unsettled_microvms().await.expect("unsettled sessions").len(), 1);
     let leases = Arc::new(
@@ -3956,19 +3979,42 @@ async fn stopped_microvm_session_releases_queued_local_task(cancel: bool, failur
         microvm_config(),
     )
     .expect("restarted services")
-    .with_runner_for_test(Arc::new(RecoverableAuthorRunner { recovery }));
+    .with_runner_for_test(Arc::new(RecoverableAuthorRunner { recovery }))
+    .with_granted_scope();
+    assert!(matches!(
+        restarted.cancel(blocked.run.run_id, blocked.run.revision).await,
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert_eq!(store.get_agent_run(blocked.run.run_id).await.expect("live host run"), blocked);
+    assert!(stage.exists());
+    assert!(guest.exists());
+    host.0.kill().expect("stop recovery host");
+    host.0.wait().expect("reap recovery host");
+    assert!(!agents::process_identity_live_json(&backend_identity).expect("missing process"));
     if cancel {
         let settled = restarted
             .cancel(blocked.run.run_id, blocked.run.revision)
             .await
             .expect("cancel blocked run");
-        assert_eq!(settled.state, RunState::Cancelled);
+        let expected = if matches!(failure, RunFailure::RunnerLost) {
+            RunState::Failed
+        } else {
+            RunState::Cancelled
+        };
+        assert_eq!(settled.state, expected);
     } else {
         let report = restarted.reconcile().await.expect("recover blocked run");
+        assert_eq!(report.examined, 2);
         assert_eq!(report.blocked, 0);
         let settled = store.get_agent_run(blocked.run.run_id).await.expect("settled run");
         assert_eq!(settled.run.state, RunState::Failed);
+        assert_eq!(settled.run.failure, Some(failure.clone()));
+    }
+    let settled = store.get_agent_run(blocked.run.run_id).await.expect("terminal run");
+    assert!(settled.ended_at_ms.is_some());
+    if failure == RunFailure::RunnerLost {
         assert_eq!(settled.run.failure, Some(failure));
+        assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
     }
     let stopped = store
         .get_microvm_record(session_id)
@@ -4001,6 +4047,18 @@ async fn stopping_microvm_cancel_settles_and_admits_local_task() {
         RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) },
     )
     .await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn startup_settles_retained_unknown_runner_lost_with_missing_process() {
+    stopped_microvm_session_releases_queued_local_task(false, RunFailure::RunnerLost).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn cancel_settles_retained_unknown_runner_lost_with_missing_process() {
+    stopped_microvm_session_releases_queued_local_task(true, RunFailure::RunnerLost).await;
 }
 
 #[tokio::test]
@@ -13447,6 +13505,66 @@ async fn proven_dead_attempt_settles_after_restart() {
     let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
     assert_eq!(settled.run.state, RunState::Failed);
     assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+}
+
+#[tokio::test]
+async fn startup_preserves_runner_lost_after_interrupted_cancel() {
+    let mut observed = 0;
+    for proof_available in [false, true] {
+        let mut fixture = fixture().await;
+        let mut current = prepare_for_restart(&fixture).await;
+        for transition in
+            [RunTransition::RecoveryBlocked(RunFailure::RunnerLost), RunTransition::CancelRequested]
+        {
+            let (next, step) =
+                apply_run_transition(&current, &transition, current.run.updated_at_ms)
+                    .expect("cancel transition");
+            fixture
+                .store
+                .transition_agent_run(current.run.run_id, current.run.revision, next.clone(), step)
+                .await
+                .expect("persist interrupted cancel");
+            current = next;
+        }
+        assert_eq!(current.run.state, RunState::Cancelling);
+        assert_eq!(current.run.failure, Some(RunFailure::RunnerLost));
+        assert_eq!(current.ended_at_ms, None);
+        if !proof_available {
+            let checks = Arc::new(AtomicUsize::new(0));
+            fixture.services =
+                fixture.services.with_runner_for_test(Arc::new(RecoveryOwnerRunner {
+                    isolation: IsolationClass::DirectProcess,
+                    proof_available: false,
+                    proof_checks: Arc::clone(&checks),
+                    completions: Arc::new(AtomicUsize::new(0)),
+                }));
+            let report = fixture.services.reconcile().await.expect("unconfirmed restart");
+            assert_eq!(report.examined, 1);
+            assert_eq!(report.blocked, 1);
+            assert!(checks.load(Ordering::Acquire) > 0);
+            current = fixture.store.get_agent_run(current.run.run_id).await.expect("blocked run");
+            assert_eq!(current.run.state, RunState::RecoveryBlocked);
+            assert_eq!(current.run.failure, Some(RunFailure::RunnerLost));
+            assert_eq!(current.ended_at_ms, None);
+        }
+        let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &current);
+        if proof_available {
+            let report = restarted.reconcile().await.expect("restart reconciliation");
+            assert_eq!(report.examined, 1);
+            assert_eq!(report.settled, 1);
+        } else {
+            restarted
+                .cancel(current.run.run_id, current.run.revision)
+                .await
+                .expect("confirmed cancel");
+        }
+        let settled = store.get_agent_run(current.run.run_id).await.expect("settled row");
+        assert_eq!(settled.run.state, RunState::Failed);
+        assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+        assert!(settled.ended_at_ms.is_some());
+        observed += 1;
+    }
+    assert!(observed > 0);
 }
 
 #[tokio::test]

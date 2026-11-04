@@ -6011,7 +6011,7 @@ impl RunServices {
 
     pub async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let run = self.control(run_id, revision, Control::Cancel).await?;
-        if run.state == RunState::Cancelled {
+        if matches!(run.state, RunState::Cancelled | RunState::Failed) {
             self.release_orphaned_terminal_output(run_id).await?;
         }
         Ok(run)
@@ -6374,7 +6374,7 @@ impl RunServices {
                 {
                     Some(RunTransition::Failed(RunFailure::Admission))
                 } else if lost_local_handle {
-                    Some(RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed))
+                    Some(RunTransition::unconfirmed_stop(&record.run))
                 } else {
                     match record.run.state {
                         RunState::Queued
@@ -6390,7 +6390,7 @@ impl RunServices {
                             if stopped =>
                         {
                             Some(if record.run.state == RunState::Cancelling {
-                                RunTransition::Cancelled
+                                RunTransition::confirmed_cancellation(&record.run)
                             } else if let Some(
                                 failure @ (RunFailure::InboxDeliveryFailed
                                 | RunFailure::InboxRelayUnavailable
@@ -6433,7 +6433,7 @@ impl RunServices {
                         {
                             None
                         }
-                        _ => Some(RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)),
+                        _ => Some(RunTransition::unconfirmed_stop(&record.run)),
                     }
                 };
                 let mut settled = match transition {
@@ -7042,7 +7042,9 @@ impl RunServices {
         }
         let intent = self.terminal_transition(&record, RunTransition::CancelRequested).await?;
         let current = self.store.get_agent_run(intent.run_id).await?;
-        let mut cancelled = self.terminal_transition(&current, RunTransition::Cancelled).await?;
+        let mut cancelled = self
+            .terminal_transition(&current, RunTransition::confirmed_cancellation(&current.run))
+            .await?;
         if let Err(error) = runner.complete_recovery(proof).await {
             self.log_recovery_completion_error_once(cancelled.run_id, &error).await;
             self.pending_recovery_proofs
@@ -7219,7 +7221,7 @@ impl RunServices {
                         now,
                     )
                     .await?;
-                if result.run.state == RunState::Cancelled {
+                if matches!(result.run.state, RunState::Cancelled | RunState::Failed) {
                     if let Some(lease) = entry.account_lease.as_mut()
                         && let Err(error) = self.complete_account_lease(lease)
                     {
@@ -7278,7 +7280,7 @@ impl RunServices {
                 self.queue_notify.notify_one();
                 return Ok(result.run);
             }
-            if result.run.state == RunState::Cancelled {
+            if matches!(result.run.state, RunState::Cancelled | RunState::Failed) {
                 if let Some(lease) = entry.account_lease.as_mut()
                     && let Err(error) = self.complete_account_lease(lease)
                 {

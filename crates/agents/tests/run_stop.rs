@@ -759,6 +759,115 @@ async fn running_micro_vm(store: &SqlStore) -> AgentRunRecord {
     running
 }
 
+async fn blocked_runner_failure(store: &SqlStore, failure: RunFailure) -> AgentRunRecord {
+    let running = running_micro_vm(store).await;
+    let (blocked, step) =
+        apply_run_transition(&running, &RunTransition::RecoveryBlocked(failure), NEXT_TIME)
+            .expect("block runner failure");
+    store
+        .transition_agent_run(run_id(), running.run.revision, blocked.clone(), step)
+        .await
+        .expect("persist runner failure");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.disposition, WorktreeDisposition::RetainedUnknown);
+    assert_eq!(blocked.ended_at_ms, None);
+    blocked
+}
+
+#[tokio::test]
+async fn confirmed_stop_and_cancel_preserve_blocked_runner_failures() {
+    let failures = [
+        RunFailure::RunnerLost,
+        RunFailure::RunnerStageFailed { stage: shared_errors::MicroVmStage::Stream },
+        RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE },
+        RunFailure::RunnerFailed,
+        RunFailure::EgressSocketStalled,
+    ];
+    let mut observed = 0;
+    for failure in failures {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+        let blocked = blocked_runner_failure(&store, failure.clone()).await;
+        let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+        let handle = RunHandle::micro_vm(run_id(), blocked.run.attempt, backend).expect("handle");
+        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
+        let grant = permit_with_fence(FIRST_FENCE);
+        assert!(
+            lifecycle
+                .stop(run_id(), blocked.run.revision, grant.as_ref(), &handle)
+                .await
+                .expect("stop")
+                .confirmed()
+        );
+        let failed = lifecycle
+            .cancel(run_id(), blocked.run.revision, grant.as_ref(), Some(&handle), NEXT_TIME)
+            .await
+            .expect("cancel stopped runner");
+        assert_eq!(failed.run.state, RunState::Failed);
+        assert_eq!(failed.run.failure, Some(failure));
+        assert_eq!(failed.run.disposition, WorktreeDisposition::RetainedUnknown);
+        assert_eq!(failed.ended_at_ms, Some(NEXT_TIME));
+        observed += 1;
+    }
+    assert!(observed > 0);
+}
+
+#[tokio::test]
+async fn unconfirmed_cancel_keeps_runner_lost_blocked_until_retry_proves_stop() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let blocked = blocked_runner_failure(&store, RunFailure::RunnerLost).await;
+    let residue = TeardownResidue { kind: ResidueKind::VmProcess, identifier: WORKTREE.to_owned() };
+    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(vec![residue]));
+    let handle = RunHandle::micro_vm(run_id(), blocked.run.attempt, backend).expect("handle");
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
+    let grant = permit_with_fence(FIRST_FENCE);
+    let retained = lifecycle
+        .cancel(run_id(), blocked.run.revision, grant.as_ref(), Some(&handle), NEXT_TIME)
+        .await
+        .expect("unconfirmed cancel");
+    assert_eq!(retained.run.state, RunState::RecoveryBlocked);
+    assert_eq!(retained.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(retained.run.disposition, WorktreeDisposition::RetainedUnknown);
+    assert_eq!(retained.ended_at_ms, None);
+    let (interrupted, step) =
+        apply_run_transition(&retained, &RunTransition::CancelRequested, NEXT_TIME)
+            .expect("interrupted cancel");
+    store
+        .transition_agent_run(run_id(), retained.run.revision, interrupted.clone(), step)
+        .await
+        .expect("persist interrupted cancel");
+    let recovery = RunLifecycle::new(
+        Arc::clone(&store),
+        Arc::new(ProviderRunner {
+            verdict: RunnerStopVerdict::Unknown,
+            loses_recovery_handle: false,
+        }),
+    );
+    let recovery_grant = permit();
+    let retained = recovery
+        .reconcile_one(
+            interrupted,
+            scope(&recovery_grant),
+            ReconcileObservation::LostHandle,
+            NEXT_TIME,
+        )
+        .await
+        .expect("restart without proof");
+    assert_eq!(retained.run.state, RunState::RecoveryBlocked);
+    assert_eq!(retained.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(retained.ended_at_ms, None);
+    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let stopped = RunHandle::micro_vm(run_id(), retained.run.attempt, backend).expect("handle");
+    let failed = lifecycle
+        .cancel(run_id(), retained.run.revision, grant.as_ref(), Some(&stopped), NEXT_TIME)
+        .await
+        .expect("confirmed retry");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(failed.ended_at_ms, Some(NEXT_TIME));
+}
+
 #[tokio::test]
 async fn admission_loss_stop_waits_for_publication_before_cancelling() {
     let scratch = tempfile::tempdir().expect("scratch");

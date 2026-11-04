@@ -2869,6 +2869,26 @@ static int send_busy(int channel)
         now_ms + REQUEST_READ_DEADLINE_MS);
 }
 
+static int cleanup_task_cgroup(const char *cgroup)
+{
+    struct stat metadata;
+    if (lstat(cgroup, &metadata) != 0) { return errno == ENOENT ? 0 : -1; }
+    if (!S_ISDIR(metadata.st_mode) || stop_task_cgroup(cgroup) != 0) { return -1; }
+    uint64_t started_ms;
+    if (monotonic_ms(&started_ms) != 0) { return -1; }
+    uint64_t deadline_ms = started_ms + TASK_CGROUP_SETTLE_MS;
+    for (;;) {
+        if (rmdir(cgroup) == 0) { return 0; }
+        if (errno != EBUSY) { return -1; }
+        uint64_t now_ms;
+        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) { return -1; }
+        int wait_ms = (int)(deadline_ms - now_ms < POLL_INTERVAL_MS
+            ? deadline_ms - now_ms : POLL_INTERVAL_MS);
+        int waited = poll(NULL, 0, wait_ms);
+        if (waited < 0 && errno != EINTR) { return -1; }
+    }
+}
+
 static int serve_task(int listener, int channel, int input_channel,
     uint8_t *bytes, struct task *task)
 {
@@ -2900,18 +2920,8 @@ static int serve_task(int listener, int channel, int input_channel,
     char cgroup[TASK_CGROUP_PATH_BYTES];
     int length = snprintf(cgroup, sizeof(cgroup),
         TASK_CGROUP_PREFIX "%ld", (long)getpid());
-    if (length > 0 && (size_t)length < sizeof(cgroup)) {
-        char kill_path[TASK_CGROUP_PATH_BYTES];
-        int kill_length = snprintf(kill_path, sizeof(kill_path), "%s/cgroup.kill", cgroup);
-        if (kill_length > 0 && (size_t)kill_length < sizeof(kill_path)) {
-            int kill_fd = open(kill_path, O_WRONLY | O_CLOEXEC);
-            if (kill_fd >= 0) {
-                if (write(kill_fd, "1", 1) != 1) { result = -1; }
-                close(kill_fd);
-            }
-        }
-        if (rmdir(cgroup) != 0 && errno != ENOENT) { result = -1; }
-    }
+    if (length <= 0 || (size_t)length >= sizeof(cgroup)
+        || cleanup_task_cgroup(cgroup) != 0) { result = -1; }
     free_task(task);
     free(bytes);
     close(channel);

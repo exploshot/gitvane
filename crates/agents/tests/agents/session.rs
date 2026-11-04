@@ -61,7 +61,7 @@ use providers::egress::{
     HttpFuture, HttpResponse, HttpTransport, NoCredentials, PinnedDestination, Resolver,
 };
 use sha2::Digest;
-use shared_errors::microvm::ResidueKind;
+use shared_errors::microvm::{GuestTaskProtocolViolation, ResidueKind};
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, HostFailureSource, HostOperation, HostPredicate,
     MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError,
@@ -7180,7 +7180,10 @@ async fn setup_guest_protocol_failure_keeps_isolation_refusal() {
         setup_start_refusal(reply, false).await,
         Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::FrameLength {
+                observed: 0,
+                ..
+            })
         }
     ));
 }
@@ -10555,7 +10558,10 @@ async fn guest_reader_error_stops_vm_before_releasing_task_fence() {
         result,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::FrameLength {
+                observed: 0,
+                ..
+            }),
         })
     ));
     let log = fixture.log.lock().expect("log");
@@ -10586,9 +10592,69 @@ fn task_terminal_requires_clean_guest_channel_close() {
         agents::microvm::task_protocol::await_close(&mut trailing, deadline),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::TrailingByte {
+                observed: 1
+            })
         })
     ));
+}
+
+#[tokio::test]
+async fn native_worker_cleanup_marker_withholds_exit_and_keeps_typed_failure()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const CLEANUP_FAILURE_MARKER: u8 = 0;
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(WORKER_EVENT_QUEUE_CAPACITY);
+    let reader = tokio::task::spawn_blocking(move || {
+        let mut bytes = guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, 0]);
+        bytes.push(CLEANUP_FAILURE_MARKER);
+        let stream = std::cell::RefCell::new(Cursor::new(bytes));
+        let mut protocol = GuestTaskProtocol::new();
+        let deadline = Instant::now() + STOP_GRACE;
+        forward_worker_events(
+            || protocol.next(&mut *stream.borrow_mut(), deadline),
+            || agents::microvm::task_protocol::await_close(&mut *stream.borrow_mut(), deadline),
+            || Ok(()),
+            sender,
+        );
+    });
+    let received = receiver.recv().await;
+    assert!(received.is_some());
+    assert!(matches!(
+        received,
+        Some(Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::CleanupFailed {
+                marker: CLEANUP_FAILURE_MARKER
+            }),
+        }))
+    ));
+    assert!(receiver.recv().await.is_none());
+    reader.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn guest_cleanup_marker_stops_vm_and_retains_typed_cause()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const CLEANUP_FAILURE_MARKER: u8 = 0;
+    let fixture = Fixture::new(None);
+    let (session, _events) = MicroVmSession::start(fixture.spec, fixture.services).await?;
+    let mut reply = DOORBELL_REPLY.to_vec();
+    reply.push(CLEANUP_FAILURE_MARKER);
+    *fixture.doorbell_reply.lock().map_err(|_| "reply lock poisoned")? = reply;
+    assert!(matches!(
+        session.run_guest_task(&contained_task()).await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::CleanupFailed {
+                marker: CLEANUP_FAILURE_MARKER
+            }),
+        })
+    ));
+    let log = fixture.log.lock().map_err(|_| "log lock poisoned")?;
+    assert!(!log.is_empty());
+    assert!(log.contains(&"backend_stop"));
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

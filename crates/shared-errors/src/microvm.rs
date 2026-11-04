@@ -182,6 +182,7 @@ pub enum MicroVmRefusal {
     UnsupportedGuestCommand,
     InvalidGuestLaunchEnvironment,
     InvalidGuestProtocol,
+    GuestTaskProtocol(GuestTaskProtocolViolation),
     GuestProtocolVersionSkew { expected: u8, observed: u8 },
     GuestTaskInputTooLarge { input_bytes: usize, limit_bytes: usize },
     InboxDoorbellDeliveryFailed { exit_code: i32 },
@@ -198,6 +199,31 @@ pub enum MicroVmRefusal {
     StaleFence,
     HarvestRefused,
     GuestImageUnreadable(GuestImageProbeFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestTaskProtocolViolation {
+    FrameLength { observed: u32, limit: usize },
+    EventLength { kind: Option<u8>, observed: usize },
+    UnknownKind { kind: u8 },
+    ExitResidue { observed: u8 },
+    ExitCode { observed: i32 },
+    OutputFrames { kind: u8, limit: usize },
+    OutputBytes { kind: u8, limit: usize },
+    SequenceOverflow,
+    DroppedBytes { observed: u64 },
+    CleanupFailed { marker: u8 },
+    TrailingByte { observed: u8 },
+    Read { field: GuestTaskReadField, os_error: Option<i32> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestTaskReadField {
+    FrameLength,
+    FrameBody,
+    AfterExit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -283,6 +309,9 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("invalid guest launch environment")
             }
             Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
+            Self::GuestTaskProtocol(violation) => {
+                write!(formatter, "invalid guest task protocol: {violation:?}")
+            }
             Self::GuestProtocolVersionSkew { expected, observed } => write!(
                 formatter,
                 "guest protocol version skew: expected {expected}, observed {observed}"

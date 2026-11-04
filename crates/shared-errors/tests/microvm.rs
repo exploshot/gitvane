@@ -8,6 +8,29 @@ use shared_errors::{
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 
 #[test]
+fn task_protocol_field_survives_display_serialization_and_host_cause()
+-> Result<(), Box<dyn std::error::Error>> {
+    use shared_errors::microvm::GuestTaskProtocolViolation;
+
+    const INVALID_RESIDUE: u8 = 2;
+    let reason = MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::ExitResidue {
+        observed: INVALID_RESIDUE,
+    });
+    let serialized = serde_json::to_string(&reason)?;
+    assert_eq!(serde_json::from_str::<MicroVmRefusal>(&serialized)?, reason);
+    let error = Error::MicroVmRefused { stage: MicroVmStage::Stream, reason };
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "microVM refused at stream: invalid guest task protocol: ExitResidue {{ observed: {INVALID_RESIDUE} }}"
+        )
+    );
+    let cause = HostFailureCause::from_error(&error, MicroVmStage::Stream);
+    assert_eq!(cause.source, shared_errors::HostFailureSource::Refused(reason));
+    Ok(())
+}
+
+#[test]
 fn protocol_version_skew_is_named_and_retained_in_host_cause() {
     const EXPECTED_VERSION: u8 = 1;
     const OBSERVED_VERSION: u8 = EXPECTED_VERSION + 1;

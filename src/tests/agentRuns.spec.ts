@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commands } from '@/types/generated/bindings'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
-import { AGENT_RUN_COPY, agentRunUnavailableReason } from '@/constants/agentRuns'
-import type { AgentRun } from '@/types/generated/bindings'
+import {
+  AGENT_EGRESS_ALLOWED_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_STATUS_MIN,
+  AGENT_EGRESS_ALLOWED_STATUS_MAX, AGENT_EGRESS_HOST_MAX_BYTES,
+  AGENT_HISTORY_INVALID_RESPONSE, AGENT_RUN_COPY, agentRunUnavailableReason,
+} from '@/constants/agentRuns'
+import type { AgentEgressAllowed, AgentRun, AgentRunDetail } from '@/types/generated/bindings'
 import {
   AGENT_RUN_SUBSCRIPTION_RENEW_MS,
   AgentRunApiError,
@@ -110,6 +114,105 @@ describe('agent history IPC validation', () => {
     } })
     await expect(readAgentArtifactChunk('a'.repeat(32), 0)).rejects.toThrow(RangeError)
   })
+})
+
+describe('allowed egress history IPC validation', () => {
+  const allowed: AgentEgressAllowed = {
+    host: 'api.example.test', status: 200, elapsedMs: 25, observedAtMs: 1,
+  }
+
+  function detailWithAllowed(patch: Partial<AgentRunDetail> = {}): AgentRunDetail {
+    return {
+      run: agentRun(), repositoryConflictRunId: null, userLayer: null,
+      worktreeAvailability: 'none', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null,
+      egressDenials: [], egressDenialOverflow: 0,
+      egressAllowed: [{ ...allowed }], egressAllowedOverflow: 0,
+      ...patch,
+    }
+  }
+
+  async function rejectsAllowedHistory(patch: Record<string, unknown>): Promise<void> {
+    const valid = detailWithAllowed()
+    vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: valid })
+    const accepted = await getAgentRunDetail(AGENT_TEST_RUN_ID)
+    expect(accepted.egressAllowed.length).toBeGreaterThanOrEqual(1)
+    expect(accepted).toBe(valid)
+
+    vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: { ...valid, ...patch } as AgentRunDetail })
+    const result = getAgentRunDetail(AGENT_TEST_RUN_ID)
+    await expect(result).rejects.toBeInstanceOf(RangeError)
+    await expect(result).rejects.toThrow(AGENT_HISTORY_INVALID_RESPONSE)
+  }
+
+  it('accepts empty allowed history', async () => {
+    const detail = detailWithAllowed({ egressAllowed: [] })
+    vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: detail })
+    await expect(getAgentRunDetail(AGENT_TEST_RUN_ID)).resolves.toBe(detail)
+  })
+
+  it.each([
+    ['normal record', allowed],
+    ['minimum status and zero times', { ...allowed, status: AGENT_EGRESS_ALLOWED_STATUS_MIN, elapsedMs: 0, observedAtMs: 0 }],
+    ['maximum status and safe times', { ...allowed, status: AGENT_EGRESS_ALLOWED_STATUS_MAX,
+      elapsedMs: Number.MAX_SAFE_INTEGER, observedAtMs: Number.MAX_SAFE_INTEGER }],
+    ['maximum host length', { ...allowed, host: 'a'.repeat(AGENT_EGRESS_HOST_MAX_BYTES) }],
+    ['IPv4 host', { ...allowed, host: '192.0.2.1' }],
+    ['IPv6 host', { ...allowed, host: '2001:db8::1' }],
+    ['bracketed IPv6 host', { ...allowed, host: '[2001:db8::1]' }],
+    ['invalid host marker', { ...allowed, host: '<invalid>' }],
+  ] as const)('accepts allowed history with %s', async (_name, record) => {
+    const detail = detailWithAllowed({ egressAllowed: [record] })
+    vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: detail })
+    const result = await getAgentRunDetail(AGENT_TEST_RUN_ID)
+    expect(result.egressAllowed.length).toBeGreaterThanOrEqual(1)
+    expect(result).toBe(detail)
+  })
+
+  it('accepts the allowed history limit and maximum safe overflow', async () => {
+    const detail = detailWithAllowed({
+      egressAllowed: Array.from({ length: AGENT_EGRESS_ALLOWED_PER_RUN_MAX }, () => ({ ...allowed })),
+      egressAllowedOverflow: Number.MAX_SAFE_INTEGER,
+    })
+    vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: detail })
+    const result = await getAgentRunDetail(AGENT_TEST_RUN_ID)
+    expect(result.egressAllowed.length).toBeGreaterThanOrEqual(1)
+    expect(result.egressAllowed).toHaveLength(AGENT_EGRESS_ALLOWED_PER_RUN_MAX)
+    expect(result).toBe(detail)
+  })
+
+  it.each([
+    ['missing array', undefined], ['null array', null], ['object', {}],
+    ['string', 'history'], ['number', 1],
+    ['too many records', Array.from({ length: AGENT_EGRESS_ALLOWED_PER_RUN_MAX + 1 }, () => ({ ...allowed }))],
+    ['null record', [null]], ['missing record', [undefined]], ['array record', [[]]],
+    ['string record', ['record']], ['number record', [1]], ['empty record', [{}]],
+    ['invalid second record', [allowed, null]],
+  ])('rejects allowed history with %s', async (_name, egressAllowed) => {
+    await rejectsAllowedHistory({ egressAllowed })
+  })
+
+  it.each([
+    ['host', undefined], ['host', null], ['host', 1], ['host', ''],
+    ['host', 'https://api.example.test'], ['host', 'api.example.test/path'],
+    ['host', 'api.example.test\\path'], ['host', 'api.example.test\n'],
+    ['host', 'api example.test'], ['host', 'a'.repeat(AGENT_EGRESS_HOST_MAX_BYTES + 1)],
+    ['status', undefined], ['status', null], ['status', '200'],
+    ['status', AGENT_EGRESS_ALLOWED_STATUS_MIN - 1], ['status', AGENT_EGRESS_ALLOWED_STATUS_MAX + 1],
+    ['status', 200.5], ['status', NaN], ['status', Infinity], ['status', Number.MAX_SAFE_INTEGER + 1],
+    ['elapsedMs', undefined], ['elapsedMs', null], ['elapsedMs', '1'], ['elapsedMs', -1],
+    ['elapsedMs', 0.5], ['elapsedMs', NaN], ['elapsedMs', Infinity], ['elapsedMs', Number.MAX_SAFE_INTEGER + 1],
+    ['observedAtMs', undefined], ['observedAtMs', null], ['observedAtMs', '1'], ['observedAtMs', -1],
+    ['observedAtMs', 0.5], ['observedAtMs', NaN], ['observedAtMs', Infinity], ['observedAtMs', Number.MAX_SAFE_INTEGER + 1],
+  ] as const)('rejects malformed allowed record field %s=%s', async (field, value) => {
+    await rejectsAllowedHistory({ egressAllowed: [{ ...allowed, [field]: value }] })
+  })
+
+  it.each([undefined, null, '1', -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects malformed allowed history overflow %s', async egressAllowedOverflow => {
+      await rejectsAllowedHistory({ egressAllowedOverflow })
+    },
+  )
 })
 
 describe('author artifact validation', () => {

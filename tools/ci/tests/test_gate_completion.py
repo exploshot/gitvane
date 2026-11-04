@@ -19,6 +19,8 @@ SILENCE_SECONDS = 0.5
 RETURN_SECONDS = 2.5
 TEST_DEADLINE_SECONDS = 4
 CHILD_SECONDS = 30
+OUTER_SILENCE_SECONDS = 30
+POST_RUN_PROBE_DELAY_SECONDS = 5
 DONE = '9 : Ci.packageTests DONE'
 
 
@@ -30,7 +32,7 @@ class GateCompletionTests(unittest.TestCase):
                                command=[sys.executable, '-c', script, *map(str, values)],
                                **options)
 
-    def run_gate(self, args):
+    def run_gate(self, args, check_group=False):
         def expired(_signum, _frame):
             raise TimeoutError('Regression command exceeded its wall deadline')
 
@@ -41,12 +43,15 @@ class GateCompletionTests(unittest.TestCase):
             with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
                 result = gate.run(args)
             self.assertLess(time.monotonic() - started, RETURN_SECONDS)
+            self.assertIsNotNone(args.process.poll())
+            if check_group:
+                self.assertFalse(gate.group_alive(args.process.pid))
             return result
         finally:
             signal.setitimer(signal.ITIMER_REAL, *timer)
             signal.signal(signal.SIGALRM, previous)
             if getattr(args, 'process', None) is not None:
-                gate.stop(args.process)
+                gate.stop(args.process, deadline=time.monotonic(), red_written=True)
 
     def pipe_holder(self, detached, busy=False, status=0):
         holder = ('import os,signal,time\n'
@@ -127,10 +132,32 @@ class GateCompletionTests(unittest.TestCase):
             root = Path(temporary)
             marker = root / 'holder.pid'
             args = self.arguments(root, self.pipe_holder(True), marker)
-            token = gate.SILENCE_DEADLINE.set(time.monotonic() + SILENCE_SECONDS)
+            args.silence_seconds = OUTER_SILENCE_SECONDS
+            started = time.monotonic()
+            token = gate.SILENCE_DEADLINE.set(started + args.silence_seconds)
             try:
                 self.assertEqual(self.run_gate(args), 0)
-                self.assertGreater(gate.SILENCE_DEADLINE.get(), time.monotonic())
+                self.assertGreaterEqual(gate.SILENCE_DEADLINE.get(),
+                                        started + args.silence_seconds)
+                later = time.monotonic() + POST_RUN_PROBE_DELAY_SECONDS
+                with mock.patch.object(gate.time, 'monotonic', return_value=later):
+                    self.assertGreater(gate.bounded_seconds(), 0)
+                self.assert_output(args)
+                self.assertFalse(args.log.exists())
+            finally:
+                gate.SILENCE_DEADLINE.reset(token)
+                self.stop_detached(marker)
+
+    def test_post_exit_drain_does_not_extend_outer_deadline(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            marker = root / 'holder.pid'
+            args = self.arguments(root, self.pipe_holder(True), marker)
+            token = gate.SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
+            try:
+                self.assertEqual(self.run_gate(args), 0)
+                with self.assertRaises(gate.GateSilenceTimeout):
+                    gate.bounded_seconds()
                 self.assert_output(args)
                 self.assertFalse(args.log.exists())
             finally:
@@ -235,7 +262,7 @@ class GateCompletionTests(unittest.TestCase):
                     if interrupt:
                         timer.start()
                     with mock.patch.object(gate.sys, 'stdout', SimpleNamespace(buffer=terminal)):
-                        result = self.run_gate(args)
+                        result = self.run_gate(args, check_group=True)
                     self.assertEqual(result, 128 + signal.SIGTERM if interrupt else 1)
                     self.assertTrue(os.get_blocking(terminal.fileno()))
                     self.assertGreater(args.raw.stat().st_size, 0)
@@ -255,3 +282,57 @@ class GateCompletionTests(unittest.TestCase):
 
     def test_signal_during_terminal_backpressure_stops_child(self):
         self.terminal_backpressure(True)
+
+    def export_backpressure(self, interrupt):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact = root / 'artifact'
+            script = ('import pathlib,signal,sys,time\n'
+                      'signal.signal(signal.SIGTERM,signal.SIG_IGN)\n'
+                      'pathlib.Path(sys.argv[1]).write_bytes(b"exported")\n'
+                      f'time.sleep({CHILD_SECONDS})\n')
+            args = self.arguments(root, script, artifact, activity_path=artifact)
+            reader, writer = os.pipe()
+            timer = threading.Timer(SILENCE_SECONDS / 2, os.kill,
+                                    args=(os.getpid(), signal.SIGTERM))
+            with os.fdopen(reader, 'rb') as unread, os.fdopen(writer, 'w') as terminal:
+                os.set_blocking(terminal.fileno(), False)
+                filled = 0
+                try:
+                    while True:
+                        filled += os.write(terminal.fileno(), b'x' * gate.OUTPUT_CHUNK_BYTES)
+                except BlockingIOError:
+                    pass
+                finally:
+                    os.set_blocking(terminal.fileno(), True)
+                self.assertGreater(filled, 0)
+                try:
+                    if interrupt:
+                        timer.start()
+                    with mock.patch.object(gate.sys, 'stdout', terminal):
+                        result = self.run_gate(args, check_group=True)
+                    self.assertEqual(result, 128 + signal.SIGTERM if interrupt else 1)
+                    self.assertEqual(artifact.read_bytes(), b'exported')
+                    self.assertTrue(os.get_blocking(terminal.fileno()))
+                    self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+                    if interrupt:
+                        self.assertIn(f'interrupted by signal {signal.SIGTERM}',
+                                      args.log.read_text())
+                    else:
+                        self.assertIn('terminal output stalled', args.log.read_text())
+                        self.assertTrue(args.timed_out)
+                    self.assertIsNotNone(args.process.returncode)
+                    self.assertFalse(gate.group_alive(args.process.pid))
+                    self.assertFalse(unread.closed)
+                finally:
+                    timer.cancel()
+                    if interrupt:
+                        timer.join()
+                    os.set_blocking(unread.fileno(), False)
+                    self.assertGreater(len(os.read(unread.fileno(), filled)), 0)
+
+    def test_export_progress_backpressure_times_out_and_stops_child(self):
+        self.export_backpressure(False)
+
+    def test_signal_during_export_progress_backpressure_stops_child(self):
+        self.export_backpressure(True)

@@ -933,8 +933,6 @@ def run(args):
                 if status is not None:
                     if drain_deadline is None:
                         drain_deadline = time.monotonic() + POST_EXIT_DRAIN_SECONDS
-                        deadline = drain_deadline + STOP_SECONDS
-                        SILENCE_DEADLINE.set(deadline)
                         sessions = getattr(args, 'sessions', None)
                         if sessions is not None:
                             stop_registered_sessions(sessions, close=True)
@@ -956,8 +954,9 @@ def run(args):
                         deadline = last_growth + args.silence_seconds
                         SILENCE_DEADLINE.set(deadline)
                         if export_grew:
-                            print(f'gate-export: {sum(current_export_sizes.values())} '
-                                  'bytes transferred', flush=True)
+                            progress = (f'gate-export: {sum(current_export_sizes.values())} '
+                                        'bytes transferred\n').encode()
+                            write_terminal(sys.stdout.buffer, progress, deadline, received)
                     last_export_sizes = current_export_sizes
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -979,8 +978,6 @@ def run(args):
                             return 1
                         termination_complete = True
                         drain_deadline = time.monotonic() + POST_EXIT_DRAIN_SECONDS
-                        deadline = drain_deadline + STOP_SECONDS
-                        SILENCE_DEADLINE.set(deadline)
                         continue
                 ready, _, _ = select.select(streams, [], [], min(
                     POLL_SECONDS, args.silence_seconds / SILENCE_POLL_DIVISOR, remaining))

@@ -5641,6 +5641,19 @@ impl RunServices {
         Ok(AgentWorktreeOwnershipSnapshot::Available { rows })
     }
 
+    pub(crate) async fn cancel_current_local_review_run(
+        &self,
+        run_id: AgentRunId,
+    ) -> Result<AgentRun> {
+        let record = self.store.get_agent_run(run_id).await?;
+        if matches!(record.run.state, RunState::Completed | RunState::Failed | RunState::Cancelled)
+        {
+            self.admit_record(&record)?;
+            return Ok(record.run);
+        }
+        self.cancel(run_id, record.run.revision).await
+    }
+
     pub async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         self.control(run_id, revision, Control::Cancel).await
     }

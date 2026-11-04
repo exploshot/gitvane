@@ -360,7 +360,7 @@ pub async fn start_admitted_local_agent_review(
         Ok(prepared) => prepared,
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
     };
-    let reviewed = reviewer.review(prepared.run_request()).await;
+    let reviewed = reviewer.review(prepared.run_request()).await?;
     tokio::task::spawn_blocking(move || {
         if let Err(error) = scope.validate_repository_admission(&admission) {
             return unavailable_review_admission(error);
@@ -369,7 +369,7 @@ pub async fn start_admitted_local_agent_review(
             gitvane_core::stack_journal::block_on(local_agent_review::complete_local_agent_review(
                 store.as_ref(),
                 prepared,
-                reviewed,
+                Ok(reviewed),
             ))
         })
     })

@@ -5,8 +5,8 @@ use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
+    IsolationClass, MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
@@ -28,6 +28,7 @@ const RETENTION_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 const MILLIS_PER_SECOND: i64 = 1000;
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const QUEUED_POLL: Duration = Duration::from_millis(500);
+const CANCEL_ATTEMPTS: usize = 3;
 const REPLACEMENT_PREFIX: &str = "\n\nSuggested replacement:\n";
 const COMMENT_ID_SUFFIX: &str = "-c";
 const AGENT_NAME: &str = "GitVane reviewer";
@@ -79,6 +80,128 @@ fn unrecorded_failure() -> Error {
     Error::Flow { reason: FlowRejection::ExecutionUnavailable }
 }
 
+pub trait ReviewRunPort: Send + Sync {
+    fn get(&self, run_id: AgentRunId) -> impl Future<Output = Result<AgentRun>> + Send;
+    fn cancel_review_run(
+        &self,
+        run_id: AgentRunId,
+    ) -> impl Future<Output = Result<AgentRun>> + Send;
+    fn read_validated_output(
+        &self,
+        run_id: AgentRunId,
+    ) -> impl Future<Output = Result<AgentRunOutput>> + Send;
+}
+
+impl ReviewRunPort for RunServices {
+    async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {
+        RunServices::get(self, run_id).await
+    }
+
+    async fn cancel_review_run(&self, run_id: AgentRunId) -> Result<AgentRun> {
+        self.cancel_current_local_review_run(run_id).await
+    }
+
+    async fn read_validated_output(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
+        RunServices::read_validated_output(self, run_id).await
+    }
+}
+
+fn stop_unconfirmed(run_id: AgentRunId) -> Error {
+    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() } }
+}
+
+async fn cancel_review_run(
+    port: &impl ReviewRunPort,
+    run_id: AgentRunId,
+    poll: Duration,
+) -> Result<AgentRun> {
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        match port.cancel_review_run(run_id).await {
+            Ok(run) => {
+                return match run.state {
+                    RunState::Completed | RunState::Failed | RunState::Cancelled => Ok(run),
+                    _ => Err(stop_unconfirmed(run_id)),
+                };
+            }
+            Err(Error::AgentRun {
+                reason:
+                    AgentRunError::RevisionConflict { .. } | AgentRunError::AlreadyAdmitted { .. },
+            }) if attempts < CANCEL_ATTEMPTS => tokio::time::sleep(poll).await,
+            Err(error) => return Err(stop_unconfirmed(run_id).with_cleanup(error)),
+        }
+    }
+}
+
+pub async fn await_review_output(
+    port: &impl ReviewRunPort,
+    run_id: AgentRunId,
+    wait: Duration,
+    poll: Duration,
+) -> Result<Option<String>> {
+    let mut settled = None;
+    let waited = tokio::time::timeout(wait, async {
+        loop {
+            let current = port.get(run_id).await?;
+            match current.state {
+                RunState::Running if settled.is_none() => {
+                    match port.read_validated_output(run_id).await {
+                        Err(Error::AgentRun {
+                            reason: AgentRunError::ArtifactReferenceRequired { .. },
+                        }) => {}
+                        read => settled = Some(read),
+                    }
+                }
+                RunState::Completed
+                | RunState::Failed
+                | RunState::RecoveryBlocked
+                | RunState::Cancelled => {
+                    return Ok(current);
+                }
+                _ => {}
+            }
+            tokio::time::sleep(poll).await;
+        }
+    })
+    .await;
+    let run = match waited {
+        Ok(Ok(run)) => run,
+        Ok(Err(error)) => {
+            return match cancel_review_run(port, run_id, poll).await {
+                Ok(_) => Err(error),
+                Err(cancellation) => Err(cancellation.with_cleanup(error)),
+            };
+        }
+        Err(_) => cancel_review_run(port, run_id, poll).await?,
+    };
+    match run.state {
+        RunState::Completed => {
+            let output = match settled {
+                Some(read) => read?,
+                None => port.read_validated_output(run_id).await?,
+            };
+            if output.terminal() != RunTerminal::Completed {
+                return Ok(None);
+            }
+            Ok(Some(agents::final_agent_reply(output.text().as_str())?))
+        }
+        RunState::Cancelled => Ok(None),
+        RunState::Failed => {
+            if let Some(RunFailure::OutputInvalid { cause }) = &run.failure {
+                return Err(Error::AgentRun {
+                    reason: AgentRunError::OutputInvalid {
+                        run_id: run_id.to_hex(),
+                        cause: cause.clone(),
+                    },
+                });
+            }
+            Err(agent_run_failed(&run)?)
+        }
+        _ => Err(stop_unconfirmed(run_id)),
+    }
+}
+
 impl LocalReviewer for RunServices {
     fn review<'a>(
         &'a self,
@@ -87,52 +210,7 @@ impl LocalReviewer for RunServices {
         Box::pin(async move {
             request.required_isolation = self.effective_isolation()?;
             let run = self.submit(request).await?;
-            let waited = tokio::time::timeout(RUN_WAIT, async {
-                let mut settled = None;
-                loop {
-                    let current = self.get(run.run_id).await?;
-                    match current.state {
-                        RunState::Running if settled.is_none() => {
-                            match self.read_validated_output(run.run_id).await {
-                                Err(shared_errors::Error::AgentRun {
-                                    reason:
-                                        shared_errors::AgentRunError::ArtifactReferenceRequired {
-                                            ..
-                                        },
-                                }) => {}
-                                read => settled = Some(read),
-                            }
-                        }
-                        RunState::Completed => {
-                            return match settled {
-                                Some(read) => read.map(Some),
-                                None => self.read_validated_output(run.run_id).await.map(Some),
-                            };
-                        }
-                        RunState::Failed | RunState::RecoveryBlocked => {
-                            if let Some(RunFailure::OutputInvalid { cause }) = &current.failure {
-                                return Err(Error::AgentRun {
-                                    reason: AgentRunError::OutputInvalid {
-                                        run_id: run.run_id.to_hex(),
-                                        cause: cause.clone(),
-                                    },
-                                });
-                            }
-                            return Err(agent_run_failed(&current)?);
-                        }
-                        RunState::Cancelled => return Ok(None),
-                        _ => {}
-                    }
-                    tokio::time::sleep(QUEUED_POLL).await;
-                }
-            })
-            .await;
-            let Ok(waited) = waited else { return Ok(None) };
-            let Some(output) = waited? else { return Ok(None) };
-            if output.terminal() != RunTerminal::Completed {
-                return Ok(None);
-            }
-            Ok(Some(agents::final_agent_reply(output.text().as_str())?))
+            await_review_output(self, run.run_id, RUN_WAIT, QUEUED_POLL).await
         })
     }
 }
@@ -407,9 +485,9 @@ async fn complete_local_agent_review_inner(
     scope: Option<&RepositoryScope>,
 ) -> Result<LocalAgentReviewOutcome> {
     let PreparedLocalAgentReview { request, files, run_request } = prepared;
-    let raw = match reviewed {
-        Ok(Some(raw)) => raw,
-        Ok(None) | Err(_) => {
+    let raw = match reviewed? {
+        Some(raw) => raw,
+        None => {
             return Ok(LocalAgentReviewOutcome::Unavailable(
                 LocalAgentReviewAvailability::RuntimeUnavailable,
             ));

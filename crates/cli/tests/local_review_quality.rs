@@ -12,8 +12,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use workspace_runtime::local_agent_review::LocalReviewer;
 
@@ -176,6 +176,31 @@ impl workspace_runtime::local_checks::LocalCheckGuest for AdmittedCheckGuest {
 struct ReplacingReviewer {
     path: PathBuf,
     parked: PathBuf,
+}
+
+#[cfg(unix)]
+struct CancellationFailureReviewer {
+    replacement: Option<ReplacingReviewer>,
+    run_id: Mutex<Option<shared_types::agent_runtime::AgentRunId>>,
+}
+
+#[cfg(unix)]
+impl LocalReviewer for CancellationFailureReviewer {
+    fn review<'a>(
+        &'a self,
+        request: shared_types::agent_runtime::AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async move {
+            *self.run_id.lock().expect("run ID") = Some(request.run_id);
+            let run_id = request.run_id.to_hex();
+            if let Some(replacement) = &self.replacement {
+                replacement.review(request).await?;
+            }
+            Err(shared_errors::Error::AgentRun {
+                reason: shared_errors::AgentRunError::StopUnconfirmed { run_id },
+            })
+        })
+    }
 }
 
 impl LocalReviewer for FakeReviewer {
@@ -870,6 +895,47 @@ async fn local_agent_review_rejects_replaced_repository_before_completion() {
     .await
     .expect("saved reports");
     assert!(saved.is_empty());
+}
+
+#[cfg(unix)]
+async fn assert_review_cancellation_error_preserved(replace_repository: bool) {
+    let fixture = common::repository();
+    let request = admitted_review_request(&fixture);
+    let local = local_target(&fixture);
+    let store = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
+    );
+    let reviewer = CancellationFailureReviewer {
+        replacement: replace_repository.then(|| ReplacingReviewer {
+            path: fixture.path.clone(),
+            parked: fixture.temp.path().join("parked-repository"),
+        }),
+        run_id: Mutex::new(None),
+    };
+    let error = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+        &local, &reviewer, store, request,
+    )
+    .await
+    .expect_err("cancellation failure must survive admission checks");
+    let submitted = reviewer.run_id.lock().expect("run ID").expect("submitted review");
+    assert!(matches!(
+        error,
+        gitvane_cli::reply::Failure::Local(shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::StopUnconfirmed { run_id },
+        }) if run_id == submitted.to_hex()
+    ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_agent_review_preserves_cancellation_failure_with_run_id() {
+    assert_review_cancellation_error_preserved(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_agent_review_preserves_cancellation_failure_after_repository_replacement() {
+    assert_review_cancellation_error_preserved(true).await;
 }
 
 fn command(repo: &Path, data: &Path, args: &[&str], json_output: bool) -> Output {

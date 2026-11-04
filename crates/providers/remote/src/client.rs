@@ -73,6 +73,7 @@ impl TerminalSession {
 pub struct RemoteClient<P, R> {
     sender: mpsc::Sender<Command<P, R>>,
     welcome: ServerWelcome,
+    client_version: ProtocolText,
     binding: ProtocolBinding,
     slots: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
@@ -211,6 +212,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         Ok(Self {
             sender,
             welcome,
+            client_version: hello.client_version,
             binding,
             slots,
             bytes,
@@ -344,7 +346,13 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             return Err(self.closed_error().await);
         }
         match result.await {
-            Ok(result) => result,
+            Ok(result) => {
+                workspace_runtime::database_compatibility::contextualize_database_response(
+                    result?,
+                    &self.client_version,
+                    &self.welcome.daemon_version,
+                )
+            }
             Err(_) => {
                 let sent_id = attempted.load(Ordering::Acquire);
                 if sent_id != 0 {

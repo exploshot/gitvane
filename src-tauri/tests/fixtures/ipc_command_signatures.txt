@@ -252,6 +252,11 @@ async createCommit(repoPath: string, request: CommitRequest) : Promise<Result<Co
 async amendCommit(repoPath: string, request: CommitRequest) : Promise<Result<CommitOutcome, IpcError>> {
 async resetBranch(repoPath: string, request: ResetRequest) : Promise<Result<CommitOutcome, IpcError>> {
 async revertCommit(repoPath: string, request: RevertRequest) : Promise<Result<CommitOutcome, IpcError>> {
+async cherryPickCommits(repoPath: string, revisions: string[]) : Promise<Result<CommitOutcome, IpcError>> {
+async continueCherryPick(repoPath: string) : Promise<Result<CommitOutcome, IpcError>> {
+async abortCherryPick(repoPath: string) : Promise<Result<CommitOutcome, IpcError>> {
+async skipCherryPick(repoPath: string) : Promise<Result<CommitOutcome, IpcError>> {
+async cherryPickInProgress(repoPath: string) : Promise<Result<boolean, IpcError>> {
 async applyHistoryEdit(repoPath: string, edit: HistoryEdit) : Promise<Result<RebaseExecution, IpcError>> {
 async previewDestructiveOperation(repoPath: string, operation: DestructiveOperation) : Promise<Result<OperationConsequence, IpcError>> {
 async inspectContextTarget(repoPath: string, commitOid: string, branchName: string | null) : Promise<Result<ContextTargetState, IpcError>> {

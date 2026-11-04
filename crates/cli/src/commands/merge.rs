@@ -2,16 +2,26 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use shared_errors::{Error, ErrorClass};
-use shared_types::MergeStatus;
+use shared_errors::{Error, ErrorClass, MergeRecoveryRejection};
+use shared_types::{MergeRecoveryState, MergeRecoveryToken, MergeStatus};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const START_COMMAND: &str = "merge.start";
 const CONTINUE_COMMAND: &str = "merge.continue";
 const ABORT_COMMAND: &str = "merge.abort";
+const STATUS_COMMAND: &str = "merge.status";
+const INVALID_SESSION: &str = "invalid merge recovery session JSON";
+const SESSION_HELP: &str =
+    "Expected session JSON from merge status; defaults to the current session";
+const IDLE_TEXT: &str = "No interrupted merge\n";
+const READY_TEXT: &str = "ready to resume";
+const CONFLICTED_TEXT: &str = "conflicts pending";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum MergeCommand {
+    #[command(about = "Inspect an interrupted merge and its recovery session")]
+    Status,
     #[command(about = "Merge a revision into the current branch")]
     Start {
         #[arg(help = "Revision to merge", value_parser = crate::parse_text)]
@@ -23,24 +33,38 @@ pub enum MergeCommand {
         #[arg(long, help = "Remove the merged local branch and its clean worktree")]
         cleanup: bool,
     },
-    #[command(about = "Complete a merge after resolving conflicts")]
+    #[command(visible_alias = "resume", about = "Complete a merge after resolving conflicts")]
     Continue {
+        #[arg(long, help = SESSION_HELP, value_parser = crate::parse_text)]
+        session_json: Option<String>,
         #[arg(long, help = "Remove the merged local branch and its clean worktree")]
         cleanup: bool,
     },
     #[command(about = "Abort the merge and restore the previous state")]
-    Abort,
+    Abort {
+        #[arg(long, help = SESSION_HELP, value_parser = crate::parse_text)]
+        session_json: Option<String>,
+    },
 }
 
 pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failure> {
     let (operation, command_name) = match command {
+        MergeCommand::Status => {
+            let state = recovery_state(target).await?;
+            let text = recovery_text(&state);
+            return Output::new(STATUS_COMMAND, &ReadResult::MergeRecovery(state), text);
+        }
         MergeCommand::Start { revision, no_ff, message, cleanup } => {
             (MutationOperation::StartMerge { revision, no_ff, message, cleanup }, START_COMMAND)
         }
-        MergeCommand::Continue { cleanup } => {
-            (MutationOperation::ContinueMerge { cleanup }, CONTINUE_COMMAND)
+        MergeCommand::Continue { cleanup, session_json } => {
+            let expected = expected_session(target, session_json).await?;
+            (MutationOperation::ContinueMerge { expected, cleanup }, CONTINUE_COMMAND)
         }
-        MergeCommand::Abort => (MutationOperation::AbortMerge {}, ABORT_COMMAND),
+        MergeCommand::Abort { session_json } => {
+            let expected = expected_session(target, session_json).await?;
+            (MutationOperation::AbortMerge { expected }, ABORT_COMMAND)
+        }
     };
     let result = target.mutate(operation.clone()).await?;
     let outcome = validate_merge_result(&result, &operation, command_name)?;
@@ -62,7 +86,46 @@ pub fn validate_merge_result<'a>(
     match (operation, result) {
         (MutationOperation::StartMerge { .. }, MutationResult::StartMerge(outcome))
         | (MutationOperation::ContinueMerge { .. }, MutationResult::ContinueMerge(outcome))
-        | (MutationOperation::AbortMerge {}, MutationResult::AbortMerge(outcome)) => Ok(outcome),
+        | (MutationOperation::AbortMerge { .. }, MutationResult::AbortMerge(outcome)) => {
+            Ok(outcome)
+        }
         _ => Err(result_mismatch(command_name)),
+    }
+}
+
+async fn recovery_state(target: &Target) -> Result<MergeRecoveryState, Failure> {
+    match target.read(ReadOperation::MergeRecovery {}).await? {
+        ReadResult::MergeRecovery(state) => Ok(state),
+        _ => Err(result_mismatch(STATUS_COMMAND)),
+    }
+}
+
+async fn expected_session(
+    target: &Target,
+    json: Option<String>,
+) -> Result<MergeRecoveryToken, Failure> {
+    match json {
+        Some(json) => serde_json::from_str(&json)
+            .map_err(|_| Error::Validation { reason: INVALID_SESSION.to_owned() }.into()),
+        None => recovery_state(target).await?.session().cloned().ok_or_else(|| {
+            Error::MergeRecovery { reason: MergeRecoveryRejection::NotActive }.into()
+        }),
+    }
+}
+
+fn recovery_text(state: &MergeRecoveryState) -> String {
+    match state {
+        MergeRecoveryState::Idle => IDLE_TEXT.to_owned(),
+        MergeRecoveryState::Ready { session } => {
+            format!("{}: {READY_TEXT}\n", views::sanitize(&session.worktree_path))
+        }
+        MergeRecoveryState::Conflicted { session, pending_conflicts } => {
+            let mut text =
+                format!("{}: {CONFLICTED_TEXT}\n", views::sanitize(&session.worktree_path));
+            for path in pending_conflicts {
+                text.push_str(&format!("{}\n", views::sanitize(path)));
+            }
+            text
+        }
     }
 }

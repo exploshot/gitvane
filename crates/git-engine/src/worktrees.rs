@@ -2625,6 +2625,14 @@ pub fn remove_worktree_with_branch(
             detail: INTEGRATION_BASE_CHANGED.to_string(),
         });
     }
+    #[cfg(unix)]
+    let preflight_recovery = {
+        validate_deletable_branch_name(&request.branch_name, REMOVE_WITH_BRANCH_OPERATION)?;
+        let _lease = crate::checkout_reservations::lock(repo_path)?;
+        let recovery = crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
+        recovery.check_target(&repo, None, Some(&request.branch_name))?;
+        recovery
+    };
     let (state, blockers, tip) = inspect_worktree_removal(
         &repo,
         request,
@@ -2648,6 +2656,16 @@ pub fn remove_worktree_with_branch(
         Some(&request.branch_name),
         |_| {},
     )?;
+    #[cfg(unix)]
+    let removed = {
+        let mut removed = removed;
+        for outcome in preflight_recovery.outcomes {
+            if !removed.state.cleanup_recovery.iter().any(|later| later.path == outcome.path) {
+                removed.state.cleanup_recovery.push(outcome);
+            }
+        }
+        removed
+    };
     let delete_request = BranchDeleteRequest {
         branch_name: request.branch_name.clone(),
         force: true,

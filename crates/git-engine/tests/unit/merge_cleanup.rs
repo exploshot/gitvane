@@ -2295,6 +2295,28 @@ fn attached_cleanup_removal_fixture()
 
 #[cfg(unix)]
 #[test]
+fn remove_with_branch_reports_cleanup_completed_during_reservation_preflight() {
+    let (fixture, unrelated, request) = attached_cleanup_removal_fixture();
+    let population = fixture.repo.worktrees().expect("registrations").len();
+    assert_eq!(population, 2);
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+
+    let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
+        .expect("remove independently bound branch after cleanup replay");
+
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert_eq!(result.cleanup_recovery[0].path, fixture.pointer.to_str().expect("pointer path"));
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(!fixture.pointer.exists());
+    assert!(!fixture.record.exists());
+    assert!(!unrelated.exists());
+    assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_err());
+    assert_eq!(fixture.repo.worktrees().expect("remaining registrations").len(), population - 1);
+}
+
+#[cfg(unix)]
+#[test]
 fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
     let mut removed = 0;
     for corrupt_pointer in [true, false] {

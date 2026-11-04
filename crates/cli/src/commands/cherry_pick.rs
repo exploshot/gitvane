@@ -1,0 +1,61 @@
+use crate::parse_text;
+use crate::reply::{Failure, Output, result_mismatch};
+use crate::target::Target;
+use crate::views::sanitize;
+use clap::Args;
+use shared_errors::Error;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+const COMMAND: &str = "cherry-pick";
+const REVISIONS_HELP: &str = "Commits to apply in the given order";
+const CONTINUE_HELP: &str = "Continue after resolving the current cherry-pick conflicts";
+const ABORT_HELP: &str = "Abort cherry-picking and restore the original HEAD";
+const SKIP_HELP: &str = "Skip the current commit and continue cherry-picking";
+const INVALID_ARGUMENTS: &str = "provide revisions or exactly one cherry-pick control flag";
+const PICKED_TEXT: &str = "Cherry-picked to";
+const CONTINUED_TEXT: &str = "Cherry-pick continued at";
+const ABORTED_TEXT: &str = "Cherry-pick aborted at";
+const SKIPPED_TEXT: &str = "Cherry-pick skipped to";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+#[group(required = true, multiple = false)]
+pub struct CherryPickArgs {
+    #[arg(value_name = "REV", help = REVISIONS_HELP, value_parser = parse_text, num_args = 1..)]
+    pub revisions: Vec<String>,
+    #[arg(long = "continue", help = CONTINUE_HELP)]
+    pub continue_cherry_pick: bool,
+    #[arg(long = "abort", help = ABORT_HELP)]
+    pub abort_cherry_pick: bool,
+    #[arg(long = "skip", help = SKIP_HELP)]
+    pub skip_cherry_pick: bool,
+}
+
+pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failure> {
+    let (operation, label) = match (
+        args.revisions.is_empty(),
+        args.continue_cherry_pick,
+        args.abort_cherry_pick,
+        args.skip_cherry_pick,
+    ) {
+        (false, false, false, false) => {
+            (MutationOperation::CherryPickCommits { revisions: args.revisions }, PICKED_TEXT)
+        }
+        (true, true, false, false) => (MutationOperation::ContinueCherryPick {}, CONTINUED_TEXT),
+        (true, false, true, false) => (MutationOperation::AbortCherryPick {}, ABORTED_TEXT),
+        (true, false, false, true) => (MutationOperation::SkipCherryPick {}, SKIPPED_TEXT),
+        _ => return Err(Error::Validation { reason: INVALID_ARGUMENTS.to_owned() }.into()),
+    };
+    let result = target.mutate(operation.clone()).await?;
+    if !result.matches(&operation) {
+        return Err(result_mismatch(COMMAND));
+    }
+    let outcome = match &result {
+        MutationResult::CherryPickCommits(outcome)
+        | MutationResult::ContinueCherryPick(outcome)
+        | MutationResult::AbortCherryPick(outcome)
+        | MutationResult::SkipCherryPick(outcome) => outcome,
+        _ => return Err(result_mismatch(COMMAND)),
+    };
+    let text = format!("{label} {}\n", sanitize(&outcome.commit_oid));
+    Output::new(COMMAND, &result, text)
+}

@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "fb375b40ef85a603aaaa9ff4d1cbebc653712924",
-  "commandCount": 429,
+  "baselineCommit": "b0448cc4d14472df350ab1611ff6757653e30e26",
+  "commandCount": 434,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -256,6 +256,11 @@
     "amend_commit",
     "reset_branch",
     "revert_commit",
+    "cherry_pick_commits",
+    "continue_cherry_pick",
+    "abort_cherry_pick",
+    "skip_cherry_pick",
+    "cherry_pick_in_progress",
     "apply_history_edit",
     "preview_destructive_operation",
     "inspect_context_target",
@@ -433,6 +438,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 306407,
-  "sha256": "692520f2d3313cad9da5b425a5a60089f3df6c2e2f7e4e7fa3fb30d51a213738"
+  "byteLength": 307927,
+  "sha256": "2799365c7ec1294fe4903447a29b16b8a5a70fefa38008dd7f0bc3014d717cd2"
 }

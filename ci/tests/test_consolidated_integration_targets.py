@@ -12,13 +12,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
-    'crates/git-engine': ('git-engine', 162),
-    'crates/store': ('store', 121),
+    'crates/git-engine': ('git-engine', 164),
+    'crates/store': ('store', 122),
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 57),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 88),
-    'crates/cli': ('cli', 85),
+    'crates/workspace-runtime': ('workspace-runtime', 91),
+    'crates/cli': ('cli', 88),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500

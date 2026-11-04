@@ -25,6 +25,7 @@ function input(overrides: Partial<RepositoryOperationInput>): RepositoryOperatio
     mergeRequest: null, rebaseRequest: null, integrationPending: false,
     conflictPath: null, conflictLoadState: 'idle', conflictCount: 0, integrationConflictReady: false,
     rebaseRecovery: null, rebaseBusy: false, rebaseRecoveriesReady: true, statusEntries: [],
+    cherryPickInProgress: false, cherryPickReady: false, cherryPickPending: false, cherryPickConflictReady: false,
     ...overrides,
   }
 }
@@ -64,6 +65,18 @@ describe('repository operation state', () => {
     expect(stopped?.conflicts).toBe(2)
     expect(stopped?.canContinue).toBe(false)
     expect(describeRepositoryOperation(input({ rebaseRecovery: recovery('conflict'), conflictPath: '/other', conflictLoadState: 'ready' }))?.conflicts).toBeNull()
+  })
+
+  it('keeps cherry-pick continuation disabled until its own conflicts are loaded and resolved', () => {
+    const paused = input({ cherryPickInProgress: true, cherryPickReady: true,
+      cherryPickConflictReady: true, conflictLoadState: 'ready', conflictCount: 2 })
+    expect(describeRepositoryOperation(paused)?.kind).toBe('cherryPick')
+    expect(describeRepositoryOperation(paused)?.canContinue).toBe(false)
+    expect(describeRepositoryOperation(paused)?.canAbort).toBe(true)
+    expect(describeRepositoryOperation({ ...paused, conflictCount: 0 })?.canContinue).toBe(true)
+    expect(describeRepositoryOperation({ ...paused, conflictCount: 0, cherryPickConflictReady: false })?.canContinue).toBe(false)
+    expect(describeRepositoryOperation({ ...paused, cherryPickPending: true })?.canAbort).toBe(false)
+    expect(describeRepositoryOperation({ ...paused, cherryPickReady: false })?.canAbort).toBe(false)
   })
 
   it('counts unmerged working-tree paths without offering Continue or Abort', () => {

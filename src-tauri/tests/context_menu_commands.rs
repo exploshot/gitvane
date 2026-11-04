@@ -9,6 +9,39 @@ struct RegisteredCommand {
 }
 
 const EXPECTED_CONTEXT_COMMAND_COUNT: usize = 14;
+const MINIMUM_REGISTERED_COMMANDS: usize = 400;
+const CHERRY_PICK_COMMANDS: &[RegisteredCommand] = &[
+    RegisteredCommand {
+        declaration: "async cherryPickCommits(",
+        argument: "revisions: string[]",
+        result: "Promise<Result<CommitOutcome, IpcError>>",
+        invoke: "TAURI_INVOKE(\"cherry_pick_commits\", { repoPath, revisions })",
+    },
+    RegisteredCommand {
+        declaration: "async continueCherryPick(",
+        argument: "repoPath: string",
+        result: "Promise<Result<CommitOutcome, IpcError>>",
+        invoke: "TAURI_INVOKE(\"continue_cherry_pick\", { repoPath })",
+    },
+    RegisteredCommand {
+        declaration: "async abortCherryPick(",
+        argument: "repoPath: string",
+        result: "Promise<Result<CommitOutcome, IpcError>>",
+        invoke: "TAURI_INVOKE(\"abort_cherry_pick\", { repoPath })",
+    },
+    RegisteredCommand {
+        declaration: "async skipCherryPick(",
+        argument: "repoPath: string",
+        result: "Promise<Result<CommitOutcome, IpcError>>",
+        invoke: "TAURI_INVOKE(\"skip_cherry_pick\", { repoPath })",
+    },
+    RegisteredCommand {
+        declaration: "async cherryPickInProgress(",
+        argument: "repoPath: string",
+        result: "Promise<Result<boolean, IpcError>>",
+        invoke: "TAURI_INVOKE(\"cherry_pick_in_progress\", { repoPath })",
+    },
+];
 
 const CONTEXT_MENU_COMMANDS: &[RegisteredCommand] = &[
     RegisteredCommand {
@@ -167,6 +200,22 @@ fn context_menu_engine_surface_is_registered_with_typed_requests_and_outcomes() 
         assert!(matches[0].contains(command.argument), "missing argument: {}", matches[0]);
         assert!(matches[0].contains(command.result), "missing result: {}", matches[0]);
         assert!(bindings.contains(command.invoke), "missing invocation: {}", command.invoke);
+    }
+}
+
+#[test]
+fn cherry_pick_commands_export_sequence_recovery_and_state_with_typed_outcomes() {
+    let bindings = exported_bindings();
+    let commands: Vec<_> = bindings.lines().filter(|line| line.starts_with("async ")).collect();
+    assert!(commands.len() >= MINIMUM_REGISTERED_COMMANDS);
+    for command in CHERRY_PICK_COMMANDS {
+        let matches: Vec<_> =
+            commands.iter().filter(|line| line.starts_with(command.declaration)).collect();
+        assert_eq!(matches.len(), 1, "missing unique command: {}", command.declaration);
+        assert!(matches[0].contains("repoPath: string"));
+        assert!(matches[0].contains(command.argument));
+        assert!(matches[0].contains(command.result));
+        assert!(bindings.contains(command.invoke));
     }
 }
 

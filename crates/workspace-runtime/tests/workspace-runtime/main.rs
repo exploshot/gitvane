@@ -30,6 +30,8 @@ mod branch_hygiene;
 mod branch_integration_protocol;
 #[path = "../changelog.rs"]
 mod changelog;
+#[path = "../cherry_pick.rs"]
+mod cherry_pick;
 #[path = "../ci_insights.rs"]
 mod ci_insights;
 #[path = "../clone_operation.rs"]

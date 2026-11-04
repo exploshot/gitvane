@@ -226,6 +226,8 @@ mod repository_insights;
 mod reset;
 #[path = "../revert.rs"]
 mod revert;
+#[path = "../cherry_pick.rs"]
+mod cherry_pick;
 #[path = "../review_anchor.rs"]
 mod review_anchor;
 #[path = "../review_commits.rs"]

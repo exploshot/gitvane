@@ -81,7 +81,7 @@ const {
   discardConfirmation, surface, managingWorktrees, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration,
   inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation,
   rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected,
-  resolveOperation, continueOperation, abortOperation, selectView, inspectionPath, inspectionOperationPath, inspectionSelectedPath, inspectionRow,
+  resolveOperation, continueOperation, abortOperation, skipOperation, selectView, inspectionPath, inspectionOperationPath, inspectionSelectedPath, inspectionRow,
   inspectionLoading, submoduleEntries, submoduleIssues, submoduleTruncation, submoduleListState, submoduleListError, submodulePath,
   submoduleEntry, submoduleInspection, submoduleInspectState, submoduleInspectError, submoduleOpenable, submoduleSubtrees, submoduleSubtreeComplete, submoduleSubtreeState,
   submoduleSubtreeError, submoduleActionError, stashEntries, stashListState, stashListError, stashMutationError, isSaveStashPending, isStashActionPending,
@@ -152,7 +152,7 @@ const stashTabs = computed(() => [
     </GcToolbar>
     <GcRepositoryOperationBanner v-if="operation !== null" :operation="operation"
       :resolving="surface === 'conflicts' || operation.kind === 'interactiveRebase' && rebaseMode"
-      @resolve="resolveOperation" @continue="continueOperation" @abort="abortOperation" />
+      @resolve="resolveOperation" @continue="continueOperation" @abort="abortOperation" @skip="skipOperation" />
     <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
     <GcRecoveredIntegrationSessions :sessions="branchIntegration.sessions" @inspect="inspectRecoveredIntegration" />
     <GcRepositorySettings

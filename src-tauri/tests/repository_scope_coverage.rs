@@ -182,7 +182,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 72;
+const READ_REGISTRY_COMMANDS: usize = 73;
 const TYPED_READ_COMMANDS: usize = 41;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
@@ -230,12 +230,18 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
-const CLI_TYPED_READ_COMMANDS: usize = 19;
+const CLI_TYPED_READ_COMMANDS: usize = 20;
 const CLI_LOG_PAGE_VARIANT: &str = "LogPage";
 const CLI_LOG_PAGE_BUILDER: &str = "checked_log_operation";
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
+    (
+        "MergeRecovery",
+        "merge_recovery_state",
+        "../crates/cli/src/commands/merge.rs",
+        "recovery_state",
+    ),
     (
         "ConfiguredFetchRefspecs",
         "configured_fetch_refspecs",

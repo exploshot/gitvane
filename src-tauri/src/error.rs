@@ -615,6 +615,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RebaseRangeContainsMerge { .. } => RebaseRangeContainsMerge,
     shared_errors::Error::RebaseConflict { .. } => RebaseConflict,
     shared_errors::Error::MergeConflict { .. } => Conflict,
+    shared_errors::Error::MergeRecovery { .. } => Conflict,
     shared_errors::Error::StackRestackConflict { .. } => Conflict,
     shared_errors::Error::Conflict { .. } => Conflict,
     shared_errors::Error::Worktree { .. } => Worktree,

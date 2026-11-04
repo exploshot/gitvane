@@ -13,7 +13,6 @@ use shared_types::programme::{
     ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeRepositoryState, ProgrammeSize,
     ProgrammeSnapshot,
 };
-use store::pr_content_hash;
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::programme::{
     approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
@@ -460,12 +459,11 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
         ])),
     });
     let other = programme_local_pr_id(PROGRAMME_ID, FIRST_ID).expect("other PR binding");
-    assert_eq!(
+    assert!(
         merge_guard(&store, &path, &other, "refs/heads/GV-2")
             .await
             .expect("unrelated PR")
-            .is_none(),
-        true
+            .is_none()
     );
     let bound = programme_local_pr_id(PROGRAMME_ID, SECOND_ID).expect("legacy local PR binding");
     assert!(matches!(

@@ -337,11 +337,13 @@ impl From<CliStderrTail> for String {
 pub enum RelayEndReason {
     Eof,
     WriteError,
+    EofWithoutGuestExit,
 }
 
 const RELAY_OPEN: u8 = 0;
 const RELAY_EOF: u8 = 1;
 const RELAY_WRITE_ERROR: u8 = 2;
+const RELAY_EOF_WITHOUT_GUEST_EXIT: u8 = 3;
 
 pub struct RelayExitSignal {
     reason: AtomicU8,
@@ -372,10 +374,20 @@ impl RelayExitSignal {
         );
     }
 
+    pub fn mark_guest_exit_missing(&self) {
+        let _ = self.reason.compare_exchange(
+            RELAY_EOF,
+            RELAY_EOF_WITHOUT_GUEST_EXIT,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
     pub fn reason(&self) -> Option<RelayEndReason> {
         match self.reason.load(Ordering::Acquire) {
             RELAY_EOF => Some(RelayEndReason::Eof),
             RELAY_WRITE_ERROR => Some(RelayEndReason::WriteError),
+            RELAY_EOF_WITHOUT_GUEST_EXIT => Some(RelayEndReason::EofWithoutGuestExit),
             _ => None,
         }
     }

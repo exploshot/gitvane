@@ -4027,15 +4027,17 @@ impl RunServices {
                                     eprintln!("agent MCP host terminal wait failed: {error}");
                                 }
                                 match mcp_handle.inspect_micro_vm().await {
-                                    Ok(
-                                        liveness @ (RunnerLiveness::Alive
-                                        | RunnerLiveness::Exited(_)),
-                                    ) if !matches!(
-                                        liveness,
-                                        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                                            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
-                                        ))
-                                    ) =>
+                                    Ok(RunnerLiveness::Alive) => {
+                                        mcp_host_exit.relay_closed.mark_guest_exit_missing();
+                                        mcp_host_exit.mark(true)
+                                    }
+                                    Ok(liveness @ RunnerLiveness::Exited(_))
+                                        if !matches!(
+                                            liveness,
+                                            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                                                GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                                            ))
+                                        ) =>
                                     {
                                         mcp_host_exit.mark(true)
                                     }

@@ -807,6 +807,10 @@ impl Write for DelayedMcpHelloStream {
 }
 
 impl VmStream for DelayedMcpHelloStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -7454,17 +7458,19 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
         Some(
             DoorbellFailure::RelayExits(_, _) | DoorbellFailure::RelayExitsAfterDelivery(_, _),
-        ) => Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) }),
+        ) => {
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::EofWithoutGuestExit) })
+        }
         Some(
             DoorbellFailure::RelayNeverBinds(_) | DoorbellFailure::SlowRelayNeverBinds(_, _, _),
         ) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::HostBusFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::RelayClosesNearDeadline(_, _, _, _, _)) => {
-            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::EofWithoutGuestExit) })
         }
         Some(DoorbellFailure::RelayChannelEof(_, _, _, _, _)) => {
-            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::EofWithoutGuestExit) })
         }
         Some(DoorbellFailure::Transient(_, _)) => Some(RunFailure::InboxDeliveryFailed),
         Some(DoorbellFailure::RelayClosesCleanly(_, _)) => Some(RunFailure::AgentCliExited {
@@ -7474,7 +7480,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             relay_reason: Some(RelayEndReason::Eof),
         }),
         Some(DoorbellFailure::RelayClosesWhileGuestRemainsAlive(_)) => {
-            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::EofWithoutGuestExit) })
         }
         Some(DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(_)) => {
             Some(RunFailure::RunnerHostRejected { cause: Box::new(guest_protocol_skew_cause()) })
@@ -7863,7 +7869,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         let blocked = services.get(running.run_id).await.expect("durable inbox failure");
         assert_eq!(blocked.state, RunState::RecoveryBlocked);
         let provisional_failure = if protocol_skew_during_stop {
-            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::Eof) })
+            Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::EofWithoutGuestExit) })
         } else {
             expected_failure.clone()
         };

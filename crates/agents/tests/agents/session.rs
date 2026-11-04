@@ -157,6 +157,10 @@ impl Write for DroppedMcpFrameStream {
 }
 
 impl VmStream for DroppedMcpFrameStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -201,6 +205,10 @@ impl Write for TimeoutThenHelloStream {
 }
 
 impl VmStream for TimeoutThenHelloStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -208,6 +216,39 @@ impl VmStream for TimeoutThenHelloStream {
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
         Ok(Box::new(Cursor::new(Vec::new())))
     }
+}
+
+const RETAINED_PEER_READ_TIMEOUT: Duration = Duration::from_millis(200);
+
+fn guest_peer_with_retained_host_descriptor()
+-> (std::os::unix::net::UnixStream, std::os::unix::net::UnixStream, McpHostChannel) {
+    let (host, guest) = std::os::unix::net::UnixStream::pair().expect("vsock stand-in pair");
+    guest.set_read_timeout(Some(RETAINED_PEER_READ_TIMEOUT)).expect("guest read timeout");
+    let retained = host.try_clone().expect("framework-owned descriptor stand-in");
+    let channel = McpHostChannel::for_test_stream(
+        AgentRunId::from_bytes(RUN_BYTES),
+        Box::new(host),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .expect("MCP channel over socket pair");
+    (guest, retained, channel)
+}
+
+#[test]
+fn mcp_channel_shutdown_delivers_eof_while_framework_descriptor_lives() {
+    let (mut guest, _retained, channel) = guest_peer_with_retained_host_descriptor();
+    channel.shutdown().expect("shut MCP channel down");
+    let mut byte = [0_u8; 1];
+    assert_eq!(guest.read(&mut byte).expect("guest observes host EOF"), 0);
+}
+
+#[test]
+fn dropping_mcp_channel_without_shutdown_leaves_guest_waiting() {
+    let (mut guest, _retained, channel) = guest_peer_with_retained_host_descriptor();
+    drop(channel);
+    let mut byte = [0_u8; 1];
+    let error = guest.read(&mut byte).expect_err("guest still waits for host EOF");
+    assert!(matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut));
 }
 
 #[tokio::test]
@@ -2560,6 +2601,10 @@ impl Write for FakeDoorbellStream {
 }
 
 impl VmStream for FakeDoorbellStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -3578,6 +3623,10 @@ struct BlockingMcpStream {
 }
 
 impl VmStream for BlockingMcpStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -3617,6 +3666,10 @@ impl Write for BlockingMcpStream {
 }
 
 impl VmStream for SlowMcpStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -11165,6 +11218,10 @@ impl Write for DelayedNativeStream {
 }
 
 impl VmStream for DelayedNativeStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        self.inner.shutdown_stream()
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use shared_errors::AgentRunRequestField;
 use shared_types::agent_runtime::{
     CliExitDiagnostic, MAX_CLI_EXIT_DIAGNOSTIC_BYTES, MAX_PAGE_ROWS, RelayEndReason,
+    RelayExitSignal,
 };
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
@@ -673,4 +674,25 @@ fn cli_stderr_tail_validates_its_boundary_and_rejects_credentials() {
     assert!(CliStderrTail::try_from(text + "x").is_err());
     assert!(CliStderrTail::try_from("Authorization: Bearer secret".to_owned()).is_err());
     assert!(CliStderrTail::try_from("\u{1b}[31merror".to_owned()).is_err());
+}
+
+#[test]
+fn relay_eof_without_guest_exit_is_a_distinct_wire_reason() {
+    let eof = RelayExitSignal::default();
+    eof.mark_eof();
+    eof.mark_guest_exit_missing();
+    assert_eq!(eof.reason(), Some(RelayEndReason::EofWithoutGuestExit));
+    assert_eq!(
+        serde_json::to_value(RelayEndReason::EofWithoutGuestExit).expect("relay reason json"),
+        json!("eofWithoutGuestExit")
+    );
+
+    let open = RelayExitSignal::default();
+    open.mark_guest_exit_missing();
+    assert_eq!(open.reason(), None);
+
+    let write_error = RelayExitSignal::default();
+    write_error.mark_write_error();
+    write_error.mark_guest_exit_missing();
+    assert_eq!(write_error.reason(), Some(RelayEndReason::WriteError));
 }

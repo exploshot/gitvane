@@ -24,6 +24,7 @@ pub trait RelayChannel: Send + Sync {
     fn peer_nonce(&self) -> [u8; HOST_NONCE_BYTES];
     fn read(&self, max_bytes: usize) -> impl Future<Output = Result<Vec<u8>>> + Send;
     fn write(&self, bytes: &[u8]) -> impl Future<Output = Result<()>> + Send;
+    fn shutdown(&self) -> Result<()>;
 }
 
 impl RelayChannel for McpHostChannel {
@@ -45,6 +46,10 @@ impl RelayChannel for McpHostChannel {
 
     async fn write(&self, bytes: &[u8]) -> Result<()> {
         self.write(bytes).await
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        self.shutdown()
     }
 }
 
@@ -189,6 +194,10 @@ impl<C: RelayChannel> RelayReader<C> {
 }
 
 impl<C: RelayChannel> RelaySender<C> {
+    pub fn shutdown(&self) -> Result<()> {
+        self.channel.shutdown()
+    }
+
     pub async fn send(&self, bytes: &[u8]) -> Result<()> {
         if bytes.is_empty() || bytes.len() >= MAX_RELAY_LINE_BYTES {
             return Err(rejected());

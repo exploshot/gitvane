@@ -19,6 +19,7 @@ use shared_types::agent_tooling::{
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
 
@@ -41,6 +42,7 @@ struct FakeChannel {
     reads: Arc<Mutex<VecDeque<Vec<u8>>>>,
     writes: Arc<Mutex<Vec<Vec<u8>>>>,
     write_failure: bool,
+    shutdowns: Arc<AtomicUsize>,
 }
 
 impl FakeChannel {
@@ -54,6 +56,7 @@ impl FakeChannel {
             )),
             writes: Arc::new(Mutex::new(Vec::new())),
             write_failure: false,
+            shutdowns: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -89,6 +92,11 @@ impl RelayChannel for FakeChannel {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected });
         }
         self.writes.lock().await.push(bytes.to_vec());
+        Ok(())
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        self.shutdowns.fetch_add(1, Ordering::AcqRel);
         Ok(())
     }
 }
@@ -341,6 +349,10 @@ impl RelayChannel for WaitingChannel {
     async fn write(&self, bytes: &[u8]) -> Result<()> {
         self.base.write(bytes).await
     }
+
+    fn shutdown(&self) -> Result<()> {
+        self.base.shutdown()
+    }
 }
 
 #[test]
@@ -426,6 +438,65 @@ async fn server_reports_relay_exit_on_empty_hello_eof() {
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
     assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
+}
+
+#[tokio::test]
+async fn served_session_shuts_the_relay_channel_down_after_guest_eof() {
+    let exited = Arc::new(RelayExitSignal::default());
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[hello(run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]),
+    );
+    let observed = channel.clone();
+    let result = tokio::time::timeout(
+        BRIDGE_TEST_TIMEOUT,
+        server(
+            FakeAuthority::new(ToolDecision::Allowed),
+            FakeExecutor::default(),
+            FakeAudit::default(),
+        )
+        .serve_with_relay_exit(
+            channel,
+            grant(vec![GitVaneTool::RepositoryStatus]),
+            Arc::clone(&exited),
+        ),
+    )
+    .await
+    .expect("served session ends on guest EOF");
+    assert!(result.is_ok());
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
+    assert_eq!(observed.replies().await.len(), INITIAL_RESPONSE_COUNT);
+    assert_eq!(observed.shutdowns.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn rejected_and_empty_hellos_still_shut_the_relay_channel_down() {
+    let rejected = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[hello(AgentRunId::from_bytes(OTHER_RUN_BYTES), FENCE, VM_ID, NONCE)]),
+    );
+    let empty = FakeChannel::new(run(), vm(), Vec::new());
+    let mut shut_down = 0;
+    for channel in [rejected, empty] {
+        let observed = channel.clone();
+        let result = server(
+            FakeAuthority::new(ToolDecision::Allowed),
+            FakeExecutor::default(),
+            FakeAudit::default(),
+        )
+        .serve_with_relay_exit(
+            channel,
+            grant(vec![GitVaneTool::RepositoryStatus]),
+            Arc::new(RelayExitSignal::default()),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(observed.shutdowns.load(Ordering::Acquire), 1);
+        shut_down += 1;
+    }
+    assert_eq!(shut_down, 2);
 }
 
 #[tokio::test]

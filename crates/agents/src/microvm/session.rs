@@ -1682,6 +1682,7 @@ pub struct McpHostChannel {
     reader: Arc<Mutex<McpReader>>,
     read_gate: tokio::sync::Mutex<()>,
     writer: Arc<Mutex<Box<dyn VmStream>>>,
+    closer: Mutex<Box<dyn VmStream>>,
     stopping: Arc<AtomicBool>,
 }
 
@@ -1707,6 +1708,9 @@ impl McpHostChannel {
         let writer = stream
             .try_clone_stream()
             .map_err(|_| failed(MicroVmStage::Stream, &peer_session_id))?;
+        let closer = stream
+            .try_clone_stream()
+            .map_err(|_| failed(MicroVmStage::Stream, &peer_session_id))?;
         Ok(Self {
             peer_session_id,
             peer_run_id: run_id,
@@ -1714,6 +1718,7 @@ impl McpHostChannel {
             reader: Arc::new(Mutex::new(McpReader { stream, pending: VecDeque::new() })),
             read_gate: tokio::sync::Mutex::new(()),
             writer: Arc::new(Mutex::new(writer)),
+            closer: Mutex::new(closer),
             stopping,
         })
     }
@@ -1746,6 +1751,14 @@ impl McpHostChannel {
         })
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))?
+    }
+
+    pub fn shutdown(&self) -> Result<()> {
+        self.closer
+            .lock()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))?
+            .shutdown_stream()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))
     }
 
     pub async fn read(&self, max_bytes: usize) -> Result<Vec<u8>> {
@@ -2934,6 +2947,9 @@ impl MicroVmSession {
         let writer = stream
             .try_clone_stream()
             .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
+        let closer = stream
+            .try_clone_stream()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
         Ok(McpHostChannel {
             peer_session_id: self.inner.description.session_id.clone(),
             peer_run_id: run_id,
@@ -2941,6 +2957,7 @@ impl MicroVmSession {
             reader: Arc::new(Mutex::new(McpReader { stream, pending: VecDeque::new() })),
             read_gate: tokio::sync::Mutex::new(()),
             writer: Arc::new(Mutex::new(writer)),
+            closer: Mutex::new(closer),
             stopping: Arc::clone(&self.inner.stopping),
         })
     }

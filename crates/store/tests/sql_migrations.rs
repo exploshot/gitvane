@@ -68,7 +68,7 @@ fn migration_versions_are_unique() {
 }
 
 #[test]
-fn migration_inventory_has_only_the_reserved_version_90_and_127_gaps() {
+fn migration_inventory_has_only_the_reserved_version_90_gap() {
     let directories = migration_directories();
     assert_eq!(directories.len(), EMBEDDED_MIGRATION_COUNT);
     let versions: Vec<usize> =

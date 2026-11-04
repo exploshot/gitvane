@@ -12,12 +12,19 @@ SELECT NOT EXISTS (
     SELECT 1
     FROM programme_approval AS approval,
          json_each(approval.decisions_json) AS binding
-    LEFT JOIN programme_decision AS decision ON decision.question_id = binding.value
     WHERE binding.type <> 'text'
-       OR decision.question_id IS NULL
-       OR decision.answered_at_ms > approval.approved_at_ms
 );
 DROP TABLE programme_approval_migration_guard;
+UPDATE programme_approval
+SET approved_content_hash = 'invalidated:' || approved_content_hash
+WHERE approved_content_hash NOT LIKE 'invalidated:%'
+  AND EXISTS (
+    SELECT 1
+    FROM json_each(programme_approval.decisions_json) AS binding
+    LEFT JOIN programme_decision AS decision ON decision.question_id = binding.value
+    WHERE decision.question_id IS NULL
+       OR decision.answered_at_ms > programme_approval.approved_at_ms
+);
 UPDATE programme_approval
 SET decisions_json = (
     SELECT json_group_array(json_object(
@@ -28,4 +35,5 @@ SET decisions_json = (
     ))
     FROM json_each(programme_approval.decisions_json) AS binding
     JOIN programme_decision AS decision ON decision.question_id = binding.value
+    WHERE decision.answered_at_ms <= programme_approval.approved_at_ms
 );

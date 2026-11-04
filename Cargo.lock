@@ -5652,6 +5652,7 @@ dependencies = [
  "getrandom 0.3.4",
  "git-engine",
  "git2",
+ "jiff",
  "libc",
  "proc-macro2",
  "redb",

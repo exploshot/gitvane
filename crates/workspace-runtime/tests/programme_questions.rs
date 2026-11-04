@@ -55,7 +55,7 @@ fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
     other.key = "GV-2".to_owned();
     other.source = ProgrammePrSource::Local { branch_ref: "refs/heads/b".to_owned() };
     other.status = ProgrammePrStatus::NotStarted;
-    ProgrammeSnapshot {
+    let mut snapshot = ProgrammeSnapshot {
         programme: Programme {
             id: PROGRAMME_ID.to_owned(),
             title: "Release".to_owned(),
@@ -79,7 +79,9 @@ fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
         approvals: Vec::new(),
         read_marks: Vec::new(),
         build_window: None,
-    }
+    };
+    store::refresh_programme_content_hashes(&mut snapshot).expect("canonical fixture hashes");
+    snapshot
 }
 
 fn open_store(agent_questions_enabled: bool) -> (tempfile::TempDir, SqlStore) {
@@ -324,7 +326,7 @@ fn agent_suggestions_are_opt_in_and_accept_or_dismiss_recomputes_counts() {
     let first =
         propose_agent_question(&store, ask_request(Some(PR_ID), 1), 10).expect("first suggestion");
     assert_eq!(first.question.state, ProgrammeQuestionState::Suggested);
-    assert_eq!(first.pr_content_hash.as_deref(), Some(hash('a').as_str()));
+    assert_eq!(first.pr_content_hash.as_deref(), Some(fixture(true).prs[0].content_hash.as_str()));
     assert_eq!(open_count(&first.counts, None), 0);
     let second = propose_agent_question(&store, ask_request(Some(PR_ID), first.revision), 11)
         .expect("second suggestion");

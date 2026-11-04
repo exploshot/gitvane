@@ -20,6 +20,9 @@ EXPECTED_MODULES = {
     'crates/workspace-runtime': ('workspace-runtime', 89),
     'crates/cli': ('cli', 85),
 }
+EXPECTED_MIGRATION_DIRECTORIES = 127
+LATEST_MIGRATION_VERSION = 128
+RESERVED_MIGRATION_VERSIONS = {90}
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
@@ -46,11 +49,14 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
             if path.is_dir() and path.name[:14].isdigit()
         )
         self.assertGreater(len(directories), 0)
-        self.assertEqual(len(directories), population.EXPECTED_MIGRATION_DIRECTORIES)
+        self.assertEqual(len(directories), EXPECTED_MIGRATION_DIRECTORIES)
         versions = [int(path.name[:14]) for path in directories]
         self.assertEqual(len(set(versions)), len(directories))
-        self.assertEqual(max(versions), 128)
-        self.assertEqual(sorted(set(range(1, max(versions) + 1)) - set(versions)), [90, 127])
+        self.assertEqual(max(versions), LATEST_MIGRATION_VERSION)
+        self.assertEqual(
+            set(range(1, LATEST_MIGRATION_VERSION + 1)) - set(versions),
+            RESERVED_MIGRATION_VERSIONS,
+        )
 
     def test_gitlab_token_scope_map_tests_are_in_the_pinned_core_target(self):
         tests = ROOT / 'crates/gitvane-core/tests'

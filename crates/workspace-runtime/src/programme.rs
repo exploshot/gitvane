@@ -439,6 +439,13 @@ pub fn analyse_programme(
     snapshot: &ProgrammeSnapshot,
     current_pr_id: Option<&str>,
 ) -> Result<ProgrammeAnalysis> {
+    if let Some(window) = &snapshot.build_window {
+        store::validate_programme_build_window(window)?;
+    }
+    let mut canonical = snapshot.clone();
+    canonical.dependencies = Graph::new(snapshot)?.edges;
+    store::refresh_programme_content_hashes(&mut canonical)?;
+    let snapshot = &canonical;
     let graph = Graph::new(snapshot)?;
     let current = current_pr_id
         .map(|id| {

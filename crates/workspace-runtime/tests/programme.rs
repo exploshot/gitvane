@@ -84,9 +84,12 @@ fn edge(from: &str, to: &str, kind: ProgrammeDependencyKind) -> ProgrammeDepende
 }
 
 fn approve(snapshot: &mut ProgrammeSnapshot, id: &str) {
+    store::refresh_programme_content_hashes(snapshot).expect("canonical hashes");
+    let approved_content_hash =
+        snapshot.prs.iter().find(|pr| pr.id == id).expect("PR").content_hash.clone();
     snapshot.approvals.push(ProgrammeApproval {
         pr_id: id.to_owned(),
-        approved_content_hash: "hash".to_owned(),
+        approved_content_hash,
         approved_by: "reviewer".to_owned(),
         approved_at_ms: 0,
         decisions: Vec::new(),
@@ -166,7 +169,8 @@ fn current_decision_clears_question_but_stale_decision_does_not() {
         question_content_hash: "old-hash".to_owned(),
     });
     assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsAnswer), vec!["question"]);
-    data.decisions[0].question_content_hash = "new-hash".to_owned();
+    store::refresh_programme_content_hashes(&mut data).expect("canonical hashes");
+    data.decisions[0].question_content_hash = data.questions[0].content_hash.clone();
     assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), vec!["question"]);
 }
 
@@ -527,16 +531,19 @@ fn changed_selected_answer_or_note_invalidates_approval() {
         answered_at_ms: 0,
         question_content_hash: "question-hash".to_owned(),
     });
+    store::refresh_programme_content_hashes(&mut data).expect("canonical question hash");
+    data.decisions[0].question_content_hash = data.questions[0].content_hash.clone();
+    store::refresh_programme_content_hashes(&mut data).expect("canonical PR hash");
     data.approvals.push(ProgrammeApproval {
         pr_id: "a".to_owned(),
-        approved_content_hash: "hash".to_owned(),
+        approved_content_hash: data.prs[0].content_hash.clone(),
         approved_by: "reviewer".to_owned(),
         approved_at_ms: 0,
         decisions: vec![ProgrammeApprovedDecision {
             question_id: "question".to_owned(),
             option_id: "yes".to_owned(),
             note: Some("first".to_owned()),
-            question_content_hash: "question-hash".to_owned(),
+            question_content_hash: data.questions[0].content_hash.clone(),
         }],
     });
     assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), vec!["a"]);
@@ -545,6 +552,10 @@ fn changed_selected_answer_or_note_invalidates_approval() {
     data.decisions[0].option_id = "yes".to_owned();
     data.decisions[0].note = Some("changed".to_owned());
     assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), vec!["a"]);
+    data.decisions[0].note = Some("first".to_owned());
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), vec!["a"]);
+    data.questions[0].prompt = "Changed question with unchanged receipt hash?".to_owned();
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsAnswer), vec!["a"]);
 }
 
 #[test]
@@ -556,4 +567,94 @@ fn enabled_window_without_days_is_not_build_eligible() {
     let analysis = analyse_programme(&data, None).expect("analysis");
     assert_eq!(analysis.next.len(), 1);
     assert_eq!(analysis.next[0].reason.eligible_descendant_count, 0);
+}
+
+#[test]
+fn transitive_descendants_precede_cheaper_competing_candidates() {
+    let mut data = snapshot(vec![
+        pr("a-cheap", ProgrammePrStatus::NotStarted),
+        pr("z-root", ProgrammePrStatus::NotStarted),
+        pr("middle", ProgrammePrStatus::NotStarted),
+        pr("leaf", ProgrammePrStatus::NotStarted),
+    ]);
+    data.prs[0].estimated_minutes = Some(1);
+    data.prs[1].estimated_minutes = Some(100);
+    data.dependencies = vec![
+        edge("z-root", "middle", ProgrammeDependencyKind::Production),
+        edge("middle", "leaf", ProgrammeDependencyKind::Production),
+        edge("a-cheap", "leaf", ProgrammeDependencyKind::Production),
+    ];
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    assert_eq!(analysis.next.len(), 4);
+    assert_eq!(analysis.next[0].pr_id, "z-root");
+    assert_eq!(analysis.next[0].reason.unblocked_count, 2);
+    assert_eq!(analysis.next[1].pr_id, "a-cheap");
+    assert_eq!(analysis.next[1].reason.unblocked_count, 1);
+    assert_eq!(analysis.next[0].reason.eligible_descendant_count, 0);
+    assert_eq!(analysis.next[1].reason.eligible_descendant_count, 0);
+}
+
+#[test]
+fn critical_path_prefers_minutes_over_longer_competing_path() {
+    let mut data = snapshot(vec![
+        pr("a-light", ProgrammePrStatus::NotStarted),
+        pr("b-light", ProgrammePrStatus::NotStarted),
+        pr("z-heavy", ProgrammePrStatus::NotStarted),
+        pr("sink", ProgrammePrStatus::NotStarted),
+    ]);
+    data.prs[0].estimated_minutes = Some(1);
+    data.prs[1].estimated_minutes = Some(1);
+    data.prs[2].estimated_minutes = Some(100);
+    data.prs[3].estimated_minutes = Some(10);
+    data.dependencies = vec![
+        edge("a-light", "b-light", ProgrammeDependencyKind::Production),
+        edge("b-light", "sink", ProgrammeDependencyKind::Production),
+        edge("z-heavy", "sink", ProgrammeDependencyKind::Production),
+    ];
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    assert_eq!(analysis.graph.nodes.len(), 4);
+    assert_eq!(analysis.graph.blocking_edges.len(), 3);
+    let path = analysis.graph.critical_path.expect("weighted path");
+    assert_eq!(path.pr_ids, ["z-heavy", "sink"]);
+    assert_eq!(path.edge_ids, ["z-heavy-sink-Production"]);
+    assert_eq!(path.minutes, 110);
+}
+
+#[test]
+fn material_edit_with_unchanged_hash_invalidates_approval() {
+    let mut data = snapshot(vec![pr("a", ProgrammePrStatus::NotStarted)]);
+    approve(&mut data, "a");
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), ["a"]);
+    let old_hash = data.prs[0].content_hash.clone();
+    data.prs[0].title = "Changed material plan".to_owned();
+    assert_eq!(data.prs[0].content_hash, old_hash);
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    assert_eq!(analysis.snapshot.prs.len(), 1);
+    assert_ne!(analysis.snapshot.prs[0].content_hash, old_hash);
+    assert_eq!(analysis.snapshot.approvals[0].approved_content_hash, old_hash);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), ["a"]);
+}
+
+#[test]
+fn invalidated_approval_receipt_cannot_become_current() {
+    let mut data = snapshot(vec![pr("a", ProgrammePrStatus::NotStarted)]);
+    approve(&mut data, "a");
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), ["a"]);
+    data.approvals[0].approved_content_hash = format!("invalidated:{}", data.prs[0].content_hash);
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::NeedsApproval), ["a"]);
+}
+
+#[test]
+fn invalid_clock_or_zone_cannot_be_ready_to_build() {
+    let mut data = snapshot(vec![pr("a", ProgrammePrStatus::NotStarted)]);
+    approve(&mut data, "a");
+    assert_eq!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild), ["a"]);
+    data.build_window.as_mut().expect("window").local_start = "99:99".to_owned();
+    assert!(analyse_programme(&data, None).is_err());
+    data.build_window.as_mut().expect("window").local_start = "23:00".to_owned();
+    data.build_window.as_mut().expect("window").local_end = Some("24:00".to_owned());
+    assert!(analyse_programme(&data, None).is_err());
+    data.build_window.as_mut().expect("window").local_end = None;
+    data.build_window.as_mut().expect("window").zone = "Europe/Not_A_Zone".to_owned();
+    assert!(analyse_programme(&data, None).is_err());
 }

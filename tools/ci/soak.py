@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tomllib
 
+import rust_test_runner
+
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET_ROOT = ROOT / 'target'
@@ -116,11 +118,12 @@ def run_binary(binary, cwd, arguments, as_root=False):
     )
     command = [binary['executable'], *arguments]
     if not as_root:
-        user = os.environ['RUST_TEST_USER']
         home = os.environ['RUST_TEST_HOME']
-        command = ['runuser', '-u', user, '--', 'env',
-                   f'HOME={home}', f'XDG_CONFIG_HOME={home}/.config',
-                   f'XDG_DATA_HOME={home}/.local/share', *command]
+        command = rust_test_runner.unprivileged_command(command, {
+            'HOME': home,
+            'XDG_CONFIG_HOME': f'{home}/.config',
+            'XDG_DATA_HOME': f'{home}/.local/share',
+        })
     return subprocess.run(command, cwd=cwd, env=environment, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
 

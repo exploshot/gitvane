@@ -2441,6 +2441,8 @@ fn remove_with_branch_ignores_unrelated_missing_worktree_reservations() {
 #[cfg(unix)]
 #[test]
 fn remove_with_branch_refuses_unbound_cleanup_reservations() {
+    const UNUSED_BRANCH: &str = "unoccupied";
+    #[derive(Debug)]
     enum InvalidEvidence {
         MissingIntent,
         MalformedJournal,
@@ -2448,7 +2450,11 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         DetachedHead,
         MissingAdminLink,
         MissingCommonLink,
+        MissingCommonLinkSameBranch,
+        MissingCommonLinkSameCheckout,
         SymlinkAdmin,
+        MissingHead,
+        SymlinkHead,
     }
     let mut checked = 0;
     for evidence in [
@@ -2458,7 +2464,11 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         InvalidEvidence::DetachedHead,
         InvalidEvidence::MissingAdminLink,
         InvalidEvidence::MissingCommonLink,
+        InvalidEvidence::MissingCommonLinkSameBranch,
+        InvalidEvidence::MissingCommonLinkSameCheckout,
         InvalidEvidence::SymlinkAdmin,
+        InvalidEvidence::MissingHead,
+        InvalidEvidence::SymlinkHead,
     ] {
         let (fixture, unrelated, request) = attached_cleanup_removal_fixture();
         std::fs::write(&fixture.pointer, b"{").expect("corrupt pointer");
@@ -2498,6 +2508,21 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 std::fs::remove_file(linked.path().join("commondir")).expect("missing common link");
                 false
             }
+            InvalidEvidence::MissingCommonLinkSameBranch => {
+                std::fs::remove_file(linked.path().join("commondir")).expect("missing common link");
+                std::fs::write(linked.path().join("HEAD"), b"ref: refs/heads/unrelated\n")
+                    .expect("target branch reservation");
+                true
+            }
+            InvalidEvidence::MissingCommonLinkSameCheckout => {
+                std::fs::remove_file(linked.path().join("commondir")).expect("missing common link");
+                std::fs::write(
+                    linked.path().join("gitdir"),
+                    unrelated.join(".git").to_str().expect("target checkout path"),
+                )
+                .expect("target checkout reservation");
+                true
+            }
             InvalidEvidence::SymlinkAdmin => {
                 let saved = fixture._checkout_root.path().join("displaced-admin");
                 let admin = admin_root.join(linked.path().file_name().expect("admin name"));
@@ -2506,7 +2531,49 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 std::os::unix::fs::symlink(saved, &admin).expect("symlink admin directory");
                 true
             }
+            InvalidEvidence::MissingHead => {
+                std::fs::remove_file(linked.path().join("HEAD")).expect("missing HEAD");
+                true
+            }
+            InvalidEvidence::SymlinkHead => {
+                let head = linked.path().join("HEAD");
+                let saved = fixture._checkout_root.path().join("displaced-head");
+                std::fs::rename(&head, &saved).expect("displaced HEAD");
+                std::os::unix::fs::symlink(saved, head).expect("symlink HEAD");
+                true
+            }
         };
+        let raw_names: std::collections::BTreeSet<_> = std::fs::read_dir(&admin_root)
+            .expect("raw administrative reservations")
+            .map(|entry| entry.expect("administrative entry").file_name())
+            .collect();
+        assert_eq!(raw_names.len(), population, "{evidence:?}");
+        assert_eq!(
+            raw_names,
+            [std::ffi::OsString::from("feature"), std::ffi::OsString::from("unrelated")]
+                .into_iter()
+                .collect(),
+            "{evidence:?}"
+        );
+        let visible_names: std::collections::BTreeSet<_> = fixture
+            .repo
+            .worktrees()
+            .expect("libgit2-visible registrations")
+            .iter()
+            .map(|name| name.expect("valid registration name").expect("UTF-8 name").to_owned())
+            .collect();
+        let omitted = matches!(
+            &evidence,
+            InvalidEvidence::MissingAdminLink
+                | InvalidEvidence::MissingCommonLink
+                | InvalidEvidence::MissingCommonLinkSameBranch
+                | InvalidEvidence::MissingCommonLinkSameCheckout
+                | InvalidEvidence::SymlinkAdmin
+                | InvalidEvidence::MissingHead
+        );
+        assert_eq!(visible_names.len(), population - usize::from(omitted), "{evidence:?}");
+        assert!(visible_names.contains("unrelated"), "{evidence:?}");
+        assert_eq!(visible_names.contains("feature"), !omitted, "{evidence:?}");
         let tip = fixture
             .repo
             .find_branch("unrelated", git2::BranchType::Local)
@@ -2515,12 +2582,60 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
             .target();
         let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
 
+        if matches!(&evidence, InvalidEvidence::MissingCommonLink) {
+            let listed = git_engine::list_worktrees(repo_path).expect("listed reservations");
+            assert_eq!(listed.len(), population + 1);
+            let omitted_admin = admin_root.join("feature");
+            let reservation = listed
+                .iter()
+                .find(|worktree| std::path::Path::new(&worktree.path) == omitted_admin)
+                .expect("omitted administrative reservation remains listed");
+            assert_eq!(reservation.branch_name, None);
+            assert_eq!(reservation.head_oid, None);
+            assert_eq!(
+                reservation.unavailable_reason,
+                Some(shared_types::WorktreeUnavailableReason::InvalidRepository)
+            );
+            assert!(!reservation.prunable);
+            let commit = fixture.repo.find_commit(tip.expect("target tip")).expect("commit");
+            fixture.repo.branch(UNUSED_BRANCH, &commit, false).expect("unused branch");
+            let error = git_engine::delete_branch(
+                repo_path,
+                &shared_types::BranchDeleteRequest {
+                    branch_name: UNUSED_BRANCH.to_owned(),
+                    force: true,
+                    expected_tip_oid: Some(commit.id().to_string()),
+                },
+            )
+            .expect_err("ordinary deletion requires verified reservations");
+            assert!(
+                matches!(
+                    &error,
+                    shared_errors::Error::Git { operation: "delete_branch", detail }
+                        if detail == "worktree reservation state could not be verified: InvalidRepository"
+                ),
+                "{error:?}"
+            );
+            assert_eq!(
+                fixture
+                    .repo
+                    .find_branch(UNUSED_BRANCH, git2::BranchType::Local)
+                    .expect("preserved unused branch")
+                    .get()
+                    .target(),
+                tip
+            );
+        }
+
         git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
             .expect_err("unbound cleanup evidence protects its missing checkout");
         if ambiguous {
             let error = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
                 .expect_err("unidentified branch reservation refuses branch deletion");
-            assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
+            assert!(
+                matches!(&error, shared_errors::Error::MergeCleanupRecovery { .. }),
+                "{evidence:?}: {error:?}; raw={raw_names:?}; visible={visible_names:?}"
+            );
             assert!(unrelated.join("tracked").is_file());
             assert_eq!(
                 fixture
@@ -2536,8 +2651,9 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 population
             );
         } else {
-            let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-                .expect("independently bound unrelated checkout is removable");
+            let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0);
+            assert!(result.is_ok(), "{evidence:?}: {result:?}");
+            let result = result.expect("independently bound unrelated checkout is removable");
             assert!(!result.cleanup_recovery.is_empty());
             let pending = result
                 .cleanup_recovery
@@ -2570,7 +2686,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         assert_eq!(std::fs::read(&fixture.pointer).expect("retained pointer"), b"{");
         checked += 1;
     }
-    assert_eq!(checked, 7);
+    assert_eq!(checked, 11);
 }
 
 #[cfg(unix)]

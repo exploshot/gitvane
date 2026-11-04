@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
-    ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeAskRequest,
+    ProgrammeAgentQuestionsRequest, ProgrammeAnalysis, ProgrammeAnswerRequest, ProgrammeAskRequest,
     ProgrammeQuestionList, ProgrammeQuestionMutation, ProgrammeQuestionTransitionRequest,
     ProgrammeSuggestionResolutionRequest,
 };
@@ -82,4 +82,19 @@ pub async fn programme_set_agent_questions_enabled(
 ) -> Result<ProgrammeQuestionList, IpcError> {
     programme_questions::set_agent_questions_enabled(store.as_ref(), request, now_ms()?)
         .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn programme_show(
+    store: State<'_, Arc<store::SqlStore>>,
+    programme_id: String,
+    current_pr_id: Option<String>,
+) -> Result<ProgrammeAnalysis, IpcError> {
+    workspace_runtime::programme::load_and_analyse_programme(
+        &store,
+        &programme_id,
+        current_pr_id.as_deref(),
+    )
+    .map_err(IpcError::from)
 }

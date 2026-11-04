@@ -180,7 +180,7 @@ fn unrelated_staged_refusal(resume: bool) {
     index.add_path(Path::new(KEEP)).unwrap();
     index.write().unwrap();
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
-    assert!(index_before.len() >= 1);
+    assert!(!index_before.is_empty());
     let result = if resume {
         git_engine::resume_merge(fixture.path(), &session, ENVIRONMENT, POLICY)
     } else {
@@ -227,7 +227,7 @@ fn lane_merge_resume_refuses_unresolved_conflicts() {
 
 fn assert_stale_both(fixture: &Fixture, session: &MergeRecoveryToken) {
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
-    assert!(index_before.len() >= 1);
+    assert!(!index_before.is_empty());
     for resume in [false, true] {
         let result = if resume {
             git_engine::resume_merge(fixture.path(), session, ENVIRONMENT, POLICY)
@@ -316,7 +316,7 @@ fn lane_merge_recovery_refuses_foreign_operation_markers() {
     let fixture = fixture();
     let session = fixture.token();
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
-    assert!(index_before.len() >= 1);
+    assert!(!index_before.is_empty());
     let mut refused_population = 0;
     for marker in ["MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] {
         let path = fixture.repo.path().join(marker);

@@ -32,6 +32,10 @@ mod branch_integration;
 mod changelog;
 #[path = "../checkout.rs"]
 mod checkout;
+#[path = "../checks.rs"]
+mod checks;
+#[path = "../cherry_pick.rs"]
+mod cherry_pick;
 #[path = "../ci_insights.rs"]
 mod ci_insights;
 #[path = "../cli.rs"]
@@ -58,6 +62,8 @@ mod diff_git_parity;
 mod diff_layout_settings;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
+#[path = "../fetch.rs"]
+mod fetch;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../file_open_reveal.rs"]
@@ -102,6 +108,10 @@ mod log;
 mod mcp;
 #[path = "../merge.rs"]
 mod merge;
+#[path = "../merge_cleanup_recovery.rs"]
+mod merge_cleanup_recovery;
+#[path = "../merge_recovery.rs"]
+mod merge_recovery;
 #[path = "../parity_1859.rs"]
 mod parity_1859;
 #[path = "../pr_inbox.rs"]
@@ -112,6 +122,8 @@ mod pr_parity;
 mod pr_review_tab;
 #[path = "../preview.rs"]
 mod preview;
+#[path = "../programme.rs"]
+mod programme;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
 #[path = "../provider_review.rs"]

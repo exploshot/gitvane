@@ -21,6 +21,7 @@ MODULE_CHECK_PATH = ROOT / MODULE_CHECK_SCRIPT
 MODULE_REFUSAL_STATUS = 1
 MAKE_FIXTURE_SCRIPTS = ('gate.py', 'read_dagger_var.py')
 MAKE_FIXTURE_TIMEOUT_SECONDS = 15
+MAKE_GATE_WRAPPER_CONDITION = 'ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)'
 FIXTURE_ENGINE = 'tcp://fixture.invalid:1234'
 CAPTURE_GOAL = 'capture-ipc-bindings-contract'
 PROBE_GOAL = 'gate-dagger-probe'
@@ -238,7 +239,11 @@ class CacheSlotTests(unittest.TestCase):
 def dry_run(goal, slot, probe=''):
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
-        shutil.copyfile(MAKE_PATH, root / 'Makefile')
+        makefile = MAKE_PATH.read_text()
+        if makefile.count(MAKE_GATE_WRAPPER_CONDITION) != 1:
+            raise AssertionError('expected one gate wrapper condition')
+        (root / 'Makefile').write_text(makefile.replace(MAKE_GATE_WRAPPER_CONDITION,
+                                                      'ifneq (,)'))
         makefiles = ('-f', 'Makefile')
         if probe:
             (root / 'probe.mk').write_text(probe)

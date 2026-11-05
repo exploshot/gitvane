@@ -1,6 +1,8 @@
 #![cfg(unix)]
 #[path = "../../workspace-runtime/tests/support/installed_guest_image.rs"]
 mod installed_guest_image;
+#[path = "process/merge_recovery.rs"]
+mod merge_recovery;
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use diesel::connection::SimpleConnection;

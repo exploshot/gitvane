@@ -23,7 +23,7 @@ use crate::local_checks::{
     run_local_check_suite_contained, run_review_check_suite_contained_with_checkpoint,
     run_review_check_suite_contained_with_gate,
 };
-use crate::repository_scope::RepositoryScope;
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const INVALID_PATH: &str = "local review repository path is not UTF-8";
 const INVALID_CLOCK: &str = "local review projection timestamp is unavailable";
@@ -349,7 +349,7 @@ pub async fn run_checks(
         store,
         request,
         guest,
-        CheckHooks { progress: None, scope: None, gate: None },
+        CheckHooks { progress: None, scope: None, admission: None, gate: None },
     )
     .await
 }
@@ -368,19 +368,21 @@ pub async fn run_flow_checks(
         store,
         request,
         guest,
-        CheckHooks { progress: Some(progress), scope: None, gate: None },
+        CheckHooks { progress: Some(progress), scope: None, admission: None, gate: None },
     )
     .await
 }
 
 pub struct ScopedCheckHooks<'a> {
     pub scope: &'a RepositoryScope,
+    pub admission: Option<&'a RepositoryAdmission>,
     pub gate: &'a dyn LocalCheckMutationGate,
 }
 
 struct CheckHooks<'a> {
     progress: Option<&'a dyn FlowProgress>,
     scope: Option<&'a RepositoryScope>,
+    admission: Option<&'a RepositoryAdmission>,
     gate: Option<&'a dyn LocalCheckMutationGate>,
 }
 
@@ -399,7 +401,12 @@ pub async fn run_flow_checks_with_repository_scope(
         store,
         request,
         guest,
-        CheckHooks { progress: Some(progress), scope: Some(hooks.scope), gate: Some(hooks.gate) },
+        CheckHooks {
+            progress: Some(progress),
+            scope: Some(hooks.scope),
+            admission: hooks.admission,
+            gate: Some(hooks.gate),
+        },
     )
     .await
 }
@@ -412,11 +419,12 @@ async fn run_checks_inner(
     guest: Option<&dyn LocalCheckGuest>,
     hooks: CheckHooks<'_>,
 ) -> Result<RunLocalChecksOutcome> {
-    let CheckHooks { progress, scope, gate } = hooks;
+    let CheckHooks { progress, scope, admission, gate } = hooks;
     let repository_identity = identity(common)?;
     let repo_path = path_str(path)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
-    match admitted(scope, path, || git_engine::open_local_pull_request(repo_path, &id))? {
+    match admitted(scope, admission, path, || git_engine::open_local_pull_request(repo_path, &id))?
+    {
         git_engine::OpenLocalPullRequestOutcome::Found(record)
             if record.head_oid == request.expected_head_oid.as_str() => {}
         git_engine::OpenLocalPullRequestOutcome::Found(record) => {
@@ -585,7 +593,7 @@ pub async fn merge(
         common,
         store,
         request,
-        MergeExecution { expected_target_oid: None, environment, scope: None },
+        MergeExecution { expected_target_oid: None, environment, scope: None, admission: None },
         || Ok(()),
     )
     .await
@@ -625,7 +633,12 @@ pub async fn merge_on_target_with_checkpoint(
         common,
         store,
         request,
-        MergeExecution { expected_target_oid: Some(expected_target_oid), environment, scope: None },
+        MergeExecution {
+            expected_target_oid: Some(expected_target_oid),
+            environment,
+            scope: None,
+            admission: None,
+        },
         checkpoint,
     )
     .await
@@ -634,12 +647,14 @@ pub async fn merge_on_target_with_checkpoint(
 pub struct ScopedMergeTarget<'a> {
     pub expected_target_oid: &'a str,
     pub scope: &'a RepositoryScope,
+    pub admission: Option<&'a RepositoryAdmission>,
 }
 
 struct MergeExecution<'a> {
     expected_target_oid: Option<&'a str>,
     environment: git_engine::GitEnvironmentPolicy,
     scope: Option<&'a RepositoryScope>,
+    admission: Option<&'a RepositoryAdmission>,
 }
 
 pub async fn merge_on_target_with_repository_scope(
@@ -660,6 +675,7 @@ pub async fn merge_on_target_with_repository_scope(
             expected_target_oid: Some(target.expected_target_oid),
             environment,
             scope: Some(target.scope),
+            admission: target.admission,
         },
         checkpoint,
     )
@@ -668,12 +684,19 @@ pub async fn merge_on_target_with_repository_scope(
 
 fn admitted<T>(
     scope: Option<&RepositoryScope>,
+    admission: Option<&RepositoryAdmission>,
     path: &Path,
     operation: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
     let Some(scope) = scope else {
         return operation();
     };
+    if let Some(admission) = admission {
+        if admission.canonical() != path {
+            return Err(Error::RepositoryNotInSession { path: Some(path.to_path_buf()) });
+        }
+        return scope.with_valid_admission(admission, || admission.with_binding(operation));
+    }
     let admission = scope.admit(path)?;
     scope.with_valid_admission(&admission, || admission.with_binding(operation))
 }
@@ -686,37 +709,32 @@ async fn merge_with_target(
     execution: MergeExecution<'_>,
     checkpoint: impl Fn() -> Result<()>,
 ) -> Result<MergeLocalPullRequestOutcome> {
-    let MergeExecution { expected_target_oid, environment, scope } = execution;
+    let MergeExecution { expected_target_oid, environment, scope, admission } = execution;
     let worktree = path_str(path)?;
     let common = path_str(common)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
-    let unresolved =
-        admitted(scope, path, || git_engine::unresolved_local_review_thread_count(worktree, &id))?;
-    let unresolved = match u64::try_from(unresolved) {
-        Ok(count) => count,
-        Err(_) => {
-            return Ok(MergeLocalPullRequestOutcome::Refused {
-                reason: LocalMergeRefusal::ThreadStateUnavailable,
-            });
-        }
+    let unresolved = admitted(scope, admission, path, || {
+        git_engine::unresolved_local_review_thread_count(worktree, &id)
+    })?;
+    let Ok(unresolved) = u64::try_from(unresolved) else {
+        return Ok(MergeLocalPullRequestOutcome::Refused {
+            reason: LocalMergeRefusal::ThreadStateUnavailable,
+        });
     };
-    let checks = match store
+    let Ok(checks) = store
         .latest_local_check_verdict(
             LocalRepositoryIdentity::new(common),
             request.id.clone(),
             request.expected_head_oid.clone(),
         )
         .await
-    {
-        Ok(verdict) => verdict,
-        Err(_) => {
-            return Ok(MergeLocalPullRequestOutcome::Refused {
-                reason: LocalMergeRefusal::CheckStateUnavailable,
-            });
-        }
+    else {
+        return Ok(MergeLocalPullRequestOutcome::Refused {
+            reason: LocalMergeRefusal::CheckStateUnavailable,
+        });
     };
     checkpoint()?;
-    let outcome = admitted(scope, path, || {
+    let outcome = admitted(scope, admission, path, || {
         crate::mutations::merge_local_pull_request_mutation_on_target_with_checkpoint(
             worktree,
             request,
@@ -728,21 +746,22 @@ async fn merge_with_target(
         )
     })?;
     if matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. }) {
-        let projection_result =
-            match admitted(scope, path, || git_engine::open_local_pull_request(worktree, &id)) {
-                Ok(git_engine::OpenLocalPullRequestOutcome::Found(value)) => {
-                    publish(store, record(LocalRepositoryIdentity::new(worktree), &value)).await
-                }
-                Ok(git_engine::OpenLocalPullRequestOutcome::Missing) => {
-                    Err(Error::Validation { reason: MERGED_PULL_REQUEST_MISSING.to_owned() })
-                }
-                Ok(git_engine::OpenLocalPullRequestOutcome::Refused(reason)) => {
-                    Err(Error::Validation {
-                        reason: format!("{MERGED_PULL_REQUEST_UNREADABLE}: {reason:?}"),
-                    })
-                }
-                Err(error) => Err(error),
-            };
+        let projection_result = match admitted(scope, admission, path, || {
+            git_engine::open_local_pull_request(worktree, &id)
+        }) {
+            Ok(git_engine::OpenLocalPullRequestOutcome::Found(value)) => {
+                publish(store, record(LocalRepositoryIdentity::new(worktree), &value)).await
+            }
+            Ok(git_engine::OpenLocalPullRequestOutcome::Missing) => {
+                Err(Error::Validation { reason: MERGED_PULL_REQUEST_MISSING.to_owned() })
+            }
+            Ok(git_engine::OpenLocalPullRequestOutcome::Refused(reason)) => {
+                Err(Error::Validation {
+                    reason: format!("{MERGED_PULL_REQUEST_UNREADABLE}: {reason:?}"),
+                })
+            }
+            Err(error) => Err(error),
+        };
         return Ok(completed_merge(outcome, projection_result));
     }
     Ok(outcome)

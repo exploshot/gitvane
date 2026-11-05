@@ -43,6 +43,7 @@ export interface TransientRetryOptions {
   retryRepositoryChange?: boolean
   retrySchedulerSaturated?: boolean
   wait?: () => boolean
+  onRetry?: () => void
 }
 
 export function transientRetryDelayMs(attempt: number): number {
@@ -80,6 +81,7 @@ export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcErr
     } catch (reason: unknown) {
       if (!retriesTransient(reason, attempt, options)) throw reason
     }
+    options.onRetry?.()
     await new Promise<void>(resolve => setTimeout(resolve, transientRetryDelayMs(attempt)))
   }
 }

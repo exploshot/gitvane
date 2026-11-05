@@ -1475,7 +1475,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     await flushPromises()
-    expect(flowMocks.getFlowExecutionForRun).toHaveBeenCalledWith(run.runId)
+    expect(flowMocks.getFlowExecutionForRun).toHaveBeenCalledWith(run.runId, AGENT_TEST_REPOSITORY)
     expect(wrapper.findAll('[data-flow-execution]')).toHaveLength(1)
     expect(wrapper.get('[data-flow-execution="execution-1"]').text()).toContain('Implement, review & deliver')
     expect(wrapper.get('.agents-map-node.target').text()).toContain('main')

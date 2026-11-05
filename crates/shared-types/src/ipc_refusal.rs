@@ -278,6 +278,7 @@ pub enum IpcAgentRunRefusal {
     LeaseFenced,
     WorktreeChanged,
     RunnerLost,
+    RunFailed,
     InputUnavailable,
     ArtifactReferenceRequired,
     OutputTerminalMissing,
@@ -327,6 +328,7 @@ impl IpcAgentRunRefusal {
             Self::LeaseFenced => "agent_run_lease_fenced",
             Self::WorktreeChanged => "agent_run_worktree_changed",
             Self::RunnerLost => "agent_run_runner_lost",
+            Self::RunFailed => "agent_run_failed",
             Self::InputUnavailable => "agent_run_input_unavailable",
             Self::ArtifactReferenceRequired => "agent_run_artifact_reference_required",
             Self::OutputTerminalMissing => "agent_run_output_terminal_missing",
@@ -404,6 +406,7 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::LeaseFenced { .. } => Self::LeaseFenced,
             shared_errors::AgentRunError::WorktreeChanged { .. } => Self::WorktreeChanged,
             shared_errors::AgentRunError::RunnerLost { .. } => Self::RunnerLost,
+            shared_errors::AgentRunError::RunFailed { .. } => Self::RunFailed,
             shared_errors::AgentRunError::InputUnavailable { .. } => Self::InputUnavailable,
             shared_errors::AgentRunError::ArtifactReferenceRequired { .. } => {
                 Self::ArtifactReferenceRequired
@@ -473,7 +476,7 @@ impl From<&shared_errors::AgentToolingRejection> for IpcAgentToolingRefusal {
             shared_errors::AgentToolingRejection::ModelUnavailable => Self::ModelUnavailable,
             shared_errors::AgentToolingRejection::LimitExceeded => Self::LimitExceeded,
             shared_errors::AgentToolingRejection::ProtocolRejected => Self::ProtocolRejected,
-            shared_errors::AgentToolingRejection::StreamRejected => Self::StreamRejected,
+            shared_errors::AgentToolingRejection::StreamRejected { .. } => Self::StreamRejected,
             shared_errors::AgentToolingRejection::ServerActivationRejected => {
                 Self::ServerActivationRejected
             }

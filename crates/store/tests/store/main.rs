@@ -183,6 +183,8 @@ mod sql_pr_inbox_filters;
 mod sql_pr_query_account_scope;
 #[path = "../sql_preview.rs"]
 mod sql_preview;
+#[path = "../sql_programme.rs"]
+mod sql_programme;
 #[path = "../sql_provider_account_bounds.rs"]
 mod sql_provider_account_bounds;
 #[path = "../sql_provider_repository_keys.rs"]
@@ -217,6 +219,8 @@ mod sql_saved_pr_view_scope;
 mod sql_saved_view_filter;
 #[path = "../sql_schema.rs"]
 mod sql_schema;
+#[path = "../sql_schema_compatibility.rs"]
+mod sql_schema_compatibility;
 #[path = "../sql_schema_conformance.rs"]
 mod sql_schema_conformance;
 #[path = "../sql_stack_operation_repository.rs"]

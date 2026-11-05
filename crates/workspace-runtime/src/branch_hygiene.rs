@@ -6,9 +6,9 @@ use shared_errors::Result as SharedResult;
 use shared_types::{
     BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
     BranchHygieneReport, BranchHygieneVerdict, BranchRemovalOutcome, BranchRemovalRequest,
-    BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup,
+    BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup, MergeCleanupRecoveryOutcome,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::path::Path;
@@ -84,6 +84,7 @@ pub enum BranchCleanupSkipReason {
     StatusUnavailable,
     MultipleWorktrees,
     TipUnavailable,
+    Refused(String),
 }
 
 impl fmt::Display for BranchCleanupSkipReason {
@@ -103,6 +104,7 @@ impl fmt::Display for BranchCleanupSkipReason {
             Self::StatusUnavailable => "status unavailable",
             Self::MultipleWorktrees => "multiple worktrees",
             Self::TipUnavailable => "tip unavailable",
+            Self::Refused(reason) => reason,
         };
         formatter.write_str(reason)
     }
@@ -125,6 +127,7 @@ impl BranchCleanupSkipReason {
             Self::StatusUnavailable => "statusUnavailable",
             Self::MultipleWorktrees => "multipleWorktrees",
             Self::TipUnavailable => "tipUnavailable",
+            Self::Refused(_) => "refused",
         }
     }
 }
@@ -161,6 +164,7 @@ pub struct BranchCleanupFailure<E> {
 pub struct BranchCleanupRun<E> {
     pub actions: Vec<BranchCleanupAction>,
     pub worktree_logical_bytes: HashMap<String, u64>,
+    pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
     pub failures: Vec<BranchCleanupFailure<E>>,
 }
 
@@ -602,6 +606,7 @@ where
 {
     let mut actions = Vec::new();
     let mut worktree_logical_bytes = HashMap::new();
+    let mut cleanup_recovery = BTreeMap::new();
     let mut failures = Vec::new();
     for decision in decisions {
         match decision {
@@ -630,6 +635,15 @@ where
                 };
                 match mutate(operation).await {
                     Ok(outcome) => {
+                        for recovery in outcome.cleanup_recovery {
+                            cleanup_recovery.insert(recovery.path.clone(), recovery);
+                        }
+                        if let Some(reason) = outcome.skipped_reason {
+                            actions.push(BranchCleanupAction::Skip {
+                                branch_name: branch_name.clone(),
+                                reason: BranchCleanupSkipReason::Refused(reason),
+                            });
+                        }
                         if let Some(path) = outcome.worktree_removed {
                             if worktree_path.as_deref() == Some(path.as_str())
                                 && let Some(bytes) = measured_bytes
@@ -650,7 +664,12 @@ where
             }
         }
     }
-    BranchCleanupRun { actions, worktree_logical_bytes, failures }
+    BranchCleanupRun {
+        actions,
+        worktree_logical_bytes,
+        cleanup_recovery: cleanup_recovery.into_values().collect(),
+        failures,
+    }
 }
 
 fn cleanup_decision(

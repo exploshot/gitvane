@@ -25,6 +25,7 @@ pub mod local_review_thread_commands;
 pub mod oauth_commands;
 pub mod platform_commands;
 pub mod preview_commands;
+pub mod programme_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
@@ -156,6 +157,12 @@ pub fn specta_builder() -> StableSpectaBuilder {
             flow_commands::parse_flow_yaml,
             flow_commands::render_flow_yaml,
             flow_commands::simulate_flow,
+            programme_commands::programme_list_questions,
+            programme_commands::programme_ask,
+            programme_commands::programme_answer,
+            programme_commands::programme_reopen,
+            programme_commands::programme_resolve_suggestion,
+            programme_commands::programme_set_agent_questions_enabled,
             agent_bus_commands::send_bus_message,
             agent_bus_commands::get_gui_bus_principal,
             agent_bus_commands::get_bus_mailbox_mode,
@@ -278,6 +285,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             saved_pr_view_commands::reorder_saved_pr_views,
             saved_pr_view_commands::preview_saved_pr_view_matches,
             saved_pr_view_commands::list_saved_pr_view_matches,
+            programme_commands::programme_show,
             review_draft_commands::save_review_draft,
             review_draft_commands::delete_draft_comment,
             review_draft_commands::discard_review_draft,
@@ -316,6 +324,9 @@ pub fn specta_builder() -> StableSpectaBuilder {
             local_review_thread_commands::reply_local_review_thread,
             local_review_thread_commands::resolve_local_review_thread,
             local_review_thread_commands::list_local_review_threads,
+            local_check_commands::put_local_check_definition,
+            local_check_commands::list_local_check_definitions,
+            local_check_commands::remove_local_check_definition,
             local_check_commands::run_local_checks,
             local_check_commands::get_latest_local_check_run,
             preview_commands::save_preview_proposal,
@@ -377,6 +388,11 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::amend_commit,
             ipc::reset_branch,
             ipc::revert_commit,
+            ipc::cherry_pick_commits,
+            ipc::continue_cherry_pick,
+            ipc::abort_cherry_pick,
+            ipc::skip_cherry_pick,
+            ipc::cherry_pick_in_progress,
             ipc::apply_history_edit,
             ipc::preview_destructive_operation,
             ipc::inspect_context_target,

@@ -56,7 +56,7 @@ describe('NGG-1948 failure ownership', () => {
       'startExecution', 'decideCheckpoint', 'validateDraft', 'renderYaml',
       'inspectYaml', 'exportVersionYaml', 'runSimulation',
     ]
-    const actions = new Set([...flowOperations.matchAll(/^  function (\w+)\(/gm)].map(match => match[1]))
+    const actions = new Set([...flowOperations.matchAll(/^ {2}function (\w+)\(/gm)].map(match => match[1]))
     expect(actions.size).toBeGreaterThanOrEqual(15)
     expect(required.filter(action => !actions.has(action))).toEqual([])
     expect(flowOperations).toContain('return { listLibrary')

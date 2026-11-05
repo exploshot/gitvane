@@ -20,6 +20,10 @@ SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
                      'verify', '--source=.', '--run-id=']
 RED_TOLERANCE_SECONDS = 0.5
+ARCHIVE_PREPARATION_SECONDS = 10.0
+ARCHIVE_READY_SECONDS = 5.0
+ARCHIVE_POLL_SECONDS = 0.01
+ARCHIVE_ALARM_SECONDS = 0.25
 SPEC = importlib.util.spec_from_file_location('gate', SOURCE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
@@ -216,8 +220,11 @@ class GateSupervisorTests(unittest.TestCase):
         child.write_text(
             f'#!{sys.executable}\n'
             'import os,pathlib,signal,time\n'
-            f'pathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\n'
             'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+            f'pid=pathlib.Path({str(pid)!r})\n'
+            'ready=pid.with_suffix(".ready")\n'
+            'ready.write_text(str(os.getpid()))\n'
+            'ready.replace(pid)\n'
             'while True: time.sleep(1)\n')
         child.chmod(0o755)
         return pid
@@ -797,14 +804,38 @@ class GateSupervisorTests(unittest.TestCase):
             root = Path(temporary)
             pid = self.term_resistant_git(root)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', silence_seconds=1.0,
+                             stamp=root / 'gate.sha',
+                             silence_seconds=ARCHIVE_PREPARATION_SECONDS,
                              command=CANONICAL_COMMAND.copy())
             def git(*arguments):
                 return '' if arguments[0] == 'status' else 'captured-revision'
+            start_child = gate.start_child
+
+            def start_archive(command, **options):
+                process = start_child(command, **options)
+                if command[:2] == ['git', 'archive']:
+                    ready = time.monotonic() + ARCHIVE_READY_SECONDS
+                    while not pid.exists() and time.monotonic() < ready:
+                        time.sleep(ARCHIVE_POLL_SECONDS)
+                    if not pid.exists():
+                        try:
+                            gate.stop(process, deadline=time.monotonic(), red_written=True)
+                        finally:
+                            if process.stdout is not None:
+                                process.stdout.close()
+                            if process.stderr is not None:
+                                process.stderr.close()
+                        self.fail('Archive child did not become ready')
+                    self.assertTrue(pid.exists())
+                    gate.SILENCE_DEADLINE.set(time.monotonic() + ARCHIVE_ALARM_SECONDS)
+                    signal.setitimer(signal.ITIMER_REAL, ARCHIVE_ALARM_SECONDS)
+                return process
+
             with mock.patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH']}):
                 with mock.patch.object(gate, 'STOP_SECONDS', 0.5):
                     with mock.patch.object(gate, 'git', side_effect=git):
-                        self.assertEqual(gate.verify(args), 1)
+                        with mock.patch.object(gate, 'start_child', side_effect=start_archive):
+                            self.assertEqual(gate.verify(args), 1)
             self.assertTrue(pid.exists())
             self.assert_group_stopped(int(pid.read_text()))
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)

@@ -222,6 +222,16 @@ class SourceFilters(unittest.TestCase):
 
 
 class FrontendSourceCoverage(unittest.TestCase):
+    def test_agent_run_failure_spec_sources_are_mounted(self):
+        includes = SourceFilters().ci_array('FRONTEND_TEST_SOURCE')
+        spec = (ROOT / 'src/tests/agentRunFailureText.spec.ts').read_text()
+        self.assertIn("../../crates/shared-errors/src/agent_run.rs?raw", spec)
+        self.assertIn('crates/shared-errors/src/agent_run.rs', includes)
+        self.assertTrue((ROOT / 'crates/shared-errors/src/agent_run.rs').is_file())
+        self.assertIn("../../crates/shared-errors/src/agent_tooling.rs?raw", spec)
+        self.assertIn('crates/shared-errors/src/agent_tooling.rs', includes)
+        self.assertTrue((ROOT / 'crates/shared-errors/src/agent_tooling.rs').is_file())
+
     def imported_directories(self):
         tsconfig = json.loads((ROOT / 'tsconfig.json').read_text())
         directories = {entry.split('/', 1)[0] for entry in tsconfig['include'] if '/' in entry}

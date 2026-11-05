@@ -16,7 +16,8 @@ SPEC = importlib.util.spec_from_file_location('gate_export', GATE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 SILENCE_SECONDS = '0.8'
-CHUNK_COUNT = 12
+GROWING_SILENCE_SECONDS = '1.5'
+CHUNK_COUNT = 16
 CHUNK_BYTES = 4096
 CHUNK_DELAY_SECONDS = 0.15
 TRANSFER = (
@@ -61,27 +62,31 @@ class GateExportTests(unittest.TestCase):
         artifact.write_bytes(b'old')
         return destination, artifact
 
-    def export_command(self, destination, script, *arguments):
-        return [sys.executable, str(GATE), 'lane', '--silence-seconds', SILENCE_SECONDS,
+    def export_command(self, destination, script, *arguments,
+                       silence_seconds=SILENCE_SECONDS):
+        return [sys.executable, str(GATE), 'lane', '--silence-seconds', silence_seconds,
                 '--', sys.executable, '-c', script, *arguments,
                 'export', f'--path={destination}']
 
-    def supervised_export_command(self, root, destination, script, *arguments):
+    def supervised_export_command(self, root, destination, script, *arguments,
+                                  silence_seconds=SILENCE_SECONDS):
         return [sys.executable, str(GATE), 'run', '--log', str(root / 'gate.log'),
-                '--raw', str(root / 'gate.raw.log'), '--silence-seconds', SILENCE_SECONDS,
-                '--stream', '--', *self.export_command(destination, script, *arguments)]
+                '--raw', str(root / 'gate.raw.log'), '--silence-seconds', silence_seconds,
+                '--stream', '--', *self.export_command(destination, script, *arguments,
+                                                       silence_seconds=silence_seconds)]
 
     def test_growing_export_keeps_both_watchdogs_alive_and_publishes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             destination, artifact = self.published_artifact(root)
             command = self.supervised_export_command(root, destination, TRANSFER,
-                                                     str(destination))
+                                                     str(destination),
+                                                     silence_seconds=GROWING_SILENCE_SECONDS)
             started = time.monotonic()
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
                                     timeout=10, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertGreater(time.monotonic() - started, float(SILENCE_SECONDS))
+            self.assertGreater(time.monotonic() - started, float(GROWING_SILENCE_SECONDS))
             self.assertEqual(artifact.stat().st_size, CHUNK_COUNT * CHUNK_BYTES)
             heartbeats = [line for line in result.stdout.splitlines()
                           if line.startswith('gate-export: ')]

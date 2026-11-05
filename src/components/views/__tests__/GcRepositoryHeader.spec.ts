@@ -17,6 +17,7 @@ import { HISTORY_SEARCH_COPY } from '@/constants/historySearch'
 import { COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import { REF_ICONS, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
+import { useCherryPickStore } from '@/stores/cherryPick'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -25,6 +26,7 @@ import type { StatusEntry } from '@/types/generated/bindings'
 import { commitRange, type CommitRangeResult } from '@/utils/commitSelection'
 
 const commands = vi.hoisted(() => ({
+  cherryPickInProgress: vi.fn(),
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(), listBranchIntegrationSessions: vi.fn(),
   listSubmodules: vi.fn(), cancelJob: vi.fn(), listAgentWorktreeLeases: vi.fn(), listDiffFiles: vi.fn(), buildRebasePlan: vi.fn(),
   issueJobSequence: vi.fn(),
@@ -69,6 +71,7 @@ enableAutoUnmount(afterEach)
 let jobSequence = 0
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.cherryPickInProgress.mockResolvedValue({ status: 'ok', data: false })
   jobSequence = 0
   commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   observed.length = 0
@@ -236,6 +239,26 @@ describe('merged repository header', () => {
     expect(commands.buildRebasePlan).toHaveBeenCalledWith('/repo', rootCommit.sha, HEAD_SHA)
     expect(rebase.sessionFor('/repo').plan).toEqual(plan)
     expect(wrapper.get('[data-ui="repo.mode.summary"]').text()).toBe(REPOSITORY_HEADER_COPY.rebaseSummary(1, rootCommit.sha.slice(0, SHORT_OID_LENGTH)))
+  })
+
+  it('recovers a cherry-pick and wires Continue, Abort and Skip through the existing conflict surface', async () => {
+    commands.cherryPickInProgress.mockResolvedValue({ status: 'ok', data: true })
+    const { wrapper } = mountView([unmerged])
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.operation"]').attributes('data-operation-kind')).toBe('cherryPick')
+    expect(wrapper.get('[data-ui="repo.operation.continue"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="repo.operation.abort"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-ui="repo.operation.skip"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="repo.operation.resolve"]').trigger('click')
+    await flushPromises()
+    expect(commands.getMergeConflicts).toHaveBeenCalledWith('/repo')
+    expect(wrapper.get('[data-ui="repo.operation.continue"]').attributes('disabled')).toBeUndefined()
+    const run = vi.spyOn(useCherryPickStore(), 'run').mockResolvedValue(true)
+    await wrapper.get('[data-ui="repo.operation.continue"]').trigger('click')
+    await wrapper.get('[data-ui="repo.operation.skip"]').trigger('click')
+    await wrapper.get('[data-ui="repo.operation.abort"]').trigger('click')
+    expect(run.mock.calls.length).toBeGreaterThan(0)
+    expect(run.mock.calls).toEqual([['/repo', 'continue'], ['/repo', 'skip'], ['/repo', 'abort']])
   })
 
   it('asks before a commit context menu request replaces a draft onto another base', async () => {

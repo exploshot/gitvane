@@ -64,13 +64,13 @@ beforeEach(() => {
   commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
     const worktree = [current, linked].find(value => value.path === path)
     if (worktree === undefined) throw new Error('Unknown fixture worktree')
-    return { status: 'ok', data: { worktree, isCurrent: path === repoPath, status: clean } }
+    return { status: 'ok', data: { worktree, cleanupRecovery: [], isCurrent: path === repoPath, status: clean } }
   })
   commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({
     status: 'ok', data: paths.map(path => {
       const worktree = [current, linked].find(value => value.path === path)
       if (worktree === undefined) throw new Error('Unknown fixture worktree')
-      return { path, state: { worktree, isCurrent: path === repoPath, status: clean }, error: null }
+      return { path, state: { worktree, cleanupRecovery: [], isCurrent: path === repoPath, status: clean }, error: null }
     }),
   }))
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
@@ -81,7 +81,7 @@ function ready() {
   const store = useRepositoryStore()
   store.$patch({ repoPath, loadState: 'ready', commitGraph: [rootCommit], branches: [makeBranch('main', rootCommit.sha)], status: dirty,
     selectedSha: rootCommit.sha, selectedPath: 'after.ts', commitDiffLoadState: 'ready', commitDiffFiles: markRaw([diffFile]),
-    worktreeLoadState: 'ready', worktreeRows: [{ worktree: linked, state: { worktree: linked, isCurrent: false, status: dirty }, error: null }],
+    worktreeLoadState: 'ready', worktreeRows: [{ worktree: linked, state: { worktree: linked, cleanupRecovery: [], isCurrent: false, status: dirty }, error: null }],
   })
   return store
 }
@@ -142,7 +142,7 @@ describe('repository refresh reconciliation', () => {
     expect(commands.getWorktreeStates).toHaveBeenCalledOnce()
     expect(submitted).not.toHaveBeenCalled()
     worktrees.resolve({ status: 'ok', data: [{ path: linked.path,
-      state: { worktree: linked, isCurrent: false, status: clean }, error: null }] })
+      state: { worktree: linked, cleanupRecovery: [], isCurrent: false, status: clean }, error: null }] })
     await flushPromises()
     expect(commands.getCommitGraph).toHaveBeenCalledOnce()
     expect(submitted).not.toHaveBeenCalled()

@@ -4,6 +4,7 @@ use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json
 use std::path::Path;
 
 const ABBREV_LEN: usize = 8;
+const HUNK_DIGEST_HEX_LEN: usize = 16;
 const RELEASE_TAG: &str = "v1.0";
 
 fn stage_tracked(repo: &git2::Repository) {
@@ -927,9 +928,14 @@ fn hunk_listing_has_stable_ids_in_text_and_json() {
     for (index, hunk) in hunks.iter().enumerate() {
         let id = hunk["id"].as_str().unwrap();
         let prefix = format!("{TRACKED}:{index}:");
-        let digest = id.strip_prefix(&prefix).unwrap();
-        assert_eq!(digest.len(), 16);
-        assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+        let (snapshot_digest, change_digest) =
+            id.strip_prefix(&prefix).unwrap().split_once('.').unwrap();
+        for digest in [snapshot_digest, change_digest] {
+            assert_eq!(digest.len(), HUNK_DIGEST_HEX_LEN);
+            assert!(
+                digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            );
+        }
         assert_eq!(hunk["path"], TRACKED);
         assert_eq!(hunk["index"], index);
         assert!(hunk["header"].as_str().unwrap().starts_with("@@"));

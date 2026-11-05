@@ -65,6 +65,8 @@ export const LOCAL_PULL_REQUEST_COPY = {
   checkFailed: 'Failed',
   checkTimedOut: 'Timed out',
   checkLaunchFailed: 'Could not start',
+  checkPassedTeardownFailed: 'Passed; cleanup failed',
+  checkFailedTeardownFailed: 'Failed; cleanup failed',
   checkUnavailable: 'Unavailable',
   checkFailure: (name: string, status: string) => `${name}: ${status}`,
   checkExitCode: 'Exit code',
@@ -152,13 +154,20 @@ export function localCheckStatusCopy(status: LocalCheckStatus): string {
   if (status.kind === 'Passed') return LOCAL_PULL_REQUEST_COPY.checkPassed
   if (status.kind === 'Failed') return LOCAL_PULL_REQUEST_COPY.checkFailed
   if (status.kind === 'TimedOut') return LOCAL_PULL_REQUEST_COPY.checkTimedOut
+  if (status.kind === 'TeardownFailed') {
+    return status.data.exitCode === 0
+      ? LOCAL_PULL_REQUEST_COPY.checkPassedTeardownFailed
+      : LOCAL_PULL_REQUEST_COPY.checkFailedTeardownFailed
+  }
   if (status.kind === 'Unavailable') return LOCAL_PULL_REQUEST_COPY.checkUnavailable
   return LOCAL_PULL_REQUEST_COPY.checkLaunchFailed
 }
 
 export function localCheckReason(status: LocalCheckStatus): string | null {
   if (status.kind === 'Unavailable' || status.kind === 'LaunchFailed') return status.data.reason
-  if (status.kind === 'Failed') return `${LOCAL_PULL_REQUEST_COPY.checkExitCode}: ${status.data.exitCode}`
+  if (status.kind === 'Failed' || status.kind === 'TeardownFailed') {
+    return `${LOCAL_PULL_REQUEST_COPY.checkExitCode}: ${status.data.exitCode}`
+  }
   return null
 }
 

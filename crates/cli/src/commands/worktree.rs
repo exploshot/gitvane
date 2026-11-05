@@ -257,7 +257,8 @@ async fn remove(
         let MutationResult::RemoveWorktree(state) = &result else {
             return Err(result_mismatch(REMOVE_COMMAND));
         };
-        let human = format!("Removed worktree {}\n", views::sanitize(&state.worktree.path));
+        let mut human = format!("Removed worktree {}\n", views::sanitize(&state.worktree.path));
+        human.push_str(&views::merge_cleanup_recovery(&state.cleanup_recovery));
         return Output::new(REMOVE_COMMAND, &result, human);
     }
 
@@ -271,11 +272,12 @@ async fn remove(
     let MutationResult::RemoveWorktreeWithBranch(state) = &result else {
         return Err(result_mismatch(REMOVE_COMMAND));
     };
-    let human = format!(
+    let mut human = format!(
         "Removed worktree {} and branch {}\n",
         views::sanitize(&state.worktree.path),
         views::sanitize(&branch_name)
     );
+    human.push_str(&views::merge_cleanup_recovery(&state.cleanup_recovery));
     Output::new(REMOVE_COMMAND, &result, human)
 }
 
@@ -315,6 +317,7 @@ async fn prune(target: &Target) -> Result<Output, Failure> {
         };
         human.push_str(&format!("{label} {}\n", views::sanitize(&outcome.path)));
     }
+    human.push_str(&views::merge_cleanup_recovery(&pruned.cleanup_recovery));
     Output::new(PRUNE_COMMAND, &result, human)
 }
 

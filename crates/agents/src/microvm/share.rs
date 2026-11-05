@@ -7,12 +7,17 @@ use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, fchmod, open, openat, statat, unlinkat,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    Error, HostFailureCause, HostFileType, HostMetadata, HostOperation, HostPredicate,
+    MicroVmRefusal, MicroVmStage, Result,
+};
 use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(target_os = "linux")]
+use std::os::unix::ffi::OsStrExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
@@ -136,7 +141,7 @@ impl WorktreeShare {
                 Err(cleanup) => error.with_cleanup(cleanup),
             });
         }
-        share.directories = match share.scan() {
+        share.directories = match share.scan(MicroVmStage::Mount) {
             Ok(directories) => directories,
             Err(error) => {
                 return Err(match share.discard_unstarted() {
@@ -177,35 +182,41 @@ impl WorktreeShare {
     }
 
     pub fn revalidate(&self) -> Result<()> {
-        self.scan().map(|_| ())
+        self.scan(MicroVmStage::ShareRevalidation).map(|_| ())
+    }
+
+    pub fn revalidate_for_mount(&self) -> Result<()> {
+        self.scan(MicroVmStage::Mount).map(|_| ())
     }
 
     pub fn revalidate_after_mount(&self) -> Result<()> {
-        if self.scan()? != self.directories {
+        if self.scan(MicroVmStage::Mount)? != self.directories {
             return Err(unsafe_worktree(MicroVmStage::Mount));
         }
         Ok(())
     }
 
-    fn scan(&self) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
-        let held = self.directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+    fn scan(&self, stage: MicroVmStage) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
+        let held = self.directory.metadata().map_err(|error| {
+            host_io(HostOperation::PathIdentity, stage, HostPredicate::Metadata, error)
+        })?;
         if held.dev() != self.device || held.ino() != self.inode || held.uid() != self.owner {
-            return Err(unsafe_worktree(MicroVmStage::Mount));
+            return Err(identity_rejection(stage, &held, self.device, self.inode, self.owner));
         }
         check_directory_identity(
             &self.identity.canonical_path,
             self.device,
             self.inode,
             self.owner,
-            MicroVmStage::Mount,
+            stage,
         )?;
-        validate_owner(&self.identity, &self.active_checkout, MicroVmStage::Mount)?;
+        validate_owner(&self.identity, &self.active_checkout, stage)?;
         validate_contents(
             &self.directory,
             #[cfg(target_os = "linux")]
             &self.identity.canonical_path,
             self.device,
-            MicroVmStage::Mount,
+            stage,
         )
     }
 
@@ -569,7 +580,8 @@ fn validate_contents(
 
 #[cfg(target_os = "linux")]
 fn validate_mounts(root: &Path, stage: MicroVmStage) -> Result<()> {
-    let mountinfo = fs::read(MOUNTINFO_PATH).map_err(|_| unsafe_worktree(stage))?;
+    let mountinfo = fs::read(MOUNTINFO_PATH)
+        .map_err(|error| host_io(HostOperation::Scan, stage, HostPredicate::SameMount, error))?;
     let mut population = 0;
     for line in mountinfo.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
         population += 1;
@@ -578,8 +590,10 @@ fn validate_mounts(root: &Path, stage: MicroVmStage) -> Result<()> {
             .nth(MOUNTPOINT_FIELD)
             .ok_or_else(|| unsafe_worktree(stage))?;
         let path = decode_mountpoint(mountpoint, stage)?;
-        if path.starts_with(root) {
-            return Err(unsafe_worktree(stage));
+        if let Ok(relative) = path.strip_prefix(root) {
+            let cause = HostFailureCause::new(HostOperation::Scan, stage, HostPredicate::SameMount)
+                .at_path(relative.as_os_str().as_bytes());
+            return Err(Error::MicroVmHostRejected { cause: Box::new(cause) });
         }
     }
     if population == 0 {
@@ -685,43 +699,72 @@ fn validate_owner(
     active_checkout: &Path,
     stage: MicroVmStage,
 ) -> Result<()> {
-    let active = active_checkout.canonicalize().map_err(|_| unsafe_worktree(stage))?;
+    let active = active_checkout.canonicalize().map_err(|error| {
+        host_io(HostOperation::Owner, stage, HostPredicate::Canonicalize, error)
+    })?;
     let host = &identity.canonical_path;
     if active.starts_with(host) {
-        return Err(unsafe_worktree(stage));
+        return Err(host_rejection(HostOperation::Owner, stage, HostPredicate::CheckoutDisjoint));
     }
-    let repository = active.to_str().ok_or_else(|| unsafe_worktree(stage))?;
-    let inspected =
-        inspect_agent_worktree(repository, identity).map_err(|_| unsafe_worktree(stage))?;
+    let repository = active
+        .to_str()
+        .ok_or_else(|| host_rejection(HostOperation::Owner, stage, HostPredicate::Utf8Path))?;
+    let inspected = inspect_agent_worktree(repository, identity).map_err(|error| {
+        let mut cause =
+            HostFailureCause::new(HostOperation::Owner, stage, HostPredicate::WorktreeOwner);
+        cause.source = HostFailureCause::from_error(&error, stage).source;
+        Error::MicroVmHostRejected { cause: Box::new(cause) }
+    })?;
     if !inspected.identity_matches {
-        return Err(unsafe_worktree(stage));
+        return Err(host_rejection(HostOperation::Owner, stage, HostPredicate::WorktreeOwner));
     }
     Ok(())
 }
 
 fn open_directory(path: &Path, stage: MicroVmStage) -> Result<File> {
     if !path.is_absolute() {
-        return Err(unsafe_worktree(stage));
+        return Err(host_rejection(
+            HostOperation::PathIdentity,
+            stage,
+            HostPredicate::AbsolutePath,
+        ));
     }
-    let mut parent = File::from(
-        open(Path::new("/"), DIRECTORY_FLAGS, Mode::empty()).map_err(|_| unsafe_worktree(stage))?,
-    );
+    let mut parent =
+        File::from(open(Path::new("/"), DIRECTORY_FLAGS, Mode::empty()).map_err(|error| {
+            host_io(HostOperation::PathIdentity, stage, HostPredicate::Open, error.into())
+        })?);
     let mut populated = false;
     for component in path.components() {
         match component {
             Component::RootDir => {}
             Component::Normal(name) => {
                 parent = File::from(
-                    openat(&parent, name, DIRECTORY_FLAGS, Mode::empty())
-                        .map_err(|_| unsafe_worktree(stage))?,
+                    openat(&parent, name, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| {
+                        host_io(
+                            HostOperation::PathIdentity,
+                            stage,
+                            HostPredicate::Open,
+                            error.into(),
+                        )
+                    })?,
                 );
                 populated = true;
             }
-            _ => return Err(unsafe_worktree(stage)),
+            _ => {
+                return Err(host_rejection(
+                    HostOperation::PathIdentity,
+                    stage,
+                    HostPredicate::AbsolutePath,
+                ));
+            }
         }
     }
     if !populated {
-        return Err(unsafe_worktree(stage));
+        return Err(host_rejection(
+            HostOperation::PathIdentity,
+            stage,
+            HostPredicate::AbsolutePath,
+        ));
     }
     Ok(parent)
 }
@@ -734,11 +777,55 @@ fn check_directory_identity(
     stage: MicroVmStage,
 ) -> Result<()> {
     let current = open_directory(path, stage)?;
-    let metadata = current.metadata().map_err(|_| unsafe_worktree(stage))?;
+    let metadata = current.metadata().map_err(|error| {
+        host_io(HostOperation::PathIdentity, stage, HostPredicate::Metadata, error)
+    })?;
     if metadata.dev() != device || metadata.ino() != inode || metadata.uid() != owner {
-        return Err(unsafe_worktree(stage));
+        return Err(identity_rejection(stage, &metadata, device, inode, owner));
     }
     Ok(())
+}
+
+fn identity_rejection(
+    stage: MicroVmStage,
+    metadata: &std::fs::Metadata,
+    device: u64,
+    inode: u64,
+    owner: u32,
+) -> Error {
+    let mut cause =
+        HostFailureCause::new(HostOperation::PathIdentity, stage, HostPredicate::SameIdentity);
+    cause.observed = Some(scan::metadata(metadata));
+    cause.expected_types = vec![HostFileType::Directory];
+    cause.expected = Some(HostMetadata {
+        device: Some(device),
+        inode: Some(inode),
+        owner: Some(owner),
+        file_type: Some(HostFileType::Directory),
+        ..HostMetadata::default()
+    });
+    Error::MicroVmHostRejected { cause: Box::new(cause) }
+}
+
+fn host_io(
+    operation: HostOperation,
+    stage: MicroVmStage,
+    predicate: HostPredicate,
+    error: std::io::Error,
+) -> Error {
+    let mut cause = HostFailureCause::new(operation, stage, predicate);
+    cause.os_error = error.raw_os_error();
+    Error::MicroVmHostRejected { cause: Box::new(cause) }
+}
+
+fn host_rejection(
+    operation: HostOperation,
+    stage: MicroVmStage,
+    predicate: HostPredicate,
+) -> Error {
+    Error::MicroVmHostRejected {
+        cause: Box::new(HostFailureCause::new(operation, stage, predicate)),
+    }
 }
 
 fn unsafe_worktree(stage: MicroVmStage) -> Error {

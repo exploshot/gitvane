@@ -47,7 +47,7 @@ const GITDIR_FILE: &str = "gitdir";
 const HOOKS_DIRECTORY: &str = "hooks";
 const AGENT_REF_PREFIX: &str = "refs/gitvane/agents/";
 const NEUTRAL_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
-const MICROVM_WORKTREE_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = /worktree\n[user]\n\tname = GitVane Agent\n\temail = gitvane-agent@localhost\n";
+const MICROVM_WORKTREE_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = /worktree\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[user]\n\tname = GitVane Agent\n\temail = gitvane-agent@localhost\n";
 const STAGE_WORKTREE_OPERATION: &str = "stage_microvm_worktree_gitdir";
 const RECONCILE_WORKTREE_OPERATION: &str = "reconcile_microvm_worktree_gitdir";
 const GITLINK_FILEMODE: i32 = 0o160000;

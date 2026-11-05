@@ -33,8 +33,8 @@ class WorkflowRunnerTests(unittest.TestCase):
             'aarch64-unknown-linux-gnu':
                 'tcp://internal-host.example:1234',
         })
-        self.assertEqual(jobs['linux']['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
-                         '${{ matrix.engine }}')
+        self.assertEqual(jobs['linux']['env']['TAILNET_ENGINE'],
+                          '${{ matrix.engine }}')
         self.assertEqual(jobs['linux']['env']['BUNDLE_TARGET'], '${{ matrix.target }}')
         for name in ('linux', 'macos'):
             steps = [step for step in jobs[name]['steps']
@@ -57,14 +57,14 @@ class WorkflowRunnerTests(unittest.TestCase):
                 for name, job in yaml.safe_load(path.read_text())['jobs'].items()]
         self.assertEqual(len(jobs), 4)
         macbook_jobs = [(path, name, job) for path, name, job in jobs
-                        if job.get('env', {}).get('_EXPERIMENTAL_DAGGER_RUNNER_HOST') ==
-                        'tcp://internal-host.example:1234'
+                         if job.get('env', {}).get('TAILNET_ENGINE') ==
+                         'tcp://internal-host.example:1234'
                         or any(entry.get('engine') ==
                                'tcp://internal-host.example:1234'
                                for entry in job.get('strategy', {}).get('matrix', {}).get('include', []))
-                        or any(step.get('env', {}).get('_EXPERIMENTAL_DAGGER_RUNNER_HOST') ==
-                               'tcp://internal-host.example:1234'
-                               for step in job.get('steps', []))]
+                         or any('--engine "tcp://internal-host.example:1234"'
+                                in step.get('run', '')
+                                for step in job.get('steps', []))]
         self.assertEqual(sorted((path, name) for path, name, _ in macbook_jobs), [
             ('desktop-bundles.yml', 'linux'),
             ('desktop-bundles.yml', 'macos'),

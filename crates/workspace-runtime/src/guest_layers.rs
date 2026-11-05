@@ -149,7 +149,10 @@ pub fn pinned_artifact(
     } else {
         Some(guest_pin_records::RELEASE_REPOSITORY)
     };
-    let pins = guest_pin_records::parse(PINS, expected_repository).map_err(|_| invalid())?;
+    let pins = guest_pin_records::parse(PINS, None).map_err(|_| invalid())?;
+    if expected_repository != Some(pins.repository) {
+        return Err(invalid());
+    }
     let record = pins
         .records
         .iter()
@@ -159,9 +162,6 @@ pub fn pinned_artifact(
         .ok_or_else(unavailable)?;
     #[cfg(debug_assertions)]
     if let Some(repository) = option_env!("GITVANE_DEV_GUEST_REPOSITORY") {
-        if pins.repository != repository {
-            return Err(invalid());
-        }
         return GuestArtifactPin::new_dev(
             record.reference,
             record.manifest_digest,

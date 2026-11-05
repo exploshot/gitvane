@@ -66,7 +66,6 @@ const AUTHOR_EMAIL: &str = "author@example.test";
 const WORKER_EXECUTABLE: &str = "/bin/sh";
 const WORKER_CAPACITY: usize = 1;
 const FAILED_RUN_EXIT_CODE: i32 = 1;
-const CLI_FAILURE_EXIT_CODE: i32 = 2;
 const OUTPUT_CAPACITY: usize = 4;
 const WORKER_TTL: Duration = Duration::from_secs(10);
 const WORKER_HEARTBEAT: Duration = Duration::from_secs(1);

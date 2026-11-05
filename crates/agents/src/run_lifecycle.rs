@@ -1523,8 +1523,14 @@ pub fn apply_run_transition(
         (Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
-        (Running, RunTransition::Failed(RunFailure::RunnerExitCode { .. })) => {
-            (Failed, RunStepKind::GuestExit)
+        (
+            Running,
+            RunTransition::Failed(
+                RunFailure::RunnerExitCode { .. } | RunFailure::AgentCliExited { .. },
+            ),
+        ) => (Failed, RunStepKind::GuestExit),
+        (Running, RunTransition::RecoveryBlocked(RunFailure::AgentCliExited { .. })) => {
+            (RecoveryBlocked, RunStepKind::GuestExit)
         }
         (
             Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked

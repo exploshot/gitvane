@@ -6,11 +6,12 @@ use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers::token_credentials::StoredProviderCredentialSource;
-use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
+use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::parse_repository_endpoint;
 use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
+use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION,
@@ -23,6 +24,7 @@ use shared_types::{
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UnixStream;
@@ -73,6 +75,11 @@ const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
+const REMOTE_INVALIDATION_STATE: &str = "remote invalidation state is unavailable";
+const REMOTE_RECOVERY_TIMEOUT: Duration = Duration::from_secs(1);
+const REMOTE_RECOVERY_TIMED_OUT: &str = "remote invalidation snapshot timed out";
+const REMOTE_RECOVERY_WARNING: &str = "warning: remote invalidation recovery failed";
+const REMOTE_RECOVERY_CLOSE_WARNING: &str = "warning: remote recovery connection cleanup failed";
 const SETTINGS_COMMAND: &str = "repo.settings";
 const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
@@ -169,6 +176,8 @@ pub struct Local {
 
 pub struct Remote {
     client: Client,
+    invalidations: Mutex<ClientInvalidations>,
+    recovery_failed: AtomicBool,
     grant: RemoteGrantId,
     repository_path: String,
 }
@@ -619,7 +628,7 @@ impl Target {
                         .await?
                         .ok_or(Error::RemoteSessionUnavailable)?;
                 let output = remote.request(RepositoryOperation::Settings(operation)).await;
-                let closed = remote.client.shutdown().await;
+                let closed = remote.close().await;
                 let result = Failure::settle(output, closed)?;
                 match result {
                     RepositoryResult::Settings(settings) => Ok(settings),
@@ -897,7 +906,7 @@ impl Target {
                     }
                 })?
             }
-            Self::Remote(remote) => remote.client.shutdown().await,
+            Self::Remote(remote) => remote.close().await,
         }
     }
 }
@@ -1055,7 +1064,7 @@ impl Local {
         .await?;
         if let Some(remote) = daemon {
             let listed = remote.repository_leases().await;
-            let closed = remote.client.shutdown().await;
+            let closed = remote.close().await;
             for lease in Failure::settle(listed, closed)? {
                 if !leases.iter().any(|known| known.lease_id == lease.lease_id) {
                     leases.push(lease);
@@ -1829,7 +1838,7 @@ impl Remote {
                 .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
             match (matches.next(), matches.next()) {
                 (Some((grant, repository_path)), None) if selected.is_none() => {
-                    selected = Some(Self { client, grant, repository_path });
+                    selected = Some(Self::new(client, grant, repository_path)?);
                 }
                 (Some(_), Some(_)) => {
                     return Err(Error::RepositoryNotInSession { path: None }.into());
@@ -1864,11 +1873,71 @@ impl Remote {
                 return Err(Error::RepositoryNotInSession { path: None }.into());
             }
         };
-        Ok(Self { client, grant, repository_path })
+        Self::new(client, grant, repository_path)
+    }
+
+    fn new(
+        mut client: Client,
+        grant: RemoteGrantId,
+        repository_path: String,
+    ) -> Result<Self, Failure> {
+        let invalidations = client
+            .take_invalidations()
+            .ok_or_else(|| Error::Ipc { detail: REMOTE_INVALIDATION_STATE.to_owned() })?;
+        Ok(Self {
+            client,
+            invalidations: Mutex::new(invalidations),
+            recovery_failed: AtomicBool::new(false),
+            grant,
+            repository_path,
+        })
+    }
+
+    async fn recover_invalidations(&self) -> Result<(), Failure> {
+        let pending = self
+            .invalidations
+            .lock()
+            .map_err(|_| Error::Ipc { detail: REMOTE_INVALIDATION_STATE.to_owned() })?
+            .take_pending()?;
+        if pending.iter().any(|event| {
+            event.grant_id == self.grant && event.kind == InvalidationKind::ResyncRequired
+        }) {
+            let snapshot = Self::settle_response(
+                self.client
+                    .request(
+                        self.grant.clone(),
+                        ReadOperation::StatusSnapshot { paths: Vec::new() }.into(),
+                    )
+                    .await,
+            )?;
+            if !matches!(snapshot, RepositoryResult::Read(ReadResult::StatusSnapshot(_))) {
+                return Err(result_mismatch(READ_COMMAND));
+            }
+        }
+        Ok(())
+    }
+
+    async fn recover_after_response(&self) {
+        let recovered =
+            match tokio::time::timeout(REMOTE_RECOVERY_TIMEOUT, self.recover_invalidations()).await
+            {
+                Ok(result) => result,
+                Err(_) => Err(Error::RemoteTransport { reason: REMOTE_RECOVERY_TIMED_OUT }.into()),
+            };
+        if let Err(error) = recovered {
+            self.recovery_failed.store(true, Ordering::Release);
+            eprintln!(
+                "{REMOTE_RECOVERY_WARNING}: {}",
+                crate::output::terminal_safe_field(&error.message())
+            );
+        }
     }
 
     async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
-        Self::settle_response(self.client.request(self.grant.clone(), operation).await)
+        let result =
+            Self::settle_response(self.client.request(self.grant.clone(), operation).await)?;
+        self.recover_after_response().await;
+        Ok(result)
     }
 
     async fn request_with_id(
@@ -1876,9 +1945,24 @@ impl Remote {
         operation: RepositoryOperation,
         sender: tokio::sync::oneshot::Sender<RequestId>,
     ) -> Result<RepositoryResult, Failure> {
-        Self::settle_response(
+        let result = Self::settle_response(
             self.client.request_with_id(self.grant.clone(), operation, sender).await,
-        )
+        )?;
+        self.recover_after_response().await;
+        Ok(result)
+    }
+
+    async fn close(self) -> Result<(), Error> {
+        match self.client.shutdown().await {
+            Err(error) if self.recovery_failed.load(Ordering::Acquire) => {
+                eprintln!(
+                    "{REMOTE_RECOVERY_CLOSE_WARNING}: {}",
+                    crate::output::terminal_safe_field(&error.to_string())
+                );
+                Ok(())
+            }
+            result => result,
+        }
     }
 
     fn settle_response(

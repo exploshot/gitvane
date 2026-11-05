@@ -358,7 +358,42 @@ struct ClientInvalidationState {
     closed: bool,
 }
 
+impl ClientInvalidationState {
+    fn next_event(&mut self) -> Result<Option<RepositoryInvalidation>> {
+        if let Some(grant) = self.pending.keys().next().cloned() {
+            let event = self
+                .pending
+                .remove(&grant)
+                .ok_or_else(|| transport("client invalidation state unavailable"))?;
+            self.queue.retain(|queued| {
+                queued.grant_id != grant
+                    || queued.epoch > event.epoch
+                    || (queued.epoch == event.epoch
+                        && queued.sequence.value() > event.sequence.value())
+            });
+            return Ok(Some(event));
+        }
+        Ok(self.queue.pop_front())
+    }
+}
+
 impl ClientInvalidations {
+    pub fn take_pending(&mut self) -> Result<Vec<RepositoryInvalidation>> {
+        let mut state = self
+            .channel
+            .state
+            .lock()
+            .map_err(|_| transport("client invalidation state unavailable"))?;
+        if state.closed {
+            return Err(Error::RemotePeerClosed);
+        }
+        let mut pending = Vec::new();
+        while let Some(event) = state.next_event()? {
+            pending.push(event);
+        }
+        Ok(pending)
+    }
+
     pub async fn next(&mut self) -> Result<RepositoryInvalidation> {
         loop {
             let notified = self.channel.ready.notified();
@@ -373,20 +408,7 @@ impl ClientInvalidations {
                 if state.closed {
                     return Err(Error::RemotePeerClosed);
                 }
-                if let Some(grant) = state.pending.keys().next().cloned() {
-                    let event = state
-                        .pending
-                        .remove(&grant)
-                        .ok_or_else(|| transport("client invalidation state unavailable"))?;
-                    state.queue.retain(|queued| {
-                        queued.grant_id != grant
-                            || queued.epoch > event.epoch
-                            || (queued.epoch == event.epoch
-                                && queued.sequence.value() > event.sequence.value())
-                    });
-                    return Ok(event);
-                }
-                if let Some(event) = state.queue.pop_front() {
+                if let Some(event) = state.next_event()? {
                     return Ok(event);
                 }
             }

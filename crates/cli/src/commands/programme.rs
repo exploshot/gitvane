@@ -41,6 +41,7 @@ const TITLE_HELP: &str = "Programme title";
 const STACK_HELP: &str = "Local stack name to import from --repo";
 const PROVIDER_PR_HELP: &str = "Provider pull request identity as JSON";
 const LIMIT_HELP: &str = "Maximum number of ranked pull requests to show";
+const CURRENT_HELP: &str = "Pull request key of the current work context for ranking";
 const CONTENT_HASH_HELP: &str = "Expected pull request content hash";
 const WINDOW_START_HELP: &str = "Local build window start time";
 const WINDOW_ZONE_HELP: &str = "Build window time zone";
@@ -76,6 +77,8 @@ pub enum ProgrammeCommand {
     Show {
         #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
+        #[arg(long, help = CURRENT_HELP)]
+        current: Option<String>,
     },
     #[command(about = NEXT_ABOUT)]
     Next {
@@ -83,6 +86,8 @@ pub enum ProgrammeCommand {
         programme_id: String,
         #[arg(long, default_value_t = programme_actions::NEXT_LIMIT, help = LIMIT_HELP)]
         limit: usize,
+        #[arg(long, help = CURRENT_HELP)]
+        current: Option<String>,
     },
     #[command(about = APPROVE_ABOUT)]
     Approve {
@@ -295,18 +300,24 @@ pub async fn run(command: ProgrammeCommand, global: &crate::GlobalArgs) -> Resul
                 .collect::<String>();
             Output::new(PROGRAMME_LIST, &programmes, text)
         }
-        ProgrammeCommand::Show { programme_id } => {
-            let analysis =
-                workspace_runtime::programme_imports::current_analysis(&store, &programme_id, None)
-                    .await?;
+        ProgrammeCommand::Show { programme_id, current } => {
+            let current = scope_id(&store, &programme_id, current.as_deref())?;
+            let analysis = workspace_runtime::programme_imports::current_analysis(
+                &store,
+                &programme_id,
+                current.as_deref(),
+            )
+            .await?;
             let text = format!(
                 "{}\t{}\n",
                 analysis.snapshot.programme.id, analysis.snapshot.programme.title
             );
             Output::new(PROGRAMME_SHOW, &analysis, text)
         }
-        ProgrammeCommand::Next { programme_id, limit } => {
-            let ranked = programme_actions::next(&store, &programme_id, limit).await?;
+        ProgrammeCommand::Next { programme_id, limit, current } => {
+            let current = scope_id(&store, &programme_id, current.as_deref())?;
+            let ranked =
+                programme_actions::next(&store, &programme_id, current.as_deref(), limit).await?;
             let text = ranked
                 .iter()
                 .map(|pr| format!("{}\t{:?}\n", pr.key, pr.bucket))

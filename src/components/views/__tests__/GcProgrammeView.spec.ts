@@ -38,6 +38,7 @@ async function openPanel() {
   const rows = wrapper.findAll('[data-ui="programme.board"] [data-ui="programme.pr-row"]')
   expect(rows.length).toBeGreaterThan(0)
   await rows[0]!.get('[data-ui="programme.row-action"]').trigger('click')
+  await flushPromises()
   return wrapper
 }
 
@@ -105,7 +106,7 @@ describe('GcProgrammeView question controls', () => {
   it.each(['accept', 'dismiss'] as const)('routes a suggestion %s to IPC and displays the backend transition', async resolution => {
     const fixture = programmeAnalysis()
     fixture.snapshot.questions = [programmeQuestion({ source: 'agent', ruleId: null, state: 'suggested' })]
-    mockCommands.programmeShow.mockResolvedValueOnce(ok(fixture))
+    mockCommands.programmeShow.mockResolvedValue(ok(fixture))
     const wrapper = await openPanel()
     expect(wrapper.findAll('[data-ui="programme.question"]')).toHaveLength(1)
     const updated = structuredClone(fixture)

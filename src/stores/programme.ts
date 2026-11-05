@@ -51,7 +51,7 @@ export const useProgrammeStore = defineStore('programme', () => {
     } else messages.dismissIdentity({ kind: 'message', subject: cycleSubject })
   }
 
-  async function load(): Promise<boolean> {
+  async function load(discover = true): Promise<boolean> {
     const id = selectedId.value
     if (id === null || pending.value) return false
     const selection = selectionVersion
@@ -60,10 +60,10 @@ export const useProgrammeStore = defineStore('programme', () => {
     const task = tasks.begin({ kind: 'component-progress', subject: copy.loading, identityKey: id })
     loading.value = true
     try {
-      const value = await programmeApi.show(id)
+      const value = await programmeApi.show(id, selectedPrId.value)
       if (!current()) return false
       accept(value)
-      await loadNearby()
+      if (discover) await loadNearby()
       return current()
     } catch (reason: unknown) {
       if (current()) report(reason)
@@ -140,7 +140,21 @@ export const useProgrammeStore = defineStore('programme', () => {
       report(new Error(copy.invalidSelection))
       return
     }
+    focus(id)
+  }
+
+  function closePr(): void {
+    focus(null)
+  }
+
+  function focus(id: string | null): void {
+    if (selectedPrId.value === id) return
     selectedPrId.value = id
+    void load(!nearbyLoaded.value && !nearbyLoading.value)
+  }
+
+  async function ranked(value: ProgrammeAnalysis): Promise<ProgrammeAnalysis> {
+    return selectedPrId.value === null ? value : programmeApi.show(value.snapshot.programme.id, selectedPrId.value)
   }
 
   async function mutate(run: (value: ProgrammeAnalysis) => Promise<ProgrammeAnalysis>): Promise<boolean> {
@@ -183,7 +197,7 @@ export const useProgrammeStore = defineStore('programme', () => {
       if (question === undefined) throw new Error(copy.invalidQuestion)
       await programmeApi.answer({ programmeId: value.snapshot.programme.id, prId, questionId, optionId, note,
         expectedRevision: value.snapshot.programme.revision, expectedQuestionHash: question.contentHash })
-      return programmeApi.show(value.snapshot.programme.id)
+      return programmeApi.show(value.snapshot.programme.id, selectedPrId.value)
     })
   }
 
@@ -192,7 +206,7 @@ export const useProgrammeStore = defineStore('programme', () => {
       requirePr(value, prId)
       await programmeApi.ask({ ...draft, programmeId: value.snapshot.programme.id, prId,
         expectedRevision: value.snapshot.programme.revision })
-      return programmeApi.show(value.snapshot.programme.id)
+      return programmeApi.show(value.snapshot.programme.id, selectedPrId.value)
     })
   }
 
@@ -205,22 +219,22 @@ export const useProgrammeStore = defineStore('programme', () => {
         programmeId: value.snapshot.programme.id, prId, questionId,
         expectedRevision: value.snapshot.programme.revision, expectedQuestionHash: question.contentHash,
       } })
-      return programmeApi.show(value.snapshot.programme.id)
+      return programmeApi.show(value.snapshot.programme.id, selectedPrId.value)
     })
   }
 
   function approve(prId: string): Promise<boolean> {
-    return mutate(value => programmeApi.approve(value.snapshot.programme.id, prId,
-      value.snapshot.programme.revision, requirePr(value, prId).contentHash))
+    return mutate(async value => ranked(await programmeApi.approve(value.snapshot.programme.id, prId,
+      value.snapshot.programme.revision, requirePr(value, prId).contentHash)))
   }
 
   function markRead(prId: string): Promise<boolean> {
-    return mutate(value => programmeApi.markRead(value.snapshot.programme.id, prId,
-      value.snapshot.programme.revision, requirePr(value, prId).contentHash))
+    return mutate(async value => ranked(await programmeApi.markRead(value.snapshot.programme.id, prId,
+      value.snapshot.programme.revision, requirePr(value, prId).contentHash)))
   }
 
   function saveWindow(window: ProgrammeBuildWindow): Promise<boolean> {
-    return mutate(value => programmeApi.window(value.snapshot.programme.id, window, value.snapshot.programme.revision))
+    return mutate(async value => ranked(await programmeApi.window(value.snapshot.programme.id, window, value.snapshot.programme.revision)))
   }
 
   async function addProvider(identity: ProviderPrIdentity): Promise<boolean> {
@@ -274,6 +288,6 @@ export const useProgrammeStore = defineStore('programme', () => {
   }
 
   return { programmes, analysis, selectedId, selectedPrId, selectedPr, previousKey, nextKey, loading, listing,
-    pending, loaded, nearby, nearbyLoading, nearbyLoaded, initialize, select, load, openPr, answer, ask, resolveSuggestion,
+    pending, loaded, nearby, nearbyLoading, nearbyLoaded, initialize, select, load, openPr, closePr, answer, ask, resolveSuggestion,
     approve, markRead, saveWindow, create, addProvider, report }
 })

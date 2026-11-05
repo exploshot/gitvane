@@ -28,6 +28,25 @@ function questionDraft(): ProgrammeQuestionDraft {
     recommendationNote: 'Include the migration', required: false }
 }
 
+const CONTEXT_RANKINGS: Record<string, [string, number][]> = {
+  none: [['pr-3', 3], ['pr-1', 3], ['pr-2', 3]],
+  'pr-1': [['pr-1', 0], ['pr-2', 1], ['pr-3', 2]],
+  'pr-2': [['pr-2', 0], ['pr-1', 1], ['pr-3', 3]],
+}
+
+function contextAnalysis(currentPrId: string | null): ProgrammeAnalysis {
+  const value = programmeAnalysis()
+  value.snapshot.prs = [programmePr({ id: 'pr-1', key: 'GV-1', repositoryId: 'repo-1', groupId: 'group-1' }),
+    programmePr({ id: 'pr-2', key: 'GV-2', repositoryId: 'repo-2', groupId: 'group-1' }),
+    programmePr({ id: 'pr-3', key: 'GV-3', repositoryId: 'repo-1', groupId: 'group-2' })]
+  const template = value.next[0]!
+  value.next = CONTEXT_RANKINGS[currentPrId ?? 'none']!.map(([prId, contextSwitchCost]) =>
+    ({ ...template, prId, key: value.snapshot.prs.find(pr => pr.id === prId)!.key, reason: { ...template.reason, contextSwitchCost } }))
+  return value
+}
+
+const ranking = (value: ProgrammeAnalysis | null) => value?.next.map(item => [item.prId, item.reason.contextSwitchCost])
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
@@ -245,6 +264,29 @@ describe('Programme store', () => {
     expect(await store.resolveSuggestion(snapshot.prs[0]!.id, question.id, 'accept')).toBe(false)
     expect(programmeApi.resolveSuggestion).not.toHaveBeenCalled()
     expect(useMessagesStore().items.length).toBeGreaterThan(0)
+  })
+
+  it('ranks Do next by the opened PR as the current work context', async () => {
+    vi.mocked(programmeApi.show).mockImplementation(async (_id, currentPrId) => contextAnalysis(currentPrId))
+    const store = useProgrammeStore()
+    expect(await store.initialize()).toBe(true)
+    const id = store.analysis!.snapshot.programme.id
+    expect(programmeApi.show).toHaveBeenLastCalledWith(id, null)
+    expect(store.analysis!.next.length).toBeGreaterThan(2)
+    expect(ranking(store.analysis)).toEqual(CONTEXT_RANKINGS.none)
+    store.openPr('pr-1')
+    await vi.waitFor(() => expect(ranking(store.analysis)).toEqual(CONTEXT_RANKINGS['pr-1']))
+    expect(programmeApi.show).toHaveBeenLastCalledWith(id, 'pr-1')
+    store.openPr('pr-2')
+    await vi.waitFor(() => expect(ranking(store.analysis)).toEqual(CONTEXT_RANKINGS['pr-2']))
+    vi.mocked(programmeApi.markRead).mockResolvedValueOnce(contextAnalysis(null))
+    expect(await store.markRead('pr-2')).toBe(true)
+    expect(programmeApi.show).toHaveBeenLastCalledWith(id, 'pr-2')
+    expect(ranking(store.analysis)).toEqual(CONTEXT_RANKINGS['pr-2'])
+    store.closePr()
+    await vi.waitFor(() => expect(ranking(store.analysis)).toEqual(CONTEXT_RANKINGS.none))
+    expect(programmeApi.show).toHaveBeenLastCalledWith(id, null)
+    expect(programmeApi.nearby).toHaveBeenCalledOnce()
   })
 
   it('serializes decisions and submits exact PR hash and revision for approval', async () => {

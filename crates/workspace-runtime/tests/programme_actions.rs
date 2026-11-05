@@ -76,12 +76,12 @@ async fn programme_list_filters_repository_and_next_keeps_unavailable_rows() {
     assert_eq!(all.len(), 1);
     assert_eq!(list(&store, Some("repository")).expect("scope").len(), all.len());
     assert!(list(&store, Some("other")).expect("other scope").is_empty());
-    let ranked = next(&store, &snapshot.programme.id, 5).await.expect("next");
+    let ranked = next(&store, &snapshot.programme.id, None, 5).await.expect("next");
     assert_eq!(ranked.len(), snapshot.prs.len());
     assert_eq!(ranked.len(), 1);
     assert_eq!(ranked[0].bucket, ProgrammeBucket::Waiting);
-    assert!(next(&store, &snapshot.programme.id, 0).await.is_err());
-    assert!(next(&store, &snapshot.programme.id, 6).await.is_err());
+    assert!(next(&store, &snapshot.programme.id, None, 0).await.is_err());
+    assert!(next(&store, &snapshot.programme.id, None, 6).await.is_err());
 }
 
 #[tokio::test]

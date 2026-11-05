@@ -137,33 +137,64 @@ async fn provider_candidate(
     })
 }
 
-async fn current_provider_pr(
+async fn rebind_linked_repository(
     store: &SqlStore,
-    identity: &ProviderPrIdentity,
-) -> Result<Option<store::PullRequestRecord>> {
-    let Some(repository) = store
-        .find_provider_repository_by_remote_id(
-            RecordId::parse(&identity.provider_account_id)?,
-            identity.repository_remote_id.clone(),
-        )
-        .await?
-    else {
+    repository: &store::ProviderRepositoryRecord,
+    pr: &mut ProgrammePr,
+    repository_ids: &mut Vec<String>,
+) -> Result<Option<String>> {
+    if pr.repository_id != repository.id.as_str() {
         return Ok(None);
-    };
-    store
-        .find_pull_request_by_provider_repository_and_remote_id(
-            repository.id,
-            identity.remote_pull_request_id.clone(),
-        )
-        .await
+    }
+    match store.find_repository_provider_link_by_provider_repository(repository.id.clone()).await? {
+        Some(link) => {
+            pr.repository_state = repository_state(store, &link.local_repository_id).await?;
+            let linked = link.local_repository_id.as_str().to_owned();
+            if !repository_ids.contains(&linked) {
+                repository_ids.push(linked.clone());
+            }
+            Ok(Some(std::mem::replace(&mut pr.repository_id, linked)))
+        }
+        None => {
+            pr.repository_state = PROVIDER_PR_UNAVAILABLE;
+            Ok(None)
+        }
+    }
 }
 
 async fn refresh_provider_facts(store: &SqlStore, snapshot: &mut ProgrammeSnapshot) -> Result<()> {
+    let mut released = Vec::new();
     for pr in &mut snapshot.prs {
         let ProgrammePrSource::Provider { identity } = &pr.source else {
             continue;
         };
-        let Some(record) = current_provider_pr(store, identity).await? else {
+        let identity = identity.clone();
+        let Some(repository) = store
+            .find_provider_repository_by_remote_id(
+                RecordId::parse(&identity.provider_account_id)?,
+                identity.repository_remote_id.clone(),
+            )
+            .await?
+        else {
+            pr.repository_state = PROVIDER_PR_UNAVAILABLE;
+            continue;
+        };
+        released.extend(
+            rebind_linked_repository(
+                store,
+                &repository,
+                pr,
+                &mut snapshot.programme.repository_ids,
+            )
+            .await?,
+        );
+        let Some(record) = store
+            .find_pull_request_by_provider_repository_and_remote_id(
+                repository.id,
+                identity.remote_pull_request_id,
+            )
+            .await?
+        else {
             pr.repository_state = PROVIDER_PR_UNAVAILABLE;
             continue;
         };
@@ -180,6 +211,11 @@ async fn refresh_provider_facts(store: &SqlStore, snapshot: &mut ProgrammeSnapsh
             }
         }
     }
+    let prs = &snapshot.prs;
+    snapshot
+        .programme
+        .repository_ids
+        .retain(|id| !released.contains(id) || prs.iter().any(|pr| &pr.repository_id == id));
     Ok(())
 }
 

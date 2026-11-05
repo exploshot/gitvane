@@ -60,8 +60,8 @@ fn programme_answer_requires_question_hash() {
 fn programme_navigation_and_window_parse_with_json() {
     let cases = [
         vec!["list", "--repo", "repository-1"],
-        vec!["show", "programme-1"],
-        vec!["next", "programme-1", "--limit", "3"],
+        vec!["show", "programme-1", "--current", "GV-1"],
+        vec!["next", "programme-1", "--limit", "3", "--current", "GV-1"],
         vec!["window", "programme-1"],
         vec![
             "window",
@@ -89,7 +89,13 @@ fn programme_navigation_and_window_parse_with_json() {
     assert_eq!(parsed[0].global.repo.as_deref(), Some(std::path::Path::new("repository-1")));
     assert!(matches!(
         parsed[2].command,
-        Command::Programme { command: ProgrammeCommand::Next { limit: 3, .. } }
+        Command::Programme { command: ProgrammeCommand::Next { limit: 3, ref current, .. } }
+            if current.as_deref() == Some("GV-1")
+    ));
+    assert!(matches!(
+        parsed[1].command,
+        Command::Programme { command: ProgrammeCommand::Show { ref current, .. } }
+            if current.as_deref() == Some("GV-1")
     ));
 }
 
@@ -304,4 +310,87 @@ fn programme_cli_json_routes_saved_unavailable_prs_and_rejects_stale_writes() {
         programme_json(directory.path(), &["window", &id, "--disable", "--revision", "2"]);
     assert_eq!(stale_window["status"], "failure", "{stale_window}");
     assert_eq!(stale_window["code"], "programme_revision_stale");
+}
+
+#[test]
+fn programme_cli_next_ranks_same_group_before_same_repository_for_current_work() {
+    use shared_types::programme::*;
+    let directory = tempfile::tempdir().expect("directory");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot =
+        workspace_runtime::programme_actions::create(&store, "Release".to_owned(), 1)
+            .expect("create")
+            .snapshot;
+    let id = snapshot.programme.id.clone();
+    snapshot.programme.repository_ids = vec!["repository-a".to_owned(), "repository-b".to_owned()];
+    for (group, order) in [("current-group", 1), ("earlier-group", 0)] {
+        snapshot.groups.push(ProgrammeGroup {
+            id: group.to_owned(),
+            programme_id: id.clone(),
+            label: group.to_owned(),
+            order,
+        });
+    }
+    for (key, repository, group) in [
+        ("GV-1", "repository-a", "current-group"),
+        ("GV-2", "repository-b", "current-group"),
+        ("GV-3", "repository-a", "earlier-group"),
+    ] {
+        snapshot.prs.push(ProgrammePr {
+            id: key.to_lowercase(),
+            programme_id: id.clone(),
+            key: key.to_owned(),
+            source: ProgrammePrSource::Local { branch_ref: format!("refs/heads/{key}") },
+            repository_id: repository.to_owned(),
+            repository_state: ProgrammeRepositoryState::Available,
+            group_id: group.to_owned(),
+            title: key.to_owned(),
+            stack_id: None,
+            stack_position: None,
+            status: ProgrammePrStatus::NotStarted,
+            ci: ProgrammeCiStatus::Green,
+            content_hash: String::new(),
+            steps: Vec::new(),
+            verify_checks: Vec::new(),
+            size: ProgrammeSize::S,
+            estimated_minutes: Some(5),
+            updated_at_ms: 1,
+        });
+    }
+    snapshot.programme.revision = 2;
+    store::refresh_programme_content_hashes(&mut snapshot).expect("hashes");
+    store::save_programme_at_revision(&store, snapshot, 1).expect("save");
+    let ranked_keys = |value: &serde_json::Value| -> Vec<(String, u64)> {
+        value["result"]
+            .as_array()
+            .expect("ranked")
+            .iter()
+            .map(|item| {
+                (
+                    item["key"].as_str().expect("key").to_owned(),
+                    item["reason"]["contextSwitchCost"].as_u64().expect("cost"),
+                )
+            })
+            .collect()
+    };
+    let without_context = programme_json(directory.path(), &["next", &id]);
+    assert_eq!(without_context["status"], "success", "{without_context}");
+    let without_context = ranked_keys(&without_context);
+    assert_eq!(without_context.len(), 3);
+    assert_eq!(without_context[0].0, "GV-3");
+    assert!(without_context.iter().all(|(_, cost)| *cost == 3));
+    let with_context = programme_json(directory.path(), &["next", &id, "--current", "GV-1"]);
+    assert_eq!(with_context["status"], "success", "{with_context}");
+    let with_context = ranked_keys(&with_context);
+    assert_eq!(with_context.len(), 3);
+    assert_eq!(
+        with_context,
+        [("GV-1".to_owned(), 0), ("GV-2".to_owned(), 1), ("GV-3".to_owned(), 2)]
+    );
+    let shown = programme_json(directory.path(), &["show", &id, "--current", "GV-2"]);
+    assert_eq!(shown["status"], "success", "{shown}");
+    let shown = ranked_keys(&serde_json::json!({ "result": shown["result"]["next"] }));
+    assert_eq!(shown.len(), 3);
+    assert_eq!(shown[0], ("GV-2".to_owned(), 0));
+    assert_eq!(shown[1], ("GV-1".to_owned(), 1));
 }

@@ -125,9 +125,12 @@ pub fn programme_create(
 pub async fn programme_next(
     programme_id: String,
     limit: usize,
+    current_pr_id: Option<String>,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<ProgrammeRankedPr>, IpcError> {
-    programme_actions::next(&store, &programme_id, limit).await.map_err(IpcError::from)
+    programme_actions::next(&store, &programme_id, current_pr_id.as_deref(), limit)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

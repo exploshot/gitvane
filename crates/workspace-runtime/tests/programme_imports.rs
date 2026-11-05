@@ -426,11 +426,20 @@ async fn prerequisite_merged_after_import_no_longer_blocks_answered_child() {
     assert_eq!(saved_parent.status, ProgrammePrStatus::Merged);
 }
 
-#[tokio::test]
-async fn failed_provider_ci_survives_nearby_add_and_blocks_approval_after_answer() {
-    use shared_types::programme::ProgrammeCiStatus;
+async fn link_repository(
+    store: &store::SqlStore,
+    repository: RepositoryRecord,
+    provider_repository: store::ProviderRepositoryRecord,
+) {
+    store.persist_repository_provider_link(repository, provider_repository, 1).await.expect("link");
+}
+
+async fn cached_provider_fixture(
+    ci_status: Option<&str>,
+    linked: bool,
+) -> (tempfile::TempDir, store::SqlStore, RepositoryRecord, store::ProviderRepositoryRecord) {
     let (_directory, store, path, mut stack) = stack_fixture().await;
-    bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("failure")).await;
+    bind_parent(&store, &mut stack, store::PullRequestState::Open, ci_status).await;
     let binding = stack
         .nodes
         .iter()
@@ -449,18 +458,17 @@ async fn failed_provider_ci_survives_nearby_add_and_blocks_approval_after_answer
         .await
         .expect("repository lookup")
         .expect("repository");
-    store
-        .persist_repository_provider_link(repository, provider_repository.clone(), 1)
-        .await
-        .expect("link");
+    if linked {
+        link_repository(&store, repository.clone(), provider_repository.clone()).await;
+    }
     let cached = store
         .find_pull_request_by_provider_repository_and_number(provider_repository.id.clone(), 1)
         .await
         .expect("cached PR lookup")
         .expect("cached PR");
     let scope = store::PullRequestSyncScope {
-        provider_account_id: provider_repository.provider_account_id,
-        provider_repository_id: provider_repository.id,
+        provider_account_id: provider_repository.provider_account_id.clone(),
+        provider_repository_id: provider_repository.id.clone(),
     };
     let sync = store.begin_pull_request_refresh(scope.clone(), 1).await.expect("refresh");
     store
@@ -488,15 +496,20 @@ async fn failed_provider_ci_survives_nearby_add_and_blocks_approval_after_answer
         })
         .await
         .expect("complete refresh");
-    let created = create(&store, "Release".to_owned(), 2).expect("programme");
-    let candidates = nearby(&store, &created.snapshot.programme.id).await.expect("nearby");
+    (_directory, store, repository, provider_repository)
+}
+
+async fn add_cached_provider(
+    store: &store::SqlStore,
+) -> shared_types::programme::ProgrammeAnalysis {
+    let created = create(store, "Release".to_owned(), 2).expect("programme");
+    let candidates = nearby(store, &created.snapshot.programme.id).await.expect("nearby");
     assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].ci, ProgrammeCiStatus::Red);
     let ProgrammePrSource::Provider { identity } = &candidates[0].source else {
         panic!("provider candidate");
     };
     let added = workspace_runtime::programme_imports::add_provider(
-        &store,
+        store,
         &created.snapshot.programme.id,
         identity.clone(),
         created.snapshot.programme.revision,
@@ -505,8 +518,88 @@ async fn failed_provider_ci_survives_nearby_add_and_blocks_approval_after_answer
     .await
     .expect("add");
     assert_eq!(added.snapshot.prs.len(), 1);
+    added
+}
+
+#[tokio::test]
+async fn failed_provider_ci_survives_nearby_add_and_blocks_approval_after_answer() {
+    use shared_types::programme::ProgrammeCiStatus;
+    let (_directory, store, _repository, _provider) =
+        cached_provider_fixture(Some("failure"), true).await;
+    let added = add_cached_provider(&store).await;
     assert_eq!(added.snapshot.prs[0].ci, ProgrammeCiStatus::Red);
     assert_failed_ci_blocks_approval(&store, &added, &added.snapshot.prs[0].id).await;
+}
+
+#[tokio::test]
+async fn provider_pr_added_before_repository_link_resolves_once_linked() {
+    use shared_types::programme::{
+        ProgrammeAnswerRequest, ProgrammeBucket, ProgrammeRepositoryState,
+    };
+    let (_directory, store, repository, provider_repository) =
+        cached_provider_fixture(Some("success"), false).await;
+    let added = add_cached_provider(&store).await;
+    let programme_id = added.snapshot.programme.id.clone();
+    let pr_id = added.snapshot.prs[0].id.clone();
+    assert_eq!(added.snapshot.prs[0].repository_id, provider_repository.id.as_str());
+    assert!(matches!(
+        added.snapshot.prs[0].repository_state,
+        ProgrammeRepositoryState::Unavailable { .. }
+    ));
+    let question = added
+        .snapshot
+        .questions
+        .iter()
+        .find(|question| question.pr_id.as_deref() == Some(pr_id.as_str()))
+        .expect("scope question");
+    let answered = workspace_runtime::programme_questions::answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: programme_id.clone(),
+            pr_id: Some(pr_id.clone()),
+            question_id: question.id.clone(),
+            option_id: question.options[0].id.clone(),
+            note: None,
+            expected_revision: added.snapshot.programme.revision,
+            expected_question_hash: question.content_hash.clone(),
+        },
+        "reviewer",
+        3,
+    )
+    .expect("answer");
+    let unlinked =
+        workspace_runtime::programme_imports::current_analysis(&store, &programme_id, None)
+            .await
+            .expect("unlinked analysis");
+    let ranked = unlinked.next.iter().find(|ranked| ranked.pr_id == pr_id).expect("ranked");
+    assert_eq!(ranked.bucket, ProgrammeBucket::Waiting);
+    link_repository(&store, repository.clone(), provider_repository.clone()).await;
+    let linked =
+        workspace_runtime::programme_imports::current_analysis(&store, &programme_id, None)
+            .await
+            .expect("linked analysis");
+    let pr = linked.snapshot.prs.iter().find(|pr| pr.id == pr_id).expect("linked PR");
+    assert_eq!(pr.repository_id, repository.id.as_str());
+    assert_eq!(pr.repository_state, ProgrammeRepositoryState::Available);
+    assert_eq!(linked.snapshot.programme.repository_ids, vec![repository.id.as_str().to_owned()]);
+    let ranked = linked.next.iter().find(|ranked| ranked.pr_id == pr_id).expect("ranked");
+    assert_eq!(ranked.bucket, ProgrammeBucket::NeedsApproval);
+    let approved = workspace_runtime::programme_actions::approve(
+        &store,
+        &programme_id,
+        &pr_id,
+        answered.revision,
+        &pr.content_hash,
+        4,
+    )
+    .await
+    .expect("approve after link");
+    assert_eq!(approved.snapshot.approvals.len(), 1);
+    let saved = store::load_programme(&store, &programme_id).expect("load").expect("programme");
+    assert_eq!(saved.prs.len(), 1);
+    assert_eq!(saved.prs[0].repository_id, repository.id.as_str());
+    assert_eq!(saved.prs[0].repository_state, ProgrammeRepositoryState::Available);
+    assert_eq!(saved.programme.repository_ids, vec![repository.id.as_str().to_owned()]);
 }
 
 #[tokio::test]

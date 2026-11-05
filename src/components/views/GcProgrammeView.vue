@@ -109,7 +109,7 @@ function approve(): void {
         </div>
         <GcProgrammePrPanel v-if="store.selectedPr !== null" :pr="store.selectedPr" :snapshot="store.analysis.snapshot"
           :previous-key="store.previousKey" :next-key="store.nextKey" :pending="store.pending" :approval-eligible="approvalEligible"
-          @close="store.selectedPrId = null" @previous="store.previousKey !== null && store.openPr(store.previousKey)"
+          @close="store.closePr" @previous="store.previousKey !== null && store.openPr(store.previousKey)"
           @next="store.nextKey !== null && store.openPr(store.nextKey)" @answer="answer"
           @ask="ask" @resolve-suggestion="resolveSuggestion"
           @mark-read="markRead" @approve="approve" />

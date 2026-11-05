@@ -79,12 +79,13 @@ pub fn list(store: &SqlStore, repository_id: Option<&str>) -> Result<Vec<Program
 pub async fn next(
     store: &SqlStore,
     programme_id: &str,
+    current_pr_id: Option<&str>,
     limit: usize,
 ) -> Result<Vec<ProgrammeRankedPr>> {
     if limit == 0 || limit > NEXT_LIMIT {
         return Err(refused(ProgrammeRejection::InvalidState));
     }
-    let mut analysis = current_analysis(store, programme_id, None).await?;
+    let mut analysis = current_analysis(store, programme_id, current_pr_id).await?;
     analysis.next.truncate(limit);
     Ok(analysis.next)
 }

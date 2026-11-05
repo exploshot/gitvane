@@ -12,7 +12,7 @@ async function result<T>(request: Promise<Result<T, IpcError>>): Promise<T> {
 
 export const programmeApi = {
   list: () => result(commands.programmeList(null)),
-  show: (id: string) => result(commands.programmeShow(id, null)),
+  show: (id: string, currentPrId: string | null) => result(commands.programmeShow(id, currentPrId)),
   answer: (request: ProgrammeAnswerRequest) => result(commands.programmeAnswer(request)),
   ask: (request: ProgrammeAskRequest) => result(commands.programmeAsk(request)),
   resolveSuggestion: (request: ProgrammeSuggestionResolutionRequest) => result(commands.programmeResolveSuggestion(request)),

@@ -1,14 +1,22 @@
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
-import type { ProviderIssue, ProviderReferenceOutcome, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
+import type { ProviderIssue, ProviderReferenceOutcome, ProviderRepository, RepositoryTrackerBinding, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
+import type { IssueProviderContext } from '@/composables/issueReferences'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { useHovercardTiming } from '@/composables/useHovercardTiming'
 
 import { isAnchorAvailable } from '@/composables/anchorVisibility'
 
-export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId' | 'connectionIds'>
+export interface IssueHoverScope {
+  identity: string
+  repoPath: string | null
+  bindings: RepositoryTrackerBinding[]
+  provider: IssueProviderContext | null
+  repository: ProviderRepository | null
+}
+export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId' | 'connectionIds'> & { scope?: IssueHoverScope }
 export interface IssueHoverTarget { reference: IssueHoverReference; anchor: HTMLElement }
 export type IssueHoverOutcome = TrackerIssueOutcome | { kind: 'provider'; connectionId: string; issueId: string; issue: ProviderIssue }
   | ({ kind: 'pullRequest'; connectionId: string; issueId: string } & Extract<ProviderReferenceOutcome, { kind: 'pullRequest' }>)
@@ -50,7 +58,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   let activePrefetchLoads = 0
   const prefetchWaiters: PrefetchWaiter[] = []
   function key(reference: IssueHoverReference): string {
-    return JSON.stringify([context.value, reference.connectionId, reference.issueId, reference.connectionIds])
+    return JSON.stringify([context.value, reference.scope?.identity, reference.connectionId, reference.issueId, reference.connectionIds])
   }
   function cached(reference: IssueHoverReference): IssueHoverOutcome | null {
     return cache.get(key(reference))?.outcome ?? null
@@ -177,7 +185,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     const stale = cached(reference)
     const owner = context.value
     const active = target.value?.reference
-    const selected = active?.connectionId === reference.connectionId && active.issueId === reference.issueId
+    const selected = active !== undefined && key(active) === key(reference)
     if (selected && stale === null) loading.value = true
     try {
       const result = await load(reference, undefined, true)
@@ -225,7 +233,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     timing.cancelClose()
     const nested = card.value?.contains(anchor) === true && target.value !== null
     const stableAnchor = nested && target.value !== null ? target.value.anchor : anchor
-    if (target.value?.reference.connectionId === reference.connectionId && target.value.reference.issueId === reference.issueId
+    if (target.value !== null && key(target.value.reference) === key(reference)
       && (target.value.anchor === anchor || nested)) { if (visible.value && pointer) timing.resumePin(); return }
     if (nested) {
       generation += 1
@@ -233,7 +241,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     } else dismiss()
     if (!isAnchorAvailable(stableAnchor)) return
     const request = { reference: { connectionId: reference.connectionId, issueId: reference.issueId,
-      connectionIds: reference.connectionIds }, anchor: stableAnchor }
+      connectionIds: reference.connectionIds, scope: reference.scope }, anchor: stableAnchor }
     target.value = request
     const preview = load(request.reference)
     const token = generation

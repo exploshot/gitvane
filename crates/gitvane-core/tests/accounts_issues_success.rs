@@ -61,6 +61,8 @@ const JIRA_CACHE_WAIT: Duration = Duration::from_millis(500);
 const JIRA_TIMEOUT_MARGIN: Duration = Duration::from_millis(500);
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
 const CERTIFICATE_SERIAL_START: u32 = 1538;
+const DISPATCH_DETAIL_COMMENT_COUNT: usize = 2;
+const DISPATCH_DETAIL_REQUEST_COUNT: usize = 4;
 static NEXT_CERTIFICATE_SERIAL: AtomicU32 = AtomicU32::new(CERTIFICATE_SERIAL_START);
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
 const PNG: &[u8] = &[
@@ -836,6 +838,220 @@ async fn preview_binding_memo_is_scoped_by_repository_and_sync_generation()
     Ok(())
 }
 
+async fn assert_peer_removed_memo_is_invalidated(
+    retain_other_connection: bool,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo.workdir().ok_or("workdir missing")?.to_str().ok_or("invalid path")?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_sql = Arc::new(store::open_peer_sql_store(root.path())?);
+    let connection = TrackerConnection {
+        connection_id: "removed-memo".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    store::put_tracker_connection(&sql, &connection)?;
+    store::put_repository_tracker_binding(
+        &sql,
+        &RepositoryTrackerBinding {
+            repository_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    if retain_other_connection {
+        let remaining =
+            TrackerConnection { connection_id: "remaining-memo".to_owned(), ..connection.clone() };
+        store::put_tracker_connection(&sql, &remaining)?;
+        store::put_repository_tracker_binding(
+            &sql,
+            &RepositoryTrackerBinding {
+                repository_path: path.to_owned(),
+                connection_id: remaining.connection_id,
+                prefixes: vec!["PC".to_owned()],
+            },
+        )?;
+    }
+    let initial = admitted_bindings(Arc::clone(&sql), path.to_owned()).await?;
+    assert!(!initial.is_empty());
+    assert_eq!(initial.len(), 1 + usize::from(retain_other_connection));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_sql,
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+    );
+    let admissions = AtomicUsize::new(0);
+    let admit = |store, path| {
+        admissions.fetch_add(1, Ordering::SeqCst);
+        async move { admitted_bindings(store, path).await.map_err(PreviewTestError::from) }
+    };
+    for request_id in ["memo-prime", "memo-hit"] {
+        let result = issue_previews::execute(
+            &primary,
+            TrackerPreviewOperation::Lookup {
+                repo_path: path.to_owned(),
+                connection_id: connection.connection_id.clone(),
+                issue_id: "NGG-7".to_owned(),
+                request_id: Some(request_id.to_owned()),
+            },
+            admit,
+        )
+        .await?
+        .into_preview()?;
+        assert!(matches!(result, TrackerIssueOutcome::SignInRequired { .. }));
+    }
+    assert_eq!(admissions.load(Ordering::SeqCst), 1);
+    remove_binding_admitted(
+        &peer,
+        path.to_owned(),
+        connection.connection_id.clone(),
+        |store, path, connection_id| async move {
+            store::remove_repository_tracker_binding(&store, Path::new(&path), &connection_id)
+        },
+    )
+    .await?;
+    let candidates = admitted_bindings(Arc::clone(&sql), path.to_owned()).await?;
+    assert_eq!(candidates.len() + 1, initial.len());
+    primary.refresh_project_lists(&candidates).await?;
+    let operations = [
+        TrackerPreviewOperation::Lookup {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            issue_id: "NGG-7".to_owned(),
+            request_id: Some("memo-after-sync".to_owned()),
+        },
+        TrackerPreviewOperation::Warm {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            issue_ids: vec!["NGG-7".to_owned()],
+            request_id: "warm-after-sync".to_owned(),
+        },
+        TrackerPreviewOperation::Refresh {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            issue_id: "NGG-7".to_owned(),
+            request_id: "refresh-after-sync".to_owned(),
+        },
+    ];
+    let before = admissions.load(Ordering::SeqCst);
+    assert!(before >= 1);
+    let mut refusals = 0;
+    for operation in operations {
+        let result = issue_previews::execute(&primary, operation, admit).await;
+        assert!(matches!(
+            result,
+            Err(PreviewTestError { _error: Error::Validation { reason } })
+                if reason == "issue prefix is not configured for this repository"
+        ));
+        refusals += 1;
+    }
+    assert_eq!(admissions.load(Ordering::SeqCst) - before, 3);
+    assert!(refusals >= 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn dispatcher_sync_with_empty_candidates_revokes_peer_removed_memo()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    assert_peer_removed_memo_is_invalidated(false).await
+}
+
+#[tokio::test]
+async fn dispatcher_sync_with_remaining_connection_revokes_peer_removed_memo()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    assert_peer_removed_memo_is_invalidated(true).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dispatcher_empty_sync_fences_first_admission_in_flight()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture =
+        TlsFixture::start(TRACKER_TOKEN, |path, origin| tracker_project_reply(path, origin, "NGG"));
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo.workdir().ok_or("workdir missing")?.to_str().ok_or("invalid path")?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer = store::open_peer_sql_store(root.path())?;
+    let service = TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(fixture.root.clone())),
+    );
+    let connection = TrackerConnection {
+        connection_id: "sync-in-flight".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&service, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &sql,
+        &RepositoryTrackerBinding {
+            repository_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    let syncing_service = &service;
+    let peer_store = &peer;
+    let syncing_id = connection.connection_id.clone();
+    let outcome = issue_previews::execute(
+        &service,
+        TrackerPreviewOperation::Lookup {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            issue_id: "NGG-7".to_owned(),
+            request_id: Some("in-flight-sync".to_owned()),
+        },
+        move |store, path| async move {
+            let captured = admitted_bindings(store, path.clone()).await?;
+            assert!(!captured.is_empty());
+            store::remove_repository_tracker_binding(peer_store, Path::new(&path), &syncing_id)?;
+            let current = store::get_repository_tracker_bindings(peer_store, Path::new(&path))?;
+            assert_eq!(current.len() + 1, captured.len());
+            syncing_service.refresh_project_lists(&current).await?;
+            Ok::<_, PreviewTestError>(captured)
+        },
+    )
+    .await?
+    .into_preview()?;
+    assert!(matches!(
+        outcome,
+        TrackerIssueOutcome::Unavailable {
+            reason: shared_types::TrackerUnavailableReason::ConnectionUnavailable,
+            ..
+        }
+    ));
+    let requests = fixture.requests.lock().map_err(|_| "requests unavailable")?;
+    assert!(!requests.is_empty());
+    assert!(requests.iter().all(|(path, _)| path.starts_with("/api/users/me")));
+    drop(requests);
+    let next = issue_previews::execute(
+        &service,
+        TrackerPreviewOperation::Lookup {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id,
+            issue_id: "NGG-7".to_owned(),
+            request_id: Some("after-in-flight-sync".to_owned()),
+        },
+        |store, path| async move {
+            admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+        },
+    )
+    .await;
+    assert!(matches!(next, Err(PreviewTestError { _error: Error::Validation { .. } })));
+    fixture.finish();
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn preview_cache_and_client_memo_avoid_repeated_credentials_and_construction()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -1050,6 +1266,131 @@ async fn batch_preview_preserves_missing_keys_with_one_provider_fetch()
         .filter(|(path, _)| path.starts_with("/api/issues?"))
         .count();
     assert_eq!(fetch_count, 1);
+    fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dispatcher_warm_hover_then_select_loads_full_comments_once()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let comments: Vec<_> = (0..DISPATCH_DETAIL_COMMENT_COUNT)
+        .map(|index| {
+            serde_json::json!({
+                "text": format!("Reply {index}"),
+                "created": 1_800_000_000_000_u64 + index as u64,
+                "author": {"login": "reviewer"}
+            })
+        })
+        .collect();
+    let fixture = TlsFixture::start(TRACKER_TOKEN, move |path, origin| {
+        let issue = serde_json::json!({
+            "idReadable": "NGG-7", "summary": "Partial comments", "resolved": null,
+            "project": {"shortName": "NGG", "name": "GitVane"},
+            "description": "Issue body", "commentsCount": DISPATCH_DETAIL_COMMENT_COUNT,
+            "comments": &comments[..1]
+        });
+        let body = if path.starts_with("/api/issues/NGG-7/comments?") {
+            serde_json::json!(&comments)
+        } else if path.starts_with("/api/issues/NGG-7?") {
+            issue
+        } else if path.starts_with("/api/issues?") {
+            serde_json::json!([issue])
+        } else {
+            return tracker_reply(path, origin);
+        };
+        ("application/json", body.to_string().into_bytes())
+    });
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo.workdir().ok_or("workdir missing")?.to_str().ok_or("invalid path")?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let service = TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(fixture.root.clone())),
+    );
+    let connection = TrackerConnection {
+        connection_id: "dispatcher-full-detail".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&service, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &sql,
+        &RepositoryTrackerBinding {
+            repository_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    let admit = |store, path| async move {
+        admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+    };
+    let warmed = issue_previews::execute(
+        &service,
+        TrackerPreviewOperation::Warm {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            issue_ids: vec!["NGG-7".to_owned()],
+            request_id: "detail-warm".to_owned(),
+        },
+        admit,
+    )
+    .await?
+    .into_warmed()?;
+    assert!(!warmed.is_empty());
+    assert_eq!(warmed.len(), 1);
+    let TrackerIssueOutcome::Found { issue } = &warmed[0] else {
+        return Err("warm preview missing".into());
+    };
+    assert!(issue.details.as_ref().ok_or("warm details missing")?.partial);
+    let warm_requests = fixture.requests.lock().map_err(|_| "requests unavailable")?.len();
+    assert!(warm_requests >= 2);
+    let hovered = issue_previews::execute(
+        &service,
+        TrackerPreviewOperation::Lookup {
+            repo_path: path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            issue_id: "NGG-7".to_owned(),
+            request_id: Some("detail-hover".to_owned()),
+        },
+        admit,
+    )
+    .await?
+    .into_preview()?;
+    assert_eq!(hovered, warmed[0]);
+    assert_eq!(fixture.requests.lock().map_err(|_| "requests unavailable")?.len(), warm_requests);
+    for request_id in [None, None, Some("detail-cached-hover".to_owned())] {
+        let selected = issue_previews::execute(
+            &service,
+            TrackerPreviewOperation::Lookup {
+                repo_path: path.to_owned(),
+                connection_id: connection.connection_id.clone(),
+                issue_id: "NGG-7".to_owned(),
+                request_id,
+            },
+            admit,
+        )
+        .await?
+        .into_preview()?;
+        let TrackerIssueOutcome::Found { issue } = selected else {
+            return Err("selected preview missing".into());
+        };
+        let details = issue.details.ok_or("selected details missing")?;
+        let actual_comments = details.comments.ok_or("selected comments missing")?;
+        assert!(actual_comments.len() > 1);
+        assert_eq!(actual_comments.len(), DISPATCH_DETAIL_COMMENT_COUNT);
+        for (index, comment) in actual_comments.iter().enumerate() {
+            assert_eq!(comment.body, format!("Reply {index}"));
+        }
+        assert!(!details.partial);
+        assert_eq!(
+            fixture.requests.lock().map_err(|_| "requests unavailable")?.len(),
+            DISPATCH_DETAIL_REQUEST_COUNT
+        );
+    }
     fixture.finish();
     Ok(())
 }

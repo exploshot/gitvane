@@ -16,6 +16,7 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const FETCH_START_TIMEOUT: Duration = Duration::from_secs(3);
+const WARM_AND_DETAIL_FETCH_COUNT: usize = 2;
 
 #[derive(Default)]
 struct Clock(AtomicU64);
@@ -398,6 +399,85 @@ impl PreviewFetcher for Fetcher {
                 .collect()
         })
     }
+}
+
+async fn assert_pending<F: std::future::Future>(mut future: std::pin::Pin<&mut F>) {
+    std::future::poll_fn(|context| {
+        assert!(future.as_mut().poll(context).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn detail_waits_for_inflight_warm_then_coalesces_full_fetch()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let cache = PreviewCache::default();
+    let fetcher = Fetcher::new("warm-detail", true)?;
+    let generation = cache.snapshot("warm-detail")?;
+    let requested = vec!["NGG-1".to_owned(), "NGG-2".to_owned()];
+    let warm = cache.warm_outcomes(fetcher.clone(), &requested, generation.clone());
+    tokio::pin!(warm);
+    assert_pending(warm.as_mut()).await;
+    fetcher.wait_started(1).await?;
+    let first_detail = cache.lookup_detail(fetcher.clone(), "NGG-1", generation.clone());
+    tokio::pin!(first_detail);
+    assert_pending(first_detail.as_mut()).await;
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    fetcher.release.as_ref().ok_or("missing batch release")?.add_permits(1);
+    let warmed = warm.await?;
+    assert!(warmed.len() > 1);
+    assert_eq!(warmed.len(), requested.len());
+    assert_pending(first_detail.as_mut()).await;
+    fetcher.wait_started(1).await?;
+    let second_detail = cache.lookup_detail(fetcher.clone(), "NGG-1", generation.clone());
+    tokio::pin!(second_detail);
+    assert_pending(second_detail.as_mut()).await;
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), WARM_AND_DETAIL_FETCH_COUNT);
+    assert_eq!(cache.lookup(fetcher.clone(), "NGG-1", generation.clone()).await?, warmed[0]);
+    assert_eq!(cache.lookup_detail_fresh(&fetcher.connection, "NGG-1", &generation)?, None);
+    fetcher.release.as_ref().ok_or("missing detail release")?.add_permits(1);
+    assert_eq!(first_detail.await?, found("warm-detail", "NGG-1"));
+    assert_eq!(second_detail.await?, found("warm-detail", "NGG-1"));
+    assert_eq!(
+        cache.lookup_detail_fresh(&fetcher.connection, "NGG-1", &generation)?,
+        Some(found("warm-detail", "NGG-1"))
+    );
+    assert_eq!(
+        cache.lookup(fetcher.clone(), "NGG-1", generation).await?,
+        found("warm-detail", "NGG-1")
+    );
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), WARM_AND_DETAIL_FETCH_COUNT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_detail_after_warm_preserves_preview_without_marking_it_complete()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let cache = PreviewCache::default();
+    let mut fetcher = Fetcher::new("failed-detail", false)?;
+    Arc::get_mut(&mut fetcher).ok_or("shared fetcher")?.failure = true;
+    let generation = cache.snapshot("failed-detail")?;
+    let warmed =
+        cache.warm_outcomes(fetcher.clone(), &["NGG-1".into()], generation.clone()).await?;
+    assert!(!warmed.is_empty());
+    assert_eq!(warmed.len(), 1);
+    let error = cache
+        .lookup_detail(fetcher.clone(), "NGG-1", generation.clone())
+        .await
+        .err()
+        .ok_or("detail accepted incomplete warm result")?;
+    assert!(matches!(error.as_ref(), Error::Validation { .. }));
+    assert_eq!(cache.lookup_detail_fresh(&fetcher.connection, "NGG-1", &generation)?, None);
+    assert_eq!(cache.lookup(fetcher.clone(), "NGG-1", generation.clone()).await?, warmed[0]);
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), WARM_AND_DETAIL_FETCH_COUNT);
+    let healthy = Fetcher::new("failed-detail", false)?;
+    assert_eq!(
+        cache.lookup_detail(healthy.clone(), "NGG-1", generation).await?,
+        found("failed-detail", "NGG-1")
+    );
+    assert_eq!(healthy.calls.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 #[tokio::test]

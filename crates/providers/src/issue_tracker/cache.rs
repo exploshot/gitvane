@@ -91,12 +91,14 @@ struct Key {
 }
 struct Entry {
     outcome: TrackerIssueOutcome,
+    detail_loaded: bool,
     expires: Duration,
     sequence: u64,
 }
 
 struct Pending {
     id: u64,
+    detail_loaded: bool,
     sender: watch::Sender<Option<PreviewResult>>,
     worker: Option<tokio::task::AbortHandle>,
     waiters: usize,
@@ -220,6 +222,25 @@ impl PreviewCache {
         issue_id: &str,
         generation: &PreviewGeneration,
     ) -> Result<Option<TrackerIssueOutcome>> {
+        self.lookup_fresh_internal(connection, issue_id, generation, false)
+    }
+
+    pub fn lookup_detail_fresh(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        issue_id: &str,
+        generation: &PreviewGeneration,
+    ) -> Result<Option<TrackerIssueOutcome>> {
+        self.lookup_fresh_internal(connection, issue_id, generation, true)
+    }
+
+    fn lookup_fresh_internal(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        issue_id: &str,
+        generation: &PreviewGeneration,
+        detail_required: bool,
+    ) -> Result<Option<TrackerIssueOutcome>> {
         validate_issue_id(issue_id)?;
         let connection = connection.connection();
         if generation.connection_id != connection.connection_id {
@@ -238,7 +259,7 @@ impl PreviewCache {
         let now = checked_time(&self.inner, &mut state)?;
         let sequence = next_sequence(&mut state)?;
         match state.entries.get_mut(&key) {
-            Some(entry) if entry.expires > now => {
+            Some(entry) if entry.expires > now && (!detail_required || entry.detail_loaded) => {
                 entry.sequence = sequence;
                 Ok(Some(entry.outcome.clone()))
             }
@@ -397,6 +418,7 @@ impl PreviewCache {
                     key.clone(),
                     Pending {
                         id,
+                        detail_loaded: false,
                         sender,
                         worker: None,
                         waiters: 0,
@@ -504,7 +526,16 @@ impl PreviewCache {
         generation: PreviewGeneration,
         request_id: Option<&str>,
     ) -> PreviewResult {
-        self.lookup_internal(client, issue_id, generation, request_id, true).await
+        self.lookup_internal(client, issue_id, generation, request_id, true, false).await
+    }
+
+    pub async fn lookup_detail(
+        &self,
+        client: Arc<dyn PreviewFetcher>,
+        issue_id: &str,
+        generation: PreviewGeneration,
+    ) -> PreviewResult {
+        self.lookup_internal(client, issue_id, generation, None, false, true).await
     }
 
     pub async fn lookup_revalidated_with_request(
@@ -514,7 +545,7 @@ impl PreviewCache {
         generation: PreviewGeneration,
         request_id: Option<&str>,
     ) -> PreviewResult {
-        self.lookup_internal(client, issue_id, generation, request_id, false).await
+        self.lookup_internal(client, issue_id, generation, request_id, false, false).await
     }
 
     async fn lookup_internal(
@@ -524,6 +555,7 @@ impl PreviewCache {
         generation: PreviewGeneration,
         request_id: Option<&str>,
         serve_stale: bool,
+        detail_required: bool,
     ) -> PreviewResult {
         validate_issue_id(issue_id).map_err(Arc::new)?;
         let connection = client.connection().connection();
@@ -540,123 +572,143 @@ impl PreviewCache {
         };
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| Arc::new(failure("issue preview runtime unavailable")))?;
-        let (mut receiver, stale, id, counted_waiter) = {
-            let mut state = lock(&self.inner).map_err(Arc::new)?;
-            if !current(&state, &key) {
-                return Ok(unavailable(&key, TrackerUnavailableReason::ConnectionUnavailable));
-            }
-            let now = checked_time(&self.inner, &mut state).map_err(Arc::new)?;
-            let sequence = next_sequence(&mut state).map_err(Arc::new)?;
-            let stale = if let Some(entry) = state.entries.get_mut(&key) {
-                entry.sequence = sequence;
-                if entry.expires > now {
-                    return Ok(entry.outcome.clone());
+        loop {
+            let (mut receiver, stale, id, counted_waiter, detail_loaded) = {
+                let mut state = lock(&self.inner).map_err(Arc::new)?;
+                if !current(&state, &key) {
+                    return Ok(unavailable(&key, TrackerUnavailableReason::ConnectionUnavailable));
                 }
-                Some(entry.outcome.clone())
-            } else {
-                None
-            };
-            let counted_waiter = stale.is_none() || (!serve_stale && request_id.is_none());
-            let (receiver, id) = if let Some(pending) = state.pending.get_mut(&key) {
-                if counted_waiter {
-                    pending.waiters += 1;
-                } else if let Some(request_id) = request_id {
-                    pending.refresh_requests.insert(request_id.to_owned());
+                let now = checked_time(&self.inner, &mut state).map_err(Arc::new)?;
+                let sequence = next_sequence(&mut state).map_err(Arc::new)?;
+                let stale = if let Some(entry) = state
+                    .entries
+                    .get_mut(&key)
+                    .filter(|entry| !detail_required || entry.detail_loaded)
+                {
+                    entry.sequence = sequence;
+                    if entry.expires > now {
+                        return Ok(entry.outcome.clone());
+                    }
+                    Some(entry.outcome.clone())
                 } else {
-                    pending.keep_alive = true;
-                }
-                (pending.sender.subscribe(), pending.id)
-            } else {
-                let background = stale.is_some();
-                if state.pending.values().filter(|pending| pending.background == background).count()
-                    >= PREVIEW_PENDING_CAPACITY
+                    None
+                };
+                let counted_waiter = stale.is_none() || (!serve_stale && request_id.is_none());
+                let (receiver, id, detail_loaded) = if let Some(pending) =
+                    state.pending.get_mut(&key)
                 {
-                    return match stale {
-                        Some(outcome) if serve_stale => Ok(outcome),
-                        _ => Ok(unavailable(
-                            &key,
-                            TrackerUnavailableReason::RateLimited {
-                                retry_after_seconds:
-                                    super::super::issue_retry_after::MIN_RETRY_SECONDS,
-                            },
-                        )),
-                    };
-                }
-                let id = next_sequence(&mut state).map_err(Arc::new)?;
-                let (sender, receiver) = watch::channel(None);
-                let requested = key.issue_id.clone();
-                let mut worker = runtime.spawn(async move { client.fetch(&requested).await });
-                let abort = worker.abort_handle();
-                let mut refresh_requests = HashSet::new();
-                if stale.is_some()
-                    && let Some(request_id) = request_id
-                {
-                    refresh_requests.insert(request_id.to_owned());
-                }
-                state.pending.insert(
-                    key.clone(),
-                    Pending {
-                        id,
-                        sender,
-                        worker: Some(abort),
-                        waiters: usize::from(counted_waiter),
-                        background,
-                        keep_alive: stale.is_some() && request_id.is_none() && serve_stale,
-                        refresh_requests,
-                    },
-                );
-                let inner = Arc::clone(&self.inner);
-                let job_key = key.clone();
-                runtime.spawn(async move {
-                    let outcome = match tokio::time::timeout(FETCH_TIMEOUT, &mut worker).await {
-                        Ok(Ok(result)) => result.map_err(Arc::new),
-                        Ok(Err(error)) if error.is_panic() => {
-                            Err(Arc::new(failure("issue preview worker panicked")))
-                        }
-                        Ok(Err(_)) => {
-                            Err(Arc::new(failure("issue preview worker did not complete")))
-                        }
-                        Err(_) => {
-                            worker.abort();
-                            match worker.await {
-                                Ok(result) => result.map_err(Arc::new),
-                                Err(error) if error.is_panic() => {
-                                    Err(Arc::new(failure("issue preview worker panicked")))
-                                }
-                                Err(error) if error.is_cancelled() => {
-                                    Ok(unavailable(&job_key, TrackerUnavailableReason::Network))
-                                }
-                                Err(_) => {
-                                    Err(Arc::new(failure("issue preview worker did not complete")))
+                    if counted_waiter {
+                        pending.waiters += 1;
+                    } else if let Some(request_id) = request_id {
+                        pending.refresh_requests.insert(request_id.to_owned());
+                    } else {
+                        pending.keep_alive = true;
+                    }
+                    (pending.sender.subscribe(), pending.id, pending.detail_loaded)
+                } else {
+                    let background = stale.is_some();
+                    if state
+                        .pending
+                        .values()
+                        .filter(|pending| pending.background == background)
+                        .count()
+                        >= PREVIEW_PENDING_CAPACITY
+                    {
+                        return match stale {
+                            Some(outcome) if serve_stale => Ok(outcome),
+                            _ => Ok(unavailable(
+                                &key,
+                                TrackerUnavailableReason::RateLimited {
+                                    retry_after_seconds:
+                                        super::super::issue_retry_after::MIN_RETRY_SECONDS,
+                                },
+                            )),
+                        };
+                    }
+                    let id = next_sequence(&mut state).map_err(Arc::new)?;
+                    let (sender, receiver) = watch::channel(None);
+                    let requested = key.issue_id.clone();
+                    let client = Arc::clone(&client);
+                    let mut worker = runtime.spawn(async move { client.fetch(&requested).await });
+                    let abort = worker.abort_handle();
+                    let mut refresh_requests = HashSet::new();
+                    if stale.is_some()
+                        && let Some(request_id) = request_id
+                    {
+                        refresh_requests.insert(request_id.to_owned());
+                    }
+                    state.pending.insert(
+                        key.clone(),
+                        Pending {
+                            id,
+                            detail_loaded: true,
+                            sender,
+                            worker: Some(abort),
+                            waiters: usize::from(counted_waiter),
+                            background,
+                            keep_alive: stale.is_some() && request_id.is_none() && serve_stale,
+                            refresh_requests,
+                        },
+                    );
+                    let inner = Arc::clone(&self.inner);
+                    let job_key = key.clone();
+                    runtime.spawn(async move {
+                        let outcome = match tokio::time::timeout(FETCH_TIMEOUT, &mut worker).await {
+                            Ok(Ok(result)) => result.map_err(Arc::new),
+                            Ok(Err(error)) if error.is_panic() => {
+                                Err(Arc::new(failure("issue preview worker panicked")))
+                            }
+                            Ok(Err(_)) => {
+                                Err(Arc::new(failure("issue preview worker did not complete")))
+                            }
+                            Err(_) => {
+                                worker.abort();
+                                match worker.await {
+                                    Ok(result) => result.map_err(Arc::new),
+                                    Err(error) if error.is_panic() => {
+                                        Err(Arc::new(failure("issue preview worker panicked")))
+                                    }
+                                    Err(error) if error.is_cancelled() => {
+                                        Ok(unavailable(&job_key, TrackerUnavailableReason::Network))
+                                    }
+                                    Err(_) => Err(Arc::new(failure(
+                                        "issue preview worker did not complete",
+                                    ))),
                                 }
                             }
-                        }
-                    };
-                    complete(&inner, &job_key, id, outcome);
-                });
-                (receiver, id)
+                        };
+                        complete(&inner, &job_key, id, outcome);
+                    });
+                    (receiver, id, true)
+                };
+                (receiver, stale, id, counted_waiter, detail_loaded)
             };
-            (receiver, stale, id, counted_waiter)
-        };
-        if let Some(outcome) = stale.filter(|_| serve_stale) {
-            return Ok(outcome);
-        }
-        let _reservation = LookupReservation {
-            inner: Arc::clone(&self.inner),
-            key,
-            id,
-            counted_waiter,
-            request_id: request_id.map(str::to_owned),
-        };
-        loop {
-            let current = receiver.borrow().clone();
-            if let Some(outcome) = current {
-                return outcome;
+            if let Some(outcome) = stale.filter(|_| serve_stale) {
+                return Ok(outcome);
             }
-            receiver
-                .changed()
-                .await
-                .map_err(|_| Arc::new(failure("issue preview completion channel closed")))?;
+            let _reservation = LookupReservation {
+                inner: Arc::clone(&self.inner),
+                key: key.clone(),
+                id,
+                counted_waiter,
+                request_id: request_id.map(str::to_owned),
+            };
+            loop {
+                let current = receiver.borrow().clone();
+                if let Some(outcome) = current {
+                    if !detail_required
+                        || detail_loaded
+                        || !matches!(&outcome, Ok(TrackerIssueOutcome::Found { .. }))
+                    {
+                        return outcome;
+                    }
+                    break;
+                }
+                receiver
+                    .changed()
+                    .await
+                    .map_err(|_| Arc::new(failure("issue preview completion channel closed")))?;
+            }
         }
     }
 
@@ -714,7 +766,7 @@ fn complete(inner: &Inner, key: &Key, id: u64, outcome: PreviewResult) {
     } else {
         match outcome {
             Ok(outcome) if matches_identity(&outcome, key) => {
-                match cache_success(inner, &mut state, key, &outcome) {
+                match cache_success(inner, &mut state, key, &outcome, pending.detail_loaded) {
                     Ok(()) => Ok(outcome),
                     Err(error) => Err(Arc::new(error)),
                 }
@@ -731,6 +783,7 @@ fn cache_success(
     state: &mut State,
     key: &Key,
     outcome: &TrackerIssueOutcome,
+    detail_loaded: bool,
 ) -> Result<()> {
     if !matches!(outcome, TrackerIssueOutcome::Found { .. }) {
         if matches!(outcome, TrackerIssueOutcome::NotFound { .. }) {
@@ -753,7 +806,9 @@ fn cache_success(
         state.entries.remove(&oldest);
     }
     let sequence = next_sequence(state)?;
-    state.entries.insert(key.clone(), Entry { outcome: outcome.clone(), expires, sequence });
+    state
+        .entries
+        .insert(key.clone(), Entry { outcome: outcome.clone(), detail_loaded, expires, sequence });
     Ok(())
 }
 

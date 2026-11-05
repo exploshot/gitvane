@@ -16,6 +16,7 @@ import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { useIssueHoverStore } from '@/stores/issueHover'
+import { useIssueHoverScopesStore } from '@/stores/issueHoverScopes'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { cancelIssueTrackerPreview } from '@/api/issuePreview'
@@ -26,6 +27,7 @@ const workspace = useWorkspaceStore()
 const tracker = useIssueTrackerStore()
 useCredentialStoreFocusRetry(() => tracker.credentialWaiting, () => tracker.replayCredentialWaiting())
 const hoverStore = useIssueHoverStore()
+const issueScopes = useIssueHoverScopesStore()
 const backgroundTasks = useBackgroundTasksStore()
 const { bindings } = storeToRefs(tracker)
 const retainedBindings = ref<{ tabId: string; repoPath: string; bindings: RepositoryTrackerBinding[] } | null>(null)
@@ -154,25 +156,38 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], ([value, rev
   })()
   return providerMapping
 }, { immediate: true })
-const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, mappingRetry.value]))
+const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, mappingRetry.value,
+  props.view === 'pullRequests' ? [...issueScopes.scopes.values()].map(scope => scope.identity).sort() : null]))
+function referencePath(reference: IssueHoverReference): string | null {
+  return reference.scope === undefined ? path.value : reference.scope.repoPath
+}
+function referenceCurrent(reference: IssueHoverReference): boolean {
+  return reference.scope === undefined || [...issueScopes.scopes.values()].some(scope => scope.identity === reference.scope?.identity)
+}
+function referenceRepository(reference: IssueHoverReference): ProviderRepository | null {
+  return reference.scope === undefined
+    ? provider.value?.connectionId === reference.connectionId ? providerRepository.value : null
+    : reference.scope.repository?.connectionId === reference.connectionId ? reference.scope.repository : null
+}
 const hover = useIssueHovercard(context, async (reference, signal, refresh) => {
+  if (!referenceCurrent(reference)) return { kind: 'pending', connectionId: reference.connectionId, issueId: reference.issueId }
   const owner = context.value
   const tabId = workspace.activeTabId
-  const repoPath = path.value
-  if (/^[#!]/.test(reference.issueId)) {
+  const repoPath = referencePath(reference)
+  if (reference.scope === undefined && /^[#!]/.test(reference.issueId)) {
     const mapping = providerMapping
     await mapping
     if (signal.aborted || disposed || owner !== context.value || mapping !== providerMapping) {
       return { kind: 'pending', connectionId: reference.connectionId, issueId: reference.issueId }
     }
   }
-  const target = provider.value?.connectionId === reference.connectionId ? providerRepository.value : null
+  const target = referenceRepository(reference)
   const currentHover = hover.target.value
   const anchor = currentHover?.reference.connectionId === reference.connectionId
     && currentHover.reference.issueId === reference.issueId ? currentHover.anchor : undefined
   async function retryLookup(): Promise<void> {
     const result = await hover.retry(reference)
-    if (result !== null && !disposed && workspace.activeTabId === tabId && path.value === repoPath) {
+    if (result !== null && !disposed && workspace.activeTabId === tabId && referencePath(reference) === repoPath) {
       hoverStore.outcome(repoPath, owner, result, retry, props.view)
     }
   }
@@ -180,8 +195,8 @@ const hover = useIssueHovercard(context, async (reference, signal, refresh) => {
     if (tabId === null || !workspace.tabs.some(tab => tab.id === tabId)) return
     workspace.activateTab(tabId)
     await nextTick()
-    if (disposed || workspace.activeTabId !== tabId) return
-    if (/^[#!]/.test(reference.issueId)
+    if (disposed || workspace.activeTabId !== tabId || !referenceCurrent(reference)) return
+    if (reference.scope === undefined && /^[#!]/.test(reference.issueId)
       && (provider.value?.connectionId !== reference.connectionId || providerRepository.value === null)) {
       mappingRetry.value += 1
       await nextTick()
@@ -198,7 +213,7 @@ const hover = useIssueHovercard(context, async (reference, signal, refresh) => {
   }
   return hoverStore.lookup(reference, target, repoPath, signal,
     () => owner === context.value && !disposed, props.view, retry,
-    () => !disposed && tabId !== null && workspace.tabs.some(tab => tab.id === tabId), refresh)
+    () => !disposed && referenceCurrent(reference) && tabId !== null && workspace.tabs.some(tab => tab.id === tabId), refresh)
 })
 const content = ref<HTMLElement | null>(null)
 const registeredReferences = new Map<symbol, readonly HTMLElement[]>()
@@ -212,7 +227,7 @@ let activeWarmRequest: string | null = null
 let prefetchAbort: AbortController | null = null
 let prefetchGeneration = 0
 function referenceKey(reference: IssueHoverReference): string {
-  return JSON.stringify([reference.connectionId, reference.issueId, reference.connectionIds])
+  return JSON.stringify([reference.scope?.identity, reference.connectionId, reference.issueId, reference.connectionIds])
 }
 function cancelPrefetch(): void {
   prefetchGeneration += 1
@@ -244,22 +259,22 @@ function schedulePrefetch(): void {
     const references = [...unique.values()].slice(0, ISSUE_HOVER.prefetchCapacity)
     if (references.length === 0) return
     const repoPath = path.value
-    const batches: { connectionId: string; issueIds: string[] }[] = []
-    if (repoPath !== null) {
-      const byConnection = new Map<string, Set<string>>()
-      for (const reference of references) {
-        if (reference.issueId.startsWith('#') || reference.issueId.startsWith('!')) continue
-        for (const connectionId of reference.connectionIds ?? [reference.connectionId]) {
-          const issues = byConnection.get(connectionId) ?? new Set<string>()
-          issues.add(reference.issueId)
-          byConnection.set(connectionId, issues)
-        }
+    const batches: { repoPath: string; connectionId: string; issueIds: string[] }[] = []
+    const byRepository = new Map<string, { repoPath: string; connectionId: string; issues: Set<string> }>()
+    for (const reference of references) {
+      const scopedPath = referencePath(reference)
+      if (scopedPath === null || reference.issueId.startsWith('#') || reference.issueId.startsWith('!')) continue
+      for (const connectionId of reference.connectionIds ?? [reference.connectionId]) {
+        const key = JSON.stringify([scopedPath, connectionId])
+        const batch = byRepository.get(key) ?? { repoPath: scopedPath, connectionId, issues: new Set<string>() }
+        batch.issues.add(reference.issueId)
+        byRepository.set(key, batch)
       }
-      for (const [connectionId, issueIds] of byConnection) {
-        const values = [...issueIds]
-        for (let offset = 0; offset < values.length; offset += ISSUE_HOVER.batchCapacity) {
-          batches.push({ connectionId, issueIds: values.slice(offset, offset + ISSUE_HOVER.batchCapacity) })
-        }
+    }
+    for (const { repoPath: scopedPath, connectionId, issues } of byRepository.values()) {
+      const values = [...issues]
+      for (let offset = 0; offset < values.length; offset += ISSUE_HOVER.batchCapacity) {
+        batches.push({ repoPath: scopedPath, connectionId, issueIds: values.slice(offset, offset + ISSUE_HOVER.batchCapacity) })
       }
     }
     const task = backgroundTasks.begin({ kind: 'component-progress', repoPath,
@@ -271,21 +286,22 @@ function schedulePrefetch(): void {
     const blockedIssues = new Set<string>()
     const warmedOutcomes = new Map<string, Map<string, TrackerIssueOutcome>>()
     for (const batch of batches) {
-      if (generation !== prefetchGeneration || repoPath === null) return
+      if (generation !== prefetchGeneration) return
       const requestId = crypto.randomUUID()
       activeWarmRequest = requestId
-      const warmed = await hoverStore.warm(repoPath, batch.connectionId, batch.issueIds, requestId,
+      const warmed = await hoverStore.warm(batch.repoPath, batch.connectionId, batch.issueIds, requestId,
         () => generation === prefetchGeneration, props.view)
       if (activeWarmRequest === requestId) activeWarmRequest = null
       if (generation !== prefetchGeneration) return
       if (warmed === null) {
-        for (const issueId of batch.issueIds) blockedIssues.add(JSON.stringify([batch.connectionId, issueId]))
+        for (const issueId of batch.issueIds) blockedIssues.add(JSON.stringify([batch.repoPath, batch.connectionId, issueId]))
       } else for (const [index, outcome] of warmed.entries()) {
         const issueId = batch.issueIds[index]
         if (issueId === undefined) continue
-        const sources = warmedOutcomes.get(issueId) ?? new Map<string, TrackerIssueOutcome>()
+        const key = JSON.stringify([batch.repoPath, issueId])
+        const sources = warmedOutcomes.get(key) ?? new Map<string, TrackerIssueOutcome>()
         sources.set(batch.connectionId, outcome)
-        warmedOutcomes.set(issueId, sources)
+        warmedOutcomes.set(key, sources)
       }
       completed += 1
       backgroundTasks.report(task, completed, batches.length + 1)
@@ -293,10 +309,10 @@ function schedulePrefetch(): void {
     if (generation !== prefetchGeneration) return
     const readyReferences = references.filter(reference =>
       (reference.connectionIds ?? [reference.connectionId]).every(connectionId =>
-        !blockedIssues.has(JSON.stringify([connectionId, reference.issueId]))))
+        !blockedIssues.has(JSON.stringify([referencePath(reference), connectionId, reference.issueId]))))
     for (const reference of readyReferences) {
       if (reference.issueId.startsWith('#') || reference.issueId.startsWith('!')) continue
-      const sources = warmedOutcomes.get(reference.issueId)
+      const sources = warmedOutcomes.get(JSON.stringify([referencePath(reference), reference.issueId]))
       if (sources === undefined) continue
       const connectionIds = reference.connectionIds ?? [reference.connectionId]
       const outcomes = connectionIds.map(connectionId => sources.get(connectionId))
@@ -348,7 +364,8 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
     for (const [index, element] of elements.entries()) {
       const reference = references[index]
       if (reference === undefined) continue
-      elementReferences.set(element, reference)
+      elementReferences.set(element, reference.scope === undefined && hover.card.value?.contains(element)
+        ? { ...reference, scope: hover.target.value?.reference.scope } : reference)
       visibilityObserver?.observe(element)
     }
   }
@@ -382,7 +399,8 @@ onScopeDispose(() => {
   visibilityObserver?.disconnect()
 })
 const assetContext = computed(() => JSON.stringify([context.value, hover.target.value?.reference]))
-const loadAsset = useIssueTrackerAssets(assetContext, path)
+const assetPath = computed(() => hover.target.value === null ? path.value : referencePath(hover.target.value.reference))
+const loadAsset = useIssueTrackerAssets(assetContext, assetPath)
 const avatarIssue = computed(() => {
   const outcome = hover.outcome.value
   return outcome?.kind === 'found' ? outcome.issue : null
@@ -391,19 +409,25 @@ const { urls: avatarUrls, imageFailed: avatarImageFailed } = useIssueAvatarAsset
 provide(ISSUE_HOVER_CONTEXT, {
   loadAsset,
   register,
-  bindings: hoverBindings, provider, id: hover.id,
+  bindings: computed(() => hover.target.value?.reference.scope?.bindings ?? hoverBindings.value),
+  provider: computed(() => hover.target.value?.reference.scope === undefined ? provider.value : hover.target.value.reference.scope.provider),
+  id: hover.id,
   active: reference => {
     const target = hover.target.value
-    return hover.visible.value && target !== null && target.reference.connectionId === reference.connectionId && target.reference.issueId === reference.issueId
+    return hover.visible.value && target !== null && referenceKey(target.reference) === referenceKey(reference)
   },
-  enter: hover.enter, leave: hover.leave, dismiss: hover.dismiss, focusCard: hover.focusCard,
+  enter: (reference, anchor, pointer) => hover.enter(reference.scope === undefined && hover.card.value?.contains(anchor)
+    ? { ...reference, scope: hover.target.value?.reference.scope } : reference, anchor, pointer),
+  leave: hover.leave, dismiss: hover.dismiss, focusCard: hover.focusCard,
 })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => hover.loading.value,
   repoPath: () => path.value, subject: () => ISSUE_HOVER_COPY.loading,
   identityKey: () => JSON.stringify([context.value, hover.target.value?.reference]) })
 watch(() => hover.outcome.value, outcome => {
-  const connectionIds = hover.target.value?.reference.connectionIds
-  const repoPath = path.value
+  const selectedReference = hover.target.value?.reference
+  const connectionIds = selectedReference?.connectionIds
+  const scope = selectedReference?.scope
+  const repoPath = selectedReference === undefined ? path.value : referencePath(selectedReference)
   const owner = context.value
   const tabId = workspace.activeTabId
   async function retry(): Promise<void> {
@@ -411,9 +435,9 @@ watch(() => hover.outcome.value, outcome => {
       || tabId === null || !workspace.tabs.some(tab => tab.id === tabId)) return
     workspace.activateTab(tabId)
     await nextTick()
-    if (disposed || workspace.activeTabId !== tabId || path.value !== repoPath) return
-    const result = await hover.retry({ connectionId: outcome.connectionId, issueId: outcome.issueId, connectionIds })
-    if (result !== null && !disposed && workspace.activeTabId === tabId && path.value === repoPath) {
+    if (disposed || workspace.activeTabId !== tabId || owner !== context.value) return
+    const result = await hover.retry({ connectionId: outcome.connectionId, issueId: outcome.issueId, connectionIds, scope })
+    if (result !== null && !disposed && workspace.activeTabId === tabId && owner === context.value) {
       hoverStore.outcome(repoPath, owner, result, retry, props.view)
     }
   }
@@ -423,10 +447,13 @@ watch(() => hover.outcome.value, outcome => {
 }, { flush: 'sync' })
 provide(REVIEW_ISSUE_REPOSITORY_CONTEXT, { reviewing, repositoryTabs, reviewRepository })
 async function open(reference: IssueHoverReference): Promise<void> {
-  const repoPath = path.value
+  const scoped = { ...reference, scope: reference.scope ?? hover.target.value?.reference.scope }
+  if (!referenceCurrent(scoped)) return
+  const repoPath = referencePath(scoped)
   const owner = context.value
-  const providerIssue = provider.value?.connectionId === reference.connectionId && /^[#!]/.test(reference.issueId)
-  await hoverStore.open(reference, providerIssue, hover.outcome.value?.kind === 'pullRequest', providerRepository.value, repoPath, props.view,
+  const repository = referenceRepository(scoped)
+  const providerIssue = repository?.connectionId === reference.connectionId && /^[#!]/.test(reference.issueId)
+  await hoverStore.open(scoped, providerIssue, hover.outcome.value?.kind === 'pullRequest', repository, repoPath, props.view,
     () => !disposed && owner === context.value)
 }
 </script>

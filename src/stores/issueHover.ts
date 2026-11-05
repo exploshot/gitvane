@@ -4,6 +4,7 @@ import { getIssueTrackerPreview, warmIssueTrackerPreviews } from '@/api/issuePre
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { isRecord } from '@/composables/validation'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
+import { sanitizeIssueBindings } from '@/composables/issueReferences'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import type { IssueHoverOutcome, IssueHoverReference } from '@/composables/useIssueHovercard'
@@ -13,7 +14,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderRepository, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
+import type { ProviderRepository, RepositoryTrackerBinding, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
 import { ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 
 const isText = (value: unknown): value is string => typeof value === 'string'
@@ -180,6 +181,28 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
         sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, error)
       }
       return false
+    }
+  }
+
+  async function repositoryBindings(path: string, view: string, isCurrent: () => boolean,
+    retry?: () => Promise<void>): Promise<RepositoryTrackerBinding[]> {
+    try {
+      const result = await retryBusyRead(() => commands.getIssueTrackerBindings(path, false),
+        value => value.status === 'error' ? value.error : null, isCurrent)
+      if (!isCurrent()) return []
+      if (result.status === 'error') throw result.error
+      const sanitized = sanitizeIssueBindings(result.data.bindings)
+      if (sanitized.failure !== null || sanitized.bindings.some(binding => binding.repositoryPath !== path)) {
+        throw new Error(REPOSITORY_ISSUES_COPY.invalidResponse)
+      }
+      for (const failure of result.data.lookupFailures) sourceFailure(view, path, 'tracker',
+        failure.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable, failure.reason, 'bindings', failure.projectKey)
+      dismissSource(view, path, 'tracker', 'bindings', 'bindings', path)
+      return sanitized.bindings
+    } catch (reason: unknown) {
+      if (isCurrent()) sourceFailure(view, path, 'tracker', 'bindings',
+        REPOSITORY_ISSUES_COPY.connectionUnavailable, reason, 'bindings', path, retry, isCurrent)
+      return []
     }
   }
 
@@ -455,5 +478,5 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     }
   }
 
-  return { sourceFailure, ensureAccount, resolveLink, mapRepository, outcome, lookup, combineTrackerOutcomes, warm, open }
+  return { sourceFailure, ensureAccount, resolveLink, repositoryBindings, mapRepository, outcome, lookup, combineTrackerOutcomes, warm, open }
 })

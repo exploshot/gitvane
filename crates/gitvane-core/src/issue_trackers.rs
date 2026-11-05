@@ -50,6 +50,7 @@ pub const MAX_DETECTED_ISSUE_PREFIXES: usize = 256;
 pub const PREVIEW_REQUEST_CAPACITY: usize = 64;
 const PREVIEW_REQUEST_ID_CAPACITY: usize = 64;
 const PREVIEW_BINDING_MEMO_CAPACITY: usize = 128;
+const PREVIEW_BINDING_REVISION_EXHAUSTED: &str = "issue preview binding revision exhausted";
 
 pub type JiraPreviewFactory =
     dyn Fn(&TrackerConnection, JiraCredential) -> Result<JiraClient, Error> + Send + Sync;
@@ -463,7 +464,7 @@ pub struct TrackerService {
     edits: Mutex<()>,
     cache: PreviewCache,
     preview_clients: Mutex<PreviewClients>,
-    preview_bindings: Mutex<HashMap<(String, String), PreviewBindingMemoEntry>>,
+    preview_bindings: Mutex<PreviewBindings>,
     jira_preview_factory: Arc<JiraPreviewFactory>,
     jira_credentials: Arc<OsJiraCredentialStore>,
     preview_requests: StdMutex<PreviewRequests>,
@@ -481,6 +482,19 @@ struct PreviewBinding {
 struct PreviewBindingMemoEntry {
     generation: u64,
     binding: PreviewBinding,
+}
+
+#[derive(Default)]
+struct PreviewBindings {
+    revision: u64,
+    entries: HashMap<(String, String), PreviewBindingMemoEntry>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewRead {
+    Hover,
+    Refresh,
+    Detail,
 }
 
 struct PreviewRequestGuard<'a> {
@@ -601,7 +615,7 @@ impl TrackerService {
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
             preview_clients: Mutex::new(HashMap::new()),
-            preview_bindings: Mutex::new(HashMap::new()),
+            preview_bindings: Mutex::new(PreviewBindings::default()),
             jira_preview_factory,
             jira_credentials,
             preview_requests: StdMutex::new(PreviewRequests::default()),
@@ -624,7 +638,7 @@ impl TrackerService {
 
     async fn invalidate_bindings(&self, connection_id: &str) -> Result<(), Error> {
         self.cache.invalidate_connection(connection_id)?;
-        self.preview_bindings.lock().await.retain(|key, _| key.1 != connection_id);
+        self.preview_bindings.lock().await.entries.retain(|key, _| key.1 != connection_id);
         self.issue_lists.invalidate_connection(connection_id).await?;
         self.project_lists.invalidate(connection_id).await;
         Ok(())
@@ -886,10 +900,19 @@ impl TrackerService {
         &self,
         candidates: &[RepositoryTrackerBinding],
     ) -> Result<(), Error> {
-        for connection_id in
-            candidates.iter().map(|binding| binding.connection_id.as_str()).collect::<HashSet<_>>()
+        let mut connection_ids: HashSet<String> =
+            candidates.iter().map(|binding| binding.connection_id.clone()).collect();
         {
-            self.invalidate_connection(connection_id).await?;
+            let mut bindings = self.preview_bindings.lock().await;
+            bindings.revision = bindings
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| invalid(PREVIEW_BINDING_REVISION_EXHAUSTED))?;
+            connection_ids.extend(bindings.entries.keys().map(|key| key.1.clone()));
+            bindings.entries.clear();
+        }
+        for connection_id in connection_ids {
+            self.invalidate_connection(&connection_id).await?;
         }
         Ok(())
     }
@@ -1302,25 +1325,28 @@ where
 {
     let generation = service.cache.snapshot(&connection_id)?;
     let key = (repo_path.clone(), connection_id.clone());
-    if memoize {
-        let cached = service
-            .preview_bindings
-            .lock()
-            .await
+    let (revision, cached) = {
+        let bindings = service.preview_bindings.lock().await;
+        let cached = bindings
+            .entries
             .get(&key)
-            .filter(|entry| entry.generation == generation.number())
+            .filter(|entry| memoize && entry.generation == generation.number())
             .map(|entry| entry.binding.clone());
-        if let Some(binding) = cached {
-            if !binding.prefixes.contains(prefix) {
-                return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
-            }
-            if service.cache.snapshot(&connection_id)?.number() != generation.number() {
-                return Ok(None);
-            }
-            return Ok(Some((binding, generation)));
+        (bindings.revision, cached)
+    };
+    if let Some(binding) = cached {
+        if !binding.prefixes.contains(prefix) {
+            return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
         }
+        if service.cache.snapshot(&connection_id)?.number() != generation.number() {
+            return Ok(None);
+        }
+        return Ok(Some((binding, generation)));
     }
     let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
+    if service.preview_bindings.lock().await.revision != revision {
+        return Ok(None);
+    }
     let relevant =
         candidates.into_iter().filter(|binding| binding.connection_id == connection_id).collect();
     let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
@@ -1336,17 +1362,23 @@ where
         .flat_map(|binding| binding.prefixes)
         .collect();
     let binding = PreviewBinding { connection, prefixes };
+    let mut bindings = service.preview_bindings.lock().await;
+    if bindings.revision != revision {
+        return Ok(None);
+    }
     if memoize {
-        let mut bindings = service.preview_bindings.lock().await;
-        if bindings.len() >= PREVIEW_BINDING_MEMO_CAPACITY && !bindings.contains_key(&key) {
+        if bindings.entries.len() >= PREVIEW_BINDING_MEMO_CAPACITY
+            && !bindings.entries.contains_key(&key)
+        {
             let oldest = bindings
+                .entries
                 .keys()
                 .next()
                 .cloned()
                 .ok_or_else(|| E::from(invalid("issue preview binding memo state invalid")))?;
-            bindings.remove(&oldest);
+            bindings.entries.remove(&oldest);
         }
-        bindings.insert(
+        bindings.entries.insert(
             key,
             PreviewBindingMemoEntry { generation: generation.number(), binding: binding.clone() },
         );
@@ -1372,8 +1404,7 @@ where
         connection_id,
         issue_id,
         None,
-        false,
-        false,
+        PreviewRead::Detail,
         admitted,
     )
     .await
@@ -1385,8 +1416,7 @@ async fn preview_admitted_with_request<F, Fut, E>(
     connection_id: String,
     issue_id: String,
     request_id: Option<&str>,
-    revalidate: bool,
-    memoize: bool,
+    mode: PreviewRead,
     admitted: F,
 ) -> Result<TrackerIssueOutcome, E>
 where
@@ -1400,7 +1430,7 @@ where
         repo_path,
         connection_id.clone(),
         prefix,
-        memoize,
+        mode != PreviewRead::Detail,
         admitted,
     )
     .await?
@@ -1412,21 +1442,35 @@ where
         });
     };
     let validated = ValidatedTrackerConnection::new(&binding.connection)?;
-    if !revalidate
-        && let Some(outcome) = service.cache.lookup_fresh(&validated, &issue_id, &generation)?
-    {
+    let cached = match mode {
+        PreviewRead::Hover => service.cache.lookup_fresh(&validated, &issue_id, &generation)?,
+        PreviewRead::Detail => {
+            service.cache.lookup_detail_fresh(&validated, &issue_id, &generation)?
+        }
+        PreviewRead::Refresh => None,
+    };
+    if let Some(outcome) = cached {
         return Ok(outcome);
     }
     let (client, generation) = service.preview_client(&binding.connection, generation).await?;
     match client {
         Some(client) => {
-            let result = if revalidate {
-                service
-                    .cache
-                    .lookup_revalidated_with_request(client, &issue_id, generation, request_id)
-                    .await
-            } else {
-                service.cache.lookup_with_request(client, &issue_id, generation, request_id).await
+            let result = match mode {
+                PreviewRead::Hover => {
+                    service
+                        .cache
+                        .lookup_with_request(client, &issue_id, generation, request_id)
+                        .await
+                }
+                PreviewRead::Refresh => {
+                    service
+                        .cache
+                        .lookup_revalidated_with_request(client, &issue_id, generation, request_id)
+                        .await
+                }
+                PreviewRead::Detail => {
+                    service.cache.lookup_detail(client, &issue_id, generation).await
+                }
             };
             result.map_err(|error| E::from(error.as_ref()))
         }
@@ -1502,13 +1546,14 @@ where
     if *cancelled.borrow() {
         return Err(E::from(invalid("issue preview request cancelled")));
     }
+    let mode = if revalidate { PreviewRead::Refresh } else { PreviewRead::Hover };
     tokio::select!(
         biased;
         changed = cancelled.changed() => {
             changed.map_err(|_| E::from(invalid("issue preview cancellation unavailable")))?;
             Err(E::from(invalid("issue preview request cancelled")))
         },
-        result = preview_admitted_with_request(service, repo_path, connection_id, issue_id, Some(&request_id), revalidate, true, admitted) => result,
+        result = preview_admitted_with_request(service, repo_path, connection_id, issue_id, Some(&request_id), mode, admitted) => result,
     )
 }
 

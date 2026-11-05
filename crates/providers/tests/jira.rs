@@ -9,7 +9,7 @@ use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::ApiToken;
 use providers::contract::time::Timestamp;
-use providers::issue_tracker::{PreviewCache, ValidatedTrackerConnection};
+use providers::issue_tracker::{PreviewCache, PreviewFetcher, ValidatedTrackerConnection};
 use providers::jira::{
     JiraClient, JiraCredential, JiraCredentialBackend, adf_to_markdown, delete_credential,
     load_credential, parse_issue_preview, parse_search_results, save_credential,
@@ -44,6 +44,8 @@ const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
 const PARTIAL_COMMENT_CAP: usize = 500;
 const PARTIAL_COMMENT_PAGE_SIZE: usize = 100;
 const PARTIAL_COMMENT_TOTAL: usize = PARTIAL_COMMENT_CAP + 1;
+const WARM_DETAIL_COMMENT_TOTAL: usize = PARTIAL_COMMENT_PAGE_SIZE + 1;
+const WARM_DETAIL_REQUEST_COUNT: usize = 4;
 
 #[derive(Default)]
 struct MemoryJiraCredentials {
@@ -411,6 +413,74 @@ async fn bulk_warm_uses_one_jql_request_and_caches_rich_jira_previews() {
     let requests = server.captured(1);
     assert!(requests[0].starts_with("POST /rest/api/3/search/jql HTTP/1.1"));
     assert!(requests[0].contains("\"jql\":\"key in (PROJ-124, PROJ-123)\""));
+}
+
+#[tokio::test]
+async fn warm_then_select_paginates_jira_comments_and_reuses_full_detail()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut payload = fixture_issue();
+    payload["fields"]["comment"]["total"] = json!(WARM_DETAIL_COMMENT_TOTAL);
+    let template = payload["fields"]["comment"]["comments"][0].clone();
+    let comments: Vec<Value> = (0..WARM_DETAIL_COMMENT_TOTAL)
+        .map(|index| {
+            let mut comment = template.clone();
+            comment["body"]["content"][0]["content"][0]["text"] = json!(format!("Reply {index}"));
+            comment
+        })
+        .collect();
+    let mut replies = vec![reply(200, json!({"issues": [payload.clone()]})), reply(200, payload)];
+    replies.extend(
+        comments
+            .chunks(PARTIAL_COMMENT_PAGE_SIZE)
+            .map(|page| reply(200, json!({"total": WARM_DETAIL_COMMENT_TOTAL, "comments": page}))),
+    );
+    let server = Server::new(replies);
+    let cache = PreviewCache::default();
+    let client = Arc::new(server.client());
+    let generation = cache.snapshot("jira-cloud")?;
+    let warmed =
+        cache.warm_outcomes(client.clone(), &["PROJ-123".into()], generation.clone()).await?;
+    assert!(!warmed.is_empty());
+    assert_eq!(warmed.len(), 1);
+    let TrackerIssueOutcome::Found { issue } = &warmed[0] else {
+        return Err("bulk preview missing".into());
+    };
+    assert!(issue.details.as_ref().ok_or("bulk details missing")?.partial);
+    assert_eq!(cache.lookup(client.clone(), "PROJ-123", generation.clone()).await?, warmed[0]);
+    assert_eq!(cache.lookup_detail_fresh(client.connection(), "PROJ-123", &generation)?, None);
+    let warmed_requests = server.captured(1);
+    assert!(!warmed_requests.is_empty());
+    assert_eq!(warmed_requests.len(), 1);
+    let detail = cache.lookup_detail(client.clone(), "PROJ-123", generation.clone()).await?;
+    let TrackerIssueOutcome::Found { issue } = &detail else {
+        return Err("selected issue missing".into());
+    };
+    let details = issue.details.as_ref().ok_or("details missing")?;
+    let actual_comments = details.comments.as_ref().ok_or("complete comments missing")?;
+    assert!(actual_comments.len() > PARTIAL_COMMENT_PAGE_SIZE);
+    assert_eq!(actual_comments.len(), WARM_DETAIL_COMMENT_TOTAL);
+    for (index, comment) in actual_comments.iter().enumerate() {
+        assert_eq!(comment.body, format!("Reply {index}"));
+    }
+    assert!(!details.partial);
+    assert_eq!(
+        cache.lookup_detail_fresh(client.connection(), "PROJ-123", &generation)?,
+        Some(detail.clone())
+    );
+    assert_eq!(cache.lookup_detail(client.clone(), "PROJ-123", generation.clone()).await?, detail);
+    assert_eq!(cache.lookup(client, "PROJ-123", generation).await?, detail);
+    let requests = server.captured(WARM_DETAIL_REQUEST_COUNT);
+    assert!(requests.len() >= WARM_DETAIL_REQUEST_COUNT);
+    assert!(requests[0].starts_with("POST /rest/api/3/search/jql HTTP/1.1"));
+    assert!(requests[1].starts_with("GET /rest/api/3/issue/PROJ-123?"));
+    for (page, request) in requests[2..].iter().enumerate() {
+        let offset = page * PARTIAL_COMMENT_PAGE_SIZE;
+        let size = (WARM_DETAIL_COMMENT_TOTAL - offset).min(PARTIAL_COMMENT_PAGE_SIZE);
+        assert!(request.starts_with(&format!(
+            "GET /rest/api/3/issue/PROJ-123/comment?startAt={offset}&maxResults={size} "
+        )));
+    }
+    Ok(())
 }
 
 #[tokio::test]

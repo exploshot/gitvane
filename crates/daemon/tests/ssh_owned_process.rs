@@ -18,8 +18,13 @@ const COPY_COMMAND: &str = "cp";
 const EXECUTABLE_MODE: u32 = 0o700;
 const RESOURCE_DIRECTORY: &str = "resources";
 const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
+const SIDECAR_DIRECTORY: &str = "sidecars";
 const SIDECAR_FILES: [&str; 3] = ["cloud-hypervisor", "virtiofsd", "manifest.json"];
 const SIDECAR_FIXTURE: &[u8] = b"#!/bin/sh\nexit 1\n";
+const APPARMOR_ENABLED_FILE: &str = "apparmor-enabled";
+const APPARMOR_DISABLED_FIXTURE: &[u8] = b"N\n";
+const SSH_RESOURCE_DIRECTORY_FILE: &str = "shim-resource-dir";
+const SSH_SHIM_FILE: &str = "ssh-shim";
 const MIN_SIDECAR_FILES: usize = 3;
 const MICRO_VM_REFUSAL_PREFIX: &str = "agent run microVM isolation unavailable";
 
@@ -199,7 +204,7 @@ type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 fn fixture_resources(root: &Path) -> PathBuf {
     let resources = root.join(RESOURCE_DIRECTORY);
-    let sidecars = resources.join("sidecars");
+    let sidecars = resources.join(SIDECAR_DIRECTORY);
     fs::create_dir(&resources).unwrap();
     fs::create_dir(&sidecars).unwrap();
     fs::set_permissions(&resources, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
@@ -212,7 +217,7 @@ fn fixture_resources(root: &Path) -> PathBuf {
     let entries: Vec<_> = fs::read_dir(&sidecars).unwrap().collect::<Result<_, _>>().unwrap();
     assert!(entries.len() >= MIN_SIDECAR_FILES);
     assert_eq!(entries.len(), SIDECAR_FILES.len());
-    fs::write(root.join("apparmor-enabled"), b"N\n").unwrap();
+    fs::write(root.join(APPARMOR_ENABLED_FILE), APPARMOR_DISABLED_FIXTURE).unwrap();
     resources
 }
 
@@ -221,8 +226,8 @@ fn fixture_ssh(root: &Path, resources: &Path) -> PathBuf {
     let resources_text = resources.to_str().unwrap();
     assert!(shared_types::remote_path::is_valid_ssh_absolute_path(root_text));
     assert!(shared_types::remote_path::is_valid_ssh_absolute_path(resources_text));
-    fs::write(root.join("shim-resource-dir"), resources_text).unwrap();
-    let destination = root.join("ssh-shim");
+    fs::write(root.join(SSH_RESOURCE_DIRECTORY_FILE), resources_text).unwrap();
+    let destination = root.join(SSH_SHIM_FILE);
     fs::copy(SSH_SHIM, &destination).unwrap();
     fs::set_permissions(&destination, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
     destination

@@ -1,6 +1,10 @@
 #!/bin/sh
 missing_root_exit=90
 forwarding_flag='-L'
+readonly resource_directory_file='shim-resource-dir'
+readonly packaged_resource_directory='/usr/lib/GitVane'
+readonly apparmor_enabled_path='/sys/module/apparmor/parameters/enabled'
+readonly apparmor_enabled_file='apparmor-enabled'
 
 previous=
 remote=
@@ -40,12 +44,12 @@ if [ -n "$forward" ] && [ -f "$root/shim-forward-helper" ]; then
 		--ignored --nocapture >/dev/null
 fi
 
-resources=$(cat "$root/shim-resource-dir") || exit "$missing_root_exit"
+resources=$(cat "$root/$resource_directory_file") || exit "$missing_root_exit"
 [ -n "$resources" ] || exit "$missing_root_exit"
 remote=$(printf '%s' "$remote" | sed \
-	-e "s@/usr/lib/GitVane@$resources@g" \
+	-e "s@$packaged_resource_directory@$resources@g" \
 	-e "s@root_uid=0@root_uid=$(id -u)@g" \
-	-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g") || exit "$missing_root_exit"
+	-e "s@$apparmor_enabled_path@$root/$apparmor_enabled_file@g") || exit "$missing_root_exit"
 
 if [ -f "$root/shim-home" ]; then
 	HOME="$(cat "$root/shim-home")" exec /bin/sh -c "$remote"

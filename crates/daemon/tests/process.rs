@@ -44,6 +44,9 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const LOG_ABBREV: i32 = 12;
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
+const REPLY_SUCCESS: &str = "success";
+const REPLY_FAILURE: &str = "failure";
+const RUN_HOST_STARTING_CODE: &str = "agent_run_host_starting";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RESOURCE_DIRECTORY: &str = "resources";
 const MIN_RESOURCE_OVERRIDES: usize = 1;
@@ -403,11 +406,11 @@ async fn wait_for_run_host(root: &Path) {
     tokio::time::timeout(DEADLINE, async {
         loop {
             let reply = gv_remote(root, &["agent", "run", "list"]).await;
-            if reply["status"] == "success" {
+            if reply["status"] == REPLY_SUCCESS {
                 break;
             }
-            assert_eq!(reply["status"], "failure", "{reply}");
-            assert_eq!(reply["code"], "agent_run_host_starting", "{reply}");
+            assert_eq!(reply["status"], REPLY_FAILURE, "{reply}");
+            assert_eq!(reply["code"], RUN_HOST_STARTING_CODE, "{reply}");
             tokio::time::sleep(POLL).await;
         }
     })

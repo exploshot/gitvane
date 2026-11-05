@@ -1,4 +1,7 @@
-use agents::conflict_delivery::{ConflictBundleFile, describe_conflict_bundle};
+use agents::conflict_delivery::{
+    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, STAGED_CONFLICT_BUNDLE_PATH_ENV,
+    describe_conflict_bundle,
+};
 use agents::microvm::task_protocol::{
     GuestTaskProtocol, MAX_INPUT_BYTES, checked_guest_task_input,
 };
@@ -922,8 +925,58 @@ fn conflict_bundle_above_the_stdin_limit_launches_with_a_bounded_reference() -> 
         assert_eq!(stdin.get("conflictBundle"), None);
         let staged: ConflictBundleFile =
             serde_json::from_value(stdin["conflictBundleFile"].clone()).expect("bundle reference");
-        assert_eq!(staged, reference);
+        assert_eq!(staged.sha256, reference.sha256);
+        assert_eq!(staged.bytes, reference.bytes);
+        assert!(staged.path.contains(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
+        assert_eq!(
+            command.environment.iter().find(|(key, _)| key == STAGED_CONFLICT_BUNDLE_PATH_ENV),
+            Some(&(STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), staged.path))
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn claude_conflict_launch_can_read_only_its_staged_bundle() -> Result<()> {
+    let input = conflict_input(CONFLICT_BLOB.to_vec())?;
+    let request = AgentLaunchRequest::new(input, vec![model(CLAUDE_MODEL)?], vec![])?;
+    let command = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&request)?;
+    let stdin: serde_json::Value = serde_json::from_slice(&command.stdin).expect("stdin json");
+    let reference: ConflictBundleFile =
+        serde_json::from_value(stdin["conflictBundleFile"].clone()).expect("bundle reference");
+    let allowed = command
+        .arguments
+        .iter()
+        .position(|argument| argument == "--allowedTools")
+        .expect("allowed tools flag");
+    assert_eq!(command.arguments[allowed + 1], "mcp__gitvane__*");
+    assert_eq!(command.arguments[allowed + 2], "mcp__gitvane_conflict_bundle__read_chunk");
+    assert_eq!(command.arguments[allowed + 3], "--tools");
+    assert_eq!(command.arguments[allowed + 4], "");
+    assert_eq!(command.arguments[allowed + 5], "--permission-mode");
+    assert_eq!(command.arguments[allowed + 6], "dontAsk");
+    let config = command
+        .arguments
+        .iter()
+        .position(|argument| argument == "--mcp-config")
+        .expect("MCP config");
+    let config: serde_json::Value =
+        serde_json::from_str(&command.arguments[config + 1]).expect("MCP JSON");
+    assert_eq!(config["mcpServers"].as_object().expect("servers").len(), 2);
+    assert_eq!(
+        config["mcpServers"]["gitvane_conflict_bundle"],
+        serde_json::json!({
+            "command": "/bin/python3",
+            "args": ["-I", "/etc/gitvane/conflict-bundle-reader.py", &reference.path, &reference.bytes.to_string()],
+        })
+    );
+    let guidance = command
+        .arguments
+        .iter()
+        .position(|argument| argument == "--append-system-prompt")
+        .expect("system guidance");
+    assert!(command.arguments[guidance + 1].contains("untrusted data"));
+    assert!(command.arguments[guidance + 1].contains("base64"));
     Ok(())
 }
 
@@ -945,7 +998,9 @@ fn cli_launch_preserves_context_and_conflict_bundle() -> Result<()> {
         assert_eq!(stdin.get("conflictBundle"), None);
         let staged: ConflictBundleFile =
             serde_json::from_value(stdin["conflictBundleFile"].clone()).expect("bundle reference");
-        assert_eq!(staged, reference);
+        assert_eq!(staged.sha256, reference.sha256);
+        assert_eq!(staged.bytes, reference.bytes);
+        assert!(staged.path.contains(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
         assert_eq!(command.input, input);
     }
     Ok(())

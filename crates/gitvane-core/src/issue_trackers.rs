@@ -49,6 +49,8 @@ pub const MAX_ISSUE_PREFIX_SCAN_BYTES: usize = 65_536;
 pub const MAX_DETECTED_ISSUE_PREFIXES: usize = 256;
 pub const PREVIEW_REQUEST_CAPACITY: usize = 64;
 const PREVIEW_REQUEST_ID_CAPACITY: usize = 64;
+const PREVIEW_BINDING_MEMO_CAPACITY: usize = 128;
+const PREVIEW_BINDING_REVISION_EXHAUSTED: &str = "issue preview binding revision exhausted";
 
 pub type JiraPreviewFactory =
     dyn Fn(&TrackerConnection, JiraCredential) -> Result<JiraClient, Error> + Send + Sync;
@@ -62,6 +64,17 @@ struct PreviewClientEntry {
     base_url: String,
     fingerprint: Option<[u8; 32]>,
     client: Option<Arc<dyn PreviewFetcher>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreviewVersion {
+    stored: store::TrackerPreviewVersion,
+    credential: Option<u64>,
+}
+
+struct PreviewContext {
+    version: PreviewVersion,
+    generation: PreviewGeneration,
 }
 
 enum PreviewCredential {
@@ -462,6 +475,8 @@ pub struct TrackerService {
     edits: Mutex<()>,
     cache: PreviewCache,
     preview_clients: Mutex<PreviewClients>,
+    preview_bindings: Mutex<PreviewBindings>,
+    preview_versions: Mutex<HashMap<String, PreviewVersion>>,
     jira_preview_factory: Arc<JiraPreviewFactory>,
     jira_credentials: Arc<OsJiraCredentialStore>,
     preview_requests: StdMutex<PreviewRequests>,
@@ -470,9 +485,28 @@ pub struct TrackerService {
     assets: Arc<TrackerAssets>,
 }
 
+#[derive(Clone)]
 struct PreviewBinding {
     connection: TrackerConnection,
     prefixes: HashSet<String>,
+}
+
+struct PreviewBindingMemoEntry {
+    generation: u64,
+    binding: PreviewBinding,
+}
+
+#[derive(Default)]
+struct PreviewBindings {
+    revision: u64,
+    entries: HashMap<(String, String), PreviewBindingMemoEntry>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewRead {
+    Hover,
+    Refresh,
+    Detail,
 }
 
 struct PreviewRequestGuard<'a> {
@@ -593,6 +627,8 @@ impl TrackerService {
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
             preview_clients: Mutex::new(HashMap::new()),
+            preview_bindings: Mutex::new(PreviewBindings::default()),
+            preview_versions: Mutex::new(HashMap::new()),
             jira_preview_factory,
             jira_credentials,
             preview_requests: StdMutex::new(PreviewRequests::default()),
@@ -606,6 +642,17 @@ impl TrackerService {
         Arc::clone(&self.store)
     }
 
+    async fn begin_credential_update(
+        &self,
+        connection_id: &str,
+    ) -> Result<Arc<store::TrackerCredentialUpdate>, Error> {
+        let store = Arc::clone(&self.store);
+        let id = connection_id.to_owned();
+        blocking_store(move || store::begin_tracker_credential_update(&store, &id))
+            .await
+            .map(Arc::new)
+    }
+
     async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
         self.invalidate_bindings(connection_id).await?;
         self.preview_clients.lock().await.remove(connection_id);
@@ -615,9 +662,83 @@ impl TrackerService {
 
     async fn invalidate_bindings(&self, connection_id: &str) -> Result<(), Error> {
         self.cache.invalidate_connection(connection_id)?;
+        self.preview_bindings.lock().await.entries.retain(|key, _| key.1 != connection_id);
         self.issue_lists.invalidate_connection(connection_id).await?;
         self.project_lists.invalidate(connection_id).await;
         Ok(())
+    }
+
+    async fn preview_version(&self, connection_id: &str) -> Result<Option<PreviewVersion>, Error> {
+        let store = Arc::clone(&self.store);
+        let id = connection_id.to_owned();
+        let observed = blocking_store(move || {
+            let Some(version) = store::tracker_preview_version(&store, &id)? else {
+                return Ok(None);
+            };
+            let connection = store::get_tracker_connection(&store, &id)?;
+            if store::tracker_preview_version(&store, &id)? != Some(version) {
+                return Ok(None);
+            }
+            Ok(Some((version, connection)))
+        })
+        .await?;
+        let Some((stored, connection)) = observed else { return Ok(None) };
+        let credential = match connection {
+            Some(connection) => {
+                let validated = ValidatedTrackerConnection::new(&connection)?;
+                let revision = match connection.source {
+                    TrackerSource::YouTrack => self.credentials.mutation_revision(&validated)?,
+                    TrackerSource::Jira => self.jira_credentials.mutation_revision(&validated)?,
+                };
+                let Some(revision) = revision else { return Ok(None) };
+                Some(revision)
+            }
+            None => None,
+        };
+        Ok(Some(PreviewVersion { stored, credential }))
+    }
+
+    async fn preview_context(&self, connection_id: &str) -> Result<Option<PreviewContext>, Error> {
+        let mut versions = self.preview_versions.lock().await;
+        let Some(version) = self.preview_version(connection_id).await? else {
+            self.invalidate_connection(connection_id).await?;
+            versions.remove(connection_id);
+            return Ok(None);
+        };
+        if versions.get(connection_id) != Some(&version) {
+            self.invalidate_connection(connection_id).await?;
+            if versions.len() >= issue_tracker::PREVIEW_CONNECTION_CAPACITY
+                && !versions.contains_key(connection_id)
+            {
+                let oldest = versions
+                    .keys()
+                    .next()
+                    .cloned()
+                    .ok_or_else(|| invalid("issue preview version state invalid"))?;
+                versions.remove(&oldest);
+                self.invalidate_connection(&oldest).await?;
+            }
+            versions.insert(connection_id.to_owned(), version);
+        }
+        Ok(Some(PreviewContext { version, generation: self.cache.snapshot(connection_id)? }))
+    }
+
+    async fn preview_is_current(
+        &self,
+        connection_id: &str,
+        context: &PreviewContext,
+    ) -> Result<bool, Error> {
+        if self.preview_version(connection_id).await? == Some(context.version)
+            && self.cache.snapshot(connection_id)?.number() == context.generation.number()
+        {
+            return Ok(true);
+        }
+        let mut versions = self.preview_versions.lock().await;
+        if versions.get(connection_id) == Some(&context.version) {
+            self.invalidate_connection(connection_id).await?;
+            versions.remove(connection_id);
+        }
+        Ok(false)
     }
 
     fn client(&self, connection: &TrackerConnection) -> Result<Option<TrackerClient>, Error> {
@@ -634,10 +755,21 @@ impl TrackerService {
     async fn preview_client(
         &self,
         connection: &TrackerConnection,
-        mut generation: PreviewGeneration,
-    ) -> Result<(Option<Arc<dyn PreviewFetcher>>, PreviewGeneration), Error> {
+        context: &PreviewContext,
+    ) -> Result<Option<Arc<dyn PreviewFetcher>>, Error> {
+        let generation = &context.generation;
         let validated = ValidatedTrackerConnection::new(connection)?;
         let canonical = validated.connection().clone();
+        {
+            let clients = self.preview_clients.lock().await;
+            if let Some(entry) = clients.get(&canonical.connection_id)
+                && entry.generation == generation.number()
+                && entry.source == canonical.source
+                && entry.base_url == canonical.base_url
+            {
+                return Ok(entry.client.clone());
+            }
+        }
         let credential = match canonical.source {
             TrackerSource::YouTrack => {
                 self.credentials.load(&validated)?.map(PreviewCredential::YouTrack)
@@ -647,18 +779,21 @@ impl TrackerService {
             }
         };
         let fingerprint = credential.as_ref().map(PreviewCredential::fingerprint);
+        if !self.preview_is_current(&canonical.connection_id, context).await? {
+            return Ok(None);
+        }
         let mut clients = self.preview_clients.lock().await;
+        if let Some(entry) = clients.get(&canonical.connection_id)
+            && entry.generation == generation.number()
+            && entry.source == canonical.source
+            && entry.base_url == canonical.base_url
+        {
+            return Ok(entry.client.clone());
+        }
         if let Some(entry) = clients.get(&canonical.connection_id) {
             let same_destination =
                 entry.source == canonical.source && entry.base_url == canonical.base_url;
-            if entry.generation == generation.number()
-                && same_destination
-                && entry.fingerprint == fingerprint
-            {
-                return Ok((entry.client.clone(), generation));
-            }
             if !same_destination || entry.fingerprint != fingerprint {
-                self.cache.invalidate_connection(&canonical.connection_id)?;
                 self.assets.invalidate_connection(&canonical.connection_id)?;
                 self.project_lists
                     .invalidate_if_version_changed(
@@ -670,7 +805,6 @@ impl TrackerService {
                         ),
                     )
                     .await;
-                generation = self.cache.snapshot(&canonical.connection_id)?;
             }
             clients.remove(&canonical.connection_id);
         }
@@ -705,7 +839,7 @@ impl TrackerService {
                 client: client.clone(),
             },
         );
-        Ok((client, generation))
+        Ok(client)
     }
 
     pub async fn verify_detected_bindings(
@@ -753,19 +887,39 @@ impl TrackerService {
             let projects = match self.connection_for_id(&connection_id).await? {
                 Some(connection) => {
                     let validated = ValidatedTrackerConnection::new(&connection)?;
-                    let credential = match connection.source {
-                        TrackerSource::YouTrack => {
-                            self.credentials.load(&validated)?.map(PreviewCredential::YouTrack)
-                        }
-                        TrackerSource::Jira => {
-                            self.jira_credentials.load(&validated)?.map(PreviewCredential::Jira)
-                        }
+                    let source = connection.source;
+                    let generation = self.cache.snapshot(&connection.connection_id)?;
+                    let memoized_fingerprint = self
+                        .preview_clients
+                        .lock()
+                        .await
+                        .get(&connection.connection_id)
+                        .filter(|entry| {
+                            entry.generation == generation.number()
+                                && entry.source == connection.source
+                                && entry.base_url == connection.base_url
+                        })
+                        .map(|entry| entry.fingerprint);
+                    let credential = match memoized_fingerprint {
+                        Some(_) => None,
+                        None => Some(match source {
+                            TrackerSource::YouTrack => {
+                                self.credentials.load(&validated)?.map(PreviewCredential::YouTrack)
+                            }
+                            TrackerSource::Jira => {
+                                self.jira_credentials.load(&validated)?.map(PreviewCredential::Jira)
+                            }
+                        }),
                     };
-                    let version = ProjectListVersion::new(
-                        connection.source,
-                        &connection.base_url,
-                        credential.as_ref().map(PreviewCredential::fingerprint),
-                    );
+                    let fingerprint = match memoized_fingerprint {
+                        Some(fingerprint) => fingerprint,
+                        None => credential
+                            .as_ref()
+                            .and_then(|credential| credential.as_ref())
+                            .map(PreviewCredential::fingerprint),
+                    };
+                    let version =
+                        ProjectListVersion::new(source, &connection.base_url, fingerprint);
                     self.project_lists
                         .get_or_fetch(
                             &connection.connection_id,
@@ -773,6 +927,19 @@ impl TrackerService {
                             &pending,
                             refresh_on_miss,
                             || async move {
+                                let credential = match credential {
+                                    Some(credential) => credential,
+                                    None => match source {
+                                        TrackerSource::YouTrack => self
+                                            .credentials
+                                            .load(&validated)?
+                                            .map(PreviewCredential::YouTrack),
+                                        TrackerSource::Jira => self
+                                            .jira_credentials
+                                            .load(&validated)?
+                                            .map(PreviewCredential::Jira),
+                                    },
+                                };
                                 match credential {
                                     Some(PreviewCredential::Jira(credential)) => {
                                         let client = JiraClient::new(validated, credential)?;
@@ -832,10 +999,19 @@ impl TrackerService {
         &self,
         candidates: &[RepositoryTrackerBinding],
     ) -> Result<(), Error> {
-        for connection_id in
-            candidates.iter().map(|binding| binding.connection_id.as_str()).collect::<HashSet<_>>()
+        let mut connection_ids: HashSet<String> =
+            candidates.iter().map(|binding| binding.connection_id.clone()).collect();
         {
-            self.invalidate_connection(connection_id).await?;
+            let mut bindings = self.preview_bindings.lock().await;
+            bindings.revision = bindings
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| invalid(PREVIEW_BINDING_REVISION_EXHAUSTED))?;
+            connection_ids.extend(bindings.entries.keys().map(|key| key.1.clone()));
+            bindings.entries.clear();
+        }
+        for connection_id in connection_ids {
+            self.invalidate_connection(&connection_id).await?;
         }
         Ok(())
     }
@@ -950,9 +1126,14 @@ pub async fn connect_impl(
     let lock = service.store.provider_refresh_lock();
     let connection_id = canonical.connection_id.clone();
     let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
+    let credential_update = service.begin_credential_update(&canonical.connection_id).await?;
     let previous = previous_connection_at_origin(service, &canonical).await?;
     service.invalidate_connection(&canonical.connection_id).await?;
-    service.credentials.save(&ValidatedTrackerConnection::new(&canonical)?, &token)?;
+    service.credentials.save_guarded(
+        &ValidatedTrackerConnection::new(&canonical)?,
+        &token,
+        Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
+    )?;
     let store = Arc::clone(&service.store);
     let saved = canonical.clone();
     let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;
@@ -960,7 +1141,12 @@ pub async fn connect_impl(
         canonical.clone(),
         previous.is_some(),
         || persisted,
-        || service.credentials.disconnect(&ValidatedTrackerConnection::new(&canonical)?),
+        || {
+            service.credentials.disconnect_guarded(
+                &ValidatedTrackerConnection::new(&canonical)?,
+                Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
+            )
+        },
     )
 }
 
@@ -986,10 +1172,15 @@ pub async fn connect_jira_impl(
     let lock = service.store.provider_refresh_lock();
     let connection_id = canonical.connection_id.clone();
     let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
+    let credential_update = service.begin_credential_update(&canonical.connection_id).await?;
     let previous = previous_connection_at_origin(service, &canonical).await?;
     service.invalidate_connection(&canonical.connection_id).await?;
     let validated = ValidatedTrackerConnection::new(&canonical)?;
-    service.jira_credentials.save(&validated, &credential)?;
+    service.jira_credentials.save_guarded(
+        &validated,
+        &credential,
+        Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
+    )?;
     let store = Arc::clone(&service.store);
     let saved = canonical.clone();
     let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;
@@ -997,7 +1188,12 @@ pub async fn connect_jira_impl(
         canonical,
         previous.is_some(),
         || persisted,
-        || service.jira_credentials.disconnect(&validated),
+        || {
+            service.jira_credentials.disconnect_guarded(
+                &validated,
+                Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
+            )
+        },
     )
 }
 
@@ -1010,6 +1206,7 @@ pub async fn disconnect_impl(
     let lock = service.store.provider_refresh_lock();
     let connection_id = canonical.connection_id.clone();
     let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
+    let credential_update = service.begin_credential_update(&canonical.connection_id).await?;
     let store = Arc::clone(&service.store);
     let connection_id = canonical.connection_id.clone();
     let previous =
@@ -1023,8 +1220,14 @@ pub async fn disconnect_impl(
     service.invalidate_connection(&canonical.connection_id).await?;
     let validated = ValidatedTrackerConnection::new(&canonical)?;
     match canonical.source {
-        TrackerSource::YouTrack => service.credentials.disconnect(&validated)?,
-        TrackerSource::Jira => service.jira_credentials.disconnect(&validated)?,
+        TrackerSource::YouTrack => service.credentials.disconnect_guarded(
+            &validated,
+            Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
+        )?,
+        TrackerSource::Jira => service.jira_credentials.disconnect_guarded(
+            &validated,
+            Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
+        )?,
     }
     if previous.is_some() {
         let store = Arc::clone(&service.store);
@@ -1237,32 +1440,84 @@ async fn preview_connection_admitted<F, Fut, E>(
     service: &TrackerService,
     repo_path: String,
     connection_id: String,
-    prefix: &str,
+    requested_prefixes: &[&str],
+    memoize: bool,
     admitted: F,
-) -> Result<Option<(PreviewBinding, PreviewGeneration)>, E>
+) -> Result<Option<(PreviewBinding, PreviewContext)>, E>
 where
     F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
     Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
     E: From<Error>,
 {
+    let Some(context) = service.preview_context(&connection_id).await? else {
+        return Ok(None);
+    };
+    let generation = &context.generation;
+    let key = (repo_path.clone(), connection_id.clone());
+    let (revision, cached) = {
+        let bindings = service.preview_bindings.lock().await;
+        let cached = bindings
+            .entries
+            .get(&key)
+            .filter(|entry| memoize && entry.generation == generation.number())
+            .map(|entry| entry.binding.clone());
+        (bindings.revision, cached)
+    };
+    if let Some(binding) = cached
+        && requested_prefixes.iter().all(|prefix| binding.prefixes.contains(*prefix))
+    {
+        if !service.preview_is_current(&connection_id, &context).await? {
+            return Ok(None);
+        }
+        return Ok(Some((binding, context)));
+    }
     let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
-    let generation = service.cache.snapshot(&connection_id)?;
+    let current_revision = service.preview_bindings.lock().await.revision;
+    if current_revision != revision || !service.preview_is_current(&connection_id, &context).await?
+    {
+        return Ok(None);
+    }
     let relevant =
         candidates.into_iter().filter(|binding| binding.connection_id == connection_id).collect();
     let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
+    let prefix = requested_prefixes.first().ok_or_else(|| invalid(INVALID_ISSUE_KEY))?;
     let connection =
         service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
-    if service.cache.snapshot(&connection_id)?.number() != generation.number() {
+    if !service.preview_is_current(&connection_id, &context).await? {
         return Ok(None);
     }
-    let prefixes = verified
+    let prefixes: HashSet<String> = verified
         .bindings
         .into_iter()
         .filter(|binding| binding.connection_id == connection_id)
         .flat_map(|binding| binding.prefixes)
         .collect();
+    if !requested_prefixes.iter().all(|prefix| prefixes.contains(*prefix)) {
+        return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
+    }
     let binding = PreviewBinding { connection, prefixes };
-    Ok(Some((binding, generation)))
+    let mut bindings = service.preview_bindings.lock().await;
+    if bindings.revision != revision {
+        return Ok(None);
+    }
+    if memoize {
+        if bindings.entries.len() >= PREVIEW_BINDING_MEMO_CAPACITY
+            && !bindings.entries.contains_key(&key)
+        {
+            let oldest = bindings
+                .entries
+                .keys()
+                .next()
+                .cloned()
+                .ok_or_else(|| E::from(invalid("issue preview binding memo state invalid")))?;
+            bindings.entries.remove(&oldest);
+        }
+        bindings.entries.insert(
+            key,
+            PreviewBindingMemoEntry { generation: generation.number(), binding: binding.clone() },
+        );
+    }
+    Ok(Some((binding, context)))
 }
 
 pub async fn preview_admitted<F, Fut, E>(
@@ -1277,7 +1532,16 @@ where
     Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
     E: From<Error> + for<'a> From<&'a Error>,
 {
-    preview_admitted_with_request(service, repo_path, connection_id, issue_id, None, admitted).await
+    preview_admitted_with_request(
+        service,
+        repo_path,
+        connection_id,
+        issue_id,
+        None,
+        PreviewRead::Detail,
+        admitted,
+    )
+    .await
 }
 
 async fn preview_admitted_with_request<F, Fut, E>(
@@ -1286,6 +1550,7 @@ async fn preview_admitted_with_request<F, Fut, E>(
     connection_id: String,
     issue_id: String,
     request_id: Option<&str>,
+    mode: PreviewRead,
     admitted: F,
 ) -> Result<TrackerIssueOutcome, E>
 where
@@ -1294,24 +1559,77 @@ where
     E: From<Error> + for<'a> From<&'a Error>,
 {
     let prefix = issue_prefix(&issue_id)?;
-    let Some((binding, generation)) =
-        preview_connection_admitted(service, repo_path, connection_id.clone(), prefix, admitted)
-            .await?
+    let Some((binding, context)) = preview_connection_admitted(
+        service,
+        repo_path,
+        connection_id.clone(),
+        std::slice::from_ref(&prefix),
+        mode != PreviewRead::Detail,
+        admitted,
+    )
+    .await?
     else {
-        return Ok(TrackerIssueOutcome::Unavailable {
-            connection_id,
-            issue_id,
-            reason: shared_types::TrackerUnavailableReason::ConnectionUnavailable,
-        });
+        return Ok(preview_unavailable(connection_id, issue_id));
     };
-    let (client, generation) = service.preview_client(&binding.connection, generation).await?;
-    match client {
-        Some(client) => service
-            .cache
-            .lookup_with_request(client, &issue_id, generation, request_id)
-            .await
-            .map_err(|error| E::from(error.as_ref())),
-        None => Ok(TrackerIssueOutcome::SignInRequired { connection_id, issue_id }),
+    let validated = ValidatedTrackerConnection::new(&binding.connection)?;
+    let cached = match mode {
+        PreviewRead::Hover => {
+            service.cache.lookup_fresh(&validated, &issue_id, &context.generation)?
+        }
+        PreviewRead::Detail => {
+            service.cache.lookup_detail_fresh(&validated, &issue_id, &context.generation)?
+        }
+        PreviewRead::Refresh => None,
+    };
+    if let Some(outcome) = cached {
+        return if service.preview_is_current(&connection_id, &context).await? {
+            Ok(outcome)
+        } else {
+            Ok(preview_unavailable(connection_id, issue_id))
+        };
+    }
+    let client = service.preview_client(&binding.connection, &context).await?;
+    if !service.preview_is_current(&connection_id, &context).await? {
+        return Ok(preview_unavailable(connection_id, issue_id));
+    }
+    let result = match client {
+        Some(client) => {
+            let generation = context.generation.clone();
+            let result = match mode {
+                PreviewRead::Hover => {
+                    service
+                        .cache
+                        .lookup_with_request(client, &issue_id, generation, request_id)
+                        .await
+                }
+                PreviewRead::Refresh => {
+                    service
+                        .cache
+                        .lookup_revalidated_with_request(client, &issue_id, generation, request_id)
+                        .await
+                }
+                PreviewRead::Detail => {
+                    service.cache.lookup_detail(client, &issue_id, generation).await
+                }
+            };
+            result.map_err(|error| E::from(error.as_ref()))
+        }
+        None => Ok(TrackerIssueOutcome::SignInRequired {
+            connection_id: connection_id.clone(),
+            issue_id: issue_id.clone(),
+        }),
+    };
+    if !service.preview_is_current(&connection_id, &context).await? {
+        return Ok(preview_unavailable(connection_id, issue_id));
+    }
+    result
+}
+
+fn preview_unavailable(connection_id: String, issue_id: String) -> TrackerIssueOutcome {
+    TrackerIssueOutcome::Unavailable {
+        connection_id,
+        issue_id,
+        reason: shared_types::TrackerUnavailableReason::ConnectionUnavailable,
     }
 }
 
@@ -1328,13 +1646,69 @@ where
     Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
     E: From<Error> + for<'a> From<&'a Error>,
 {
+    preview_request_mode_admitted(
+        service,
+        repo_path,
+        connection_id,
+        issue_id,
+        request_id,
+        false,
+        admitted,
+    )
+    .await
+}
+
+pub async fn preview_refresh_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    request_id: String,
+    admitted: F,
+) -> Result<TrackerIssueOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error> + for<'a> From<&'a Error>,
+{
+    preview_request_mode_admitted(
+        service,
+        repo_path,
+        connection_id,
+        issue_id,
+        request_id,
+        true,
+        admitted,
+    )
+    .await
+}
+
+async fn preview_request_mode_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    request_id: String,
+    revalidate: bool,
+    admitted: F,
+) -> Result<TrackerIssueOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error> + for<'a> From<&'a Error>,
+{
     let (_request, mut cancelled) = service.begin_preview_request(&request_id)?;
+    if *cancelled.borrow() {
+        return Err(E::from(invalid("issue preview request cancelled")));
+    }
+    let mode = if revalidate { PreviewRead::Refresh } else { PreviewRead::Hover };
     tokio::select!(
-        result = preview_admitted_with_request(service, repo_path, connection_id, issue_id, Some(&request_id), admitted) => result,
+        biased;
         changed = cancelled.changed() => {
             changed.map_err(|_| E::from(invalid("issue preview cancellation unavailable")))?;
             Err(E::from(invalid("issue preview request cancelled")))
-        }
+        },
+        result = preview_admitted_with_request(service, repo_path, connection_id, issue_id, Some(&request_id), mode, admitted) => result,
     )
 }
 
@@ -1364,6 +1738,101 @@ where
     )
 }
 
+pub async fn batch_previews_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_ids: Vec<String>,
+    request_id: String,
+    admitted: F,
+) -> Result<Vec<TrackerIssueOutcome>, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    let (_request, mut cancelled) = service.begin_preview_request(&request_id)?;
+    if *cancelled.borrow() {
+        return Ok(Vec::new());
+    }
+    tokio::select!(
+        biased;
+        changed = cancelled.changed() => {
+            changed.map_err(|_| E::from(invalid("issue preview batch cancellation unavailable")))?;
+            Ok(Vec::new())
+        },
+        result = batch_previews_inner(service, repo_path, connection_id, issue_ids, admitted) => result,
+    )
+}
+
+async fn batch_previews_inner<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_ids: Vec<String>,
+    admitted: F,
+) -> Result<Vec<TrackerIssueOutcome>, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    if issue_ids.is_empty() || issue_ids.len() > issue_tracker::PREVIEW_BATCH_CAPACITY {
+        return Err(E::from(invalid("invalid issue preview batch size")));
+    }
+    let mut requested = HashSet::new();
+    let mut prefixes = Vec::with_capacity(issue_ids.len());
+    for issue_id in &issue_ids {
+        prefixes.push(issue_prefix(issue_id)?);
+        if !requested.insert(issue_id) {
+            return Err(E::from(invalid("duplicate issue preview batch key")));
+        }
+    }
+    let Some((binding, context)) = preview_connection_admitted(
+        service,
+        repo_path,
+        connection_id.clone(),
+        &prefixes,
+        true,
+        admitted,
+    )
+    .await?
+    else {
+        return Ok(issue_ids
+            .into_iter()
+            .map(|issue_id| preview_unavailable(connection_id.clone(), issue_id))
+            .collect());
+    };
+    let client = service.preview_client(&binding.connection, &context).await?;
+    if !service.preview_is_current(&connection_id, &context).await? {
+        return Ok(issue_ids
+            .into_iter()
+            .map(|issue_id| preview_unavailable(connection_id.clone(), issue_id))
+            .collect());
+    }
+    let result = match client {
+        Some(client) => service
+            .cache
+            .warm_outcomes(client, &issue_ids, context.generation.clone())
+            .await
+            .map_err(E::from),
+        None => Ok(issue_ids
+            .iter()
+            .map(|issue_id| TrackerIssueOutcome::SignInRequired {
+                connection_id: connection_id.clone(),
+                issue_id: issue_id.clone(),
+            })
+            .collect()),
+    };
+    if !service.preview_is_current(&connection_id, &context).await? {
+        return Ok(issue_ids
+            .into_iter()
+            .map(|issue_id| preview_unavailable(connection_id.clone(), issue_id))
+            .collect());
+    }
+    result
+}
+
 async fn warm_previews_inner<F, Fut, E>(
     service: &TrackerService,
     repo_path: String,
@@ -1379,22 +1848,36 @@ where
     if issue_ids.is_empty() || issue_ids.len() > issue_tracker::PREVIEW_BATCH_CAPACITY {
         return Err(E::from(invalid("invalid issue preview batch size")));
     }
-    let prefix = issue_prefix(&issue_ids[0])?;
-    let Some((binding, generation)) =
-        preview_connection_admitted(service, repo_path, connection_id, prefix, admitted).await?
+    let prefixes =
+        issue_ids.iter().map(|issue_id| issue_prefix(issue_id)).collect::<Result<Vec<_>, _>>()?;
+    let Some((binding, context)) = preview_connection_admitted(
+        service,
+        repo_path,
+        connection_id.clone(),
+        &prefixes,
+        false,
+        admitted,
+    )
+    .await?
     else {
         return Ok(0);
     };
-    for issue_id in &issue_ids {
-        if !binding.prefixes.contains(issue_prefix(issue_id)?) {
-            return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
-        }
+    let client = service.preview_client(&binding.connection, &context).await?;
+    if !service.preview_is_current(&connection_id, &context).await? {
+        return Ok(0);
     }
-    let (client, generation) = service.preview_client(&binding.connection, generation).await?;
-    match client {
-        Some(client) => service.cache.warm(client, &issue_ids, generation).await.map_err(E::from),
+    let result = match client {
+        Some(client) => service
+            .cache
+            .warm(client, &issue_ids, context.generation.clone())
+            .await
+            .map_err(E::from),
         None => Ok(0),
+    };
+    if !service.preview_is_current(&connection_id, &context).await? {
+        return Ok(0);
     }
+    result
 }
 
 pub async fn list_assigned_admitted<F, Fut, E>(

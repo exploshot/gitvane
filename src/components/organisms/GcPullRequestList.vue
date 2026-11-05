@@ -2,7 +2,7 @@
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, inject, nextTick, onScopeDispose, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -10,6 +10,9 @@ import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import type { IssueHoverScope } from '@/composables/useIssueHovercard'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useClock } from '@/composables/useClock'
@@ -28,6 +31,10 @@ import {
 } from '@/constants/pullRequestDashboard'
 import { INITIALS_LENGTH } from '@/constants/repositoryView'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useIssueHoverScopesStore } from '@/stores/issueHoverScopes'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { useProvidersStore } from '@/stores/providers'
+import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -50,6 +57,36 @@ const filterLabel = computed(() => PR_FILTER_LABEL[filter.value])
 const { containerRef, visibleItems, range, totalHeightPx, onScroll, scrollTo } = useFixedRowVirtualizer(
   items, rowHeightPx, PR_LIST_OVERSCAN_ROWS,
 )
+const workspace = useWorkspaceStore()
+const localRepository = useRepositoryStore()
+const providers = useProvidersStore()
+const issueTracker = useIssueTrackerStore()
+const issueHover = inject(ISSUE_HOVER_CONTEXT, null)
+const issueScopes = useIssueHoverScopesStore()
+const issueRepositoryPaths = computed(() => [...new Set(workspace.tabs.flatMap(tab =>
+  tab.kind === 'repository' && tab.available && tab.repoPath !== null ? [tab.repoPath] : []))])
+const savedIssueRows = computed(() => {
+  const account = providers.accounts.find(candidate => candidate.providerAccountId === store.activeView?.accountId)
+  if (account === undefined) return []
+  return visibleItems.value.flatMap(pr => {
+    const row = viewRows.value.find(candidate => candidate.pullRequest.id === pr.id)
+    return row === undefined ? [] : [{ ...row, connectionId: account.connectionId }]
+  })
+})
+const issueScopeIdentity = computed(() => JSON.stringify([workspace.activeTabId, issueRepositoryPaths.value,
+  store.activeView, store.generation, localRepository.loadGeneration, issueTracker.revision,
+  providers.accounts.map(account => [account.connectionId, account.providerAccountId]), providers.accountRestorationRevision]))
+watch([savedIssueRows, issueScopeIdentity], () => {
+  if (issueHover === null) return
+  void issueScopes.ensure(savedIssueRows.value, null, issueRepositoryPaths.value, issueScopeIdentity.value, 'repository')
+}, { immediate: true, flush: 'sync' })
+onScopeDispose(() => issueScopes.clear())
+
+function issueScope(pr: NormalizedPullRequest): IssueHoverScope | null | undefined {
+  if (store.activeView === null) return undefined
+  const row = savedIssueRows.value.find(candidate => candidate.pullRequest.id === pr.id)
+  return row === undefined ? null : issueScopes.provider(row)
+}
 
 function authorInitials(author: string | null): string {
   if (author === null) return PR_UNKNOWN_AUTHOR_INITIALS
@@ -102,7 +139,7 @@ async function focusSelected(index: number): Promise<void> {
   if (top < container.scrollTop) scrollTo(top)
   else if (top + rowHeightPx.value > container.scrollTop + container.clientHeight) scrollTo(top + rowHeightPx.value - container.clientHeight)
   await nextTick()
-  container.querySelector<HTMLButtonElement>(`[data-pr-id="${CSS.escape(item.id)}"]`)?.focus()
+  container.querySelector<HTMLElement>(`[data-pr-id="${CSS.escape(item.id)}"]`)?.focus()
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -141,6 +178,7 @@ function onKeydown(event: KeyboardEvent): void {
       <div
         ref="containerRef"
         data-ui="pull-request-scroll"
+        data-issue-prefetch-root
         role="listbox"
         class="relative min-w-0 flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-ac"
         tabindex="-1"
@@ -148,7 +186,7 @@ function onKeydown(event: KeyboardEvent): void {
         @keydown="onKeydown"
       >
         <div role="presentation" class="relative" :style="{ height: `${totalHeightPx}px` }">
-          <GcListRow :full-title="pr.title"
+          <GcListRow :full-title="pr.title" as="div"
             v-for="(pr, index) in visibleItems"
             :key="pr.id"
             role="option"
@@ -164,7 +202,7 @@ function onKeydown(event: KeyboardEvent): void {
           >
             <span class="flex min-w-0 items-center gap-gc-8">
               <span class="shrink-0 font-mono text-gc-11_5 text-tx3">#{{ pr.number }}</span>
-              <span class="min-w-0 flex-1 truncate text-gc-12 font-semibold">{{ pr.title }}</span>
+              <span class="min-w-0 flex-1 truncate text-gc-12 font-semibold"><GcIssueText :text="pr.title" :scope="issueScope(pr)" /></span>
               <GcStatusPill v-if="pr.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]" />
               <GcStatusPill :tone="PR_STATE_TONE[pr.state]" :label="PR_STATE_COPY[pr.state]" />
             </span>
@@ -187,7 +225,7 @@ function onKeydown(event: KeyboardEvent): void {
                 </template>
               </span>
               <GcStatusPill v-for="label in pr.labels ?? []" :key="label" tone="neutral" :label="label" class="max-w-gc-96" />
-              <span v-if="pr.display.description !== null" class="min-w-0 truncate">{{ pr.display.description }}</span>
+              <span v-if="pr.display.description !== null" class="min-w-0 truncate"><GcIssueText :text="pr.display.description" :scope="issueScope(pr)" /></span>
             </span>
           </GcListRow>
         </div>

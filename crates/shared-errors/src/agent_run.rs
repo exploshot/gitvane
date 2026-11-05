@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{AgentToolingRejection, MicroVmRefusal};
+use crate::{AgentToolingRejection, InvalidRequestSite, MicroVmRefusal};
 
 const ISOLATION_REASON_SEPARATOR: &str = ": ";
 
@@ -28,8 +28,8 @@ pub enum AgentRunError {
     EnvironmentRestoreUnavailable,
     #[error("agent environment overlay mount is unavailable")]
     EnvironmentOverlayUnavailable,
-    #[error("agent run request is invalid")]
-    InvalidRequest,
+    #[error("agent run request is invalid at {site}")]
+    InvalidRequest { site: InvalidRequestSite },
     #[error("agent run request field {field} is invalid")]
     InvalidRequestField { field: AgentRunRequestField },
     #[error("agent run requires a model")]

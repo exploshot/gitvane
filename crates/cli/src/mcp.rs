@@ -134,6 +134,7 @@ const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
 const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.bindings",
     "issue.tracker.preview",
+    "issue.tracker.previews",
     "issue.tracker.asset",
     "issue.tracker.assigned",
     "issue.tracker.open",

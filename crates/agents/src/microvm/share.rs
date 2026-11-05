@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
 #[cfg(target_os = "linux")]
@@ -25,6 +25,9 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 mod scan;
+mod staging;
+
+use staging::{StagedFile, StagingDirectory};
 
 use super::protocol::{HOST_NONCE_BYTES, MountIdentity};
 pub(crate) use scan::scan_held_tree;
@@ -75,7 +78,8 @@ pub struct WorktreeShare {
     owner: u32,
     directories: BTreeMap<PathBuf, (u64, u64)>,
     mount_nonce: Option<[u8; HOST_NONCE_BYTES]>,
-    staged_files: Vec<String>,
+    staged_files: Vec<StagedFile>,
+    staging: Option<StagingDirectory>,
 }
 
 pub struct AnchoredReader<'a> {
@@ -123,6 +127,7 @@ impl WorktreeShare {
             directories,
             mount_nonce: None,
             staged_files: Vec::new(),
+            staging: None,
         };
         if let Err(error) = share.create_mount_nonce() {
             return Err(match share.clear_mount_identity() {
@@ -168,8 +173,8 @@ impl WorktreeShare {
             .and_then(|()| {
                 discard_unstarted_microvm_worktree_gitdir(&self.identity.canonical_path)
             });
-        let nonce = self.clear_mount_identity().and(self.remove_staged_files());
-        match (staged, nonce) {
+        let cleanup = self.release();
+        match (staged, cleanup) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
             (Err(error), Err(cleanup)) => Err(error.with_cleanup(cleanup)),
@@ -223,6 +228,10 @@ impl WorktreeShare {
         self.fence
     }
 
+    pub fn has_staged_file(&self, name: &str) -> bool {
+        self.staged_files.iter().any(|staged| staged.name == name)
+    }
+
     // see NGG-68
     pub fn mount_identity(&self) -> Result<MountIdentity> {
         let nonce =
@@ -241,31 +250,111 @@ impl WorktreeShare {
         &mut self,
         name: &str,
         mode: RawMode,
+        expected_digest: &str,
+        expected_bytes: usize,
         write: impl FnOnce(&mut File) -> std::io::Result<()>,
     ) -> Result<()> {
-        self.revalidate()?;
-        self.remove_staged_file(name)?;
-        let mut file = File::from(
-            openat(
-                &self.directory,
-                name,
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(MOUNT_NONCE_MODE),
-            )
-            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
-        );
-        if !self.staged_files.iter().any(|staged| staged == name) {
-            self.staged_files.push(name.to_owned());
+        let mut components = Path::new(name).components();
+        if !matches!(components.next(), Some(Component::Normal(_)))
+            || components.next().is_some()
+            || name.as_bytes().contains(&b'/')
+            || name.as_bytes().contains(&0)
+        {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
         }
+        self.revalidate()?;
+        match statat(&self.directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),
+            Err(rustix::io::Errno::NOENT) => {}
+            Err(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),
+        }
+        if self.staging.is_none() {
+            self.staging =
+                Some(StagingDirectory::create(&self.identity.canonical_path, self.device)?);
+        }
+        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+        let staged_start = self.staged_files.len();
+        let temporary_file = staging.create_file()?;
+        let temporary = temporary_file.name.clone();
+        self.staged_files.push(temporary_file);
+        let cloned = self
+            .staged_files
+            .get(staged_start)
+            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))
+            .and_then(|staged| {
+                staged.file.try_clone().map_err(|_| unsafe_worktree(MicroVmStage::Mount))
+            });
+        let mut file = match cloned {
+            Ok(file) => file,
+            Err(error) => {
+                return Err(match self.remove_staged_files_since(staged_start) {
+                    Ok(()) => error,
+                    Err(cleanup) => error.with_cleanup(cleanup),
+                });
+            }
+        };
         let written = write(&mut file)
             .and_then(|()| file.sync_all())
             .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
             .and_then(|()| {
                 fchmod(&file, Mode::from_raw_mode(mode))
                     .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
-            });
+            })
+            .and_then(|()| file.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount)))
+            .and_then(|()| {
+                let (digest, bytes) = Self::file_digest(&mut file)?;
+                if digest != expected_digest || bytes != expected_bytes {
+                    return Err(unsafe_worktree(MicroVmStage::Mount));
+                }
+                Ok(())
+            })
+            .and_then(|()| self.publish_verified_file(&file, &temporary, name));
         if let Err(error) = written {
-            return Err(match self.remove_staged_files() {
+            return Err(match self.remove_staged_files_since(staged_start) {
+                Ok(()) => error,
+                Err(cleanup) => error.with_cleanup(cleanup),
+            });
+        }
+        let published = (|| {
+            let mut file = File::from(
+                openat(&self.directory, name, FILE_FLAGS, Mode::empty())
+                    .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
+            );
+            let staged = self
+                .staged_files
+                .iter()
+                .find(|staged| staged.name == name)
+                .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+            staged.verify(&file)?;
+            let (digest, bytes) = Self::file_digest(&mut file)?;
+            if digest != expected_digest || bytes != expected_bytes {
+                return Err(unsafe_worktree(MicroVmStage::Mount));
+            }
+            Ok(())
+        })();
+        if let Err(error) = published {
+            return Err(match self.remove_staged_files_since(staged_start) {
+                Ok(()) => error,
+                Err(cleanup) => error.with_cleanup(cleanup),
+            });
+        }
+        let temporary_file = self
+            .staged_files
+            .iter_mut()
+            .find(|staged| staged.name == temporary)
+            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+        if let Err(error) = staging.remove(&self.directory, temporary_file) {
+            return Err(match self.remove_staged_files_since(staged_start) {
+                Ok(()) => error,
+                Err(cleanup) => error.with_cleanup(cleanup),
+            });
+        }
+        self.staged_files.retain(|staged| staged.name != temporary);
+        if let Err(error) =
+            self.directory.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount))
+        {
+            return Err(match self.remove_staged_files_since(staged_start) {
                 Ok(()) => error,
                 Err(cleanup) => error.with_cleanup(cleanup),
             });
@@ -273,16 +362,63 @@ impl WorktreeShare {
         Ok(())
     }
 
+    fn publish_verified_file(&mut self, file: &File, temporary: &str, name: &str) -> Result<()> {
+        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+        let published = staging.publish(&self.directory, file, temporary, name)?;
+        self.staged_files.push(published);
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn staged_directory_for_test(&self) -> Result<PathBuf> {
+        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+        Ok(self
+            .identity
+            .canonical_path
+            .parent()
+            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?
+            .join(&staging.name))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn remove_staged_file_with_interleaving_for_test(
+        &mut self,
+        name: &str,
+        before_capture: impl FnOnce(),
+        after_capture: impl FnOnce(),
+    ) -> Result<()> {
+        let staged = self
+            .staged_files
+            .iter_mut()
+            .find(|staged| staged.name == name)
+            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+        staging.remove_with_interleaving(&self.directory, staged, before_capture, after_capture)?;
+        self.staged_files.retain(|staged| staged.name != name);
+        Ok(())
+    }
+
     pub fn staged_file_digest(&self, name: &str) -> Result<Option<(String, usize)>> {
         self.revalidate()?;
+        let staged = self
+            .staged_files
+            .iter()
+            .find(|staged| staged.name == name)
+            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
         let mut file = match openat(&self.directory, name, FILE_FLAGS, Mode::empty()) {
             Ok(file) => File::from(file),
             Err(rustix::io::Errno::NOENT) => return Ok(None),
             Err(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),
         };
+        staged.verify(&file)?;
+        Self::file_digest(&mut file).map(Some)
+    }
+
+    fn file_digest(file: &mut File) -> Result<(String, usize)> {
         if !file.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?.is_file() {
             return Err(unsafe_worktree(MicroVmStage::Mount));
         }
+        file.seek(SeekFrom::Start(0)).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
         let mut digest = Sha256::new();
         let mut buffer = vec![0_u8; STAGED_READ_BUFFER_BYTES];
         let mut bytes = 0_usize;
@@ -294,37 +430,49 @@ impl WorktreeShare {
             digest.update(&buffer[..read]);
             bytes = bytes.saturating_add(read);
         }
-        Ok(Some((format!("{:x}", digest.finalize()), bytes)))
-    }
-
-    pub fn staged_file_present(&self, name: &str) -> Result<bool> {
-        self.revalidate()?;
-        match statat(&self.directory, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(_) => Ok(true),
-            Err(rustix::io::Errno::NOENT) => Ok(false),
-            Err(_) => Err(unsafe_worktree(MicroVmStage::Mount)),
-        }
+        Ok((format!("{:x}", digest.finalize()), bytes))
     }
 
     pub fn remove_staged_files(&mut self) -> Result<()> {
-        let names = std::mem::take(&mut self.staged_files);
+        self.remove_staged_files_since(0)
+    }
+
+    pub fn release(&mut self) -> Result<()> {
+        let nonce = self.clear_mount_identity();
+        let staged = self.remove_staged_files().and_then(|()| {
+            if let Some(staging) = &self.staging {
+                staging.remove_directory()?;
+                self.staging = None;
+            }
+            Ok(())
+        });
+        match (nonce, staged) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(error), Err(cleanup)) => Err(error.with_cleanup(cleanup)),
+        }
+    }
+
+    fn remove_staged_files_since(&mut self, first: usize) -> Result<()> {
+        let names = self.staged_files.split_off(first);
         let mut failure: Option<Error> = None;
-        for name in &names {
-            if let Err(error) = self.remove_staged_file(name) {
+        let mut remaining = Vec::new();
+        for mut staged in names {
+            let removed = self
+                .staging
+                .as_ref()
+                .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))
+                .and_then(|staging| staging.remove(&self.directory, &mut staged));
+            if let Err(error) = removed {
+                remaining.push(staged);
                 failure = Some(match failure.take() {
                     Some(first) => first.with_cleanup(error),
                     None => error,
                 });
             }
         }
+        self.staged_files.extend(remaining);
         failure.map_or(Ok(()), Err)
-    }
-
-    fn remove_staged_file(&self, name: &str) -> Result<()> {
-        match unlinkat(&self.directory, name, AtFlags::empty()) {
-            Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
-            Err(_) => Err(unsafe_worktree(MicroVmStage::Mount)),
-        }
     }
 
     pub fn clear_mount_identity(&mut self) -> Result<()> {
@@ -415,10 +563,7 @@ fn hex_bytes(bytes: &[u8]) -> String {
 
 impl Drop for WorktreeShare {
     fn drop(&mut self) {
-        if self.mount_nonce.is_some() {
-            let _ = unlinkat(&self.directory, MOUNT_NONCE_FILE, AtFlags::empty());
-        }
-        let _ = self.remove_staged_files();
+        let _ = self.release();
     }
 }
 

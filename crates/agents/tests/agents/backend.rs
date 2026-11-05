@@ -11,9 +11,9 @@ use std::{
 use agents::microvm::backend::GuestLayerDisk;
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, EGRESS_PORT, GuestArtifacts,
-    GuestExitFuture, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
-    MIN_MEMORY_BYTES, MIN_VCPUS, PREVIEW_PORT, RELAY_PORT, SHARE_TAG, VmStartKind, VmStartTiming,
-    VmStream,
+    GuestExitFuture, GuestResources, MAX_GUEST_DISK_BYTES, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES,
+    MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS, PREVIEW_PORT, RELAY_PORT, SHARE_TAG, VmStartKind,
+    VmStartTiming, VmStream,
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::preview::{
@@ -2674,7 +2674,7 @@ fn base_digest_and_scratch_size_are_checked() {
         GuestResources {
             vcpus: MIN_VCPUS,
             memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: MAX_SCRATCH_BYTES + 1,
+            scratch_bytes: MAX_GUEST_DISK_BYTES + 1,
         },
     );
     refusal(

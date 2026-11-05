@@ -474,6 +474,8 @@ pkgs.stdenvNoCC.mkDerivation {
     test ! -e root${nix}
     test ! -e root${squashfsTools}
     cp ${./guest-egress.py} root/etc/gitvane/egress.py
+    cp ${./guest-conflict-bundle-reader.py} root/etc/gitvane/conflict-bundle-reader.py
+    chmod 0444 root/etc/gitvane/conflict-bundle-reader.py
     cp ${baseClosure}/registration root/etc/gitvane/store-registration
     cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
     cp ${init} root/init

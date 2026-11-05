@@ -5,7 +5,7 @@ use agents::{
 };
 use shared_errors::{CredentialSettlementCause, Error};
 use shared_types::account_registry::AccountToolKind;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -38,6 +38,12 @@ const PLANTED_LEFTOVER_POPULATION: usize = 3;
 const MINIMUM_WALKED_FILES: usize = 2;
 const CONCURRENT_MANAGED_APPEND_BYTES: &[u8] = b" ";
 const PUBLICATION_WAIT: Duration = Duration::from_millis(500);
+const DESCRIPTOR_TEST: &str =
+    "descriptor_exhaustion_during_retirement_leaves_no_temporary_credential";
+const DESCRIPTOR_TEST_CHILD: &str = "NGG_2109_DESCRIPTOR_TEST_CHILD";
+const DESCRIPTOR_TEST_COMPLETE: &str = "NGG-2109 descriptor exhaustion verified";
+const DESCRIPTOR_LIMIT: u64 = 64;
+const NULL_DEVICE: &str = "/dev/null";
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -240,6 +246,29 @@ fn owned_temporaries(profile: &Path) -> Vec<String> {
     let mut owned = staging_directories(profile);
     owned.extend(entries_with_prefix(profile, LEGACY_TEMPORARY_PREFIX));
     owned
+}
+
+fn temporary_credential_files(profile: &Path) -> Vec<PathBuf> {
+    let mut pending = vec![profile.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(directory).expect("temporary directory") {
+            let entry = entry.expect("temporary entry");
+            let name = entry.file_name().into_string().expect("temporary name");
+            let kind = entry.file_type().expect("temporary kind");
+            if kind.is_dir()
+                && (name.starts_with(STAGING_DIRECTORY_PREFIX)
+                    || name.starts_with(QUARANTINE_DIRECTORY_PREFIX))
+            {
+                pending.push(entry.path());
+            } else if kind.is_file()
+                && (name == STAGED_CREDENTIAL_NAME || name.starts_with(LEGACY_TEMPORARY_PREFIX))
+            {
+                files.push(entry.path());
+            }
+        }
+    }
+    files
 }
 
 fn write_private(path: &Path, bytes: &[u8]) {
@@ -575,26 +604,122 @@ fn concurrent_writes_preserved_publication_leaves_no_temporary_credential() {
     displaced_bytes.extend_from_slice(CONCURRENT_MANAGED_APPEND_BYTES);
     let mut writer =
         std::fs::OpenOptions::new().append(true).open(&managed).expect("preopened writer");
-    let mut staging_population = 0;
-    let outcome = replace_selected_cli_credential_with_interleaving_for_test(
+    let credential_population = Cell::new(0);
+    let outcome = replace_selected_cli_credential_with_hooks_for_test(
         AccountToolKind::Codex,
         &root,
         &profile,
         REFRESHED_SESSION,
         LATER_REFRESH,
-        || {},
-        || {
-            staging_population = staging_directories(&profile).len();
-            writer.write_all(CONCURRENT_MANAGED_APPEND_BYTES).expect("concurrent write");
-            writer.sync_all().expect("concurrent sync");
+        CredentialPublicationHooks {
+            before_publish: || {},
+            before_exchange: || {},
+            after_publish: || {
+                writer.write_all(CONCURRENT_MANAGED_APPEND_BYTES).expect("concurrent write");
+                writer.sync_all().expect("concurrent sync");
+            },
+            before_removal: || {
+                let files = temporary_credential_files(&profile);
+                assert_eq!(files.len(), 1);
+                assert!(contains_record_of(&files[0], LATER_REFRESH));
+                credential_population.set(files.len());
+            },
         },
     );
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
-    assert_eq!(staging_population, 1);
+    assert_eq!(credential_population.get(), 1);
+    assert_eq!(temporary_credential_files(&profile).len(), 0);
     assert_eq!(owned_temporaries(&profile), Vec::<String>::new());
     assert_eq!(profile_entries(&profile), base_entries());
     assert_eq!(std::fs::read(&managed).expect("managed"), displaced_bytes);
     assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
+}
+
+#[test]
+fn descriptor_exhaustion_during_retirement_leaves_no_temporary_credential() {
+    if std::env::var_os(DESCRIPTOR_TEST_CHILD).is_none() {
+        let test_name = match module_path!().split_once("::") {
+            Some((_, module)) => format!("{module}::{DESCRIPTOR_TEST}"),
+            None => DESCRIPTOR_TEST.to_owned(),
+        };
+        let child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
+            .env(DESCRIPTOR_TEST_CHILD, DESCRIPTOR_TEST)
+            .output()
+            .expect("descriptor exhaustion child");
+        assert!(child.status.success(), "{child:?}");
+        assert!(
+            String::from_utf8(child.stdout)
+                .expect("child output")
+                .contains(DESCRIPTOR_TEST_COMPLETE)
+        );
+        return;
+    }
+    let (_temporary, root, profile, path) = published_profile();
+    let managed = profile.join(MANAGED_CREDENTIAL_FILE);
+    let mut displaced_bytes = std::fs::read(&managed).expect("displaced credential");
+    displaced_bytes.extend_from_slice(CONCURRENT_MANAGED_APPEND_BYTES);
+    let mut writer =
+        std::fs::OpenOptions::new().append(true).open(&managed).expect("preopened writer");
+    let original_limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+    let descriptors = RefCell::new(Vec::new());
+    let credential_population = Cell::new(0);
+    let outcome = replace_selected_cli_credential_with_hooks_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        CredentialPublicationHooks {
+            before_publish: || {},
+            before_exchange: || {},
+            after_publish: || {
+                writer.write_all(CONCURRENT_MANAGED_APPEND_BYTES).expect("concurrent write");
+                writer.sync_all().expect("concurrent sync");
+            },
+            before_removal: || {
+                let files = temporary_credential_files(&profile);
+                assert_eq!(files.len(), 1);
+                assert!(contains_record_of(&files[0], LATER_REFRESH));
+                credential_population.set(files.len());
+                rustix::process::setrlimit(
+                    rustix::process::Resource::Nofile,
+                    rustix::process::Rlimit {
+                        current: Some(
+                            original_limit
+                                .current
+                                .unwrap_or(DESCRIPTOR_LIMIT)
+                                .min(DESCRIPTOR_LIMIT),
+                        ),
+                        maximum: original_limit.maximum,
+                    },
+                )
+                .expect("limit child descriptors");
+                loop {
+                    match std::fs::File::open(NULL_DEVICE) {
+                        Ok(file) => descriptors.borrow_mut().push(file),
+                        Err(error) => {
+                            assert_eq!(error.raw_os_error(), Some(libc::EMFILE));
+                            break;
+                        }
+                    }
+                }
+            },
+        },
+    );
+    rustix::process::setrlimit(rustix::process::Resource::Nofile, original_limit)
+        .expect("restore child descriptor limit");
+    assert!(!descriptors.borrow().is_empty());
+    descriptors.borrow_mut().clear();
+    assert_eq!(credential_population.get(), 1);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert_eq!(temporary_credential_files(&profile).len(), 0);
+    assert_eq!(owned_temporaries(&profile), Vec::<String>::new());
+    assert_eq!(profile_entries(&profile), base_entries());
+    assert_eq!(std::fs::read(&managed).expect("managed"), displaced_bytes);
+    assert_eq!(std::fs::read(&path).expect("host login"), ORIGINAL_SESSION);
+    assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
+    println!("{DESCRIPTOR_TEST_COMPLETE}");
 }
 
 #[test]

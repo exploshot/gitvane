@@ -1,6 +1,6 @@
 use rustix::fs::{
-    AtFlags, Dir, FlockOperation, Mode, OFlags, RenameFlags, flock, mkdirat, open, openat,
-    renameat_with, unlinkat,
+    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, fstat, mkdirat, open,
+    openat, renameat_with, statat, unlinkat,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -350,6 +350,12 @@ struct Staging<'a> {
     name: OsString,
     handle: File,
     before_removal: &'a dyn Fn(),
+    quarantine: Option<Quarantine>,
+}
+
+struct Quarantine {
+    name: OsString,
+    handle: File,
 }
 
 impl<'a> Staging<'a> {
@@ -361,11 +367,12 @@ impl<'a> Staging<'a> {
     ) -> Result<Staging<'a>> {
         let name = OsString::from(random_name(prefix)?);
         mkdirat(directory, name.as_os_str(), Mode::RWXU).map_err(|_| unavailable())?;
-        match Self::open(directory, parent, name.clone(), before_removal) {
+        match Self::open(directory, parent.clone(), name.clone(), before_removal) {
             Ok(staging) => Ok(staging),
             Err(error) => {
-                unlinkat(directory, name.as_os_str(), AtFlags::REMOVEDIR)
-                    .map_err(|_| unavailable())?;
+                unlinkat(directory, name.as_os_str(), AtFlags::REMOVEDIR).map_err(|_| {
+                    preserved(parent.join(name), CredentialSettlementCause::Unremovable)
+                })?;
                 Err(error)
             }
         }
@@ -385,7 +392,7 @@ impl<'a> Staging<'a> {
         handle
             .set_permissions(std::fs::Permissions::from_mode(PRIVATE_STAGING_MODE))
             .map_err(|_| preserved(path, CredentialSettlementCause::Replaced))?;
-        Ok(Staging { directory, parent, name, handle, before_removal })
+        Ok(Staging { directory, parent, name, handle, before_removal, quarantine: None })
     }
 
     fn path(&self) -> PathBuf {
@@ -396,7 +403,22 @@ impl<'a> Staging<'a> {
         self.path().join(STAGED_CREDENTIAL_NAME)
     }
 
-    fn stage(&self, bytes: &[u8]) -> Result<Pinned> {
+    fn reserve_quarantine(&mut self) -> Result<()> {
+        let quarantine = Staging::create(
+            &self.handle,
+            self.path(),
+            QUARANTINE_DIRECTORY_PREFIX,
+            self.before_removal,
+        )?;
+        self.quarantine = Some(Quarantine { name: quarantine.name, handle: quarantine.handle });
+        Ok(())
+    }
+
+    fn stage(&mut self, bytes: &[u8]) -> Result<Pinned> {
+        if let Err(error) = self.reserve_quarantine() {
+            self.remove()?;
+            return Err(error);
+        }
         let mode = Mode::RUSR.union(Mode::WUSR);
         let file = match openat(&self.handle, STAGED_CREDENTIAL_NAME, CREATE_FLAGS, mode) {
             Ok(file) => File::from(file),
@@ -421,12 +443,9 @@ impl<'a> Staging<'a> {
 
     fn retire(&self, owned: &[&File]) -> Result<()> {
         (self.before_removal)();
-        let quarantine = Staging::create(
-            &self.handle,
-            self.path(),
-            QUARANTINE_DIRECTORY_PREFIX,
-            self.before_removal,
-        )?;
+        let quarantine = self.quarantine.as_ref().ok_or_else(|| {
+            preserved(self.staged_path(), CredentialSettlementCause::Unverifiable)
+        })?;
         match renameat_with(
             &self.handle,
             STAGED_CREDENTIAL_NAME,
@@ -434,58 +453,71 @@ impl<'a> Staging<'a> {
             STAGED_CREDENTIAL_NAME,
             RenameFlags::NOREPLACE,
         ) {
-            Ok(()) => quarantine.unlink_owned(owned, self),
-            Err(rustix::io::Errno::NOENT) => quarantine.remove(),
+            Ok(()) => self.unlink_owned(owned, quarantine),
+            Err(rustix::io::Errno::NOENT) => Ok(()),
             Err(_) => {
-                quarantine.remove()?;
+                self.remove_quarantine()?;
                 Err(preserved(self.staged_path(), CredentialSettlementCause::Unremovable))
             }
         }
     }
 
-    fn unlink_owned(&self, owned: &[&File], origin: &Staging<'_>) -> Result<()> {
-        match self.owns(owned) {
-            Ok(()) => {
-                unlinkat(&self.handle, STAGED_CREDENTIAL_NAME, AtFlags::empty()).map_err(|_| {
-                    preserved(self.staged_path(), CredentialSettlementCause::Unremovable)
-                })?;
-                self.remove()
-            }
+    fn unlink_owned(&self, owned: &[&File], quarantine: &Quarantine) -> Result<()> {
+        let quarantined_path = self.path().join(&quarantine.name).join(STAGED_CREDENTIAL_NAME);
+        match Self::owns(&quarantine.handle, owned) {
+            Ok(()) => unlinkat(&quarantine.handle, STAGED_CREDENTIAL_NAME, AtFlags::empty())
+                .map_err(|_| preserved(quarantined_path, CredentialSettlementCause::Unremovable)),
             Err(cause) => {
                 renameat_with(
-                    &self.handle,
+                    &quarantine.handle,
                     STAGED_CREDENTIAL_NAME,
-                    &origin.handle,
+                    &self.handle,
                     STAGED_CREDENTIAL_NAME,
                     RenameFlags::NOREPLACE,
                 )
-                .map_err(|_| preserved(self.staged_path(), cause))?;
-                self.remove()?;
-                Err(preserved(origin.staged_path(), cause))
+                .map_err(|_| preserved(quarantined_path, cause))?;
+                self.remove_quarantine()?;
+                Err(preserved(self.staged_path(), cause))
             }
         }
     }
 
-    fn owns(&self, owned: &[&File]) -> std::result::Result<(), CredentialSettlementCause> {
-        let moved = File::from(
-            openat(&self.handle, STAGED_CREDENTIAL_NAME, CREDENTIAL_FLAGS, Mode::empty())
-                .map_err(|_| CredentialSettlementCause::Unverifiable)?,
-        );
-        let metadata = moved.metadata().map_err(|_| CredentialSettlementCause::Unverifiable)?;
-        if !metadata.is_file() {
+    fn owns(
+        directory: &File,
+        owned: &[&File],
+    ) -> std::result::Result<(), CredentialSettlementCause> {
+        let moved = statat(directory, STAGED_CREDENTIAL_NAME, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|_| CredentialSettlementCause::Unverifiable)?;
+        if FileType::from_raw_mode(moved.st_mode) != FileType::RegularFile {
             return Err(CredentialSettlementCause::Replaced);
         }
-        let moved = FileIdentity::of(&metadata);
         for file in owned {
-            let pinned = file.metadata().map_err(|_| CredentialSettlementCause::Unverifiable)?;
-            if FileIdentity::of(&pinned).same_file(moved) {
+            let pinned = fstat(file).map_err(|_| CredentialSettlementCause::Unverifiable)?;
+            if pinned.st_dev == moved.st_dev && pinned.st_ino == moved.st_ino {
                 return Ok(());
             }
         }
         Err(CredentialSettlementCause::Replaced)
     }
 
+    fn remove_quarantine(&self) -> Result<()> {
+        if let Some(quarantine) = &self.quarantine {
+            match unlinkat(&self.handle, quarantine.name.as_os_str(), AtFlags::REMOVEDIR) {
+                Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+                Err(_) => {
+                    return Err(preserved(
+                        self.path().join(&quarantine.name),
+                        CredentialSettlementCause::Unremovable,
+                    ));
+                }
+            }
+            self.handle.sync_all().map_err(|_| unavailable())?;
+        }
+        Ok(())
+    }
+
     fn remove(&self) -> Result<()> {
+        self.remove_quarantine()?;
         match unlinkat(self.directory, self.name.as_os_str(), AtFlags::REMOVEDIR) {
             Ok(()) | Err(rustix::io::Errno::NOENT) => {
                 self.directory.sync_all().map_err(|_| unavailable())
@@ -570,13 +602,19 @@ impl<'a> Staging<'a> {
         }
     }
 
-    fn retire_leftover(&self) -> Result<()> {
+    fn retire_leftover(mut self) -> Result<()> {
         reconcile_leftovers(&self.handle, &self.path(), &STAGING_LEFTOVERS, self.before_removal)?;
         let record = self.staged_record().map_err(|cause| preserved(self.staged_path(), cause))?;
+        self.reserve_quarantine()
+            .map_err(|_| preserved(self.staged_path(), CredentialSettlementCause::Unremovable))?;
         self.settle(record.as_ref().map(|record| &record.file).as_slice())
     }
 
-    fn retire_legacy(&self, name: &OsStr) -> Result<()> {
+    fn retire_legacy(mut self, name: &OsStr) -> Result<()> {
+        if self.reserve_quarantine().is_err() {
+            self.remove()?;
+            return Err(preserved(self.parent.join(name), CredentialSettlementCause::Unremovable));
+        }
         match renameat_with(
             self.directory,
             name,
@@ -754,7 +792,7 @@ fn replace_selected_cli_credential_with_hooks(
             }
             _ => return Ok(CredentialPublication::ConcurrentWritesPreserved),
         };
-    let staging = Staging::create(
+    let mut staging = Staging::create(
         &directory,
         profile.to_path_buf(),
         STAGING_DIRECTORY_PREFIX,

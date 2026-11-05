@@ -795,11 +795,15 @@ async fn failure_artifacts(
     };
     let mut artifacts = Vec::new();
     if let Some(bytes) = slot.failure_output.lock().await.clone() {
-        artifacts.push(AgentArtifactWriteInput {
-            kind: slot.artifact_kind.clone(),
-            bytes,
-            created_at_ms: now_ms()?,
-        });
+        push_changed_failure_artifact(
+            &mut artifacts,
+            persisted_digests,
+            AgentArtifactWriteInput {
+                kind: slot.artifact_kind.clone(),
+                bytes,
+                created_at_ms: now_ms()?,
+            },
+        );
     }
     let stderr = slot.stderr_tail.lock().await.clone();
     if !stderr.is_empty() {

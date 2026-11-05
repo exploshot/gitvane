@@ -2,10 +2,15 @@ use agents::current_process_identity_json;
 use agents::microvm::linux::linux_process_exited_for_test;
 use serde_json::{Value, json};
 use shared_errors::MicroVmSessionId;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const PREVIOUS_BOOT_ID: &str = "previous-boot";
-const RECOVERY_PROCESS_COUNT: usize = 2;
+const RECOVERY_SOCKET_COUNT: usize = 3;
+const RECOVERY_DIRECTORY_MODE: u32 = 0o700;
+const RECOVERY_SOCKET_NAMES: [&str; RECOVERY_SOCKET_COUNT] =
+    ["api.sock", "vsock.sock", "virtiofs.sock"];
 
 fn session_id() -> MicroVmSessionId {
     MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session ID")
@@ -65,6 +70,17 @@ fn previous_boot_processes_leave_no_recovery_residue() {
     let path = runtime
         .path()
         .join(&session_id().as_str()[..agents::microvm::linux::SESSION_DIRECTORY_ID_BYTES]);
+    std::fs::create_dir(&path).expect("runtime directory");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(RECOVERY_DIRECTORY_MODE))
+        .expect("private runtime directory");
+    for name in RECOVERY_SOCKET_NAMES {
+        drop(UnixListener::bind(path.join(name)).expect("recovery socket"));
+    }
+    let sockets = std::fs::read_dir(&path)
+        .expect("runtime sockets")
+        .map(|entry| entry.expect("runtime socket").path())
+        .collect::<Vec<_>>();
+    assert_eq!(sockets.len(), RECOVERY_SOCKET_COUNT);
     let process = |pid| {
         json!({
             "pid": pid,
@@ -82,10 +98,10 @@ fn previous_boot_processes_leave_no_recovery_residue() {
         "virtiofs_socket": path.join("virtiofs.sock"),
     });
     let identity = serde_json::to_string(&proof).expect("recovery proof");
-    let process_count =
-        ["vm", "virtiofsd"].into_iter().filter(|name| proof.get(*name).is_some()).count();
-    assert_eq!(process_count, RECOVERY_PROCESS_COUNT);
     let residue = agents::microvm::linux::recover_session(&session_id(), &identity)
         .expect("previous boot recovery");
+    let removed_sockets = sockets.iter().filter(|socket| !socket.exists()).count();
+    assert!(removed_sockets >= RECOVERY_SOCKET_COUNT);
+    assert!(!path.exists());
     assert!(residue.is_empty());
 }

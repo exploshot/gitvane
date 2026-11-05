@@ -137,6 +137,12 @@ const OVERSIZED_GUEST_SERIAL_TAIL_BYTES: usize = agents::microvm::backend::CONSO
 const GUEST_SERIAL_TEST_BYTE: u8 = b'x';
 const GUEST_SERIAL_STOP_TAIL: &[u8] = b"guest teardown trace\n";
 const GUEST_PARTIAL_OUTPUT: &str = "partial guest output\n";
+const FAILED_OUTPUT_SEQUENCE: u64 = 1;
+const FAILED_OUTPUT_EXIT_SEQUENCE: u64 = FAILED_OUTPUT_SEQUENCE + 1;
+const MINIMUM_FAILURE_ARTIFACT_POPULATION: usize = 2;
+const FAILURE_OUTPUT_ARTIFACT_COUNT: usize = 1;
+const RETAINED_OUTPUT_READS_PER_SERVICE: usize = 2;
+const RETAINED_OUTPUT_SERVICE_COUNT: usize = 2;
 const GUEST_MALFORMED_DIAGNOSTIC_OUTPUT: &str = "{\"type\":\"turn.failed\", malformed\n";
 const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
 const RETAINED_TRANSPORT_CAUSE: &str = "relay transport cause\n";
@@ -6992,6 +6998,129 @@ async fn inbox_poll_failure_fails_running_guest() {
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::InboxDeliveryFailed));
+}
+
+#[tokio::test]
+async fn recovery_blocked_then_failed_persists_finished_output_once() {
+    let fixture = microvm_fixture().await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let observe = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let stop = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let services = fixture
+        .services
+        .clone()
+        .with_history_root(fixture._scratch.path().to_path_buf())
+        .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+        .with_bus(bus.clone())
+        .with_before_inbox_observe_for_test(Arc::clone(&observe))
+        .with_before_inbox_stop_for_test(Arc::clone(&stop))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            send_failure: None,
+            control: Some(control),
+        }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, observe.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    let (events, _status) = tokio::time::timeout(LIVE_STATE_DEADLINE, controls.recv())
+        .await
+        .expect("runner control deadline")
+        .expect("runner control");
+    events
+        .send(SessionEvent::Stdout {
+            sequence: FAILED_OUTPUT_SEQUENCE,
+            bytes: GUEST_PARTIAL_OUTPUT.as_bytes().to_vec().try_into().expect("failed output"),
+        })
+        .await
+        .expect("send failed output");
+    events
+        .send(SessionEvent::Exited {
+            sequence: FAILED_OUTPUT_EXIT_SEQUENCE,
+            outcome: GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
+        })
+        .await
+        .expect("send failed terminal");
+    let output =
+        tokio::time::timeout(LIVE_STATE_DEADLINE, services.read_validated_output(running.run_id))
+            .await
+            .expect("output finished before recovery")
+            .expect("finished failed output");
+    assert_eq!(output.text().as_str(), GUEST_PARTIAL_OUTPUT);
+    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+    assert_eq!(
+        services.get(running.run_id).await.expect("pre-recovery state").state,
+        RunState::Running
+    );
+    bus.fail_next_pending_delivery_read_for_test();
+    observe.release.notify_one();
+    tokio::time::timeout(LIVE_STATE_DEADLINE, stop.reached.notified())
+        .await
+        .expect("recovery persisted before stop");
+    let history =
+        AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
+    let output_kind = format!("run-output-{}", running.attempt.value());
+    let mut output_artifact_id = None;
+    for state in [RunState::RecoveryBlocked, RunState::Failed] {
+        let current = wait_for_state(&services, running.run_id, state).await;
+        assert_eq!(current.failure, Some(RunFailure::InboxDeliveryFailed));
+        assert_eq!(current.attempt, running.attempt);
+        let detail = history
+            .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+            .await
+            .expect("failure artifacts");
+        assert!(detail.next_artifact_id.is_none());
+        assert!(detail.artifacts.len() >= MINIMUM_FAILURE_ARTIFACT_POPULATION);
+        let outputs = detail
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.kind == output_kind)
+            .collect::<Vec<_>>();
+        assert!(outputs.len() >= FAILURE_OUTPUT_ARTIFACT_COUNT);
+        assert_eq!(outputs.len(), FAILURE_OUTPUT_ARTIFACT_COUNT);
+        if let Some(id) = &output_artifact_id {
+            assert_eq!(&outputs[0].id, id);
+        } else {
+            output_artifact_id = Some(outputs[0].id.clone());
+        }
+        if state == RunState::RecoveryBlocked {
+            stop.release.notify_one();
+        }
+    }
+    let restarted = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("restart leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        microvm_config(),
+    )
+    .expect("restart services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
+    let mut observed_reads = 0;
+    for reader in [&services, &restarted] {
+        for _ in 0..RETAINED_OUTPUT_READS_PER_SERVICE {
+            let output = tokio::time::timeout(
+                LIVE_STATE_DEADLINE,
+                reader.read_validated_output(running.run_id),
+            )
+            .await
+            .expect("retained output deadline")
+            .expect("retained failed output");
+            assert_eq!(output.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+            observed_reads += 1;
+        }
+    }
+    assert!(observed_reads >= RETAINED_OUTPUT_SERVICE_COUNT * RETAINED_OUTPUT_READS_PER_SERVICE);
 }
 
 #[tokio::test]

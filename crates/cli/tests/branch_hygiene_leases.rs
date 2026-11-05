@@ -239,7 +239,6 @@ fn gui_host_disappearing_after_discovery_is_stale() {
     let serving = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         drop(listener);
-        std::fs::remove_file(&socket).unwrap();
         let mut request = Vec::new();
         stream.read_to_end(&mut request).unwrap();
         let request: Value = serde_json::from_slice(&request).unwrap();

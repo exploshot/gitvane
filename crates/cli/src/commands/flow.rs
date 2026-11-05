@@ -528,8 +528,7 @@ async fn run_remote_execution(
         };
         let driving = matches!(
             &operation,
-            FlowOperation::Start { .. }
-                | FlowOperation::Approve { .. }
+            FlowOperation::Approve { .. }
                 | FlowOperation::Reject { .. }
                 | FlowOperation::Resume { .. }
         );

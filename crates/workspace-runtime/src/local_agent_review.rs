@@ -121,7 +121,10 @@ async fn cancel_review_run(
         match port.cancel_review_run(run_id).await {
             Ok(run) => {
                 return match run.state {
-                    RunState::Completed | RunState::Failed | RunState::Cancelled => Ok(run),
+                    RunState::Completed
+                    | RunState::Idle
+                    | RunState::Failed
+                    | RunState::Cancelled => Ok(run),
                     _ => Err(stop_unconfirmed(run_id)),
                 };
             }

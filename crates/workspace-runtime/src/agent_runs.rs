@@ -6061,8 +6061,10 @@ impl RunServices {
         run_id: AgentRunId,
     ) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
-        if matches!(record.run.state, RunState::Completed | RunState::Failed | RunState::Cancelled)
-        {
+        if matches!(
+            record.run.state,
+            RunState::Completed | RunState::Idle | RunState::Failed | RunState::Cancelled
+        ) {
             self.admit_record(&record)?;
             return Ok(record.run);
         }

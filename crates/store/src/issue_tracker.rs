@@ -48,7 +48,7 @@ pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<()>
     Ok(())
 }
 
-fn validate_id(id: &str) -> Result<()> {
+pub(crate) fn validate_id(id: &str) -> Result<()> {
     if id.is_empty()
         || id.len() > ID_LIMIT
         || !id.bytes().next().is_some_and(|byte| byte.is_ascii_alphanumeric())
@@ -174,6 +174,7 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
     let bytes = encode(&canonical)?;
     let connection_id = canonical.connection_id.clone();
     let base_url = canonical.base_url.clone();
+    let _preview_update = crate::tracker_preview_version::begin_data_update(store, &connection_id)?;
     store.call_blocking(move |sql| {
         write_transaction(
             sql,
@@ -203,6 +204,7 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
 
 pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
     validate_id(id)?;
+    let _preview_update = crate::tracker_preview_version::begin_data_update(store, id)?;
     let id = id.to_owned();
     store.call_blocking(move |sql| {
         write_transaction(
@@ -327,6 +329,8 @@ pub fn put_repository_tracker_binding(
         BindingRecord { repository_identity: repository.identity.as_str().to_owned(), binding };
     let bytes = encode(&record)?;
     let prefix = format!("{}{KEY_SEPARATOR}", repository.identity.as_str());
+    let _preview_update =
+        crate::tracker_preview_version::begin_data_update(store, &record.binding.connection_id)?;
     store.call_blocking(move |sql| {
         write_transaction(sql, BINDING_WRITE_OPERATION, DURABLE_TRACKER_BINDINGS_TABLE, |sql| {
             bounded(
@@ -374,6 +378,7 @@ pub fn remove_repository_tracker_binding(
 ) -> Result<()> {
     let repository = PinnedRepository::open(repository_path)?;
     let key = binding_key(repository.identity.as_str(), connection_id)?;
+    let _preview_update = crate::tracker_preview_version::begin_data_update(store, connection_id)?;
     store.call_blocking(move |sql| {
         if !durable_records::remove(sql, DURABLE_TRACKER_BINDINGS_TABLE, &key)? {
             return Err(invalid(INVALID_BINDING));

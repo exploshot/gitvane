@@ -37,6 +37,7 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
+const CLI_FAILURE_EXIT_CODE: i32 = 2;
 const STATE_COUNT: usize = 12;
 const EVENT_COUNT: usize = 16;
 const LEGAL_COUNT: usize = 43;

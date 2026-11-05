@@ -20,7 +20,7 @@ SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
 AARCH64_LINUX_AGENT_TEST_COUNT = 528
-AARCH64_LINUX_AGENT_NAME_DIGEST = 'f84cfc5d654756161ea959fd2f5a65b2b790bd5afebe7d8d0f34b1552ee32c47'
+AARCH64_LINUX_AGENT_NAME_DIGEST = '622f8b5d4a8c56727d85a3290b032cb1bca9c7065424ca978d278d7db7793904'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -507,7 +507,7 @@ pub(crate) fn conditional() {}
     def test_shared_errors_and_providers_inventories_match_sources(self):
         root = Path(__file__).resolve().parents[3]
         cases = (
-            ('shared-errors', 'crates/shared-errors/tests/main.rs', 9),
+            ('shared-errors', 'crates/shared-errors/tests/main.rs', 10),
             ('providers', 'crates/providers/tests/providers/main.rs', 57),
         )
         for package, main_path, expected_modules in cases:

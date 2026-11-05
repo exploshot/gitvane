@@ -9,7 +9,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentArtifactChunk;
 use shared_types::agent_history::{
@@ -50,6 +50,7 @@ const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte off
 const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const REQUEST_INVALID: &str = "agent run request is invalid";
+const FAILURE_LABEL: &str = "\tfailure=";
 const OS_SANDBOX_WEAKER_LABEL: &str = "\tOS sandbox (weaker isolation)";
 const PROFILE_INVALID: &str = "model account profile is invalid";
 const ORDER_INVALID: &str = "model account order is invalid";
@@ -325,7 +326,9 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
                 )?,
             ),
             AgentEnvCommand::Status | AgentEnvCommand::Rebuild | AgentEnvCommand::Prune => {
-                return Err(Error::AgentRun { reason: AgentRunError::InvalidRequest }.into());
+                return Err(
+                    Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into()
+                );
             }
         };
         return Output::new(
@@ -383,7 +386,7 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
             Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"))
         }
         AgentEnvCommand::Hosts | AgentEnvCommand::ApproveHosts { .. } => {
-            Err(Error::AgentRun { reason: AgentRunError::InvalidRequest }.into())
+            Err(Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into())
         }
     }
 }
@@ -1291,14 +1294,18 @@ fn run_line(run: &AgentRun) -> String {
     } else {
         ""
     };
+    let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
+        format!("{FAILURE_LABEL}{}", views::sanitize(&format!("{failure:?}")))
+    });
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}{}",
+        "{}\t{:?}\t{:?}\t{}\t{}{}{}",
         run.run_id,
         run.kind,
         run.state,
         run.revision,
         run.worktree_path.as_deref().map_or_else(String::new, field),
         isolation,
+        failure,
     )
 }
 

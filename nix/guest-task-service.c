@@ -151,7 +151,6 @@
 #define WORKSPACE_AGENT_OVERLAY 3
 #define WORKSPACE_AGENT_GIT 4
 #define PREVIEW_ROOT "/scratch"
-#define GUEST_COMMAND_PATH "/bin:/run/gitvane/layers/user/bin"
 #define PREVIEW_MARKER "/run/gitvane/preview-initialized"
 #define PREVIEW_COPY_PROGRAM "/bin/cp"
 #define PREVIEW_CHOWN_PROGRAM "/bin/chown"
@@ -2530,8 +2529,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             _exit(126);
         }
         close(input[0]); close(standard[1]); close(error[1]);
-        if (clearenv() != 0 || setenv("HOME", task->setup ? SETUP_OUTPUT_DIRECTORY : task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0
-            || setenv("PATH", "/bin", 1) != 0) {
+        if (clearenv() != 0 || setenv("HOME", task->setup ? SETUP_OUTPUT_DIRECTORY : task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0) {
             _exit(126);
         }
         for (size_t index = 0; task->environment[index] != NULL; index++) {

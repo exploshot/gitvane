@@ -17,8 +17,8 @@ use git_engine::{
     repository_identity,
 };
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, LeaseError, MicroVmRefusal, MicroVmStage, Result,
-    WorkerError, WorkerProcessWaitError,
+    AgentRunError, AgentToolingRejection, Error, InvalidRequestSite, LeaseError, MicroVmRefusal,
+    MicroVmStage, Result, WorkerError, WorkerProcessWaitError,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
@@ -543,10 +543,11 @@ impl RunHandle {
             RunHandleKind::DirectProcess(_, _) => {
                 self.direct_output.lock().map_err(|_| runner_lost(self.run_id)).and_then(
                     |mut output| {
-                        output
-                            .take()
-                            .map(RunnerOutputSource::Direct)
-                            .ok_or_else(|| run_error(AgentRunError::InvalidRequest))
+                        output.take().map(RunnerOutputSource::Direct).ok_or_else(|| {
+                            run_error(AgentRunError::InvalidRequest {
+                                site: InvalidRequestSite::DirectOutputUnavailable,
+                            })
+                        })
                     },
                 )
             }
@@ -1158,7 +1159,7 @@ impl AgentRunner for DirectProcessRunner {
             let attempt = context.attempt;
             let fence = context.lease_fence;
             let RunLaunch::HostProcess(mut launch) = context.launch else {
-                return Err(run_error(AgentRunError::InvalidRequest));
+                return Err(Error::invalid_agent_run(InvalidRequestSite::LaunchContextMismatch));
             };
             if isolation == IsolationClass::OsSandbox {
                 let worktree = context.worktree.canonical_path.clone();
@@ -1171,8 +1172,11 @@ impl AgentRunner for DirectProcessRunner {
                 launch.profile =
                     Arc::new(launch.profile.as_ref().clone().with_os_sandbox(worktree));
             }
-            let input = serde_json::to_string(&context.input)
-                .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
+            let input = serde_json::to_string(&context.input).map_err(|_| {
+                run_error(AgentRunError::InvalidRequest {
+                    site: InvalidRequestSite::WorkerInputSerialization,
+                })
+            })?;
             launch.input = Some(WorkerTaskInput::try_from(input)?);
             let recording_store = Arc::clone(&store);
             let recording_runtime = runtime.clone();
@@ -1556,7 +1560,9 @@ pub fn apply_run_transition(
         _ => return Err(invalid_transition(from, transition)),
     };
     if now_ms < current.run.updated_at_ms {
-        return Err(run_error(AgentRunError::InvalidRequest));
+        return Err(run_error(AgentRunError::InvalidRequest {
+            site: InvalidRequestSite::TransitionClockRegressed,
+        }));
     }
     let mut next = current.clone();
     next.run.state = to;
@@ -1565,7 +1571,9 @@ pub fn apply_run_transition(
     match transition {
         RunTransition::Prepare { lease_id, fence, owner_instance_id } => {
             if lease_id.is_empty() || owner_instance_id.is_empty() {
-                return Err(run_error(AgentRunError::InvalidRequest));
+                return Err(run_error(AgentRunError::InvalidRequest {
+                    site: InvalidRequestSite::LeaseIdentityEmpty,
+                }));
             }
             if next.run.attempt.value() == INITIAL_ATTEMPT {
                 next.run.attempt = increment_attempt(next.run.attempt)?;
@@ -1590,7 +1598,9 @@ pub fn apply_run_transition(
                 transition
             {
                 if lease_id.is_empty() || owner_instance_id.is_empty() {
-                    return Err(run_error(AgentRunError::InvalidRequest));
+                    return Err(run_error(AgentRunError::InvalidRequest {
+                        site: InvalidRequestSite::LeaseIdentityEmpty,
+                    }));
                 }
                 if current.lease_fence.is_some_and(|previous| fence.get() <= previous) {
                     return Err(fenced(&current.run));
@@ -1647,7 +1657,9 @@ pub fn apply_run_transition(
         }
         RunTransition::WaitForAccount { reset_at_ms, session_id } => {
             if *reset_at_ms <= 0 {
-                return Err(run_error(AgentRunError::InvalidRequest));
+                return Err(run_error(AgentRunError::InvalidRequest {
+                    site: InvalidRequestSite::WaitResetNotPositive,
+                }));
             }
             next.run.waiting_reset_at_ms = Some(*reset_at_ms);
             next.resume_session_id = Some(session_id.clone());
@@ -1665,7 +1677,9 @@ pub fn apply_run_transition(
         }
         RunTransition::CooldownElapsed => {
             if current.run.waiting_reset_at_ms.is_none_or(|reset| reset > now_ms) {
-                return Err(run_error(AgentRunError::InvalidRequest));
+                return Err(run_error(AgentRunError::InvalidRequest {
+                    site: InvalidRequestSite::CooldownNotElapsed,
+                }));
             }
             next.run.waiting_reset_at_ms = None;
             next.run.attempt = increment_attempt(next.run.attempt)?;
@@ -1922,7 +1936,9 @@ impl RunLifecycle {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
         if now_ms < current.run.updated_at_ms {
-            return Err(run_error(AgentRunError::InvalidRequest));
+            return Err(run_error(AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::TransitionClockRegressed,
+            }));
         }
         if current.run.state != RunState::Preparing {
             return Err(invalid_transition(
@@ -2017,7 +2033,9 @@ impl RunLifecycle {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
         if now_ms < current.run.updated_at_ms {
-            return Err(run_error(AgentRunError::InvalidRequest));
+            return Err(run_error(AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::TransitionClockRegressed,
+            }));
         }
         self.check_permit(&current, permit.as_ref())?;
         if !self.runner.supports_isolation(current.run.required_isolation) {
@@ -2040,7 +2058,9 @@ impl RunLifecycle {
             || context.worktree_handle.common_repository_path()
                 != permit.grant().common_repository_path()
         {
-            return Err(run_error(AgentRunError::InvalidRequest));
+            return Err(run_error(AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::LaunchContextMismatch,
+            }));
         }
         if context.worktree.repository_id != current.run.repository_id {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
@@ -2623,14 +2643,18 @@ impl RunLifecycle {
             return Ok(current);
         }
         if stop.run_id != run_id || stop.attempt != current.run.attempt {
-            return Err(run_error(AgentRunError::InvalidRequest));
+            return Err(run_error(AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::StopReportMismatch,
+            }));
         }
         if !stop.confirmed() || !stop.publication_settled {
             return Err(stop_unconfirmed(run_id));
         }
         self.check_terminal_permit(&current, scope.permit.as_ref())?;
         if now_ms < current.run.updated_at_ms {
-            return Err(run_error(AgentRunError::InvalidRequest));
+            return Err(run_error(AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::TransitionClockRegressed,
+            }));
         }
         let identity = self.worktree_identity(&current)?;
         let inspection = self
@@ -3218,7 +3242,9 @@ impl RunLifecycle {
                         micro_vm_refusal: None,
                     })
                 } else {
-                    run_error(AgentRunError::InvalidRequest)
+                    run_error(AgentRunError::InvalidRequest {
+                        site: InvalidRequestSite::RunHandleMismatch,
+                    })
                 };
                 let _sent = sender.send(Err(error));
                 if !confirmed {
@@ -3344,7 +3370,9 @@ impl RunLifecycle {
             || record.run.attempt != handle.attempt
             || !self.runner.supports_isolation(handle.isolation())
         {
-            return Err(run_error(AgentRunError::InvalidRequest));
+            return Err(run_error(AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::RunHandleMismatch,
+            }));
         }
         Ok(())
     }

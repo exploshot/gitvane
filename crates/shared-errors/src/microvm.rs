@@ -494,7 +494,7 @@ impl HostFailureCause {
             crate::Error::AgentRun { reason: crate::AgentRunError::WorktreeChanged { .. } } => {
                 HostFailureSource::WorktreeChanged
             }
-            crate::Error::AgentRun { reason: crate::AgentRunError::InvalidRequest } => {
+            crate::Error::AgentRun { reason: crate::AgentRunError::InvalidRequest { .. } } => {
                 HostFailureSource::InvalidRequest
             }
             crate::Error::Repo { operation, .. } => {

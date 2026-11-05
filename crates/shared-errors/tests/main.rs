@@ -6,6 +6,8 @@ mod agent_run;
 mod agent_tooling;
 #[path = "code.rs"]
 mod code;
+#[path = "invalid_request_site.rs"]
+mod invalid_request_site;
 #[path = "lease_settlement.rs"]
 mod lease_settlement;
 #[path = "microvm.rs"]

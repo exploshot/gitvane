@@ -53,13 +53,13 @@ def harness_source(path, scratch):
 static uint64_t expected_snapshot_bytes;
 static uint8_t expected_snapshot_digest[MOUNT_SHA256_BYTES];
 static uint64_t snapshot_bytes;
-static uint64_t snapshot_pending;
-static uint64_t snapshot_peak;
+static uint64_t snapshot_bytes_since_advice;
+static uint64_t snapshot_max_bytes_between_advice;
 static uint64_t snapshot_synced;
-static uint64_t input_pending;
-static uint64_t input_peak;
-static uint64_t input_reclaims;
-static uint64_t snapshot_reclaims;
+static uint64_t input_bytes_since_advice;
+static uint64_t input_max_bytes_between_advice;
+static uint64_t input_advice_calls;
+static uint64_t snapshot_advice_calls;
 static uint64_t sync_calls;
 static const char *failure;
 static uint64_t grow_bytes;
@@ -71,8 +71,10 @@ static ssize_t tracked_read(int file, void *buffer, size_t length)
     }
     ssize_t count = read(file, buffer, length);
     if (count > 0) {
-        input_pending += (uint64_t)count;
-        if (input_pending > input_peak) { input_peak = input_pending; }
+        input_bytes_since_advice += (uint64_t)count;
+        if (input_bytes_since_advice > input_max_bytes_between_advice) {
+            input_max_bytes_between_advice = input_bytes_since_advice;
+        }
     }
     return count;
 }
@@ -83,8 +85,10 @@ static ssize_t tracked_write(int file, const void *buffer, size_t length)
     ssize_t count = write(file, buffer, length);
     if (count > 0) {
         snapshot_bytes += (uint64_t)count;
-        snapshot_pending += (uint64_t)count;
-        if (snapshot_pending > snapshot_peak) { snapshot_peak = snapshot_pending; }
+        snapshot_bytes_since_advice += (uint64_t)count;
+        if (snapshot_bytes_since_advice > snapshot_max_bytes_between_advice) {
+            snapshot_max_bytes_between_advice = snapshot_bytes_since_advice;
+        }
     }
     return count;
 }
@@ -111,14 +115,14 @@ static int tracked_fadvise(int file, off_t offset, off_t length, int advice)
         if (snapshot_synced != snapshot_bytes || offset != 0 || length != 0) {
             return EINVAL;
         }
-        snapshot_pending = 0;
-        snapshot_reclaims++;
+        snapshot_bytes_since_advice = 0;
+        snapshot_advice_calls++;
     } else {
         if (offset != 0 || length != 0) {
             return EINVAL;
         }
-        input_pending = 0;
-        input_reclaims++;
+        input_bytes_since_advice = 0;
+        input_advice_calls++;
     }
     return 0;
 }
@@ -158,7 +162,7 @@ static int fake_mount(const char *source, const char *target,
             && fstatfs(snapshot, &filesystem_info) == 0
             && filesystem_info.f_type != TMPFS_MAGIC
             && filesystem_info.f_type != RAMFS_MAGIC
-            && snapshot_pending == 0 && input_pending == 0;
+            && snapshot_bytes_since_advice == 0 && input_bytes_since_advice == 0;
         struct mount_sha256_state hash;
         mount_sha256_init(&hash);
         uint8_t buffer[BUNDLE_COPY_BYTES];
@@ -223,12 +227,15 @@ int main(int argc, char **argv)
     int result = protect_staged_conflict_bundle(&task,
         staged_conflict_bundle_file(), &actual_bundle_bytes, actual_bundle_sha256);
     fprintf(stderr, "{\"status\":%d,\"bytes\":%llu,\"mounts\":%d,"
-        "\"copied\":%llu,\"snapshot_peak\":%llu,\"input_peak\":%llu,"
-        "\"snapshot_reclaims\":%llu,\"input_reclaims\":%llu,\"syncs\":%llu,"
+        "\"copied\":%llu,\"snapshot_max_bytes_between_advice\":%llu,"
+        "\"input_max_bytes_between_advice\":%llu,"
+        "\"snapshot_advice_calls\":%llu,\"input_advice_calls\":%llu,\"syncs\":%llu,"
         "\"digest\":\"", result, (unsigned long long)actual_bundle_bytes, mount_calls,
-        (unsigned long long)snapshot_bytes, (unsigned long long)snapshot_peak,
-        (unsigned long long)input_peak, (unsigned long long)snapshot_reclaims,
-        (unsigned long long)input_reclaims, (unsigned long long)sync_calls);
+        (unsigned long long)snapshot_bytes,
+        (unsigned long long)snapshot_max_bytes_between_advice,
+        (unsigned long long)input_max_bytes_between_advice,
+        (unsigned long long)snapshot_advice_calls,
+        (unsigned long long)input_advice_calls, (unsigned long long)sync_calls);
     for (size_t index = 0; index < MOUNT_SHA256_BYTES; index++) {
         fprintf(stderr, "%02x", actual_bundle_sha256[index]);
     }

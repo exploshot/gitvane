@@ -184,11 +184,11 @@ class GuestBundleProtectionTests(unittest.TestCase):
         self.assertEqual(length, len(result.stdout) - 4)
         self.assertEqual(result.stdout[4:8], expected_frame)
         metrics = json.loads(result.stderr)
-        self.assertLessEqual(metrics['snapshot_peak'], COPY_BYTES)
-        self.assertLessEqual(metrics['input_peak'], COPY_BYTES)
+        self.assertLessEqual(metrics['snapshot_max_bytes_between_advice'], COPY_BYTES)
+        self.assertLessEqual(metrics['input_max_bytes_between_advice'], COPY_BYTES)
         return result.stdout[4:], metrics
 
-    def test_bundles_above_32_mib_have_bounded_streaming_digest_verification(self):
+    def test_bundles_above_32_mib_verify_digest_and_issue_advice_after_each_copy(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as directory:
             scratch = Path(directory)
             path = scratch / '.gitvane-conflict-bundle.json'
@@ -205,11 +205,11 @@ class GuestBundleProtectionTests(unittest.TestCase):
                     self.assertEqual(metrics['copied'], size)
                     self.assertEqual(metrics['digest'], digest.hex())
                     self.assertEqual(metrics['mounts'], 2)
-                    self.assertGreater(metrics['snapshot_reclaims'], OLD_BUNDLE_CAP_BYTES // COPY_BYTES)
-                    self.assertEqual(metrics['snapshot_reclaims'], metrics['syncs'])
-                    self.assertEqual(metrics['input_reclaims'], metrics['syncs'])
-                    self.assertEqual(metrics['snapshot_peak'], COPY_BYTES)
-                    self.assertEqual(metrics['input_peak'], COPY_BYTES)
+                    self.assertGreater(metrics['snapshot_advice_calls'], OLD_BUNDLE_CAP_BYTES // COPY_BYTES)
+                    self.assertEqual(metrics['snapshot_advice_calls'], metrics['syncs'])
+                    self.assertEqual(metrics['input_advice_calls'], metrics['syncs'])
+                    self.assertEqual(metrics['snapshot_max_bytes_between_advice'], COPY_BYTES)
+                    self.assertEqual(metrics['input_max_bytes_between_advice'], COPY_BYTES)
             self.assertGreaterEqual(checked, 2)
 
     def test_corrupted_large_staged_bundle_returns_actual_digest_in_guest_refusal(self):
@@ -279,9 +279,9 @@ class GuestBundleProtectionTests(unittest.TestCase):
             _, metrics = self.assert_delivery(
                 program, request_for(size, digest), b'ACK1', failure='short-read',
             )
-            self.assertGreaterEqual(metrics['input_reclaims'], 24)
-            self.assertEqual(metrics['input_reclaims'], metrics['snapshot_reclaims'])
-            self.assertEqual(metrics['input_peak'], COPY_BYTES // 8 + 1)
+            self.assertGreaterEqual(metrics['input_advice_calls'], 24)
+            self.assertEqual(metrics['input_advice_calls'], metrics['snapshot_advice_calls'])
+            self.assertEqual(metrics['input_max_bytes_between_advice'], COPY_BYTES // 8 + 1)
             self.assertEqual(metrics['digest'], digest.hex())
 
     @unittest.skipUnless(os.geteuid() == 0, 'device alias capability regression requires root')

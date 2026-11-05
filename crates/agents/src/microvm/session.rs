@@ -2663,6 +2663,37 @@ impl MicroVmSession {
 
     pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
         let request = task_protocol::encode_request(task)?;
+        self.run_guest_task_request(
+            request,
+            task.limits().max_runtime,
+            None,
+            GuestStdinMode::Interactive,
+        )
+        .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn run_guest_cli_for_test(
+        &self,
+        command: &GuestCommandSpec,
+    ) -> Result<GuestTaskResult> {
+        let (request, descriptor) = self.prepare_cli_request(command, false).await?;
+        self.run_guest_task_request(
+            request,
+            self.inner.limits.runtime,
+            descriptor,
+            command.stdin_mode,
+        )
+        .await
+    }
+
+    async fn run_guest_task_request(
+        &self,
+        request: Vec<u8>,
+        runtime: Duration,
+        bundle_descriptor: Option<crate::conflict_delivery::ConflictBundleFile>,
+        stdin_mode: GuestStdinMode,
+    ) -> Result<GuestTaskResult> {
         let traffic = Arc::clone(&self.inner.traffic_lock).lock_owned().await;
         if self.inner.stopping.load(Ordering::Acquire)
             || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
@@ -2676,7 +2707,7 @@ impl MicroVmSession {
         let backend = Arc::clone(&self.inner.backend);
         let flight_inner = Arc::clone(&self.inner);
         let id = self.inner.description.session_id.clone();
-        let deadline = task.limits().max_runtime.saturating_add(task_protocol::FRAME_DRAIN);
+        let deadline = runtime.saturating_add(task_protocol::FRAME_DRAIN);
         let flight_id = id.clone();
         let flight = tokio::spawn(async move {
             let connect_id = id.clone();
@@ -2687,11 +2718,17 @@ impl MicroVmSession {
             let mut cancel_stream =
                 stream.try_clone_stream().map_err(|_| failed(MicroVmStage::Stream, &id))?;
             let task_id = id.clone();
+            let worker_inner = Arc::clone(&flight_inner);
             let mut worker = tokio::task::spawn_blocking(move || {
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
-                let mut protocol = GuestTaskProtocol::new();
+                let mut protocol =
+                    GuestTaskProtocol::new().with_bundle_descriptor(bundle_descriptor);
                 let end = Instant::now() + deadline;
                 protocol.acknowledge_until(&mut stream, end)?;
+                if stdin_mode == GuestStdinMode::ClosedAfterPayload {
+                    worker_inner.services.transport.close_stdin(worker_inner.next_sequence()?)?;
+                    worker_inner.stdin_closed.store(true, Ordering::Release);
+                }
                 let mut stdout = Vec::new();
                 let mut stderr = Vec::new();
                 loop {
@@ -3017,6 +3054,16 @@ impl MicroVmSession {
         command: &GuestCommandSpec,
         environment_overlay: bool,
     ) -> Result<()> {
+        let (request, bundle_descriptor) =
+            self.prepare_cli_request(command, environment_overlay).await?;
+        self.launch_guest_request(request, command.stdin_mode, bundle_descriptor).await
+    }
+
+    async fn prepare_cli_request(
+        &self,
+        command: &GuestCommandSpec,
+        environment_overlay: bool,
+    ) -> Result<(Vec<u8>, Option<crate::conflict_delivery::ConflictBundleFile>)> {
         let bundle_descriptor =
             crate::conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
         let request = {
@@ -3050,7 +3097,7 @@ impl MicroVmSession {
             )?;
             request
         };
-        self.launch_guest_request(request, command.stdin_mode, bundle_descriptor).await
+        Ok((request, bundle_descriptor))
     }
 
     async fn launch_guest_request(

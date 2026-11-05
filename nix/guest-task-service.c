@@ -2444,6 +2444,25 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (!task->agent_overlay) { close(channel); }
         close(input_channel);
         close(input[1]); close(standard[0]); close(error[0]);
+        struct rlimit process_limit = {
+            .rlim_cur = task->max_processes, .rlim_max = task->max_processes
+        };
+        char membership[TASK_CGROUP_PATH_BYTES];
+        int membership_length = snprintf(membership, sizeof(membership),
+            "%s/cgroup.procs", cgroup);
+        int member = membership_length > 0
+            && (size_t)membership_length < sizeof(membership)
+            ? open(membership, O_WRONLY | O_CLOEXEC) : -1;
+        char pid_text[32];
+        int pid_length = snprintf(pid_text, sizeof(pid_text), "%ld", (long)getpid());
+        int joined = member >= 0 && pid_length > 0
+            && (size_t)pid_length < sizeof(pid_text)
+            && write(member, pid_text, (size_t)pid_length) == pid_length;
+        if (member >= 0) { close(member); }
+        if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0) {
+            dprintf(diagnostic, "gitvane-service: task process setup errno %d\n", errno);
+            _exit(126);
+        }
         int bundle_file = task->agent_overlay
             ? staged_conflict_bundle_file() : STAGED_BUNDLE_MISSING;
         if (task->agent_overlay
@@ -2480,25 +2499,6 @@ static int execute(int channel, const struct task *task, int input_channel)
                     ack_started_ms + ack_timeout_ms);
                 close(channel);
             }
-            _exit(126);
-        }
-        struct rlimit process_limit = {
-            .rlim_cur = task->max_processes, .rlim_max = task->max_processes
-        };
-        char membership[TASK_CGROUP_PATH_BYTES];
-        int membership_length = snprintf(membership, sizeof(membership),
-            "%s/cgroup.procs", cgroup);
-        int member = membership_length > 0
-            && (size_t)membership_length < sizeof(membership)
-            ? open(membership, O_WRONLY | O_CLOEXEC) : -1;
-        char pid_text[32];
-        int pid_length = snprintf(pid_text, sizeof(pid_text), "%ld", (long)getpid());
-        int joined = member >= 0 && pid_length > 0
-            && (size_t)pid_length < sizeof(pid_text)
-            && write(member, pid_text, (size_t)pid_length) == pid_length;
-        if (member >= 0) { close(member); }
-        if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0) {
-            dprintf(diagnostic, "gitvane-service: task process setup errno %d\n", errno);
             _exit(126);
         }
         if (task->preview && prepare_preview_workspace() != 0) { _exit(126); }

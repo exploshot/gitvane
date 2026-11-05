@@ -1826,10 +1826,15 @@ fn cli_launch_verifies_the_staged_bundle_before_guest_handoff() {
         .split_once("async fn launch_guest_request(")
         .expect("guest handoff entry point")
         .0;
-    let stage = launch.find("stage_for_launch(").expect("stage call");
-    let verify = launch.find("verify_staged_for_launch(").expect("verify call");
+    let prepare = launch.find("prepare_cli_request(").expect("preparation call");
     let handoff = launch.find("launch_guest_request(").expect("handoff call");
-    assert!(stage < verify && verify < handoff);
+    assert!(prepare < handoff);
+    let preparation =
+        launch.split_once("async fn prepare_cli_request(").expect("shared CLI preparation").1;
+    let stage = preparation.find("stage_for_launch(").expect("stage call");
+    let verify = preparation.find("verify_staged_for_launch(").expect("verify call");
+    let prepared = preparation.find("Ok((request, bundle_descriptor))").expect("prepared request");
+    assert!(stage < verify && verify < prepared);
 }
 
 #[test]

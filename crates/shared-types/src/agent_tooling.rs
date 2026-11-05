@@ -392,8 +392,11 @@ fn credential_assignment_cut(line: &str) -> Option<usize> {
     None
 }
 
-fn credential_flag_start(previous: Option<char>, ch: char) -> bool {
-    ch == '-' && previous != Some('-')
+fn credential_flag_start(previous: Option<char>, suffix: &str) -> bool {
+    suffix.starts_with('-')
+        && previous != Some('-')
+        && (suffix.starts_with("--")
+            || !previous.is_some_and(|ch| ch.is_alphanumeric() || ch == '_'))
 }
 
 fn credential_flag_cut(line: &str) -> Option<usize> {
@@ -401,8 +404,8 @@ fn credential_flag_cut(line: &str) -> Option<usize> {
         let mut previous = None;
         let starts: Vec<usize> = token
             .char_indices()
-            .filter(|&(_, ch)| {
-                let start = credential_flag_start(previous, ch);
+            .filter(|&(index, ch)| {
+                let start = credential_flag_start(previous, &token[index..]);
                 previous = Some(ch);
                 start
             })

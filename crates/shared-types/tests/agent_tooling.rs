@@ -391,6 +391,12 @@ fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
         ("run path=src/lib.rs", true),
         ("run --pattern=main", true),
         ("run --jwtcodec=plain", true),
+        ("base-tail", true),
+        ("head-tail", true),
+        ("run --keyboard=base-tail", true),
+        ("run (-tx)", false),
+        ("run command;-tx", false),
+        ("prefix--token=secret-value", false),
     ];
     assert!(
         cases.len()

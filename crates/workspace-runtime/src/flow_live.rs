@@ -114,8 +114,8 @@ fn author_released(run: &AgentRun) -> bool {
 }
 
 pub fn idle_without_result(run_id: AgentRunId) -> Error {
-    Error::Flow {
-        reason: FlowRejection::AgentRunFailed {
+    Error::AgentRun {
+        reason: AgentRunError::RunFailed {
             run_id: run_id.to_hex(),
             failure: AUTHOR_IDLE_WITHOUT_RESULT.to_owned(),
         },
@@ -333,8 +333,8 @@ pub async fn persisted_failed_run_error(
         failure.push_str(GUEST_TAIL_LABEL);
         failure.push_str(&safe_guest_tail(&chunk.bytes));
     }
-    Ok(Error::Flow {
-        reason: FlowRejection::AgentRunFailed { run_id: run.run_id.to_hex(), failure },
+    Ok(Error::AgentRun {
+        reason: AgentRunError::RunFailed { run_id: run.run_id.to_hex(), failure },
     })
 }
 
@@ -806,13 +806,13 @@ impl LiveFlowRunner {
                 error @ Error::AgentRun {
                     reason:
                         AgentRunError::NoOutput { .. }
+                        | AgentRunError::RunFailed { .. }
                         | AgentRunError::OutputInvalid { .. }
                         | AgentRunError::OutputTerminalMissing { .. }
                         | AgentRunError::ArtifactReferenceRequired { .. },
                 },
             )
-            | Err(error @ Error::AgentHistory { .. })
-            | Err(error @ Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }) => {
+            | Err(error @ Error::AgentHistory { .. }) => {
                 let run = self.runs.get(run_id).await?;
                 if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
                     return Err(self.failed_run_error(&run).await?);
@@ -1120,7 +1120,7 @@ impl LiveFlowRunner {
                 Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                     return Err(error.clone());
                 }
-                Err(error @ Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }) => {
+                Err(error @ Error::AgentRun { reason: AgentRunError::RunFailed { .. } }) => {
                     Err(error.clone())
                 }
                 _ => Ok(()),

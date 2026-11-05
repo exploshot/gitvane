@@ -3,7 +3,7 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, FlowRejection, Result};
+use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
     MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
@@ -61,22 +61,7 @@ pub fn admission_unavailability(
 }
 
 pub fn agent_run_failed(run: &AgentRun) -> Result<Error> {
-    let recorded = run.failure.as_ref().ok_or_else(unrecorded_failure)?;
-    let failure = serde_json::to_value(recorded).map_err(|_| unrecorded_failure())?;
-    let failure = match failure {
-        serde_json::Value::String(code) => code,
-        serde_json::Value::Object(fields) if fields.len() == 1 => {
-            fields.into_iter().map(|(code, _)| code).next().ok_or_else(unrecorded_failure)?
-        }
-        _ => return Err(unrecorded_failure()),
-    };
-    Ok(Error::Flow {
-        reason: FlowRejection::AgentRunFailed { run_id: run.run_id.to_hex(), failure },
-    })
-}
-
-fn unrecorded_failure() -> Error {
-    Error::Flow { reason: FlowRejection::ExecutionUnavailable }
+    crate::flow_live::failed_run_error(run)
 }
 
 impl LocalReviewer for RunServices {

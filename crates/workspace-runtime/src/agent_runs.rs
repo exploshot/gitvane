@@ -830,12 +830,18 @@ async fn failure_artifacts(
             },
         );
     }
-    let output_cause = slot
-        .value
-        .lock()
-        .await
-        .as_ref()
-        .and_then(|value| value.as_ref().err().map(|error| error.to_string().into_bytes()));
+    let output_cause = slot.value.lock().await.as_ref().and_then(|value| {
+        value.as_ref().err().and_then(|error| match error.root_cause() {
+            Error::AgentRun {
+                reason:
+                    AgentRunError::NoOutput { .. }
+                    | AgentRunError::OutputInvalid { .. }
+                    | AgentRunError::OutputTerminalMissing { .. }
+                    | AgentRunError::ArtifactReferenceRequired { .. },
+            } => None,
+            _ => Some(error.to_string().into_bytes()),
+        })
+    });
     if let Some(cause) = output_cause {
         let output = bounded_failed_output(run_id, &[], &cause, 0, true, false, false)?;
         push_changed_failure_artifact(
@@ -1750,7 +1756,7 @@ impl RunServices {
         &self,
         current: &AgentRunRecord,
         entry: &LiveRun,
-        failure: RunFailure,
+        mut failure: RunFailure,
     ) -> Result<AgentRunRecord> {
         let intent = if current.run.state == RunState::RecoveryBlocked {
             if current.run.failure.as_ref() != Some(&failure) {
@@ -1759,13 +1765,27 @@ impl RunServices {
             current.clone()
         } else {
             for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-                let artifacts = failure_artifacts(
+                let artifacts = match failure_artifacts(
                     &entry.output_slot,
                     entry.handle.as_ref(),
                     current.run.run_id,
                     &HashMap::new(),
                 )
-                .await?;
+                .await
+                {
+                    Ok(artifacts) => artifacts,
+                    Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+                        if !matches!(
+                            failure,
+                            RunFailure::OutputInvalid { .. }
+                                | RunFailure::RunnerHostRejected { .. }
+                        ) {
+                            failure = RunFailure::OutputInvalid { cause };
+                        }
+                        None
+                    }
+                    Err(error) => return Err(error),
+                };
                 match self
                     .terminal_transition_with_artifacts(
                         current,
@@ -1932,6 +1952,7 @@ impl RunServices {
                 | RunFailure::RunnerHostRejected { .. }
                 | RunFailure::RunnerExitCode { .. }
                 | RunFailure::RunnerFailed
+                | RunFailure::OutputInvalid { .. }
                 | RunFailure::EgressSocketStalled
                 | RunFailure::InboxProtocolRejected),
             ) = current.run.failure.as_ref()
@@ -5756,6 +5777,17 @@ impl RunServices {
                     return Err(persistence());
                 }
             }
+            if let Some(Ok(output)) = value.as_ref()
+                && let Some(root) = &slot.artifact_root
+                && output.terminal() == RunTerminal::Failed
+            {
+                let history = AgentHistoryService::new(Arc::clone(&self.store), root.clone());
+                if let Some(persisted) = history.run_output_text(run_id).await?
+                    && persisted != output.text().as_str()
+                {
+                    return Err(persistence());
+                }
+            }
             if !retained {
                 self.store.consume_agent_run_unread_output(run_id).await?;
             }
@@ -5817,6 +5849,11 @@ impl RunServices {
         drop(_dispatch);
         let no_output = || run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() });
         let Some(root) = self.history_root.clone() else {
+            if matches!(run.state, RunState::Completed | RunState::Cancelled) {
+                return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                    run_id: run_id.to_hex(),
+                }));
+            }
             return Err(no_output());
         };
         let history = AgentHistoryService::new(Arc::clone(&self.store), root);
@@ -5825,14 +5862,25 @@ impl RunServices {
             format!("{RELAY_TRANSPORT_ARTIFACT_KIND}-{}", run.attempt.value()),
             format!("{GUEST_OUTPUT_CAUSE_ARTIFACT_KIND}-{}", run.attempt.value()),
         ];
+        let final_kinds =
+            kinds.each_ref().map(|kind| format!("{kind}{FINAL_TAIL_ARTIFACT_SUFFIX}"));
         let mut candidates = vec![None; kinds.len()];
+        let mut final_candidates = vec![None; final_kinds.len()];
         let mut cursor = None;
         loop {
             let detail = history.detail(run_id, None, cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for artifact in detail.artifacts {
-                if let Some(index) = kinds.iter().position(|kind| artifact.kind == *kind)
-                    && candidates[index].replace(artifact).is_some()
-                {
+                let previous =
+                    if let Some(index) = kinds.iter().position(|kind| artifact.kind == *kind) {
+                        candidates[index].replace(artifact)
+                    } else if let Some(index) =
+                        final_kinds.iter().position(|kind| artifact.kind == *kind)
+                    {
+                        final_candidates[index].replace(artifact)
+                    } else {
+                        continue;
+                    };
+                if previous.is_some() {
                     return Err(persistence());
                 }
             }
@@ -5845,7 +5893,13 @@ impl RunServices {
         if let Some(output) = history.run_output_text(run_id).await? {
             text = output;
         }
-        for artifact in candidates.into_iter().flatten() {
+        for (final_artifact, artifact) in final_candidates.into_iter().zip(candidates) {
+            let Some(artifact) = final_artifact.or(artifact) else {
+                continue;
+            };
+            if !text.is_empty() && artifact.kind.starts_with(CLI_STDERR_ARTIFACT_KIND) {
+                continue;
+            }
             if artifact.size_bytes > u64::from(RUN_OUTPUT_ARTIFACT_READ_BYTES) {
                 return Err(persistence());
             }
@@ -8186,6 +8240,8 @@ async fn validate_runner_output_until_stop(
     let mut cli_records = CliRecordBuffer::new();
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
+    #[cfg(feature = "test-support")]
+    let mut diagnostic_gate = capture.diagnostic_gate;
     let mut interrupted = false;
     let terminal = loop {
         let next = if let Some((stop_flag, stop_notify)) = stop_output {
@@ -8269,7 +8325,7 @@ async fn validate_runner_output_until_stop(
                             *signal.diagnostic.lock().await = Some(diagnostic);
                             signal.diagnostic_notify.notify_waiters();
                             #[cfg(feature = "test-support")]
-                            if let Some(gate) = capture.diagnostic_gate {
+                            if let Some(gate) = diagnostic_gate.take() {
                                 gate.reached.notify_one();
                                 gate.release.notified().await;
                             }

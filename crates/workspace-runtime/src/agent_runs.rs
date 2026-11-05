@@ -1535,6 +1535,7 @@ impl RunServices {
             }
             None => transition_record_async(self.store.as_ref(), current, transition).await?,
         };
+        self.settlement_notify.notify_waiters();
         #[cfg(feature = "test-support")]
         self.state_notify.notify_waiters();
         Ok(run)
@@ -3228,7 +3229,8 @@ impl RunServices {
 
     #[cfg(feature = "test-support")]
     pub async fn drain_queued_for_test(&self) -> Result<()> {
-        self.drain_queue().await.map(|_| ())
+        let _dispatch = self.dispatch_lock.lock().await;
+        Box::pin(self.drain_queue_locked(None)).await.map(|_| ())
     }
 
     #[cfg(feature = "test-support")]
@@ -4790,7 +4792,7 @@ impl RunServices {
                                 Ok(()) => services.settle_terminal(&current, entry, now).await,
                                 Err(error) => {
                                     eprintln!("agent run terminal observation failed: {error}");
-                                    lifecycle
+                                    let blocked = lifecycle
                                         .block_terminal_observation(
                                             run_id,
                                             current.run.revision,
@@ -4798,7 +4800,9 @@ impl RunServices {
                                             entry.handle.as_ref(),
                                             now,
                                         )
-                                        .await
+                                        .await;
+                                    services.settlement_notify.notify_waiters();
+                                    blocked
                                 }
                             },
                         }
@@ -5664,7 +5668,13 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
+        let mut failure_settlement_deadline = None;
+        let stop_unconfirmed =
+            || run_error(AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() });
         loop {
+            let settled = self.settlement_notify.notified();
+            tokio::pin!(settled);
+            settled.as_mut().enable();
             let notified = slot.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
@@ -5692,7 +5702,8 @@ impl RunServices {
             }
             drop(value);
             let _dispatch = self.dispatch_lock.lock().await;
-            let current_state = self.store.get_agent_run(run_id).await?.run.state;
+            let current_run = self.store.get_agent_run(run_id).await?.run;
+            let current_state = current_run.state;
             let mut value = slot.value.lock().await;
             if value.is_none() {
                 if slot.consumed.load(Ordering::Acquire) {
@@ -5720,6 +5731,25 @@ impl RunServices {
                 drop(value);
                 drop(_dispatch);
                 return self.read_retained_output_or_reference(run_id).await;
+            }
+            if !retained
+                && matches!(value.as_ref(), Some(Err(_)))
+                && matches!(current_state, RunState::Running | RunState::RecoveryBlocked)
+            {
+                drop(value);
+                drop(_dispatch);
+                if current_run.failure == Some(RunFailure::StopUnconfirmed)
+                    || self.terminal_recovery.lock().await.contains_key(&run_id)
+                {
+                    return Err(stop_unconfirmed());
+                }
+                let deadline = failure_settlement_deadline.get_or_insert_with(|| {
+                    tokio::time::Instant::now() + INBOX_OUTPUT_SETTLEMENT_TIMEOUT
+                });
+                tokio::time::timeout_at(*deadline, settled)
+                    .await
+                    .map_err(|_| stop_unconfirmed())?;
+                continue;
             }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root

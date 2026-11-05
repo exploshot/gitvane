@@ -37,6 +37,7 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
+const CLI_FAILURE_EXIT_CODE: i32 = 2;
 const STATE_COUNT: usize = 12;
 const EVENT_COUNT: usize = 16;
 const LEGAL_COUNT: usize = 43;
@@ -1373,6 +1374,44 @@ async fn prepare_requires_a_live_publication_before_cas() {
     assert_eq!(prepared.run.state, RunState::Preparing);
     assert_eq!(prepared.lease_fence, Some(FIRST_FENCE));
     assert_eq!(prepared.run.attempt.value(), 1);
+}
+
+#[test]
+fn cli_exit_failure_records_guest_exit_before_recovery_finishes() {
+    let mut running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    running.run.required_isolation = IsolationClass::MicroVm;
+    running.run.actual_isolation = Some(IsolationClass::MicroVm);
+    let failure = RunFailure::AgentCliExited {
+        code: CLI_FAILURE_EXIT_CODE,
+        diagnostic: None,
+        stderr_tail: None,
+        relay_reason: None,
+    };
+    let (direct, direct_step) =
+        apply_run_transition(&running, &RunTransition::Failed(failure.clone()), NEXT_TIME)
+            .expect("direct guest failure");
+    assert_eq!(direct.run.state, RunState::Failed);
+    assert_eq!(direct.run.failure, Some(failure.clone()));
+    assert_eq!(direct_step.kind, RunStepKind::GuestExit);
+    assert_eq!(direct_step.failure, Some(failure.clone()));
+    let (blocked, exit_step) =
+        apply_run_transition(&running, &RunTransition::RecoveryBlocked(failure.clone()), NEXT_TIME)
+            .expect("guest exit pending recovery");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(failure.clone()));
+    assert_eq!(exit_step.kind, RunStepKind::GuestExit);
+    assert_eq!(exit_step.failure, Some(failure.clone()));
+    assert_eq!(blocked.lease_fence, running.lease_fence);
+    assert_eq!(blocked.ended_at_ms, None);
+    let (failed, recovery_step) =
+        apply_run_transition(&blocked, &RunTransition::Failed(failure.clone()), NEXT_TIME)
+            .expect("confirmed recovery");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.failure, Some(failure.clone()));
+    assert_eq!(recovery_step.kind, RunStepKind::Reconcile);
+    assert_eq!(recovery_step.failure, Some(failure));
+    assert!(recovery_step.sequence > exit_step.sequence);
+    assert_eq!(failed.ended_at_ms, Some(NEXT_TIME));
 }
 
 #[test]

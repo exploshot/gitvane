@@ -7459,6 +7459,7 @@ async fn runner_liveness_error_keeps_terminal_observation_failure() {
     let fixture = fixture_with_launch(launch).await;
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let read_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     let attempts = Arc::new(AtomicUsize::new(0));
     let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
@@ -7468,6 +7469,7 @@ async fn runner_liveness_error_keeps_terminal_observation_failure() {
         .with_mcp_host(host)
         .with_bus(bus)
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
+        .with_output_gates_for_test(None, Some(Arc::clone(&read_gate)))
         .with_runner_for_test(Arc::new(DoorbellRunner {
             revisions,
             send_failure: Some(DoorbellFailure::Permanent(Arc::clone(&attempts))),
@@ -7485,11 +7487,29 @@ async fn runner_liveness_error_keeps_terminal_observation_failure() {
     tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
         .await
         .expect("inbox observer startup");
+    let reader = services.clone();
+    let mut pending_read =
+        tokio::spawn(async move { reader.read_validated_output(running.run_id).await });
+    tokio::time::timeout(LIVE_STATE_DEADLINE, read_gate.reached.notified())
+        .await
+        .expect("selected running output");
+    read_gate.release.notify_one();
+    assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, &mut pending_read).await.is_err());
     status.send_replace(RunnerLiveness::Unknown);
     gate.release.notify_one();
     let blocked = wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
     assert_eq!(blocked.failure, Some(RunFailure::StopUnconfirmed));
     assert_eq!(attempts.load(Ordering::Acquire), 0);
+    let error = tokio::time::timeout(LIVE_STATE_DEADLINE, pending_read)
+        .await
+        .expect("unconfirmed output deadline")
+        .expect("output task")
+        .expect_err("unconfirmed guest output");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id } }
+            if run_id == running.run_id.to_hex()
+    ));
 }
 
 #[tokio::test]
@@ -8255,13 +8275,21 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 assert_eq!(output.text().as_str(), expected_output.as_str());
                 assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             } else {
-                assert_retained_output_cause(
-                    result.expect("retained output cause"),
-                    AgentRunError::NoOutput { run_id: running.run_id.to_hex() },
-                );
+                let reason = if expect_corrupt_output {
+                    AgentRunError::OutputInvalid {
+                        run_id: running.run_id.to_hex(),
+                        cause: Box::new(AgentRunOutputInvalidCause::GuestOutputTruncated {
+                            dropped_bytes: CORRUPT_OUTPUT_DROPPED_BYTES,
+                        }),
+                    }
+                } else {
+                    assert!(expect_no_output);
+                    AgentRunError::NoOutput { run_id: running.run_id.to_hex() }
+                };
+                assert_retained_output_cause(result.expect("retained output cause"), reason);
             }
         }
-        if expect_no_output && !read_while_running {
+        if expect_no_output {
             let output = services
                 .read_validated_output(running.run_id)
                 .await

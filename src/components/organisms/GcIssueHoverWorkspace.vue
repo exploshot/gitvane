@@ -12,7 +12,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference, IssueHoverTarget } from '@/composables/useIssueHovercard'
-import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { ISSUE_HOVER, ISSUE_HOVER_COPY, ISSUE_PREFETCH_ROOT_SELECTOR } from '@/constants/issueHover'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { useIssueHoverStore } from '@/stores/issueHover'
@@ -221,6 +221,14 @@ const elementReferences = new Map<HTMLElement, IssueHoverReference>()
 const visibleElements = new Set<HTMLElement>()
 const prefetchedKeys = new Set<string>()
 let visibilityObserver: IntersectionObserver | null = null
+let viewportObserver: IntersectionObserver | null = null
+const elementViewports = new Map<HTMLElement, HTMLElement>()
+const viewports = new Map<HTMLElement, {
+  observer: IntersectionObserver
+  elements: Set<HTMLElement>
+  intersecting: Set<HTMLElement>
+  visible: boolean
+}>()
 let prefetchTimer: ReturnType<typeof setTimeout> | null = null
 let prefetchTask: number | null = null
 let activeWarmRequest: string | null = null
@@ -350,10 +358,64 @@ function schedulePrefetch(): void {
     })) schedulePrefetch()
   }, ISSUE_HOVER.delayMs)
 }
+function setVisible(element: HTMLElement, visible: boolean): boolean {
+  if (visible === visibleElements.has(element)) return false
+  if (visible) visibleElements.add(element)
+  else visibleElements.delete(element)
+  return true
+}
+function observeReference(element: HTMLElement): void {
+  if (content.value === null || visibilityObserver === null || viewportObserver === null) return
+  const root = element.closest<HTMLElement>(ISSUE_PREFETCH_ROOT_SELECTOR)
+  if (root === null || !content.value.contains(root)) {
+    visibilityObserver.observe(element)
+    return
+  }
+  let viewport = viewports.get(root)
+  if (viewport === undefined) {
+    const observer = new IntersectionObserver((entries, observer) => {
+      const current = viewports.get(root)
+      if (disposed || current?.observer !== observer) return
+      let changed = false
+      for (const entry of entries) {
+        if (!(entry.target instanceof HTMLElement) || !current.elements.has(entry.target)) continue
+        const intersecting = entry.isIntersecting && entry.intersectionRatio > 0
+        if (intersecting) current.intersecting.add(entry.target)
+        else current.intersecting.delete(entry.target)
+        if (setVisible(entry.target, current.visible && intersecting)) changed = true
+      }
+      if (changed) schedulePrefetch()
+    }, { root, rootMargin: `${ISSUE_HOVER.prefetchOverscanPx}px 0px` })
+    viewport = { observer, elements: new Set(), intersecting: new Set(), visible: false }
+    viewports.set(root, viewport)
+    viewportObserver.observe(root)
+  }
+  elementViewports.set(element, root)
+  viewport.elements.add(element)
+  viewport.observer.observe(element)
+}
+function unobserveReference(element: HTMLElement): void {
+  const root = elementViewports.get(element)
+  if (root === undefined) {
+    visibilityObserver?.unobserve(element)
+    return
+  }
+  elementViewports.delete(element)
+  const viewport = viewports.get(root)
+  if (viewport === undefined) return
+  viewport.observer.unobserve(element)
+  viewport.elements.delete(element)
+  viewport.intersecting.delete(element)
+  if (viewport.elements.size === 0) {
+    viewport.observer.disconnect()
+    viewportObserver?.unobserve(root)
+    viewports.delete(root)
+  }
+}
 function register(owner: symbol, references: readonly IssueHoverReference[] | null, elements: readonly HTMLElement[] = []): void {
   let removedVisible = false
   for (const element of registeredReferences.get(owner) ?? []) {
-    visibilityObserver?.unobserve(element)
+    unobserveReference(element)
     if (visibleElements.delete(element)) removedVisible = true
     elementReferences.delete(element)
   }
@@ -366,7 +428,7 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
       if (reference === undefined) continue
       elementReferences.set(element, reference.scope === undefined && hover.card.value?.contains(element)
         ? { ...reference, scope: hover.target.value?.reference.scope } : reference)
-      visibilityObserver?.observe(element)
+      observeReference(element)
     }
   }
   if (!disposed && removedVisible) schedulePrefetch()
@@ -374,18 +436,31 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
 onMounted(() => {
   if (content.value === null || typeof IntersectionObserver !== 'function') return
   visibilityObserver = new IntersectionObserver(entries => {
+    if (disposed) return
     let changed = false
     for (const entry of entries) {
-      if (!(entry.target instanceof HTMLElement) || !elementReferences.has(entry.target)) continue
+      if (!(entry.target instanceof HTMLElement) || !elementReferences.has(entry.target)
+        || elementViewports.has(entry.target)) continue
       const visible = entry.isIntersecting && entry.intersectionRatio > 0
-      if (visible === visibleElements.has(entry.target)) continue
-      if (visible) visibleElements.add(entry.target)
-      else visibleElements.delete(entry.target)
-      changed = true
+      if (setVisible(entry.target, visible)) changed = true
     }
     if (changed) schedulePrefetch()
   }, { root: content.value, rootMargin: `${ISSUE_HOVER.prefetchOverscanPx}px 0px` })
-  for (const element of elementReferences.keys()) visibilityObserver.observe(element)
+  viewportObserver = new IntersectionObserver(entries => {
+    if (disposed) return
+    let changed = false
+    for (const entry of entries) {
+      if (!(entry.target instanceof HTMLElement)) continue
+      const viewport = viewports.get(entry.target)
+      if (viewport === undefined) continue
+      viewport.visible = entry.isIntersecting && entry.intersectionRatio > 0
+      for (const element of viewport.elements) {
+        if (setVisible(element, viewport.visible && viewport.intersecting.has(element))) changed = true
+      }
+    }
+    if (changed) schedulePrefetch()
+  }, { root: content.value })
+  for (const element of elementReferences.keys()) observeReference(element)
 })
 watch(context, () => {
   cancelPrefetch()
@@ -397,6 +472,10 @@ onScopeDispose(() => {
   providerRequest += 1
   cancelPrefetch()
   visibilityObserver?.disconnect()
+  viewportObserver?.disconnect()
+  for (const viewport of viewports.values()) viewport.observer.disconnect()
+  viewports.clear()
+  elementViewports.clear()
 })
 const assetContext = computed(() => JSON.stringify([context.value, hover.target.value?.reference]))
 const assetPath = computed(() => hover.target.value === null ? path.value : referencePath(hover.target.value.reference))
@@ -459,7 +538,7 @@ async function open(reference: IssueHoverReference): Promise<void> {
 </script>
 <template>
   <div class="issue-workspace">
-    <div ref="content" class="issue-workspace-content"><slot /></div>
+    <div ref="content" class="issue-workspace-content" @scroll.capture.passive="schedulePrefetch"><slot /></div>
     <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
       :loading="hover.loading.value" :outcome="hover.outcome.value" :pinned="hover.pinned.value" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" @element="hover.card.value = $event"
       @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />

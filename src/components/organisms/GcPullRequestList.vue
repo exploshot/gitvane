@@ -178,6 +178,7 @@ function onKeydown(event: KeyboardEvent): void {
       <div
         ref="containerRef"
         data-ui="pull-request-scroll"
+        data-issue-prefetch-root
         role="listbox"
         class="relative min-w-0 flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-ac"
         tabindex="-1"

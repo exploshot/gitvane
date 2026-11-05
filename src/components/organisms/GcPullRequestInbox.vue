@@ -278,7 +278,7 @@ async function saveFilter(): Promise<void> {
       <GcEmptyState v-else-if="localPullRequests.loaded && localPullRequests.records.length === 0" icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.empty">
         <GcButton :disabled="repository.localBranches.length < LOCAL_PULL_REQUEST_MIN_BRANCHES" :title="repository.localBranches.length < LOCAL_PULL_REQUEST_MIN_BRANCHES ? LOCAL_PULL_REQUEST_COPY.noBranches : undefined" @click="emit('create-local')">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
       </GcEmptyState>
-      <div v-else class="relative flex-1 overflow-y-auto" data-ui="pr-inbox.local-scroll">
+      <div v-else class="relative flex-1 overflow-y-auto" data-ui="pr-inbox.local-scroll" data-issue-prefetch-root>
         <ul><li v-for="record in localPullRequests.records" :key="record.id" :style="{ height: `${PR_INBOX_ROW_HEIGHT_PX}px` }">
           <GcPullRequestRow :local="record" :issue-scope="issueScopes.local(repository.repoPath)" @open="openLocal(record.id, record.title)" />
         </li></ul>
@@ -308,7 +308,7 @@ async function saveFilter(): Promise<void> {
     <div v-else-if="rows.length === 0 && (loading || store.initialLoadPending)" />
     <div v-else-if="rows.length === 0 && error !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
-    <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
+    <div v-else ref="containerRef" data-ui="pr-inbox.scroll" data-issue-prefetch-root class="relative flex-1 overflow-y-auto" @scroll="onScroll">
       <ul class="relative" :style="{ height: `${totalHeightPx}px` }">
         <li
           v-for="(row, index) in visibleItems"

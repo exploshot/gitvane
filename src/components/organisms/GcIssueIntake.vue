@@ -73,7 +73,7 @@ function entryReference(entry: VisibleIssue): IssueReference | undefined {
     />
     <div class="issue-content">
       <GcSurface variant="island" class="issue-card">
-        <div class="issue-main">
+        <div class="issue-main" data-issue-prefetch-root>
           <template v-if="state.kind === 'credentialStoreUnavailable' || state.kind === 'unavailable' || state.kind === 'authorization'"></template>
           <GcEmptyState v-else-if="state.kind === 'noProvider'" icon="search" :line="copy.noRemote" />
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">

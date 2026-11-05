@@ -1948,6 +1948,94 @@ async fn removed_binding_in_peer_service_blocks_cached_preview_and_warm_fetch()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disconnected_connection_in_peer_service_blocks_cached_preview_and_warm_fetch()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture = TlsFixture::start(TRACKER_TOKEN, tracker_issue_reply);
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(TrackerHttp(fixture.root.clone()));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&primary_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        http as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "disconnected-peer".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&primary, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &primary_store,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    let admissions = Arc::new(AtomicUsize::new(0));
+    for request_id in ["peer-disconnect-prime", "peer-disconnect-hit"] {
+        assert!(matches!(
+            memo_preview_test(
+                &primary,
+                &path,
+                &connection.connection_id,
+                "NGG-7",
+                request_id,
+                Arc::clone(&admissions),
+            )
+            .await?,
+            TrackerIssueOutcome::Found { .. }
+        ));
+    }
+    assert_eq!(admissions.load(Ordering::SeqCst), 1);
+    let issue_fetches = || {
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path.starts_with("/api/issues/"))
+            .count()
+    };
+    let priming_fetches = issue_fetches();
+    assert!(priming_fetches >= 1);
+    disconnect_impl(&peer, connection.clone()).await?;
+    assert!(store::get_repository_tracker_bindings(&primary_store, Path::new(&path))?.is_empty());
+    let mut refused = 0;
+    for operation in
+        preview_operations(&path, &connection.connection_id, "NGG-7", "peer-disconnected")
+    {
+        let result = issue_previews::execute(&primary, operation, |store, path| async move {
+            admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+        })
+        .await;
+        assert!(matches!(result, Err(PreviewTestError { _error: Error::Validation { .. } })));
+        refused += 1;
+    }
+    assert_eq!(refused, PREVIEW_OPERATION_COUNT);
+    assert_eq!(issue_fetches(), priming_fetches);
+    fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn peer_token_rotation_is_observed_without_preview_sync()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };

@@ -2530,7 +2530,10 @@ async fn resume_merged_programme_at_target(
         expected_target
     );
     let repository = Repository::open(&fixture.repository_path).expect("repository");
-    assert_eq!(repository.head().expect("active HEAD").name(), Some(PROGRAMME_RECOVERY_ACTIVE));
+    assert_eq!(
+        repository.head().expect("active HEAD").name().expect("active reference name"),
+        PROGRAMME_RECOVERY_ACTIVE
+    );
     assert_eq!(
         repository.head().expect("active HEAD").target().expect("active OID").to_string(),
         artifact.base_oid
@@ -2652,7 +2655,11 @@ async fn resume_programme_cleanup_after_target_advance(fixture: &InterruptedProg
     assert!(events.len() >= PROGRAMME_DELIVERY_EVENT_FLOOR);
     let last = events.last().expect("integration completion event");
     assert_eq!(last.state, FlowNodeState::Completed);
-    assert_eq!(last.outcome.as_deref(), Some(flow_execution::OUTCOME_PASSED));
+    let passed = flows::outcomes(FlowNodeType::DeliveryIntegrate)
+        .first()
+        .copied()
+        .expect("integration success outcome");
+    assert_eq!(last.outcome.as_deref(), Some(passed));
     let merged = fixture.artifact.merge_oid.as_deref().expect("merged OID");
     assert_eq!(
         git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)

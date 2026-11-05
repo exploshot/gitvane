@@ -1,4 +1,3 @@
-use crate::parse_text;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views::sanitize;
@@ -12,6 +11,7 @@ const CONTINUE_HELP: &str = "Continue after resolving the current cherry-pick co
 const ABORT_HELP: &str = "Abort cherry-picking and restore the original HEAD";
 const SKIP_HELP: &str = "Skip the current commit and continue cherry-picking";
 const INVALID_ARGUMENTS: &str = "provide revisions or exactly one cherry-pick control flag";
+const BLANK_REVISION: &str = "cherry-pick revision must not be blank";
 const PICKED_TEXT: &str = "Cherry-picked to";
 const CONTINUED_TEXT: &str = "Cherry-pick continued at";
 const ABORTED_TEXT: &str = "Cherry-pick aborted at";
@@ -20,7 +20,7 @@ const SKIPPED_TEXT: &str = "Cherry-pick skipped to";
 #[derive(Debug, Args, PartialEq, Eq)]
 #[group(required = true, multiple = false)]
 pub struct CherryPickArgs {
-    #[arg(value_name = "REV", help = REVISIONS_HELP, value_parser = parse_text, num_args = 1..)]
+    #[arg(value_name = "REV", help = REVISIONS_HELP, value_parser = parse_revision, num_args = 1..)]
     pub revisions: Vec<String>,
     #[arg(long = "continue", help = CONTINUE_HELP)]
     pub continue_cherry_pick: bool,
@@ -28,6 +28,13 @@ pub struct CherryPickArgs {
     pub abort_cherry_pick: bool,
     #[arg(long = "skip", help = SKIP_HELP)]
     pub skip_cherry_pick: bool,
+}
+
+fn parse_revision(value: &str) -> Result<String, Error> {
+    if value.trim().is_empty() {
+        return Err(Error::Validation { reason: BLANK_REVISION.to_owned() });
+    }
+    Ok(value.to_owned())
 }
 
 pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failure> {

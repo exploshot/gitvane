@@ -50,8 +50,12 @@ mod dependency_boundary;
 mod file_hotspots;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../flow_delivery.rs"]
+mod flow_delivery;
 #[path = "../flow_prompt.rs"]
 mod flow_prompt;
+#[path = "../flow_run_failure.rs"]
+mod flow_run_failure;
 #[path = "../flows.rs"]
 mod flows;
 #[path = "../graph_cache.rs"]
@@ -90,6 +94,8 @@ mod live_control;
 mod local_agent_review;
 #[path = "../local_agent_review_timeout.rs"]
 mod local_agent_review_timeout;
+#[path = "../local_check_definitions.rs"]
+mod local_check_definitions;
 #[path = "../local_checks.rs"]
 mod local_checks;
 #[path = "../local_clone.rs"]

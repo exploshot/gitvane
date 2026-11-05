@@ -37,6 +37,7 @@ use objc2_virtualization::{
 };
 use rustix::fs::{FlockOperation, RenameFlags, flock, renameat_with};
 use sha2::{Digest, Sha256};
+use shared_errors::microvm::{ResidueKind, TeardownResidue};
 use shared_errors::{
     Error, GuestBootEvent, GuestBootStage, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId,
     MicroVmStage, Result, VzErrorDomain, VzOperation,
@@ -57,7 +58,7 @@ use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
-const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const VM_STOP_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 const VSOCK_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const VSOCK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const CONSOLE_READER_NAME: &str = "gitvane-vm-console";
@@ -893,6 +894,58 @@ fn recoverable_restore_failure(
 
 fn vm_terminal(state: VZVirtualMachineState) -> bool {
     matches!(state, VZVirtualMachineState::Stopped | VZVirtualMachineState::Error)
+}
+
+fn wait_vm_terminal(
+    state: &mut impl FnMut() -> Result<VZVirtualMachineState>,
+    deadline: Instant,
+) -> Result<bool> {
+    loop {
+        if vm_terminal(state()?) {
+            return Ok(true);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(false);
+        }
+        std::thread::sleep(POLL_INTERVAL.min(remaining));
+    }
+}
+
+pub(crate) fn stop_virtual_machine(
+    session_id: &MicroVmSessionId,
+    grace: Duration,
+    exit_timeout: Duration,
+    mut state: impl FnMut() -> Result<VZVirtualMachineState>,
+    request_stop: impl FnOnce() -> Result<bool>,
+    force_stop: impl FnOnce(Instant) -> Result<()>,
+) -> Result<GuestExit> {
+    if vm_terminal(state()?) {
+        return Ok(GuestExit::Lost);
+    }
+    if request_stop()? && wait_vm_terminal(&mut state, Instant::now() + grace)? {
+        return Ok(GuestExit::Lost);
+    }
+    let deadline = Instant::now() + exit_timeout;
+    match state()? {
+        VZVirtualMachineState::Stopped | VZVirtualMachineState::Error => {
+            return Ok(GuestExit::Lost);
+        }
+        VZVirtualMachineState::Running | VZVirtualMachineState::Paused => force_stop(deadline)?,
+        VZVirtualMachineState::Stopping => {}
+        _ => return Err(failure(MicroVmStage::Stop, session_id)),
+    }
+    if wait_vm_terminal(&mut state, deadline)? {
+        Ok(GuestExit::Lost)
+    } else {
+        Err(Error::MicroVmTeardown {
+            session_id: session_id.clone(),
+            residue: vec![TeardownResidue {
+                kind: ResidueKind::VmProcess,
+                identifier: session_id.as_str().to_owned(),
+            }],
+        })
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -2777,47 +2830,37 @@ impl BackendDriver for VzActor {
         if self.machine == 0 {
             return Ok(GuestExit::Lost);
         }
-        if vm_terminal(self.state()?) {
-            return Ok(GuestExit::Lost);
-        }
-        let (request_tx, request_rx) = mpsc::sync_channel(1);
-        let pointer = self.machine;
-        self.queue.exec_sync(move || {
-            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
-            let result = unsafe { vm.requestStopWithError() }.is_ok();
-            let _ = request_tx.send(result);
-        });
-        let requested =
-            request_rx.recv().map_err(|_| failure(MicroVmStage::Stop, &self.session_id))?;
-        if requested {
-            let deadline = Instant::now() + grace;
-            while Instant::now() < deadline {
-                if vm_terminal(self.state()?) {
-                    return Ok(GuestExit::Lost);
+        stop_virtual_machine(
+            &self.session_id,
+            grace,
+            VM_STOP_EXIT_TIMEOUT,
+            || self.state(),
+            || {
+                let (request_tx, request_rx) = mpsc::sync_channel(1);
+                let pointer = self.machine;
+                self.queue.exec_sync(move || {
+                    let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+                    let result = unsafe { vm.requestStopWithError() }.is_ok();
+                    let _ = request_tx.send(result);
+                });
+                request_rx.recv().map_err(|_| failure(MicroVmStage::Stop, &self.session_id))
+            },
+            |deadline| {
+                let (tx, rx) = mpsc::sync_channel(1);
+                let pointer = self.machine;
+                self.queue.exec_async(move || {
+                    let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+                    let block = RcBlock::new(move |error: *mut NSError| {
+                        let _ = tx.send(error.is_null());
+                    });
+                    unsafe { vm.stopWithCompletionHandler(&block) };
+                });
+                match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(true) => Ok(()),
+                    Ok(false) | Err(_) => Err(failure(MicroVmStage::Stop, &self.session_id)),
                 }
-                std::thread::sleep(POLL_INTERVAL);
-            }
-        }
-        match self.state()? {
-            VZVirtualMachineState::Stopped | VZVirtualMachineState::Error => {
-                return Ok(GuestExit::Lost);
-            }
-            VZVirtualMachineState::Running | VZVirtualMachineState::Paused => {}
-            _ => return Err(failure(MicroVmStage::Stop, &self.session_id)),
-        }
-        let (tx, rx) = mpsc::sync_channel(1);
-        let pointer = self.machine;
-        self.queue.exec_async(move || {
-            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
-            let block = RcBlock::new(move |error: *mut NSError| {
-                let _ = tx.send(error.is_null());
-            });
-            unsafe { vm.stopWithCompletionHandler(&block) };
-        });
-        match rx.recv_timeout(FORCED_STOP_TIMEOUT) {
-            Ok(true) if vm_terminal(self.state()?) => Ok(GuestExit::Lost),
-            Ok(_) | Err(_) => Err(failure(MicroVmStage::Stop, &self.session_id)),
-        }
+            },
+        )
     }
 
     fn wait(&self) -> GuestExitFuture<'_> {

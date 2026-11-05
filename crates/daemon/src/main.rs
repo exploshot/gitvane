@@ -73,19 +73,26 @@ const TEST_LOCAL_TASK_GUEST_MARKER_FILE: &str = "test-local-task-guest-profile";
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PROFILE: &str = "gitvane";
 
-fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBackend> {
-    Arc::new(worker_backend::LazyWorkerBackend::new(config_directory.to_owned()))
+fn worker_backend(config_directory: &Path, owned: bool) -> Arc<dyn agents::ContainedWorkerBackend> {
+    Arc::new(worker_backend::LazyWorkerBackend::new(config_directory.to_owned(), owned))
 }
 
 fn worker_bundle(
     config_directory: &Path,
+    owned: bool,
 ) -> shared_errors::Result<workspace_runtime::agent_run_microvm::MicroVmBundle> {
     let resources = packaged_resource_directory()?.ok_or(shared_errors::Error::MicroVmRefused {
         stage: shared_errors::MicroVmStage::Artifact,
         reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
     })?;
-    let data = runtime_data_directory(config_directory)?;
+    let data = daemon_data_directory(config_directory, owned)?;
     workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resources, &data)
+}
+
+fn daemon_data_directory(config_directory: &Path, owned: bool) -> Result<PathBuf> {
+    workspace_runtime::app_data::run_data_directory(owned, || {
+        runtime_data_directory(config_directory)
+    })
 }
 
 fn runtime_data_directory(config_directory: &Path) -> Result<PathBuf> {
@@ -237,8 +244,8 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
     let startup = (|| -> owned_runtime::Result<_> {
         let credentials = Arc::new(host_transport::prepare()?);
-        let workers =
-            worker_catalog::host()?.with_contained_backend(worker_backend(&runtime.config.path));
+        let workers = worker_catalog::host()?
+            .with_contained_backend(worker_backend(&runtime.config.path, owned));
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -331,6 +338,7 @@ async fn serve_claimed(
     })()
     .map_err(owned_runtime::lifecycle)?;
     let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
+    let store_config_directory = runtime.config.path.clone();
     let run_host = Arc::new(AgentRunHost::new());
     let run_host_task = tokio::spawn(recover_agent_run_host(
         Arc::clone(&run_host),
@@ -350,10 +358,9 @@ async fn serve_claimed(
         Ok(binding) => binding
             .with_worker_host(workers)
             .with_transport_credentials(credentials)
-            .with_preview_mapping_opener(|| {
-                workspace_runtime::app_data::app_data_dir()
-                    .and_then(|data_dir| store::try_open_peer_sql_store(&data_dir))
-                    .map(Arc::new)
+            .with_preview_mapping_opener(move || {
+                let data_dir = daemon_data_directory(&store_config_directory, owned)?;
+                store::try_open_peer_sql_store(&data_dir).map(Arc::new)
             })
             .with_agent_run_host(run_host),
         Err(primary) => {
@@ -429,9 +436,7 @@ async fn initialize_agent_runs(
     config_directory: &Path,
     owned: bool,
 ) -> Result<(Arc<RunServices>, Arc<store::SqlStore>)> {
-    let app_data_dir = workspace_runtime::app_data::run_data_directory(owned, || {
-        runtime_data_directory(config_directory)
-    })?;
+    let app_data_dir = daemon_data_directory(config_directory, owned)?;
     let store = Arc::new(store::try_open_cli_bus_sql_store(&app_data_dir)?);
     let bus = BusService::new(store.bus()?);
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));

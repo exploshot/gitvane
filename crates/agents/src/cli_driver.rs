@@ -1,7 +1,9 @@
 use crate::AgentRunFuture;
 use crate::conflict_delivery::guest_stdin_bytes;
+use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
+use git_engine::MICROVM_WORKTREE_GIT_DIRECTORY;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -28,6 +30,8 @@ pub const MAX_AVAILABLE_MODELS: usize = 8;
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const CODEX_APPS_DISABLED: &str = "features.apps=false";
+const CODEX_HTTP_PROVIDER: &str = "gitvane_http";
+const CODEX_WRITABLE_ROOTS_KEY: &str = "sandbox_workspace_write.writable_roots";
 pub(crate) const CODEX_STDIN_ARGUMENT: &str = "-";
 const GUEST_MCP_RELAY: &str = "/bin/gitvane-mcp-relay";
 const CLAUDE_SOURCE: &str = "claude_code";
@@ -1040,6 +1044,10 @@ impl CodexDriver {
             "-c".to_owned(),
             CODEX_APPS_DISABLED.to_owned(),
             "-c".to_owned(),
+            format!(
+                "{CODEX_WRITABLE_ROOTS_KEY}=[\"{SHARE_MOUNT_POINT}/{MICROVM_WORKTREE_GIT_DIRECTORY}\"]"
+            ),
+            "-c".to_owned(),
             format!("mcp_servers.gitvane.command=\"{GUEST_MCP_RELAY}\""),
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),
@@ -1062,6 +1070,12 @@ impl CodexDriver {
                     format!("openai_base_url=\"{backend}/{CHATGPT_CODEX_PATH}\""),
                     "-c".to_owned(),
                     format!("chatgpt_base_url=\"{backend}\""),
+                    "-c".to_owned(),
+                    format!("model_provider=\"{CODEX_HTTP_PROVIDER}\""),
+                    "-c".to_owned(),
+                    format!(
+                        "model_providers.{CODEX_HTTP_PROVIDER}={{name=\"OpenAI\",base_url=\"{backend}/{CHATGPT_CODEX_PATH}\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false,supports_standalone_web_search=true,http_headers={{version=\"{CODEX_CLI_VERSION}\"}}}}"
+                    ),
                 ],
             );
         }

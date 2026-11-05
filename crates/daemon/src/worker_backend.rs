@@ -8,12 +8,13 @@ use std::sync::{Arc, OnceLock};
 
 pub struct LazyWorkerBackend {
     config_directory: PathBuf,
+    owned: bool,
     backend: OnceLock<Arc<dyn ContainedWorkerBackend>>,
 }
 
 impl LazyWorkerBackend {
-    pub fn new(config_directory: PathBuf) -> Self {
-        Self { config_directory, backend: OnceLock::new() }
+    pub fn new(config_directory: PathBuf, owned: bool) -> Self {
+        Self { config_directory, owned, backend: OnceLock::new() }
     }
 
     fn backend(&self) -> Result<&Arc<dyn ContainedWorkerBackend>> {
@@ -23,10 +24,11 @@ impl LazyWorkerBackend {
         #[cfg(feature = "test-support")]
         let configured = match super::test_worker_backend::load(&self.config_directory) {
             Some(result) => result?,
-            None => super::worker_bundle(&self.config_directory)?.worker_backend()?,
+            None => super::worker_bundle(&self.config_directory, self.owned)?.worker_backend()?,
         };
         #[cfg(not(feature = "test-support"))]
-        let configured = super::worker_bundle(&self.config_directory)?.worker_backend()?;
+        let configured =
+            super::worker_bundle(&self.config_directory, self.owned)?.worker_backend()?;
         Ok(self.backend.get_or_init(|| configured))
     }
 }

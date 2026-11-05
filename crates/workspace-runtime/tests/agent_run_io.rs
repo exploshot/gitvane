@@ -1907,7 +1907,7 @@ async fn restart_without_verified_artifact_reference_refuses_replay() {
         .expect("restarted services");
         assert!(matches!(
             restarted.read_validated_output(run.run_id).await,
-            Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+            Err(Error::AgentRun { reason: AgentRunError::ArtifactReferenceRequired { .. } })
         ));
     })
     .await

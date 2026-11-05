@@ -1853,6 +1853,15 @@ pub(crate) fn open_repository_directory(
     Ok(repository)
 }
 
+pub(crate) fn saved_git_directory_is_repository(path: &Path) -> bool {
+    Repository::open_ext(
+        path,
+        git2::RepositoryOpenFlags::NO_SEARCH | git2::RepositoryOpenFlags::NO_DOTGIT,
+        &[] as &[&OsStr],
+    )
+    .is_ok()
+}
+
 #[cfg(unix)]
 pub(crate) fn open_worktree_admin_repository(
     path: &Path,

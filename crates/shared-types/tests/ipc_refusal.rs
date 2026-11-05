@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, ERROR_CODES, Error, InvalidRequestSite, MicroVmRefusal,
+    AgentRunError, AgentStreamRejection, AgentToolingRejection, ERROR_CODES, Error, InvalidRequestSite, MicroVmRefusal,
 };
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcRefusal, refusal};
 use shared_types::remote_protocol::RpcTypedFailure;
@@ -171,7 +171,7 @@ fn expected(reason: AgentToolingRejection) -> (IpcAgentToolingRefusal, &'static 
             "agent_tooling_protocol_rejected",
             "protocolRejected",
         ),
-        AgentToolingRejection::StreamRejected => (
+        AgentToolingRejection::StreamRejected { .. } => (
             IpcAgentToolingRefusal::StreamRejected,
             "agent_tooling_stream_rejected",
             "streamRejected",
@@ -202,7 +202,7 @@ fn agent_tooling_refusals_preserve_distinct_stable_codes_and_safe_wire_shape() {
         AgentToolingRejection::ModelRejected,
         AgentToolingRejection::LimitExceeded,
         AgentToolingRejection::ProtocolRejected,
-        AgentToolingRejection::StreamRejected,
+        AgentToolingRejection::StreamRejected { cause: AgentStreamRejection::RecordNotJson },
         AgentToolingRejection::ServerActivationRejected,
         AgentToolingRejection::ServerLaunchRejected,
     ];

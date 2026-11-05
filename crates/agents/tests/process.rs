@@ -275,6 +275,112 @@ fn startup_backend(gate: StartupGate) -> Arc<StartupBackend> {
     })
 }
 
+struct ResidueBackend {
+    code: u8,
+    exits: Arc<AtomicUsize>,
+}
+
+struct ResidueSession {
+    code: u8,
+    exits: Arc<AtomicUsize>,
+}
+
+fn vm_residue() -> Vec<shared_errors::TeardownResidue> {
+    vec![shared_errors::TeardownResidue {
+        kind: shared_errors::microvm::ResidueKind::VmProcess,
+        identifier: ESCAPED_SESSION_ID.to_owned(),
+    }]
+}
+
+impl ContainedWorkerSession for ResidueSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        escaped_session_id()
+    }
+
+    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        self.exits.fetch_add(1, Ordering::AcqRel);
+        let code = i32::from(self.code);
+        Box::pin(async move {
+            Ok(Some(SessionEvent::Exited { sequence: 1, outcome: GuestExit::Code { code } }))
+        })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async {
+            Err(Error::MicroVmTeardown { session_id: escaped_session_id(), residue: vm_residue() })
+        })
+    }
+}
+
+impl ContainedWorkerBackend for ResidueBackend {
+    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
+        Ok(())
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        Ok(escaped_session_id())
+    }
+
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        let session = ResidueSession { code: self.code, exits: Arc::clone(&self.exits) };
+        Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
+    }
+
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(escaped_report()) })
+    }
+
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+async fn assert_exit_survives_teardown_residue(code: u8) {
+    let fixture = Fixture::new();
+    let exits = Arc::new(AtomicUsize::new(0));
+    let (worker, mut output) = start_owned_contained_worker(
+        Arc::clone(&fixture.service),
+        fixture.worktree(),
+        "fixture-owner",
+        "exit-with-residue",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        startup_task(),
+        Arc::new(ResidueBackend { code, exits: Arc::clone(&exits) }),
+    )
+    .expect("contained worker");
+    let completion = tokio::time::timeout(WAIT, worker.wait()).await.expect("worker completion");
+    assert_eq!(exits.load(Ordering::Acquire), 1);
+    assert!(!completion.teardown_confirmed);
+    let error = completion.outcome.expect_err("typed teardown refusal");
+    assert_eq!(error.outcome, Some(WorkerOutcome::Exited { code }));
+    let WorkerError::Operation(Error::MicroVmTeardown { session_id, residue }) = error.error else {
+        panic!("expected teardown refusal");
+    };
+    assert_eq!(session_id, escaped_session_id());
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue, vm_residue());
+    assert!(tokio::time::timeout(WAIT, output.recv()).await.expect("output closed").is_none());
+    assert_eq!(fixture.service.snapshot().expect("retained lease").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn contained_success_exit_survives_teardown_residue() {
+    assert_exit_survives_teardown_residue(SUCCESS_EXIT).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn contained_failure_exit_survives_teardown_residue() {
+    assert_exit_survives_teardown_residue(NONZERO_EXIT).await;
+}
+
 struct Authority(PathBuf, Option<std::fs::File>);
 impl WorktreeAuthority for Authority {
     fn canonical_path(&self) -> &Path {

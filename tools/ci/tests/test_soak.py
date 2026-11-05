@@ -175,6 +175,20 @@ class SoakTests(unittest.TestCase):
         self.assertEqual(runner.call_args.args[0],
                          ['/tmp/sample', 'suite::root', '--exact'])
 
+    def test_unprivileged_binary_uses_limit_preserving_runner(self):
+        binary = {'executable': '/tmp/sample', 'target': 'sample_tests'}
+        with mock.patch.dict(soak.os.environ, {'RUST_TEST_HOME': '/home/test-user'}), \
+                mock.patch.object(soak.rust_test_runner, 'unprivileged_command',
+                                  return_value=['limit-preserving-runner']) as build, \
+                mock.patch.object(soak.subprocess, 'run', return_value=mock.Mock()) as launch:
+            soak.run_binary(binary, '/tmp', ['suite::regular', '--exact'])
+        build.assert_called_once_with(['/tmp/sample', 'suite::regular', '--exact'], {
+            'HOME': '/home/test-user',
+            'XDG_CONFIG_HOME': '/home/test-user/.config',
+            'XDG_DATA_HOME': '/home/test-user/.local/share',
+        })
+        self.assertEqual(launch.call_args.args[0], ['limit-preserving-runner'])
+
 
 if __name__ == '__main__':
     unittest.main()

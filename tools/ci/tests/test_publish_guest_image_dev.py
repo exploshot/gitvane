@@ -1,16 +1,19 @@
 import hashlib
+import io
 import json
 import shutil
 import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from unittest import mock
 
 from tools.ci import guest_image_pins, install_guest_image, publish_guest_image_dev, pull_guest_image_dev
+from tools.ci import guest_image_registry
 
 
 ARCHITECTURE = 'x86_64-linux'
@@ -106,6 +109,88 @@ class RedirectTargetHandler(BaseHTTPRequestHandler):
         self.server.requests += 1
         self.send_response(200)
         self.end_headers()
+
+
+class ProxyRegistryHandler(RegistryHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        parsed = urlsplit(self.path)
+        self.server.targets.append(parsed.netloc)
+        self.path = parsed.path + (f'?{parsed.query}' if parsed.query else '')
+        return True
+
+
+class BlobUploadRoutingTests(unittest.TestCase):
+    def test_blob_upload_uses_registry_opener_for_streamed_bytes_and_file(self):
+        content = b'v' * (publish_guest_image_dev.CHUNK_BYTES + 1)
+        path = mock.Mock(spec=Path)
+        path.open.side_effect = lambda mode: io.BytesIO(content)
+        path.stat.return_value.st_size = len(content)
+        expected_digest = digest(content)
+        origin = 'https://registry.example'
+
+        for source in (None, path):
+            with self.subTest(source=source):
+                requests = []
+
+                def fake_open(outgoing, timeout=None):
+                    method = outgoing.get_method()
+                    requests.append(method)
+                    if method == 'HEAD':
+                        raise urllib.error.HTTPError(outgoing.full_url, 404, 'missing', {}, None)
+                    response = io.BytesIO()
+                    if method == 'POST':
+                        response.status = 202
+                        response.headers = {'Location': REPOSITORY_PATH + 'blobs/uploads/fixture'}
+                        return response
+                    self.assertEqual(method, 'PUT')
+                    self.assertEqual(timeout, publish_guest_image_dev.UPLOAD_TIMEOUT_SECONDS)
+                    self.assertEqual(outgoing.get_header('Content-type'), 'application/octet-stream')
+                    self.assertEqual(outgoing.get_header('Content-length'), str(len(content)))
+                    self.assertEqual(outgoing.full_url,
+                                     origin + REPOSITORY_PATH + 'blobs/uploads/fixture?digest=sha256:'
+                                     + expected_digest)
+                    chunks = list(outgoing.data)
+                    self.assertEqual([len(chunk) for chunk in chunks],
+                                     [publish_guest_image_dev.CHUNK_BYTES, 1])
+                    self.assertEqual(b''.join(chunks), content)
+                    response.status = 201
+                    response.headers = {'Docker-Content-Digest': f'sha256:{expected_digest}'}
+                    return response
+
+                with mock.patch.object(guest_image_registry.REGISTRY_OPENER, 'open',
+                                       side_effect=fake_open):
+                    actual = publish_guest_image_dev.upload_blob(origin,
+                                                                  'gitvane-agent-guest',
+                                                                  content if source is None else b'',
+                                                                  source)
+                self.assertEqual(actual, expected_digest)
+                self.assertEqual(requests, ['HEAD', 'POST', 'PUT'])
+
+    def test_blob_upload_routes_every_request_through_http_proxy(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), ProxyRegistryHandler)
+        server.targets = []
+        server.blobs = {}
+        server.redirects = {}
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        proxy = urllib.request.build_opener(
+            guest_image_registry.RejectRegistryRedirect(),
+            urllib.request.ProxyHandler({'http': f'http://127.0.0.1:{server.server_port}'}),
+        )
+        content = b'proxy-upload'
+        origin = 'http://gitvane-registry.invalid'
+        with mock.patch.dict('os.environ', {'no_proxy': '', 'NO_PROXY': ''}):
+            with mock.patch.object(guest_image_registry, 'REGISTRY_OPENER', proxy):
+                actual = publish_guest_image_dev.upload_blob(origin, 'gitvane-agent-guest',
+                                                              content)
+        self.assertEqual(actual, digest(content))
+        self.assertEqual(server.blobs[actual], content)
+        self.assertEqual(server.targets, ['gitvane-registry.invalid'] * 3)
 
 
 class PublishGuestImageDevTests(unittest.TestCase):

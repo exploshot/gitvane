@@ -10,10 +10,11 @@ export type ExecutionListState = { phase: 'loading' }
 export const useFlowExecutionsStore = defineStore('flowExecutions', () => {
   const executionList = ref<ExecutionListState>({ phase: 'loading' })
 
-  async function decide(action: 'approve' | 'reject' | 'stop', id: string, revision: number): Promise<FlowExecution> {
+  async function decide(action: 'approve' | 'reject' | 'stop', id: string, revision: number,
+    repoPath: string | null = null): Promise<FlowExecution> {
     const command = action === 'approve' ? approveFlowExecution
       : action === 'reject' ? rejectFlowExecution : stopFlowExecution
-    const updated = await command(id, revision)
+    const updated = await command(id, revision, repoPath)
     if (executionList.value.phase === 'available') {
       executionList.value = {
         phase: 'available',

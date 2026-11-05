@@ -8,11 +8,13 @@ import { shortOid } from '@/constants/oid'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
 import { useRebaseStore } from '@/stores/rebase'
+import { CHERRY_PICK_COPY } from '@/constants/cherryPick'
+import { useCherryPickStore } from '@/stores/cherryPick'
 import { useRepositoryStore } from '@/stores/repository'
 import type { BranchIntegrationRequest, RebaseRecovery, StatusEntry } from '@/types/generated/bindings'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
-export type RepositoryOperationKind = 'rebase' | 'merge' | 'interactiveRebase' | 'workingTree'
+export type RepositoryOperationKind = 'rebase' | 'merge' | 'interactiveRebase' | 'workingTree' | 'cherryPick'
 
 export interface RepositoryOperation {
   kind: RepositoryOperationKind
@@ -34,6 +36,10 @@ export interface RepositoryOperationInput {
   rebaseBusy: boolean
   rebaseRecoveriesReady: boolean
   statusEntries: readonly StatusEntry[]
+  cherryPickInProgress: boolean
+  cherryPickReady: boolean
+  cherryPickPending: boolean
+  cherryPickConflictReady: boolean
 }
 
 function branchLabel(reference: string): string {
@@ -70,6 +76,14 @@ export function describeRepositoryOperation(input: RepositoryOperationInput): Re
       canAbort: !input.rebaseBusy && input.rebaseRecoveriesReady && recovery.canAbort,
     }
   }
+  if (input.cherryPickInProgress) {
+    const loaded = input.cherryPickConflictReady && input.conflictLoadState === 'ready' ? input.conflictCount : null
+    return {
+      kind: 'cherryPick', label: CHERRY_PICK_COPY.stopped, conflicts: loaded,
+      canContinue: input.cherryPickReady && !input.cherryPickPending && loaded === 0,
+      canAbort: input.cherryPickReady && !input.cherryPickPending,
+    }
+  }
   const unmerged = input.statusEntries.filter(isConflicted).length
   if (unmerged === 0) return null
   return { kind: 'workingTree', label: copy.workingTree, conflicts: unmerged, canContinue: false, canAbort: false }
@@ -80,9 +94,11 @@ export function useRepositoryOperation(): ComputedRef<RepositoryOperation | null
   const integration = useBranchIntegrationStore()
   const conflict = useConflictStore()
   const rebase = useRebaseStore()
+  const cherryPick = useCherryPickStore()
   return computed(() => {
     const path = repository.repoPath
     const session = path === null ? null : rebase.sessions[path] ?? null
+    const cherryPickSession = path === null ? null : cherryPick.sessions[path] ?? null
     const integrationRequest = integration.rebaseRequest ?? integration.mergeRequest
     const integrationPath = integration.rebasePause?.sequencerPath ?? integration.mergeWorktreePath
     return describeRepositoryOperation({
@@ -97,6 +113,10 @@ export function useRepositoryOperation(): ComputedRef<RepositoryOperation | null
       rebaseRecovery: session?.recovery ?? null,
       rebaseBusy: session?.busy ?? false,
       rebaseRecoveriesReady: session?.recoveryState === 'ready',
+      cherryPickInProgress: cherryPickSession?.inProgress ?? false,
+      cherryPickReady: cherryPickSession?.ready ?? false,
+      cherryPickPending: cherryPickSession?.pending ?? false,
+      cherryPickConflictReady: path !== null && conflict.repoPath === path && conflict.admission === null,
       statusEntries: repository.stagingError === null ? repository.status?.entries ?? [] : [],
     })
   })

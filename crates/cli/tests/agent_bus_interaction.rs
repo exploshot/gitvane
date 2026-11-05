@@ -231,7 +231,7 @@ impl RunMcpHost for InProcessMcpHost {
         _channel: agents::microvm::session::McpHostChannel,
         _grant: RunToolGrant,
         _effective: EffectiveConfiguration,
-        _relay_exited: Arc<std::sync::atomic::AtomicBool>,
+        _relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async { std::future::pending::<shared_errors::Result<()>>().await })
     }

@@ -196,8 +196,8 @@ describe('agent runs store', () => {
     it('publishes a changed validation reason under the same failure code', async () => {
       const store = useAgentRunsStore()
       await store.open(AGENT_TEST_REPOSITORY)
-      const first = { validation: { reason: 'first field' } } as AgentRun['failure']
-      const second = { validation: { reason: 'second field' } } as AgentRun['failure']
+      const first: AgentRun['failure'] = { validation: { reason: 'first field' } }
+      const second: AgentRun['failure'] = { validation: { reason: 'second field' } }
       mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5, failure: first }))
       receiveEvent()(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
       await flushPromises()
@@ -212,6 +212,35 @@ describe('agent runs store', () => {
         count: 1, failure: { kind: 'agent-run', code: 'validation' },
         text: `${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.validation('second field')}`,
       }])
+    })
+
+    it.each([
+      [
+        'agent CLI diagnostic',
+        { agentCliExited: { code: 1, diagnostic: 'first diagnostic', stderrTail: null, relayReason: 'eof' } },
+        { agentCliExited: { code: 1, diagnostic: 'later diagnostic', stderrTail: null, relayReason: 'eof' } },
+      ],
+      [
+        'inbox relay cause',
+        { inboxRelayExited: { reason: 'eof' } },
+        { inboxRelayExited: { reason: 'writeError' } },
+      ],
+    ] satisfies [string, AgentRun['failure'], AgentRun['failure']][])('republishes a changed %s in the same state', async (_, initial, changed) => {
+      const store = useAgentRunsStore()
+      await store.open(AGENT_TEST_REPOSITORY)
+      const messages = useMessagesStore()
+      const add = vi.spyOn(messages, 'add')
+      const receive = receiveEvent()
+      mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5,
+        failure: initial }))
+      receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+      await flushPromises()
+      mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 6,
+        failure: changed }))
+      receive(agentEvent({ sequence: 2, state: 'failed', revision: 6 }))
+      await flushPromises()
+      expect(messages.items).toHaveLength(1)
+      expect(add).toHaveBeenCalledTimes(2)
     })
   })
 

@@ -476,6 +476,9 @@ impl ProviderSessionGateway {
             (Some((directory, pending)), Ok(response)) => {
                 let root = self.profile_root.as_ref().ok_or_else(denied)?;
                 match response.body {
+                    EgressBody::WebSocket { .. } => {
+                        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+                    }
                     EgressBody::Complete(body) => {
                         providers::subscription_auth::settle_guest_codex_refresh(
                             root,
@@ -533,6 +536,9 @@ impl ProviderSessionGateway {
                     EgressBody::Complete(bytes) => GatewayEgressBody::Complete(bytes),
                     EgressBody::Streaming(receiver) => GatewayEgressBody::Streaming(receiver),
                     EgressBody::Chunked(receiver) => GatewayEgressBody::Chunked(receiver),
+                    EgressBody::WebSocket { accept, sender, receiver } => {
+                        GatewayEgressBody::WebSocket { accept, sender, receiver }
+                    }
                 },
             }),
         })

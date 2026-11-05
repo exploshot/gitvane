@@ -1,4 +1,17 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+use std::fmt;
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentToolingRejection {
     #[error("agent tool call was denied")]
     Denied,
@@ -20,10 +33,261 @@ pub enum AgentToolingRejection {
     LimitExceeded,
     #[error("agent tool protocol was rejected")]
     ProtocolRejected,
-    #[error("agent tool stream was rejected")]
-    StreamRejected,
+    #[error("agent tool stream was rejected: {cause}")]
+    StreamRejected { cause: AgentStreamRejection },
     #[error("agent tool server activation was rejected")]
     ServerActivationRejected,
     #[error("agent tool server launch was rejected")]
     ServerLaunchRejected,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum AgentStreamRejection {
+    #[error("a record is empty or exceeds the record size limit")]
+    RecordSize,
+    #[error("a record is not JSON")]
+    RecordNotJson,
+    #[error("the stream exceeds its record or byte limit")]
+    StreamLimit,
+    #[error("{record} record field {field} is missing or invalid")]
+    Field { record: AgentStreamRecord, field: AgentStreamField },
+    #[error("{record} record field {field} is out of range")]
+    OutOfRange { record: AgentStreamRecord, field: AgentStreamField },
+    #[error("{record} record arrived {transition}")]
+    Transition { record: AgentStreamRecord, transition: AgentStreamTransition },
+    #[error("{record} record does not map to exactly one event")]
+    EventCount { record: AgentStreamRecord },
+    #[error("stream ended {ending}")]
+    Ending { ending: AgentStreamEnding },
+    #[error("stream has no session")]
+    SessionMissing,
+    #[error("resume was requested while no account limit is pending")]
+    ResumeWithoutLimit,
+    #[error("unknown event sha256:{sha256}")]
+    UnknownEvent { sha256: CliEventDigest },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentStreamRecord {
+    ThreadStarted,
+    TurnStarted,
+    TurnCompleted,
+    TurnFailed,
+    Error,
+    ItemStarted,
+    ItemUpdated,
+    ItemCompleted,
+    System,
+    Assistant,
+    User,
+    Result,
+    Unclassified,
+}
+
+impl AgentStreamRecord {
+    pub const ALL: [Self; 13] = [
+        Self::ThreadStarted,
+        Self::TurnStarted,
+        Self::TurnCompleted,
+        Self::TurnFailed,
+        Self::Error,
+        Self::ItemStarted,
+        Self::ItemUpdated,
+        Self::ItemCompleted,
+        Self::System,
+        Self::Assistant,
+        Self::User,
+        Self::Result,
+        Self::Unclassified,
+    ];
+
+    pub fn classify(kind: &str) -> Self {
+        match kind {
+            "thread.started" => Self::ThreadStarted,
+            "turn.started" => Self::TurnStarted,
+            "turn.completed" => Self::TurnCompleted,
+            "turn.failed" => Self::TurnFailed,
+            "error" => Self::Error,
+            "item.started" => Self::ItemStarted,
+            "item.updated" => Self::ItemUpdated,
+            "item.completed" => Self::ItemCompleted,
+            "system" => Self::System,
+            "assistant" => Self::Assistant,
+            "user" => Self::User,
+            "result" => Self::Result,
+            _ => Self::Unclassified,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ThreadStarted => "thread.started",
+            Self::TurnStarted => "turn.started",
+            Self::TurnCompleted => "turn.completed",
+            Self::TurnFailed => "turn.failed",
+            Self::Error => "error",
+            Self::ItemStarted => "item.started",
+            Self::ItemUpdated => "item.updated",
+            Self::ItemCompleted => "item.completed",
+            Self::System => "system",
+            Self::Assistant => "assistant",
+            Self::User => "user",
+            Self::Result => "result",
+            Self::Unclassified => "unclassified",
+        }
+    }
+}
+
+impl fmt::Display for AgentStreamRecord {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentStreamField {
+    Type,
+    ThreadId,
+    Item,
+    Server,
+    Tool,
+    Text,
+    Subtype,
+    Model,
+    ClaudeCodeVersion,
+    SessionId,
+    IsError,
+    ErrorStatus,
+    Message,
+    Content,
+    Name,
+    Usage,
+    InputTokens,
+    OutputTokens,
+    CachedInputTokens,
+    CacheReadInputTokens,
+    CacheCreationInputTokens,
+    TotalCostUsd,
+}
+
+impl AgentStreamField {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Type => "type",
+            Self::ThreadId => "thread_id",
+            Self::Item => "item",
+            Self::Server => "server",
+            Self::Tool => "tool",
+            Self::Text => "text",
+            Self::Subtype => "subtype",
+            Self::Model => "model",
+            Self::ClaudeCodeVersion => "claude_code_version",
+            Self::SessionId => "session_id",
+            Self::IsError => "is_error",
+            Self::ErrorStatus => "error_status",
+            Self::Message => "message",
+            Self::Content => "content",
+            Self::Name => "name",
+            Self::Usage => "usage",
+            Self::InputTokens => "input_tokens",
+            Self::OutputTokens => "output_tokens",
+            Self::CachedInputTokens => "cached_input_tokens",
+            Self::CacheReadInputTokens => "cache_read_input_tokens",
+            Self::CacheCreationInputTokens => "cache_creation_input_tokens",
+            Self::TotalCostUsd => "total_cost_usd",
+        }
+    }
+}
+
+impl fmt::Display for AgentStreamField {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentStreamTransition {
+    #[error("before the stream started")]
+    BeforeStart,
+    #[error("after the stream had started")]
+    RepeatedStart,
+    #[error("with a different session")]
+    SessionMismatch,
+    #[error("after the terminal record")]
+    AfterTerminal,
+    #[error("after a rejected record")]
+    AfterRejection,
+    #[error("while waiting for an account")]
+    WhileWaitingForAccount,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+    thiserror::Error,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentStreamEnding {
+    #[error("before the stream started")]
+    NotStarted,
+    #[error("without a terminal record")]
+    WithoutTerminal,
+    #[error("after a rejected record")]
+    AfterRejection,
+    #[error("with an unsuccessful terminal record")]
+    Unsuccessful,
+    #[error("with a successful terminal record where a limit was expected")]
+    Successful,
+    #[error("without a completed turn")]
+    WithoutCompletedTurn,
+    #[error("without an agent reply")]
+    WithoutReply,
+}
+
+pub const CLI_EVENT_DIGEST_BYTES: usize = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(transparent)]
+pub struct CliEventDigest([u8; CLI_EVENT_DIGEST_BYTES]);
+
+impl CliEventDigest {
+    pub fn new(bytes: [u8; CLI_EVENT_DIGEST_BYTES]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl fmt::Display for CliEventDigest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(formatter, "{byte:02x}"))
+    }
 }

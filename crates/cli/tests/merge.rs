@@ -388,7 +388,7 @@ fn refreshed_index(repo: &Repository) -> git2::Index {
     index
 }
 
-fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
+pub(super) fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
     let fixture = common::repository();
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();

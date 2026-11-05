@@ -385,6 +385,52 @@ impl MicroVmRepository {
         })
     }
 
+    pub fn record_microvm_process_exited(
+        connection: &mut SqliteConnection,
+        id: &MicroVmSessionId,
+        expected_identity: &str,
+        stopped_identity: &str,
+    ) -> Result<()> {
+        if !valid_identity(expected_identity) || !valid_identity(stopped_identity) {
+            return Err(invalid_input());
+        }
+        write_transaction(connection, IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
+            let current: Option<(String, String, i64)> = microvm_sessions::table
+                .find(id.as_str())
+                .select((
+                    microvm_sessions::state,
+                    microvm_sessions::process_identity,
+                    microvm_sessions::updated_at_ms,
+                ))
+                .first(connection)
+                .optional()
+                .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
+            let (state, identity, updated) = current.ok_or_else(|| missing(id))?;
+            if !matches!(
+                decode::<MicroVmState>(state)?,
+                MicroVmState::Stopping | MicroVmState::Failed
+            ) || identity != expected_identity
+            {
+                return Err(stale_state());
+            }
+            let changed = diesel::update(
+                microvm_sessions::table
+                    .find(id.as_str())
+                    .filter(microvm_sessions::process_identity.eq(expected_identity)),
+            )
+            .set((
+                microvm_sessions::process_identity.eq(stopped_identity),
+                microvm_sessions::updated_at_ms.eq(current_time_ms()?.max(updated)),
+            ))
+            .execute(connection)
+            .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
+            if changed != 1 {
+                return Err(stale_state());
+            }
+            Ok(())
+        })
+    }
+
     pub fn record_microvm_profile_revoked(
         connection: &mut SqliteConnection,
         id: &MicroVmSessionId,
@@ -522,6 +568,23 @@ impl SqlStore {
     ) -> Result<()> {
         self.call(move |connection| {
             MicroVmRepository::record_microvm_process_identity(connection, &id, &identity)
+        })
+        .await
+    }
+
+    pub async fn record_microvm_process_exited(
+        &self,
+        id: MicroVmSessionId,
+        expected_identity: String,
+        stopped_identity: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            MicroVmRepository::record_microvm_process_exited(
+                connection,
+                &id,
+                &expected_identity,
+                &stopped_identity,
+            )
         })
         .await
     }

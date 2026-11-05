@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::{Arc, Barrier};
 
 use diesel::connection::SimpleConnection;
@@ -6,11 +7,12 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_errors::AgentHistoryRejection;
-use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_errors::{AgentRunError, AgentRunOutputInvalidCause, Error, InvalidRequestSite};
 use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRetentionPolicy};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
-    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunId, AgentRunStep, CliExitDiagnostic, IsolationClass, RelayEndReason,
+    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState,
+    WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason};
@@ -25,7 +27,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000124";
+const LATEST_VERSION: &str = "00000000000128";
 const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
@@ -54,6 +56,7 @@ const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
 const FIRST_TRANSITION_SEQUENCE: u64 = 2;
 const SECOND_TRANSITION_SEQUENCE: u64 = 3;
+const GUEST_FAILURE_EXIT_CODE: i32 = 7;
 const MIGRATION_READ_LIMIT: u32 = 10;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
@@ -201,7 +204,7 @@ async fn agent_run_usage_accumulates_and_stays_in_repository() {
     let second =
         record(SECOND_MIGRATION_RUN_SEED, OTHER_REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
     store.insert_agent_run(first.clone()).await.expect("first run");
-    store.insert_agent_run(second.clone()).await.expect("second run");
+    store.insert_agent_run(second).await.expect("second run");
     let usage = AgentRunUsage {
         input_tokens: Some(12),
         output_tokens: Some(4),
@@ -303,6 +306,8 @@ const ARTIFACT_TABLE: &str = "agent_artifacts";
 const RECOVERY_FUTURE_MS: i64 = i64::MAX / 2;
 const SINGLE_ORPHAN_SCAN_BATCH: u32 = 1;
 const ARTIFACT_ID_HEX_BYTES: usize = 32;
+const ORPHAN_SCAN_NOISE_ENTRIES: usize = 8;
+const UNEXPIRED_ORPHAN_SCAN_MS: i64 = 100;
 const WAITING_RESET_AT_MS: i64 = 100;
 const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const SESSION_WAKE_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -861,6 +866,42 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
     }
 }
 
+#[tokio::test]
+async fn failed_run_event_replays_the_typed_output_cause() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let initial = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let run_id = initial.run.run_id;
+    store.insert_agent_run(initial.clone()).await.expect("insert run");
+    let (mut failed, mut step) =
+        advance(&initial, RunState::Failed, RunStepKind::Reconcile, FIRST_TRANSITION_SEQUENCE);
+    let failure = RunFailure::OutputInvalid {
+        cause: Box::new(AgentRunOutputInvalidCause::CliRecordTooLarge),
+    };
+    failed.run.failure = Some(failure.clone());
+    step.failure = Some(failure.clone());
+    step.state = RunStepState::Failed;
+    store
+        .transition_agent_run(run_id, initial.run.revision, failed, step)
+        .await
+        .expect("failed transition");
+    let stored = store.get_agent_run(run_id).await.expect("stored failed run");
+    assert_eq!(stored.run.failure, Some(failure.clone()));
+    let detail = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failed run detail");
+    assert_eq!(detail.steps.len(), 2);
+    assert_eq!(detail.steps[1].failure, Some(failure.clone()));
+    let events = store
+        .agent_run_events_since(REPOSITORY.to_owned(), 0, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("replayed events");
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].state, RunState::Failed);
+    assert_eq!(events[1].failure, Some(failure));
+}
+
 #[test]
 fn queued_runs_follow_durable_admission_order_when_timestamps_tie() {
     let directory = scratch();
@@ -1006,6 +1047,72 @@ fn history_replay_deduplicates_run_sequence() {
     .expect("durable steps");
     assert_eq!(steps.len(), 2);
     assert_eq!(steps.iter().filter(|step| step.sequence == 2).count(), 1);
+}
+
+#[test]
+fn guest_exit_code_failure_survives_run_and_step_store_round_trip() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut initial = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    initial.run.required_isolation = IsolationClass::MicroVm;
+    AgentRunRepository::insert(&mut connection, &initial).expect("insert run");
+    let (preparing, admission) =
+        advance(&initial, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &preparing,
+        &admission,
+    )
+    .expect("prepare run");
+    let (mut running, started) = advance(
+        &preparing,
+        RunState::Running,
+        RunStepKind::RunnerStart,
+        SECOND_TRANSITION_SEQUENCE,
+    );
+    running.run.actual_isolation = Some(IsolationClass::MicroVm);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        preparing.run.revision,
+        &running,
+        &started,
+    )
+    .expect("start guest");
+    let (mut failed, mut exit) =
+        advance(&running, RunState::Failed, RunStepKind::GuestExit, HISTORY_EGRESS_DENIAL_SEQUENCE);
+    let failure = RunFailure::RunnerExitCode { code: GUEST_FAILURE_EXIT_CODE };
+    failed.run.failure = Some(failure.clone());
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    exit.state = RunStepState::Failed;
+    exit.failure = Some(failure.clone());
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        running.run.revision,
+        &failed,
+        &exit,
+    )
+    .expect("record failed guest exit");
+    drop(connection);
+    let mut reopened = open_in(directory.path());
+    let stored =
+        AgentRunRepository::get(&mut reopened, initial.run.run_id).expect("stored failure");
+    assert_eq!(stored.run, failed.run);
+    let steps = AgentRunRepository::steps_since(
+        &mut reopened,
+        initial.run.run_id,
+        Some(0),
+        HISTORY_PAGE_LIMIT,
+    )
+    .expect("stored steps");
+    assert!(!steps.is_empty());
+    let last = steps.last().expect("guest exit step");
+    assert_eq!(last.kind, RunStepKind::GuestExit);
+    assert_eq!(last.run_state, RunState::Failed);
+    assert_eq!(last.failure.as_ref(), Some(&failure));
 }
 
 #[test]
@@ -1448,6 +1555,11 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
             step,
             vec![
                 AgentArtifactWriteInput {
+                    kind: HISTORY_OUTPUT_KIND.to_owned(),
+                    bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                    created_at_ms: failed.run.updated_at_ms,
+                },
+                AgentArtifactWriteInput {
                     kind: HISTORY_STDERR_KIND.to_owned(),
                     bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
                     created_at_ms: failed.run.updated_at_ms,
@@ -1474,11 +1586,17 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         .expect("protected artifact overflow page");
     assert!(next.next_artifact_id.is_none());
     detail.artifacts.extend(next.artifacts);
-    assert_eq!(detail.artifacts.len(), capacity + 2);
+    assert_eq!(detail.artifacts.len(), capacity + 3);
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_OUTPUT_KIND).count(),
-        output_ids.len()
+        output_ids.len() + 1
     );
+    let failed_output = detail
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == HISTORY_OUTPUT_KIND && !output_ids.contains(&artifact.id))
+        .expect("failed output in terminal transition");
+    assert_eq!(failed_output.step_sequence, Some(HISTORY_EGRESS_DENIAL_SEQUENCE));
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND).count(),
         1
@@ -1520,7 +1638,7 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
     let artifact_files_before = std::fs::read_dir(directory.path().join("agent-artifacts"))
         .expect("artifact directory")
         .count();
-    assert_eq!(artifact_files_before, capacity + 2);
+    assert_eq!(artifact_files_before, capacity + 3);
     let (retry, retry_step) =
         advance(&running, RunState::Failed, RunStepKind::Execution, HISTORY_EGRESS_DENIAL_SEQUENCE);
     let rejected = store
@@ -1902,8 +2020,7 @@ fn artifact_run_id_lookup_returns_owner_and_typed_missing() {
             FIRST_MIGRATION_CREATED_AT_MS + 1,
         ))
         .expect("artifact");
-    let owner =
-        runtime.block_on(store.agent_artifact_run_id(artifact.id.clone())).expect("artifact owner");
+    let owner = runtime.block_on(store.agent_artifact_run_id(artifact.id)).expect("artifact owner");
     assert_eq!(owner, first.run.run_id);
     assert_ne!(owner, second.run.run_id);
     let missing = runtime.block_on(store.agent_artifact_run_id("f".repeat(ARTIFACT_ID_HEX_BYTES)));
@@ -2015,36 +2132,92 @@ fn orphan_scan_cursor_survives_restart_and_limits_entries_per_sweep() {
     let root = directory.path().join("agent-artifacts");
     let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
     runtime
-        .block_on(store.sweep_agent_retention(directory.path(), policy, 100, 1))
+        .block_on(store.sweep_agent_retention(
+            directory.path(),
+            policy,
+            UNEXPIRED_ORPHAN_SCAN_MS,
+            SINGLE_ORPHAN_SCAN_BATCH,
+        ))
         .expect("create artifact root");
-    for index in 0..8 {
+    for index in 0..ORPHAN_SCAN_NOISE_ENTRIES {
         std::fs::write(root.join(format!("ignored-{index}")), b"noise").expect("noise");
     }
-    let orphan = root.join("e".repeat(32));
+    let orphan = root.join("e".repeat(ARTIFACT_ID_HEX_BYTES));
     std::fs::write(&orphan, HISTORY_ARTIFACT_BYTES).expect("orphan");
+    let entries = std::fs::read_dir(&root)
+        .expect("artifact directory")
+        .map(|entry| entry.expect("artifact entry").path())
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), ORPHAN_SCAN_NOISE_ENTRIES + 1);
     let first = runtime
-        .block_on(store.sweep_agent_retention(directory.path(), policy, RECOVERY_FUTURE_MS, 1))
+        .block_on(store.sweep_agent_retention(
+            directory.path(),
+            policy,
+            UNEXPIRED_ORPHAN_SCAN_MS,
+            SINGLE_ORPHAN_SCAN_BATCH,
+        ))
         .expect("bounded sweep");
     assert!(first.has_more);
     assert!(orphan.exists());
     let cursor = directory.path().join(".agent-artifact-orphan-scan-cursor");
     assert!(cursor.is_file());
+    let first_offset =
+        std::fs::read_to_string(&cursor).expect("persisted cursor").parse::<i64>().expect("offset");
+    assert!(first_offset > 0);
+    let mut offsets = BTreeSet::from([first_offset]);
     runtime.block_on(store.close()).expect("close owner");
     let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
+    for _ in 1..entries.len() {
+        let resumed = runtime
+            .block_on(reopened.sweep_agent_retention(
+                directory.path(),
+                policy,
+                UNEXPIRED_ORPHAN_SCAN_MS,
+                SINGLE_ORPHAN_SCAN_BATCH,
+            ))
+            .expect("resume unexpired scan");
+        assert!(resumed.has_more);
+        let offset = std::fs::read_to_string(&cursor)
+            .expect("resumed cursor")
+            .parse::<i64>()
+            .expect("offset");
+        assert!(offset > 0);
+        assert!(offsets.insert(offset), "cursor must advance after reopening");
+    }
+    assert_eq!(offsets.len(), entries.len());
+    let exhausted = runtime
+        .block_on(reopened.sweep_agent_retention(
+            directory.path(),
+            policy,
+            UNEXPIRED_ORPHAN_SCAN_MS,
+            SINGLE_ORPHAN_SCAN_BATCH,
+        ))
+        .expect("finish unexpired scan");
+    assert!(!exhausted.has_more);
+    assert_eq!(std::fs::read_to_string(&cursor).expect("reset cursor"), "0");
+    assert!(entries.iter().all(|entry| entry.is_file()));
     let mut sweeps = 0;
-    while orphan.exists() && sweeps < 32 {
+    while orphan.exists() && sweeps < entries.len() {
         runtime
             .block_on(reopened.sweep_agent_retention(
                 directory.path(),
                 policy,
                 RECOVERY_FUTURE_MS,
-                1,
+                SINGLE_ORPHAN_SCAN_BATCH,
             ))
             .expect("resume bounded sweep");
         sweeps += 1;
     }
     assert!(sweeps > 0);
     assert!(!orphan.exists());
+    let remaining = std::fs::read_dir(&root)
+        .expect("retained noise")
+        .collect::<std::io::Result<Vec<_>>>()
+        .expect("retained entries");
+    assert_eq!(remaining.len(), ORPHAN_SCAN_NOISE_ENTRIES);
+    for index in 0..ORPHAN_SCAN_NOISE_ENTRIES {
+        assert_eq!(std::fs::read(root.join(format!("ignored-{index}"))).expect("noise"), b"noise");
+    }
 }
 
 #[test]
@@ -2744,6 +2917,54 @@ fn agent_run_validation_reason_survives_reopen_in_run_and_step() {
         .expect("failed run steps");
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[1].failure, Some(failure));
+}
+
+#[test]
+fn cli_exit_failure_and_step_round_trip_through_run_store() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(3, REPOSITORY, 30);
+    AgentRunRepository::insert(&mut connection, &initial).expect("insert run");
+    let (mut failed, mut step) =
+        advance(&initial, RunState::Failed, RunStepKind::Reconcile, FIRST_TRANSITION_SEQUENCE);
+    let failure = RunFailure::AgentCliExited {
+        code: 1,
+        diagnostic: Some(
+            CliExitDiagnostic::try_from("workspace routing discovery failed".to_owned())
+                .expect("bounded diagnostic"),
+        ),
+        stderr_tail: Some(
+            shared_types::agent_runtime::CliStderrTail::try_from(
+                "connection failed\nrequest terminated".to_owned(),
+            )
+            .expect("stderr tail"),
+        ),
+        relay_reason: Some(RelayEndReason::Eof),
+    };
+    failed.run.failure = Some(failure.clone());
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    step.state = RunStepState::Failed;
+    step.failure = Some(failure.clone());
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &failed,
+        &step,
+    )
+    .expect("persist CLI failure");
+    let restored =
+        AgentRunRepository::get(&mut connection, initial.run.run_id).expect("restore CLI failure");
+    assert_eq!(restored.run.failure, Some(failure.clone()));
+    let steps = AgentRunRepository::steps_since(
+        &mut connection,
+        initial.run.run_id,
+        Some(0),
+        AGENT_RUN_PAGE_LIMIT,
+    )
+    .expect("restore failure step");
+    assert!(!steps.is_empty());
+    assert_eq!(steps.last().expect("failure step").failure.as_ref(), Some(&failure));
 }
 
 #[test]

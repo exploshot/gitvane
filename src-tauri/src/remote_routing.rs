@@ -8,6 +8,7 @@ use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, Rem
 use shared_types::remote_protocol::RpcResponse;
 use shared_types::remote_workers::{WorkerProfileId, WorkerTaskId, WorkerTaskInput};
 use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobProgress, RepositoryEndpoint};
+use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -82,6 +83,42 @@ fn settled(response: RpcResponse<RepositoryResult>) -> Result<RepositoryResult, 
 
 pub(crate) fn is_remote(repo_path: &str) -> shared_errors::Result<bool> {
     Ok(matches!(parse_repository_endpoint(repo_path)?, RepositoryEndpoint::Remote { .. }))
+}
+
+pub(crate) async fn flow(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: &str,
+    operation: FlowOperation,
+) -> Result<FlowResult, IpcError> {
+    let route = route.ok_or_else(unsupported)?;
+    route.admit_repository(repo_path)?;
+    let RepositoryEndpoint::Remote { path, .. } = parse_repository_endpoint(repo_path)? else {
+        return Err(transport(RESULT_MISMATCH).into());
+    };
+    let expected = operation.clone();
+    let RepositoryResult::Flow(mut result) =
+        route.request(repo_path, RepositoryOperation::Flow(operation), None).await?
+    else {
+        return Err(transport(RESULT_MISMATCH).into());
+    };
+    if !result.matches(&expected, &path) {
+        return Err(transport(RESULT_MISMATCH).into());
+    }
+    match &mut result {
+        FlowResult::Execution(execution) => {
+            execution.package.repository_path = repo_path.to_owned()
+        }
+        FlowResult::List { executions, .. } => {
+            for execution in executions {
+                execution.package.repository_path = repo_path.to_owned();
+            }
+        }
+        FlowResult::ForRun(Some(execution)) => {
+            execution.package.repository_path = repo_path.to_owned()
+        }
+        FlowResult::ForRun(None) => {}
+    }
+    Ok(result)
 }
 
 pub(crate) async fn read(

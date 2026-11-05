@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite};
 use shared_types::agent_runtime::{
-    MAX_AGENT_CONTEXT_REFS, MAX_AGENT_RUN_TEXT_BYTES, MAX_PAGE_ROWS,
+    CliExitDiagnostic, MAX_AGENT_CONTEXT_REFS, MAX_AGENT_RUN_TEXT_BYTES,
+    MAX_CLI_EXIT_DIAGNOSTIC_BYTES, MAX_PAGE_ROWS, RelayEndReason, RelayExitSignal,
 };
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
@@ -385,7 +386,15 @@ fn run_dtos_round_trip_with_nested_validated_ids() {
         failure: Some(RunFailure::RunnerFailed),
     };
     let page = AgentRunPage::new(vec![row.clone()], Some("cursor".to_owned())).unwrap();
-    let event = AgentRunEvent { run_id: row.run_id, state: row.state, revision: 2, sequence: 7 };
+    let event = AgentRunEvent {
+        run_id: row.run_id,
+        state: RunState::Failed,
+        revision: 2,
+        sequence: 7,
+        failure: Some(RunFailure::OutputInvalid {
+            cause: Box::new(shared_errors::AgentRunOutputInvalidCause::TextBudget),
+        }),
+    };
     let owner = AgentWorktreeOwner {
         repository_id: row.repository_id.clone(),
         worktree_id: worktree_id(),
@@ -605,11 +614,15 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::LeaseFenced { run_id: RUN_HEX.into(), attempt: 1 },
         AgentRunError::WorktreeChanged { run_id: RUN_HEX.into() },
         AgentRunError::RunnerLost { run_id: RUN_HEX.into() },
+        AgentRunError::RunFailed { run_id: RUN_HEX.into(), failure: "runnerFailed".into() },
         AgentRunError::InputUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::ArtifactReferenceRequired { run_id: RUN_HEX.into() },
         AgentRunError::OutputTerminalMissing { run_id: RUN_HEX.into() },
         AgentRunError::NoOutput { run_id: RUN_HEX.into() },
-        AgentRunError::OutputInvalid { run_id: RUN_HEX.into() },
+        AgentRunError::OutputInvalid {
+            run_id: RUN_HEX.into(),
+            cause: Box::new(shared_errors::AgentRunOutputInvalidCause::TextBudget),
+        },
         AgentRunError::OutputUnread { run_id: RUN_HEX.into() },
         AgentRunError::OutputRetentionCapacity,
         AgentRunError::StopUnconfirmed { run_id: RUN_HEX.into() },
@@ -691,6 +704,39 @@ fn validation_failure_keeps_the_original_reason() {
     assert_eq!(encoded["failure"], json!({"validation": {"reason": REASON}}));
     let decoded: AgentRun = serde_json::from_value(encoded).expect("validation failure decodes");
     assert_eq!(decoded.failure, Some(RunFailure::Validation { reason: REASON.to_owned() }));
+}
+
+#[test]
+fn cli_exit_failure_round_trips_with_code_diagnostic_and_relay_cause() {
+    let diagnostic = CliExitDiagnostic::try_from("workspace routing discovery failed".to_owned())
+        .expect("bounded diagnostic");
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::AgentCliExited {
+        code: 1,
+        diagnostic: Some(diagnostic),
+        stderr_tail: Some(
+            shared_types::agent_runtime::CliStderrTail::try_from(
+                "first stderr line\nlast stderr line".to_owned(),
+            )
+            .expect("stderr tail"),
+        ),
+        relay_reason: Some(RelayEndReason::Eof),
+    });
+    let encoded = serde_json::to_value(&failed).expect("typed CLI failure");
+    assert_eq!(encoded["failure"]["agentCliExited"]["code"], 1);
+    assert_eq!(
+        encoded["failure"]["agentCliExited"]["diagnostic"],
+        "workspace routing discovery failed"
+    );
+    assert_eq!(encoded["failure"]["agentCliExited"]["relayReason"], "eof");
+    assert_eq!(
+        encoded["failure"]["agentCliExited"]["stderrTail"],
+        "first stderr line\nlast stderr line"
+    );
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded CLI failure");
+    assert_eq!(decoded.failure, failed.failure);
+    assert!(CliExitDiagnostic::try_from("x".repeat(MAX_CLI_EXIT_DIAGNOSTIC_BYTES + 1)).is_err());
 }
 
 #[test]
@@ -784,4 +830,37 @@ fn pool_refusals_match_their_error_codes() {
         })
         .count();
     assert_eq!(matched, 3);
+}
+
+#[test]
+fn cli_stderr_tail_validates_its_boundary_and_rejects_credentials() {
+    use shared_types::agent_runtime::{CliStderrTail, MAX_CLI_STDERR_TAIL_BYTES};
+
+    let text = "x".repeat(MAX_CLI_STDERR_TAIL_BYTES);
+    let tail = CliStderrTail::try_from(text.clone()).expect("bounded tail");
+    assert_eq!(tail.as_str().len(), MAX_CLI_STDERR_TAIL_BYTES);
+    assert!(CliStderrTail::try_from(text + "x").is_err());
+    assert!(CliStderrTail::try_from("Authorization: Bearer secret".to_owned()).is_err());
+    assert!(CliStderrTail::try_from("\u{1b}[31merror".to_owned()).is_err());
+}
+
+#[test]
+fn relay_eof_without_guest_exit_is_a_distinct_wire_reason() {
+    let eof = RelayExitSignal::default();
+    eof.mark_eof();
+    eof.mark_guest_exit_missing();
+    assert_eq!(eof.reason(), Some(RelayEndReason::EofWithoutGuestExit));
+    assert_eq!(
+        serde_json::to_value(RelayEndReason::EofWithoutGuestExit).expect("relay reason json"),
+        json!("eofWithoutGuestExit")
+    );
+
+    let open = RelayExitSignal::default();
+    open.mark_guest_exit_missing();
+    assert_eq!(open.reason(), None);
+
+    let write_error = RelayExitSignal::default();
+    write_error.mark_write_error();
+    write_error.mark_guest_exit_missing();
+    assert_eq!(write_error.reason(), Some(RelayEndReason::WriteError));
 }

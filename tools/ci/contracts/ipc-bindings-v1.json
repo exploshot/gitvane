@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "5630b249f32a5289a7ef67601f0878fc63c9a949",
-  "commandCount": 423,
+  "baselineCommit": "3e16642f95af7a10651d64f7487ac7c2d33abcb3",
+  "commandCount": 438,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -29,6 +29,12 @@
     "parse_flow_yaml",
     "render_flow_yaml",
     "simulate_flow",
+    "programme_list_questions",
+    "programme_ask",
+    "programme_answer",
+    "programme_reopen",
+    "programme_resolve_suggestion",
+    "programme_set_agent_questions_enabled",
     "send_bus_message",
     "get_gui_bus_principal",
     "get_bus_mailbox_mode",
@@ -151,6 +157,7 @@
     "reorder_saved_pr_views",
     "preview_saved_pr_view_matches",
     "list_saved_pr_view_matches",
+    "programme_show",
     "save_review_draft",
     "delete_draft_comment",
     "discard_review_draft",
@@ -189,6 +196,9 @@
     "reply_local_review_thread",
     "resolve_local_review_thread",
     "list_local_review_threads",
+    "put_local_check_definition",
+    "list_local_check_definitions",
+    "remove_local_check_definition",
     "run_local_checks",
     "get_latest_local_check_run",
     "save_preview_proposal",
@@ -250,6 +260,11 @@
     "amend_commit",
     "reset_branch",
     "revert_commit",
+    "cherry_pick_commits",
+    "continue_cherry_pick",
+    "abort_cherry_pick",
+    "skip_cherry_pick",
+    "cherry_pick_in_progress",
     "apply_history_edit",
     "preview_destructive_operation",
     "inspect_context_target",
@@ -427,6 +442,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 300301,
-  "sha256": "e2fe6f341f02249e8c53f673fa1ff8466d18902a30deb55266bc6e6c10ef799e"
+  "byteLength": 318182,
+  "sha256": "e4126f5d3de772c7b1361046527377298e9fc1cd0150a28cb87018aaf9f7a6cc"
 }

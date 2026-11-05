@@ -1,3 +1,6 @@
+import base64
+import errno
+import hashlib
 import json
 import math
 import os
@@ -52,6 +55,7 @@ PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
     "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
     CHATGPT_ACCOUNT_HEADER, "content-encoding", ACCOUNT_ROUTING_HEADER, FEDRAMP_HEADER,
+    "openai-beta",
 ))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
@@ -84,6 +88,8 @@ CLIENT_POLL_SECONDS = 0.1
 EGRESS_REQUEST = 0
 EGRESS_CREDIT = 1
 EGRESS_CANCEL = 2
+EGRESS_DUPLEX_DATA = 3
+DUPLEX_CHUNK_BYTES = 64 * 1024
 INVALID_EGRESS_REQUEST = b"{}"
 EGRESS_OPCODE_BYTES = 1
 EGRESS_REQUEST_HEADER_BYTES = EGRESS_OPCODE_BYTES + LENGTH_BYTES
@@ -92,21 +98,46 @@ CREDIT_PER_FRAME = 1
 DISCONNECT_PEEK_BYTES = 1
 HTTP_BAD_REQUEST = 400
 HTTP_REQUEST_TOO_LARGE = 413
-HTTP_UPGRADE_REQUIRED = 426
+HTTP_SWITCHING_PROTOCOLS = 101
 HTTP_SERVICE_UNAVAILABLE = 503
 HTTP_NO_CONTENT = 204
 HTTP_NOT_MODIFIED = 304
 BODYLESS_RESPONSE_STATUSES = frozenset((HTTP_NO_CONTENT, HTTP_NOT_MODIFIED))
 STREAM_LENGTH = (1 << (LENGTH_BYTES * BITS_PER_BYTE)) - 1
 CHUNKED_LENGTH = STREAM_LENGTH - 1
+WEBSOCKET_LENGTH = STREAM_LENGTH - 2
 STREAM_DATA = 1
 STREAM_END = 0
 STREAM_FAILED = 2
+STREAM_UPLOAD_CREDIT = 3
+MAX_PENDING_DUPLEX_UPLOADS = 1
+DUPLEX_CLOSED_ERRNOS = frozenset((errno.ENOTCONN, errno.EBADF))
 HTTP_PROTOCOL = "HTTP/1.1"
 WEBSOCKET_PROTOCOL = "websocket"
+WEBSOCKET_VERSION = "13"
+WEBSOCKET_KEY_BYTES = 16
+WEBSOCKET_ACCEPT_BYTES = 28
+WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+WEBSOCKET_HEADERS = frozenset((
+    "upgrade", "connection", "sec-websocket-key", "sec-websocket-version",
+))
 HTTP_CHUNKED = "chunked"
 HTTP_CHUNK_END = b"0\r\n\r\n"
 HTTP_CRLF = b"\r\n"
+REFUSAL_LOG_PREFIX = "gitvane-egress: refused"
+MAX_REFUSAL_DETAIL_CHARS = 160
+REFUSAL_REPLACEMENT = "?"
+REFUSAL_ROUTE_INVALID = "invalid"
+REFUSAL_ROUTE_BRIDGE = "bridge"
+REFUSAL_ROUTE_PACKAGE = "package"
+REFUSAL_ROUTE_CHATGPT_ROUTING = "chatgpt-routing"
+REFUSAL_ROUTE_CHATGPT_BUNDLE = "chatgpt-bundle"
+REFUSAL_ROUTE_CHATGPT_MODEL = "chatgpt-model"
+SSE_LINE_END = b"\n"
+SSE_CARRIAGE_RETURN = b"\r"
+SSE_EVENT_FIELD = b"event:"
+SSE_TERMINAL_EVENTS = frozenset((b"response.completed", b"response.failed", b"response.incomplete"))
+MAX_SSE_FIELD_BYTES = 128
 
 
 def exact(stream, length, deadline=None):
@@ -137,6 +168,28 @@ def read_message(stream, deadline=None):
     return exact(stream, length, deadline)
 
 
+class ClientDisconnected(ConnectionError):
+    pass
+
+
+class SseCompletion:
+    def __init__(self):
+        self.line = b""
+        self.event = None
+        self.completed = False
+
+    def feed(self, data):
+        lines = (self.line + data).split(SSE_LINE_END)
+        self.line = lines.pop()[:MAX_SSE_FIELD_BYTES]
+        for line in lines:
+            line = line.rstrip(SSE_CARRIAGE_RETURN)
+            if not line:
+                self.completed = self.completed or self.event in SSE_TERMINAL_EVENTS
+                self.event = None
+            elif line.startswith(SSE_EVENT_FIELD):
+                self.event = line[len(SSE_EVENT_FIELD):].strip()
+
+
 def read_message_while_connected(stream, client, timeout=FIRST_REPLY_TIMEOUT_SECONDS):
     deadline = time.monotonic() + timeout
 
@@ -152,7 +205,7 @@ def read_message_while_connected(stream, client, timeout=FIRST_REPLY_TIMEOUT_SEC
                 client.settimeout(CLIENT_POLL_SECONDS)
                 if client.recv(DISCONNECT_PEEK_BYTES):
                     raise ValueError("egress client sent unexpected data")
-                raise ConnectionError("egress client disconnected")
+                raise ClientDisconnected("egress client disconnected")
             if stream in readable:
                 chunk = stream.recv(length - len(result))
                 if not chunk:
@@ -183,6 +236,35 @@ def write_message(stream, payload, deadline=None):
         if written == 0:
             raise ConnectionError("egress channel closed")
         pending = pending[written:]
+
+
+def refusal_route(path):
+    parts = urlsplit(path).path.split("/", 3)
+    if len(parts) != 4 or parts[0]:
+        return REFUSAL_ROUTE_INVALID
+    if parts[1] == REFUSAL_ROUTE_PACKAGE:
+        return REFUSAL_ROUTE_PACKAGE
+    if parts[1] != CHATGPT_ROUTE:
+        return parts[1] if parts[1] in MODEL_ORIGINS else REFUSAL_ROUTE_INVALID
+    if parts[3] == CHATGPT_ROUTING_PATH:
+        return REFUSAL_ROUTE_CHATGPT_ROUTING
+    if parts[3] == CHATGPT_BUNDLE_PATH:
+        return REFUSAL_ROUTE_CHATGPT_BUNDLE
+    if parts[3].startswith(CHATGPT_MODEL_PATH):
+        return REFUSAL_ROUTE_CHATGPT_MODEL
+    return REFUSAL_ROUTE_INVALID
+
+
+def refusal_detail(error):
+    return "".join(character if character.isascii() and character.isprintable()
+                   else REFUSAL_REPLACEMENT
+                   for character in str(error)[:MAX_REFUSAL_DETAIL_CHARS])
+
+
+def log_refusal(route, error):
+    sys.stderr.write(f"{REFUSAL_LOG_PREFIX} route={route} "
+                     f"error={type(error).__name__}: {refusal_detail(error)}\n")
+    sys.stderr.flush()
 
 
 def is_stream_request(body):
@@ -432,6 +514,18 @@ class EgressBridge:
             self.fail()
             raise
 
+    def upload(self, sequence, data):
+        if not data or len(data) > DUPLEX_CHUNK_BYTES:
+            raise ValueError("invalid egress duplex chunk")
+        with self.lock:
+            if self.failed or sequence not in self.mailboxes:
+                raise ValueError("egress host unavailable")
+            frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
+            frame += struct.pack(">Q", self.sequence + 1)
+            frame += bytes((EGRESS_DUPLEX_DATA,)) + struct.pack(">Q", sequence) + data
+            self.write_host_message(frame)
+            self.sequence += 1
+
     def fail(self):
         with self.lock:
             self.failed = True
@@ -492,6 +586,10 @@ def serve_client(client, bridge):
                     raise ValueError("invalid egress response")
                 remaining = struct.unpack(">I", chunk[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
                 client.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+                if remaining == WEBSOCKET_LENGTH:
+                    serve_duplex_client(client, bridge, sequence, mailbox, chunk)
+                    completed = True
+                    return
                 streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
                 if not streaming and remaining > MAX_RESPONSE_BODY:
                     raise ValueError("egress response too large")
@@ -526,6 +624,87 @@ def serve_client(client, bridge):
         bridge.finish(sequence, not completed)
 
 
+def shutdown_duplex(stream):
+    try:
+        stream.shutdown(socket.SHUT_RDWR)
+    except OSError as error:
+        if error.errno not in DUPLEX_CLOSED_ERRNOS:
+            raise
+
+
+def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
+    if len(handshake) != STATUS_BYTES + LENGTH_BYTES + WEBSOCKET_ACCEPT_BYTES \
+            or struct.unpack(">H", handshake[:STATUS_BYTES])[0] != HTTP_SWITCHING_PROTOCOLS:
+        raise ValueError("invalid websocket handshake")
+    write_message(client, handshake)
+    bridge.credit(sequence)
+    upload_credit = threading.BoundedSemaphore(MAX_PENDING_DUPLEX_UPLOADS)
+    stopped = threading.Event()
+
+    def upload():
+        total = 0
+        try:
+            while not stopped.is_set():
+                if not upload_credit.acquire(timeout=CLIENT_POLL_SECONDS):
+                    continue
+                while not stopped.is_set() and not select.select(
+                        (client,), (), (), CLIENT_POLL_SECONDS)[0]:
+                    continue
+                if stopped.is_set():
+                    return
+                data = read_message(client, time.monotonic() + GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+                total += len(data)
+                if total > MAX_RESPONSE_BODY:
+                    raise ValueError("egress websocket upload too large")
+                bridge.upload(sequence, data)
+        except (OSError, ValueError):
+            mailbox.fail()
+
+    worker = threading.Thread(target=upload, daemon=True)
+    worker.start()
+    total = 0
+    try:
+        while True:
+            chunk = mailbox.receive(timeout=GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+            if chunk == bytes((STREAM_UPLOAD_CREDIT,)):
+                upload_credit.release()
+                bridge.credit(sequence)
+                continue
+            if chunk in (bytes((STREAM_END,)), bytes((STREAM_FAILED,))):
+                write_message(client, chunk)
+                return
+            if len(chunk) < 2 or chunk[0] != STREAM_DATA:
+                raise ValueError("invalid websocket response chunk")
+            total += len(chunk) - 1
+            if total > MAX_RESPONSE_BODY:
+                raise ValueError("egress websocket response too large")
+            write_message(client, chunk)
+            bridge.credit(sequence)
+    finally:
+        stopped.set()
+        shutdown_duplex(client)
+        worker.join(CLIENT_TIMEOUT_SECONDS)
+
+
+def websocket_connection(value):
+    tokens = [token.strip().lower() for token in value.split(",")]
+    return tokens.count("upgrade") == 1 and all(
+        token in ("upgrade", "keep-alive") for token in tokens)
+
+
+def websocket_accept(headers):
+    for name in WEBSOCKET_HEADERS:
+        if len(headers.get_all(name, ())) != 1:
+            raise ValueError("invalid websocket handshake headers")
+    key = headers["sec-websocket-key"]
+    if headers["upgrade"].lower() != WEBSOCKET_PROTOCOL \
+            or not websocket_connection(headers["connection"]) \
+            or headers["sec-websocket-version"] != WEBSOCKET_VERSION \
+            or len(base64.b64decode(key, validate=True)) != WEBSOCKET_KEY_BYTES:
+        raise ValueError("invalid websocket handshake")
+    return base64.b64encode(hashlib.sha1((key + WEBSOCKET_GUID).encode()).digest())
+
+
 class ModelHttpHandler(BaseHTTPRequestHandler):
     protocol_version = HTTP_PROTOCOL
 
@@ -537,12 +716,14 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
 
     def handle_model(self, method):
         self.response_started = False
-        if self.headers.get("upgrade", "").strip().lower() == WEBSOCKET_PROTOCOL:
-            self.send_error(HTTP_UPGRADE_REQUIRED)
-            return
+        self.completion = SseCompletion()
         try:
             self.forward(method)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            if not (isinstance(error, (ClientDisconnected, BrokenPipeError,
+                                       ConnectionResetError, ConnectionAbortedError))
+                    and self.completion.completed):
+                log_refusal(refusal_route(self.path), error)
             if self.response_started:
                 self.close_connection = True
             else:
@@ -554,6 +735,15 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
     def forward(self, method):
         target = urlsplit(self.path)
         parts = target.path.split("/", 3)
+        websocket = any(self.headers.get_all(name) for name in WEBSOCKET_HEADERS
+                        if name != "connection")
+        expected_accept = None
+        if websocket:
+            if method != "GET" or len(parts) != 4 or parts[1] != CHATGPT_ROUTE \
+                    or not parts[3].startswith(CHATGPT_MODEL_PATH):
+                self.send_error(HTTP_BAD_REQUEST)
+                return
+            expected_accept = websocket_accept(self.headers)
         fedramp_values = self.headers.get_all(FEDRAMP_HEADER, ())
         if fedramp_values and (len(parts) < 2 or parts[1] != CHATGPT_ROUTE
                                or any(value != FEDRAMP_TRUE for value in fedramp_values)):
@@ -600,7 +790,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.send_error(HTTP_BAD_REQUEST)
             return
         size = int(length) if length is not None else 0
-        if size > MAX_BODY or self.headers.get("transfer-encoding") is not None:
+        if size > MAX_BODY or self.headers.get("transfer-encoding") is not None \
+                or (websocket and size != 0):
             self.send_error(HTTP_REQUEST_TOO_LARGE)
             return
         body = self.rfile.read(size)
@@ -608,7 +799,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.send_error(HTTP_BAD_REQUEST)
             return
         headers = [(name.lower(), value) for name, value in self.headers.items()
-                   if name.lower() in FORWARDED_HEADERS]
+                   if name.lower() in FORWARDED_HEADERS
+                   or (websocket and name.lower() in WEBSOCKET_HEADERS)]
         payload = json.dumps({
             "account_id": account_id,
             "url": upstream,
@@ -630,6 +822,13 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
             remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
             content = reply[STATUS_BYTES + LENGTH_BYTES:]
+            if remaining == WEBSOCKET_LENGTH:
+                if not websocket or status != HTTP_SWITCHING_PROTOCOLS or content != expected_accept:
+                    raise ValueError("invalid websocket upstream handshake")
+                self.forward_websocket(channel, content)
+                return
+            if status == HTTP_SWITCHING_PROTOCOLS:
+                raise ValueError("missing websocket upstream transport")
             event_stream = remaining == STREAM_LENGTH
             streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
             if (not streaming and (remaining > MAX_RESPONSE_BODY or len(content) > remaining)) \
@@ -699,6 +898,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     size = f"{len(chunk) - 1:X}".encode()
                     self.wfile.write(size + HTTP_CRLF + chunk[1:] + HTTP_CRLF)
                     self.wfile.flush()
+                    self.completion.feed(chunk[1:])
             self.wfile.write(content)
             remaining -= len(content)
             while remaining > 0:
@@ -709,12 +909,60 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 self.wfile.write(content)
                 remaining -= len(content)
 
+    def forward_websocket(self, channel, accept):
+        self.send_response(HTTP_SWITCHING_PROTOCOLS)
+        self.send_header("Upgrade", WEBSOCKET_PROTOCOL)
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept.decode("ascii"))
+        self.end_headers()
+        self.wfile.flush()
+        self.response_started = True
+        self.close_connection = True
+        self.connection.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+
+        def upload():
+            total = 0
+            try:
+                while True:
+                    try:
+                        data = self.connection.recv(DUPLEX_CHUNK_BYTES)
+                    except socket.timeout:
+                        continue
+                    if not data:
+                        raise ClientDisconnected("websocket client disconnected")
+                    total += len(data)
+                    if total > MAX_RESPONSE_BODY:
+                        raise ValueError("egress websocket upload too large")
+                    write_message(channel, data)
+            except (OSError, ValueError):
+                shutdown_duplex(channel)
+
+        worker = threading.Thread(target=upload, daemon=True)
+        worker.start()
+        total = 0
+        try:
+            while True:
+                chunk = read_message(channel)
+                if chunk == bytes((STREAM_END,)):
+                    return
+                if len(chunk) < 2 or chunk[0] != STREAM_DATA:
+                    raise ValueError("egress websocket stream failed")
+                total += len(chunk) - 1
+                if total > MAX_RESPONSE_BODY:
+                    raise ValueError("egress websocket response too large")
+                self.wfile.write(chunk[1:])
+                self.wfile.flush()
+        finally:
+            shutdown_duplex(self.connection)
+            worker.join(CLIENT_TIMEOUT_SECONDS)
+
     def log_message(self, _format, *_args):
         return
 
 
 def serve():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.set_alpn_protocols([HTTP_PROTOCOL.lower()])
     context.load_cert_chain(TLS_CERT_PATH, TLS_KEY_PATH)
     os.unlink(TLS_KEY_PATH)
     with ThreadingHTTPServer((HTTP_HOST, HTTP_PORT), ModelHttpHandler) as http, \
@@ -737,8 +985,8 @@ def serve_local_client(client, bridge, slots):
     with client:
         try:
             serve_client(client, bridge)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            log_refusal(REFUSAL_ROUTE_BRIDGE, error)
         finally:
             slots.release()
 

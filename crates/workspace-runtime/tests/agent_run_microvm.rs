@@ -64,7 +64,7 @@ const READINESS_FAILURES: usize = 2;
 #[cfg(target_os = "linux")]
 const PROBE_TASK_TIMEOUT: Duration = Duration::from_secs(1);
 #[cfg(target_os = "linux")]
-const PROBE_OUTPUT_UPDATES: usize = 8;
+const PROBE_OUTPUT_UPDATES: usize = agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
 #[cfg(target_os = "linux")]
 const PROBE_SUCCESS_CODE: i32 = 0;
 #[cfg(target_os = "linux")]
@@ -177,6 +177,10 @@ impl Write for ProbeStream {
 
 #[cfg(target_os = "linux")]
 impl VmStream for ProbeStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -362,20 +366,26 @@ fn staged_fixture(resource: &Path, app_data: &Path) -> PathBuf {
     staging.path().to_path_buf()
 }
 
-fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path) {
+fn try_install_fixture_base(
+    cache: &GuestLayerCache,
+    app_data: &Path,
+    staged: &Path,
+) -> shared_errors::Result<()> {
     let manifest = fixture_manifest_bytes();
-    cache
-        .install_base_view(BaseViewInstall {
-            data_dir: app_data,
-            staged,
-            manifest_digest: &trusted_fixture_digest(),
-            manifest_bytes: manifest.len() as u64,
-            kernel_digest: &digest(KERNEL_BYTES),
-            kernel_bytes: KERNEL_BYTES.len() as u64,
-            disk_digest: &digest(DISK_BYTES),
-            disk_bytes: DISK_BYTES.len() as u64,
-        })
-        .expect("base view");
+    cache.install_base_view(BaseViewInstall {
+        data_dir: app_data,
+        staged,
+        manifest_digest: &trusted_fixture_digest(),
+        manifest_bytes: manifest.len() as u64,
+        kernel_digest: &digest(KERNEL_BYTES),
+        kernel_bytes: KERNEL_BYTES.len() as u64,
+        disk_digest: &digest(DISK_BYTES),
+        disk_bytes: DISK_BYTES.len() as u64,
+    })
+}
+
+fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path) {
+    try_install_fixture_base(cache, app_data, staged).expect("base view");
 }
 
 fn fixture(resource: &Path, app_data: &Path) -> PathBuf {

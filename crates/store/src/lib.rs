@@ -234,7 +234,7 @@ pub use sql::agent_tooling::{
 };
 pub use sql::cache_provider_repository;
 pub use sql::flow_executions::{
-    FLOW_EXECUTION_PAGE_SIZE, create_flow_execution, get_flow_execution,
+    FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, create_flow_execution, get_flow_execution,
     get_flow_execution_for_run, list_flow_executions, list_flow_executions_page,
     list_running_flow_executions, update_flow_execution,
 };
@@ -246,6 +246,10 @@ pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
 pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
     require_local_macos_filesystem,
+};
+pub use sql::programme::{
+    delete_programme, list_programmes, load_programme, refresh_programme_content_hashes,
+    save_programme_at_revision, validate_programme_build_window,
 };
 pub use sql::review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,

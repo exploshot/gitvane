@@ -6,18 +6,22 @@ use std::time::{Duration, Instant};
 
 use agents::conflict_delivery::guest_stdin_bytes;
 use agents::microvm::task_protocol::{
-    DEFAULT_PROCESS_CAP, GuestTaskProtocol, MAX_PROCESS_CAP, encode_cli_request,
-    encode_inbox_doorbell, encode_request, supported_executable, supported_preview_command,
+    DEFAULT_PROCESS_CAP, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP,
+    MIN_GUEST_OUTPUT_UPDATES, encode_cli_request, encode_inbox_doorbell, encode_request,
+    supported_executable, supported_preview_command,
 };
 use agents::{
-    GuestCommandSpec, GuestStdinMode, GuestTask, MAX_WORKER_PROFILE_ARGUMENTS,
-    MAX_WORKER_PROFILE_ENVIRONMENT, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    GuestCommandSpec, GuestStdinMode, GuestTask, MAX_WORKER_OUTPUT_UPDATES,
+    MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
+use shared_errors::microvm::{GuestTaskProtocolViolation, GuestTaskReadField};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::{CliSessionId, MAX_CLI_SESSION_ID_BYTES};
 use shared_types::microvm::{GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
+use shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES;
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
 // see NGG-1793
@@ -122,7 +126,7 @@ fn agent_environment_request_requires_overlay_mode() {
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
 const TEST_WINDOW: Duration = Duration::from_secs(2);
-const TEST_OUTPUT_UPDATES: usize = 3;
+const TEST_OUTPUT_UPDATES: usize = MIN_GUEST_OUTPUT_UPDATES;
 const TEST_ARGUMENTS: [&str; 2] = ["-c", "$(touch /tmp/should-not-run); 'literal'"];
 const TEST_ENVIRONMENT: [(&str, &str); 2] = [("LANG", "C"), ("TASK_FLAG", "a=b")];
 const REQUEST_PREFIX_BYTES: usize = 4;
@@ -258,7 +262,7 @@ fn guest_task_start_matches_c_service_golden_bytes() {
             max_runtime: Duration::from_millis(2000),
             termination_grace: TEST_WINDOW,
             drain_deadline: TEST_WINDOW,
-            output_updates: 3,
+            output_updates: TEST_OUTPUT_UPDATES,
         },
     })
     .expect("task");
@@ -455,6 +459,8 @@ fn preflight_rejects_submillisecond_runtime_and_invalid_output_bound() {
     let rejected = [
         encode_request(&task("/bin/cat", Duration::from_micros(1), TEST_OUTPUT_UPDATES)),
         GuestTaskProtocol::with_output_updates(0).map(|_| Vec::new()),
+        GuestTaskProtocol::with_output_updates(MIN_GUEST_OUTPUT_UPDATES - 1).map(|_| Vec::new()),
+        encode_request(&task("/bin/cat", TEST_RUNTIME, MIN_GUEST_OUTPUT_UPDATES - 1)),
     ];
     assert!(!rejected.is_empty());
     assert!(rejected.iter().all(|result| matches!(
@@ -470,11 +476,21 @@ fn preflight_rejects_submillisecond_runtime_and_invalid_output_bound() {
 fn completion_decoder_enforces_output_updates_and_keeps_terminal() {
     let mut protocol = GuestTaskProtocol::with_output_updates(TEST_OUTPUT_UPDATES).expect("limit");
     assert!(matches!(protocol.decode_event(&[1, b'a']), Ok((SessionEvent::Stdout { .. }, false))));
+    let remaining = TEST_OUTPUT_UPDATES - (MIN_WORKER_OUTPUT_UPDATES - 1) - 1;
+    for _ in 0..remaining {
+        assert!(matches!(
+            protocol.decode_event(&[1, b'a']),
+            Ok((SessionEvent::Stdout { .. }, false))
+        ));
+    }
     assert!(matches!(
         protocol.decode_event(&[2, b'b']),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::OutputFrames {
+                kind: GUEST_STDERR_KIND,
+                ..
+            }),
         })
     ));
     let mut terminal = GuestTaskProtocol::with_output_updates(TEST_OUTPUT_UPDATES).expect("limit");
@@ -568,6 +584,316 @@ fn completed_read_after_deadline_is_runtime_timeout() {
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
             reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
+    ));
+}
+
+const GUEST_TASK_SERVICE: &str = include_str!("../../../../nix/guest-task-service.c");
+const GUEST_STDOUT_KIND: u8 = 1;
+const GUEST_STDERR_KIND: u8 = 2;
+const GUEST_TRUNCATED_KIND: u8 = 4;
+const GUEST_EXIT_FRAME: [u8; 6] = [3, 0, 0, 0, 0, 0];
+const SMALL_FRAME_BYTES: usize = 1;
+const OVERFLOW_BYTES: u64 = 1;
+const UNKNOWN_EVENT_KIND: u8 = u8::MAX;
+const INVALID_EXIT_RESIDUE: u8 = 2;
+const EXIT_RESIDUE_OFFSET: usize = GUEST_EXIT_FRAME.len() - 1;
+
+#[test]
+fn silent_task_ack_exit_and_eof_complete_without_output() -> shared_errors::Result<()> {
+    let mut stream = Cursor::new(length_prefixed(&[b"ACK1".to_vec(), GUEST_EXIT_FRAME.to_vec()]));
+    let mut protocol = GuestTaskProtocol::new();
+    protocol.acknowledge(&mut stream)?;
+    let deadline = Instant::now() + TEST_WINDOW;
+    assert!(matches!(
+        protocol.next(&mut stream, deadline)?,
+        (SessionEvent::Exited { sequence: 1, outcome: GuestExit::Code { code: 0 } }, false)
+    ));
+    agents::microvm::task_protocol::await_close(&mut stream, deadline)?;
+    Ok(())
+}
+
+#[test]
+fn guest_cleanup_marker_names_failure_after_valid_exit() -> Result<(), Box<dyn std::error::Error>> {
+    let marker = u8::try_from(guest_define("TASK_CLEANUP_FAILURE_MARKER"))?;
+    let mut bytes = length_prefixed(&[GUEST_EXIT_FRAME.to_vec()]);
+    bytes.push(marker);
+    let mut stream = Cursor::new(bytes);
+    let deadline = Instant::now() + TEST_WINDOW;
+    let mut protocol = GuestTaskProtocol::new();
+    assert!(matches!(protocol.next(&mut stream, deadline)?, (SessionEvent::Exited { .. }, false)));
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut stream, deadline),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(
+                GuestTaskProtocolViolation::CleanupFailed { marker: observed }
+            ),
+        }) if observed == marker
+    ));
+    Ok(())
+}
+
+#[test]
+fn unknown_trailing_byte_retains_its_value() {
+    let mut stream = Cursor::new([UNKNOWN_EVENT_KIND]);
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut stream, Instant::now() + TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::TrailingByte {
+                observed: UNKNOWN_EVENT_KIND
+            }),
+        })
+    ));
+}
+
+#[test]
+fn unknown_task_event_retains_rejected_kind() {
+    assert!(matches!(
+        GuestTaskProtocol::new().decode_event(&[UNKNOWN_EVENT_KIND]),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::UnknownKind {
+                kind: UNKNOWN_EVENT_KIND
+            }),
+        })
+    ));
+}
+
+#[test]
+fn empty_stdout_frame_names_kind_and_length() {
+    assert!(matches!(
+        GuestTaskProtocol::new().decode_event(&[GUEST_STDOUT_KIND]),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::EventLength {
+                kind: Some(GUEST_STDOUT_KIND),
+                observed: 1,
+            }),
+        })
+    ));
+}
+
+#[test]
+fn invalid_exit_residue_names_rejected_field() {
+    let mut frame = GUEST_EXIT_FRAME;
+    frame[EXIT_RESIDUE_OFFSET] = INVALID_EXIT_RESIDUE;
+    assert!(matches!(
+        GuestTaskProtocol::new().decode_event(&frame),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::ExitResidue {
+                observed: INVALID_EXIT_RESIDUE
+            }),
+        })
+    ));
+}
+
+#[test]
+fn zero_task_frame_length_names_rejected_prefix() {
+    let mut stream = Cursor::new(0_u32.to_be_bytes());
+    assert!(matches!(
+        GuestTaskProtocol::new().next(&mut stream, Instant::now() + TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::FrameLength {
+                observed: 0,
+                ..
+            }),
+        })
+    ));
+}
+
+#[test]
+fn task_read_failure_names_prefix_and_after_exit_fields() {
+    struct FailedRead;
+    impl Read for FailedRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::from_raw_os_error(libc::ECONNRESET))
+        }
+    }
+    let deadline = Instant::now() + TEST_WINDOW;
+    assert!(matches!(
+        GuestTaskProtocol::new().next(&mut FailedRead, deadline),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::Read {
+                field: GuestTaskReadField::FrameLength,
+                os_error: Some(libc::ECONNRESET),
+            }),
+        })
+    ));
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut FailedRead, deadline),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::Read {
+                field: GuestTaskReadField::AfterExit,
+                os_error: Some(libc::ECONNRESET),
+            }),
+        })
+    ));
+}
+
+#[test]
+fn genuine_invalid_argument_read_after_exit_stays_a_typed_refusal() {
+    struct InvalidRead;
+    impl Read for InvalidRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::from_raw_os_error(libc::EINVAL))
+        }
+    }
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut InvalidRead, Instant::now() + TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::Read {
+                field: GuestTaskReadField::AfterExit,
+                os_error: Some(libc::EINVAL),
+            }),
+        })
+    ));
+}
+
+fn guest_define(name: &str) -> usize {
+    let prefix = format!("#define {name} ");
+    let matches: Vec<&str> =
+        GUEST_TASK_SERVICE.lines().filter_map(|line| line.strip_prefix(prefix.as_str())).collect();
+    assert_eq!(matches.len(), 1, "#define {name} must appear exactly once");
+    matches[0].trim().parse().expect("numeric guest define")
+}
+
+fn guest_frame_limit() -> usize {
+    MAX_WORKER_OUTPUT_UPDATES - (MIN_WORKER_OUTPUT_UPDATES - 1)
+}
+
+fn output_frame(kind: u8, length: usize) -> Vec<u8> {
+    let mut frame = vec![kind];
+    frame.resize(length + 1, b'x');
+    frame
+}
+
+fn coalesced_worst_case_frames() -> Vec<Vec<u8>> {
+    let chunks = MAX_OUTPUT_BYTES / MAX_WORKER_OUTPUT_CHUNK_BYTES;
+    let streams = guest_define("OUTPUT_STREAM_COUNT");
+    let small = guest_frame_limit() - (chunks - 1) - streams;
+    let tail = MAX_WORKER_OUTPUT_CHUNK_BYTES - small * SMALL_FRAME_BYTES - SMALL_FRAME_BYTES;
+    let mut frames = Vec::new();
+    frames.extend((0..small).map(|_| output_frame(GUEST_STDOUT_KIND, SMALL_FRAME_BYTES)));
+    frames.extend(
+        (1..chunks).map(|_| output_frame(GUEST_STDOUT_KIND, MAX_WORKER_OUTPUT_CHUNK_BYTES)),
+    );
+    frames.push(output_frame(GUEST_STDOUT_KIND, tail));
+    frames.push(output_frame(GUEST_STDERR_KIND, SMALL_FRAME_BYTES));
+    frames
+}
+
+fn length_prefixed(frames: &[Vec<u8>]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for frame in frames {
+        bytes.extend_from_slice(&u32::try_from(frame.len()).expect("frame length").to_be_bytes());
+        bytes.extend_from_slice(frame);
+    }
+    bytes
+}
+
+#[test]
+fn guest_and_host_output_bounds_agree() {
+    assert_eq!(guest_define("MAX_OUTPUT_BYTES"), MAX_OUTPUT_BYTES);
+    assert_eq!(guest_define("OUTPUT_CHUNK_BYTES"), MAX_WORKER_OUTPUT_CHUNK_BYTES);
+    assert_eq!(guest_define("MAX_OUTPUT_UPDATES"), MAX_WORKER_OUTPUT_UPDATES);
+    assert_eq!(guest_define("RESERVED_OUTPUT_UPDATES"), MIN_WORKER_OUTPUT_UPDATES - 1);
+    assert_eq!(guest_define("MIN_OUTPUT_UPDATES"), MIN_GUEST_OUTPUT_UPDATES);
+    assert_eq!(
+        MIN_GUEST_OUTPUT_UPDATES,
+        MAX_OUTPUT_BYTES.div_ceil(MAX_WORKER_OUTPUT_CHUNK_BYTES)
+            + guest_define("OUTPUT_STREAM_COUNT")
+            + guest_define("RESERVED_OUTPUT_UPDATES")
+    );
+    assert_eq!(guest_define("STDOUT_FRAME_KIND"), usize::from(GUEST_STDOUT_KIND));
+    assert_eq!(guest_define("STDERR_FRAME_KIND"), usize::from(GUEST_STDERR_KIND));
+    let full_chunks = MAX_OUTPUT_BYTES.div_ceil(MAX_WORKER_OUTPUT_CHUNK_BYTES);
+    assert!(guest_frame_limit() >= full_chunks + guest_define("OUTPUT_STREAM_COUNT"));
+}
+
+#[test]
+fn coalesced_output_up_to_the_byte_cap_decodes_without_truncation() {
+    let frames = coalesced_worst_case_frames();
+    assert_eq!(frames.len(), guest_frame_limit());
+    assert!(frames.iter().all(|frame| frame.len() <= MAX_WORKER_OUTPUT_CHUNK_BYTES + 1));
+    let mut stream = Cursor::new(length_prefixed(&frames));
+    let mut protocol =
+        GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES).expect("output updates");
+    let deadline = Instant::now() + TEST_WINDOW;
+    let mut delivered = 0;
+    for _ in &frames {
+        match protocol.next(&mut stream, deadline) {
+            Ok((
+                SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. },
+                false,
+            )) => {
+                delivered += bytes.as_slice().len();
+            }
+            other => panic!("unexpected guest event {other:?}"),
+        }
+    }
+    assert_eq!(delivered, MAX_OUTPUT_BYTES);
+    assert!(matches!(
+        protocol.decode_event(&GUEST_EXIT_FRAME),
+        Ok((SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. }, false))
+    ));
+}
+
+#[test]
+fn output_over_the_byte_cap_is_truncated_and_refused() {
+    let frames = coalesced_worst_case_frames();
+    let mut truncated =
+        GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES).expect("output updates");
+    for frame in &frames {
+        assert!(truncated.decode_event(frame).is_ok());
+    }
+    let mut truncation = vec![GUEST_TRUNCATED_KIND];
+    truncation.extend_from_slice(&OVERFLOW_BYTES.to_be_bytes());
+    assert!(matches!(
+        truncated.decode_event(&truncation),
+        Ok((SessionEvent::OutputTruncated { dropped_bytes: OVERFLOW_BYTES, .. }, false))
+    ));
+    let mut over_bytes =
+        GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES).expect("output updates");
+    let chunks = MAX_OUTPUT_BYTES / MAX_WORKER_OUTPUT_CHUNK_BYTES;
+    for _ in 0..chunks {
+        assert!(
+            over_bytes
+                .decode_event(&output_frame(GUEST_STDOUT_KIND, MAX_WORKER_OUTPUT_CHUNK_BYTES))
+                .is_ok()
+        );
+    }
+    assert!(matches!(
+        over_bytes.decode_event(&output_frame(GUEST_STDERR_KIND, SMALL_FRAME_BYTES)),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::OutputBytes {
+                kind: GUEST_STDERR_KIND,
+                limit: MAX_OUTPUT_BYTES
+            }),
+        })
+    ));
+    let mut over_frames =
+        GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES).expect("output updates");
+    for _ in 0..guest_frame_limit() {
+        assert!(
+            over_frames.decode_event(&output_frame(GUEST_STDOUT_KIND, SMALL_FRAME_BYTES)).is_ok()
+        );
+    }
+    assert!(matches!(
+        over_frames.decode_event(&output_frame(GUEST_STDOUT_KIND, SMALL_FRAME_BYTES)),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::OutputFrames {
+                kind: GUEST_STDOUT_KIND,
+                ..
+            }),
         })
     ));
 }

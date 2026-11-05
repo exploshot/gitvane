@@ -1,28 +1,36 @@
 mod branch_integration;
+mod merge_recovery;
+pub use merge_recovery::MergeRecoveryRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
 mod insight_unavailability;
+mod programme;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
 pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
+pub use programme::ProgrammeRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod agent_run;
-pub use agent_run::{AgentRunError, AgentRunRequestField};
+pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField};
 mod invalid_request_site;
 pub use invalid_request_site::InvalidRequestSite;
 mod agent_history;
 pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;
-pub use agent_tooling::AgentToolingRejection;
+pub use agent_tooling::{
+    AgentStreamEnding, AgentStreamField, AgentStreamRecord, AgentStreamRejection,
+    AgentStreamTransition, AgentToolingRejection, CLI_EVENT_DIGEST_BYTES, CliEventDigest,
+};
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, MicroVmFailureCause, MicroVmRefusal,
+    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, HostFailureCause, HostFailureSource,
+    HostFileType, HostMetadata, HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal,
     MicroVmSessionId, MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
@@ -207,8 +215,40 @@ pub enum RunHostUnavailableReason {
     InitializationFailed,
 }
 
+#[derive(Debug, Clone)]
+pub struct MergeCleanupRecoveryCause(std::sync::Arc<std::io::Error>);
+impl From<std::io::Error> for MergeCleanupRecoveryCause {
+    fn from(error: std::io::Error) -> Self {
+        Self(std::sync::Arc::new(error))
+    }
+}
+impl std::fmt::Display for MergeCleanupRecoveryCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, formatter)
+    }
+}
+impl std::error::Error for MergeCleanupRecoveryCause {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self.0.get_ref() {
+            Some(source) => Some(source),
+            None => Some(self.0.as_ref()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("programme refused: {reason}")]
+    Programme { reason: ProgrammeRejection },
+    #[error("merge cleanup check '{check}' failed at {path}")]
+    MergeCleanupValidation { path: PathBuf, check: &'static str },
+    #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
+    MergeCleanupRecovery {
+        path: PathBuf,
+        check: &'static str,
+        #[source]
+        source: MergeCleanupRecoveryCause,
+    },
     #[error("model provider login is unavailable")]
     ModelProviderLoginUnavailable,
     #[error("model provider login failed")]
@@ -219,6 +259,14 @@ pub enum Error {
     PreviewDraftStale,
     #[error("preview proposal changed since it was reviewed")]
     PreviewProposalStale,
+    #[error(
+        "programme {programme_id} changed since revision {expected_revision:?}; current revision {actual_revision:?}"
+    )]
+    ProgrammeRevisionStale {
+        programme_id: String,
+        expected_revision: Option<i64>,
+        actual_revision: Option<i64>,
+    },
     #[error("{reason}")]
     HistoryIndexRetry { reason: HistoryIndexRetry },
     #[error("microVM refused at {stage}: {reason}")]
@@ -229,7 +277,9 @@ pub enum Error {
         session_id: MicroVmSessionId,
         cause: Option<MicroVmFailureCause>,
     },
-    #[error("microVM teardown failed for session {session_id}")]
+    #[error("host rejection: {cause:?}")]
+    MicroVmHostRejected { cause: Box<HostFailureCause> },
+    #[error("microVM teardown failed for session {session_id}: {residue:?}")]
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },
@@ -398,6 +448,9 @@ pub enum Error {
     #[error("staging operation '{operation}' failed: {detail}")]
     Staging { operation: &'static str, detail: String },
 
+    #[error("the hunk selection is stale: the diff changed after it was loaded")]
+    StaleHunkSelection,
+
     #[error("rebase step '{step}' failed: {detail}")]
     Rebase { step: String, detail: String },
 
@@ -429,6 +482,9 @@ pub enum Error {
         "merge paused on conflicts at HEAD {head_oid}; resolve conflicts and continue or abort"
     )]
     MergeConflict { head_oid: String },
+
+    #[error("merge recovery refused: {reason}")]
+    MergeRecovery { reason: MergeRecoveryRejection },
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
@@ -469,9 +525,19 @@ pub enum Error {
     Migration { version_found: u32, version_expected: u32 },
 
     #[error(
-        "gv is older than the database schema (found version {version_found}, expected {version_expected})"
+        "binary is incompatible with the database schema (database schema {version_found}, binary-supported schema {version_expected}); drain active work, deploy compatible gv and gitvane-daemon binaries, then restart the daemon; do not downgrade the database"
     )]
     PeerDatabaseNewer { version_found: u32, version_expected: u32 },
+
+    #[error(
+        "gv/client {client_version}; daemon {daemon_version}; database schema {version_found}; supported schema {version_expected}. Drain active work; deploy compatible gv + gitvane-daemon; restart daemon. Do not downgrade DB."
+    )]
+    DaemonDatabaseNewer {
+        client_version: String,
+        daemon_version: String,
+        version_found: u32,
+        version_expected: u32,
+    },
 
     #[error("provider '{provider}' request failed: {detail}")]
     Provider { provider: String, detail: String },
@@ -891,8 +957,7 @@ pub enum Error {
     #[error("stash operation refused: {reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
-    // see NGG-193: a rollback attempted after another failure also failed;
-    // both must reach the caller, not just the original error.
+    // see NGG-193
     #[error(
         "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"
     )]

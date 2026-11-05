@@ -20,6 +20,9 @@ concurrency:
 env:
   DAGGER_VERSION: 0.21.9
   DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+  DAGGER_DOWNLOAD_RETRIES: 3
+  DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS: 2
+  DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
 
 jobs:
   verify:
@@ -29,10 +32,30 @@ jobs:
       group: ngg-macbook-dagger-engine
       cancel-in-progress: false
     timeout-minutes: 120
+    env:
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
+
+      - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}-fallback" --engine "tcp://internal-host.example:1234"
 
       - name: Load Dagger Cloud token
         uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8
@@ -48,15 +71,17 @@ jobs:
           tools="$RUNNER_TEMP/dagger-tools"
           mkdir -p "$tools"
           archive="$RUNNER_TEMP/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
           echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$tools" dagger
           echo "$tools" >> "$GITHUB_PATH"
           "$tools/dagger" version
 
       - name: Run verification gate
-        env:
-          _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
         run: |
           set -euo pipefail
-          dagger --mod ci call verify --source=. --progress plain
+          dagger --mod ci call --cache-slot=b verify --source=. --progress plain
+
+      - name: Leave tailnet
+        if: always() && steps.tailnet_join.outcome == 'failure'
+        run: python3 tools/ci/tailnet_ci.py stop

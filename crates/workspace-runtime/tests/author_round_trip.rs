@@ -18,7 +18,7 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
-    RunKind, RunState, WorktreeDisposition,
+    RunFailure, RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState,
@@ -179,29 +179,19 @@ async fn assert_waiting_review(review: &FlowExecution, store: &store::SqlStore) 
     );
 }
 
-fn run_failure_code(run: &AgentRun) -> String {
-    let failure = run.failure.as_ref().expect("recorded run failure");
-    match serde_json::to_value(failure).expect("failure JSON") {
-        serde_json::Value::String(code) => code,
-        serde_json::Value::Object(fields) => {
-            assert_eq!(fields.len(), 1);
-            fields.keys().next().expect("failure code").clone()
-        }
-        other => panic!("unexpected failure shape: {other}"),
-    }
-}
-
 fn assert_agent_run_failed(error: &Error, run: &AgentRun) {
     assert_eq!(error.code(), FLOW_AGENT_RUN_FAILED_CODE);
-    let code = run_failure_code(run);
+    assert_eq!(run.failure, Some(RunFailure::RunnerExitCode { code: FLOW_FAILURE_CODE }));
+    let expected_failure =
+        format!("runnerExitCode: {FLOW_FAILURE_CODE}; failedStep=worktreeCleanup");
     match error {
         Error::Flow { reason: FlowRejection::AgentRunFailed { run_id, failure } } => {
             assert_eq!(run_id, &run.run_id.to_hex());
-            assert_eq!(failure, &code);
+            assert_eq!(failure, &expected_failure);
         }
         other => panic!("expected a failed agent run, got {other:?}"),
     }
-    assert!(error.to_string().contains(&code));
+    assert!(error.to_string().contains(&expected_failure));
 }
 
 struct UncancelledFlowProgress;

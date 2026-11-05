@@ -3524,6 +3524,7 @@ struct FakeTransport {
     ready_empty_frames: Arc<AtomicBool>,
     ready_sequence: Arc<AtomicU64>,
     guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
+    guest_session_id: Mutex<Option<MicroVmSessionId>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     mcp_hellos: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountReport>>>,
@@ -3554,6 +3555,8 @@ impl GuestTransport for FakeTransport {
     ) -> Result<GuestHandshake> {
         self.log.lock().expect("log").push("handshake");
         *self.guest_nonce.lock().expect("guest nonce") = Some(*nonce);
+        *self.guest_session_id.lock().expect("guest session") =
+            Some(description.session_id.clone());
         let mut mount_root = self.mounted_root.lock().expect("mounted root").clone();
         if let Some(report) = mount_root.as_mut()
             && let Some(path) = self.mounted_path.lock().expect("mounted path").as_ref()
@@ -3821,9 +3824,15 @@ impl GuestTransport for FakeTransport {
                     Some(frame) => return Ok(frame),
                     None if self.ready_empty_frames.load(Ordering::Acquire) => {
                         let nonce = self.guest_nonce.lock().expect("guest nonce").expect("nonce");
+                        let session_id = self
+                            .guest_session_id
+                            .lock()
+                            .expect("guest session")
+                            .clone()
+                            .expect("handshake session");
                         return GuestFrame::new(
                             GuestChannel::Stdio(StdioChannel::Stdout),
-                            session_id(),
+                            session_id,
                             nonce,
                             self.ready_sequence.fetch_add(1, Ordering::AcqRel),
                             Vec::new(),
@@ -4321,6 +4330,7 @@ impl Fixture {
             ready_empty_frames: Arc::clone(&ready_empty_frames),
             ready_sequence: Arc::clone(&ready_sequence),
             guest_nonce: Arc::clone(&guest_nonce),
+            guest_session_id: Mutex::new(None),
             profile_frames: Arc::clone(&profile_frames),
             mcp_hellos: Arc::clone(&mcp_hellos),
             mounted_root,
@@ -5102,11 +5112,15 @@ async fn output_quota_emits_truncation_before_exit() {
     };
     let SessionEvent::Exited {
         sequence: exit_sequence,
-        outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+        outcome: GuestExit::HostRejected { cause },
     } = terminal
     else {
-        panic!("expected lost exit");
+        panic!("expected host rejection: {terminal:?}");
     };
+    assert_eq!(cause.phase, MicroVmStage::Stream);
+    assert_eq!(cause.operation, HostOperation::Monitor);
+    assert_eq!(cause.predicate, HostPredicate::OperationSucceeded);
+    assert_eq!(cause.source, HostFailureSource::Failed(None));
     assert_eq!(dropped_bytes, STREAM_FRAME_BYTES as u64);
     assert!(first_sequence < truncation_sequence && truncation_sequence < exit_sequence);
     session.stop(STOP_GRACE).await.expect("stop");
@@ -6669,6 +6683,10 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             "approval_policy=\"never\"".to_owned(),
             "-c".to_owned(),
             "features.apps=false".to_owned(),
+            "-c".to_owned(),
+            format!(
+                "sandbox_workspace_write.writable_roots=[\"{SHARE_MOUNT_POINT}/{MICROVM_WORKTREE_GIT_DIRECTORY}\"]"
+            ),
             "-c".to_owned(),
             "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
             "-c".to_owned(),
@@ -10294,84 +10312,89 @@ fn recovery_reaps_proven_processes_from_legacy_full_session_directory() {
 #[cfg(target_os = "linux")]
 #[test]
 fn reused_pid_remains_running_while_blank_scratch_reconciles() {
-    let fixture = Fixture::new(None);
-    let id = fixture.spec.description().session_id.clone();
-    let runtime_root = fixture._root.path().join("runtime");
-    fs::create_dir(&runtime_root).expect("runtime root");
-    let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
-    fs::create_dir(&runtime).expect("runtime session");
-    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
-    let scratch = ScratchLayer::create(
-        &id,
-        &fixture.scratch_root,
-        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
-        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
-    )
-    .expect("scratch");
-    let scratch_path = scratch.scratch_path();
-    let mut unrelated =
-        std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
-    let mut other = std::process::Command::new("sleep").arg("30").spawn().expect("second child");
-    let pid = unrelated.id();
-    let other_pid = other.id();
-    let wrong_start = proc_start_ticks(pid) + 1;
-    let other_wrong_start = proc_start_ticks(other_pid) + 1;
-    let mut description = fixture.spec.description().clone();
-    description.state = MicroVmState::Ready;
-    let mut record = MicroVmRecord {
-        session: description,
-        run_fence: FENCE,
-        sidecar_digest: None,
-        process_identity: recovery_identity(
+    for previous_boot in [false, true] {
+        let fixture = Fixture::new(None);
+        let id = fixture.spec.description().session_id.clone();
+        let runtime_root = fixture._root.path().join("runtime");
+        fs::create_dir(&runtime_root).expect("runtime root");
+        let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
+        fs::create_dir(&runtime).expect("runtime session");
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+        let scratch = ScratchLayer::create(
+            &id,
+            &fixture.scratch_root,
+            &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+            ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+        )
+        .expect("scratch");
+        let scratch_path = scratch.scratch_path();
+        let mut unrelated =
+            std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
+        let mut other =
+            std::process::Command::new("sleep").arg("30").spawn().expect("second child");
+        let pid = unrelated.id();
+        let other_pid = other.id();
+        let start_ticks = proc_start_ticks(pid);
+        let other_start_ticks = proc_start_ticks(other_pid);
+        assert!(start_ticks > 0);
+        assert!(other_start_ticks > 0);
+        let (recorded_start, other_recorded_start) = if previous_boot {
+            (start_ticks, other_start_ticks)
+        } else {
+            (start_ticks + 1, other_start_ticks + 1)
+        };
+        let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
             &id,
             pid,
-            wrong_start,
+            recorded_start,
             other_pid,
-            other_wrong_start,
+            other_recorded_start,
             &runtime,
-        ),
-        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-        worktree_identity: persisted_worktree_identity(&fixture.worktree),
-        created_at_ms: 0,
-        updated_at_ms: 0,
-        oauth_revoked_at_ms: None,
-        residue: Vec::new(),
-    };
-    let result = NativeSessionBackend.recover(&record, RunAttempt::new(1));
-    assert!(
-        matches!(result, Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty())
-    );
-    assert_eq!(proc_start_ticks(pid) + 1, wrong_start);
-    assert!(unrelated.try_wait().expect("child status").is_none());
-    assert!(other.try_wait().expect("second child status").is_none());
-    assert!(runtime.exists());
-    assert!(scratch_path.exists());
-    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
-        &id,
-        pid,
-        proc_start_ticks(pid),
-        other_pid,
-        proc_start_ticks(other_pid),
-        &runtime,
-    ))
-    .expect("identity");
-    let mut backend: serde_json::Value =
-        serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
-            .expect("backend proof");
-    backend["boot_id"] = serde_json::json!("different-boot-id");
-    identity["backend"] = serde_json::json!(backend.to_string());
-    record.process_identity = identity.to_string();
-    let report =
-        NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("blank scratch recovery");
-    assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
-    assert!(report.residue.is_empty());
-    assert!(!scratch_path.exists());
-    assert!(unrelated.try_wait().expect("child status").is_none());
-    assert!(other.try_wait().expect("second child status").is_none());
-    unrelated.kill().expect("kill unrelated child");
-    other.kill().expect("kill second child");
-    unrelated.wait().expect("reap unrelated child");
-    other.wait().expect("reap second child");
+        ))
+        .expect("identity");
+        if previous_boot {
+            let mut backend: serde_json::Value =
+                serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+                    .expect("backend proof");
+            backend["boot_id"] = serde_json::json!("different-boot-id");
+            identity["backend"] = serde_json::json!(backend.to_string());
+        }
+        let mut description = fixture.spec.description().clone();
+        description.state = MicroVmState::Ready;
+        let record = MicroVmRecord {
+            session: description,
+            run_fence: FENCE,
+            sidecar_digest: None,
+            process_identity: identity.to_string(),
+            scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+            worktree_identity: persisted_worktree_identity(&fixture.worktree),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            oauth_revoked_at_ms: None,
+            residue: Vec::new(),
+        };
+        assert!(runtime.is_dir());
+        assert!(scratch_path.is_file());
+        let report = NativeSessionBackend
+            .recover(&record, RunAttempt::new(1))
+            .expect("blank scratch recovery");
+        assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
+        assert!(report.guest_stopped);
+        assert!(report.sidecars_reaped);
+        assert!(report.mounts_released);
+        assert!(report.overlay_removed);
+        assert!(report.residue.is_empty());
+        assert!(!runtime.exists());
+        assert!(!scratch_path.exists());
+        assert_eq!(proc_start_ticks(pid), start_ticks);
+        assert_eq!(proc_start_ticks(other_pid), other_start_ticks);
+        assert!(unrelated.try_wait().expect("child status").is_none());
+        assert!(other.try_wait().expect("second child status").is_none());
+        unrelated.kill().expect("kill unrelated child");
+        other.kill().expect("kill second child");
+        unrelated.wait().expect("reap unrelated child");
+        other.wait().expect("reap second child");
+    }
 }
 
 #[tokio::test]

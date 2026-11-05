@@ -26,6 +26,25 @@ fn refused(reason: ProgrammeRejection) -> Error {
     Error::Programme { reason }
 }
 
+fn provider_ci_status(status: Option<&str>) -> Result<ProgrammeCiStatus> {
+    match status {
+        Some("success") => Ok(ProgrammeCiStatus::Green),
+        Some("failure" | "canceled") => Ok(ProgrammeCiStatus::Red),
+        Some(
+            "created"
+            | "waiting_for_resource"
+            | "preparing"
+            | "pending"
+            | "running"
+            | "expected"
+            | "manual"
+            | "scheduled",
+        ) => Ok(ProgrammeCiStatus::Running),
+        None | Some("skipped") => Ok(ProgrammeCiStatus::Unknown),
+        Some(_) => Err(refused(ProgrammeRejection::InvalidState)),
+    }
+}
+
 fn stable_id(parts: &[&str]) -> String {
     let mut digest = Sha256::new();
     for part in parts {
@@ -106,7 +125,7 @@ async fn provider_candidate(
         stack_id: None,
         stack_position: None,
         status: ProgrammePrStatus::WaitsYou,
-        ci: ProgrammeCiStatus::Unknown,
+        ci: provider_ci_status(pr.facts.ci_status.as_deref())?,
         content_hash: String::new(),
         steps: Vec::new(),
         verify_checks: Vec::new(),
@@ -250,10 +269,11 @@ pub async fn create_from_stack(
         let position = *positions
             .get(&node.branch_name)
             .ok_or_else(|| refused(ProgrammeRejection::InvalidState))?;
-        let (source, status) = match &node.provider_binding {
+        let (source, status, ci) = match &node.provider_binding {
             None => (
                 ProgrammePrSource::Local { branch_ref: format!("refs/heads/{}", node.branch_name) },
                 ProgrammePrStatus::WaitsYou,
+                ProgrammeCiStatus::Unknown,
             ),
             Some(binding) => {
                 let account_id = RecordId::parse(&binding.account_id)?;
@@ -299,6 +319,7 @@ pub async fn create_from_stack(
                         },
                     },
                     status,
+                    provider_ci_status(pr.facts.ci_status.as_deref())?,
                 )
             }
         };
@@ -314,7 +335,7 @@ pub async fn create_from_stack(
             stack_id: Some(stack_id.to_owned()),
             stack_position: Some(position),
             status,
-            ci: ProgrammeCiStatus::Unknown,
+            ci,
             content_hash: String::new(),
             steps: Vec::new(),
             verify_checks: Vec::new(),

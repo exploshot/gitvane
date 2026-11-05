@@ -93,6 +93,41 @@ describe('GcProgrammeGraph', () => {
     expect(wrapper.emitted('invalid-graph')).toBeUndefined()
   })
 
+  it('tabs through disconnected nodes in both directions without trapping boundary focus', async () => {
+    const graph = programmeGraph()
+    graph.nodes = graph.nodes.slice(0, 3)
+    graph.blockingEdges = []
+    graph.relatesEdges = []
+    graph.criticalPath = null
+    const wrapper = render({ graph })
+    const nodes = wrapper.findAll<HTMLButtonElement>('[data-programme-pr]')
+    expect(nodes).toHaveLength(3)
+    expect(nodes).toHaveLength(graph.nodes.length)
+    const first = wrapper.get<HTMLButtonElement>('[data-programme-pr="a"]')
+    first.element.focus()
+    await nextTick()
+    const tab = async (shiftKey = false, ctrlKey = false) => {
+      const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, ctrlKey, bubbles: true, cancelable: true })
+      document.activeElement!.dispatchEvent(event)
+      await nextTick()
+      return event
+    }
+    expect((await tab(true)).defaultPrevented).toBe(false)
+    expect((await tab(false, true)).defaultPrevented).toBe(false)
+    expect((await tab()).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('[data-programme-pr="b"]').element)
+    await wrapper.get('[data-programme-pr="b"]').trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('select-pr')).toEqual([['b']])
+    expect((await tab()).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('[data-programme-pr="c"]').element)
+    expect((await tab()).defaultPrevented).toBe(false)
+    expect((await tab(true)).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('[data-programme-pr="b"]').element)
+    expect((await tab(true)).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(first.element)
+    expect(wrapper.findAll('[data-programme-pr][tabindex="0"]')).toHaveLength(1)
+  })
+
   it('shows reported cycle edges without attempting geometry or an inline error alert', () => {
     const graph = programmeGraph()
     graph.blockingEdges.push(programmeGraphEdge('ba', 'b', 'a', 'stack'))

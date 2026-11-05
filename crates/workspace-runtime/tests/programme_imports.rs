@@ -126,6 +126,7 @@ async fn bind_parent(
     store: &store::SqlStore,
     stack: &mut StackRecord,
     state: store::PullRequestState,
+    ci_status: Option<&str>,
 ) {
     let registered = store
         .register_pull_request_cache(store::PullRequestCacheRegistration {
@@ -161,7 +162,10 @@ async fn bind_parent(
             labels: None,
             review_decision: None,
             provider_updated_at: None,
-            facts: store::PullRequestFacts::default(),
+            facts: store::PullRequestFacts {
+                ci_status: ci_status.map(str::to_owned),
+                ..store::PullRequestFacts::default()
+            },
             display: shared_types::PullRequestDisplay::default(),
         })
         .await
@@ -182,7 +186,7 @@ async fn bind_parent(
 async fn merged_cached_parent_remains_anchor_and_does_not_block_answered_child() {
     use shared_types::programme::{ProgrammeAnswerRequest, ProgrammeBucket, ProgrammePrStatus};
     let (_directory, store, path, mut stack) = stack_fixture().await;
-    bind_parent(&store, &mut stack, store::PullRequestState::Merged).await;
+    bind_parent(&store, &mut stack, store::PullRequestState::Merged, None).await;
     assert!(store.create_stack(stack, None).await.expect("stack"));
     let imported =
         create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
@@ -229,7 +233,7 @@ async fn closed_and_locked_provider_stack_nodes_refuse_without_creating_programm
     let mut refused = 0;
     for state in [store::PullRequestState::Closed, store::PullRequestState::Locked] {
         let (_directory, store, path, mut stack) = stack_fixture().await;
-        bind_parent(&store, &mut stack, state).await;
+        bind_parent(&store, &mut stack, state, None).await;
         assert!(store.create_stack(stack, None).await.expect("stack"));
         create(&store, "Existing".to_owned(), 1).expect("existing");
         assert!(matches!(
@@ -242,4 +246,193 @@ async fn closed_and_locked_provider_stack_nodes_refuse_without_creating_programm
         refused += 1;
     }
     assert_eq!(refused, 2);
+}
+
+#[tokio::test]
+async fn failed_provider_ci_survives_stack_import_and_blocks_approval_after_answer() {
+    use shared_types::programme::ProgrammeCiStatus;
+    let (_directory, store, path, mut stack) = stack_fixture().await;
+    bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("failure")).await;
+    assert!(store.create_stack(stack, None).await.expect("stack"));
+    let imported =
+        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
+    assert_eq!(imported.snapshot.prs.len(), 2);
+    let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
+    assert_eq!(parent.ci, ProgrammeCiStatus::Red);
+    assert_failed_ci_blocks_approval(&store, &imported, &parent.id);
+}
+
+fn assert_failed_ci_blocks_approval(
+    store: &store::SqlStore,
+    imported: &shared_types::programme::ProgrammeAnalysis,
+    pr_id: &str,
+) {
+    use shared_types::programme::{ProgrammeAnswerRequest, ProgrammeBucket};
+    let question = imported
+        .snapshot
+        .questions
+        .iter()
+        .find(|question| question.pr_id.as_deref() == Some(pr_id))
+        .expect("parent scope question");
+    let answered = workspace_runtime::programme_questions::answer_question(
+        store,
+        ProgrammeAnswerRequest {
+            programme_id: imported.snapshot.programme.id.clone(),
+            pr_id: Some(pr_id.to_owned()),
+            question_id: question.id.clone(),
+            option_id: question.options[0].id.clone(),
+            note: None,
+            expected_revision: imported.snapshot.programme.revision,
+            expected_question_hash: question.content_hash.clone(),
+        },
+        "reviewer",
+        3,
+    )
+    .expect("answer parent");
+    let analysed = workspace_runtime::programme::load_and_analyse_programme(
+        store,
+        &imported.snapshot.programme.id,
+        None,
+    )
+    .expect("analyse");
+    assert!(!analysed.next.is_empty());
+    let ranked = analysed.next.iter().find(|ranked| ranked.pr_id == pr_id).expect("ranked parent");
+    assert_eq!(ranked.bucket, ProgrammeBucket::Waiting);
+    assert!(matches!(
+        workspace_runtime::programme_actions::approve(
+            store,
+            &imported.snapshot.programme.id,
+            pr_id,
+            answered.revision,
+            answered.pr_content_hash.as_deref().expect("parent hash"),
+            4,
+        ),
+        Err(shared_errors::Error::Programme {
+            reason: shared_errors::ProgrammeRejection::InvalidState
+        })
+    ));
+    let saved = store::load_programme(store, &imported.snapshot.programme.id)
+        .expect("load")
+        .expect("programme");
+    assert_eq!(saved.programme.revision, answered.revision);
+    assert!(saved.approvals.is_empty());
+}
+
+#[tokio::test]
+async fn failed_provider_ci_survives_nearby_add_and_blocks_approval_after_answer() {
+    use shared_types::programme::ProgrammeCiStatus;
+    let (_directory, store, path, mut stack) = stack_fixture().await;
+    bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("failure")).await;
+    let binding = stack
+        .nodes
+        .iter()
+        .find_map(|node| node.provider_binding.as_ref())
+        .expect("provider binding");
+    let provider_repository = store
+        .find_provider_repository_by_remote_id(
+            RecordId::parse(&binding.account_id).expect("account"),
+            binding.remote_repository_id.clone(),
+        )
+        .await
+        .expect("provider repository lookup")
+        .expect("provider repository");
+    let repository = store
+        .find_repository_by_canonical_git_dir(LocalDirectoryPath::parse(&path).expect("path"))
+        .await
+        .expect("repository lookup")
+        .expect("repository");
+    store
+        .persist_repository_provider_link(repository, provider_repository.clone(), 1)
+        .await
+        .expect("link");
+    let cached = store
+        .find_pull_request_by_provider_repository_and_number(provider_repository.id.clone(), 1)
+        .await
+        .expect("cached PR lookup")
+        .expect("cached PR");
+    let scope = store::PullRequestSyncScope {
+        provider_account_id: provider_repository.provider_account_id,
+        provider_repository_id: provider_repository.id,
+    };
+    let sync = store.begin_pull_request_refresh(scope.clone(), 1).await.expect("refresh");
+    store
+        .ingest_pull_request_page(store::PullRequestPage {
+            scope,
+            generation: sync.generation,
+            expected_revision: sync.revision,
+            items: vec![store::PullRequestObservation {
+                remote_pull_request_id: cached.remote_pull_request_id,
+                number: cached.number,
+                title: cached.title,
+                state: cached.state,
+                head_oid: cached.head_oid,
+                base_oid: cached.base_oid,
+                author: cached.author,
+                labels: cached.labels,
+                review_decision: cached.review_decision,
+                provider_updated_at: cached.provider_updated_at,
+                reviewers: None,
+                facts: cached.facts,
+                display: cached.display,
+            }],
+            next_cursor: None,
+            observed_at: 2,
+        })
+        .await
+        .expect("complete refresh");
+    let created = create(&store, "Release".to_owned(), 2).expect("programme");
+    let candidates = nearby(&store, &created.snapshot.programme.id).await.expect("nearby");
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].ci, ProgrammeCiStatus::Red);
+    let ProgrammePrSource::Provider { identity } = &candidates[0].source else {
+        panic!("provider candidate");
+    };
+    let added = workspace_runtime::programme_imports::add_provider(
+        &store,
+        &created.snapshot.programme.id,
+        identity.clone(),
+        created.snapshot.programme.revision,
+        2,
+    )
+    .await
+    .expect("add");
+    assert_eq!(added.snapshot.prs.len(), 1);
+    assert_eq!(added.snapshot.prs[0].ci, ProgrammeCiStatus::Red);
+    assert_failed_ci_blocks_approval(&store, &added, &added.snapshot.prs[0].id);
+}
+
+#[tokio::test]
+async fn provider_ci_import_preserves_known_states_and_rejects_unknown_values() {
+    use shared_types::programme::ProgrammeCiStatus;
+    let mut imported_count = 0;
+    for (status, expected) in [
+        (Some("success"), ProgrammeCiStatus::Green),
+        (Some("pending"), ProgrammeCiStatus::Running),
+        (Some("canceled"), ProgrammeCiStatus::Red),
+        (Some("skipped"), ProgrammeCiStatus::Unknown),
+        (None, ProgrammeCiStatus::Unknown),
+    ] {
+        let (_directory, store, path, mut stack) = stack_fixture().await;
+        bind_parent(&store, &mut stack, store::PullRequestState::Open, status).await;
+        assert!(store.create_stack(stack, None).await.expect("stack"));
+        let imported = create_from_stack(&store, "Release".to_owned(), &path, "stack", 2)
+            .await
+            .expect("import");
+        assert_eq!(imported.snapshot.prs.len(), 2);
+        let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
+        assert_eq!(parent.ci, expected);
+        imported_count += 1;
+    }
+    assert_eq!(imported_count, 5);
+    let (_directory, store, path, mut stack) = stack_fixture().await;
+    bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("unrecognized")).await;
+    assert!(store.create_stack(stack, None).await.expect("stack"));
+    create(&store, "Existing".to_owned(), 1).expect("existing");
+    assert!(matches!(
+        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await,
+        Err(shared_errors::Error::Programme {
+            reason: shared_errors::ProgrammeRejection::InvalidState
+        })
+    ));
+    assert_eq!(list(&store, None).expect("list").len(), 1);
 }

@@ -119,14 +119,24 @@ function endPan(event: PointerEvent): void {
 
 async function navigate(event: KeyboardEvent, id: string): Promise<void> {
   const layout = geometry.value
-  if (layout === null || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter'].includes(event.key)) return
-  event.preventDefault()
+  if (layout === null || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', 'Tab'].includes(event.key)) return
+  if (event.key === 'Tab' && (event.altKey || event.ctrlKey || event.metaKey)) return
   if (event.key === 'Enter') {
+    event.preventDefault()
     emit('select-pr', id)
     return
   }
-  const next = event.key === 'Home' ? props.graph.nodes[0]?.id : event.key === 'End' ? props.graph.nodes.at(-1)?.id : programmeKeyboardTarget(props.graph, layout, id, event.key)
+  let next: string | null | undefined
+  if (event.key === 'Tab') {
+    const index = props.graph.nodes.findIndex((node) => node.id === id)
+    if (index < 0) throw new Error(PROGRAMME_GRAPH_COPY.invalidGraph)
+    next = props.graph.nodes[index + (event.shiftKey ? -1 : 1)]?.id
+  } else {
+    event.preventDefault()
+    next = event.key === 'Home' ? props.graph.nodes[0]?.id : event.key === 'End' ? props.graph.nodes.at(-1)?.id : programmeKeyboardTarget(props.graph, layout, id, event.key)
+  }
   if (next === null || next === undefined) return
+  event.preventDefault()
   focusedId.value = next
   await nextTick()
   const nodes = viewport.value?.querySelectorAll<HTMLButtonElement>('[data-programme-pr]')

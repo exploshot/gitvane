@@ -5,6 +5,10 @@ use shared_errors::Result;
 
 const KEYCHAIN_SERVICE: &str = "com.gitvane.issue-tracker.youtrack.v1";
 
+pub(super) fn mutation_revision(connection: &ValidatedTrackerConnection) -> Result<Option<u64>> {
+    credential_store::mutation_revision(KEYCHAIN_SERVICE, &connection.credential_account())
+}
+
 pub(super) fn load(connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
     match credential_store::read_fresh(KEYCHAIN_SERVICE, &connection.credential_account())? {
         Some(bytes) => ApiToken::from_secret(bytes).map(Some),
@@ -22,4 +26,24 @@ pub(super) fn save(connection: &ValidatedTrackerConnection, token: &ApiToken) ->
 
 pub(super) fn disconnect(connection: &ValidatedTrackerConnection) -> Result<()> {
     credential_store::delete(KEYCHAIN_SERVICE, &connection.credential_account())
+}
+
+pub(super) fn save_guarded(
+    connection: &ValidatedTrackerConnection,
+    token: &ApiToken,
+    guard: credential_store::CredentialMutationGuard,
+) -> Result<()> {
+    credential_store::write_guarded(
+        KEYCHAIN_SERVICE,
+        &connection.credential_account(),
+        token.expose_bytes(),
+        guard,
+    )
+}
+
+pub(super) fn disconnect_guarded(
+    connection: &ValidatedTrackerConnection,
+    guard: credential_store::CredentialMutationGuard,
+) -> Result<()> {
+    credential_store::delete_guarded(KEYCHAIN_SERVICE, &connection.credential_account(), guard)
 }

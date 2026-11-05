@@ -77,6 +77,7 @@ fn issue_details_keep_full_description_comments_and_links() {
     value["comments"][1]["text"] = json!("Second reply");
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
     let details = preview.details.unwrap();
+    assert!(!details.partial);
     assert_eq!(
         details.description.as_deref(),
         Some("First **line**\nSecond line\nThird line\nFourth line")
@@ -98,7 +99,9 @@ fn incomplete_tracker_comments_are_explicitly_unavailable() {
     value["comments"][0]["text"] = json!("Only one body");
     value["comments"].as_array_mut().unwrap().remove(1);
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
-    assert_eq!(preview.details.unwrap().comments, None);
+    let details = preview.details.unwrap();
+    assert_eq!(details.comments, None);
+    assert!(details.partial);
 }
 
 #[test]
@@ -258,6 +261,7 @@ fn hovercard_incomplete_comment_collection_omits_latest_comment() {
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
     assert_eq!(preview.comment_count, Some(count));
     assert_eq!(preview.latest_comment, None);
+    assert!(preview.details.unwrap().partial);
 }
 
 #[test]
@@ -272,6 +276,7 @@ fn hovercard_comment_collection_over_wire_limit_omits_latest_comment() {
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
     assert_eq!(preview.comment_count, Some(1_001));
     assert_eq!(preview.latest_comment, None);
+    assert!(preview.details.unwrap().partial);
 }
 
 #[test]

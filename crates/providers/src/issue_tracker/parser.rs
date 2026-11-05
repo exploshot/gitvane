@@ -184,10 +184,12 @@ fn issue_details(value: &Value, preview: &TrackerIssuePreview) -> Result<IssueDe
     });
     Ok(IssueDetails {
         description,
+        partial: comments.is_none()
+            && (preview.comment_count.is_some_and(|count| count > 0)
+                || value.get("comments").is_some()),
         comments,
         linked_issues,
         linked_pull_requests: None,
-        partial: false,
     })
 }
 

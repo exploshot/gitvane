@@ -283,19 +283,24 @@ async fn retention_scheduler_settles_peer_generation_started_after_startup() {
     seed_capacity_samples(directory.path());
     let mut settings = store.load_pool_history_retention().expect("settings");
     settings.capacity_sample_limit = RETAINED_SAMPLE_COUNT as u32;
-    store.set_pool_history_retention(settings).expect("retention policy");
-    let service = AgentHistoryService::new(Arc::clone(&store), directory.path().to_path_buf());
+    let (_, startup_generation) =
+        store.begin_pool_history_retention_sweep(settings).expect("startup sweep");
+    let barrier = Arc::new(Barrier::new(STATUS_WRITE_BARRIER_PARTICIPANTS));
+    let service = AgentHistoryService::new(Arc::clone(&store), directory.path().to_path_buf())
+        .with_retention_status_write_barrier(Arc::clone(&barrier));
     let (stop, stopped) = watch::channel(false);
     let task =
         tokio::spawn(
             async move { service.run_retention_sweeps(PEER_SWEEP_INTERVAL, stopped).await },
         );
     wait_for_sample_bound(directory.path()).await;
+    tokio::time::timeout(STARTUP_DEADLINE, barrier.wait()).await.expect("startup sweep drained");
 
     clear_capacity_samples(directory.path());
     seed_capacity_samples(directory.path());
     let peer = Arc::new(store::open_peer_sql_store(directory.path()).expect("peer store"));
     let (_, generation) = peer.begin_pool_history_retention_sweep(settings).expect("peer sweep");
+    assert!(generation > startup_generation);
     let peer_service = AgentHistoryService::new(Arc::clone(&peer), directory.path().to_path_buf());
     assert!(peer_service.sweep_configured_tick().await.expect("bounded peer sweep"));
     assert_eq!(
@@ -304,6 +309,23 @@ async fn retention_scheduler_settles_peer_generation_started_after_startup() {
     );
     drop(peer_service);
     drop(peer);
+
+    tokio::time::timeout(STARTUP_DEADLINE, barrier.wait())
+        .await
+        .expect("release startup status write");
+    tokio::time::timeout(STARTUP_DEADLINE, barrier.wait())
+        .await
+        .expect("startup status write finished");
+
+    tokio::time::timeout(CONTINUATION_DEADLINE, barrier.wait())
+        .await
+        .expect("scheduler drained peer generation");
+    tokio::time::timeout(STARTUP_DEADLINE, barrier.wait())
+        .await
+        .expect("release peer status write");
+    tokio::time::timeout(STARTUP_DEADLINE, barrier.wait())
+        .await
+        .expect("peer status write finished");
 
     wait_for_sample_bound(directory.path()).await;
     tokio::time::timeout(CONTINUATION_DEADLINE, async {

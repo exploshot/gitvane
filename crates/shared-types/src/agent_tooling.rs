@@ -311,6 +311,10 @@ pub fn is_tool_credential_key(value: &str) -> bool {
     CREDENTIAL_MARKERS.iter().any(|marker| normalized.contains(*marker))
 }
 
+pub fn is_cli_session_key(value: &str) -> bool {
+    matches!(normalized_credential_name(value).as_str(), "SESSIONID" | "THREADID")
+}
+
 pub(crate) fn is_credential_flag(value: &str) -> bool {
     let token = value.trim_matches(['\'', '"', '`']);
     let name = token.split_once('=').map_or(token, |(name, _)| name);
@@ -381,7 +385,10 @@ fn credential_assignment_cut(line: &str) -> Option<usize> {
         match ch {
             ',' | '{' | '}' => key_start = index + ch.len_utf8(),
             ':' | '=' => {
-                if let Some(cut) = credential_key_cut(&line[key_start..index]) {
+                let key = &line[key_start..index];
+                if let Some(cut) = credential_key_cut(key)
+                    .or_else(|| credential_flag_cut(key, credential_assignment_flag_start))
+                {
                     return Some(key_start + cut);
                 }
                 key_start = index + ch.len_utf8();
@@ -393,16 +400,39 @@ fn credential_assignment_cut(line: &str) -> Option<usize> {
 }
 
 fn credential_flag_start(previous: Option<char>, ch: char) -> bool {
+    ch == '-'
+        && previous.is_none_or(|character| {
+            character.is_whitespace()
+                || matches!(
+                    character,
+                    '\'' | '"'
+                        | '`'
+                        | '('
+                        | '['
+                        | '{'
+                        | ','
+                        | ';'
+                        | '|'
+                        | '&'
+                        | '<'
+                        | '>'
+                        | '='
+                        | ':'
+                )
+        })
+}
+
+fn credential_assignment_flag_start(previous: Option<char>, ch: char) -> bool {
     ch == '-' && previous != Some('-')
 }
 
-fn credential_flag_cut(line: &str) -> Option<usize> {
+fn credential_flag_cut(line: &str, is_start: fn(Option<char>, char) -> bool) -> Option<usize> {
     whitespace_tokens(line).find_map(|(offset, token)| {
         let mut previous = None;
         let starts: Vec<usize> = token
             .char_indices()
             .filter(|&(_, ch)| {
-                let start = credential_flag_start(previous, ch);
+                let start = is_start(previous, ch);
                 previous = Some(ch);
                 start
             })
@@ -418,7 +448,7 @@ fn credential_flag_cut(line: &str) -> Option<usize> {
 }
 
 fn credential_text_cut(line: &str) -> Option<usize> {
-    match (credential_assignment_cut(line), credential_flag_cut(line)) {
+    match (credential_assignment_cut(line), credential_flag_cut(line, credential_flag_start)) {
         (Some(assignment), Some(flag)) => Some(assignment.min(flag)),
         (assignment, flag) => assignment.or(flag),
     }

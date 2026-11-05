@@ -59,7 +59,8 @@ use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{
     CliSessionId, LimitSignal, ModelField, TOOL_TEXT_REDACTION, ToolTextCredentialPrefix,
-    is_tool_credential_key, redact_tool_text_credentials, tool_text_credential_cut,
+    is_cli_session_key, is_tool_credential_key, redact_tool_text_credentials,
+    tool_text_credential_cut,
 };
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
@@ -105,6 +106,7 @@ const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 const RELAY_TRANSPORT_ARTIFACT_KIND: &str = "relay-transport-cause";
 const GUEST_OUTPUT_CAUSE_ARTIFACT_KIND: &str = "guest-output-cause";
+const GUEST_OUTPUT_REJECTION_ARTIFACT_KIND: &str = "guest-output-rejection";
 const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_USAGE_FIELD: &str = "usage";
@@ -685,6 +687,7 @@ struct OutputSlot {
     stderr_artifact_kind: String,
     transport_artifact_kind: String,
     output_cause_artifact_kind: String,
+    output_rejection_artifact_kind: String,
     transport_cause: Arc<AsyncMutex<Option<Vec<u8>>>>,
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
@@ -835,14 +838,31 @@ async fn failure_artifacts(
         .lock()
         .await
         .as_ref()
-        .and_then(|value| value.as_ref().err().map(|error| error.to_string().into_bytes()));
-    if let Some(cause) = output_cause {
+        .and_then(|value| value.as_ref().err())
+        .filter(|error| {
+            !matches!(
+                error.root_cause(),
+                Error::AgentRun { reason: AgentRunError::NoOutput { .. } }
+            )
+        })
+        .map(|error| {
+            let kind = match error.root_cause() {
+                Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }
+                    if !recoverable_output_cause(cause) =>
+                {
+                    slot.output_rejection_artifact_kind.clone()
+                }
+                _ => slot.output_cause_artifact_kind.clone(),
+            };
+            (kind, error.to_string().into_bytes())
+        });
+    if let Some((kind, cause)) = output_cause {
         let output = bounded_failed_output(run_id, &[], &cause, 0, true, false, false)?;
         push_changed_failure_artifact(
             &mut artifacts,
             persisted_digests,
             AgentArtifactWriteInput {
-                kind: slot.output_cause_artifact_kind.clone(),
+                kind,
                 bytes: output.text().as_str().as_bytes().to_vec(),
                 created_at_ms: now_ms()?,
             },
@@ -855,6 +875,27 @@ async fn failure_artifacts(
         return Ok(None);
     }
     Ok(Some((root.clone(), artifacts)))
+}
+
+async fn validated_failure_artifacts(
+    slot: &OutputSlot,
+    handle: &RunHandle,
+    run_id: AgentRunId,
+    persisted_digests: &HashMap<String, String>,
+    failure: RunFailure,
+) -> Result<(RunFailure, Option<(PathBuf, Vec<AgentArtifactWriteInput>)>)> {
+    match failure_artifacts(slot, handle, run_id, persisted_digests).await {
+        Ok(artifacts) => Ok((failure, artifacts)),
+        Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+            let failure = match failure {
+                existing @ (RunFailure::OutputInvalid { .. }
+                | RunFailure::RunnerHostRejected { .. }) => existing,
+                _ => RunFailure::OutputInvalid { cause },
+            };
+            Ok((failure, None))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn push_changed_failure_artifact(
@@ -1568,25 +1609,14 @@ impl RunServices {
                 }
             }
         }
-        let (failure, artifacts) = match failure_artifacts(
+        let (failure, artifacts) = validated_failure_artifacts(
             &entry.output_slot,
             entry.handle.as_ref(),
             current.run.run_id,
             &persisted_digests,
+            failure,
         )
-        .await
-        {
-            Ok(artifacts) => (failure, artifacts),
-            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
-                let failure = match failure {
-                    existing @ (RunFailure::OutputInvalid { .. }
-                    | RunFailure::RunnerHostRejected { .. }) => existing,
-                    _ => RunFailure::OutputInvalid { cause },
-                };
-                (failure, None)
-            }
-            Err(error) => return Err(error),
-        };
+        .await?;
         let run = self
             .terminal_transition_with_artifacts(
                 current,
@@ -1750,7 +1780,7 @@ impl RunServices {
         &self,
         current: &AgentRunRecord,
         entry: &LiveRun,
-        failure: RunFailure,
+        mut failure: RunFailure,
     ) -> Result<AgentRunRecord> {
         let intent = if current.run.state == RunState::RecoveryBlocked {
             if current.run.failure.as_ref() != Some(&failure) {
@@ -1759,13 +1789,15 @@ impl RunServices {
             current.clone()
         } else {
             for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-                let artifacts = failure_artifacts(
+                let (validated_failure, artifacts) = validated_failure_artifacts(
                     &entry.output_slot,
                     entry.handle.as_ref(),
                     current.run.run_id,
                     &HashMap::new(),
+                    failure,
                 )
                 .await?;
+                failure = validated_failure;
                 match self
                     .terminal_transition_with_artifacts(
                         current,
@@ -1933,7 +1965,8 @@ impl RunServices {
                 | RunFailure::RunnerExitCode { .. }
                 | RunFailure::RunnerFailed
                 | RunFailure::EgressSocketStalled
-                | RunFailure::InboxProtocolRejected),
+                | RunFailure::InboxProtocolRejected
+                | RunFailure::OutputInvalid { .. }),
             ) = current.run.failure.as_ref()
                 && current.run.state == RunState::RecoveryBlocked
             {
@@ -1999,6 +2032,7 @@ impl RunServices {
                     | RunFailure::RunnerFailed
                     | RunFailure::EgressSocketStalled
                     | RunFailure::InboxProtocolRejected
+                    | RunFailure::OutputInvalid { .. }
             ) {
                 let Some(entry) = entries.get_mut(&run_id) else {
                     continue;
@@ -4091,6 +4125,10 @@ impl RunServices {
                         "{GUEST_OUTPUT_CAUSE_ARTIFACT_KIND}-{}",
                         running.run.attempt.value()
                     ),
+                    output_rejection_artifact_kind: format!(
+                        "{GUEST_OUTPUT_REJECTION_ARTIFACT_KIND}-{}",
+                        running.run.attempt.value()
+                    ),
                     transport_cause,
                     stderr_tail,
                     limit_signals: AsyncMutex::new(None),
@@ -5709,13 +5747,23 @@ impl RunServices {
             }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
-                && output.terminal() != RunTerminal::Failed
             {
                 let history = crate::agent_history::AgentHistoryService::new(
                     Arc::clone(&self.store),
                     root.clone(),
                 );
                 let mut artifact_id = slot.artifact_id.lock().await;
+                if artifact_id.is_none() && output.terminal() == RunTerminal::Failed {
+                    let artifact = history
+                        .run_output_artifact(run_id, &slot.artifact_kind)
+                        .await?
+                        .ok_or_else(|| {
+                            run_error(AgentRunError::ArtifactReferenceRequired {
+                                run_id: run_id.to_hex(),
+                            })
+                        })?;
+                    *artifact_id = Some(artifact.id);
+                }
                 if artifact_id.is_none() && !slot.artifact_capacity.load(Ordering::Acquire) {
                     let artifact = history
                         .record_artifact(
@@ -5817,7 +5865,9 @@ impl RunServices {
         drop(_dispatch);
         let no_output = || run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() });
         let Some(root) = self.history_root.clone() else {
-            return Err(no_output());
+            return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                run_id: run_id.to_hex(),
+            }));
         };
         let history = AgentHistoryService::new(Arc::clone(&self.store), root);
         let kinds = [
@@ -5846,6 +5896,7 @@ impl RunServices {
             text = output;
         }
         for artifact in candidates.into_iter().flatten() {
+            let stderr = artifact.kind == kinds[0];
             if artifact.size_bytes > u64::from(RUN_OUTPUT_ARTIFACT_READ_BYTES) {
                 return Err(persistence());
             }
@@ -5855,7 +5906,7 @@ impl RunServices {
                 return Err(persistence());
             }
             let cause = String::from_utf8(chunk.bytes).map_err(|_| persistence())?;
-            if !cause.is_empty() {
+            if !cause.is_empty() && !(stderr && text.ends_with(&cause)) {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }
@@ -6388,6 +6439,7 @@ impl RunServices {
                                     | RunFailure::RunnerFailed
                                     | RunFailure::EgressSocketStalled
                                     | RunFailure::InboxProtocolRejected
+                                    | RunFailure::OutputInvalid { .. }
                             )
                         ))
                 {
@@ -6444,7 +6496,8 @@ impl RunServices {
                                 | RunFailure::RunnerExitCode { .. }
                                 | RunFailure::RunnerFailed
                                 | RunFailure::EgressSocketStalled
-                                | RunFailure::InboxProtocolRejected),
+                                | RunFailure::InboxProtocolRejected
+                                | RunFailure::OutputInvalid { .. }),
                             ) = record.run.failure.as_ref()
                             {
                                 RunTransition::Failed(failure.clone())
@@ -6472,6 +6525,7 @@ impl RunServices {
                                         | RunFailure::RunnerFailed
                                         | RunFailure::EgressSocketStalled
                                         | RunFailure::InboxProtocolRejected
+                                        | RunFailure::OutputInvalid { .. }
                                 )
                             ) =>
                         {
@@ -7712,6 +7766,9 @@ fn bounded_failed_output(
     stdout_sensitive: bool,
     stderr_sensitive: bool,
 ) -> Result<AgentRunOutput> {
+    if stdout.is_empty() && stderr.is_empty() {
+        return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
+    }
     let source_len = dropped
         .checked_add(stdout.len() as u64)
         .and_then(|count| count.checked_add(stderr.len() as u64))
@@ -7981,9 +8038,10 @@ enum RedactedOutputRecord {
 fn redact_json_output(value: &mut serde_json::Value, remove_usage: bool) {
     match value {
         serde_json::Value::Object(object) => {
-            if remove_usage {
-                object.retain(|key, _| !key.eq_ignore_ascii_case(CLI_USAGE_FIELD));
-            }
+            object.retain(|key, _| {
+                !is_cli_session_key(key)
+                    && !(remove_usage && key.eq_ignore_ascii_case(CLI_USAGE_FIELD))
+            });
             for (key, value) in object {
                 if is_tool_credential_key(key) {
                     *value = serde_json::Value::String(TOOL_TEXT_REDACTION.to_owned());
@@ -8186,6 +8244,8 @@ async fn validate_runner_output_until_stop(
     let mut cli_records = CliRecordBuffer::new();
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
+    #[cfg(feature = "test-support")]
+    let mut diagnostic_gate = capture.diagnostic_gate;
     let mut interrupted = false;
     let terminal = loop {
         let next = if let Some((stop_flag, stop_notify)) = stop_output {
@@ -8269,7 +8329,7 @@ async fn validate_runner_output_until_stop(
                             *signal.diagnostic.lock().await = Some(diagnostic);
                             signal.diagnostic_notify.notify_waiters();
                             #[cfg(feature = "test-support")]
-                            if let Some(gate) = capture.diagnostic_gate {
+                            if let Some(gate) = diagnostic_gate.take() {
                                 gate.reached.notify_one();
                                 gate.release.notified().await;
                             }

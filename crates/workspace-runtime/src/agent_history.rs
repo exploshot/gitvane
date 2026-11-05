@@ -127,8 +127,29 @@ impl AgentHistoryService {
     }
 
     pub async fn run_output_text(&self, run_id: AgentRunId) -> Result<Option<String>> {
+        let run = self.store.get_agent_run(run_id).await?.run;
+        let kind = format!("{RUN_OUTPUT_ARTIFACT_PREFIX}{}", run.attempt.value());
+        let Some(artifact) = self.run_output_artifact(run_id, &kind).await? else {
+            return Ok(None);
+        };
+        if artifact.size_bytes > u64::from(RUN_OUTPUT_READ_BYTES) {
+            return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
+        }
+        let chunk = self.artifact_chunk(artifact.id.clone(), 0, RUN_OUTPUT_READ_BYTES).await?;
+        if !chunk.eof || chunk.bytes.len() as u64 != artifact.size_bytes {
+            return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
+        }
+        String::from_utf8(chunk.bytes)
+            .map(Some)
+            .map_err(|_| Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
+    }
+
+    pub(crate) async fn run_output_artifact(
+        &self,
+        run_id: AgentRunId,
+        kind: &str,
+    ) -> Result<Option<AgentArtifact>> {
         let mut detail = self.detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT).await?;
-        let kind = format!("{RUN_OUTPUT_ARTIFACT_PREFIX}{}", detail.run.attempt.value());
         let mut artifact = None;
         loop {
             for candidate in detail.artifacts {
@@ -143,19 +164,7 @@ impl AgentHistoryService {
             };
             detail = self.detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT).await?;
         }
-        let Some(artifact) = artifact else {
-            return Ok(None);
-        };
-        if artifact.size_bytes > u64::from(RUN_OUTPUT_READ_BYTES) {
-            return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
-        }
-        let chunk = self.artifact_chunk(artifact.id.clone(), 0, RUN_OUTPUT_READ_BYTES).await?;
-        if !chunk.eof || chunk.bytes.len() as u64 != artifact.size_bytes {
-            return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
-        }
-        String::from_utf8(chunk.bytes)
-            .map(Some)
-            .map_err(|_| Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
+        Ok(artifact)
     }
 
     pub async fn record_artifact(

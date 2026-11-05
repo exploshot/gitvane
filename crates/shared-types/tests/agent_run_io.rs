@@ -389,6 +389,24 @@ fn escape_matching_view_preserves_non_credentials_and_literal_detection() {
 
 #[test]
 fn nested_escaped_json_credentials_require_masked_values() {
+    let session_keys = [
+        r#"{"session_id":"opaque123"}"#,
+        r#"{"Thread\u005FId":"opaque123"}"#,
+        r#"{"sEsSiOn-ID":"opaque123"}"#,
+        r#"{"thr\uD83D\uDCA1ead.id":"opaque123"}"#,
+    ];
+    let mut recognized = 0;
+    for wire in session_keys {
+        let value: serde_json::Value = serde_json::from_str(wire).expect("session key JSON");
+        let fields = value.as_object().expect("session key object");
+        assert_eq!(fields.len(), 1);
+        let key = fields.keys().next().expect("session key");
+        assert!(shared_types::agent_tooling::is_cli_session_key(key), "{key}");
+        assert!(!shared_types::agent_tooling::is_cli_session_key(&format!("{key}Suffix")));
+        recognized += 1;
+    }
+    assert_eq!(recognized, session_keys.len());
+    assert!(recognized > 0);
     let secret = r#"[{"outer":{"ThReAd\u005FId":[{"value":"opaque-session"}]}}]"#;
     assert!(BoundedText::new(secret.to_owned()).is_err());
     let redacted = r#"[{"outer":{"ThReAd\u005FId":"[redacted]"}}]"#;

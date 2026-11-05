@@ -2144,7 +2144,7 @@ async fn assert_embedded_json_text_redacted(terminal: RunTerminal, line: &str, p
     assert_eq!(output.terminal(), terminal);
     assert_eq!(raw.expect("unchanged raw records"), stdout.as_bytes());
     let redacted = format!("{prefix}[redacted]");
-    let expected_start = serde_json::json!({"type":"thread.started", "thread_id":"[redacted]"});
+    let expected_start = serde_json::json!({"type":"thread.started"});
     let expected_record = serde_json::json!({"type":"turn.started", "diagnostic":redacted});
     assert_eq!(
         output.text().as_str(),
@@ -2272,18 +2272,12 @@ async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
         .map(|line| serde_json::from_str(line).expect("JSON record"))
         .collect();
     assert_eq!(records.len(), 4);
-    assert_eq!(
-        records[0],
-        serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
-    );
+    assert_eq!(records[0], serde_json::json!({"type": "thread.started"}));
     assert_eq!(
         records[1],
-        serde_json::json!({"type":"turn.started","item":{"children":[{"ThReAd_Id":"[redacted]"},{"password":"[redacted]"},{"thr\"ead_id":"[redacted]"},{"session_id":"[redacted]"}],"text":"first\n[redacted]","safe":"diagnostic"}})
+        serde_json::json!({"type":"turn.started","item":{"children":[{},{"password":"[redacted]"},{},{}],"text":"first\n[redacted]","safe":"diagnostic"}})
     );
-    assert_eq!(
-        records[2],
-        serde_json::json!([{"outer":[{"thread_id":"[redacted]"},{"AUTHORIZATION":"[redacted]"}]}])
-    );
+    assert_eq!(records[2], serde_json::json!([{"outer":[{},{"AUTHORIZATION":"[redacted]"}]}]));
     assert_eq!(records[3], serde_json::json!("warning [redacted]"));
     if terminal == RunTerminal::Failed {
         let newlines = stdout.bytes().chain(stderr.bytes()).filter(|byte| *byte == b'\n').count();
@@ -2303,6 +2297,66 @@ async fn failed_cli_records_redact_nested_escaped_keys_and_string_leaves() {
 #[tokio::test]
 async fn completed_cli_records_redact_nested_escaped_keys_and_string_leaves() {
     assert_nested_cli_records_redacted(RunTerminal::Completed).await;
+}
+
+async fn assert_duplicate_cli_keys_do_not_restore_credentials(terminal: RunTerminal) {
+    const DUPLICATE_RECORD: &str = r#"{"type":"turn.started","token":"duplicate-token-secret","token":"[redacted]","item":{"children":[{"text":"warning --token duplicate-text-secret","text":"safe diagnostic"}]}}"#;
+    const EXPECTED_RECORD_COUNT: usize = 3;
+    let stdout = format!(
+        "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{DUPLICATE_RECORD}\n"
+    );
+    let stderr = format!("{DUPLICATE_RECORD}\n");
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
+    sender.send(stderr_frame(SECOND_SEQUENCE, stderr.as_bytes())).await.expect("stderr");
+    let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+    sender
+        .send(SessionEvent::Exited { sequence: THIRD_SEQUENCE, outcome: GuestExit::Code { code } })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let (output, _, _, raw) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, true, None)
+            .await
+            .expect("validated stream");
+    let output = output.expect("duplicate credentials discarded");
+    assert_eq!(output.terminal(), terminal);
+    assert_eq!(raw.expect("private raw records"), stdout.as_bytes());
+    let text = output.text().as_str();
+    assert!(!text.contains("duplicate-token-secret"));
+    assert!(!text.contains("duplicate-text-secret"));
+    assert!(!text.contains(CODEX_PLAN_SESSION));
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("sanitized JSON record"))
+        .collect();
+    assert_eq!(records.len(), EXPECTED_RECORD_COUNT);
+    assert_eq!(records[0], serde_json::json!({"type":"thread.started"}));
+    let expected = serde_json::json!({
+        "type":"turn.started",
+        "token":"[redacted]",
+        "item":{"children":[{"text":"safe diagnostic"}]}
+    });
+    assert_eq!(records[1], expected);
+    assert_eq!(records[2], expected);
+    if terminal == RunTerminal::Failed {
+        let retained = stdout.bytes().chain(stderr.bytes()).filter(|byte| *byte == b'\n').count();
+        assert_eq!(retained, EXPECTED_RECORD_COUNT);
+        assert_eq!(
+            output.truncation().expect("discarded duplicate accounting").dropped_bytes,
+            (stdout.len() + stderr.len() - retained) as u64
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_cli_duplicate_keys_do_not_restore_credentials() {
+    assert_duplicate_cli_keys_do_not_restore_credentials(RunTerminal::Failed).await;
+}
+
+#[tokio::test]
+async fn completed_cli_duplicate_keys_do_not_restore_credentials() {
+    assert_duplicate_cli_keys_do_not_restore_credentials(RunTerminal::Completed).await;
 }
 
 #[tokio::test]
@@ -2379,16 +2433,10 @@ async fn assert_escaped_cli_metadata_redacted(key: &str, terminal: RunTerminal) 
         .map(|line| serde_json::from_str(line).expect("redacted JSON"))
         .collect();
     assert_eq!(records.len(), 3);
-    let decoded_key: String = serde_json::from_str(&format!("\"{key}\"")).expect("decoded key");
-    assert_eq!(
-        records[0],
-        serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
-    );
-    assert_eq!(
-        records[1],
-        serde_json::json!({"type": "turn.started", decoded_key.clone(): "[redacted]"})
-    );
-    assert_eq!(records[2], serde_json::json!({"message": "diagnostic", decoded_key: "[redacted]"}));
+    assert!(!output.text().as_str().contains(CODEX_PLAN_SESSION));
+    assert_eq!(records[0], serde_json::json!({"type": "thread.started"}));
+    assert_eq!(records[1], serde_json::json!({"type": "turn.started"}));
+    assert_eq!(records[2], serde_json::json!({"message": "diagnostic"}));
     assert_eq!(raw.expect("original session metadata"), stdout.as_bytes());
     if terminal == RunTerminal::Failed {
         let retained_newlines =
@@ -2454,7 +2502,7 @@ async fn assert_malformed_cli_metadata_fails_closed(terminal: RunTerminal) {
         let (start, diagnostic) = output.text().as_str().split_once('\n').expect("records");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(start).expect("start JSON"),
-            serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
+            serde_json::json!({"type": "thread.started"})
         );
         assert_eq!(diagnostic, "[redacted]");
         assert_eq!(

@@ -216,6 +216,36 @@ async fn flow_refusal_preserves_typed_stage_and_bounds_redacted_guest_tail() {
     let tail = message.split_once("Guest tail: ").expect("retained tail").1;
     assert!(!tail.is_empty());
     assert!(tail.len() <= 4096);
+    let mut record = store.get_agent_run(run.run_id).await.expect("failed run record");
+    record.run.revision += 1;
+    record.run.updated_at_ms += 1;
+    let cleanup = AgentRunStep {
+        run_id: run.run_id,
+        sequence: record.run.revision + 1,
+        event_sequence: 0,
+        attempt: run.attempt,
+        revision: record.run.revision,
+        run_state: RunState::Failed,
+        kind: RunStepKind::WorktreeCleanup,
+        state: RunStepState::Failed,
+        started_at_ms: record.run.updated_at_ms,
+        finished_at_ms: Some(record.run.updated_at_ms),
+        failure: run.failure.clone(),
+    };
+    let cleaned = store
+        .transition_agent_run(run.run_id, run.revision, record, cleanup)
+        .await
+        .expect("cleanup after failure");
+    let detail = store
+        .get_agent_run_detail(run.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failure and cleanup population");
+    assert_eq!(detail.steps.len(), 3);
+    assert_eq!(detail.steps.last().expect("cleanup step").kind, RunStepKind::WorktreeCleanup);
+    let error = persisted_failed_run_error(&store, Some(directory.path()), &cleaned)
+        .await
+        .expect("originating failure survives cleanup");
+    assert_eq!(error.to_string(), message);
 }
 
 #[cfg(unix)]

@@ -391,17 +391,33 @@ fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
         ("run path=src/lib.rs", true),
         ("run --pattern=main", true),
         ("run --jwtcodec=plain", true),
+        ("base-tail\nhead-tail", true),
+        ("stderr-before-exit", true),
+        ("- plan-from-a-failed-run", true),
+        (r#"[{"content":"head-tail\nbase-tail\n"}]"#, true),
+        ("run -t opaque123", false),
+        ("run \"-t\" opaque123", false),
+        ("run;--token opaque123", false),
+        ("run,--token opaque123", false),
+        ("abc-t=opaque123", false),
+        (r#"warning \u002d\u002dtoken opaque123"#, false),
+        (r#"warning {"command":"--token opaque123", malformed"#, false),
+        (r#"warning {"command":"\u002dt opaque123", malformed"#, false),
     ];
     assert!(
         cases.len()
             >= AUDITED_CREDENTIAL_NAMES + QUOTE_STYLES.len() * VALUE_FORMS + BENIGN_PREFIXES
     );
+    let mut checked = 0;
     for (text, accepted) in cases {
         let run = json!({"instructions": text, "contextRefs": []});
         assert_eq!(serde_json::from_value::<AgentRunInput>(run).is_ok(), accepted, "{text}");
         let tool = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
         assert_eq!(serde_json::from_value::<ToolCallInput>(tool).is_ok(), accepted, "{text}");
+        checked += 1;
     }
+    assert_eq!(checked, cases.len());
+    assert!(checked >= AUDITED_CREDENTIAL_NAMES);
 }
 
 #[test]

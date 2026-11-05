@@ -11,7 +11,7 @@ use shared_errors::{AgentHistoryRejection, AgentRunError, Error, FlowRejection, 
 use shared_types::agent_history::AgentArtifact;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES,
-    RunFailure, RunKind, RunState, RunStepState, WorktreeDisposition,
+    RunFailure, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
 use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
@@ -114,8 +114,8 @@ fn author_released(run: &AgentRun) -> bool {
 }
 
 pub fn idle_without_result(run_id: AgentRunId) -> Error {
-    Error::Flow {
-        reason: FlowRejection::AgentRunFailed {
+    Error::AgentRun {
+        reason: AgentRunError::RunFailed {
             run_id: run_id.to_hex(),
             failure: AUTHOR_IDLE_WITHOUT_RESULT.to_owned(),
         },
@@ -245,7 +245,9 @@ pub async fn persisted_failed_run_error(
             .await?;
         for step in detail.steps {
             if step.attempt == run.attempt && step.state == RunStepState::Failed {
-                failed_step = Some(step.kind);
+                if failed_step.is_none() || step.kind != RunStepKind::WorktreeCleanup {
+                    failed_step = Some(step.kind);
+                }
                 match step.failure {
                     Some(failure @ RunFailure::RunnerHostRejected { .. })
                         if host_failure_step.is_none() =>

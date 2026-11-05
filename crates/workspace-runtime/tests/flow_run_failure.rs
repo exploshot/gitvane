@@ -1,13 +1,33 @@
 use shared_errors::{AgentRunError, Error, FlowRejection};
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use workspace_runtime::flow_live::{
-    failed_run_error, persisted_failed_run_error, plan_review_error,
+    failed_run_error, idle_without_result, persisted_failed_run_error, plan_review_error,
 };
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
+const IDLE_FAILURE: &str = "idleWithoutResult";
+
+#[test]
+fn idle_without_result_preserves_typed_refusal_and_run_cause() {
+    let run_id = AgentRunId::try_from(RUN_HEX.to_owned()).expect("run id");
+    let error = idle_without_result(run_id);
+    let typed_refusal = refusal(&error).expect("idle failure has an IPC refusal");
+    assert_eq!(
+        typed_refusal,
+        IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::RunFailed, micro_vm_refusal: None }
+    );
+    assert!(typed_refusal.matches_code(error.code()));
+    assert!(error.to_string().contains(RUN_HEX));
+    assert!(error.to_string().contains(IDLE_FAILURE));
+    assert!(
+        matches!(error, Error::AgentRun { reason: AgentRunError::RunFailed { run_id, failure } }
+        if run_id == RUN_HEX && failure == IDLE_FAILURE)
+    );
+}
 
 fn failed_run(failure: Option<RunFailure>) -> AgentRun {
     AgentRun {

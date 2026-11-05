@@ -256,6 +256,7 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 const REMOTE_GRANT: &str = "check-fixture";
 const REMOTE_GRANT_ID: &str = "check-fixture-grant";
 const REMOTE_HOST_GRANT_ID: &str = "check-fixture-host";
+const REMOTE_INCARNATION_ID: &str = "checks-instance-0001";
 const REMOTE_TEST_SECRET: [u8; 32] = [71; 32];
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -330,7 +331,7 @@ async fn invoke_remote(
     let server = RemoteServer::new(
         CheckHost { operations: Arc::clone(&operations), result },
         AuthSecret::from_bytes(REMOTE_TEST_SECRET),
-        RemoteIncarnationId::try_from("checks-instance".to_owned()).expect("instance"),
+        RemoteIncarnationId::try_from(REMOTE_INCARNATION_ID.to_owned()).expect("instance"),
         ProtocolText::try_from("checks-fixture".to_owned()).expect("version"),
         TransportLimits::default(),
     )

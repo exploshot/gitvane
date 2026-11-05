@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
-import { ISSUE_HOVER } from '@/constants/issueHover'
+import { ISSUE_HOVER, ISSUE_PREFETCH_ROOT_SELECTOR } from '@/constants/issueHover'
 import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { useMessagesStore } from '@/stores/messages'
@@ -43,8 +43,21 @@ const MINIMUM_ROWS = 3
 const MINIMUM_SCOPES = 2
 const MINIMUM_CHIPS = 5
 const MINIMUM_LOCAL_CHIPS = 2
+const MINIMUM_OBSERVERS = 3
 let pinia: ReturnType<typeof createPinia>
-let visibility: (elements: HTMLElement[], visible: boolean) => void
+const visibilityObservers: ((elements: HTMLElement[], visible: boolean) => HTMLElement[])[] = []
+
+function visibility(elements: HTMLElement[], visible: boolean): void {
+  expect(elements.length).toBeGreaterThan(0)
+  expect(visibilityObservers.length).toBeGreaterThanOrEqual(MINIMUM_OBSERVERS)
+  const notified = new Set(visibilityObservers.flatMap(observer => observer(elements, visible)))
+  expect(notified.size).toBe(elements.length)
+}
+function scrollports(wrapper: Awaited<ReturnType<typeof render>>): HTMLElement[] {
+  const elements = wrapper.findAll<HTMLElement>(ISSUE_PREFETCH_ROOT_SELECTOR)
+  expect(elements.length).toBeGreaterThan(0)
+  return elements.map(element => element.element)
+}
 
 function repository(fullPath: string, remoteId: string): ProviderRepository {
   return { connectionId: account.connectionId, fullPath, remoteId, webUrl: `https://github.com/${fullPath}`, canWrite: true }
@@ -72,6 +85,7 @@ async function render() {
 async function warm(wrapper: Awaited<ReturnType<typeof render>>) {
   const pills = wrapper.findAll<HTMLElement>('[data-ui="pr-inbox.row"] .issue-pill')
   expect(pills.length).toBeGreaterThanOrEqual(MINIMUM_CHIPS)
+  visibility(scrollports(wrapper), true)
   visibility(pills.map(pill => pill.element), true)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
@@ -82,6 +96,7 @@ enableAutoUnmount(afterEach)
 beforeEach(async () => {
   vi.useFakeTimers()
   vi.resetAllMocks()
+  visibilityObservers.length = 0
   resetProviderAccountsBootstrap()
   pinia = createPinia()
   setActivePinia(pinia)
@@ -92,11 +107,15 @@ beforeEach(async () => {
     readonly thresholds = [0]
     private observed = new Set<Element>()
     constructor(callback: IntersectionObserverCallback) {
-      visibility = (elements, visible) => callback(elements.filter(element => this.observed.has(element)).map(element => ({
-        target: element, isIntersecting: visible, intersectionRatio: visible ? 1 : 0,
-        boundingClientRect: element.getBoundingClientRect(), intersectionRect: element.getBoundingClientRect(),
-        rootBounds: null, time: performance.now(),
-      })), this)
+      visibilityObservers.push((elements, visible) => {
+        const observed = elements.filter(element => this.observed.has(element))
+        if (observed.length > 0) callback(observed.map(element => ({
+          target: element, isIntersecting: visible, intersectionRatio: visible ? 1 : 0,
+          boundingClientRect: element.getBoundingClientRect(), intersectionRect: element.getBoundingClientRect(),
+          rootBounds: null, time: performance.now(),
+        })), this)
+        return observed
+      })
     }
     observe(element: Element) { this.observed.add(element) }
     unobserve(element: Element) { this.observed.delete(element) }
@@ -146,6 +165,24 @@ beforeEach(async () => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('production inbox issue hover context', () => {
+  it('waits for the scrollport before warming intersecting issue chips', async () => {
+    const wrapper = await render()
+    const pills = wrapper.findAll<HTMLElement>('[data-ui="pr-inbox.row"] .issue-pill')
+    expect(pills.length).toBeGreaterThanOrEqual(MINIMUM_CHIPS)
+    const roots = scrollports(wrapper)
+    visibility(roots, false)
+    visibility(pills.map(pill => pill.element), true)
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(ipc.warmIssueTrackerPreviews).not.toHaveBeenCalled()
+    expect(ipc.getProviderReference).not.toHaveBeenCalled()
+    visibility(roots, true)
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(MINIMUM_SCOPES)
+    expect(ipc.getProviderReference).toHaveBeenCalledTimes(MINIMUM_SCOPES)
+  })
+
   it('warms the mounted view by repository and keeps identical provider numbers isolated', async () => {
     const wrapper = await render()
     const pills = await warm(wrapper)
@@ -186,6 +223,7 @@ describe('production inbox issue hover context', () => {
     await flushPromises()
     const pills = wrapper.findAll<HTMLElement>('[data-ui="pr-inbox.row"] .issue-pill')
     expect(pills.length).toBeGreaterThanOrEqual(MINIMUM_LOCAL_CHIPS)
+    visibility(scrollports(wrapper), true)
     visibility(pills.map(pill => pill.element), true)
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()

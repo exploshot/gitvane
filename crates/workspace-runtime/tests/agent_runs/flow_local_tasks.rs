@@ -417,6 +417,90 @@ async fn stopping_registered_but_unsubmitted_planner_stays_stopped() {
 }
 
 #[tokio::test]
+async fn stopping_live_linked_idle_task_preserves_work_and_records_parent_failure() {
+    let fixture = fixture().await;
+    let idle = seed_idle(&fixture).await;
+    let review = linked_review(&fixture, idle.run_id).await;
+    let runner = SettlingPlannerRunner {
+        planner: LinkedPlannerRunner {
+            run_id: idle.run_id,
+            fail_plan: false,
+            fail_integration: false,
+        },
+        live: LiveFlowRunner::new(
+            Arc::new(fixture.services.clone()),
+            Arc::clone(&fixture.store),
+            None,
+        ),
+    };
+    let service = FlowService::new(Arc::clone(&fixture.store), Arc::new(runner));
+    let stopped = service.stop(review.id, review.revision).await.expect("stop linked idle task");
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    let retired = fixture.store.get_agent_run(idle.run_id).await.expect("retired task").run;
+    assert_retired(&idle, &retired);
+}
+
+#[tokio::test]
+async fn stopped_cleanup_retains_terminal_local_tasks_but_delivery_requires_release() {
+    let cases = [
+        vec![
+            RunTransition::CancelRequested,
+            RunTransition::Cancelled,
+            RunTransition::Cleanup(WorktreeDisposition::RetainedDirty),
+        ],
+        vec![
+            RunTransition::Failed(RunFailure::RunnerLost),
+            RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+        ],
+    ];
+    let mut retained = Vec::new();
+    for transitions in cases {
+        let fixture = fixture().await;
+        let idle = seed_idle(&fixture).await;
+        let mut current = fixture.store.get_agent_run(idle.run_id).await.expect("idle row");
+        for transition in transitions {
+            let (next, step) =
+                apply_run_transition(&current, &transition, current.run.updated_at_ms)
+                    .expect("retained transition");
+            fixture
+                .store
+                .transition_agent_run(idle.run_id, current.run.revision, next.clone(), step)
+                .await
+                .expect("persist retained transition");
+            current = next;
+        }
+        let review = linked_review(&fixture, idle.run_id).await;
+        let live = LiveFlowRunner::new(
+            Arc::new(fixture.services.clone()),
+            Arc::clone(&fixture.store),
+            None,
+        );
+        live.cleanup_stopped(&review).await.expect("stopped cleanup retains terminal work");
+        let mut delivery = review.clone();
+        delivery.current_node_id = delivery
+            .definition
+            .nodes
+            .iter()
+            .find(|node| node.kind == FlowNodeType::DeliveryCleanup)
+            .expect("delivery cleanup node")
+            .id
+            .clone();
+        assert!(matches!(
+            live.cleanup_stopped(&delivery).await,
+            Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { run_id } })
+                if run_id == idle.run_id.to_hex()
+        ));
+        let persisted = fixture.store.get_agent_run(idle.run_id).await.expect("retained row");
+        assert_eq!(persisted.run, current.run);
+        assert!(Path::new(persisted.run.worktree_path.as_deref().expect("worktree path")).exists());
+        retained.push(persisted.run);
+    }
+    assert!(!retained.is_empty());
+    assert!(retained.iter().any(|run| run.disposition == WorktreeDisposition::RetainedDirty));
+    assert!(retained.iter().any(|run| run.disposition == WorktreeDisposition::RetainedUnknown));
+}
+
+#[tokio::test]
 async fn terminal_parent_states_retire_linked_idle_tasks_on_get() {
     let mut observed = Vec::new();
     let mut persisted_parents = 0;

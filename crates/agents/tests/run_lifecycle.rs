@@ -37,6 +37,7 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
+const FAILURE_EXIT_CODE: i32 = 7;
 const STATE_COUNT: usize = 12;
 const EVENT_COUNT: usize = 16;
 const LEGAL_COUNT: usize = 43;
@@ -1373,6 +1374,36 @@ async fn prepare_requires_a_live_publication_before_cas() {
     assert_eq!(prepared.run.state, RunState::Preparing);
     assert_eq!(prepared.lease_fence, Some(FIRST_FENCE));
     assert_eq!(prepared.run.attempt.value(), 1);
+}
+
+#[test]
+fn cli_exit_history_distinguishes_guest_exit_from_recovery_settlement() {
+    let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    let failure = RunFailure::AgentCliExited {
+        code: FAILURE_EXIT_CODE,
+        diagnostic: None,
+        stderr_tail: None,
+        relay_reason: None,
+    };
+    let (failed, exit) =
+        apply_run_transition(&running, &RunTransition::Failed(failure.clone()), NEXT_TIME)
+            .expect("direct CLI exit");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(exit.kind, RunStepKind::GuestExit);
+    assert_eq!(exit.failure, Some(failure.clone()));
+    let (blocked, exit) =
+        apply_run_transition(&running, &RunTransition::RecoveryBlocked(failure.clone()), NEXT_TIME)
+            .expect("CLI exit pending recovery");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(exit.kind, RunStepKind::GuestExit);
+    assert_eq!(exit.failure, Some(failure.clone()));
+    let (settled, recovery) =
+        apply_run_transition(&blocked, &RunTransition::Failed(failure.clone()), NEXT_TIME)
+            .expect("CLI exit recovery settled");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(recovery.kind, RunStepKind::Reconcile);
+    assert_eq!(recovery.failure, Some(failure));
+    assert_eq!(recovery.sequence, exit.sequence + 1);
 }
 
 #[test]

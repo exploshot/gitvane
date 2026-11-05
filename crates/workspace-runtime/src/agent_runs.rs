@@ -105,6 +105,7 @@ const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 const RELAY_TRANSPORT_ARTIFACT_KIND: &str = "relay-transport-cause";
 const GUEST_OUTPUT_CAUSE_ARTIFACT_KIND: &str = "guest-output-cause";
+const INVALID_OUTPUT_ARTIFACT_SUFFIX: &str = "-invalid";
 const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_USAGE_FIELD: &str = "usage";
@@ -696,6 +697,22 @@ struct OutputSlot {
     stop_output_notify: Notify,
 }
 
+async fn wait_for_output_collection(slot: &OutputSlot, run_id: AgentRunId) -> Result<()> {
+    tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, async {
+        loop {
+            let notified = slot.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if slot.finished.load(Ordering::Acquire) {
+                break;
+            }
+            notified.await;
+        }
+    })
+    .await
+    .map_err(|_| run_error(AgentRunError::OutputTerminalMissing { run_id: run_id.to_hex() }))
+}
+
 fn guest_serial_artifact(
     slot: &OutputSlot,
     handle: &RunHandle,
@@ -832,15 +849,24 @@ async fn failure_artifacts(
     }
     let output_cause = slot.value.lock().await.as_ref().and_then(|value| match value {
         Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } }) | Ok(_) => None,
-        Err(error) => Some(error.to_string().into_bytes()),
+        Err(error) => {
+            let kind =
+                if matches!(error, Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+                {
+                    format!("{}{INVALID_OUTPUT_ARTIFACT_SUFFIX}", slot.output_cause_artifact_kind)
+                } else {
+                    slot.output_cause_artifact_kind.clone()
+                };
+            Some((kind, error.to_string().into_bytes()))
+        }
     });
-    if let Some(cause) = output_cause {
+    if let Some((kind, cause)) = output_cause {
         let output = bounded_failed_output(run_id, &[], &cause, 0, true, false, false)?;
         push_changed_failure_artifact(
             &mut artifacts,
             persisted_digests,
             AgentArtifactWriteInput {
-                kind: slot.output_cause_artifact_kind.clone(),
+                kind,
                 bytes: output.text().as_str().as_bytes().to_vec(),
                 created_at_ms: now_ms()?,
             },
@@ -1758,6 +1784,9 @@ impl RunServices {
             }
             current.clone()
         } else {
+            if matches!(failure, RunFailure::AgentCliExited { relay_reason: None, .. }) {
+                wait_for_output_collection(&entry.output_slot, current.run.run_id).await?;
+            }
             for attempt in 0..TERMINAL_TRANSITION_RETRIES {
                 let artifacts = match failure_artifacts(
                     &entry.output_slot,
@@ -1829,21 +1858,7 @@ impl RunServices {
         }
         entry.output_slot.stop_output.store(true, Ordering::Release);
         entry.output_slot.stop_output_notify.notify_waiters();
-        tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, async {
-            loop {
-                let notified = entry.output_slot.notify.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                if entry.output_slot.finished.load(Ordering::Acquire) {
-                    break;
-                }
-                notified.await;
-            }
-        })
-        .await
-        .map_err(|_| {
-            run_error(AgentRunError::OutputTerminalMissing { run_id: intent.run.run_id.to_hex() })
-        })?;
+        wait_for_output_collection(&entry.output_slot, intent.run.run_id).await?;
         let failure = if matches!(
             failure,
             RunFailure::InboxRelayExited { .. } | RunFailure::InboxRelayUnavailable
@@ -3228,7 +3243,8 @@ impl RunServices {
 
     #[cfg(feature = "test-support")]
     pub async fn drain_queued_for_test(&self) -> Result<()> {
-        self.drain_queue().await.map(|_| ())
+        let _dispatch = self.dispatch_lock.lock().await;
+        self.drain_queue_locked(None).await.map(|_| ())
     }
 
     #[cfg(feature = "test-support")]
@@ -5845,8 +5861,9 @@ impl RunServices {
             return Err(no_output());
         };
         let history = AgentHistoryService::new(Arc::clone(&self.store), root);
+        let stderr_kind = format!("{CLI_STDERR_ARTIFACT_KIND}-{}", run.attempt.value());
         let kinds = [
-            format!("{CLI_STDERR_ARTIFACT_KIND}-{}", run.attempt.value()),
+            stderr_kind.clone(),
             format!("{RELAY_TRANSPORT_ARTIFACT_KIND}-{}", run.attempt.value()),
             format!("{GUEST_OUTPUT_CAUSE_ARTIFACT_KIND}-{}", run.attempt.value()),
         ];
@@ -5866,11 +5883,14 @@ impl RunServices {
                 None => break,
             }
         }
-        let mut text = String::new();
-        if let Some(output) = history.run_output_text(run_id).await? {
-            text = output;
-        }
+        let output = history.run_output_text(run_id).await?;
+        let has_output = output.is_some();
+        let mut text = match output {
+            Some(output) => output,
+            None => String::new(),
+        };
         for artifact in candidates.into_iter().flatten() {
+            let duplicate_stderr = has_output && artifact.kind == stderr_kind;
             if artifact.size_bytes > u64::from(RUN_OUTPUT_ARTIFACT_READ_BYTES) {
                 return Err(persistence());
             }
@@ -5880,7 +5900,7 @@ impl RunServices {
                 return Err(persistence());
             }
             let cause = String::from_utf8(chunk.bytes).map_err(|_| persistence())?;
-            if !cause.is_empty() {
+            if !cause.is_empty() && !duplicate_stderr {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }

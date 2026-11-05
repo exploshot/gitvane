@@ -7392,6 +7392,46 @@ async fn blocked_guest_reads_all_retained_causes_in_order() {
         format!("{GUEST_STDERR_OUTPUT}{RETAINED_TRANSPORT_CAUSE}{RETAINED_GUEST_OUTPUT_CAUSE}")
     );
     assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+    let canonical_output = format!("{GUEST_PARTIAL_OUTPUT}{GUEST_STDERR_OUTPUT}");
+    history
+        .record_artifact(
+            running.run_id,
+            None,
+            format!("run-output-{}", running.attempt.value()),
+            canonical_output.as_bytes().to_vec(),
+            running.updated_at_ms,
+        )
+        .await
+        .expect("canonical output artifact");
+    let output = services.read_validated_output(running.run_id).await.expect("output and causes");
+    assert_eq!(
+        output.text().as_str(),
+        format!("{canonical_output}{RETAINED_TRANSPORT_CAUSE}{RETAINED_GUEST_OUTPUT_CAUSE}")
+    );
+    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+    let detail = history
+        .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("retained artifact detail");
+    assert!(detail.artifacts.len() >= 4);
+    let stderr = detail
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == format!("cli-stderr-tail-{}", running.attempt.value()))
+        .expect("retained stderr");
+    let path = fixture._scratch.path().join("agent-artifacts").join(&stderr.id);
+    let original = std::fs::read(&path).expect("original stderr bytes");
+    assert!(!original.is_empty());
+    let mut tampered = original.clone();
+    tampered[0] ^= 1;
+    std::fs::write(&path, tampered).expect("tampered stderr bytes");
+    assert!(matches!(
+        services.read_validated_output(running.run_id).await,
+        Err(Error::AgentHistory {
+            reason: shared_errors::AgentHistoryRejection::ArtifactDigestMismatch { artifact_id },
+        }) if artifact_id == stderr.id
+    ));
+    std::fs::write(&path, original).expect("restored stderr bytes");
     stop.release.notify_one();
 }
 
@@ -8219,6 +8259,60 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             ));
             assert!(matches!(
                 services.read_validated_output(running.run_id).await,
+                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+            ));
+            let history = AgentHistoryService::new(
+                Arc::clone(&fixture.store),
+                fixture._scratch.path().to_path_buf(),
+            );
+            let detail = history
+                .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+                .await
+                .expect("rejected output detail");
+            assert!(!detail.artifacts.is_empty());
+            let diagnostics: Vec<_> = detail
+                .artifacts
+                .iter()
+                .filter(|artifact| {
+                    artifact.kind
+                        == format!("guest-output-cause-{}-invalid", running.attempt.value())
+                })
+                .collect();
+            assert_eq!(diagnostics.len(), 1);
+            let diagnostic = diagnostics[0];
+            let chunk = history
+                .artifact_chunk(
+                    diagnostic.id.clone(),
+                    0,
+                    diagnostic.size_bytes.try_into().expect("bounded rejection"),
+                )
+                .await
+                .expect("rejected output diagnostic");
+            assert!(chunk.eof);
+            let rejection = Error::AgentRun {
+                reason: AgentRunError::OutputInvalid {
+                    run_id: running.run_id.to_hex(),
+                    cause: Box::new(AgentRunOutputInvalidCause::GuestOutputTruncated {
+                        dropped_bytes: CORRUPT_OUTPUT_DROPPED_BYTES,
+                    }),
+                },
+            };
+            assert_eq!(chunk.bytes, rejection.to_string().into_bytes());
+            let restarted = RunServices::new(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&fixture.store),
+                fixture.scheduler.clone(),
+                Arc::new(
+                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                        .expect("restart leases"),
+                ),
+                DEFAULT_RUN_CAPACITY,
+                microvm_config(),
+            )
+            .expect("restart services")
+            .with_history_root(fixture._scratch.path().to_path_buf());
+            assert!(matches!(
+                restarted.read_validated_output(running.run_id).await,
                 Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
             ));
         }

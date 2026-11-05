@@ -15058,23 +15058,56 @@ async fn cancelled_runs_holding_unread_output_do_not_block_next_queued_run() {
 
 #[tokio::test]
 async fn restarted_reconciliation_releases_unread_output_of_cancelled_runs() {
+    assert_restarted_reconciliation_releases_terminal_output(
+        RunTransition::Cancelled,
+        RunState::Cancelled,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn restarted_reconciliation_releases_unread_output_of_failed_runs() {
+    assert_restarted_reconciliation_releases_terminal_output(
+        RunTransition::Failed(RunFailure::RunnerLost),
+        RunState::Failed,
+    )
+    .await;
+}
+
+async fn assert_restarted_reconciliation_releases_terminal_output(
+    transition: RunTransition,
+    terminal_state: RunState,
+) {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = live_fixture().await;
         let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
         let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
             .expect("incumbent lease");
         let queued = admit_held_queued_runs(&fixture).await;
-        let mut cancelled = Vec::new();
+        seed_unread_outputs(&fixture, &queued);
+        assert_eq!(
+            fixture.store.unread_agent_run_output_count().await.expect("unread outputs"),
+            queued.len()
+        );
+        let mut terminal = Vec::new();
         for run in &queued {
-            cancelled.push(
-                fixture.services.cancel(run.run_id, run.revision).await.expect("cancel queued"),
+            let record = fixture.store.get_agent_run(run.run_id).await.expect("queued record");
+            let (settled, step) =
+                apply_run_transition(&record, &transition, record.run.updated_at_ms)
+                    .expect("terminal transition");
+            terminal.push(
+                fixture
+                    .store
+                    .transition_agent_run(run.run_id, run.revision, settled, step)
+                    .await
+                    .expect("persist terminal run"),
             );
         }
-        assert!(cancelled.iter().all(|run| run.state == RunState::Cancelled));
-        seed_unread_outputs(&fixture, &cancelled);
+        assert_eq!(terminal.len(), MAX_RETAINED_RUN_OUTPUTS);
+        assert!(terminal.iter().all(|run| run.state == terminal_state));
         assert_eq!(
             fixture.store.unread_agent_run_output_count().await.expect("orphaned outputs"),
-            cancelled.len()
+            terminal.len()
         );
         hold.release().expect("release incumbent lease");
         let scope = Arc::new(RepositoryScope::default());
@@ -15091,7 +15124,7 @@ async fn restarted_reconciliation_releases_unread_output_of_cancelled_runs() {
         );
         let restarted = RunServices::new(
             scope,
-            Arc::clone(&fixture.store),
+            Arc::new(open_app_sql_store(fixture._scratch.path()).expect("reopened store")),
             fixture.scheduler.clone(),
             leases,
             DEFAULT_RUN_CAPACITY,

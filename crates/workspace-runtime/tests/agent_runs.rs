@@ -1767,7 +1767,7 @@ struct AccountSwitchDispatch {
 
 struct WakeRunner {
     tool: AccountToolKind,
-    missing_session: bool,
+    missing_start: bool,
     limit_second_turn: bool,
     stop_exit_code: u8,
     first_release: Arc<Notify>,
@@ -1812,7 +1812,7 @@ impl AgentRunner for WakeRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let tool = self.tool;
-        let missing_session = self.missing_session;
+        let missing_start = self.missing_start;
         let limit_second_turn = self.limit_second_turn;
         let stop_exit_code = self.stop_exit_code;
         let first_release = Arc::clone(&self.first_release);
@@ -1884,7 +1884,7 @@ impl AgentRunner for WakeRunner {
                             ),
                         ),
                         AccountToolKind::Codex => (
-                            if missing_session {
+                            if missing_start {
                                 "{\"type\":\"turn.started\"}\n".to_owned()
                             } else {
                                 format!("{CODEX_STARTED_RECORD}\n")
@@ -4484,7 +4484,7 @@ async fn mailbox_mode_write_during_guest_startup_rings_durable_doorbell() {
 
 async fn subscription_inbox_wake_reaches_driver(
     tool: AccountToolKind,
-    missing_session: bool,
+    missing_start: bool,
     missing_worktree: bool,
     send_during_turn: bool,
     check: WakeCheck,
@@ -4632,7 +4632,7 @@ async fn subscription_inbox_wake_reaches_driver(
         .services
         .with_runner_for_test(Arc::new(WakeRunner {
             tool,
-            missing_session,
+            missing_start,
             limit_second_turn: matches!(
                 check,
                 WakeCheck::LimitRetryInput
@@ -4658,7 +4658,7 @@ async fn subscription_inbox_wake_reaches_driver(
     if send_during_turn {
         fixture.services = fixture.services.with_mcp_host(Arc::new(RecordingMcpHost::default()));
     }
-    if check == WakeCheck::ArtifactRedaction || missing_session {
+    if check == WakeCheck::ArtifactRedaction || missing_start {
         fixture.services =
             fixture.services.with_history_root(fixture._scratch.path().to_path_buf());
     }
@@ -4795,7 +4795,7 @@ async fn subscription_inbox_wake_reaches_driver(
         );
         return;
     }
-    if missing_session {
+    if missing_start {
         let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
         assert_eq!(
             failed.failure,
@@ -5173,7 +5173,7 @@ async fn subscription_inbox_wake_reaches_driver(
             .expect("restart services")
             .with_runner_for_test(Arc::new(WakeRunner {
                 tool,
-                missing_session: false,
+                missing_start: false,
                 limit_second_turn: false,
                 stop_exit_code: SUCCESS_EXIT_CODE,
                 first_release: Arc::new(Notify::new()),
@@ -5695,7 +5695,7 @@ async fn queued_idle_inbox_wake_persists_inbox_prompt() {
 }
 
 #[tokio::test]
-async fn missing_cli_session_names_the_invalid_start_record() {
+async fn missing_cli_start_names_the_out_of_order_record() {
     subscription_inbox_wake_reaches_driver(
         AccountToolKind::Codex,
         true,
@@ -7892,7 +7892,6 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
-    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let registry =
         AccountRegistry::new(vec![profile.clone()], Vec::new(), Vec::new()).expect("registry");
     let pool = Arc::new(
@@ -8008,8 +8007,10 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
     );
+    let mut fixture = microvm_fixture().await;
     let subscription_profile =
         AccountProfile { credential: AccountCredentialReference::SubscriptionProfile, ..profile };
+    let profile_directory = fixture._scratch.path().join(subscription_profile.directory_name());
     let registry = AccountRegistry::new(vec![subscription_profile], Vec::new(), Vec::new())
         .expect("subscription registry");
     let subscription_pool = Arc::new(
@@ -8038,6 +8039,9 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     );
     fixture.services = fixture
         .services
+        .with_runner_for_test(Arc::new(RecordingLaneRunner {
+            dispatches: Arc::new(Mutex::new(Vec::new())),
+        }))
         .with_model_account_policy(Arc::clone(&subscription_pool), MODEL_FAMILY.to_owned(), true)
         .with_lane_dispatcher(subscription_dispatcher);
     std::fs::create_dir(&profile_directory).expect("subscription profile directory");
@@ -8144,8 +8148,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         .await
         .expect("queued oversized run");
     fixture.services.reconcile().await.expect("wake queued oversized run");
-    fixture.services.drain_queued_for_test().await.expect("drain queued oversized run");
-    let queued_failed = fixture.services.get(queued.run_id).await.expect("settled queued run");
+    let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(queued_failed.state, RunState::Failed);
     assert_eq!(queued_failed.failure, Some(RunFailure::InvalidRequest));
     assert_account_available(&subscription_pool);

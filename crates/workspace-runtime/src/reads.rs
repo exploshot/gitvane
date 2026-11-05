@@ -156,6 +156,7 @@ pub enum ReadOperation {
     ParseRebase {
         plan: RebasePlan,
     },
+    MergeRecovery {},
     MergeConflicts {},
     StructuralMergePaths {},
     RebaseRecoveries {},
@@ -340,6 +341,7 @@ pub enum ReadResult {
     BuildRebase(RebasePlan),
     RebaseAvailability(shared_types::RebaseAvailability),
     ParseRebase(RebasePlan),
+    MergeRecovery(shared_types::MergeRecoveryState),
     MergeConflicts(Vec<MergeConflict>),
     StructuralMergePaths(Vec<String>),
     RebaseRecoveries(RebaseRecoveryListing),
@@ -427,6 +429,7 @@ impl ReadOperation {
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::RebaseAvailability { .. } => "get_rebase_availability",
             Self::ParseRebase { .. } => "parse_rebase_plan",
+            Self::MergeRecovery {} => "merge_recovery_state",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
             Self::StructuralMergePaths { .. } => "structurally_resolved_merge_paths",
             Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
@@ -508,6 +511,7 @@ impl ReadOperation {
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::RebaseAvailability { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
+            Self::MergeRecovery {} => GitOperationKind::Read,
             Self::MergeConflicts { .. } => GitOperationKind::Read,
             Self::StructuralMergePaths { .. } => GitOperationKind::Read,
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
@@ -585,6 +589,7 @@ impl ReadResult {
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_rebase_availability => RebaseAvailability: shared_types::RebaseAvailability,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
+        into_merge_recovery => MergeRecovery: shared_types::MergeRecoveryState,
         into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
         into_structural_merge_paths => StructuralMergePaths: Vec<String>,
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
@@ -678,6 +683,7 @@ impl ReadResult {
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::RebaseAvailability(_), ReadOperation::RebaseAvailability { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
+                | (Self::MergeRecovery(_), ReadOperation::MergeRecovery {})
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
                 | (Self::StructuralMergePaths(_), ReadOperation::StructuralMergePaths { .. })
                 | (Self::RebaseRecoveries(_), ReadOperation::RebaseRecoveries { .. })
@@ -1213,6 +1219,9 @@ fn dispatch_read(
         }
         ReadOperation::ParseRebase { plan } => {
             git_engine::parse_rebase_plan(path, plan).map(ReadResult::ParseRebase)
+        }
+        ReadOperation::MergeRecovery {} => {
+            git_engine::merge_recovery_state(path).map(ReadResult::MergeRecovery)
         }
         ReadOperation::MergeConflicts {} => {
             git_engine::get_merge_conflicts(path).map(ReadResult::MergeConflicts)

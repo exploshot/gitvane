@@ -32,6 +32,34 @@ def manifest(mode, binaries, skips=()):
 
 
 class ShardedCargoTests(unittest.TestCase):
+    def test_unprivileged_binary_preserves_limits_and_shard_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {'TMPDIR': directory, 'HOME': f'{directory}/home',
+                           'XDG_DATA_HOME': f'{directory}/data'}
+            item = binary('store', 'store_integration', ['one'])
+
+            def launch(command, **kwargs):
+                self.assertEqual(command[0], 'limit-preserving-runner')
+                self.assertEqual(kwargs['env']['RUST_TEST_THREADS'], '4')
+                for name, value in environment.items():
+                    self.assertEqual(kwargs['env'][name], value)
+                Path(command[command.index('--logfile') + 1]).write_text('ok one\n')
+                return mock.Mock(returncode=0, stdout=(
+                    'test result: ok. 1 passed; 0 failed; 0 ignored; '
+                    '0 measured; 0 filtered out; finished in 0.00s\n'))
+
+            with mock.patch.dict(shards.os.environ, {'RUST_TEST_USER': 'test-user', 'RUST_TEST_THREADS': '4'}), \
+                    mock.patch.object(shards.pwd, 'getpwnam', return_value=mock.Mock()), \
+                    mock.patch.object(shards.os, 'chown'), \
+                    mock.patch.object(shards.rust_test_runner, 'unprivileged_command',
+                                      side_effect=lambda args, env: ['limit-preserving-runner', *args]) as build, \
+                    mock.patch.object(shards.subprocess, 'run', side_effect=launch):
+                self.assertEqual(shards.run_binary(item, ['one'], True, environment),
+                                 (True, 1, 0, 1))
+            build.assert_called_once()
+            self.assertEqual(build.call_args.args[1], environment)
+            self.assertEqual(build.call_args.args[0][:3], ['/usr/bin/true', 'one', '--exact'])
+
     def test_prepare_emits_rendered_diagnostic_on_failed_build(self):
         rendered = 'error[E0001]: test target failed to compile\n'
         message = {'reason': 'compiler-message',

@@ -85,6 +85,7 @@ const PNPM_CACHE_VOLUME = 'ngg-pnpm-store'
 const PNPM_STORE_SETTING = 'pnpm_config_store_dir'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
+const CARGO_CACHE_LOCK_LINKS = ['sh', '-euc', 'ln -sf "$CARGO_HOME/registry/.package-cache" "$CARGO_HOME/registry/.package-cache-mutate" "$CARGO_HOME"']
 const CARGO_FETCH_SESSION_VARIABLE = 'NGG_CARGO_FETCH_SESSION'
 const CARGO_FETCH_SESSION = `${process.pid}-${Date.now()}`
 const CARGO_REGISTRY_FETCHES = new Map<string, Promise<void>>()
@@ -122,8 +123,7 @@ const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
 const RUST_TEST_GIT_NAME = 'Rust test runner'
 const RUST_TEST_GIT_EMAIL = 'rust-test@example.invalid'
-const RUST_TEST_EXEC = '/src/tools/ci/rust_test_exec.py'
-const RUST_TEST_RUNNER = `python3 ${RUST_TEST_EXEC} run-user ${RUST_TEST_USER} env HOME=${RUST_TEST_HOME} XDG_CONFIG_HOME=${RUST_TEST_HOME}/.config XDG_DATA_HOME=${RUST_TEST_HOME}/.local/share`
+const RUST_TEST_RUNNER = 'python3 /src/tools/ci/rust_test_runner.py'
 const CARGO_TARGET_TMP_PATH = `${CARGO_TARGET_PATH}/tmp`
 const GNU_RUST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
@@ -398,6 +398,7 @@ export class Ci {
     }
     let fetch = dag.container().from(RUST_IMAGE)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
       .withDirectory('/src', rustSource)
       .withWorkdir('/src')
       .withEnvVariable(CARGO_FETCH_SESSION_VARIABLE, CARGO_FETCH_SESSION)
@@ -444,6 +445,7 @@ export class Ci {
       .withEnvVariable('CC', 'gcc')
       .withEnvVariable('AR', 'ar')
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withDirectory('/src', source, { include: RUST_SOURCE })
@@ -633,6 +635,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -784,6 +787,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ])
     const container = this.withInstalledToolchain(packaged, source)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -1506,6 +1510,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -1795,6 +1800,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -1837,6 +1843,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -2127,6 +2134,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')

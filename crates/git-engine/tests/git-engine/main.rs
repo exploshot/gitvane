@@ -169,6 +169,8 @@ mod managed_review;
 mod merge_cleanup_unit;
 #[path = "../merge_output_limit.rs"]
 mod merge_output_limit;
+#[path = "../merge_recovery.rs"]
+mod merge_recovery;
 #[path = "../merge_structural.rs"]
 mod merge_structural;
 #[path = "../mode_evidence.rs"]

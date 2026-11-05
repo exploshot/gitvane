@@ -855,7 +855,7 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
     Ok(RecoveryWatcher { stopped, worker: Some(worker), status })
 }
 
-// see NGG-471: peers must not sweep the GUI's in-flight drafts.
+// see NGG-471
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     open_peer_sql_store_with_mode(app_data_dir, MigrationLockMode::Wait)
 }
@@ -1426,6 +1426,10 @@ impl GuiBusStore {
 }
 
 impl SqlStore {
+    pub async fn ensure_schema_compatible(&self) -> Result<()> {
+        self.call(crate::sql::migrate::ensure_peer_schema_compatible).await
+    }
+
     pub fn provider_refresh_lock(&self) -> crate::ProviderRefreshLock {
         crate::ProviderRefreshLock::new(self.path.clone())
     }

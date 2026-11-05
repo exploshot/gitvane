@@ -2483,3 +2483,42 @@ async fn remote_job_control_refuses_a_new_grant_at_the_same_worktree_path() {
         Err(Error::JobNotFound { .. })
     ));
 }
+
+#[test]
+fn agent_run_host_preserves_incompatible_schema_refusal() {
+    let host = AgentRunHost::new();
+    host.unavailable(&Error::PeerDatabaseNewer { version_found: 126, version_expected: 125 })
+        .expect("record incompatibility");
+    let error = match host.current() {
+        Ok(_) => panic!("incompatible host admitted work"),
+        Err(error) => error,
+    };
+    assert!(matches!(
+        error,
+        Error::PeerDatabaseNewer { version_found: 126, version_expected: 125 }
+    ));
+    host.unavailable(&Error::StoreBusy { operation: "open", table: "state".to_owned() })
+        .expect("record busy state");
+    assert!(matches!(
+        host.current(),
+        Err(Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::StoreBusy })
+    ));
+}
+
+#[tokio::test]
+async fn cached_daemon_store_rechecks_schema_before_use() {
+    use diesel::{Connection, RunQueryDsl};
+    let directory = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("peer"));
+    let cached = OnDemandSqlStore::new(Arc::new(move || Ok(Arc::clone(&store))));
+    cached.get().await.expect("compatible initial acquisition");
+    let path = store::sql_database_path(directory.path());
+    let mut connection =
+        diesel::SqliteConnection::establish(path.to_str().expect("path")).expect("database");
+    diesel::sql_query("INSERT INTO __diesel_schema_migrations(version) VALUES ('99999999999999')")
+        .execute(&mut connection)
+        .expect("newer database fixture");
+    assert!(matches!(cached.get().await,
+        Err(Error::PeerDatabaseNewer { version_found, version_expected })
+            if version_found > version_expected && version_expected >= 1));
+}

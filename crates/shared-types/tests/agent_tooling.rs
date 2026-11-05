@@ -63,23 +63,30 @@ fn production_credential_markers() -> Vec<String> {
     markers
 }
 
-fn assert_credential_prefix_splits(text: &str) {
+fn assert_credential_prefix_splits(text: &str) -> usize {
     use shared_types::agent_tooling::{ToolTextCredentialPrefix, tool_text_credential_cut};
 
     assert!(tool_text_credential_cut(text).is_some(), "credential fixture: {text}");
     assert!(!text.is_empty());
+    let mut checked_splits = 0;
     for split in 0..=text.len() {
         let mut prefix = ToolTextCredentialPrefix::default();
         prefix.observe(&text.as_bytes()[..split]);
         assert!(prefix.sensitive(&text.as_bytes()[split..]), "split {split}: {text}");
         prefix.observe(&text.as_bytes()[split..]);
         assert!(prefix.sensitive(b""), "observed split {split}: {text}");
+        checked_splits += 1;
     }
+    assert!(checked_splits > 0);
     let mut prefix = ToolTextCredentialPrefix::default();
+    let mut observed_bytes = 0;
     for byte in text.bytes() {
         prefix.observe(&[byte]);
+        observed_bytes += 1;
     }
+    assert!(observed_bytes > 0);
     assert!(prefix.sensitive(b""), "bytewise fixture: {text}");
+    checked_splits
 }
 
 #[test]
@@ -107,11 +114,13 @@ fn credential_prefix_preserves_literal_and_malformed_escape_detection() {
         r"--\u0074 opaque123",
     ];
     let mut checked = 0;
+    let mut checked_splits = 0;
     for text in cases {
-        assert_credential_prefix_splits(text);
+        checked_splits += assert_credential_prefix_splits(text);
         checked += 1;
     }
     assert_eq!(checked, 8);
+    assert!(checked_splits > 0);
 }
 
 #[test]
@@ -135,11 +144,13 @@ fn credential_prefix_resets_only_on_actual_newlines() {
 
     let cases = [r"\u0074\noken=opaque123", r"\u0074\u000aoken=opaque123"];
     let mut checked = 0;
+    let mut checked_splits = 0;
     for text in cases {
-        assert_credential_prefix_splits(text);
+        checked_splits += assert_credential_prefix_splits(text);
         checked += 1;
     }
     assert_eq!(checked, 2);
+    assert!(checked_splits > 0);
     let mut prefix = ToolTextCredentialPrefix::default();
     prefix.observe(br"\u0074");
     prefix.observe(b"\noken=opaque123");
@@ -167,15 +178,21 @@ fn credential_prefix_preserves_benign_and_incomplete_escapes() {
         r"\u00",
     ];
     let mut checked = 0;
+    let mut checked_prefixes = 0;
     for text in cases {
         let mut prefix = ToolTextCredentialPrefix::default();
+        let mut checked_bytes = 0;
         for byte in text.bytes() {
             prefix.observe(&[byte]);
             assert!(!prefix.sensitive(b""), "benign prefix of {text}");
+            checked_bytes += 1;
         }
+        assert!(checked_bytes > 0, "empty benign fixture");
+        checked_prefixes += checked_bytes;
         checked += 1;
     }
     assert_eq!(checked, 6);
+    assert!(checked_prefixes > 0);
 }
 
 fn reviewer_template() -> Value {

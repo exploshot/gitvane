@@ -38,12 +38,18 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
     const generation = ++snapshotGeneration
     snapshot.value = null
     approvalStates.value = []
-    const [loaded, states] = await tasks.track({ phase: 'running', kind: 'flows',
+    const { loaded, states, builds } = await tasks.track({ phase: 'running', kind: 'flows',
       subject: PROGRAMME_COPY.loadAction, identityKey: programmeId },
-    () => Promise.all([showProgramme(programmeId), programmeApprovalStates(programmeId)]))
+    async () => {
+      const builds = await queuedProgrammeBuilds(programmeId)
+      const [loaded, states] = await Promise.all([showProgramme(programmeId),
+        programmeApprovalStates(programmeId)])
+      return { loaded, states, builds }
+    })
     if (generation !== snapshotGeneration) return
     snapshot.value = loaded
     approvalStates.value = states
+    reconcile(programmeId, builds)
   }
 
   function taskKey(programmeId: string, prId: string): string {
@@ -113,10 +119,7 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
     return receipt
   }
 
-  async function refresh(programmeId: string): Promise<ProgrammeQueuedBuild[]> {
-    const builds = await tasks.track({ phase: 'running', kind: 'flows',
-      subject: PROGRAMME_COPY.refreshAction, identityKey: programmeId },
-    () => queuedProgrammeBuilds(programmeId))
+  function reconcile(programmeId: string, builds: ProgrammeQueuedBuild[]): void {
     const active = new Set(builds.map(build => taskKey(programmeId, build.prId)))
     for (const [key, task] of pending) {
       if (key.startsWith(`[${JSON.stringify(programmeId)},`) && !active.has(key) && !starting.has(key)) {
@@ -133,6 +136,13 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
         void start(request).catch(() => undefined)
       }
     }
+  }
+
+  async function refresh(programmeId: string): Promise<ProgrammeQueuedBuild[]> {
+    const builds = await tasks.track({ phase: 'running', kind: 'flows',
+      subject: PROGRAMME_COPY.refreshAction, identityKey: programmeId },
+    () => queuedProgrammeBuilds(programmeId))
+    reconcile(programmeId, builds)
     return builds
   }
 

@@ -35,6 +35,7 @@ beforeEach(() => {
   const snapshot = programmeSnapshot()
   snapshot.prs[0]!.status = 'ready-merge'
   api.showProgramme.mockResolvedValue(snapshot)
+  api.queuedProgrammeBuilds.mockResolvedValue([])
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -265,4 +266,71 @@ it('loads the authoritative snapshot together with approval-state IPC results', 
   expect(operations.snapshot?.prs[0]?.contentHash).toBe('b'.repeat(64))
   expect(operations.approvalStates).toHaveLength(1)
   expect(operations.approvalStates[0]?.state).toBe('changed')
+  expect(api.queuedProgrammeBuilds).toHaveBeenCalledWith('programme-1')
+})
+
+it('hydrates a queued build on load and removes it after the persisted queue changes', async () => {
+  api.programmeApprovalStates.mockResolvedValue([{ prId: 'pr-2', state: 'approved' }])
+  api.queuedProgrammeBuilds.mockResolvedValueOnce([{
+    prId: 'pr-2', buildState: { kind: 'queued', waitingOnPrIds: ['pr-1'], waitingOnChecks: false },
+  }]).mockResolvedValueOnce([{
+    prId: 'pr-2', buildState: { kind: 'queued', waitingOnPrIds: ['pr-1'], waitingOnChecks: false },
+  }]).mockResolvedValue([])
+  const operations = useProgrammeOperationsStore()
+  const background = useBackgroundTasksStore()
+
+  await operations.loadSnapshot('programme-1')
+  expect(background.tasks).toHaveLength(1)
+  const queuedTask = background.tasks[0]?.id
+  expect(background.tasks[0]).toMatchObject({ phase: 'queued',
+    identityKey: JSON.stringify(['programme-1', 'pr-2']) })
+  expect(api.startProgrammeBuild).not.toHaveBeenCalled()
+
+  await operations.loadSnapshot('programme-1')
+  expect(background.tasks).toHaveLength(1)
+  expect(background.tasks[0]?.id).toBe(queuedTask)
+
+  await operations.loadSnapshot('programme-1')
+  expect(background.tasks).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(api.queuedProgrammeBuilds).toHaveBeenCalledTimes(3)
+})
+
+it('waits for queue reconciliation before reading the programme revision', async () => {
+  let releaseQueue!: () => void
+  const queueReady = new Promise<void>(resolve => { releaseQueue = resolve })
+  api.queuedProgrammeBuilds.mockImplementation(async () => {
+    await queueReady
+    const reconciled = programmeSnapshot()
+    reconciled.programme.revision = 2
+    api.showProgramme.mockResolvedValue(reconciled)
+    return []
+  })
+  api.programmeApprovalStates.mockResolvedValue([])
+  const operations = useProgrammeOperationsStore()
+
+  const loading = operations.loadSnapshot('programme-1')
+  expect(api.queuedProgrammeBuilds).toHaveBeenCalledTimes(1)
+  expect(api.showProgramme).not.toHaveBeenCalled()
+  expect(api.programmeApprovalStates).not.toHaveBeenCalled()
+
+  releaseQueue()
+  await loading
+  expect(api.showProgramme).toHaveBeenCalledTimes(1)
+  expect(api.programmeApprovalStates).toHaveBeenCalledTimes(1)
+  expect(operations.snapshot?.programme.revision).toBe(2)
+})
+
+it('publishes a queue reconciliation failure to Message centre', async () => {
+  api.queuedProgrammeBuilds.mockRejectedValue(new Error('Queue reconciliation failed'))
+  const operations = useProgrammeOperationsStore()
+
+  await expect(operations.loadSnapshot('programme-1')).rejects.toThrow('Queue reconciliation failed')
+  expect(api.showProgramme).not.toHaveBeenCalled()
+  expect(api.programmeApprovalStates).not.toHaveBeenCalled()
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]).toMatchObject({ severity: 'error',
+    text: 'Queue reconciliation failed' })
+  expect(useToastStore().items).toHaveLength(0)
 })

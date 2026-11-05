@@ -14,7 +14,7 @@ use shared_types::agent_runtime::{
     RunFailure, RunKind, RunState, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
-use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
+use shared_types::flow::{FlowExecution, FlowNode, FlowNodeState, FlowNodeType};
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
@@ -848,16 +848,30 @@ impl LiveFlowRunner {
         &self,
         execution: &FlowExecution,
     ) -> Result<Vec<git_engine::LocalPullRequest>> {
-        let entry =
+        let author =
             execution
-                .nodes
+                .events
                 .iter()
-                .find(|entry| {
+                .rev()
+                .find(|event| {
                     execution.definition.nodes.iter().any(|node| {
-                        node.id == entry.node_id && node.kind == FlowNodeType::AgentsRun
+                        node.id == event.node_id && node.kind == FlowNodeType::AgentsRun
                     })
                 })
                 .ok_or_else(unavailable)?;
+        if author.state != FlowNodeState::Completed
+            || author.outcome.as_deref() != Some(OUTCOME_COMPLETED)
+        {
+            return Err(unavailable());
+        }
+        let entry = execution
+            .nodes
+            .iter()
+            .find(|entry| entry.node_id == author.node_id)
+            .ok_or_else(unavailable)?;
+        if entry.state != FlowNodeState::Completed || entry.attempts != author.attempt {
+            return Err(unavailable());
+        }
         let count = execution.plan.len();
         if count == 0 || entry.local_pull_request_ids.len() < count {
             return Err(unavailable());

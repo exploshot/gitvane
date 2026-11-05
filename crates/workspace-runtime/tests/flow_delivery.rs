@@ -43,6 +43,7 @@ const GREEN_GATE: &str = "Green";
 
 struct PreparedFlowRunner {
     live: LiveFlowRunner,
+    failed_author: Option<String>,
 }
 
 impl FlowNodeRunner for PreparedFlowRunner {
@@ -56,7 +57,16 @@ impl FlowNodeRunner for PreparedFlowRunner {
             let mut result = FlowNodeResult::new(OUTCOME_COMPLETED);
             match node.kind {
                 FlowNodeType::AgentsPlan => result.plan = Some(vec![LABEL.to_owned()]),
-                FlowNodeType::AgentsRun => result.local_pull_request_ids.push(PR_ID.to_owned()),
+                FlowNodeType::AgentsRun => {
+                    if self.failed_author.as_deref() == Some(node.id.as_str()) {
+                        result.outcome = "failed".to_owned();
+                        result
+                            .local_pull_request_ids
+                            .push("failed-artifact-must-not-open".to_owned());
+                    } else {
+                        result.local_pull_request_ids.push(PR_ID.to_owned());
+                    }
+                }
                 FlowNodeType::AgentsReview => {
                     result.outcome = OUTCOME_ACCEPTED.to_owned();
                     result.review_verdict = Some(OUTCOME_ACCEPTED.to_owned());
@@ -101,6 +111,31 @@ fn commit(
 #[tokio::test]
 async fn integrate_approval_delivers_to_non_checked_out_package_branch()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
+    deliver_with_authors(None, false).await
+}
+
+#[tokio::test]
+async fn live_delivery_uses_successful_author_when_first_definition_author_is_unvisited()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    deliver_with_authors(Some(false), false).await
+}
+
+#[tokio::test]
+async fn live_delivery_uses_successful_fallback_after_failed_author()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    deliver_with_authors(Some(true), false).await
+}
+
+#[tokio::test]
+async fn live_delivery_rejects_earlier_success_after_latest_author_failed()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    deliver_with_authors(Some(true), true).await
+}
+
+async fn deliver_with_authors(
+    alternate: Option<bool>,
+    failed_latest: bool,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("repository");
     let repository = Repository::init(&path)?;
@@ -174,11 +209,61 @@ async fn integrate_approval_delivers_to_non_checked_out_package_branch()
         DEFAULT_RUN_CAPACITY,
         workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
     )?;
-    let runner = PreparedFlowRunner { live: LiveFlowRunner::new(Arc::new(services), store, None) };
+    let runner = PreparedFlowRunner {
+        live: LiveFlowRunner::new(Arc::new(services), store, None),
+        failed_author: if failed_latest {
+            Some("alternative-author".to_owned())
+        } else {
+            alternate.filter(|failed| *failed).map(|_| "implement".to_owned())
+        },
+    };
+    let mut definition = workspace_runtime::flows::built_in_definition();
+    if let Some(failed) = alternate {
+        let mut author = definition
+            .nodes
+            .iter()
+            .find(|node| node.kind == FlowNodeType::AgentsRun)
+            .ok_or("author missing")?
+            .clone();
+        author.id = "alternative-author".to_owned();
+        let edges: Vec<_> = definition
+            .edges
+            .iter()
+            .filter(|edge| edge.from == "implement")
+            .cloned()
+            .map(|mut edge| {
+                edge.from = author.id.clone();
+                edge
+            })
+            .collect();
+        assert_eq!(edges.len(), 2);
+        definition.nodes.insert(0, author);
+        definition
+            .edges
+            .iter_mut()
+            .find(|edge| edge.from == "implement" && edge.outcome == "failed")
+            .ok_or("failure edge missing")?
+            .to = "alternative-author".to_owned();
+        if failed {
+            definition.nodes.reverse();
+        }
+        definition.edges.extend(edges);
+    }
+    if failed_latest {
+        for edge in &mut definition.edges {
+            if edge.from == "implement" && edge.outcome == "completed" {
+                edge.to = "alternative-author".to_owned();
+            }
+            if edge.from == "alternative-author" && edge.outcome == "failed" {
+                edge.to = "review".to_owned();
+            }
+        }
+    }
+    workspace_runtime::flows::validate(&definition)?;
     let mut execution = flow_execution::start(
         PR_ID.to_owned(),
         FLOW_VERSION,
-        workspace_runtime::flows::built_in_definition(),
+        definition,
         FlowPackage {
             repository_path: repository_path.clone(),
             title: LABEL.to_owned(),
@@ -191,7 +276,37 @@ async fn integrate_approval_delivers_to_non_checked_out_package_branch()
     )?;
     flow_execution::drive(&runner, &mut execution, START_TIME).await?;
     assert_eq!(execution.state, FlowExecutionState::WaitingReview);
+    if let Some(failed) = alternate {
+        let alternative = execution
+            .nodes
+            .iter()
+            .find(|node| node.node_id == "alternative-author")
+            .ok_or("alternative missing")?;
+        assert_eq!(alternative.attempts, u32::from(failed));
+        let first = execution
+            .nodes
+            .iter()
+            .find(|node| node.node_id == "implement")
+            .ok_or("first author missing")?;
+        assert_eq!(first.attempts, 1);
+        assert_eq!(first.local_pull_request_ids.len(), 1);
+    }
     flow_execution::approve(&runner, &mut execution, REVIEW_TIME).await?;
+    if failed_latest {
+        assert_eq!(execution.state, FlowExecutionState::Unavailable);
+        let failure = execution.events.last().ok_or("harvest failure missing")?;
+        assert_eq!(failure.state, FlowNodeState::Failed);
+        assert_eq!(failure.node_id, "harvest");
+        assert_eq!(
+            failure.outcome,
+            Some(Error::Flow { reason: FlowRejection::ExecutionUnavailable }.to_string())
+        );
+        assert_eq!(repository.refname_to_id(TARGET_REF)?, base);
+        assert_eq!(repository.refname_to_id(ACTIVE_REF)?, base);
+        assert_eq!(repository.index()?.write_tree()?, index_tree);
+        assert_eq!(std::fs::read(path.join(FILE_NAME))?, DIRTY_CONTENT);
+        return Ok(());
+    }
     assert_eq!(execution.state, FlowExecutionState::WaitingDelivery);
     assert_eq!(execution.package.target_branch, TARGET_BRANCH);
     assert!(execution.nodes.len() >= NODE_POPULATION_FLOOR);

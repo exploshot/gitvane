@@ -2424,7 +2424,14 @@ async fn interrupted_programme(
     assert!(task.await.expect_err("aborted delivery").is_cancelled());
     let snapshot = store::load_programme(&store, PROGRAMME_ID).expect("programme").expect("saved");
     assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
-    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::Merged);
+    assert_eq!(
+        snapshot.prs[0].status,
+        if matches!(snapshot.prs[0].source, ProgrammePrSource::Provider { .. }) {
+            ProgrammePrStatus::ReadyMerge
+        } else {
+            ProgrammePrStatus::Merged
+        }
+    );
     let service = FlowService::new(Arc::clone(&store), live);
     let interrupted = service.get(execution_id).await.expect("restart reconciliation");
     assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
@@ -2541,7 +2548,20 @@ async fn resume_merged_programme_at_target(
     let snapshot =
         store::load_programme(&fixture.store, PROGRAMME_ID).expect("programme").expect("saved");
     assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
-    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::Merged);
+    assert_eq!(
+        snapshot.prs[0].status,
+        if matches!(snapshot.prs[0].source, ProgrammePrSource::Provider { .. }) {
+            ProgrammePrStatus::ReadyMerge
+        } else {
+            ProgrammePrStatus::Merged
+        }
+    );
+    let expected_rejection = if matches!(snapshot.prs[0].source, ProgrammePrSource::Provider { .. })
+    {
+        ProgrammeRejection::BuildUnavailable
+    } else {
+        ProgrammeRejection::AlreadyMerged
+    };
     assert!(matches!(
         programme::ready_build_package(
             &fixture.store,
@@ -2549,7 +2569,7 @@ async fn resume_merged_programme_at_target(
             fixture.repository_path.clone()
         )
         .await,
-        Err(Error::Programme { reason: ProgrammeRejection::AlreadyMerged })
+        Err(Error::Programme { reason }) if reason == expected_rejection
     ));
     completed
 }

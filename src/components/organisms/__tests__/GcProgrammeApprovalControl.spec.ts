@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcProgrammeApprovalControl from '@/components/organisms/GcProgrammeApprovalControl.vue'
 import { PROGRAMME_COPY } from '@/constants/programme'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { programmeSnapshot } from '@/tests/support/programmeFixtures'
 
 const api = vi.hoisted(() => ({
@@ -103,5 +104,22 @@ it('presents a missing repository as unavailable and prevents approval and build
   expect(wrapper.get('[data-ui="programme.approve"]').attributes('disabled')).toBeDefined()
   expect(wrapper.get('[data-ui="programme.start"]').attributes('disabled')).toBeDefined()
   expect(api.approveProgrammePr).not.toHaveBeenCalled()
+  expect(api.startProgrammeBuild).not.toHaveBeenCalled()
+})
+
+it('restores a CLI-approved queued build when selecting its programme', async () => {
+  api.programmeApprovalStates.mockResolvedValue([{ prId: 'pr-2', state: 'approved' }])
+  api.queuedProgrammeBuilds.mockResolvedValue([{
+    prId: 'pr-2', buildState: { kind: 'queued', waitingOnPrIds: ['pr-1'], waitingOnChecks: false },
+  }])
+
+  const wrapper = await openApproval()
+  const background = useBackgroundTasksStore()
+  expect(api.queuedProgrammeBuilds).toHaveBeenCalledTimes(1)
+  expect(api.queuedProgrammeBuilds).toHaveBeenCalledWith('programme-1')
+  expect(background.tasks).toHaveLength(1)
+  expect(background.tasks[0]).toMatchObject({ phase: 'queued', kind: 'flows',
+    identityKey: JSON.stringify(['programme-1', 'pr-2']) })
+  expect(wrapper.get('[data-ui="programme.summary"]').text()).toContain(PROGRAMME_COPY.approvalStates.approved)
   expect(api.startProgrammeBuild).not.toHaveBeenCalled()
 })

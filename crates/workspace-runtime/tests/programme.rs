@@ -746,7 +746,7 @@ async fn approved_answers_notes_and_verification_reach_the_agent_package() {
 }
 
 #[tokio::test]
-async fn provider_source_starts_a_claimed_flow_using_its_linked_head_branch() {
+async fn provider_head_delivery_keeps_stack_blocked_until_observed_provider_merge() {
     use shared_types::programme::ProviderPrIdentity;
     let fixture = build_fixture().await;
     let account = store::RecordId::generate().expect("account");
@@ -832,6 +832,20 @@ async fn provider_source_starts_a_claimed_flow_using_its_linked_head_branch() {
             remote_pull_request_id: "remote-pr-7".to_owned(),
         },
     };
+    let repository_id = snapshot.prs[0].repository_id.clone();
+    snapshot.prs.push(approval_pr(FIRST_ID, FIRST_KEY, &repository_id, FIRST_HASH));
+    for (position, pr) in snapshot.prs.iter_mut().enumerate() {
+        pr.stack_id = Some("provider-stack".to_owned());
+        pr.stack_position = Some(i64::try_from(position).expect("stack position"));
+    }
+    snapshot.dependencies.push(ProgrammeDependency {
+        id: "provider-stack".to_owned(),
+        programme_id: PROGRAMME_ID.to_owned(),
+        from_pr_id: SECOND_ID.to_owned(),
+        to_pr_id: FIRST_ID.to_owned(),
+        kind: ProgrammeDependencyKind::Stack,
+        evidence: None,
+    });
     refresh_hashes(&mut snapshot);
     snapshot.programme.revision += 1;
     let hash = snapshot.prs[0].content_hash.clone();
@@ -868,11 +882,19 @@ async fn provider_source_starts_a_claimed_flow_using_its_linked_head_branch() {
         Err(Error::Programme { reason: ProgrammeRejection::BuildUnavailable })
     ));
     git.reference(branch, head, false, "restore").expect("restore head");
+    let runner: Arc<dyn FlowNodeRunner> = Arc::new(ProgrammeFlowRunner {
+        outcomes: Mutex::new(VecDeque::from([
+            "completed",
+            "completed",
+            "accepted",
+            "completed",
+            "passed",
+            "cleanup",
+        ])),
+    });
     let execution = start_ready_build(
         fixture.store.clone(),
-        Arc::new(ProgrammeFlowRunner {
-            outcomes: Mutex::new(VecDeque::from(["completed", "completed", "accepted"])),
-        }),
+        Arc::clone(&runner),
         gate.clone(),
         fixture.path.clone(),
         "refs/heads/feature/provider".to_owned(),
@@ -885,8 +907,133 @@ async fn provider_source_starts_a_claimed_flow_using_its_linked_head_branch() {
     assert_eq!(execution.package.target_branch, "refs/heads/feature/provider");
     let snapshot =
         store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
-    assert_eq!(snapshot.prs.len(), 1);
-    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::InProgress);
+    assert_eq!(snapshot.prs.len(), 2);
+    assert_eq!(
+        snapshot.prs.iter().find(|pr| pr.id == SECOND_ID).expect("provider PR").status,
+        ProgrammePrStatus::InProgress
+    );
+    let service =
+        workspace_runtime::flow_service::FlowService::new(Arc::clone(&fixture.store), runner);
+    let delivery = service.approve(execution.id, execution.revision).await.expect("review");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    let completed = service.approve(delivery.id, delivery.revision).await.expect("delivery");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    let delivered =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    assert_eq!(delivered.prs.len(), 2);
+    assert_eq!(
+        delivered.prs.iter().find(|pr| pr.id == SECOND_ID).expect("provider PR").status,
+        ProgrammePrStatus::ReadyMerge
+    );
+    for recover_artifact in [false, true] {
+        if recover_artifact {
+            fixture
+                .store
+                .set_programme_merged_from_artifact(completed.id.clone(), 10)
+                .await
+                .expect("recover integrated build artifact");
+        }
+        workspace_runtime::flow_service::reconcile_programme_builds(&fixture.store, PROGRAMME_ID)
+            .await
+            .expect("reconcile provider build");
+        let snapshot = store::load_programme(&fixture.store, PROGRAMME_ID)
+            .expect("snapshot")
+            .expect("programme");
+        assert_eq!(snapshot.prs.len(), 2);
+        assert_eq!(snapshot.dependencies.len(), 1);
+        assert_eq!(
+            snapshot.prs.iter().find(|pr| pr.id == SECOND_ID).expect("provider PR").status,
+            ProgrammePrStatus::ReadyMerge
+        );
+        assert_eq!(
+            build_state(&snapshot, FIRST_ID).expect("stack dependency"),
+            ProgrammeBuildState::Queued {
+                waiting_on_pr_ids: vec![SECOND_ID.to_owned()],
+                waiting_on_checks: false,
+            }
+        );
+    }
+    let mut changed =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    let revision = changed.programme.revision;
+    assert_eq!(changed.prs.len(), 2);
+    changed.prs.iter_mut().find(|pr| pr.id == SECOND_ID).expect("provider PR").title =
+        "Changed provider plan".to_owned();
+    refresh_hashes(&mut changed);
+    changed.programme.revision += 1;
+    store::save_programme_at_revision(&fixture.store, changed, revision).expect("material edit");
+    for reapprove in [false, true] {
+        let before = store::load_programme(&fixture.store, PROGRAMME_ID)
+            .expect("snapshot")
+            .expect("programme");
+        assert_eq!(before.prs.len(), 2);
+        let pr = before.prs.iter().find(|pr| pr.id == SECOND_ID).expect("provider PR");
+        if reapprove {
+            workspace_runtime::programme::approve(
+                &fixture.store,
+                PROGRAMME_ID,
+                SECOND_KEY,
+                before.programme.revision,
+                &pr.content_hash,
+            )
+            .expect("approve changed plan");
+        }
+        for _ in 0..2 {
+            fixture
+                .store
+                .set_programme_merged_from_artifact(completed.id.clone(), 11)
+                .await
+                .expect("recover stale artifact");
+            let recovered = store::load_programme(&fixture.store, PROGRAMME_ID)
+                .expect("snapshot")
+                .expect("programme");
+            assert_eq!(recovered.prs.len(), 2);
+            assert_eq!(recovered.dependencies.len(), 1);
+            assert_eq!(
+                recovered.prs.iter().find(|pr| pr.id == SECOND_ID).expect("provider PR").status,
+                ProgrammePrStatus::NotStarted
+            );
+            assert_eq!(
+                build_state(&recovered, FIRST_ID).expect("blocked stack"),
+                ProgrammeBuildState::Queued {
+                    waiting_on_pr_ids: vec![SECOND_ID.to_owned()],
+                    waiting_on_checks: false,
+                }
+            );
+            if reapprove {
+                assert_eq!(
+                    workspace_runtime::programme::approval_state(&recovered, SECOND_ID)
+                        .expect("approval"),
+                    ProgrammeApprovalState::Approved
+                );
+                assert_eq!(
+                    build_state(&recovered, SECOND_ID).expect("new build"),
+                    ProgrammeBuildState::Ready
+                );
+            }
+        }
+    }
+    let mut observed =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    let revision = observed.programme.revision;
+    assert_eq!(observed.prs.len(), 2);
+    observed.prs.iter_mut().find(|pr| pr.id == SECOND_ID).expect("provider PR").status =
+        ProgrammePrStatus::Merged;
+    observed.programme.revision += 1;
+    store::save_programme_at_revision(&fixture.store, observed, revision)
+        .expect("simulate observed provider merge");
+    workspace_runtime::flow_service::reconcile_programme_builds(&fixture.store, PROGRAMME_ID)
+        .await
+        .expect("preserve observed provider merge");
+    let merged =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("snapshot").expect("programme");
+    assert_eq!(merged.prs.len(), 2);
+    assert_eq!(merged.dependencies.len(), 1);
+    assert_eq!(
+        merged.prs.iter().find(|pr| pr.id == SECOND_ID).expect("provider PR").status,
+        ProgrammePrStatus::Merged
+    );
+    assert_eq!(build_state(&merged, FIRST_ID).expect("merged stack"), ProgrammeBuildState::Ready);
 }
 
 #[tokio::test]

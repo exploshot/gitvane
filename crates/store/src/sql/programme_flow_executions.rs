@@ -18,6 +18,24 @@ use crate::sql::worker::SqlStore;
 const OPERATION: &str = "programme_flow_execution";
 const TABLE: &str = "programme_pr";
 
+struct ProgrammePrState {
+    status: ProgrammePrStatus,
+    content_hash: String,
+    provider_backed: bool,
+}
+
+impl ProgrammePrState {
+    fn status_after_flow(&self, status: ProgrammePrStatus) -> ProgrammePrStatus {
+        if self.status == ProgrammePrStatus::Merged {
+            ProgrammePrStatus::Merged
+        } else if status == ProgrammePrStatus::Merged && self.provider_backed {
+            ProgrammePrStatus::ReadyMerge
+        } else {
+            status
+        }
+    }
+}
+
 fn rejected(reason: ProgrammeRejection) -> Error {
     Error::Programme { reason }
 }
@@ -90,16 +108,20 @@ fn revision(connection: &mut SqliteConnection, gate: &ProgrammeFlowApproval) -> 
 fn pr_state(
     connection: &mut SqliteConnection,
     gate: &ProgrammeFlowApproval,
-) -> Result<(ProgrammePrStatus, String)> {
-    let (status, hash): (String, String) = programme_pr::table
+) -> Result<ProgrammePrState> {
+    let (status, content_hash, provider_backed): (String, String, bool) = programme_pr::table
         .find(&gate.pr_id)
         .filter(programme_pr::programme_id.eq(&gate.programme_id))
-        .select((programme_pr::status, programme_pr::content_hash))
+        .select((
+            programme_pr::status,
+            programme_pr::content_hash,
+            programme_pr::provider_account_id.is_not_null(),
+        ))
         .first(connection)
         .optional()
         .map_err(sql_err(OPERATION, TABLE))?
         .ok_or_else(|| rejected(ProgrammeRejection::PullRequestNotFound))?;
-    Ok((status_from(&status)?, hash))
+    Ok(ProgrammePrState { status: status_from(&status)?, content_hash, provider_backed })
 }
 
 fn require_approval(
@@ -160,18 +182,19 @@ fn reconcile_status(
     status: ProgrammePrStatus,
 ) -> Result<()> {
     let gate = approval(execution)?;
-    let (current, hash) = pr_state(connection, gate)?;
+    let current = pr_state(connection, gate)?;
     if status == ProgrammePrStatus::InProgress {
-        require_approval(connection, gate, &hash)?;
+        require_approval(connection, gate, &current.content_hash)?;
     }
-    let target = if current == ProgrammePrStatus::Merged {
-        ProgrammePrStatus::Merged
-    } else if hash != gate.approved_content_hash && status != ProgrammePrStatus::InProgress {
+    let target = if current.status != ProgrammePrStatus::Merged
+        && current.content_hash != gate.approved_content_hash
+        && status != ProgrammePrStatus::InProgress
+    {
         ProgrammePrStatus::NotStarted
     } else {
-        status
+        current.status_after_flow(status)
     };
-    if current != target {
+    if current.status != target {
         set_status(connection, gate, target, execution.updated_at_ms)?;
     }
     Ok(())
@@ -188,8 +211,8 @@ pub(crate) fn require_merge_execution(
     if gate.programme_id != programme_id {
         return Err(rejected(ProgrammeRejection::ApprovalRequired));
     }
-    let (_, hash) = pr_state(connection, gate)?;
-    require_approval(connection, gate, &hash)
+    let current = pr_state(connection, gate)?;
+    require_approval(connection, gate, &current.content_hash)
 }
 
 pub(crate) fn set_latest_status(
@@ -202,11 +225,19 @@ pub(crate) fn set_latest_status(
     let execution = get_flow_execution(connection, execution_id)?;
     require_latest(connection, &execution)?;
     let gate = approval(&execution)?;
-    let (current, hash) = pr_state(connection, gate)?;
+    let current = pr_state(connection, gate)?;
     if require_current_approval {
-        require_approval(connection, gate, &hash)?;
+        require_approval(connection, gate, &current.content_hash)?;
     }
-    if current != status {
+    let status = if current.provider_backed
+        && current.status != ProgrammePrStatus::Merged
+        && current.content_hash != gate.approved_content_hash
+    {
+        ProgrammePrStatus::NotStarted
+    } else {
+        current.status_after_flow(status)
+    };
+    if current.status != status {
         set_status(connection, gate, status, updated_at_ms)?;
     }
     Ok(())
@@ -241,10 +272,10 @@ fn create_programme_execution_in_transaction(
     if revision(connection, &gate)? != expected_programme_revision {
         return Err(rejected(ProgrammeRejection::StaleRevision));
     }
-    let (status, hash) = pr_state(connection, &gate)?;
-    require_approval(connection, &gate, &hash)?;
+    let current = pr_state(connection, &gate)?;
+    require_approval(connection, &gate, &current.content_hash)?;
     if matches!(
-        status,
+        current.status,
         ProgrammePrStatus::InProgress | ProgrammePrStatus::ReadyMerge | ProgrammePrStatus::Merged
     ) {
         return Err(rejected(ProgrammeRejection::BuildBlocked));

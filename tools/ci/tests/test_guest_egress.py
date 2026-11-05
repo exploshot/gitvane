@@ -1051,7 +1051,6 @@ class GuestEgressTests(unittest.TestCase):
                             module.read_message(connection)
                             module.write_message(connection,
                                                  struct.pack('>HI', status, module.CHUNKED_LENGTH))
-                            module.write_message(connection, bytes((module.STREAM_END,)))
 
                 host = threading.Thread(target=answer)
                 worker = threading.Thread(target=server.serve_forever)

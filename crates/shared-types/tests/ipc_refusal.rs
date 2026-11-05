@@ -8,6 +8,50 @@ use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcR
 use shared_types::remote_protocol::RpcTypedFailure;
 
 #[test]
+fn failed_flow_runs_keep_their_code_and_typed_refusal() {
+    let expected =
+        IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::RunFailed, micro_vm_refusal: None };
+    let check = |failure: &str| {
+        let error = Error::Flow {
+            reason: shared_errors::FlowRejection::AgentRunFailed {
+                run_id: "0123456789abcdef0123456789abcdef".to_owned(),
+                failure: failure.to_owned(),
+            },
+        };
+        assert_eq!(error.code(), "flow_agent_run_failed");
+        assert_eq!(refusal(&error), Some(expected.clone()));
+        assert!(expected.matches_code(error.code()));
+        let typed = RpcTypedFailure::from_error(&error).expect("typed flow failure");
+        let wire = serde_json::to_value(&typed).expect("flow failure wire");
+        assert_eq!(wire["code"], error.code());
+        let decoded: RpcTypedFailure = serde_json::from_value(wire).expect("decoded flow failure");
+        assert_eq!(decoded.refusal(), Some(&expected));
+    };
+    check("idleWithoutResult");
+    check("runnerExitCode: 1; failedStep=worktreeCleanup");
+    assert!(expected.matches_code("agent_run_failed"));
+    assert!(!expected.matches_code("flow_execution_unavailable"));
+    assert!(
+        refusal(&Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable })
+            .is_none()
+    );
+    assert!(
+        !IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::InvalidRequest,
+            micro_vm_refusal: None,
+        }
+        .matches_code("flow_agent_run_failed")
+    );
+    assert!(
+        !IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: Some(MicroVmRefusal::MissingGuestImage),
+        }
+        .matches_code("flow_agent_run_failed")
+    );
+}
+
+#[test]
 fn environment_refusals_keep_their_typed_codes() {
     let cases = [
         (

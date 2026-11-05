@@ -393,7 +393,10 @@ fn credential_assignment_cut(line: &str) -> Option<usize> {
 }
 
 fn credential_flag_start(previous: Option<char>, ch: char) -> bool {
-    ch == '-' && previous != Some('-')
+    ch == '-'
+        && previous.is_none_or(|previous| {
+            !previous.is_alphanumeric() && !matches!(previous, '-' | '_' | '.' | '/')
+        })
 }
 
 fn credential_flag_cut(line: &str) -> Option<usize> {

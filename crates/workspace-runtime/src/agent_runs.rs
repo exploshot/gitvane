@@ -1752,6 +1752,14 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRunRecord> {
+        let mut failure = match current.run.failure.as_ref() {
+            Some(existing @ RunFailure::OutputInvalid { .. })
+                if current.run.state == RunState::RecoveryBlocked =>
+            {
+                existing.clone()
+            }
+            _ => failure,
+        };
         let intent = if current.run.state == RunState::RecoveryBlocked {
             if current.run.failure.as_ref() != Some(&failure) {
                 return Err(persistence());
@@ -1759,13 +1767,27 @@ impl RunServices {
             current.clone()
         } else {
             for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-                let artifacts = failure_artifacts(
+                let artifacts = match failure_artifacts(
                     &entry.output_slot,
                     entry.handle.as_ref(),
                     current.run.run_id,
                     &HashMap::new(),
                 )
-                .await?;
+                .await
+                {
+                    Ok(artifacts) => artifacts,
+                    Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+                        if !matches!(
+                            failure,
+                            RunFailure::RunnerHostRejected { .. }
+                                | RunFailure::OutputInvalid { .. }
+                        ) {
+                            failure = RunFailure::OutputInvalid { cause };
+                        }
+                        None
+                    }
+                    Err(error) => return Err(error),
+                };
                 match self
                     .terminal_transition_with_artifacts(
                         current,
@@ -1933,6 +1955,7 @@ impl RunServices {
                 | RunFailure::RunnerExitCode { .. }
                 | RunFailure::RunnerFailed
                 | RunFailure::EgressSocketStalled
+                | RunFailure::OutputInvalid { .. }
                 | RunFailure::InboxProtocolRejected),
             ) = current.run.failure.as_ref()
                 && current.run.state == RunState::RecoveryBlocked
@@ -1998,6 +2021,7 @@ impl RunServices {
                     | RunFailure::RunnerExitCode { .. }
                     | RunFailure::RunnerFailed
                     | RunFailure::EgressSocketStalled
+                    | RunFailure::OutputInvalid { .. }
                     | RunFailure::InboxProtocolRejected
             ) {
                 let Some(entry) = entries.get_mut(&run_id) else {
@@ -5756,6 +5780,18 @@ impl RunServices {
                     return Err(persistence());
                 }
             }
+            if let Some(Ok(output)) = value.as_ref()
+                && output.terminal() == RunTerminal::Failed
+                && let Some(root) = &slot.artifact_root
+                && matches!(current_state, RunState::Failed | RunState::RecoveryBlocked)
+            {
+                let history = AgentHistoryService::new(Arc::clone(&self.store), root.clone());
+                if let Some(persisted) = history.run_output_text(run_id).await?
+                    && persisted != output.text().as_str()
+                {
+                    return Err(persistence());
+                }
+            }
             if !retained {
                 self.store.consume_agent_run_unread_output(run_id).await?;
             }
@@ -5817,7 +5853,11 @@ impl RunServices {
         drop(_dispatch);
         let no_output = || run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() });
         let Some(root) = self.history_root.clone() else {
-            return Err(no_output());
+            return Err(if run.state == RunState::Completed {
+                run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
+            } else {
+                no_output()
+            });
         };
         let history = AgentHistoryService::new(Arc::clone(&self.store), root);
         let kinds = [
@@ -5855,7 +5895,10 @@ impl RunServices {
                 return Err(persistence());
             }
             let cause = String::from_utf8(chunk.bytes).map_err(|_| persistence())?;
-            if !cause.is_empty() {
+            let already_retained = text
+                .strip_suffix(&cause)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('\n'));
+            if !cause.is_empty() && !already_retained {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }
@@ -6387,6 +6430,7 @@ impl RunServices {
                                     | RunFailure::RunnerExitCode { .. }
                                     | RunFailure::RunnerFailed
                                     | RunFailure::EgressSocketStalled
+                                    | RunFailure::OutputInvalid { .. }
                                     | RunFailure::InboxProtocolRejected
                             )
                         ))
@@ -6444,6 +6488,7 @@ impl RunServices {
                                 | RunFailure::RunnerExitCode { .. }
                                 | RunFailure::RunnerFailed
                                 | RunFailure::EgressSocketStalled
+                                | RunFailure::OutputInvalid { .. }
                                 | RunFailure::InboxProtocolRejected),
                             ) = record.run.failure.as_ref()
                             {
@@ -6471,6 +6516,7 @@ impl RunServices {
                                         | RunFailure::RunnerExitCode { .. }
                                         | RunFailure::RunnerFailed
                                         | RunFailure::EgressSocketStalled
+                                        | RunFailure::OutputInvalid { .. }
                                         | RunFailure::InboxProtocolRejected
                                 )
                             ) =>

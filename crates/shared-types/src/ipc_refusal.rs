@@ -84,7 +84,9 @@ impl IpcRefusal {
             Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentBus { reason } => code == reason.code(),
             Self::AgentRun { reason, micro_vm_refusal } => {
-                code == reason.code()
+                (code == reason.code()
+                    || (*reason == IpcAgentRunRefusal::RunFailed
+                        && code == "flow_agent_run_failed"))
                     && (micro_vm_refusal.is_none()
                         || *reason == IpcAgentRunRefusal::IsolationUnavailable)
             }
@@ -1475,6 +1477,12 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::AgentRun { reason } => Some(IpcRefusal::AgentRun {
             reason: reason.into(),
             micro_vm_refusal: agent_run_micro_vm_refusal(reason),
+        }),
+        shared_errors::Error::Flow {
+            reason: shared_errors::FlowRejection::AgentRunFailed { .. },
+        } => Some(IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
         }),
         shared_errors::Error::AgentTooling { reason } => {
             Some(IpcRefusal::AgentTooling { reason: reason.into() })

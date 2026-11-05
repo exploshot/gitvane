@@ -29,10 +29,13 @@ const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
 const LEGACY_TEMPORARY_PREFIX: &str = ".credential-";
 const STAGING_DIRECTORY_PREFIX: &str = ".gitvane-staging-";
 const STAGED_CREDENTIAL_NAME: &str = "credential";
+const QUARANTINE_DIRECTORY_PREFIX: &str = ".gitvane-quarantine-";
 const PLANTED_SUFFIX: &str = "0123456789abcdef0123456789abcdef";
+const NESTED_STAGING_SUFFIX: &str = "fedcba9876543210fedcba9876543210";
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 const PRIVATE_STAGING_MODE: u32 = 0o700;
-const PLANTED_LEFTOVER_POPULATION: usize = 2;
+const PLANTED_LEFTOVER_POPULATION: usize = 3;
+const MINIMUM_WALKED_FILES: usize = 2;
 const CONCURRENT_MANAGED_APPEND_BYTES: &[u8] = b" ";
 const PUBLICATION_WAIT: Duration = Duration::from_millis(500);
 
@@ -251,10 +254,63 @@ fn write_private(path: &Path, bytes: &[u8]) {
 }
 
 fn replace_by_rename(profile: &Path, name: &str, bytes: &[u8]) -> u64 {
+    rename_over(profile, &profile.join(name), bytes)
+}
+
+fn rename_over(profile: &Path, target: &Path, bytes: &[u8]) -> u64 {
     let staged = profile.join(STAGED_LOGIN_FILE);
     write_private(&staged, bytes);
-    std::fs::rename(&staged, profile.join(name)).expect("replacement");
-    std::fs::metadata(profile.join(name)).expect("replacement metadata").ino()
+    std::fs::rename(&staged, target).expect("replacement");
+    std::fs::metadata(target).expect("replacement metadata").ino()
+}
+
+fn append_concurrently(path: &Path) {
+    let mut writer =
+        std::fs::OpenOptions::new().append(true).open(path).expect("concurrent writer");
+    writer.write_all(CONCURRENT_MANAGED_APPEND_BYTES).expect("concurrent write");
+    writer.sync_all().expect("concurrent sync");
+}
+
+fn staged_entry(profile: &Path) -> PathBuf {
+    let staging = staging_directories(profile);
+    assert_eq!(staging.len(), 1);
+    profile.join(&staging[0]).join(STAGED_CREDENTIAL_NAME)
+}
+
+fn record_marker(bytes: &[u8]) -> String {
+    format!("[{}]", bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(","))
+}
+
+fn contains_record_of(path: &Path, bytes: &[u8]) -> bool {
+    String::from_utf8_lossy(&std::fs::read(path).expect("walked bytes"))
+        .contains(&record_marker(bytes))
+}
+
+fn stray_copies(profile: &Path, bytes: &[u8]) -> (usize, Vec<PathBuf>) {
+    let managed = profile.join(MANAGED_CREDENTIAL_FILE);
+    let mut pending = vec![profile.to_path_buf()];
+    let mut walked = 0;
+    let mut offenders = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).expect("walked directory") {
+            let path = entry.expect("walked entry").path();
+            if std::fs::symlink_metadata(&path).expect("walked metadata").is_dir() {
+                pending.push(path);
+                continue;
+            }
+            walked += 1;
+            if path != managed && contains_record_of(&path, bytes) {
+                offenders.push(path);
+            }
+        }
+    }
+    (walked, offenders)
+}
+
+fn assert_no_stray_copies(profile: &Path, bytes: &[u8]) {
+    let (walked, offenders) = stray_copies(profile, bytes);
+    assert!(walked >= MINIMUM_WALKED_FILES);
+    assert_eq!(offenders, Vec::<PathBuf>::new());
 }
 
 fn base_entries() -> Vec<String> {
@@ -269,12 +325,23 @@ fn legacy_leftover(profile: &Path) -> PathBuf {
     profile.join(format!("{LEGACY_TEMPORARY_PREFIX}{PLANTED_SUFFIX}"))
 }
 
+fn private_directory(path: &Path) -> &Path {
+    std::fs::create_dir(path).expect("planted directory");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(PRIVATE_STAGING_MODE))
+        .expect("planted directory mode");
+    path
+}
+
 fn staged_leftover(profile: &Path) -> PathBuf {
     let directory = profile.join(format!("{STAGING_DIRECTORY_PREFIX}{PLANTED_SUFFIX}"));
-    std::fs::create_dir(&directory).expect("planted staging directory");
-    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(PRIVATE_STAGING_MODE))
-        .expect("planted staging mode");
-    directory.join(STAGED_CREDENTIAL_NAME)
+    private_directory(&directory).join(STAGED_CREDENTIAL_NAME)
+}
+
+fn quarantined_leftover(profile: &Path) -> PathBuf {
+    let staging = profile.join(format!("{STAGING_DIRECTORY_PREFIX}{NESTED_STAGING_SUFFIX}"));
+    let quarantine =
+        private_directory(&staging).join(format!("{QUARANTINE_DIRECTORY_PREFIX}{PLANTED_SUFFIX}"));
+    private_directory(&quarantine).join(STAGED_CREDENTIAL_NAME)
 }
 
 fn effective(root: &Path, profile: &Path) -> Vec<u8> {
@@ -577,6 +644,8 @@ enum Interference {
     PublishedRecordReplaced,
     HostLoginAfterPublish,
     DisplacedRemovedAfterPublish,
+    DisplacedAndPublishedModified,
+    DisplacedModifiedPublishedRemoved,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -594,13 +663,15 @@ enum Settled {
 }
 
 impl Interference {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 8] = [
         Self::ManagedReplacedBeforeExchange,
         Self::ManagedCreatedBeforeFirstPublish,
         Self::ManagedRemovedBeforeExchange,
         Self::PublishedRecordReplaced,
         Self::HostLoginAfterPublish,
         Self::DisplacedRemovedAfterPublish,
+        Self::DisplacedAndPublishedModified,
+        Self::DisplacedModifiedPublishedRemoved,
     ];
 
     fn moment(self) -> Moment {
@@ -610,7 +681,9 @@ impl Interference {
             | Self::ManagedRemovedBeforeExchange => Moment::BeforeExchange,
             Self::PublishedRecordReplaced
             | Self::HostLoginAfterPublish
-            | Self::DisplacedRemovedAfterPublish => Moment::AfterPublish,
+            | Self::DisplacedRemovedAfterPublish
+            | Self::DisplacedAndPublishedModified
+            | Self::DisplacedModifiedPublishedRemoved => Moment::AfterPublish,
         }
     }
 
@@ -618,7 +691,9 @@ impl Interference {
         match self {
             Self::ManagedReplacedBeforeExchange
             | Self::ManagedCreatedBeforeFirstPublish
-            | Self::PublishedRecordReplaced => {
+            | Self::PublishedRecordReplaced
+            | Self::DisplacedAndPublishedModified
+            | Self::DisplacedModifiedPublishedRemoved => {
                 Settled::Outcome(CredentialPublication::ConcurrentWritesPreserved)
             }
             Self::ManagedRemovedBeforeExchange => Settled::Unavailable,
@@ -648,10 +723,15 @@ impl Interference {
                 replace_by_rename(profile, CODEX_CREDENTIAL_FILE, HOST_LOGIN);
             }
             Self::DisplacedRemovedAfterPublish => {
-                let staging = staging_directories(profile);
-                assert_eq!(staging.len(), 1);
-                std::fs::remove_file(profile.join(&staging[0]).join(STAGED_CREDENTIAL_NAME))
-                    .expect("remove displaced record");
+                std::fs::remove_file(staged_entry(profile)).expect("remove displaced record");
+            }
+            Self::DisplacedAndPublishedModified => {
+                append_concurrently(&staged_entry(profile));
+                append_concurrently(&managed);
+            }
+            Self::DisplacedModifiedPublishedRemoved => {
+                append_concurrently(&staged_entry(profile));
+                std::fs::remove_file(&managed).expect("remove published record");
             }
         }
     }
@@ -702,6 +782,7 @@ fn every_failure_kind_leaves_no_owned_temporary() {
         );
         assert_eq!(settled(outcome), kind.expected(), "{kind:?}");
         assert_eq!(owned_temporaries(&profile), Vec::<String>::new(), "{kind:?}");
+        assert_no_stray_copies(&profile, bytes);
     }
     assert_eq!(observed.get(), Interference::ALL.len());
     assert!(observed.get() >= 1);
@@ -713,6 +794,7 @@ fn owned_leftovers_are_reconciled_before_publication() {
     let record = std::fs::read(profile.join(MANAGED_CREDENTIAL_FILE)).expect("managed record");
     write_private(&legacy_leftover(&profile), &record);
     write_private(&staged_leftover(&profile), &record);
+    write_private(&quarantined_leftover(&profile), &record);
     let population = owned_temporaries(&profile).len();
     assert_eq!(population, PLANTED_LEFTOVER_POPULATION);
     let outcome = refresh(&root, &profile, REFRESHED_SESSION, LATER_REFRESH);
@@ -724,7 +806,8 @@ fn owned_leftovers_are_reconciled_before_publication() {
 
 #[test]
 fn foreign_leftovers_are_preserved_with_a_typed_error() {
-    let layouts: [fn(&Path) -> PathBuf; 2] = [legacy_leftover, staged_leftover];
+    let layouts: [fn(&Path) -> PathBuf; 3] =
+        [legacy_leftover, staged_leftover, quarantined_leftover];
     let mut population = 0;
     for layout in layouts {
         let (_temporary, root, profile, _path) = published_profile();
@@ -747,4 +830,104 @@ fn foreign_leftovers_are_preserved_with_a_typed_error() {
         assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
     }
     assert_eq!(population, layouts.len());
+}
+
+fn assert_preserved_at(outcome: shared_errors::Result<CredentialPublication>, expected: &Path) {
+    assert!(matches!(
+        outcome,
+        Err(Error::CredentialPublicationPreserved {
+            ref path,
+            cause: CredentialSettlementCause::Replaced,
+        }) if path == expected
+    ));
+}
+
+#[test]
+fn foreign_record_over_published_path_is_reconciled_by_next_refresh() {
+    let (_temporary, root, profile, _path) = published_profile();
+    let record = std::fs::read(profile.join(MANAGED_CREDENTIAL_FILE)).expect("managed record");
+    let interference = Cell::new(None);
+    let outcome = replace_selected_cli_credential_with_hooks_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        CredentialPublicationHooks {
+            before_publish: || {},
+            before_exchange: || {},
+            after_publish: || {
+                let staged = staged_entry(&profile);
+                append_concurrently(&staged);
+                let inode = replace_by_rename(&profile, MANAGED_CREDENTIAL_FILE, &record);
+                interference.set(Some((staged, inode)));
+            },
+            before_removal: || {},
+        },
+    );
+    let (staged, inode) = interference.take().expect("interference ran");
+    assert_preserved_at(outcome, &staged);
+    assert_eq!(std::fs::metadata(&staged).expect("foreign record").ino(), inode);
+    assert_eq!(std::fs::read(&staged).expect("foreign record bytes"), record);
+    assert_no_stray_copies(&profile, LATER_REFRESH);
+    assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
+    let next = refresh(&root, &profile, REFRESHED_SESSION, LATER_REFRESH);
+    assert_eq!(next.expect("reconciled publication"), CredentialPublication::Published);
+    assert_eq!(owned_temporaries(&profile), Vec::<String>::new());
+    assert_eq!(profile_entries(&profile), base_entries());
+    assert_eq!(effective(&root, &profile), LATER_REFRESH);
+}
+
+#[test]
+fn host_file_renamed_over_staged_entry_before_removal_survives() {
+    let (_temporary, root, profile, _path) = published_profile();
+    let ran = Cell::new(false);
+    let replacement = Cell::new(None);
+    let outcome = replace_selected_cli_credential_with_hooks_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        CredentialPublicationHooks {
+            before_publish: || {},
+            before_exchange: || {},
+            after_publish: || {},
+            before_removal: || {
+                if !ran.replace(true) {
+                    let staged = staged_entry(&profile);
+                    let inode = rename_over(&profile, &staged, HOST_LOGIN);
+                    replacement.set(Some((staged, inode)));
+                }
+            },
+        },
+    );
+    let (staged, inode) = replacement.take().expect("replacement ran");
+    assert_preserved_at(outcome, &staged);
+    assert_eq!(std::fs::metadata(&staged).expect("host file").ino(), inode);
+    assert_eq!(std::fs::read(&staged).expect("host file bytes"), HOST_LOGIN);
+    assert!(contains_record_of(&profile.join(MANAGED_CREDENTIAL_FILE), LATER_REFRESH));
+    assert_no_stray_copies(&profile, LATER_REFRESH);
+    assert_eq!(effective(&root, &profile), LATER_REFRESH);
+    let again = refresh(&root, &profile, LATER_REFRESH, COMPETING_REFRESH);
+    assert_preserved_at(again, &staged);
+    assert_eq!(std::fs::metadata(&staged).expect("host file").ino(), inode);
+    assert_eq!(std::fs::read(&staged).expect("host file bytes"), HOST_LOGIN);
+    assert_eq!(effective(&root, &profile), LATER_REFRESH);
+}
+
+#[test]
+fn rustix_constants_match_the_platform_libc() {
+    assert_eq!(rustix::io::Errno::EXIST.raw_os_error(), libc::EEXIST);
+    assert_eq!(rustix::io::Errno::NOENT.raw_os_error(), libc::ENOENT);
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        (rustix::fs::RenameFlags::EXCHANGE.bits(), rustix::fs::RenameFlags::NOREPLACE.bits()),
+        (libc::RENAME_SWAP, libc::RENAME_EXCL)
+    );
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        (rustix::fs::RenameFlags::EXCHANGE.bits(), rustix::fs::RenameFlags::NOREPLACE.bits()),
+        (libc::RENAME_EXCHANGE, libc::RENAME_NOREPLACE)
+    );
 }

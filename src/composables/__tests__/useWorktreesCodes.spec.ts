@@ -6,6 +6,8 @@ const IPC_ERROR_CODE_CASES = [
   'programme_dependency_cycle',
   'programme_revision_stale',
   'agent_lease_owner_stale',
+  'agent_run_failed',
+  'flow_agent_run_failed',
   'agent_history_invalid_request',
   'agent_history_artifact_missing',
   'agent_history_artifact_digest_mismatch',

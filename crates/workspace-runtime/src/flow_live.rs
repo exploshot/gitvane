@@ -333,8 +333,8 @@ pub async fn persisted_failed_run_error(
         failure.push_str(GUEST_TAIL_LABEL);
         failure.push_str(&safe_guest_tail(&chunk.bytes));
     }
-    Ok(Error::Flow {
-        reason: FlowRejection::AgentRunFailed { run_id: run.run_id.to_hex(), failure },
+    Ok(Error::AgentRun {
+        reason: AgentRunError::RunFailed { run_id: run.run_id.to_hex(), failure },
     })
 }
 

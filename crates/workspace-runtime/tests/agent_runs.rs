@@ -59,6 +59,7 @@ use shared_types::conflict_agent::{
 use shared_types::flow::{
     FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType, FlowPackage,
 };
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, GuestArchitecture, GuestExit, MicroVmState, SessionDescription,
     SessionEvent, TeardownReport,
@@ -4570,6 +4571,25 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
 
 #[tokio::test]
 async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
+    assert_nonzero_guest_exit_records_evidence(
+        RunKind::Reviewer,
+        RunFailure::OutputInvalid {
+            cause: Box::new(AgentRunOutputInvalidCause::BoundedTextRejected),
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn nonzero_local_task_guest_exit_retains_stage_code_and_output_tails() {
+    assert_nonzero_guest_exit_records_evidence(
+        RunKind::LocalTask,
+        RunFailure::RunnerExitCode { code: DOORBELL_FAILURE_EXIT_CODE },
+    )
+    .await;
+}
+
+async fn assert_nonzero_guest_exit_records_evidence(kind: RunKind, expected: RunFailure) {
     let stderr_input = format!("{GUEST_STDERR_OUTPUT}{CLI_STDERR_SESSION_LINES}");
     let stderr_expected = format!("{GUEST_STDERR_OUTPUT}{CLI_STDERR_REDACTED_LINES}");
     let fixture = microvm_fixture().await;
@@ -4588,7 +4608,7 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
         .with_history_root(fixture._scratch.path().to_path_buf())
         .with_output_before_finish_for_test(Arc::clone(&gate));
     let mut request = request(&fixture.path);
-    request.kind = RunKind::Reviewer;
+    request.kind = kind;
     request.required_isolation = IsolationClass::MicroVm;
     let running = services.submit(request).await.expect("running guest");
     let (sender, status) = tokio::time::timeout(TEST_OPERATION_DEADLINE, controls.recv())
@@ -4632,12 +4652,9 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert!(pending.artifacts.is_empty());
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
-    assert_eq!(
-        failed.failure,
-        Some(RunFailure::OutputInvalid {
-            cause: Box::new(AgentRunOutputInvalidCause::BoundedTextRejected),
-        })
-    );
+    assert_eq!(failed.kind, kind);
+    assert_eq!(failed.actual_isolation, Some(IsolationClass::MicroVm));
+    assert_eq!(failed.failure, Some(expected));
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
     let detail = history
@@ -4654,11 +4671,17 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(stdout.len(), 1);
     assert_eq!(stderr.len(), 1);
     assert_eq!(serial.len(), 1);
-    let failure_step = detail
+    assert!(!detail.steps.is_empty());
+    let failure_steps: Vec<_> = detail
         .steps
         .iter()
-        .find(|step| step.kind == shared_types::agent_runtime::RunStepKind::GuestExit)
-        .expect("guest exit step");
+        .filter(|step| {
+            step.kind == shared_types::agent_runtime::RunStepKind::GuestExit
+                && step.state == shared_types::agent_runtime::RunStepState::Failed
+        })
+        .collect();
+    assert_eq!(failure_steps.len(), 1);
+    let failure_step = failure_steps[0];
     assert_eq!(failure_step.failure.as_ref(), failed.failure.as_ref());
     for artifact in stdout.iter().chain(stderr.iter()).chain(serial.iter()) {
         assert_eq!(artifact.step_sequence, Some(failure_step.sequence));
@@ -4755,21 +4778,31 @@ async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
     let runs = services.list(repository_path, None, PAGE_LIMIT).await.expect("plan runs");
     assert_eq!(runs.rows().len(), 1);
     let failed = &runs.rows()[0];
+    assert_eq!(failed.kind, RunKind::LocalTask);
+    assert_eq!(failed.actual_isolation, Some(IsolationClass::MicroVm));
     assert_eq!(failed.state, RunState::Failed);
     assert_eq!(
         failed.failure,
         Some(RunFailure::RunnerExitCode { code: DOORBELL_FAILURE_EXIT_CODE })
     );
-    let reasons: Vec<_> = execution
+    let failures: Vec<_> = execution
         .events
         .iter()
         .filter(|event| event.node_id == "plan" && event.state == FlowNodeState::Failed)
-        .filter_map(|event| event.outcome.as_deref())
         .collect();
     assert!(!execution.events.is_empty());
-    assert_eq!(reasons.len(), 1);
-    assert!(reasons[0].contains(&failed.run_id.to_hex()));
-    assert!(reasons[0].contains(&format!("runnerExitCode: {DOORBELL_FAILURE_EXIT_CODE}")));
+    assert_eq!(failures.len(), 1);
+    let reason = failures[0].outcome.as_deref().expect("plan failure reason");
+    assert!(reason.contains(&failed.run_id.to_hex()));
+    assert!(reason.contains(&format!("runnerExitCode: {DOORBELL_FAILURE_EXIT_CODE}")));
+    assert!(reason.contains("failedStep=guestExit"));
+    assert_eq!(
+        failures[0].refusal,
+        Some(IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
 }
 
 #[tokio::test]

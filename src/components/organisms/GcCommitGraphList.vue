@@ -256,7 +256,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
 </script>
 
 <template>
-  <div ref="containerRef" data-ui="history-scroll" class="relative h-full overflow-y-auto focus-visible:outline focus-visible:outline-ac"
+  <div ref="containerRef" data-ui="history-scroll" data-issue-prefetch-root class="relative h-full overflow-y-auto focus-visible:outline focus-visible:outline-ac"
     role="grid" aria-multiselectable="true" :aria-colcount="GRAPH_COLUMN_IDS.length" :aria-rowcount="displayRows.length" :tabindex="displayRows.length > 0 && !focusedRowMounted ? 0 : -1" :aria-label="GRAPH_WORKSPACE_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`"
     @scroll="hover.leave(); onScroll($event)" @keydown="onKeydown" @focusin="onFocusIn" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
     <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>

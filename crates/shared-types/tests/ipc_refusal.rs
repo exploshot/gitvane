@@ -2,9 +2,12 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use shared_errors::{
-    AgentRunError, AgentStreamRejection, AgentToolingRejection, ERROR_CODES, Error, MicroVmRefusal,
+    AgentRunError, AgentStreamRejection, AgentToolingRejection, ConflictAgentRefusal, ERROR_CODES,
+    Error, InvalidRequestSite, MicroVmRefusal,
 };
-use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcRefusal, refusal};
+use shared_types::ipc_refusal::{
+    IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcConflictAgentRefusal, IpcRefusal, refusal,
+};
 use shared_types::remote_protocol::RpcTypedFailure;
 
 #[test]
@@ -34,6 +37,45 @@ fn failed_flow_agent_retains_typed_refusal_and_rejects_a_mismatched_code() {
     mismatch["code"] = json!(mismatched_error.code());
     mismatch["class"] = json!(mismatched_error.class().as_str());
     assert!(serde_json::from_value::<RpcTypedFailure>(mismatch).is_err());
+}
+
+#[test]
+fn conflict_agent_blob_limit_refusal_exports_camel_case_sizes() {
+    let reason = ConflictAgentRefusal::BlobTooLarge { input_bytes: 5, limit_bytes: 4 };
+    let mapped = refusal(&Error::ConflictAgentRefused { reason })
+        .expect("conflict agent refusal must be mapped");
+    assert_eq!(
+        mapped,
+        IpcRefusal::ConflictAgent {
+            reason: IpcConflictAgentRefusal::BlobTooLarge { input_bytes: 5, limit_bytes: 4 }
+        }
+    );
+    let wire = json!({
+        "kind": "conflictAgent",
+        "reason": {"blobTooLarge": {"inputBytes": 5, "limitBytes": 4}}
+    });
+    assert_eq!(serde_json::to_value(&mapped).expect("refusal serializes"), wire);
+    assert_eq!(serde_json::from_value::<IpcRefusal>(wire).expect("refusal deserializes"), mapped);
+}
+
+#[test]
+
+fn conflict_agent_metadata_limit_refusal_exports_camel_case_sizes() {
+    let reason = ConflictAgentRefusal::MetadataTooLarge { input_bytes: 5, limit_bytes: 4 };
+    let mapped = refusal(&Error::ConflictAgentRefused { reason })
+        .expect("conflict agent refusal must be mapped");
+    assert_eq!(
+        mapped,
+        IpcRefusal::ConflictAgent {
+            reason: IpcConflictAgentRefusal::MetadataTooLarge { input_bytes: 5, limit_bytes: 4 }
+        }
+    );
+    let wire = json!({
+        "kind": "conflictAgent",
+        "reason": {"metadataTooLarge": {"inputBytes": 5, "limitBytes": 4}}
+    });
+    assert_eq!(serde_json::to_value(&mapped).expect("refusal serializes"), wire);
+    assert_eq!(serde_json::from_value::<IpcRefusal>(wire).expect("refusal deserializes"), mapped);
 }
 
 #[test]
@@ -145,7 +187,9 @@ fn isolation_refusal_without_a_recorded_reason_stays_untagged() {
 
 #[test]
 fn unrelated_agent_run_refusal_rejects_a_micro_vm_reason() {
-    let error = Error::AgentRun { reason: AgentRunError::InvalidRequest };
+    let error = Error::AgentRun {
+        reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::RunRequestMismatch },
+    };
     let invalid = IpcRefusal::AgentRun {
         reason: IpcAgentRunRefusal::InvalidRequest,
         micro_vm_refusal: Some(MicroVmRefusal::MissingKvm),

@@ -4,7 +4,7 @@ use agents::{
 };
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
@@ -363,7 +363,9 @@ fn queued_dispatch_waits_for_its_own_account_lease_handoff() {
     let first = lease(pool.acquire(&request).expect("initial lease"));
     assert!(matches!(
         pool.acquire(&request),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::PoolPackageInvalid }
+        })
     ));
     assert_eq!(pool.acquire_for_dispatch(&request).expect("queued handoff"), PoolAdmission::Queued);
     pool.release(&first).expect("release handoff lease");

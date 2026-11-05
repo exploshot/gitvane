@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
+use shared_errors::{AgentToolingRejection, Error, InvalidRequestSite, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
@@ -472,7 +472,7 @@ impl LaneDispatcher {
             .accounts()
             .iter()
             .find(|profile| profile.id == account.credential_id)
-            .ok_or(Error::AgentRun { reason: AgentRunError::InvalidRequest })?;
+            .ok_or(Error::invalid_agent_run(InvalidRequestSite::LeasedAccountProfileMissing))?;
         let adapter = self
             .adapters
             .iter()

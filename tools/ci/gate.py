@@ -969,6 +969,7 @@ def run(args):
                     with output_lock:
                         forward_terminal = False
                         verdict(args.log, RED, message)
+                        print(f'gate-silence: {RED}: {message}', file=sys.stderr, flush=True)
                     sessions = getattr(args, 'sessions', None)
                     if sessions is not None:
                         stop_registered_sessions(sessions, close=True)
@@ -980,7 +981,6 @@ def run(args):
                     termination_complete = True
                     for copier in copiers:
                         copier.join(timeout=KILL_WAIT_SECONDS)
-                    print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
                 time.sleep(min(POLL_SECONDS,
                                args.silence_seconds / SILENCE_POLL_DIVISOR, remaining))

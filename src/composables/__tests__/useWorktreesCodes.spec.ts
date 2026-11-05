@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { isIpcErrorCode } from '@/composables/useWorktrees'
+import { IPC_ERROR_CODES, isIpcErrorCode } from '@/composables/useWorktrees'
 
 const IPC_ERROR_CODE_CASES = [
+  'programme_rejected',
   'programme_invalid_dependency',
   'programme_dependency_cycle',
   'programme_revision_stale',
@@ -20,9 +21,14 @@ const IPC_ERROR_CODE_CASES = [
 describe('worktree IPC error codes', () => {
   it('has cases to check', () => {
     expect(IPC_ERROR_CODE_CASES.length).toBeGreaterThan(0)
+    expect(IPC_ERROR_CODES.length).toBeGreaterThan(0)
   })
 
   it.each(IPC_ERROR_CODE_CASES)('recognizes %s as a typed IPC error', code => {
     expect(isIpcErrorCode(code)).toBe(true)
+  })
+
+  it('rejects the obsolete programme stale-revision code', () => {
+    expect(isIpcErrorCode('programme_stale_revision')).toBe(false)
   })
 })

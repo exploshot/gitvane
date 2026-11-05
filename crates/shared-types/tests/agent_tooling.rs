@@ -391,6 +391,13 @@ fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
         ("run path=src/lib.rs", true),
         ("run --pattern=main", true),
         ("run --jwtcodec=plain", true),
+        ("head-tail", true),
+        ("base-tail", true),
+        ("worktree-temp/fixture.txt", true),
+        ("/tmp/-temporary/fixture.txt", true),
+        ("C:\\fixture\\-temporary.txt", true),
+        ("foo,--token opaque123", false),
+        ("abc-t: opaque123", false),
     ];
     assert!(
         cases.len()
@@ -401,6 +408,16 @@ fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
         assert_eq!(serde_json::from_value::<AgentRunInput>(run).is_ok(), accepted, "{text}");
         let tool = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
         assert_eq!(serde_json::from_value::<ToolCallInput>(tool).is_ok(), accepted, "{text}");
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert_eq!(serde_json::from_value::<ToolCallOutput>(output).is_ok(), accepted, "{text}");
+        let redacted = shared_types::agent_tooling::redact_tool_text_credentials(text);
+        if accepted {
+            assert_eq!(redacted, text);
+        } else {
+            assert_ne!(redacted, text);
+            assert!(shared_types::agent_runtime::BoundedText::new(redacted).is_ok());
+        }
     }
 }
 

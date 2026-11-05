@@ -16,6 +16,38 @@ const POLL: Duration = Duration::from_millis(10);
 const DAEMON_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-daemon");
 const COPY_COMMAND: &str = "cp";
 const EXECUTABLE_MODE: u32 = 0o700;
+const RESOURCE_DIRECTORY: &str = "resources";
+const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
+const SIDECAR_DIRECTORY: &str = "sidecars";
+const SIDECAR_FILES: [&str; 3] = ["cloud-hypervisor", "virtiofsd", "manifest.json"];
+const SIDECAR_FIXTURE: &[u8] = b"#!/bin/sh\nexit 1\n";
+const APPARMOR_ENABLED_FILE: &str = "apparmor-enabled";
+const APPARMOR_DISABLED_FIXTURE: &[u8] = b"N\n";
+const SSH_RESOURCE_DIRECTORY_FILE: &str = "shim-resource-dir";
+const SSH_SHIM_FILE: &str = "ssh-shim";
+const MIN_SIDECAR_FILES: usize = 3;
+const MICRO_VM_REFUSAL_PREFIX: &str = "agent run microVM isolation unavailable";
+
+fn assert_optional_micro_vm_refusal(bytes: &[u8]) {
+    let diagnostic = std::str::from_utf8(bytes).unwrap();
+    if diagnostic.is_empty() {
+        return;
+    }
+    let missing_kvm =
+        format!("{MICRO_VM_REFUSAL_PREFIX}: {}\n", shared_errors::MicroVmRefusal::MissingKvm);
+    let denied_namespace = format!(
+        "{MICRO_VM_REFUSAL_PREFIX}: {}\n",
+        shared_errors::MicroVmRefusal::UserNamespaceDenied
+    );
+    let missing_guest = format!(
+        "{MICRO_VM_REFUSAL_PREFIX}: {}\n",
+        shared_errors::MicroVmRefusal::MissingGuestImage
+    );
+    assert!(
+        diagnostic == missing_kvm || diagnostic == denied_namespace || diagnostic == missing_guest,
+        "unexpected daemon diagnostic: {diagnostic}"
+    );
+}
 
 fn assert_nonce_ready(bytes: &[u8]) {
     let fixed = providers_remote::DAEMON_READY_LINE;
@@ -170,8 +202,32 @@ const LABEL: &str = "Composed repository";
 const ARTIFACT: &[u8] = b"unrelated immutable artifact";
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
-fn fixture_ssh(root: &Path) -> PathBuf {
-    let destination = root.join("ssh-shim");
+fn fixture_resources(root: &Path) -> PathBuf {
+    let resources = root.join(RESOURCE_DIRECTORY);
+    let sidecars = resources.join(SIDECAR_DIRECTORY);
+    fs::create_dir(&resources).unwrap();
+    fs::create_dir(&sidecars).unwrap();
+    fs::set_permissions(&resources, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    fs::set_permissions(&sidecars, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    for name in SIDECAR_FILES {
+        let path = sidecars.join(name);
+        fs::write(&path, SIDECAR_FIXTURE).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    }
+    let entries: Vec<_> = fs::read_dir(&sidecars).unwrap().collect::<Result<_, _>>().unwrap();
+    assert!(entries.len() >= MIN_SIDECAR_FILES);
+    assert_eq!(entries.len(), SIDECAR_FILES.len());
+    fs::write(root.join(APPARMOR_ENABLED_FILE), APPARMOR_DISABLED_FIXTURE).unwrap();
+    resources
+}
+
+fn fixture_ssh(root: &Path, resources: &Path) -> PathBuf {
+    let root_text = root.to_str().unwrap();
+    let resources_text = resources.to_str().unwrap();
+    assert!(shared_types::remote_path::is_valid_ssh_absolute_path(root_text));
+    assert!(shared_types::remote_path::is_valid_ssh_absolute_path(resources_text));
+    fs::write(root.join(SSH_RESOURCE_DIRECTORY_FILE), resources_text).unwrap();
+    let destination = root.join(SSH_SHIM_FILE);
     fs::copy(SSH_SHIM, &destination).unwrap();
     fs::set_permissions(&destination, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
     destination
@@ -180,6 +236,7 @@ fn fixture_ssh(root: &Path) -> PathBuf {
 struct Fixture {
     _temporary: tempfile::TempDir,
     root: PathBuf,
+    resources: PathBuf,
     receipt: DaemonBootstrapReceipt,
     sha: String,
     image_digest: String,
@@ -189,6 +246,7 @@ impl Fixture {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let resources = fixture_resources(&root);
         for name in ["home", "runtime", "repository"] {
             fs::create_dir(root.join(name)).unwrap();
             fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
@@ -233,7 +291,7 @@ impl Fixture {
         assert_eq!(fs::read_dir(receipt.runtime_directory()).unwrap().count(), 2);
         assert_eq!(fs::read(Path::new(receipt.runtime_directory()).join("token")).unwrap(), TOKEN);
         fs::write(root.join("unrelated-artifact"), ARTIFACT).unwrap();
-        Self { _temporary: temporary, root, receipt, sha, image_digest }
+        Self { _temporary: temporary, root, resources, receipt, sha, image_digest }
     }
     fn launcher(&self) -> SshDaemonLauncher {
         let hosts = self.root.join("known_hosts");
@@ -241,7 +299,7 @@ impl Fixture {
         fs::write(self.root.join("shim-home"), self.root.join("home").to_str().unwrap()).unwrap();
         SshDaemonLauncher::start(
             SshLauncherConfig {
-                ssh_binary: fixture_ssh(&self.root),
+                ssh_binary: fixture_ssh(&self.root, &self.resources),
                 known_hosts: hosts,
                 host: "fixture.example.test".to_owned(),
                 user: Some("fixture-user".to_owned()),
@@ -329,6 +387,27 @@ fn target() -> DaemonArtifactTarget {
 }
 
 #[tokio::test]
+async fn absent_resource_fixture_returns_typed_refusal() {
+    let fixture = Fixture::prepared();
+    assert!(fixture.resources.is_dir());
+    fs::remove_dir_all(&fixture.resources).unwrap();
+    let mut launcher = fixture.launcher();
+    let error =
+        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
+    assert!(matches!(
+        error,
+        shared_errors::RemoteConnectError::ResourceDirectoryUnavailable { path }
+            if path == PACKAGED_RESOURCE_DIRECTORY
+    ));
+    let error = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap_err();
+    assert!(matches!(
+        error,
+        shared_errors::RemoteConnectError::ResourceDirectoryUnavailable { path }
+            if path == PACKAGED_RESOURCE_DIRECTORY
+    ));
+}
+
+#[tokio::test]
 async fn actual_prepared_daemon_launcher_reads_and_joins_before_owned_runtime_cleanup() {
     let fixture = Fixture::prepared();
     let launcher = fixture.launcher();
@@ -361,7 +440,7 @@ async fn actual_prepared_daemon_launcher_reads_and_joins_before_owned_runtime_cl
     assert!(!output.stdout.truncated);
     assert!(!output.stderr.truncated);
     assert_nonce_ready(&output.stdout.bytes);
-    assert!(output.stderr.bytes.is_empty());
+    assert_optional_micro_vm_refusal(&output.stderr.bytes);
     assert!(!runtime.exists());
     assert_eq!(fs::read(fixture.root.join("unrelated-artifact")).unwrap(), ARTIFACT);
     assert_eq!(
@@ -422,7 +501,7 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     )
     .unwrap();
     let config = SshStagingConfig {
-        ssh_binary: fixture_ssh(&fixture.root),
+        ssh_binary: fixture_ssh(&fixture.root, &fixture.resources),
         known_hosts: hosts,
         intent,
         pinned_host: None,
@@ -490,6 +569,7 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let resources = fixture_resources(&root);
     for name in ["home", "repository", "bundle", "home/.cache"] {
         fs::create_dir(root.join(name)).unwrap();
         fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
@@ -540,7 +620,7 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     )
     .unwrap();
     let config = SshStagingConfig {
-        ssh_binary: fixture_ssh(&root),
+        ssh_binary: fixture_ssh(&root, &resources),
         known_hosts: hosts,
         intent: intent.clone(),
         pinned_host: None,
@@ -655,7 +735,7 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     assert!(!output.stdout.truncated);
     assert!(!output.stderr.truncated);
     assert_nonce_ready(&output.stdout.bytes);
-    assert!(output.stderr.bytes.is_empty());
+    assert_optional_micro_vm_refusal(&output.stderr.bytes);
     assert!(!runtime.exists());
     assert!(runtime_base.is_dir());
     assert_eq!(fs::symlink_metadata(&installed).unwrap().ino(), installed_inode);
@@ -736,6 +816,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let resources = fixture_resources(&root);
     for name in ["home", "repository", "bundle", "home/.cache"] {
         fs::create_dir(root.join(name)).unwrap();
         fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
@@ -798,7 +879,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     )
     .unwrap();
     let config = SshConnectConfig {
-        ssh_binary: fixture_ssh(&root),
+        ssh_binary: fixture_ssh(&root, &resources),
         known_hosts: hosts,
         artifacts: vec![Arc::clone(&artifact)],
         client_version: ProtocolText::try_from("native-coordinator-test".to_owned()).unwrap(),

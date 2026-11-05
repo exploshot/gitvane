@@ -24,7 +24,7 @@ use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
-#[cfg(target_os = "macos")]
+const SCRATCH_ALLOCATION_BUFFER_BYTES: usize = 64 * 1024;
 const STAT_BLOCK_BYTES: u64 = 512;
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
@@ -329,7 +329,6 @@ impl ScratchLayer {
         let bytes = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Boot))?.len();
         self.scratch.set_len(0).map_err(|_| failed(MicroVmStage::Boot))?;
         allocate_scratch(&self.scratch, bytes, MicroVmStage::Boot)?;
-        self.scratch.sync_all().map_err(|_| failed(MicroVmStage::Boot))?;
         Ok(())
     }
 
@@ -550,13 +549,66 @@ fn initialize(
     fchmod(&scratch, Mode::from_raw_mode(FILE_MODE as _))
         .map_err(|_| failed(MicroVmStage::Preflight))?;
     allocate_scratch(&scratch, quota.0, MicroVmStage::Preflight)?;
-    scratch.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     directory.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     let creation_metadata = scratch.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;
     Ok((directory, scratch, creation_metadata))
 }
 
 pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+    allocate_scratch_with(file, bytes, stage, reserve_scratch)
+}
+
+fn allocate_scratch_with(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+    reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
+) -> Result<()> {
+    let insufficient = || refused(stage, MicroVmRefusal::DiskLimit);
+    let original = file.metadata().map_err(|_| insufficient())?;
+    if !original.is_file() || original.len() != 0 || bytes == 0 || bytes > MAX_SCRATCH_BYTES {
+        return Err(insufficient());
+    }
+    reserve(file, bytes, stage)?;
+    file.sync_all().map_err(|_| insufficient())?;
+    if scratch_is_allocated(file, bytes, stage)? {
+        return Ok(());
+    }
+    let zeroes = [0_u8; SCRATCH_ALLOCATION_BUFFER_BYTES];
+    let mut offset = 0;
+    while offset < bytes {
+        let count = (bytes - offset).min(zeroes.len() as u64) as usize;
+        file.write_all_at(&zeroes[..count], offset).map_err(|_| insufficient())?;
+        offset += count as u64;
+    }
+    file.sync_all().map_err(|_| insufficient())?;
+    if !scratch_is_allocated(file, bytes, stage)? {
+        return Err(insufficient());
+    }
+    Ok(())
+}
+
+fn scratch_is_allocated(file: &File, bytes: u64, stage: MicroVmStage) -> Result<bool> {
+    let insufficient = || refused(stage, MicroVmRefusal::DiskLimit);
+    let metadata = file.metadata().map_err(|_| insufficient())?;
+    if metadata.len() != bytes {
+        return Err(insufficient());
+    }
+    let allocated = metadata.blocks().checked_mul(STAT_BLOCK_BYTES).ok_or_else(insufficient)?;
+    Ok(allocated >= bytes)
+}
+
+#[cfg(feature = "test-support")]
+pub fn allocate_scratch_with_reservation_for_test(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+    reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
+) -> Result<()> {
+    allocate_scratch_with(file, bytes, stage, reserve)
+}
+
+fn reserve_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         let length =
@@ -569,15 +621,6 @@ pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> 
             return Err(refused(stage, MicroVmRefusal::DiskLimit));
         }
         file.set_len(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
-        let allocated = file
-            .metadata()
-            .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?
-            .blocks()
-            .checked_mul(STAT_BLOCK_BYTES)
-            .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))?;
-        if allocated < bytes {
-            return Err(refused(stage, MicroVmRefusal::DiskLimit));
-        }
     }
     #[cfg(not(target_os = "macos"))]
     fallocate(file, FallocateFlags::empty(), 0, bytes)

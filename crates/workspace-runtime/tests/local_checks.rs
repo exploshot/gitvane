@@ -2204,8 +2204,17 @@ async fn flow_gate_names_only_failed_check_with_exit_code() {
 #[tokio::test]
 async fn flow_gate_bounds_multibyte_launch_reason() {
     let limit = shared_types::MAX_LOCAL_CHECK_FAILURE_REASON_BYTES;
-    let reason = format!("{FLOW_REASON_PREFIX}{}", FLOW_REASON_CHARACTER.to_string().repeat(limit));
-    let error = Error::Validation { reason: reason.clone() }.to_string();
+    let mut reason =
+        format!("{FLOW_REASON_PREFIX}{}", FLOW_REASON_CHARACTER.to_string().repeat(limit));
+    let mut error = Error::Validation { reason: reason.clone() }.to_string();
+    assert!(FLOW_REASON_CHARACTER.len_utf8() > 1);
+    for _ in 0..FLOW_REASON_CHARACTER.len_utf8() {
+        if !error.is_char_boundary(limit) {
+            break;
+        }
+        reason.insert(0, 'x');
+        error = Error::Validation { reason: reason.clone() }.to_string();
+    }
     assert!(error.len() > limit);
     assert!(!error.is_char_boundary(limit));
     let fixture = Fixture::new();

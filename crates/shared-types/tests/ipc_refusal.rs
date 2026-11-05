@@ -8,6 +8,35 @@ use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcR
 use shared_types::remote_protocol::RpcTypedFailure;
 
 #[test]
+fn failed_flow_agent_retains_typed_refusal_and_rejects_a_mismatched_code() {
+    let error = Error::Flow {
+        reason: shared_errors::FlowRejection::AgentRunFailed {
+            run_id: "0123456789abcdef0123456789abcdef".to_owned(),
+            failure: "author idle without result".to_owned(),
+        },
+    };
+    let expected = IpcRefusal::FlowAgentRunFailed;
+    assert_eq!(refusal(&error), Some(expected.clone()));
+    assert!(expected.matches_code(error.code()));
+    let typed = RpcTypedFailure::from_error(&error).expect("typed flow failure");
+    let wire = serde_json::to_value(&typed).expect("flow failure wire");
+    assert_eq!(wire["refusal"], json!({"kind": "flowAgentRunFailed"}));
+    let decoded: RpcTypedFailure = serde_json::from_value(wire.clone()).expect("flow failure");
+    assert_eq!(decoded.code().expect("flow error code"), error.code());
+    assert_eq!(decoded.refusal(), Some(&expected));
+    let mismatched_error = Error::AgentRun {
+        reason: AgentRunError::RunFailed {
+            run_id: "0123456789abcdef0123456789abcdef".to_owned(),
+            failure: "author idle without result".to_owned(),
+        },
+    };
+    let mut mismatch = wire;
+    mismatch["code"] = json!(mismatched_error.code());
+    mismatch["class"] = json!(mismatched_error.class().as_str());
+    assert!(serde_json::from_value::<RpcTypedFailure>(mismatch).is_err());
+}
+
+#[test]
 fn environment_refusals_keep_their_typed_codes() {
     let cases = [
         (

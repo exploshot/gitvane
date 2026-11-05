@@ -155,7 +155,13 @@ fn run_failure_code(run: &AgentRun) -> String {
         serde_json::Value::String(code) => code,
         serde_json::Value::Object(fields) => {
             assert_eq!(fields.len(), 1);
-            fields.keys().next().expect("failure code").clone()
+            let (code, payload) = fields.into_iter().next().expect("failure code");
+            match failure {
+                shared_types::agent_runtime::RunFailure::RunnerExitCode { code: exit_code } => {
+                    format!("{code}: {exit_code}")
+                }
+                _ => format!("{code}: {payload}"),
+            }
         }
         other => panic!("unexpected failure shape: {other}"),
     }
@@ -167,7 +173,7 @@ fn assert_agent_run_failed(error: &Error, run: &AgentRun) {
     match error {
         Error::Flow { reason: FlowRejection::AgentRunFailed { run_id, failure } } => {
             assert_eq!(run_id, &run.run_id.to_hex());
-            assert_eq!(failure, &code);
+            assert_eq!(failure, &format!("{code}; failedStep=worktreeCleanup"));
         }
         other => panic!("expected a failed agent run, got {other:?}"),
     }

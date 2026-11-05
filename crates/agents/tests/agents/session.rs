@@ -3496,6 +3496,7 @@ impl SessionGateway for StreamingGateway {
 }
 
 struct FakeTransport {
+    session_id: MicroVmSessionId,
     log: Log,
     stream_failed: Arc<AtomicBool>,
     egress_write_blocked: Arc<AtomicBool>,
@@ -3810,7 +3811,7 @@ impl GuestTransport for FakeTransport {
                         let nonce = self.guest_nonce.lock().expect("guest nonce").expect("nonce");
                         return GuestFrame::new(
                             GuestChannel::Stdio(StdioChannel::Stdout),
-                            session_id(),
+                            self.session_id.clone(),
                             nonce,
                             self.ready_sequence.fetch_add(1, Ordering::AcqRel),
                             Vec::new(),
@@ -4290,6 +4291,7 @@ impl Fixture {
             expected_account: None,
         });
         let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
+            session_id: spec.description().session_id.clone(),
             log: Arc::clone(&log),
             stream_failed: Arc::clone(&stream_failed),
             egress_write_blocked: Arc::clone(&egress_write_blocked),
@@ -5059,11 +5061,15 @@ async fn output_quota_emits_truncation_before_exit() {
     };
     let SessionEvent::Exited {
         sequence: exit_sequence,
-        outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+        outcome: GuestExit::HostRejected { cause },
     } = terminal
     else {
-        panic!("expected lost exit");
+        panic!("expected host rejection: {terminal:?}");
     };
+    assert_eq!(cause.phase, MicroVmStage::Stream);
+    assert_eq!(cause.source, HostFailureSource::Failed(None));
+    assert_eq!(cause.operation, HostOperation::Monitor);
+    assert_eq!(cause.predicate, HostPredicate::OperationSucceeded);
     assert_eq!(dropped_bytes, STREAM_FRAME_BYTES as u64);
     assert!(first_sequence < truncation_sequence && truncation_sequence < exit_sequence);
     session.stop(STOP_GRACE).await.expect("stop");
@@ -10094,6 +10100,38 @@ fn recovery_identity(
 }
 
 #[cfg(target_os = "linux")]
+fn proven_recovery_identity(
+    session: &MicroVmSessionId,
+    vm_pid: u32,
+    sidecar_pid: u32,
+    path: &Path,
+) -> String {
+    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+        session,
+        vm_pid,
+        proc_start_ticks(vm_pid),
+        sidecar_pid,
+        proc_start_ticks(sidecar_pid),
+        path,
+    ))
+    .expect("session identity");
+    let mut backend: serde_json::Value =
+        serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+            .expect("backend proof");
+    for (role, pid) in [("vm", vm_pid), ("virtiofsd", sidecar_pid)] {
+        let process: serde_json::Value = serde_json::from_str(
+            &agents::process_identity_json_for_test(pid).expect("live process identity"),
+        )
+        .expect("process identity");
+        assert!(process["executable"].is_object());
+        backend[role]["executable"] = process["executable"].clone();
+        backend[role]["boot_id"] = process["boot_id"].clone();
+    }
+    identity["backend"] = serde_json::json!(backend.to_string());
+    identity.to_string()
+}
+
+#[cfg(target_os = "linux")]
 enum RecoveryDirectoryFormat {
     Short,
     Full,
@@ -10131,14 +10169,7 @@ fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
         session: description,
         run_fence: FENCE,
         sidecar_digest: None,
-        process_identity: recovery_identity(
-            &id,
-            vm.id(),
-            proc_start_ticks(vm.id()),
-            sidecar.id(),
-            proc_start_ticks(sidecar.id()),
-            &runtime,
-        ),
+        process_identity: proven_recovery_identity(&id, vm.id(), sidecar.id(), &runtime),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
         worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
@@ -10174,8 +10205,7 @@ fn recovery_reaps_proven_processes_from_legacy_full_session_directory() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn reused_pid_remains_running_while_blank_scratch_reconciles() {
+fn assert_unrelated_processes_survive_blank_scratch_recovery(previous_boot: bool) {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let runtime_root = fixture._root.path().join("runtime");
@@ -10219,41 +10249,54 @@ fn reused_pid_remains_running_while_blank_scratch_reconciles() {
         oauth_revoked_at_ms: None,
         residue: Vec::new(),
     };
-    let result = NativeSessionBackend.recover(&record, RunAttempt::new(1));
-    assert!(
-        matches!(result, Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty())
-    );
-    assert_eq!(proc_start_ticks(pid) + 1, wrong_start);
-    assert!(unrelated.try_wait().expect("child status").is_none());
-    assert!(other.try_wait().expect("second child status").is_none());
-    assert!(runtime.exists());
-    assert!(scratch_path.exists());
-    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
-        &id,
-        pid,
-        proc_start_ticks(pid),
-        other_pid,
-        proc_start_ticks(other_pid),
-        &runtime,
-    ))
-    .expect("identity");
-    let mut backend: serde_json::Value =
-        serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
-            .expect("backend proof");
-    backend["boot_id"] = serde_json::json!("different-boot-id");
-    identity["backend"] = serde_json::json!(backend.to_string());
-    record.process_identity = identity.to_string();
+    if previous_boot {
+        let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+            &id,
+            pid,
+            proc_start_ticks(pid),
+            other_pid,
+            proc_start_ticks(other_pid),
+            &runtime,
+        ))
+        .expect("identity");
+        let mut backend: serde_json::Value =
+            serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+                .expect("backend proof");
+        backend["boot_id"] = serde_json::json!("different-boot-id");
+        identity["backend"] = serde_json::json!(backend.to_string());
+        record.process_identity = identity.to_string();
+    }
+    let processes = [pid, other_pid];
+    assert_eq!(processes.iter().filter(|pid| proc_start_ticks(**pid) > 0).count(), 2);
+    assert!(runtime.is_dir());
+    assert!(scratch_path.is_file());
     let report =
         NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("blank scratch recovery");
     assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
     assert!(report.residue.is_empty());
+    assert!(report.guest_stopped && report.sidecars_reaped && report.overlay_removed);
+    assert!(!runtime.exists());
     assert!(!scratch_path.exists());
+    assert_eq!(proc_start_ticks(pid) + 1, wrong_start);
+    assert_eq!(proc_start_ticks(other_pid) + 1, other_wrong_start);
     assert!(unrelated.try_wait().expect("child status").is_none());
     assert!(other.try_wait().expect("second child status").is_none());
     unrelated.kill().expect("kill unrelated child");
     other.kill().expect("kill second child");
     unrelated.wait().expect("reap unrelated child");
     other.wait().expect("reap second child");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reused_pid_remains_running_while_blank_scratch_reconciles() {
+    assert_unrelated_processes_survive_blank_scratch_recovery(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn previous_boot_processes_remain_running_while_blank_scratch_reconciles() {
+    assert_unrelated_processes_survive_blank_scratch_recovery(true);
 }
 
 #[tokio::test]

@@ -2629,6 +2629,63 @@ async fn binding_change_invalidates_memo_after_store_commit()
 }
 
 #[tokio::test]
+async fn cold_preview_admission_does_not_wait_for_held_edit_lock()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo.workdir().ok_or("workdir missing")?.to_str().ok_or("invalid path")?.to_owned();
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let connection = TrackerConnection {
+        connection_id: "cold-edit-lock".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    store::put_tracker_connection(&sql, &connection)?;
+    let binding = RepositoryTrackerBinding {
+        repository_path: path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    store::put_repository_tracker_binding(&sql, &binding)?;
+    let service = Arc::new(TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+    ));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let editing = Arc::clone(&service);
+    let edit = tokio::spawn(async move {
+        put_binding_admitted(&editing, binding, |_store, _binding| async move {
+            assert!(entered_tx.send(()).is_ok());
+            assert!(release_rx.await.is_ok());
+            Ok::<(), PreviewTestError>(())
+        })
+        .await
+    });
+    entered_rx.await?;
+    let admissions = Arc::new(AtomicUsize::new(0));
+    let preview = tokio::time::timeout(
+        MUTATION_PREVIEW_TIMEOUT,
+        memo_preview_test(
+            &service,
+            &path,
+            &connection.connection_id,
+            "NGG-7",
+            "cold-edit-lock-preview",
+            Arc::clone(&admissions),
+        ),
+    )
+    .await;
+    release_tx.send(()).map_err(|_| "binding edit receiver closed")?;
+    edit.await??;
+    assert!(matches!(preview??, TrackerIssueOutcome::SignInRequired { .. }));
+    assert_eq!(admissions.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn warm_request_cancellation_drops_in_flight_admission()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;

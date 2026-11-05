@@ -786,7 +786,10 @@ fn cache_success(
     detail_loaded: bool,
 ) -> Result<()> {
     if !matches!(outcome, TrackerIssueOutcome::Found { .. }) {
-        if matches!(outcome, TrackerIssueOutcome::NotFound { .. }) {
+        if matches!(
+            outcome,
+            TrackerIssueOutcome::NotFound { .. } | TrackerIssueOutcome::SignInRequired { .. }
+        ) {
             state.entries.remove(key);
         }
         return Ok(());
@@ -795,8 +798,7 @@ fn cache_success(
     let expires = now
         .checked_add(PREVIEW_CACHE_TTL)
         .ok_or_else(|| failure("issue preview cache clock overflow"))?;
-    state.entries.retain(|_, entry| entry.expires > now);
-    if state.entries.len() >= PREVIEW_CACHE_CAPACITY {
+    if state.entries.len() >= PREVIEW_CACHE_CAPACITY && !state.entries.contains_key(key) {
         let oldest = state
             .entries
             .iter()

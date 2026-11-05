@@ -62,7 +62,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   const timing = useHovercardTiming(ISSUE_HOVER.delayMs, ISSUE_HOVER.closeDelayMs, COMMIT_HOVER.pinAfterMs, dismiss)
   let observer: MutationObserver | null = null
   const cache = new Map<string, { outcome: IssueHoverOutcome; expires: number }>()
-  const pending = new Map<string, { request: Promise<IssueHoverOutcome>; controller: AbortController }>()
+  const pending = new Map<string, { request: Promise<IssueHoverOutcome>; controller: AbortController; interactive: boolean }>()
   const settled = new Map<AbortController, () => void>()
   let cacheRevision = 0
   let activePrefetchLoads = 0
@@ -88,10 +88,14 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     const entry = cache.get(identity)
     if (!refresh && entry !== undefined && entry.expires > Date.now()) return Promise.resolve(entry.outcome)
     const running = pending.get(identity)
-    if (running !== undefined) return running.request
+    if (running !== undefined) {
+      if (signal === undefined) running.interactive = true
+      return running.request
+    }
     const revision = cacheRevision
     const controller = new AbortController()
     const onAbort = () => {
+      if (pending.get(identity)?.interactive) return
       controller.abort()
       settled.delete(controller)
       if (pending.get(identity)?.request === request) pending.delete(identity)
@@ -120,7 +124,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       }
       if (revision === cacheRevision && pending.get(identity)?.request === request) pending.delete(identity)
     })
-    pending.set(identity, { request, controller })
+    pending.set(identity, { request, controller, interactive: signal === undefined })
     signal?.addEventListener('abort', onAbort, { once: true })
     if (signal?.aborted) onAbort()
     return request

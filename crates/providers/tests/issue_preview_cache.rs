@@ -33,6 +33,7 @@ struct Fetcher {
     failure: bool,
     panic: bool,
     missing: bool,
+    sign_in_required: bool,
     batch_missing_id: Option<String>,
     missing_after_first: AtomicBool,
 }
@@ -57,6 +58,7 @@ impl Fetcher {
             failure: false,
             panic: false,
             missing: false,
+            sign_in_required: false,
             batch_missing_id: None,
             missing_after_first: AtomicBool::new(false),
         }))
@@ -231,6 +233,42 @@ async fn cancelled_awaited_refresh_reports_cancellation_and_allows_retry()
 }
 
 #[tokio::test]
+async fn sign_in_refresh_evicts_expired_found_preview()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let clock = Arc::new(Clock::default());
+    let cache = PreviewCache::with_clock(clock.clone());
+    let initial = Fetcher::new("sign-in-stale", false)?;
+    let generation = cache.snapshot("sign-in-stale")?;
+    assert_eq!(
+        cache.lookup(initial.clone(), "NGG-1", generation.clone()).await?,
+        found("sign-in-stale", "NGG-1")
+    );
+    assert_eq!(initial.calls.load(Ordering::SeqCst), 1);
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
+    let mut unauthorized = Fetcher::new("sign-in-stale", false)?;
+    Arc::get_mut(&mut unauthorized).ok_or("fetcher is shared")?.sign_in_required = true;
+    let sign_in = TrackerIssueOutcome::SignInRequired {
+        connection_id: "sign-in-stale".into(),
+        issue_id: "NGG-1".into(),
+    };
+    assert_eq!(
+        cache
+            .lookup_revalidated_with_request(
+                unauthorized.clone(),
+                "NGG-1",
+                generation.clone(),
+                None,
+            )
+            .await?,
+        sign_in
+    );
+    assert_eq!(unauthorized.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(cache.lookup(unauthorized.clone(), "NGG-1", generation).await?, sign_in);
+    assert_eq!(unauthorized.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn missing_refresh_evicts_expired_found_preview()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     const REFRESH_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -369,6 +407,12 @@ impl PreviewFetcher for Fetcher {
             }
             if self.missing || (self.missing_after_first.load(Ordering::SeqCst) && call > 0) {
                 return Ok(TrackerIssueOutcome::NotFound {
+                    connection_id: self.connection.connection().connection_id.clone(),
+                    issue_id: issue_id.to_owned(),
+                });
+            }
+            if self.sign_in_required {
+                return Ok(TrackerIssueOutcome::SignInRequired {
                     connection_id: self.connection.connection().connection_id.clone(),
                     issue_id: issue_id.to_owned(),
                 });
@@ -969,6 +1013,74 @@ async fn cancelled_lookup_starts_a_new_fetch_and_caches_its_result()
         found("one", "NGG-1")
     );
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_preview_survives_another_issue_cache_insert()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let clock = Arc::new(Clock::default());
+    let cache = PreviewCache::with_clock(clock.clone());
+    let initial = Fetcher::new("stale-peer", false)?;
+    let generation = cache.snapshot("stale-peer")?;
+    assert_eq!(
+        cache.lookup(initial.clone(), "NGG-1", generation.clone()).await?,
+        found("stale-peer", "NGG-1")
+    );
+    assert_eq!(initial.calls.load(Ordering::SeqCst), 1);
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
+    assert_eq!(
+        cache.lookup(initial.clone(), "NGG-2", generation.clone()).await?,
+        found("stale-peer", "NGG-2")
+    );
+    assert_eq!(initial.calls.load(Ordering::SeqCst), 2);
+    let refreshing = Fetcher::new("stale-peer", true)?;
+    let stale = tokio::time::timeout(
+        Duration::from_millis(100),
+        cache.lookup(refreshing.clone(), "NGG-1", generation),
+    )
+    .await??;
+    assert_eq!(stale, found("stale-peer", "NGG-1"));
+    refreshing.wait_started(1).await?;
+    assert_eq!(refreshing.calls.load(Ordering::SeqCst), 1);
+    refreshing.release.as_ref().ok_or("missing release gate")?.add_permits(1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn refreshing_existing_entry_at_capacity_does_not_evict_another_issue()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let clock = Arc::new(Clock::default());
+    let cache = PreviewCache::with_clock(clock.clone());
+    let fetcher = Fetcher::new("refresh-capacity", false)?;
+    let generation = cache.snapshot("refresh-capacity")?;
+    assert_eq!(
+        cache.lookup(fetcher.clone(), "NGG-1", generation.clone()).await?,
+        found("refresh-capacity", "NGG-1")
+    );
+    clock.0.store(1, Ordering::SeqCst);
+    for index in 2..=PREVIEW_CACHE_CAPACITY {
+        cache.lookup(fetcher.clone(), &format!("NGG-{index}"), generation.clone()).await?;
+    }
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), PREVIEW_CACHE_CAPACITY);
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs() - 1, Ordering::SeqCst);
+    assert_eq!(
+        cache.lookup(fetcher.clone(), "NGG-1", generation.clone()).await?,
+        found("refresh-capacity", "NGG-1")
+    );
+    clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
+    assert_eq!(
+        cache
+            .lookup_revalidated_with_request(fetcher.clone(), "NGG-1", generation.clone(), None)
+            .await?,
+        found("refresh-capacity", "NGG-1")
+    );
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), PREVIEW_CACHE_CAPACITY + 1);
+    assert_eq!(
+        cache.lookup(fetcher.clone(), "NGG-2", generation).await?,
+        found("refresh-capacity", "NGG-2")
+    );
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), PREVIEW_CACHE_CAPACITY + 1);
     Ok(())
 }
 

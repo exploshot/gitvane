@@ -51,6 +51,30 @@ it('opens a prefetched card without a loading state', async () => {
   expect(hover.outcome.value).toEqual(result)
   expect(fetchIssue).toHaveBeenCalledTimes(1)
 })
+it('keeps a hovered preview alive when its background prefetch is cancelled', async () => {
+  const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
+  let finish!: (outcome: IssueHoverOutcome) => void
+  const fetchIssue = vi.fn((_target: IssueHoverReference, signal: AbortSignal) => {
+    return new Promise<IssueHoverOutcome>(resolve => {
+      finish = resolve
+      expect(signal.aborted).toBe(false)
+    })
+  })
+  const { hover, anchor } = fixture(fetchIssue)
+  const controller = new AbortController()
+  const warming = hover.prefetch([reference], controller.signal)
+  await flushPromises()
+  hover.enter(reference, anchor)
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+  controller.abort()
+  await warming
+  expect(fetchIssue.mock.calls[0]?.[1].aborted).toBe(false)
+  finish(result)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(true)
+  expect(hover.loading.value).toBe(false)
+  expect(hover.outcome.value).toEqual(result)
+})
 it('limits simultaneous prefetch lookups and drains the visible references', async () => {
   const references = Array.from({ length: ISSUE_HOVER.prefetchConcurrency * 2 + 1 }, (_, index) => ({
     connectionId: 'github', issueId: `#${index + 1}`,

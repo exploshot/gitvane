@@ -1959,6 +1959,7 @@ impl RunServices {
                 | RunFailure::RunnerLost
                 | RunFailure::RunnerStageFailed { .. }
                 | RunFailure::RunnerHostRejected { .. }
+                | RunFailure::OutputInvalid { .. }
                 | RunFailure::RunnerExitCode { .. }
                 | RunFailure::RunnerFailed
                 | RunFailure::EgressSocketStalled
@@ -2024,6 +2025,7 @@ impl RunServices {
                     | RunFailure::RunnerLost
                     | RunFailure::RunnerStageFailed { .. }
                     | RunFailure::RunnerHostRejected { .. }
+                    | RunFailure::OutputInvalid { .. }
                     | RunFailure::RunnerExitCode { .. }
                     | RunFailure::RunnerFailed
                     | RunFailure::EgressSocketStalled

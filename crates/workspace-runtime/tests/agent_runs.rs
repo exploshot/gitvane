@@ -780,7 +780,7 @@ enum DoorbellFailure {
     PermanentWithOverlayResidue(Arc<AtomicUsize>, Arc<AtomicBool>, bool),
     PermanentStopOnce(Arc<AtomicUsize>, Arc<AtomicUsize>),
     Malformed(Arc<AtomicUsize>),
-    OversizedSerialTail,
+    OversizedSerialTail(Arc<AtomicUsize>),
 }
 
 struct DelayedMcpHelloStream {
@@ -839,7 +839,7 @@ enum TransientDoorbellError {
 
 impl MicroVmBackendHandle for DoorbellGuest {
     fn console_tail(&self) -> shared_errors::Result<Option<Vec<u8>>> {
-        if matches!(self.send_failure.as_ref(), Some(DoorbellFailure::OversizedSerialTail)) {
+        if matches!(self.send_failure.as_ref(), Some(DoorbellFailure::OversizedSerialTail(_))) {
             return Ok(Some(vec![GUEST_SERIAL_TEST_BYTE; OVERSIZED_GUEST_SERIAL_TAIL_BYTES]));
         }
         let mut tail = GUEST_SERIAL_TEST_TAIL.to_vec();
@@ -924,7 +924,10 @@ impl MicroVmBackendHandle for DoorbellGuest {
         let event_sender = self._event_sender.clone();
         let recorded_exit = Arc::clone(&self.recorded_exit);
         let stop_failures = match &self.send_failure {
-            Some(DoorbellFailure::PermanentStopOnce(_, failures)) => Some(Arc::clone(failures)),
+            Some(
+                DoorbellFailure::PermanentStopOnce(_, failures)
+                | DoorbellFailure::OversizedSerialTail(failures),
+            ) => Some(Arc::clone(failures)),
             _ => None,
         };
         let overlay_residue = match self.send_failure.as_ref() {
@@ -1558,7 +1561,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     });
                 }
                 None
-                | Some(DoorbellFailure::OversizedSerialTail)
+                | Some(DoorbellFailure::OversizedSerialTail(_))
                 | Some(DoorbellFailure::RecordedExitThenTeardown(_)) => {}
             }
             revisions.send(revision).await.map_err(|_| Error::AgentTooling {
@@ -4789,21 +4792,39 @@ async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
 
 #[tokio::test]
 async fn oversized_guest_serial_tail_persists_failure_and_replayed_cause() {
+    for (stop_failures, transition_failures) in
+        [(0, 0), (ONE_RECONCILE_FAILURE, 0), (0, FAILED_TERMINAL_TRANSITIONS)]
+    {
+        oversized_guest_serial_tail_with_recovery_failures(stop_failures, transition_failures)
+            .await;
+    }
+}
+
+async fn oversized_guest_serial_tail_with_recovery_failures(
+    stop_failure_count: usize,
+    transition_failure_count: usize,
+) {
     let fixture = microvm_fixture().await;
     let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let stop = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let stop_failures = Arc::new(AtomicUsize::new(0));
+    let transition_failures = Arc::new(AtomicUsize::new(0));
     let services = fixture
         .services
+        .clone()
         .with_mcp_host(Arc::new(RecordingMcpHost::default()))
         .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
         .with_runner_for_test(Arc::new(DoorbellRunner {
             revisions,
-            send_failure: Some(DoorbellFailure::OversizedSerialTail),
+            send_failure: Some(DoorbellFailure::OversizedSerialTail(Arc::clone(&stop_failures))),
             control: Some(control),
         }))
         .with_history_root(fixture._scratch.path().to_path_buf())
-        .with_output_before_finish_for_test(Arc::clone(&gate));
+        .with_output_before_finish_for_test(Arc::clone(&gate))
+        .with_before_inbox_stop_for_test(Arc::clone(&stop))
+        .with_terminal_transition_failures_for_test(Arc::clone(&transition_failures));
     let mut request = request(&fixture.path);
     request.kind = RunKind::Reviewer;
     request.required_isolation = IsolationClass::MicroVm;
@@ -4833,11 +4854,22 @@ async fn oversized_guest_serial_tail_persists_failure_and_replayed_cause() {
         .await
         .expect("output ingestion deadline");
     gate.release.notify_one();
-    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, stop.reached.notified())
+        .await
+        .expect("recovery intent before stop");
     let failure = RunFailure::OutputInvalid {
         cause: Box::new(AgentRunOutputInvalidCause::GuestSerialTailTooLarge),
     };
+    let blocked = fixture.store.get_agent_run(running.run_id).await.expect("recovery intent");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(failure.clone()));
+    stop_failures.store(stop_failure_count, Ordering::Release);
+    transition_failures.store(transition_failure_count, Ordering::Release);
+    stop.release.notify_one();
+    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(failure.clone()));
+    assert_eq!(stop_failures.load(Ordering::Acquire), 0);
+    assert_eq!(transition_failures.load(Ordering::Acquire), 0);
     let path = fixture.path.to_str().expect("repository path").to_owned();
     let replay =
         services.replay_events_since(path, FIRST_EVENT_SEQUENCE).await.expect("run events");
@@ -4847,6 +4879,8 @@ async fn oversized_guest_serial_tail_persists_failure_and_replayed_cause() {
             && event.state == RunState::Failed
             && event.failure.as_ref() == Some(&failure)
     }));
+    wait_for_run_lease_release(&fixture, running.run_id).await;
+    wait_for_repository_release(&fixture).await;
 }
 
 #[tokio::test]

@@ -837,6 +837,7 @@ async fn desktop_flow_start_uses_saved_builtin_version_two_and_preserves_endpoin
         brief: SUMMARY.to_owned(),
         target_branch: BRANCH.to_owned(),
         plan: None,
+        programme_approval: None,
     };
     let execution = crate::flow_commands::start_flow_execution_with_window(
         workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),

@@ -4721,6 +4721,7 @@ async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
                     brief: "Plan the fixture task".to_owned(),
                     target_branch: FLOW_TARGET_BRANCH.to_owned(),
                     plan: None,
+                    programme_approval: None,
                 },
             ),
             async {
@@ -14896,6 +14897,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
                 brief: IDLE_FLOW_BRIEF.to_owned(),
                 target_branch: IDLE_FLOW_TARGET.to_owned(),
                 plan: Some(vec![IDLE_FLOW_TASK.to_owned()]),
+                programme_approval: None,
             },
         ),
     )

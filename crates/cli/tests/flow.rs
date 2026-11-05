@@ -206,6 +206,7 @@ async fn remote_flow_start_keeps_session_until_execution_settles() {
         brief: "Keep the admitted flow connected".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
+        programme_approval: None,
     })
     .expect("flow package");
     let (output, operations) = remote_flow_command_with_settlement(
@@ -272,6 +273,7 @@ async fn remote_flow_start_requires_local_custom_definition() {
         brief: "Require the selected local definition".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
+        programme_approval: None,
     })
     .expect("flow package");
     let (missing, missing_operations) = remote_flow_command(
@@ -371,6 +373,7 @@ fn flow_remote_result_must_match_requested_operation() {
         brief: "Check response correspondence".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
+        programme_approval: None,
     };
     let mut execution = workspace_runtime::flow_execution::start(
         EXECUTION_ID.to_owned(),

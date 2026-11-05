@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -1799,4 +1799,62 @@ fn invalid_clock_or_zone_cannot_be_ready_to_build() {
     data.build_window.as_mut().expect("window").local_end = None;
     data.build_window.as_mut().expect("window").zone = "Europe/Not_A_Zone".to_owned();
     assert!(analyse_programme(&data, None).is_err());
+}
+
+struct PrerequisiteCase {
+    kind: ProgrammeDependencyKind,
+    prerequisite_approved: bool,
+    expected: ProgrammeBucket,
+}
+
+fn stacked(mut pr: ProgrammePr, position: i64) -> ProgrammePr {
+    pr.stack_id = Some("stack".to_owned());
+    pr.stack_position = Some(position);
+    pr
+}
+
+#[test]
+fn approved_ready_merge_production_prerequisite_unblocks_board_and_build_alike() {
+    let cases = [
+        PrerequisiteCase {
+            kind: ProgrammeDependencyKind::Production,
+            prerequisite_approved: true,
+            expected: ProgrammeBucket::NeedsApproval,
+        },
+        PrerequisiteCase {
+            kind: ProgrammeDependencyKind::Production,
+            prerequisite_approved: false,
+            expected: ProgrammeBucket::Waiting,
+        },
+        PrerequisiteCase {
+            kind: ProgrammeDependencyKind::Stack,
+            prerequisite_approved: true,
+            expected: ProgrammeBucket::Waiting,
+        },
+    ];
+    let mut exercised = BTreeSet::new();
+    for case in &cases {
+        let mut data = snapshot(vec![
+            stacked(pr("prerequisite", ProgrammePrStatus::ReadyMerge), 0),
+            stacked(pr("dependent", ProgrammePrStatus::NotStarted), 1),
+        ]);
+        data.dependencies.push(edge("prerequisite", "dependent", case.kind));
+        if case.prerequisite_approved {
+            approve(&mut data, "prerequisite");
+        }
+        store::refresh_programme_content_hashes(&mut data).expect("canonical hashes");
+        assert_eq!(bucket_ids(&data, case.expected), ["dependent"], "{:?}", case.kind);
+        let expected_build = if case.expected == ProgrammeBucket::NeedsApproval {
+            ProgrammeBuildState::Ready
+        } else {
+            ProgrammeBuildState::Queued {
+                waiting_on_pr_ids: vec!["prerequisite".to_owned()],
+                waiting_on_checks: false,
+            }
+        };
+        assert_eq!(build_state(&data, "dependent").expect("build state"), expected_build);
+        exercised.insert(case.expected);
+    }
+    assert!(exercised.contains(&ProgrammeBucket::NeedsApproval));
+    assert!(exercised.contains(&ProgrammeBucket::Waiting));
 }

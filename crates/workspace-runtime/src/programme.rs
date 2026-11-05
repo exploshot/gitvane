@@ -172,16 +172,9 @@ pub fn build_state(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Programm
             .iter()
             .find(|pr| pr.id == dependency.from_pr_id)
             .ok_or_else(|| rejected(ProgrammeRejection::InvalidDependency))?;
-        let satisfied = match dependency.kind {
-            ProgrammeDependencyKind::Relates => true,
-            ProgrammeDependencyKind::Stack => ready.status == ProgrammePrStatus::Merged,
-            ProgrammeDependencyKind::Production => {
-                ready.status == ProgrammePrStatus::Merged
-                    || (ready.status == ProgrammePrStatus::ReadyMerge
-                        && approval_state(snapshot, &ready.id)? == ProgrammeApprovalState::Approved)
-            }
-        };
-        if !satisfied && seen.insert(dependency.from_pr_id.as_str()) {
+        if !dependency_satisfied(snapshot, dependency.kind, ready)?
+            && seen.insert(dependency.from_pr_id.as_str())
+        {
             waiting_on_pr_ids.push(dependency.from_pr_id.clone());
         }
     }
@@ -194,6 +187,23 @@ pub fn build_state(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Programm
     } else {
         Ok(ProgrammeBuildState::Queued { waiting_on_pr_ids, waiting_on_checks })
     }
+}
+
+fn dependency_satisfied(
+    snapshot: &ProgrammeSnapshot,
+    kind: ProgrammeDependencyKind,
+    predecessor: &ProgrammePr,
+) -> Result<bool> {
+    Ok(match kind {
+        ProgrammeDependencyKind::Relates => true,
+        ProgrammeDependencyKind::Stack => predecessor.status == ProgrammePrStatus::Merged,
+        ProgrammeDependencyKind::Production => {
+            predecessor.status == ProgrammePrStatus::Merged
+                || (predecessor.status == ProgrammePrStatus::ReadyMerge
+                    && approval_state(snapshot, &predecessor.id)?
+                        == ProgrammeApprovalState::Approved)
+        }
+    })
 }
 
 pub fn approval_state(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<ProgrammeApprovalState> {
@@ -1210,11 +1220,25 @@ fn approved(snapshot: &ProgrammeSnapshot, pr: &ProgrammePr) -> bool {
         })
 }
 
-fn blocked_by_pr(graph: &Graph<'_>, index: usize, ignored: Option<usize>) -> bool {
-    graph.incoming[index].iter().any(|edge_index| {
+fn blocked_by_pr(
+    snapshot: &ProgrammeSnapshot,
+    graph: &Graph<'_>,
+    index: usize,
+    ignored: Option<usize>,
+) -> Result<bool> {
+    for edge_index in &graph.incoming[index] {
         let predecessor = graph.from(*edge_index);
-        Some(predecessor) != ignored && graph.prs[predecessor].status != ProgrammePrStatus::Merged
-    })
+        if Some(predecessor) != ignored
+            && !dependency_satisfied(
+                snapshot,
+                graph.edges[*edge_index].kind,
+                &graph.prs[predecessor],
+            )?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn failed(pr: &ProgrammePr) -> bool {
@@ -1227,14 +1251,18 @@ fn window_enabled(snapshot: &ProgrammeSnapshot) -> bool {
     snapshot.build_window.as_ref().is_some_and(|window| window.enabled && !window.days.is_empty())
 }
 
-fn bucket(snapshot: &ProgrammeSnapshot, graph: &Graph<'_>, index: usize) -> ProgrammeBucket {
+fn bucket(
+    snapshot: &ProgrammeSnapshot,
+    graph: &Graph<'_>,
+    index: usize,
+) -> Result<ProgrammeBucket> {
     let pr = &graph.prs[index];
-    if pr.status == ProgrammePrStatus::InProgress {
+    Ok(if pr.status == ProgrammePrStatus::InProgress {
         ProgrammeBucket::InProgress
     } else if pr.status == ProgrammePrStatus::WaitsYou || unanswered(snapshot, pr) {
         ProgrammeBucket::NeedsAnswer
     } else if !matches!(pr.repository_state, ProgrammeRepositoryState::Available)
-        || blocked_by_pr(graph, index, None)
+        || blocked_by_pr(snapshot, graph, index, None)?
         || failed(pr)
     {
         ProgrammeBucket::Waiting
@@ -1244,7 +1272,7 @@ fn bucket(snapshot: &ProgrammeSnapshot, graph: &Graph<'_>, index: usize) -> Prog
         ProgrammeBucket::ReadyToBuild
     } else {
         ProgrammeBucket::Waiting
-    }
+    })
 }
 
 fn eligible_after(
@@ -1252,15 +1280,15 @@ fn eligible_after(
     graph: &Graph<'_>,
     index: usize,
     parent: usize,
-) -> bool {
+) -> Result<bool> {
     let pr = &graph.prs[index];
-    pr.status != ProgrammePrStatus::InProgress
+    Ok(pr.status != ProgrammePrStatus::InProgress
         && pr.status != ProgrammePrStatus::WaitsYou
         && matches!(pr.repository_state, ProgrammeRepositoryState::Available)
         && !failed(pr)
-        && !blocked_by_pr(graph, index, Some(parent))
+        && !blocked_by_pr(snapshot, graph, index, Some(parent))?
         && approved(snapshot, pr)
-        && window_enabled(snapshot)
+        && window_enabled(snapshot))
 }
 
 fn context_cost(pr: &ProgrammePr, current: Option<&ProgrammePr>) -> u8 {
@@ -1338,14 +1366,14 @@ pub fn analyse_programme(
         ProgrammeBucket::Waiting,
         ProgrammeBucket::InProgress,
     ] {
-        let pr_ids = node_order
-            .iter()
-            .filter(|index| {
-                graph.prs[**index].status != ProgrammePrStatus::Merged
-                    && bucket(snapshot, &graph, **index) == kind
-            })
-            .map(|index| graph.prs[*index].id.clone())
-            .collect();
+        let mut pr_ids = Vec::new();
+        for &index in &node_order {
+            if graph.prs[index].status != ProgrammePrStatus::Merged
+                && bucket(snapshot, &graph, index)? == kind
+            {
+                pr_ids.push(graph.prs[index].id.clone());
+            }
+        }
         board.push(ProgrammeBoardGroup { bucket: kind, pr_ids });
     }
     let mut ranked = Vec::new();
@@ -1355,6 +1383,12 @@ pub fn analyse_programme(
             continue;
         }
         let descendants = graph.descendants(index);
+        let mut eligible_descendant_count = 0;
+        for descendant in &descendants {
+            if eligible_after(snapshot, &graph, *descendant, index)? {
+                eligible_descendant_count += 1;
+            }
+        }
         let mut keys: Vec<_> = descendants
             .iter()
             .map(|descendant| (&graph.prs[*descendant].key, &graph.prs[*descendant].id))
@@ -1367,10 +1401,7 @@ pub fn analyse_programme(
                 .map(|(key, _)| (*key).clone())
                 .collect(),
             unblocked_count: descendants.len(),
-            eligible_descendant_count: descendants
-                .iter()
-                .filter(|descendant| eligible_after(snapshot, &graph, **descendant, index))
-                .count(),
+            eligible_descendant_count,
             size: pr.size,
             estimated_minutes: pr.estimated_minutes,
             context_switch_cost: context_cost(pr, current),
@@ -1378,7 +1409,7 @@ pub fn analyse_programme(
         ranked.push(ProgrammeRankedPr {
             pr_id: pr.id.clone(),
             key: pr.key.clone(),
-            bucket: bucket(snapshot, &graph, index),
+            bucket: bucket(snapshot, &graph, index)?,
             reason,
         });
     }

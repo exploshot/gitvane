@@ -11,6 +11,7 @@ import tomllib
 import time
 
 from cargo_cache_freshness import LOCK as CONTENT_LOCK, MANIFEST as CONTENT_MANIFEST, read_manifest
+from cargo_progress import run_build
 
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
@@ -413,29 +414,37 @@ def cli_integration_requires_helper(arguments):
     return CLI_PACKAGE in packages and CLI_INTEGRATION_TARGET in tests
 
 
-def report_artifacts(command):
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, bufsize=1) as process:
-        for line in process.stdout:
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                print(line, end='', file=sys.stderr, flush=True)
-                continue
-            if not isinstance(message, dict):
-                raise ValueError('Cargo progress message must be a JSON object')
-            if message.get('reason') == 'compiler-artifact':
-                target = message.get('target')
-                if not isinstance(target, dict) or not isinstance(target.get('name'), str):
-                    raise ValueError('Cargo compiler artifact has no target name')
-                print(f"cargo snapshot: artifact {target['name']}", file=sys.stderr, flush=True)
-            elif message.get('reason') == 'compiler-message':
-                diagnostic = message.get('message')
-                if isinstance(diagnostic, dict) and isinstance(diagnostic.get('rendered'), str):
-                    print(diagnostic['rendered'], end='', file=sys.stderr, flush=True)
-        status = process.wait()
-    if status:
-        raise subprocess.CalledProcessError(status, command)
+def report_artifacts(command, target):
+    pending = b''
+
+    def report_line(line):
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            print(line, end='', file=sys.stderr, flush=True)
+            return
+        if not isinstance(message, dict):
+            raise ValueError('Cargo progress message must be a JSON object')
+        if message.get('reason') == 'compiler-artifact':
+            artifact = message.get('target')
+            if not isinstance(artifact, dict) or not isinstance(artifact.get('name'), str):
+                raise ValueError('Cargo compiler artifact has no target name')
+            print(f"cargo snapshot: artifact {artifact['name']}", file=sys.stderr, flush=True)
+        elif message.get('reason') == 'compiler-message':
+            diagnostic = message.get('message')
+            if isinstance(diagnostic, dict) and isinstance(diagnostic.get('rendered'), str):
+                print(diagnostic['rendered'], end='', file=sys.stderr, flush=True)
+
+    def report_output(chunk):
+        nonlocal pending
+        *lines, pending = (pending + chunk).split(b'\n')
+        for raw in lines:
+            report_line(raw.decode(errors='replace') + '\n')
+    try:
+        run_build(command, target, output=report_output)
+    finally:
+        if pending:
+            report_line(pending.decode(errors='replace'))
 
 
 def run_test_command(arguments, trace, cargo_started):
@@ -654,12 +663,14 @@ def compile_snapshot(arguments):
         trace('cargo_start', command=arguments[0])
         artifact_pass = artifact_command(arguments)
         if artifact_pass is not None:
-            report_artifacts(artifact_pass)
+            report_artifacts(artifact_pass, target)
             trace('cargo_artifact_done', command=arguments[0],
                   compile_elapsed_s=round(time.monotonic() - cargo_started, 3))
         execution_started = time.monotonic()
         if arguments[0] == 'test' and '--no-run' not in arguments:
             run_test_command(arguments, trace, cargo_started)
+        elif artifact_pass is not None:
+            run_build(['cargo', *arguments], target)
         else:
             subprocess.run(['cargo', *arguments], check=True)
         trace('cargo_done', command=arguments[0],

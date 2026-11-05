@@ -30,7 +30,7 @@ export const useProgrammeStore = defineStore('programme', () => {
   const previousKey = computed(() => selectedIndex.value > 0 ? analysis.value?.snapshot.prs[selectedIndex.value - 1]?.id ?? null : null)
   const nextKey = computed(() => selectedIndex.value < 0 ? null : analysis.value?.snapshot.prs[selectedIndex.value + 1]?.id ?? null)
 
-  function report(reason: unknown, operation = copy.failed): void {
+  function report(reason: unknown, operation: string = copy.failed): void {
     const subject = JSON.stringify(['programme', selectedId.value, operation])
     messages.add({ key: subject, identity: { kind: 'message', subject }, severity: 'error',
       source: copy.title, text: errorMessage(reason, operation) }, { replace: true })

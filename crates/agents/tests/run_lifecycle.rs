@@ -9,7 +9,8 @@ use agents::{
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{
-    AgentRunError, Error, HostFailureCause, HostOperation, HostPredicate, MicroVmStage,
+    AgentRunError, AgentRunOutputInvalidCause, Error, HostFailureCause, HostOperation,
+    HostPredicate, MicroVmStage,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
@@ -898,6 +899,53 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
         .expect("reconciled");
     assert_eq!(failed.run.state, RunState::Failed);
     assert_eq!(failed.run.failure, Some(RunFailure::RunnerLost));
+}
+
+#[tokio::test]
+async fn reconciliation_preserves_invalid_output_after_fenced_stop() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
+    let prepared =
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let failure = RunFailure::OutputInvalid {
+        cause: Box::new(AgentRunOutputInvalidCause::GuestSerialTailTooLarge),
+    };
+    let blocked = fixture_transition(
+        &store,
+        prepared.run.revision,
+        RunTransition::RecoveryBlocked(failure.clone()),
+        NEXT_TIME,
+    )
+    .await
+    .expect("record invalid output");
+    let lease = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
+    let retained = lifecycle(Arc::clone(&store))
+        .reconcile_one(
+            blocked.clone(),
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
+            ReconcileObservation::LostHandle,
+            NEXT_TIME,
+        )
+        .await
+        .expect("retain without stopped proof");
+    assert_eq!(retained.run.state, RunState::RecoveryBlocked);
+    assert_eq!(retained.run.revision, blocked.run.revision);
+    assert_eq!(retained.run.failure, Some(failure.clone()));
+    let failed = fenced_lifecycle(Arc::clone(&store))
+        .reconcile_one(
+            retained,
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
+            ReconcileObservation::LostHandle,
+            NEXT_TIME,
+        )
+        .await
+        .expect("settle after stopped proof");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.failure, Some(failure.clone()));
+    let persisted = store.get_agent_run(run_id()).await.expect("persisted invalid output");
+    assert_eq!(persisted.run.state, RunState::Failed);
+    assert_eq!(persisted.run.failure, Some(failure));
 }
 
 #[tokio::test]

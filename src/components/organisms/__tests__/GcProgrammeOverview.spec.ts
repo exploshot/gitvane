@@ -9,7 +9,7 @@ enableAutoUnmount(afterEach)
 describe('GcProgrammeOverview', () => {
   it('keeps the backend board and top-five order, including unavailable repositories', async () => {
     const analysis = programmeAnalysis()
-    const prs = Array.from({ length: 6 }, (_, index) => programmePr({ id: `pr-${index}`, key: `CORE-${index}`, repositoryState: index === 0 ? { kind: 'unavailable', reason: 'path' } : { kind: 'available' } }))
+    const prs = Array.from({ length: 6 }, (_, index) => programmePr({ id: `pr-${index}`, key: `CORE-${index}`, repositoryState: index === 0 ? { kind: 'unavailable', reason: 'missing' } : { kind: 'available' } }))
     analysis.snapshot.prs = prs
     analysis.board = [
       { bucket: 'waiting', prIds: prs.slice(0, 3).map(pr => pr.id) },
@@ -40,7 +40,7 @@ describe('GcProgrammeOverview', () => {
     const board = wrapper.get('[data-ui="programme.board"]')
     expect(board.findAll('[data-pr-id]')).toHaveLength(2)
     const queries = ['CORE-1', 'Core contract', 'repo-1', 'Foundation']
-    const visibleResults: string[] = []
+    const visibleResults: (string | undefined)[] = []
     for (const query of queries) {
       await wrapper.get('[data-ui="programme.search"]').setValue(query)
       const rows = board.findAll('[data-pr-id]')

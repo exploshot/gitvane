@@ -30,57 +30,89 @@ const PROGRAMME_SHOW: &str = "programme.show";
 const PROGRAMME_NEXT: &str = "programme.next";
 const PROGRAMME_APPROVE: &str = "programme.approve";
 const PROGRAMME_WINDOW: &str = "programme.window";
+const CREATE_ABOUT: &str = "Create a programme, optionally from a local stack";
+const ADD_ABOUT: &str = "Add a provider pull request to a programme";
+const LIST_ABOUT: &str = "List programmes, optionally filtered by --repo";
+const SHOW_ABOUT: &str = "Show a programme and its current analysis";
+const NEXT_ABOUT: &str = "List the next ranked pull requests in a programme";
+const APPROVE_ABOUT: &str = "Approve a pull request at its expected revision and content hash";
+const WINDOW_ABOUT: &str = "Show or update a programme's build window";
+const TITLE_HELP: &str = "Programme title";
+const STACK_HELP: &str = "Local stack name to import from --repo";
+const PROVIDER_PR_HELP: &str = "Provider pull request identity as JSON";
+const LIMIT_HELP: &str = "Maximum number of ranked pull requests to show";
+const CONTENT_HASH_HELP: &str = "Expected pull request content hash";
+const WINDOW_START_HELP: &str = "Local build window start time";
+const WINDOW_ZONE_HELP: &str = "Build window time zone";
 const WINDOW_DAYS_HELP: &str = "Comma-separated weekdays, Monday=0 through Sunday=6";
+const WINDOW_END_HELP: &str = "Local build window end time";
+const WINDOW_CLEAR_END_HELP: &str = "Remove the build window end time";
+const WINDOW_ENABLE_HELP: &str = "Enable the build window";
+const WINDOW_DISABLE_HELP: &str = "Disable the build window";
+const WINDOW_REVISION_HELP: &str = "Expected programme revision, required when updating the window";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ProgrammeCommand {
+    #[command(about = CREATE_ABOUT)]
     Create {
-        #[arg(long)]
+        #[arg(long, help = TITLE_HELP)]
         title: String,
-        #[arg(long)]
+        #[arg(long, help = STACK_HELP)]
         stack: Option<String>,
     },
+    #[command(about = ADD_ABOUT)]
     Add {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
-        #[arg(long)]
+        #[arg(long, help = PROVIDER_PR_HELP)]
         provider_pr: String,
-        #[arg(long)]
+        #[arg(long, help = REVISION_HELP)]
         revision: i64,
     },
+    #[command(about = LIST_ABOUT)]
     List,
+    #[command(about = SHOW_ABOUT)]
     Show {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
     },
+    #[command(about = NEXT_ABOUT)]
     Next {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
-        #[arg(long, default_value_t = programme_actions::NEXT_LIMIT)]
+        #[arg(long, default_value_t = programme_actions::NEXT_LIMIT, help = LIMIT_HELP)]
         limit: usize,
     },
+    #[command(about = APPROVE_ABOUT)]
     Approve {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
+        #[arg(help = PR_KEY_HELP)]
         pr_key: String,
-        #[arg(long)]
+        #[arg(long, help = REVISION_HELP)]
         revision: i64,
-        #[arg(long)]
+        #[arg(long, help = CONTENT_HASH_HELP)]
         content_hash: String,
     },
+    #[command(about = WINDOW_ABOUT)]
     Window {
+        #[arg(help = PROGRAMME_ID_HELP)]
         programme_id: String,
-        #[arg(long)]
+        #[arg(long, help = WINDOW_START_HELP)]
         start: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = WINDOW_ZONE_HELP)]
         zone: Option<String>,
         #[arg(long, value_delimiter = ',', help = WINDOW_DAYS_HELP)]
         days: Option<Vec<i32>>,
-        #[arg(long, conflicts_with = "clear_end")]
+        #[arg(long, conflicts_with = "clear_end", help = WINDOW_END_HELP)]
         end: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = WINDOW_CLEAR_END_HELP)]
         clear_end: bool,
-        #[arg(long, conflicts_with = "disable")]
+        #[arg(long, conflicts_with = "disable", help = WINDOW_ENABLE_HELP)]
         enable: bool,
-        #[arg(long)]
+        #[arg(long, help = WINDOW_DISABLE_HELP)]
         disable: bool,
-        #[arg(long)]
+        #[arg(long, help = WINDOW_REVISION_HELP)]
         revision: Option<i64>,
     },
     #[command(about = "List questions and open counts")]

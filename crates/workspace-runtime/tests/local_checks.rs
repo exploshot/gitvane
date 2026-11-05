@@ -2204,7 +2204,14 @@ async fn flow_gate_names_only_failed_check_with_exit_code() {
 #[tokio::test]
 async fn flow_gate_bounds_multibyte_launch_reason() {
     let limit = shared_types::MAX_LOCAL_CHECK_FAILURE_REASON_BYTES;
-    let reason = format!("{FLOW_REASON_PREFIX}{}", FLOW_REASON_CHARACTER.to_string().repeat(limit));
+    let prefix_bytes =
+        Error::Validation { reason: FLOW_REASON_PREFIX.to_owned() }.to_string().len();
+    let padding = (limit - prefix_bytes) % FLOW_REASON_CHARACTER.len_utf8() + 1;
+    let reason = format!(
+        "{FLOW_REASON_PREFIX}{}{}",
+        " ".repeat(padding),
+        FLOW_REASON_CHARACTER.to_string().repeat(limit)
+    );
     let error = Error::Validation { reason: reason.clone() }.to_string();
     assert!(error.len() > limit);
     assert!(!error.is_char_boundary(limit));

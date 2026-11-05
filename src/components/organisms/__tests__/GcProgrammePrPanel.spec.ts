@@ -150,7 +150,7 @@ describe('GcProgrammePrPanel', () => {
 
   it('preserves an unavailable repository PR and permits reading its saved snapshot', async () => {
     const snapshot = answeredSnapshot()
-    snapshot.prs[0]!.repositoryState = { kind: 'unavailable', reason: 'path' }
+    snapshot.prs[0]!.repositoryState = { kind: 'unavailable', reason: 'missing' }
     const wrapper = mountPanel(snapshot)
     expect(wrapper.text()).toContain('Core contract')
     expect(wrapper.text()).toContain('repo-1')

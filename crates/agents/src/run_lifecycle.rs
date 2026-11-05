@@ -2493,6 +2493,7 @@ impl RunLifecycle {
                     Some(
                         RunFailure::RunnerStageFailed { .. }
                             | RunFailure::RunnerHostRejected { .. }
+                            | RunFailure::OutputInvalid { .. }
                     )
                 ) =>
             {

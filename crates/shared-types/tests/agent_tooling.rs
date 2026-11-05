@@ -405,6 +405,53 @@ fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
 }
 
 #[test]
+fn credential_flags_respect_word_boundaries_without_exposing_assignments() {
+    let cases = [
+        ("base-tail", true),
+        ("head-tail", true),
+        ("src/base-tail.rs", true),
+        ("révision-tail", true),
+        ("run --path=src/base-tail.rs", true),
+        ("run '--author=base-tail'", true),
+        ("run (-t opaque123)", false),
+        ("run [--token opaque123]", false),
+        ("run `-topaque123`", false),
+        ("foo,--token opaque123", false),
+        ("run;-t opaque123", false),
+        ("abc-t:opaque123", false),
+        ("é-t = opaque123", false),
+        ("a--t:opaque123", false),
+    ];
+    let mut accepted = 0;
+    let mut rejected = 0;
+    for (text, allowed) in cases {
+        let run = json!({"instructions": text, "contextRefs": []});
+        let result = serde_json::from_value::<AgentRunInput>(run);
+        assert_eq!(result.is_ok(), allowed, "{text}");
+        if result.is_ok() {
+            accepted += 1;
+        } else {
+            rejected += 1;
+        }
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert_eq!(serde_json::from_value::<ToolCallInput>(input).is_ok(), allowed, "{text}");
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert_eq!(serde_json::from_value::<ToolCallOutput>(output).is_ok(), allowed, "{text}");
+        let redacted = shared_types::agent_tooling::redact_tool_text_credentials(text);
+        if allowed {
+            assert_eq!(redacted, text);
+        } else {
+            assert!(!redacted.contains("opaque123"), "{text}");
+            assert!(shared_types::agent_runtime::BoundedText::new(redacted).is_ok(), "{text}");
+        }
+    }
+    assert!(accepted > 0);
+    assert!(rejected > 0);
+    assert_eq!(accepted + rejected, cases.len());
+}
+
+#[test]
 fn quoted_and_compound_credential_flags_are_rejected_on_tool_wires() {
     let cases = [
         "run \"--access-token\" secret-value",

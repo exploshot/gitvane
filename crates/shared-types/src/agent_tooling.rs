@@ -381,7 +381,10 @@ fn credential_assignment_cut(line: &str) -> Option<usize> {
         match ch {
             ',' | '{' | '}' => key_start = index + ch.len_utf8(),
             ':' | '=' => {
-                if let Some(cut) = credential_key_cut(&line[key_start..index]) {
+                let key = &line[key_start..index];
+                if let Some(cut) =
+                    credential_key_cut(key).into_iter().chain(credential_flag_cut(key, true)).min()
+                {
                     return Some(key_start + cut);
                 }
                 key_start = index + ch.len_utf8();
@@ -392,17 +395,20 @@ fn credential_assignment_cut(line: &str) -> Option<usize> {
     None
 }
 
-fn credential_flag_start(previous: Option<char>, ch: char) -> bool {
-    ch == '-' && previous != Some('-')
+fn credential_flag_start(previous: Option<char>, ch: char, assignment_key: bool) -> bool {
+    ch == '-'
+        && previous != Some('-')
+        && (assignment_key
+            || previous.is_none_or(|ch| !ch.is_alphanumeric() && !matches!(ch, '_' | '/' | '.')))
 }
 
-fn credential_flag_cut(line: &str) -> Option<usize> {
+fn credential_flag_cut(line: &str, assignment_key: bool) -> Option<usize> {
     whitespace_tokens(line).find_map(|(offset, token)| {
         let mut previous = None;
         let starts: Vec<usize> = token
             .char_indices()
             .filter(|&(_, ch)| {
-                let start = credential_flag_start(previous, ch);
+                let start = credential_flag_start(previous, ch, assignment_key);
                 previous = Some(ch);
                 start
             })
@@ -418,7 +424,7 @@ fn credential_flag_cut(line: &str) -> Option<usize> {
 }
 
 fn credential_text_cut(line: &str) -> Option<usize> {
-    match (credential_assignment_cut(line), credential_flag_cut(line)) {
+    match (credential_assignment_cut(line), credential_flag_cut(line, false)) {
         (Some(assignment), Some(flag)) => Some(assignment.min(flag)),
         (assignment, flag) => assignment.or(flag),
     }

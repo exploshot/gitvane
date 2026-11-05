@@ -6,6 +6,7 @@ import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { PROGRAMME_GRAPH, PROGRAMME_GRAPH_COPY } from '@/constants/programmeGraph'
 import { programmeGraph, programmeGraphEdge } from '@/tests/support/programmeGraphFixtures'
 import { programmeQuestion } from '@/tests/support/programmeFixtures'
+import { pointerEvent } from '@/tests/support/pointerEvents'
 
 let wrappers: VueWrapper[] = []
 
@@ -87,8 +88,8 @@ describe('GcProgrammeGraph', () => {
     expect(nodes).toHaveLength(graph.nodes.length)
     const node = wrapper.get('[data-programme-pr="a"]')
     expect(node.get('[data-count-badge]').text()).toBe('1')
-    expect(node.get('[aria-label="1 open questions"]').exists()).toBe(true)
-    expect(node.get(`[aria-label="${PROGRAMME_GRAPH_COPY.unavailable(graph.nodes[0]!.repositoryId)}"]`).exists()).toBe(true)
+    expect(node.find('[aria-label="1 open questions"]').exists()).toBe(true)
+    expect(node.find(`[aria-label="${PROGRAMME_GRAPH_COPY.unavailable(graph.nodes[0]!.repositoryId)}"]`).exists()).toBe(true)
     expect(wrapper.emitted('invalid-graph')).toBeUndefined()
   })
 
@@ -123,9 +124,22 @@ describe('GcProgrammeGraph', () => {
     const fit = wrapper.findAll('button').find((button) => button.text() === PROGRAMME_GRAPH_COPY.fit)!
     await fit.trigger('click')
     expect(wrapper.get('output').text()).toBe(initial)
-    await wrapper.get('.programme-graph__viewport').trigger('wheel', { ctrlKey: true, deltaY: -10000, clientX: 200, clientY: 100 })
+    const viewport = wrapper.get('.programme-graph__viewport')
+    const scroll = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -10000, clientX: 200, clientY: 100 })
+    viewport.element.dispatchEvent(scroll)
+    await nextTick()
+    expect(scroll.defaultPrevented).toBe(false)
+    expect(wrapper.get('output').text()).toBe(initial)
+    const zoom = new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -10000, clientX: 200, clientY: 100 })
+    viewport.element.dispatchEvent(zoom)
+    await nextTick()
+    expect(zoom.defaultPrevented).toBe(true)
     expect(wrapper.get('output').text()).toBe(PROGRAMME_GRAPH_COPY.zoom(PROGRAMME_GRAPH.maxScale))
     expect(zoomIn.attributes('disabled')).toBeDefined()
+    viewport.element.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: 10000, clientX: 200, clientY: 100 }))
+    await nextTick()
+    expect(wrapper.get('output').text()).toBe(PROGRAMME_GRAPH_COPY.zoom(PROGRAMME_GRAPH.minScale))
+    expect(wrapper.get(`[aria-label="${PROGRAMME_GRAPH_COPY.zoomOut}"]`).attributes('disabled')).toBeDefined()
   })
 
   it('pans blank canvas and releases pointer capture without dragging a PR node', async () => {
@@ -140,14 +154,25 @@ describe('GcProgrammeGraph', () => {
       hasPointerCapture: { value: () => true },
     })
     const initial = wrapper.get('.programme-graph__transform').attributes('style')
-    await wrapper.get('[data-programme-pr="a"]').trigger('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 20 })
+    wrapper.get('[data-programme-pr="a"]').element.dispatchEvent(pointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 20 }))
+    await nextTick()
     expect(capture).not.toHaveBeenCalled()
-    await viewport.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 20 })
-    await viewport.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 130 })
+    expect(wrapper.get('.programme-graph__transform').attributes('style')).toBe(initial)
+    viewport.element.dispatchEvent(pointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 20 }))
+    viewport.element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientX: 120, clientY: 130 }))
+    await nextTick()
+    expect(capture).toHaveBeenCalledOnce()
     expect(capture).toHaveBeenCalledWith(1)
     expect(wrapper.get('.programme-graph__transform').attributes('style')).not.toBe(initial)
-    await viewport.trigger('pointerup', { pointerId: 1 })
+    expect(viewport.classes()).toContain('is-panning')
+    viewport.element.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, clientX: 120, clientY: 130 }))
+    await nextTick()
+    expect(release).toHaveBeenCalledOnce()
     expect(release).toHaveBeenCalledWith(1)
     expect(viewport.classes()).not.toContain('is-panning')
+    const settled = wrapper.get('.programme-graph__transform').attributes('style')
+    viewport.element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientX: 220, clientY: 230 }))
+    await nextTick()
+    expect(wrapper.get('.programme-graph__transform').attributes('style')).toBe(settled)
   })
 })

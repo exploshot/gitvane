@@ -153,6 +153,16 @@ async reorderSavedPrViews(providerAccountId: string, orderedIds: string[]) : Pro
 async previewSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewMatchPreview, IpcError>> {
 async listSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewResults, IpcError>> {
 async programmeShow(programmeId: string, currentPrId: string | null) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeList(repositoryId: string | null) : Promise<Result<Programme[], IpcError>> {
+async programmeCreate(title: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeCreateFromStack(title: string, repositoryPath: string, stackId: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeNearby(programmeId: string) : Promise<Result<ProgrammePr[], IpcError>> {
+async programmeAddProvider(programmeId: string, identity: ProviderPrIdentity, expectedRevision: number) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeNext(programmeId: string, limit: number) : Promise<Result<ProgrammeRankedPr[], IpcError>> {
+async programmeApprove(programmeId: string, prId: string, expectedRevision: number, expectedContentHash: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeMarkRead(programmeId: string, prId: string, expectedRevision: number, expectedContentHash: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeWindowGet(programmeId: string) : Promise<Result<ProgrammeBuildWindow | null, IpcError>> {
+async programmeWindowSet(programmeId: string, window: ProgrammeBuildWindow, expectedRevision: number) : Promise<Result<ProgrammeAnalysis, IpcError>> {
 async saveReviewDraft(draft: SaveReviewDraftRequest) : Promise<Result<ReviewDraftDto, IpcError>> {
 async deleteDraftComment(commentId: string) : Promise<Result<boolean, IpcError>> {
 async discardReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {

@@ -8,6 +8,37 @@ use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcR
 use shared_types::remote_protocol::RpcTypedFailure;
 
 #[test]
+fn flow_agent_failure_refusal_is_typed_without_forwarding_diagnostics() {
+    let error = Error::Flow {
+        reason: shared_errors::FlowRejection::AgentRunFailed {
+            run_id: "private-run-id".to_owned(),
+            failure: "private-diagnostic".to_owned(),
+        },
+    };
+    let expected = IpcRefusal::FlowAgentRunFailed;
+    assert_eq!(refusal(&error), Some(expected.clone()));
+    assert!(expected.matches_code(error.code()));
+    assert!(!expected.matches_code("agent_run_unavailable"));
+    assert!(!expected.matches_code("flow_execution_unavailable"));
+    assert_eq!(
+        serde_json::to_value(&expected).expect("flow refusal"),
+        json!({"kind": "flowAgentRunFailed"})
+    );
+    let typed = RpcTypedFailure::from_error(&error).expect("typed flow failure");
+    let wire = serde_json::to_string(&typed).expect("typed flow wire");
+    assert!(!wire.contains("private-run-id"));
+    assert!(!wire.contains("private-diagnostic"));
+    let decoded: RpcTypedFailure = serde_json::from_str(&wire).expect("decoded flow failure");
+    assert_eq!(decoded.refusal(), Some(&expected));
+    let mut mismatch = serde_json::to_value(typed).expect("typed flow value");
+    mismatch["code"] = json!("flow_execution_unavailable");
+    assert!(serde_json::from_value::<RpcTypedFailure>(mismatch).is_err());
+    let dispatched =
+        Error::Dispatch { phase: shared_errors::DispatchPhase::PostSend, source: Box::new(error) };
+    assert_eq!(refusal(&dispatched), Some(expected));
+}
+
+#[test]
 fn environment_refusals_keep_their_typed_codes() {
     let cases = [
         (

@@ -1715,10 +1715,11 @@ class GateSupervisorTests(unittest.TestCase):
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=1, stream=False,
                              command=[sys.executable, '-c', parent, descendant])
-            with mock.patch.object(gate, 'POLL_SECONDS', 0.05):
-                with mock.patch('sys.stderr') as stderr:
+            with tempfile.TemporaryFile(mode='w+') as stderr:
+                with mock.patch.object(gate, 'POLL_SECONDS', 0.05), redirect_stderr(stderr):
                     self.assertEqual(gate.run(args), 1)
-            stderr.write.assert_called()
+                stderr.seek(0)
+                self.assertIn('gate-silence: GATE RED: No command output', stderr.read())
             self.assertIn('ready', args.raw.read_text())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(gate.group_alive(args.process_pid))

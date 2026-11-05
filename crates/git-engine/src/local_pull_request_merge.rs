@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, StatusOptions};
+use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Repository, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
@@ -15,7 +15,7 @@ use crate::local_pull_request::{
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::structural_replay;
-use crate::validation::canonical_oid;
+use crate::validation::{canonical_oid, local_branch_name_is_valid};
 use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
 
 pub const MAX_LOCAL_MERGE_CONFLICT_PATHS: usize = 256;
@@ -36,6 +36,13 @@ const UPDATE_REF_STDIN: &str = "--stdin";
 const UPDATE_REF_NO_DEREF: &str = "--no-deref";
 const UPDATE_REF_REFLOG: &str = "-m";
 const MAX_REF_ERROR_CHARS: usize = 4096;
+const REF_PREFIX: &str = "refs/";
+const TARGET_EMPTY: &str = "branch name must not be empty";
+const TARGET_TOO_LONG: &str = "local branch reference exceeds its byte limit";
+const TARGET_NAMESPACE: &str = "reference must be in refs/heads/";
+const TARGET_SYNTAX: &str = "branch name does not satisfy Git branch name syntax";
+const TARGET_MISSING: &str = "local branch reference does not exist";
+const TARGET_SYMBOLIC: &str = "local branch reference must be direct, not symbolic";
 
 enum RefTransactionOutcome {
     Updated,
@@ -214,7 +221,7 @@ where
     if let Some(refusal) = gate_refusal(gate)? {
         return Ok(MergeLocalPullRequestOutcome::Refused(refusal));
     }
-    validate_request(request)?;
+    let target_branch = validate_request(request)?;
     let expected_head = canonical_oid(&request.expected_head_oid, "expected head oid")?;
     let expected_base = canonical_oid(&request.expected_base_oid, "expected base oid")?;
     let expected_target = canonical_oid(expected_target_oid, "expected target oid")?;
@@ -251,16 +258,16 @@ where
             observed: pull_request.base_oid,
         }));
     }
-    let target_reference = match repository.find_reference(&request.target_branch) {
+    let target_reference = match repository.find_reference(&target_branch) {
         Ok(reference) => reference,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
-                expected: expected_target_oid.to_owned(),
-                observed: None,
-            }));
+            return Err(target_validation(&request.target_branch, TARGET_MISSING));
         }
         Err(error) => return Err(git_err("find_local_merge_target", error)),
     };
+    if target_reference.symbolic_target_bytes().is_some() {
+        return Err(target_validation(&request.target_branch, TARGET_SYMBOLIC));
+    }
     let target_oid = target_reference.target();
     if target_oid != Some(expected_target) {
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
@@ -278,7 +285,7 @@ where
             observed: target_oid.map(|oid| oid.to_string()),
         }));
     }
-    let target_worktree = match target_worktree(repo_path, &request.target_branch)? {
+    let target_worktree = match target_worktree(repo_path, &target_branch)? {
         Some(TargetWorktree::Dirty(path)) => {
             return Ok(MergeLocalPullRequestOutcome::Refused(
                 LocalMergeRefusal::DirtyTargetWorktree { path },
@@ -347,7 +354,7 @@ where
     let expected_metadata = canonical_oid(&pull_request.revision_oid, "local PR revision oid")?;
     if let RefTransactionOutcome::Rejected(detail) = update_merge_refs(
         &repository,
-        RefUpdate { reference: &request.target_branch, next: merge_oid, expected: expected_target },
+        RefUpdate { reference: &target_branch, next: merge_oid, expected: expected_target },
         RefUpdate { reference: &metadata_ref, next: metadata_oid, expected: expected_metadata },
         environment,
     )? {
@@ -368,7 +375,7 @@ where
             }));
         }
         let observed =
-            observed_ref_target(&repository, &request.target_branch, "observe_local_merge_target")?;
+            observed_ref_target(&repository, &target_branch, "observe_local_merge_target")?;
         if observed.as_deref() != Some(expected_target_oid) {
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
                 expected: expected_target_oid.to_owned(),
@@ -377,10 +384,7 @@ where
         }
         return Err(Error::Git { operation: "update_local_merge_refs", detail });
     }
-    Ok(MergeLocalPullRequestOutcome::Merged {
-        merge_oid: merge_oid.to_string(),
-        target_branch: request.target_branch.clone(),
-    })
+    Ok(MergeLocalPullRequestOutcome::Merged { merge_oid: merge_oid.to_string(), target_branch })
 }
 
 fn update_merge_refs(
@@ -627,12 +631,29 @@ fn validate_failed_checks(failed: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<(), Error> {
-    if request.target_branch.len() > MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES
-        || !request.target_branch.starts_with(LOCAL_BRANCH_REF_PREFIX)
-        || !Reference::is_valid_name(&request.target_branch)
+fn target_validation(target: &str, condition: &str) -> Error {
+    Error::Validation { reason: format!("local merge target branch {target:?}: {condition}") }
+}
+
+fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<String, Error> {
+    let target = &request.target_branch;
+    let branch = match target.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        Some(branch) => branch,
+        None if target.starts_with(REF_PREFIX) => {
+            return Err(target_validation(target, TARGET_NAMESPACE));
+        }
+        None => target.as_str(),
+    };
+    if branch.is_empty() {
+        return Err(target_validation(target, TARGET_EMPTY));
+    }
+    if branch.len() > MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES - LOCAL_BRANCH_REF_PREFIX.len() {
+        return Err(target_validation(target, TARGET_TOO_LONG));
+    }
+    if !local_branch_name_is_valid(branch)
+        .map_err(|error| target_validation(target, &format!("{TARGET_SYNTAX}: {error}")))?
     {
-        return Err(validation("local merge target branch is invalid"));
+        return Err(target_validation(target, TARGET_SYNTAX));
     }
     if request.strategy == LocalMergeStrategy::Merge && request.squash_message.is_some() {
         return Err(validation("merge strategy cannot carry a squash message"));
@@ -640,7 +661,7 @@ fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<(), Error>
     if let Some(message) = &request.squash_message {
         validate_message(message)?;
     }
-    Ok(())
+    Ok(format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
 }
 
 fn merge_message(request: &MergeLocalPullRequestRequest, title: &str) -> Result<String, Error> {
@@ -668,7 +689,7 @@ fn validate_message(message: &str) -> Result<(), Error> {
 fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<TargetWorktree>, Error> {
     let branch = target_branch
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-        .ok_or_else(|| validation("local merge target branch is invalid"))?;
+        .ok_or_else(|| target_validation(target_branch, TARGET_NAMESPACE))?;
     let worktrees = list_worktrees(repo_path)?;
     if worktrees.len() > MAX_LOCAL_MERGE_WORKTREES {
         return Err(validation("local merge worktree count exceeds its limit"));

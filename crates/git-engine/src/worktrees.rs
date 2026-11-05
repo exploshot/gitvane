@@ -1223,6 +1223,67 @@ fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
 }
 
 #[cfg(unix)]
+fn unrelated_branch_reservation_is_bound(
+    repo: &Repository,
+    name: &str,
+    branch_name: &str,
+    checkout: &Path,
+    registered_checkout: Option<&Path>,
+) -> Result<bool, Error> {
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    let metadata = match std::fs::symlink_metadata(&admin) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+    };
+    if !metadata.is_dir() {
+        return Ok(false);
+    }
+    let admin_link = admin.join(GITDIR_FILE);
+    let metadata = match std::fs::symlink_metadata(&admin_link) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+    };
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let Some(link) = read_worktree_link(&admin_link)? else {
+        return Ok(false);
+    };
+    let link = Path::new(&link);
+    if !link.is_absolute()
+        || link.file_name() != Some(std::ffi::OsStr::new(GITLINK_FILE))
+        || !link.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+        || link == checkout.join(GITLINK_FILE)
+        || registered_checkout.is_some_and(|path| link != path.join(GITLINK_FILE))
+    {
+        return Ok(false);
+    }
+    let reference = crate::checkout_reservations::head_reference(repo.commondir(), name)?;
+    Ok(reference.as_deref().and_then(|name| name.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
+        != Some(branch_name))
+}
+
+#[cfg(unix)]
+pub(crate) fn cleanup_admin_reservation_is_unrelated(
+    repo: &Repository,
+    admin: &Path,
+    checkout: &Path,
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
+    if admin.parent() != Some(admin_root.as_path()) {
+        return Ok(false);
+    }
+    let name = admin
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_NAME))?;
+    unrelated_branch_reservation_is_bound(repo, name, branch_name, checkout, None)
+}
+
+#[cfg(unix)]
 pub(crate) fn cleanup_target_is_live(
     repo: &Repository,
     checkout: Option<&Path>,
@@ -1239,7 +1300,20 @@ pub(crate) fn cleanup_target_is_live(
         let registration =
             repo.find_worktree(name).map_err(|error| git_err(FIND_OPERATION, error))?;
         let path = registration.path();
-        if checkout.is_some_and(|checkout| checkout != path) {
+        if let Some(checkout) = checkout
+            && checkout != path
+        {
+            if let Some(branch_name) = branch_name
+                && !unrelated_branch_reservation_is_bound(
+                    repo,
+                    name,
+                    branch_name,
+                    checkout,
+                    Some(path),
+                )?
+            {
+                return Ok(false);
+            }
             continue;
         }
         let record = worktree_record(repo, &registration)?;
@@ -1280,12 +1354,18 @@ pub(crate) fn cleanup_target_is_live(
             return Ok(false);
         }
     }
-    if checkout.is_none()
-        && crate::checkout_reservations::reservation_names(repo.commondir())?
-            .iter()
-            .any(|name| !registered_names.contains(name.as_str()))
-    {
-        return Ok(false);
+    if checkout.is_none() || branch_name.is_some() {
+        for name in crate::checkout_reservations::reservation_names(repo.commondir())? {
+            if registered_names.contains(name.as_str()) {
+                continue;
+            }
+            let (Some(checkout), Some(branch_name)) = (checkout, branch_name) else {
+                return Ok(false);
+            };
+            if !unrelated_branch_reservation_is_bound(repo, &name, branch_name, checkout, None)? {
+                return Ok(false);
+            }
+        }
     }
     Ok(matched)
 }
@@ -2610,6 +2690,16 @@ pub fn remove_worktree_with_branch(
     force: u8,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
+    #[cfg(unix)]
+    {
+        let _lease = crate::checkout_reservations::lock_common(repo.commondir())?;
+        let recovery = crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
+        recovery.check_target(
+            &repo,
+            Some(Path::new(&request.worktree_path)),
+            Some(&request.branch_name),
+        )?;
+    }
     let base = worktree_removal_base(&repo, REMOVE_WITH_BRANCH_OPERATION)?;
     let base_name = base.name().map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
     let base_tip =
@@ -2675,6 +2765,8 @@ pub fn remove_worktree_with_branch(
         repo_path,
         &delete_request,
         &removed.lease,
+        #[cfg(unix)]
+        Path::new(&removed.state.worktree.path),
         #[cfg(unix)]
         &removed.recovery,
     )

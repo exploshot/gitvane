@@ -823,7 +823,7 @@ async fn empty_frame_limit_evidence_reaches_run_output() {
         stream.recv().await,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol
+            reason: MicroVmRefusal::GuestStreamClosed
         })
     ));
 }

@@ -66,6 +66,15 @@ const SECOND_FILE_NAME: &str = "second.txt";
 const THIRD_FILE_NAME: &str = "third.txt";
 const SECOND_TASK_CONTENT: &str = "second task\n";
 const THIRD_TASK_CONTENT: &str = "third task\n";
+const SHORT_BASE_BRANCH: &str = "main";
+const MISSING_TARGET: &str = "origin/missing";
+const MISSING_TARGET_REF: &str = "refs/heads/origin/missing";
+const REMOTE_TARGET_REF: &str = "refs/remotes/origin/missing";
+const TAG_TARGET_REF: &str = "refs/tags/origin/missing";
+const SYMBOLIC_TARGET: &str = "symbolic-target";
+const SYMBOLIC_TARGET_REF: &str = "refs/heads/symbolic-target";
+const INVALID_TARGET_FLOOR: usize = 10;
+const WORKTREE_POPULATION_FLOOR: usize = 1;
 
 struct Fixture {
     _directory: TempDir,
@@ -606,6 +615,180 @@ fn merged_oid(outcome: MergeLocalPullRequestOutcome) -> Oid {
         }
         outcome => panic!("unexpected merge outcome: {outcome:?}"),
     }
+}
+
+#[test]
+fn short_target_merges_a_non_checked_out_local_branch() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::linear();
+    let worktrees = git_engine::list_worktrees(fixture.path())?;
+    assert!(worktrees.len() >= WORKTREE_POPULATION_FLOOR);
+    assert!(worktrees.iter().all(|tree| tree.branch_name.as_deref() != Some(SHORT_BASE_BRANCH)));
+    let mut request = fixture.request(LocalMergeStrategy::Merge);
+    request.target_branch = SHORT_BASE_BRANCH.to_owned();
+    let oid = merged_oid(merge_local_pull_request_on_target(
+        fixture.path(),
+        &request,
+        &fixture.base.to_string(),
+        &green_gate(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    )?);
+    assert_eq!(fixture.target_oid(), oid);
+    assert_eq!(fixture.repository.head()?.name()?, HEAD_REF);
+    assert_eq!(fixture.repository.refname_to_id(HEAD_REF)?, fixture.head);
+    let OpenLocalPullRequestOutcome::Found(record) =
+        open_local_pull_request(fixture.path(), &fixture.id())?
+    else {
+        return Err("merged local PR is missing".into());
+    };
+    assert_eq!(record.state, git_engine::LocalPullRequestState::Merged);
+    assert_eq!(record.merge_oid, Some(oid.to_string()));
+    Ok(())
+}
+
+#[test]
+fn short_target_merges_a_clean_linked_worktree_branch() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::linear();
+    let worktree = fixture.linked_target_worktree();
+    let contents = fs::read(worktree.join(FILE_NAME))?;
+    let mut request = fixture.request(LocalMergeStrategy::Merge);
+    request.target_branch = SHORT_BASE_BRANCH.to_owned();
+    let oid = merged_oid(merge_local_pull_request(
+        fixture.path(),
+        &request,
+        &green_gate(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    )?);
+    assert_eq!(fixture.target_oid(), oid);
+    assert_eq!(fs::read(worktree.join(FILE_NAME))?, contents);
+    Ok(())
+}
+
+#[test]
+fn short_target_preserves_dirty_linked_worktree_refusal() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = Fixture::linear();
+    let worktree = fixture.linked_target_worktree();
+    fs::write(worktree.join(FILE_NAME), DIRTY_CONTENT)?;
+    let revision = fixture.revision_oid();
+    let mut request = fixture.request(LocalMergeStrategy::Merge);
+    request.target_branch = SHORT_BASE_BRANCH.to_owned();
+    let reason = refused(merge_local_pull_request(
+        fixture.path(),
+        &request,
+        &green_gate(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    )?);
+    assert!(matches!(reason, LocalMergeRefusal::DirtyTargetWorktree { .. }));
+    assert_unchanged(&fixture, fixture.base, &revision);
+    assert_eq!(fs::read_to_string(worktree.join(FILE_NAME))?, DIRTY_CONTENT);
+    Ok(())
+}
+
+#[test]
+fn short_target_preserves_moved_branch_refusal() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::linear();
+    fixture.repository.reference(BASE_REF, fixture.root, true, TITLE)?;
+    let revision = fixture.revision_oid();
+    let mut request = fixture.request(LocalMergeStrategy::Merge);
+    request.target_branch = SHORT_BASE_BRANCH.to_owned();
+    assert_eq!(
+        refused(merge_local_pull_request(
+            fixture.path(),
+            &request,
+            &green_gate(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Disabled,
+        )?),
+        LocalMergeRefusal::TargetMoved {
+            expected: fixture.base.to_string(),
+            observed: Some(fixture.root.to_string()),
+        },
+    );
+    assert_unchanged(&fixture, fixture.root, &revision);
+    Ok(())
+}
+
+fn assert_target_rejected(
+    fixture: &Fixture,
+    target: &str,
+    condition: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let revision = fixture.revision_oid();
+    let mut request = fixture.request(LocalMergeStrategy::Merge);
+    request.target_branch = target.to_owned();
+    let result = merge_local_pull_request(
+        fixture.path(),
+        &request,
+        &green_gate(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    );
+    let Err(Error::Validation { reason }) = result else {
+        return Err(format!("expected target validation refusal: {result:?}").into());
+    };
+    assert!(reason.contains(&format!("{target:?}")), "{reason}");
+    assert!(reason.contains(condition), "{reason}");
+    assert_unchanged(fixture, fixture.base, &revision);
+    Ok(())
+}
+
+#[test]
+fn invalid_target_refusals_name_the_value_and_condition() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = Fixture::linear();
+    let too_long = "a".repeat(git_engine::MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES);
+    let cases = [
+        ("", "branch name must not be empty"),
+        ("refs/heads/", "branch name must not be empty"),
+        (REMOTE_TARGET_REF, "reference must be in refs/heads/"),
+        (TAG_TARGET_REF, "reference must be in refs/heads/"),
+        ("refs/local-prs/review", "reference must be in refs/heads/"),
+        ("main~1", "Git branch name syntax"),
+        ("bad..name", "Git branch name syntax"),
+        ("-main", "Git branch name syntax"),
+        ("HEAD", "Git branch name syntax"),
+        ("main\0suffix", "Git branch name syntax"),
+        (too_long.as_str(), "local branch reference exceeds its byte limit"),
+    ];
+    let mut refusals = 0;
+    for (target, condition) in cases {
+        assert_target_rejected(&fixture, target, condition)?;
+        refusals += 1;
+    }
+    assert!(refusals >= INVALID_TARGET_FLOOR);
+    Ok(())
+}
+
+#[test]
+fn missing_local_target_does_not_resolve_a_remote_or_tag() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = Fixture::linear();
+    fixture.repository.reference(REMOTE_TARGET_REF, fixture.base, false, TITLE)?;
+    fixture.repository.reference(TAG_TARGET_REF, fixture.base, false, TITLE)?;
+    assert_target_rejected(&fixture, MISSING_TARGET, "local branch reference does not exist")?;
+    assert_target_rejected(&fixture, MISSING_TARGET_REF, "local branch reference does not exist")?;
+    assert_eq!(fixture.repository.refname_to_id(REMOTE_TARGET_REF)?, fixture.base);
+    assert_eq!(fixture.repository.refname_to_id(TAG_TARGET_REF)?, fixture.base);
+    Ok(())
+}
+
+#[test]
+fn symbolic_local_target_refusal_names_the_condition() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::linear();
+    fixture.repository.reference_symbolic(SYMBOLIC_TARGET_REF, BASE_REF, false, TITLE)?;
+    assert_target_rejected(
+        &fixture,
+        SYMBOLIC_TARGET,
+        "local branch reference must be direct, not symbolic",
+    )?;
+    assert_eq!(
+        fixture.repository.find_reference(SYMBOLIC_TARGET_REF)?.symbolic_target()?,
+        Some(BASE_REF)
+    );
+    Ok(())
 }
 
 #[test]

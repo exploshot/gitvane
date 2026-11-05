@@ -4,14 +4,14 @@ pub use merge_recovery::MergeRecoveryRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
-mod programme;
-pub use programme::ProgrammeRejection;
 mod insight_unavailability;
+mod programme;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
 pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
+pub use programme::ProgrammeRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
@@ -27,7 +27,8 @@ pub use agent_tooling::{
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, MicroVmFailureCause, MicroVmRefusal,
+    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, HostFailureCause, HostFailureSource,
+    HostFileType, HostMetadata, HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal,
     MicroVmSessionId, MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
@@ -277,7 +278,9 @@ pub enum Error {
         session_id: MicroVmSessionId,
         cause: Option<MicroVmFailureCause>,
     },
-    #[error("microVM teardown failed for session {session_id}")]
+    #[error("host rejection: {cause:?}")]
+    MicroVmHostRejected { cause: Box<HostFailureCause> },
+    #[error("microVM teardown failed for session {session_id}: {residue:?}")]
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },

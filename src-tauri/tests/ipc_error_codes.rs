@@ -22,6 +22,27 @@ fn missing_builder_pin_maps_to_typed_ipc_unavailable() {
 }
 
 #[test]
+fn host_rejection_keeps_its_ipc_code_and_typed_cause() {
+    let cause = Box::new(shared_errors::HostFailureCause::new(
+        shared_errors::HostOperation::Scan,
+        shared_errors::MicroVmStage::ShareRevalidation,
+        shared_errors::HostPredicate::SameIdentity,
+    ));
+    let error = Error::MicroVmHostRejected { cause: cause.clone() };
+    let borrowed = IpcError::from(&error);
+    let owned = IpcError::from(error);
+    assert_eq!(borrowed, owned);
+    assert_eq!(owned.code, IpcErrorCode::MicroVmHostRejected);
+    let wire = serde_json::to_value(owned.code).unwrap();
+    assert_eq!(wire.as_str(), Some("microvm_host_rejected"));
+    assert_eq!(serde_json::from_value::<IpcErrorCode>(wire).unwrap(), owned.code);
+    assert!(matches!(
+        owned.into_shared_error(),
+        Error::MicroVmHostRejected { cause: restored } if restored == cause
+    ));
+}
+
+#[test]
 fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
     let failure = Error::MicroVmRefused {
         stage: shared_errors::MicroVmStage::Artifact,
@@ -47,7 +68,7 @@ fn stale_programme_revision_keeps_a_typed_conflict_code() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 31;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 32;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 const MERGE_CLEANUP_PATH: &str = "/fixture/merge-cleanup-journal.json";
@@ -290,6 +311,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
             IpcErrorCode::AgentRunWorktreeChanged,
         ),
         (AgentRunError::RunnerLost { run_id: "run".into() }, IpcErrorCode::AgentRunRunnerLost),
+        (
+            AgentRunError::RunFailed { run_id: "run".into(), failure: "runnerFailed".into() },
+            IpcErrorCode::AgentRunFailed,
+        ),
         (
             AgentRunError::InputUnavailable { run_id: "run".into() },
             IpcErrorCode::AgentRunInputUnavailable,

@@ -152,6 +152,7 @@ async deleteSavedPrView(providerAccountId: string, viewId: string) : Promise<Res
 async reorderSavedPrViews(providerAccountId: string, orderedIds: string[]) : Promise<Result<null, IpcError>> {
 async previewSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewMatchPreview, IpcError>> {
 async listSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewResults, IpcError>> {
+async programmeShow(programmeId: string, currentPrId: string | null) : Promise<Result<ProgrammeAnalysis, IpcError>> {
 async saveReviewDraft(draft: SaveReviewDraftRequest) : Promise<Result<ReviewDraftDto, IpcError>> {
 async deleteDraftComment(commentId: string) : Promise<Result<boolean, IpcError>> {
 async discardReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {
@@ -190,6 +191,9 @@ async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<B
 async replyLocalReviewThread(request: ReplyLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async listLocalReviewThreads(request: ListLocalReviewThreadsRequest, job: JobId) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
+async putLocalCheckDefinition(request: PutLocalCheckDefinitionRequest) : Promise<Result<null, IpcError>> {
+async listLocalCheckDefinitions(request: ListLocalCheckDefinitionsRequest) : Promise<Result<LocalCheckDefinition[], IpcError>> {
+async removeLocalCheckDefinition(request: RemoveLocalCheckDefinitionRequest) : Promise<Result<boolean, IpcError>> {
 async runLocalChecks(request: RunLocalChecksRequest) : Promise<Result<RunLocalChecksOutcome, IpcError>> {
 async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<Result<LocalCheckRun | null, IpcError>> {
 async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext, expectedPriorDigest: string | null) : Promise<Result<string, IpcError>> {

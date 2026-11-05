@@ -101,7 +101,10 @@ pub use agent_snapshot::{
     reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
-    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection, agent_worktree_path,
+    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection,
+    GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE, GUEST_SETUP_MERGE_INSTALL,
+    GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD, GUEST_SETUP_MERGE_READY,
+    GUEST_SETUP_MERGE_SETTLED, GUEST_SETUP_MERGE_STAGE_PREFIX, agent_worktree_path,
     committed_agent_worktree_head, create_agent_worktree, create_private_builder_worktree,
     identify_agent_worktree, inspect_agent_worktree, inspect_agent_worktree_pinned,
     position_agent_worktree, recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
@@ -282,7 +285,7 @@ pub use repository::{
 pub use repository_insights::{
     COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
 };
-pub use repository_unavailable::repository_unavailable_reason;
+pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,

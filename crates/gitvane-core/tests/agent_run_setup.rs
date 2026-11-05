@@ -629,7 +629,7 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
     let (services, runner) = initialize_run_services(
         Arc::clone(&store),
         directory.path(),
-        Ok(Some(resources.clone())),
+        Ok(Some(resources)),
         Arc::new(RepositoryScope::default()),
         GitScheduler::new(Default::default()).expect("scheduler"),
         leases,
@@ -914,7 +914,7 @@ impl RunMcpHost for TestMcpHost {
         _channel: McpHostChannel,
         _grant: RunToolGrant,
         _effective: EffectiveConfiguration,
-        _relay_exited: Arc<std::sync::atomic::AtomicBool>,
+        _relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
     }

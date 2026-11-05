@@ -67,11 +67,13 @@ const FIRST_SEQUENCE: u64 = 1;
 const SECOND_SEQUENCE: u64 = 2;
 const THIRD_SEQUENCE: u64 = 3;
 const FOURTH_SEQUENCE: u64 = 4;
+const FIFTH_SEQUENCE: u64 = 5;
 const EVENT_CAPACITY: usize = 4;
 const FIRST_RUN_BYTE: u8 = 1;
 const SECOND_RUN_BYTE: u8 = 2;
 const THIRD_RUN_BYTE: u8 = 3;
 const EXIT_CODE: i32 = 0;
+const FAILED_EXIT_CODE: i32 = 1;
 const INITIAL_ATTEMPT: u64 = 1;
 const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
 const INITIAL_EVENT_CURSOR: u64 = 0;
@@ -82,10 +84,35 @@ const DENIED_EGRESS_HOST: &str = "api.example.test";
 const UNTRUSTED_EGRESS_HOST: &str = "secret@api.example.test";
 const INVALID_EGRESS_HOST: &str = "<invalid>";
 const DROPPED_OUTPUT_BYTES: u64 = 17;
+const FAILED_CREDENTIAL_FLAG: &str = "--token";
+const FAILED_CREDENTIAL_VALUE: &str = "flag-secret";
+const FAILED_CREDENTIAL_ASSIGNMENT: &str = "API_KEY=assignment-secret";
+const FAILED_CREDENTIAL_SHAPES: &[(&str, &str)] = &[
+    ("fatal Authorization: Bearer opaque123", "fatal [redacted]"),
+    ("fatal Authorization: Basic opaque123", "fatal [redacted]"),
+    ("fatal Authorization: Token opaque123", "fatal [redacted]"),
+    ("fatal Authorization: Digest opaque123", "fatal [redacted]"),
+    ("fatal foo,Authorization: Digest opaque123", "fatal foo,[redacted]"),
+    ("fatal Authorization: Custom opaque123", "fatal [redacted]"),
+    ("fatal Proxy-Authorization: Strange opaque123", "fatal [redacted]"),
+    ("fatal Authorization:Bearer opaque123", "fatal [redacted]"),
+    ("fatal Authorization : Bearer opaque123", "fatal [redacted]"),
+    ("fatal API_KEY = opaque123", "fatal [redacted]"),
+    ("fatal API_KEY =opaque123", "fatal [redacted]"),
+    ("fatal API_KEY= opaque123", "fatal [redacted]"),
+    ("fatal API_KEY : opaque123", "fatal [redacted]"),
+    ("fatal API_KEY :opaque123", "fatal [redacted]"),
+    ("fatal API_KEY:opaque123", "fatal [redacted]"),
+    ("fatal API_KEY=opaque123", "fatal [redacted]"),
+    ("fatal API_KEY: opaque123", "fatal [redacted]"),
+    ("fatal --token opaque123", "fatal [redacted]"),
+    ("fatal --token=opaque123", "fatal [redacted]"),
+    ("fatal --token = opaque123", "fatal [redacted]"),
+];
 const INVALID_UTF8_BYTES: &[u8] = &[0xff, 0xfe];
 const CONTROL_CHARACTER_OUTPUT: &[u8] = b"bell\x07output";
 const CONTROL_CHARACTER_MARKER: &str = "bell";
-const UNREDACTABLE_STDERR_LINE: &[u8] = b"WARN resuming session_id=550e8400\n";
+const SESSION_STDERR_LINE: &[u8] = b"WARN resuming session_id=550e8400\n";
 const PLAIN_SESSION_STDOUT_LINE: &[u8] = b"resuming session_id after pause\n";
 const PLAIN_SESSION_ASSIGNMENT_LINE: &[u8] = b"resuming session_id=550e8400 after pause\n";
 const SESSION_ASSIGNMENT_SECRET: &str = "550e8400";
@@ -1436,6 +1463,402 @@ async fn slow_stream_ingestion_rejects_output_above_constant_bound() {
 }
 
 #[tokio::test]
+async fn failed_run_keeps_bounded_tail_and_typed_truncation() {
+    let cause = b"fatal: index.lock\x07 denied";
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &vec![b'a'; MAX_AGENT_RUN_TEXT_BYTES]),
+        stderr_frame(SECOND_SEQUENCE, cause),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert!(output.text().as_str().len() <= MAX_AGENT_RUN_TEXT_BYTES);
+    assert!(output.text().as_str().ends_with("fatal: index.lock  denied"));
+    let truncation = output.truncation().expect("typed truncation");
+    assert_eq!(truncation.dropped_bytes, cause.len() as u64);
+    assert_eq!(truncation.replaced_control_characters, 1);
+}
+
+#[tokio::test]
+async fn failed_run_replaces_disallowed_control_without_losing_terminal() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, CONTROL_CHARACTER_OUTPUT),
+        SessionEvent::Exited {
+            sequence: SECOND_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "bell output");
+    let truncation = output.truncation().expect("typed sanitization");
+    assert_eq!(truncation.dropped_bytes, 0);
+    assert_eq!(truncation.replaced_control_characters, 1);
+}
+
+#[tokio::test]
+async fn failed_run_redacts_credentials_and_counts_lost_bytes() {
+    let failed_text = format!(
+        "fatal {FAILED_CREDENTIAL_FLAG} {FAILED_CREDENTIAL_VALUE} {FAILED_CREDENTIAL_ASSIGNMENT}"
+    );
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, failed_text.as_bytes()),
+        SessionEvent::Exited {
+            sequence: SECOND_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "fatal [redacted]");
+    let truncation = output.truncation().expect("typed redaction");
+    assert_eq!(truncation.dropped_bytes, (failed_text.len() - "fatal ".len()) as u64);
+    assert_eq!(truncation.replaced_control_characters, 0);
+}
+
+#[tokio::test]
+async fn failed_run_redacts_every_rejected_credential_shape() {
+    let mut checked = 0;
+    for &(failed_text, expected) in FAILED_CREDENTIAL_SHAPES {
+        assert!(BoundedText::new(failed_text.to_owned()).is_err(), "{failed_text}");
+        let output = validate_frames(vec![
+            stdout_frame(FIRST_SEQUENCE, failed_text.as_bytes()),
+            SessionEvent::Exited {
+                sequence: SECOND_SEQUENCE,
+                outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+            },
+        ])
+        .await
+        .expect("failed output remains readable");
+        assert_eq!(output.terminal(), RunTerminal::Failed, "{failed_text}");
+        assert_eq!(output.text().as_str(), expected, "{failed_text}");
+        let retained_prefix = expected.strip_suffix("[redacted]").expect("redaction marker");
+        let redacted_bytes = failed_text.len() - retained_prefix.len();
+        checked += 1;
+        let truncation = output.truncation().expect("typed redaction");
+        assert_eq!(truncation.dropped_bytes, redacted_bytes as u64, "{failed_text}");
+        assert_eq!(truncation.replaced_control_characters, 0, "{failed_text}");
+    }
+    assert_eq!(checked, FAILED_CREDENTIAL_SHAPES.len());
+    assert!(checked > 0);
+}
+
+#[tokio::test]
+async fn failed_run_redacts_unsegmented_rejected_credentials() {
+    let failed_text = "fatal AUTH ORIZATION: Bearer opaque123";
+    assert!(BoundedText::new(failed_text.to_owned()).is_err());
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, failed_text.as_bytes()),
+        SessionEvent::Exited {
+            sequence: SECOND_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "fatal [redacted]");
+    assert_eq!(
+        output.truncation().expect("typed redaction").dropped_bytes,
+        (failed_text.len() - "fatal ".len()) as u64
+    );
+}
+
+#[tokio::test]
+async fn failed_run_counts_source_bytes_after_repeated_redaction_and_clipping() {
+    const CREDENTIAL_RECORD: &str = "--token x\n";
+    const CREDENTIAL_RECORD_COUNT: usize = 7_000;
+    const SOURCE_BYTES: u64 = 7_000 * 10;
+    const RETAINED_SOURCE_NEWLINES: u64 = 65_536 / 11;
+    const EXPECTED_DROPPED_BYTES: u64 = SOURCE_BYTES - RETAINED_SOURCE_NEWLINES;
+    let failed_text = CREDENTIAL_RECORD.repeat(CREDENTIAL_RECORD_COUNT);
+    assert!(failed_text.len() > MAX_AGENT_RUN_TEXT_BYTES);
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &failed_text.as_bytes()[..MAX_AGENT_RUN_TEXT_BYTES]),
+        stdout_frame(SECOND_SEQUENCE, &failed_text.as_bytes()[MAX_AGENT_RUN_TEXT_BYTES..]),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert!(output.text().as_str().len() <= MAX_AGENT_RUN_TEXT_BYTES);
+    let retained_source_bytes =
+        output.text().as_str().bytes().filter(u8::is_ascii_whitespace).count();
+    let expected_dropped = (failed_text.len() - retained_source_bytes) as u64;
+    let dropped = output.truncation().expect("typed truncation").dropped_bytes;
+    assert_eq!(dropped, expected_dropped);
+    assert_eq!(failed_text.len() as u64, SOURCE_BYTES);
+    assert_eq!(retained_source_bytes as u64, RETAINED_SOURCE_NEWLINES);
+    assert_eq!(dropped, EXPECTED_DROPPED_BYTES);
+    assert!(dropped <= failed_text.len() as u64);
+}
+
+#[tokio::test]
+async fn failed_run_redacts_header_before_tail_boundary() {
+    const HEADER: &str = "Authorization: Digest opaque123";
+    const CLIPPED_HEADER: &str = "rization: Digest opaque123";
+    let failed_text =
+        format!("{HEADER}{}", "x".repeat(MAX_AGENT_RUN_TEXT_BYTES - CLIPPED_HEADER.len()));
+    assert!(
+        failed_text[failed_text.len() - MAX_AGENT_RUN_TEXT_BYTES..].starts_with(CLIPPED_HEADER)
+    );
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &failed_text.as_bytes()[..MAX_AGENT_RUN_TEXT_BYTES]),
+        stdout_frame(SECOND_SEQUENCE, &failed_text.as_bytes()[MAX_AGENT_RUN_TEXT_BYTES..]),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "[redacted]");
+    assert_eq!(
+        output.truncation().expect("typed redaction").dropped_bytes,
+        failed_text.len() as u64
+    );
+}
+
+#[tokio::test]
+async fn failed_run_masks_value_after_header_leaves_capture() {
+    let failed_text = format!("Authorization: Digest {}", "x".repeat(MAX_AGENT_RUN_TEXT_BYTES * 2));
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &failed_text.as_bytes()[..MAX_AGENT_RUN_TEXT_BYTES]),
+        stdout_frame(
+            SECOND_SEQUENCE,
+            &failed_text.as_bytes()[MAX_AGENT_RUN_TEXT_BYTES..MAX_AGENT_RUN_TEXT_BYTES * 2],
+        ),
+        stdout_frame(THIRD_SEQUENCE, &failed_text.as_bytes()[MAX_AGENT_RUN_TEXT_BYTES * 2..]),
+        SessionEvent::Exited {
+            sequence: FOURTH_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "[redacted]");
+    assert_eq!(
+        output.truncation().expect("typed redaction").dropped_bytes,
+        failed_text.len() as u64
+    );
+}
+
+#[tokio::test]
+async fn failed_run_counts_one_invalid_source_byte_at_tail_boundary() {
+    const EXPECTED_DROPPED_BYTES: u64 = 1;
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &[INVALID_UTF8_BYTES[0]]),
+        stdout_frame(SECOND_SEQUENCE, &vec![b'a'; MAX_AGENT_RUN_TEXT_BYTES]),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("lossy failed output");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "a".repeat(MAX_AGENT_RUN_TEXT_BYTES));
+    let dropped = output.truncation().expect("source truncation").dropped_bytes;
+    assert_eq!(dropped, EXPECTED_DROPPED_BYTES);
+    assert!(dropped <= (MAX_AGENT_RUN_TEXT_BYTES + 1) as u64);
+}
+
+#[tokio::test]
+async fn failed_run_bounds_lossy_expansion_using_source_offsets() {
+    const RETAINED_SOURCE_BYTES: usize = 21_845;
+    const EXPECTED_DROPPED_BYTES: u64 = 43_692;
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &vec![INVALID_UTF8_BYTES[0]; MAX_AGENT_RUN_TEXT_BYTES]),
+        stdout_frame(SECOND_SEQUENCE, &[INVALID_UTF8_BYTES[0]]),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("lossy failed output");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "�".repeat(RETAINED_SOURCE_BYTES));
+    assert!(output.text().as_str().len() <= MAX_AGENT_RUN_TEXT_BYTES);
+    let dropped = output.truncation().expect("source truncation").dropped_bytes;
+    assert_eq!(dropped, EXPECTED_DROPPED_BYTES);
+    assert_eq!(dropped, (MAX_AGENT_RUN_TEXT_BYTES + 1 - RETAINED_SOURCE_BYTES) as u64);
+    assert!(dropped <= (MAX_AGENT_RUN_TEXT_BYTES + 1) as u64);
+}
+
+#[tokio::test]
+async fn failed_in_budget_stdout_and_stderr_decode_lossily() {
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, INVALID_UTF8_BYTES),
+        stderr_frame(SECOND_SEQUENCE, INVALID_UTF8_BYTES),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("lossy failed output");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "����");
+    assert_eq!(output.truncation(), None);
+}
+
+#[tokio::test]
+async fn failed_run_counts_invalid_source_bytes_before_credential_cut() {
+    const EXPECTED_DROPPED_BYTES: u64 = 31;
+    let source = b"\xff foo,Authorization: Digest opaque123";
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, source),
+        SessionEvent::Exited {
+            sequence: SECOND_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("redacted lossy output");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "� foo,[redacted]");
+    let dropped = output.truncation().expect("source redaction").dropped_bytes;
+    assert_eq!(dropped, EXPECTED_DROPPED_BYTES);
+    assert!(dropped <= source.len() as u64);
+}
+
+#[tokio::test]
+async fn failed_run_fails_closed_on_credential_assembled_across_streams() {
+    const EXPECTED_DROPPED_BYTES: u64 = 31;
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, b"Auth"),
+        stderr_frame(SECOND_SEQUENCE, b"orization: Digest opaque123"),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("residual credential masked");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "[redacted]");
+    assert_eq!(
+        output.truncation().expect("source redaction").dropped_bytes,
+        EXPECTED_DROPPED_BYTES
+    );
+}
+
+#[tokio::test]
+async fn failed_run_masks_key_split_before_separator_leaves_capture() {
+    let source = format!("t{}oken: opaque123", " ".repeat(MAX_AGENT_RUN_TEXT_BYTES * 2));
+    let output = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &source.as_bytes()[..MAX_AGENT_RUN_TEXT_BYTES]),
+        stdout_frame(
+            SECOND_SEQUENCE,
+            &source.as_bytes()[MAX_AGENT_RUN_TEXT_BYTES..MAX_AGENT_RUN_TEXT_BYTES * 2],
+        ),
+        stdout_frame(THIRD_SEQUENCE, &source.as_bytes()[MAX_AGENT_RUN_TEXT_BYTES * 2..]),
+        SessionEvent::Exited {
+            sequence: FOURTH_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("partial credential masked");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "[redacted]");
+    assert_eq!(output.truncation().expect("source redaction").dropped_bytes, source.len() as u64);
+}
+
+#[tokio::test]
+async fn failed_strict_invalid_utf8_decodes_lossily() {
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, INVALID_UTF8_BYTES)).await.expect("stdout");
+    sender.send(stderr_frame(SECOND_SEQUENCE, INVALID_UTF8_BYTES)).await.expect("stderr");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let (output, _, _, raw) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, true, true, None)
+            .await
+            .expect("validated stream");
+    let output = output.expect("lossy strict failed output");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "����");
+    assert_eq!(output.truncation(), None);
+    assert_eq!(raw, None);
+}
+
+#[tokio::test]
+async fn failed_strict_invalid_utf8_metadata_fails_closed() {
+    const EXPECTED_DROPPED_BYTES: u64 = 11;
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, b"thread_id=\xff")).await.expect("stdout");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: SECOND_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let (output, _, _, _) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, true, true, None)
+            .await
+            .expect("validated stream");
+    let output = output.expect("invalid metadata masked");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), "[redacted]");
+    assert_eq!(
+        output.truncation().expect("source redaction").dropped_bytes,
+        EXPECTED_DROPPED_BYTES
+    );
+}
+
+#[tokio::test]
+async fn failed_strict_invalid_utf8_preserves_later_control_failure() {
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, b"\xff\n")).await.expect("stdout");
+    let host = EgressHost::try_from(DENIED_EGRESS_HOST.to_owned()).expect("egress host");
+    sender
+        .send(SessionEvent::EgressDenied {
+            sequence: SECOND_SEQUENCE,
+            host,
+            reason: EgressDenyReason::HostNotAllowed,
+        })
+        .await
+        .expect("egress denial");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let (output, _, _, _) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, true, true, None)
+            .await
+            .expect("validated stream");
+    assert_eq!(
+        invalid_cause(output),
+        AgentRunOutputInvalidCause::EgressDenied { host: DENIED_EGRESS_HOST.to_owned() }
+    );
+}
+
+#[tokio::test]
 async fn injected_output_remains_inert_text() {
     let (handle, sender) = fake_handle(SECOND_RUN_BYTE);
     sender
@@ -1699,6 +2122,406 @@ async fn strict_output_of_required_records_above_text_budget_is_refused() {
     .expect("test operation deadline");
 }
 
+async fn assert_embedded_json_text_redacted(terminal: RunTerminal, line: &str, prefix: &str) {
+    let start = serde_json::json!({"type":"thread.started", "thread_id":CODEX_PLAN_SESSION});
+    let record = serde_json::json!({"type":"turn.started", "diagnostic":line});
+    let stdout = format!("{start}\n{record}\n");
+    let stderr = format!("{line}\n");
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
+    sender.send(stderr_frame(SECOND_SEQUENCE, stderr.as_bytes())).await.expect("stderr");
+    let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+    sender
+        .send(SessionEvent::Exited { sequence: THIRD_SEQUENCE, outcome: GuestExit::Code { code } })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let (output, _, _, raw) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, true, None)
+            .await
+            .expect("validated stream");
+    let output = output.expect("redacted content preserves terminal state");
+    assert_eq!(output.terminal(), terminal);
+    assert_eq!(raw.expect("unchanged raw records"), stdout.as_bytes());
+    let redacted = format!("{prefix}[redacted]");
+    let expected_start = serde_json::json!({"type":"thread.started", "thread_id":"[redacted]"});
+    let expected_record = serde_json::json!({"type":"turn.started", "diagnostic":redacted});
+    assert_eq!(
+        output.text().as_str(),
+        format!("{expected_start}\n{expected_record}\n{redacted}\n")
+    );
+    if terminal == RunTerminal::Failed {
+        let retained = prefix.len() + stdout.lines().count() + stderr.lines().count();
+        assert!(retained > prefix.len());
+        assert_eq!(
+            output.truncation().expect("source accounting").dropped_bytes,
+            (stdout.len() + stderr.len() - retained) as u64
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_output_redacts_prefixed_escaped_key() {
+    assert_embedded_json_text_redacted(
+        RunTerminal::Failed,
+        r#"warning {"thread\u005fid":"abc123"}"#,
+        r#"warning {"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn completed_output_redacts_prefixed_escaped_key() {
+    assert_embedded_json_text_redacted(
+        RunTerminal::Completed,
+        r#"warning {"thread\u005fid":"abc123"}"#,
+        r#"warning {"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn failed_output_redacts_prefixed_nested_object() {
+    assert_embedded_json_text_redacted(
+        RunTerminal::Failed,
+        r#"warning {"outer":[{"Thread\u005FID":"nested-session"}]}"#,
+        r#"warning {"outer":[{"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn completed_output_redacts_prefixed_nested_object() {
+    assert_embedded_json_text_redacted(
+        RunTerminal::Completed,
+        r#"warning {"outer":[{"Thread\u005FID":"nested-session"}]}"#,
+        r#"warning {"outer":[{"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn failed_output_redacts_two_embedded_objects() {
+    assert_embedded_json_text_redacted(
+        RunTerminal::Failed,
+        r#"warning {"safe":1} between {"\"thread\u005fid\"":"second-session"}"#,
+        r#"warning {"safe":1} between {"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn completed_output_redacts_two_embedded_objects() {
+    assert_embedded_json_text_redacted(
+        RunTerminal::Completed,
+        r#"warning {"safe":1} between {"\"thread\u005fid\"":"second-session"}"#,
+        r#"warning {"safe":1} between {"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn failed_output_redacts_embedded_object_with_trailing_text() {
+    assert_embedded_json_text_redacted(
+        RunTerminal::Failed,
+        r#"warning {"thread\u005fid":"abc123"} trailing diagnostic"#,
+        r#"warning {"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn completed_output_redacts_embedded_object_with_trailing_text() {
+    assert_embedded_json_text_redacted(
+        RunTerminal::Completed,
+        r#"warning {"thread\u005fid":"abc123"} trailing diagnostic"#,
+        r#"warning {"#,
+    )
+    .await;
+}
+
+async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
+    const NESTED: &str = r#"{"type":"turn.started","item":{"children":[{"ThReAd\u005FId":{"opaque":"nested-session"}},{"pa\u0073sword":["nested-password"]},{"thr\"ead\u005fid":123},{"session_id":null}],"text":"first\n\u0074hread_id=leaf-session","safe":"diagnostic"}}"#;
+    const ARRAY: &str =
+        r#"[{"outer":[{"\u0074hread\u005fid":false},{"AUTHORIZATION":"nested-credential"}]}]"#;
+    const STRING: &str = r#""warning \"thread_id\": scalar-session""#;
+    let stdout = format!(
+        "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{NESTED}\n"
+    );
+    let stderr = format!("{ARRAY}\n{STRING}\n");
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
+    sender.send(stderr_frame(SECOND_SEQUENCE, stderr.as_bytes())).await.expect("stderr");
+    let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+    sender
+        .send(SessionEvent::Exited { sequence: THIRD_SEQUENCE, outcome: GuestExit::Code { code } })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let (output, _, _, raw) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, true, None)
+            .await
+            .expect("validated stream");
+    let output = output.expect("structurally redacted output");
+    assert_eq!(output.terminal(), terminal);
+    assert_eq!(raw.expect("unchanged raw records"), stdout.as_bytes());
+    let records: Vec<serde_json::Value> = output
+        .text()
+        .as_str()
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON record"))
+        .collect();
+    assert_eq!(records.len(), 4);
+    assert_eq!(
+        records[0],
+        serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
+    );
+    assert_eq!(
+        records[1],
+        serde_json::json!({"type":"turn.started","item":{"children":[{"ThReAd_Id":"[redacted]"},{"password":"[redacted]"},{"thr\"ead_id":"[redacted]"},{"session_id":"[redacted]"}],"text":"first\n[redacted]","safe":"diagnostic"}})
+    );
+    assert_eq!(
+        records[2],
+        serde_json::json!([{"outer":[{"thread_id":"[redacted]"},{"AUTHORIZATION":"[redacted]"}]}])
+    );
+    assert_eq!(records[3], serde_json::json!("warning [redacted]"));
+    if terminal == RunTerminal::Failed {
+        let newlines = stdout.bytes().chain(stderr.bytes()).filter(|byte| *byte == b'\n').count();
+        assert_eq!(newlines, records.len());
+        assert_eq!(
+            output.truncation().expect("source accounting").dropped_bytes,
+            (stdout.len() + stderr.len() - newlines) as u64
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_cli_records_redact_nested_escaped_keys_and_string_leaves() {
+    assert_nested_cli_records_redacted(RunTerminal::Failed).await;
+}
+
+#[tokio::test]
+async fn completed_cli_records_redact_nested_escaped_keys_and_string_leaves() {
+    assert_nested_cli_records_redacted(RunTerminal::Completed).await;
+}
+
+#[tokio::test]
+async fn failed_strict_in_budget_non_json_credentials_return_failed_output() {
+    let mut checked = 0;
+    for record in [
+        "fatal --token opaque-secret",
+        "warning thread_id: opaque-secret",
+        "warning \"thread_id\"=opaque-secret",
+        "ordinary diagnostic",
+    ] {
+        for newline in ["", "\n"] {
+            let stdout = format!(
+                "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{record}{newline}"
+            );
+            assert!(stdout.len() < MAX_AGENT_RUN_TEXT_BYTES);
+            let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+            sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
+            sender
+                .send(SessionEvent::Exited {
+                    sequence: SECOND_SEQUENCE,
+                    outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+                })
+                .await
+                .expect("terminal");
+            let mut stream = handle.take_output().await.expect("stream");
+            let (output, _, _, raw) =
+                validate_runner_output_with_limit(handle.run_id(), &mut stream, true, true, None)
+                    .await
+                    .expect("validated stream");
+            let output = output.expect("failed non-JSON output");
+            assert_eq!(output.terminal(), RunTerminal::Failed);
+            let (_, diagnostic) = output.text().as_str().split_once('\n').expect("diagnostic");
+            let expected = if record == "ordinary diagnostic" {
+                "ordinary diagnostic"
+            } else if record.starts_with("fatal") {
+                "fatal [redacted]"
+            } else {
+                "warning [redacted]"
+            };
+            assert_eq!(diagnostic, format!("{expected}{newline}"));
+            assert!(raw.is_none());
+            assert!(!output.text().as_str().contains("opaque-secret"));
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 8);
+}
+
+async fn assert_escaped_cli_metadata_redacted(key: &str, terminal: RunTerminal) {
+    let stdout = format!(
+        "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{{\"type\":\"turn.started\",\"{key}\":\"{CODEX_PLAN_SESSION}\"}}\n"
+    );
+    let stderr = format!("{{\"message\":\"diagnostic\",\"{key}\":\"{CODEX_PLAN_SESSION}\"}}\n");
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
+    sender.send(stderr_frame(SECOND_SEQUENCE, stderr.as_bytes())).await.expect("stderr");
+    let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+    sender
+        .send(SessionEvent::Exited { sequence: THIRD_SEQUENCE, outcome: GuestExit::Code { code } })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let (output, _, _, raw) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, true, None)
+            .await
+            .expect("validated stream");
+    let output = output.expect("redacted metadata");
+    assert_eq!(output.terminal(), terminal);
+    let records: Vec<serde_json::Value> = output
+        .text()
+        .as_str()
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("redacted JSON"))
+        .collect();
+    assert_eq!(records.len(), 3);
+    let decoded_key: String = serde_json::from_str(&format!("\"{key}\"")).expect("decoded key");
+    assert_eq!(
+        records[0],
+        serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
+    );
+    assert_eq!(
+        records[1],
+        serde_json::json!({"type": "turn.started", decoded_key.clone(): "[redacted]"})
+    );
+    assert_eq!(records[2], serde_json::json!({"message": "diagnostic", decoded_key: "[redacted]"}));
+    assert_eq!(raw.expect("original session metadata"), stdout.as_bytes());
+    if terminal == RunTerminal::Failed {
+        let retained_newlines =
+            stdout.bytes().chain(stderr.bytes()).filter(|byte| *byte == b'\n').count();
+        assert_eq!(retained_newlines, 3);
+        assert_eq!(
+            output.truncation().expect("redacted source bytes").dropped_bytes,
+            (stdout.len() + stderr.len() - retained_newlines) as u64
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_cli_metadata_redacts_escaped_underscore_key() {
+    assert_escaped_cli_metadata_redacted(r#"thread\u005fid"#, RunTerminal::Failed).await;
+}
+
+#[tokio::test]
+async fn completed_cli_metadata_redacts_escaped_underscore_key() {
+    assert_escaped_cli_metadata_redacted(r#"thread\u005fid"#, RunTerminal::Completed).await;
+}
+
+#[tokio::test]
+async fn failed_cli_metadata_redacts_escaped_mixed_case_key() {
+    assert_escaped_cli_metadata_redacted(r#"ThReAd\u005FId"#, RunTerminal::Failed).await;
+}
+
+#[tokio::test]
+async fn completed_cli_metadata_redacts_escaped_mixed_case_key() {
+    assert_escaped_cli_metadata_redacted(r#"ThReAd\u005FId"#, RunTerminal::Completed).await;
+}
+
+#[tokio::test]
+async fn failed_cli_metadata_redacts_escaped_quote_in_key() {
+    assert_escaped_cli_metadata_redacted(r#"thr\"ead\u005fid"#, RunTerminal::Failed).await;
+}
+
+#[tokio::test]
+async fn completed_cli_metadata_redacts_escaped_quote_in_key() {
+    assert_escaped_cli_metadata_redacted(r#"thr\"ead\u005fid"#, RunTerminal::Completed).await;
+}
+
+async fn assert_malformed_cli_metadata_fails_closed(terminal: RunTerminal) {
+    const MALFORMED_METADATA: &[u8] =
+        br#"{"message":"diagnostic","thread\uZZZZid":"opaque-session"}"#;
+    let stdout =
+        format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n");
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
+    sender.send(stderr_frame(SECOND_SEQUENCE, MALFORMED_METADATA)).await.expect("stderr");
+    let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+    sender
+        .send(SessionEvent::Exited { sequence: THIRD_SEQUENCE, outcome: GuestExit::Code { code } })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let result = validate_runner_output_with_limit(handle.run_id(), &mut stream, false, true, None)
+        .await
+        .and_then(|(output, _, _, _)| output);
+    if terminal == RunTerminal::Failed {
+        let output = result.expect("malformed metadata masked");
+        assert_eq!(output.terminal(), RunTerminal::Failed);
+        let (start, diagnostic) = output.text().as_str().split_once('\n').expect("records");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(start).expect("start JSON"),
+            serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
+        );
+        assert_eq!(diagnostic, "[redacted]");
+        assert_eq!(
+            output.truncation().expect("masked source bytes").dropped_bytes,
+            (stdout.len() + MALFORMED_METADATA.len() - 1) as u64
+        );
+    } else {
+        assert_eq!(invalid_cause(result), AgentRunOutputInvalidCause::SessionRedactionFailed);
+    }
+}
+
+#[tokio::test]
+async fn failed_cli_metadata_masks_malformed_escaped_key() {
+    assert_malformed_cli_metadata_fails_closed(RunTerminal::Failed).await;
+}
+
+#[tokio::test]
+async fn completed_cli_metadata_rejects_malformed_escaped_key() {
+    assert_malformed_cli_metadata_fails_closed(RunTerminal::Completed).await;
+}
+
+async fn assert_failed_long_cli_record_tail(prefix: &[u8], suffix: &[u8], masked: bool) {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut stdout =
+            format!("{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{{\"type\":\"turn.started\"}}\n")
+                .into_bytes();
+        stdout.extend_from_slice(prefix);
+        stdout.extend(std::iter::repeat_n(b'x', MAX_AGENT_RUN_TEXT_BYTES));
+        stdout.extend_from_slice(suffix);
+        let dropped_bytes = if masked { stdout.len() } else { stdout.len() - MAX_AGENT_RUN_TEXT_BYTES } as u64;
+        let expected_tail = stdout[stdout.len() - MAX_AGENT_RUN_TEXT_BYTES..].to_vec();
+        assert!(dropped_bytes > 0);
+        assert_eq!(expected_tail.len(), MAX_AGENT_RUN_TEXT_BYTES);
+        assert!(!expected_tail.contains(&b'\n'));
+        let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+        tokio::spawn(async move {
+            let mut sequence = FIRST_SEQUENCE;
+            for chunk in stdout.chunks(CODEX_PLAN_CHUNK_BYTES) {
+                sender.send(stdout_frame(sequence, chunk)).await.expect("stdout chunk");
+                sequence += 1;
+            }
+            sender
+                .send(SessionEvent::Exited {
+                    sequence,
+                    outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+                })
+                .await
+                .expect("terminal frame");
+        });
+        let mut stream = handle.take_output().await.expect("stream");
+        let (output, _, _, _) =
+            validate_runner_output_with_limit(handle.run_id(), &mut stream, false, true, None)
+                .await
+                .expect("validated stream");
+        let output = output.expect("failed output remains readable");
+        assert_eq!(output.terminal(), RunTerminal::Failed);
+        if masked {
+            assert_eq!(output.text().as_str(), "[redacted]");
+        } else {
+            assert_eq!(output.text().as_str().as_bytes(), expected_tail);
+        }
+        assert_eq!(output.truncation().expect("typed truncation").dropped_bytes, dropped_bytes);
+    })
+    .await
+    .expect("test operation deadline");
+}
+
 fn invalid_cause<T>(result: Result<T>) -> AgentRunOutputInvalidCause {
     match result {
         Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => *cause,
@@ -1743,6 +2566,52 @@ async fn validate_frames(
     });
     let mut stream = handle.take_output().await.expect("stream");
     validate_runner_output(handle.run_id(), &mut stream).await
+}
+
+#[tokio::test]
+async fn failed_long_cli_record_retains_safe_stdout_tail_without_newline() {
+    assert_failed_long_cli_record_tail(
+        br#"{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":""#,
+        br#""}}"#,
+        false,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn failed_long_cli_record_masks_partial_metadata_without_newline() {
+    assert_failed_long_cli_record_tail(
+        br#"{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":""#,
+        br#" thread_id=550e8400"}}"#,
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn failed_long_cli_record_masks_colon_and_quoted_thread_id_text() {
+    let mut checked = 0;
+    for suffix in
+        [br#" thread_id:550e8400"}}"#.as_slice(), br#" \"thread_id\":\"550e8400\""}}"#.as_slice()]
+    {
+        assert_failed_long_cli_record_tail(
+            br#"{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":""#,
+            suffix,
+            true,
+        ).await;
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[tokio::test]
+async fn failed_long_cli_record_masks_session_value_after_key_leaves_tail() {
+    assert_failed_long_cli_record_tail(
+        br#"{"type":"turn.started","thread\u005fid":""#,
+        br#""}"#,
+        true,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1794,6 +2663,64 @@ async fn guest_output_truncation_names_the_dropped_byte_count() {
         AgentRunOutputInvalidCause::GuestOutputTruncated { dropped_bytes: DROPPED_OUTPUT_BYTES }
     );
     assert!(message.contains(&DROPPED_OUTPUT_BYTES.to_string()));
+}
+
+#[tokio::test]
+async fn failed_text_budget_preserves_later_control_failures() {
+    let saturated = vec![b'a'; MAX_AGENT_RUN_TEXT_BYTES];
+    let truncated = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &saturated),
+        stdout_frame(SECOND_SEQUENCE, b"overflow"),
+        SessionEvent::OutputTruncated {
+            sequence: THIRD_SEQUENCE,
+            dropped_bytes: DROPPED_OUTPUT_BYTES,
+        },
+        SessionEvent::OutputTruncated {
+            sequence: FOURTH_SEQUENCE,
+            dropped_bytes: DROPPED_OUTPUT_BYTES,
+        },
+        SessionEvent::Exited {
+            sequence: FIFTH_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await;
+    assert_eq!(
+        invalid_cause(truncated),
+        AgentRunOutputInvalidCause::GuestOutputTruncated {
+            dropped_bytes: DROPPED_OUTPUT_BYTES + DROPPED_OUTPUT_BYTES
+        }
+    );
+    let frame_limit = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &saturated),
+        stdout_frame(SECOND_SEQUENCE, b"overflow"),
+        SessionEvent::OutputFrameLimitExceeded { sequence: THIRD_SEQUENCE },
+        SessionEvent::Exited {
+            sequence: FOURTH_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await;
+    assert_eq!(invalid_cause(frame_limit), AgentRunOutputInvalidCause::FrameLimitExceeded);
+    let host = EgressHost::try_from(DENIED_EGRESS_HOST.to_owned()).expect("egress host");
+    let egress_denied = validate_frames(vec![
+        stdout_frame(FIRST_SEQUENCE, &saturated),
+        stdout_frame(SECOND_SEQUENCE, b"overflow"),
+        SessionEvent::EgressDenied {
+            sequence: THIRD_SEQUENCE,
+            host,
+            reason: EgressDenyReason::HostNotAllowed,
+        },
+        SessionEvent::Exited {
+            sequence: FOURTH_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await;
+    assert_eq!(
+        invalid_cause(egress_denied),
+        AgentRunOutputInvalidCause::EgressDenied { host: DENIED_EGRESS_HOST.to_owned() }
+    );
 }
 
 #[tokio::test]
@@ -2032,19 +2959,89 @@ async fn unknown_cli_event_names_its_digest_without_raw_bytes() {
 }
 
 #[tokio::test]
-async fn unredactable_session_metadata_names_redaction() {
+async fn completed_cli_text_session_metadata_is_redacted() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let handle = send_strict_stream_with_stderr(
             FIRST_RUN_BYTE,
             codex_plan_stdout(),
-            UNREDACTABLE_STDERR_LINE.to_vec(),
+            SESSION_STDERR_LINE.to_vec(),
             usize::MAX,
         );
         let mut stream: RunnerOutputStream = handle.take_output().await.expect("stream");
-        let result =
-            validate_runner_output_with_limit(handle.run_id(), &mut stream, true, true, None).await;
-        assert_eq!(invalid_cause(result), AgentRunOutputInvalidCause::SessionRedactionFailed);
+        let (output, _, _, raw) =
+            validate_runner_output_with_limit(handle.run_id(), &mut stream, true, true, None)
+                .await
+                .expect("validated stream");
+        let output = output.expect("redacted text metadata");
+        assert_eq!(output.terminal(), RunTerminal::Completed);
+        assert!(output.text().as_str().ends_with("WARN resuming [redacted]\n"));
+        assert!(!output.text().as_str().contains("550e8400"));
+        assert!(raw.is_some());
     })
     .await
     .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn cli_stderr_tail_survives_exhausted_combined_output_budget() {
+    use workspace_runtime::agent_runs::validate_runner_output_with_stderr_for_test;
+
+    const DECISIVE_STDERR: &[u8] = b"model transport failed after output budget\n";
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender
+        .send(stdout_frame(FIRST_SEQUENCE, &vec![b'x'; MAX_AGENT_RUN_TEXT_BYTES]))
+        .await
+        .expect("fill stdout budget");
+    sender.send(stderr_frame(SECOND_SEQUENCE, DECISIVE_STDERR)).await.expect("late stderr");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        })
+        .await
+        .expect("failed exit");
+    let mut stream = handle.take_output().await.expect("output stream");
+    let (output, tail) = validate_runner_output_with_stderr_for_test(handle.run_id(), &mut stream)
+        .await
+        .expect("failed output and tail");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(
+        tail.expect("decisive stderr tail").as_str().as_bytes(),
+        DECISIVE_STDERR.trim_ascii_end()
+    );
+}
+
+#[tokio::test]
+async fn cli_stderr_tail_masks_credentials_when_their_prefix_was_evicted() {
+    use workspace_runtime::agent_runs::validate_runner_output_with_stderr_for_test;
+
+    const CREDENTIAL_PREFIX: &str = "Authorization: Bearer ";
+    const CREDENTIAL_SUFFIX: &str = "sensitive-credential-suffix";
+    const DECISIVE_STDERR: &str = "model transport closed";
+    let prefix = format!(
+        "{CREDENTIAL_PREFIX}{}",
+        "x".repeat(MAX_AGENT_RUN_TEXT_BYTES - CREDENTIAL_PREFIX.len())
+    );
+    let suffix = format!("{CREDENTIAL_SUFFIX}\n{DECISIVE_STDERR}\n");
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stderr_frame(FIRST_SEQUENCE, prefix.as_bytes())).await.expect("credential prefix");
+    sender
+        .send(stderr_frame(SECOND_SEQUENCE, suffix.as_bytes()))
+        .await
+        .expect("credential suffix and failure");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        })
+        .await
+        .expect("failed exit");
+    let mut stream = handle.take_output().await.expect("output stream");
+    let (output, tail) = validate_runner_output_with_stderr_for_test(handle.run_id(), &mut stream)
+        .await
+        .expect("failed output and tail");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    let tail = tail.expect("stderr tail");
+    assert!(!tail.as_str().contains(CREDENTIAL_SUFFIX));
+    assert!(tail.as_str().ends_with(DECISIVE_STDERR));
 }

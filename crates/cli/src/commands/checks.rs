@@ -16,6 +16,7 @@ const SET_ABOUT: &str = "Create or replace a named local check";
 const LIST_ABOUT: &str = "List this repository's local checks";
 const REMOVE_ABOUT: &str = "Remove a named local check";
 const PROGRAM_HELP: &str = "Program name available in the check guest";
+const NAME_HELP: &str = "Name of the local check";
 const TIMEOUT_HELP: &str = "Maximum check duration in seconds";
 const ARGUMENTS_HELP: &str = "Program arguments after --";
 const INVALID_TARGET: &str =
@@ -31,7 +32,7 @@ const MISSING_TEXT: &str = "Local check not found.\n";
 pub enum ChecksCommand {
     #[command(about = SET_ABOUT)]
     Set {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = NAME_HELP)]
         name: String,
         #[arg(long, value_parser = crate::parse_text, help = PROGRAM_HELP)]
         program: String,
@@ -44,7 +45,7 @@ pub enum ChecksCommand {
     List,
     #[command(about = REMOVE_ABOUT)]
     Remove {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = NAME_HELP)]
         name: String,
     },
 }

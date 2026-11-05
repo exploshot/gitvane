@@ -167,7 +167,12 @@ fn assert_agent_run_failed(error: &Error, run: &AgentRun) {
     match error {
         Error::Flow { reason: FlowRejection::AgentRunFailed { run_id, failure } } => {
             assert_eq!(run_id, &run.run_id.to_hex());
-            assert_eq!(failure, &code);
+            let RunFailure::RunnerExitCode { code: exit_code } =
+                run.failure.as_ref().expect("failure")
+            else {
+                panic!("expected runner exit code");
+            };
+            assert_eq!(failure, &format!("{code}: {exit_code}; failedStep=worktreeCleanup"));
         }
         other => panic!("expected a failed agent run, got {other:?}"),
     }

@@ -4,8 +4,39 @@ use serde_json::json;
 use shared_errors::{
     AgentRunError, AgentStreamRejection, AgentToolingRejection, ERROR_CODES, Error, MicroVmRefusal,
 };
-use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcRefusal, refusal};
+use shared_types::ipc_refusal::{
+    IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcFlowRefusal, IpcRefusal, refusal,
+};
 use shared_types::remote_protocol::RpcTypedFailure;
+
+#[test]
+fn failed_flow_run_preserves_typed_refusal_without_run_details() {
+    let error = Error::Flow {
+        reason: shared_errors::FlowRejection::AgentRunFailed {
+            run_id: "private-run-id".to_owned(),
+            failure: "private failure details".to_owned(),
+        },
+    };
+    let expected = IpcRefusal::Flow { reason: IpcFlowRefusal::AgentRunFailed };
+    assert_eq!(refusal(&error), Some(expected.clone()));
+    assert!(expected.matches_code(error.code()));
+    assert_eq!(
+        serde_json::to_value(&expected).expect("refusal wire"),
+        json!({"kind": "flow", "reason": "agentRunFailed"})
+    );
+    let typed = RpcTypedFailure::from_error(&error).expect("typed failure");
+    let mut wire = serde_json::to_value(&typed).expect("typed failure wire");
+    assert_eq!(wire["code"], json!("flow_agent_run_failed"));
+    assert_eq!(wire["class"], json!("unavailable"));
+    let decoded: RpcTypedFailure = serde_json::from_value(wire.clone()).expect("round trip");
+    assert_eq!(decoded.refusal(), Some(&expected));
+    assert!(!wire.to_string().contains("private"));
+    let unrelated = Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable };
+    assert_eq!(refusal(&unrelated), None);
+    assert!(!expected.matches_code(unrelated.code()));
+    wire["code"] = json!(unrelated.code());
+    assert!(serde_json::from_value::<RpcTypedFailure>(wire).is_err());
+}
 
 #[test]
 fn environment_refusals_keep_their_typed_codes() {

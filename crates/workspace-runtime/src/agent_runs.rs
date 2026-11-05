@@ -830,12 +830,10 @@ async fn failure_artifacts(
             },
         );
     }
-    let output_cause = slot
-        .value
-        .lock()
-        .await
-        .as_ref()
-        .and_then(|value| value.as_ref().err().map(|error| error.to_string().into_bytes()));
+    let output_cause = slot.value.lock().await.as_ref().and_then(|value| match value {
+        Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } }) | Ok(_) => None,
+        Err(error) => Some(error.to_string().into_bytes()),
+    });
     if let Some(cause) = output_cause {
         let output = bounded_failed_output(run_id, &[], &cause, 0, true, false, false)?;
         push_changed_failure_artifact(
@@ -1750,22 +1748,38 @@ impl RunServices {
         &self,
         current: &AgentRunRecord,
         entry: &LiveRun,
-        failure: RunFailure,
+        mut failure: RunFailure,
     ) -> Result<AgentRunRecord> {
         let intent = if current.run.state == RunState::RecoveryBlocked {
-            if current.run.failure.as_ref() != Some(&failure) {
+            if let Some(recorded @ RunFailure::OutputInvalid { .. }) = &current.run.failure {
+                failure = recorded.clone();
+            } else if current.run.failure.as_ref() != Some(&failure) {
                 return Err(persistence());
             }
             current.clone()
         } else {
             for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-                let artifacts = failure_artifacts(
+                let artifacts = match failure_artifacts(
                     &entry.output_slot,
                     entry.handle.as_ref(),
                     current.run.run_id,
                     &HashMap::new(),
                 )
-                .await?;
+                .await
+                {
+                    Ok(artifacts) => artifacts,
+                    Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+                        if !matches!(
+                            failure,
+                            RunFailure::OutputInvalid { .. }
+                                | RunFailure::RunnerHostRejected { .. }
+                        ) {
+                            failure = RunFailure::OutputInvalid { cause };
+                        }
+                        None
+                    }
+                    Err(error) => return Err(error),
+                };
                 match self
                     .terminal_transition_with_artifacts(
                         current,
@@ -5709,6 +5723,17 @@ impl RunServices {
             }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
+                && output.terminal() == RunTerminal::Failed
+            {
+                let history = AgentHistoryService::new(Arc::clone(&self.store), root.clone());
+                if let Some(retained) = history.run_output_text(run_id).await?
+                    && retained != output.text().as_str()
+                {
+                    return Err(persistence());
+                }
+            }
+            if let Some(Ok(output)) = value.as_ref()
+                && let Some(root) = &slot.artifact_root
                 && output.terminal() != RunTerminal::Failed
             {
                 let history = crate::agent_history::AgentHistoryService::new(
@@ -8186,6 +8211,8 @@ async fn validate_runner_output_until_stop(
     let mut cli_records = CliRecordBuffer::new();
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
+    #[cfg(feature = "test-support")]
+    let mut diagnostic_gate = capture.diagnostic_gate;
     let mut interrupted = false;
     let terminal = loop {
         let next = if let Some((stop_flag, stop_notify)) = stop_output {
@@ -8269,7 +8296,7 @@ async fn validate_runner_output_until_stop(
                             *signal.diagnostic.lock().await = Some(diagnostic);
                             signal.diagnostic_notify.notify_waiters();
                             #[cfg(feature = "test-support")]
-                            if let Some(gate) = capture.diagnostic_gate {
+                            if let Some(gate) = diagnostic_gate.take() {
                                 gate.reached.notify_one();
                                 gate.release.notified().await;
                             }

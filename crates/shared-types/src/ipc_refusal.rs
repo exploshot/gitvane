@@ -18,6 +18,9 @@ pub enum IpcRefusal {
     AgentTooling {
         reason: IpcAgentToolingRefusal,
     },
+    Flow {
+        reason: IpcFlowRefusal,
+    },
     Stash {
         reason: IpcStashRefusal,
     },
@@ -89,6 +92,9 @@ impl IpcRefusal {
                         || *reason == IpcAgentRunRefusal::IsolationUnavailable)
             }
             Self::AgentTooling { reason } => code == reason.code(),
+            Self::Flow { reason: IpcFlowRefusal::AgentRunFailed } => {
+                code == "flow_agent_run_failed"
+            }
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -116,6 +122,12 @@ impl IpcRefusal {
             Self::DependencyInsights { .. } => code == "dependency_insights",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcFlowRefusal {
+    AgentRunFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -1479,6 +1491,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::AgentTooling { reason } => {
             Some(IpcRefusal::AgentTooling { reason: reason.into() })
         }
+        shared_errors::Error::Flow {
+            reason: shared_errors::FlowRejection::AgentRunFailed { .. },
+        } => Some(IpcRefusal::Flow { reason: IpcFlowRefusal::AgentRunFailed }),
         shared_errors::Error::Dispatch { source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {

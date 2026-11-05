@@ -360,6 +360,16 @@ fn whitespace_tokens(value: &str) -> impl Iterator<Item = (usize, &str)> {
 fn credential_key_cut(key: &str) -> Option<usize> {
     let mut unflagged = String::new();
     for (offset, token) in whitespace_tokens(key) {
+        let short_assignment =
+            token.trim_end_matches(['\'', '"', '`']).rsplit_once('-').is_some_and(|(_, flag)| {
+                flag.len() == 1
+                    && flag
+                        .bytes()
+                        .any(|byte| CREDENTIAL_SHORT_FLAGS.contains(&byte.to_ascii_lowercase()))
+            });
+        if short_assignment {
+            return Some(offset);
+        }
         let name = token.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-');
         if name.starts_with('-') {
             if is_credential_flag(name) {
@@ -393,7 +403,9 @@ fn credential_assignment_cut(line: &str) -> Option<usize> {
 }
 
 fn credential_flag_start(previous: Option<char>, ch: char) -> bool {
-    ch == '-' && previous != Some('-')
+    ch == '-'
+        && !previous
+            .is_some_and(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
 }
 
 fn credential_flag_cut(line: &str) -> Option<usize> {

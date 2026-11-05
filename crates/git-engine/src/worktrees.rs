@@ -2692,7 +2692,7 @@ pub fn remove_worktree_with_branch(
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     #[cfg(unix)]
-    {
+    let initial_recovery = {
         let _lease = crate::checkout_reservations::lock_common(repo.commondir())?;
         let recovery = crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
         recovery.check_target(
@@ -2700,7 +2700,8 @@ pub fn remove_worktree_with_branch(
             Some(Path::new(&request.worktree_path)),
             Some(&request.branch_name),
         )?;
-    }
+        recovery
+    };
     let base = worktree_removal_base(&repo, REMOVE_WITH_BRANCH_OPERATION)?;
     let base_name = base.name().map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
     let base_tip =
@@ -2721,7 +2722,11 @@ pub fn remove_worktree_with_branch(
         validate_deletable_branch_name(&request.branch_name, REMOVE_WITH_BRANCH_OPERATION)?;
         let _lease = crate::checkout_reservations::lock(repo_path)?;
         let recovery = crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
-        recovery.check_target(&repo, None, Some(&request.branch_name))?;
+        recovery.check_target(
+            &repo,
+            Some(Path::new(&request.worktree_path)),
+            Some(&request.branch_name),
+        )?;
         recovery
     };
     let (state, blockers, tip) = inspect_worktree_removal(
@@ -2750,7 +2755,7 @@ pub fn remove_worktree_with_branch(
     #[cfg(unix)]
     let removed = {
         let mut removed = removed;
-        for outcome in preflight_recovery.outcomes {
+        for outcome in preflight_recovery.outcomes.into_iter().chain(initial_recovery.outcomes) {
             if !removed.state.cleanup_recovery.iter().any(|later| later.path == outcome.path) {
                 removed.state.cleanup_recovery.push(outcome);
             }

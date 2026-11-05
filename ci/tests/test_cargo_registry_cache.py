@@ -1,5 +1,12 @@
+import ast
+import fcntl
+import importlib.util
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -14,6 +21,25 @@ REGISTRY_MOUNT = '.withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_R
 OFFLINE_ENV = '.withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)'
 METHOD_CALL = re.compile(r'this\.(\w+)\s*\(')
 CARGO_COMMAND = re.compile(r"cargo(?:',\s*'|\s+)(fetch|install|generate-lockfile|update|metadata)")
+LOCK_FILES = ('.package-cache', '.package-cache-mutate')
+LOCK_SETUP = '.withExec(CARGO_CACHE_LOCK_LINKS)'
+TOKENS_SPEC = importlib.util.spec_from_file_location(
+    'typescript_tokens', ROOT / 'tools/ci/typescript_tokens.py')
+typescript_tokens = importlib.util.module_from_spec(TOKENS_SPEC)
+TOKENS_SPEC.loader.exec_module(typescript_tokens)
+LOCK_PROBE = '''
+import fcntl
+import sys
+
+with open(sys.argv[1], 'a+') as lock:
+    mode = fcntl.LOCK_SH if sys.argv[2] == 'shared' else fcntl.LOCK_EX
+    try:
+        fcntl.flock(lock, mode | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print('blocked')
+    else:
+        print('acquired')
+'''
 
 
 def skip_string(source, index):
@@ -118,6 +144,80 @@ def command_segment(body, position):
 
 
 class CargoRegistryCache(unittest.TestCase):
+    def assert_shared_lock_wiring(self, source):
+        tokens, _ = typescript_tokens.tokenize(source)
+        mounts = []
+        for index in range(len(tokens) - 2):
+            if tokens[index:index + 3] != ['.', 'withMountedCache', '(']:
+                continue
+            args, end = typescript_tokens.arguments(tokens, index + 2)
+            if any('CARGO_REGISTRY_VOLUME' in arg or 'CARGO_REGISTRY_PATH' in arg
+                   or "'/usr/local/cargo/registry'" in arg for arg in args):
+                mounts.append((args, tokens[end:end + 5]))
+        self.assertGreaterEqual(len(mounts), LANE_MOUNT_FLOOR + 1)
+        for args, following in mounts:
+            self.assertEqual(args, [
+                ['CARGO_REGISTRY_PATH'],
+                ['dag', '.', 'cacheVolume', '(', 'CARGO_REGISTRY_VOLUME', ')'],
+            ])
+            self.assertEqual(following, ['.', 'withExec', '(', 'CARGO_CACHE_LOCK_LINKS', ')'])
+        return len(mounts)
+
+    def test_every_registry_mount_connects_shared_cargo_locks(self):
+        source = SOURCE.read_text()
+        population = self.assert_shared_lock_wiring(source)
+        segments = source.split(LOCK_SETUP)
+        self.assertEqual(len(segments) - 1, population)
+        for index in range(population):
+            disconnected = LOCK_SETUP.join(segments[:index + 1]) + LOCK_SETUP.join(segments[index + 1:])
+            with self.subTest(mount=index), self.assertRaises(AssertionError):
+                self.assert_shared_lock_wiring(disconnected)
+        decoys = f'\n// {REGISTRY_MOUNT})\nconst decoy = "{REGISTRY_MOUNT})"\n'
+        self.assertEqual(self.assert_shared_lock_wiring(source + decoys), population)
+
+    def test_shared_cargo_locks_preserve_inodes_and_coordinate_processes(self):
+        declaration = re.search(r'^const CARGO_CACHE_LOCK_LINKS = (\[.*\])$', SOURCE.read_text(), re.M)
+        self.assertIsNotNone(declaration)
+        setup = ast.literal_eval(declaration.group(1))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            registry = root / 'registry'
+            registry.mkdir()
+            homes = (root / 'cargo home one', root / 'cargo home two')
+            for home in homes:
+                home.mkdir()
+                (home / 'registry').symlink_to(registry, target_is_directory=True)
+                for name in LOCK_FILES:
+                    (home / name).write_text('container-local lock')
+                subprocess.run(setup, env=dict(os.environ, CARGO_HOME=str(home)), check=True)
+            for name in LOCK_FILES:
+                (registry / name).write_text('shared lock')
+            locks = list(registry.iterdir())
+            self.assertEqual(len(locks), len(LOCK_FILES))
+            for lock in locks:
+                inode = lock.stat().st_ino
+                for home in homes:
+                    subprocess.run(setup, env=dict(os.environ, CARGO_HOME=str(home)), check=True)
+                    self.assertTrue((home / lock.name).is_symlink())
+                    self.assertTrue((home / lock.name).samefile(lock))
+                self.assertEqual(lock.stat().st_ino, inode)
+                self.assertEqual(lock.read_text(), 'shared lock')
+                with (homes[0] / lock.name).open('a+') as held:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    self.assert_lock_probe(homes[1] / lock.name, 'exclusive', 'blocked')
+                    self.assert_lock_probe(homes[1] / lock.name, 'shared', 'blocked')
+                self.assert_lock_probe(homes[1] / lock.name, 'exclusive', 'acquired')
+            with (homes[0] / '.package-cache-mutate').open('a+') as held:
+                fcntl.flock(held, fcntl.LOCK_SH)
+                self.assert_lock_probe(homes[1] / '.package-cache-mutate', 'shared', 'acquired')
+                self.assert_lock_probe(homes[1] / '.package-cache-mutate', 'exclusive', 'blocked')
+                self.assert_lock_probe(homes[1] / '.package-cache', 'exclusive', 'acquired')
+
+    def assert_lock_probe(self, path, mode, expected):
+        result = subprocess.run([sys.executable, '-c', LOCK_PROBE, str(path), mode],
+                                check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.stdout.strip(), expected)
+
     def test_registry_paths_fetch_once(self):
         source = SOURCE.read_text()
         class_source, methods = class_methods(source)

@@ -121,7 +121,11 @@ fn load_required(store: &SqlStore, programme_id: &str) -> Result<ProgrammeSnapsh
 
 fn check_revision(snapshot: &ProgrammeSnapshot, expected_revision: i64) -> Result<()> {
     if snapshot.programme.revision != expected_revision {
-        return Err(refused(ProgrammeRejection::StaleRevision));
+        return Err(Error::ProgrammeRevisionStale {
+            programme_id: snapshot.programme.id.clone(),
+            expected_revision: Some(expected_revision),
+            actual_revision: Some(snapshot.programme.revision),
+        });
     }
     Ok(())
 }
@@ -230,17 +234,19 @@ pub fn set_agent_questions_enabled(
             }
         }
     }
-    snapshot.programme.revision = request
-        .expected_revision
-        .checked_add(1)
-        .ok_or_else(|| refused(ProgrammeRejection::StaleRevision))?;
+    snapshot.programme.revision =
+        request.expected_revision.checked_add(1).ok_or_else(|| Error::ProgrammeRevisionStale {
+            programme_id: snapshot.programme.id.clone(),
+            expected_revision: Some(request.expected_revision),
+            actual_revision: Some(snapshot.programme.revision),
+        })?;
     snapshot.programme.updated_at_ms = now_ms.max(snapshot.programme.updated_at_ms);
+    refresh_programme_content_hashes(&mut snapshot)?;
     let listed = ProgrammeQuestionList {
         questions: snapshot.questions.clone(),
         counts: question_counts(&snapshot),
         revision: snapshot.programme.revision,
     };
-    refresh_programme_content_hashes(&mut snapshot)?;
     save_programme_at_revision(store, snapshot, request.expected_revision)?;
     Ok(listed)
 }
@@ -283,9 +289,12 @@ fn commit(
         refresh_status(&mut snapshot, pr_id.as_deref());
     }
     refresh_programme_content_hashes(&mut snapshot)?;
-    snapshot.programme.revision = expected_revision
-        .checked_add(1)
-        .ok_or_else(|| refused(ProgrammeRejection::StaleRevision))?;
+    snapshot.programme.revision =
+        expected_revision.checked_add(1).ok_or_else(|| Error::ProgrammeRevisionStale {
+            programme_id: snapshot.programme.id.clone(),
+            expected_revision: Some(expected_revision),
+            actual_revision: Some(snapshot.programme.revision),
+        })?;
     snapshot.programme.updated_at_ms = now_ms.max(snapshot.programme.updated_at_ms);
     let question = snapshot
         .questions

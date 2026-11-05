@@ -157,8 +157,7 @@ pub trait ReadHandler: Send + Sync + 'static {
     fn take_worker_output(&self, _welcome: &ServerWelcome) -> Result<Option<WorkerFrameReceiver>> {
         Ok(None)
     }
-    // Called after the response frame was written (or failed); output for a
-    // launch must not be activated before this; see NGG-243.
+    // see NGG-243
     fn response_delivered(
         &self,
         _session: &RemoteSessionId,
@@ -374,6 +373,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                 socket,
                 binding,
                 welcome.clone(),
+                hello.client_version.clone(),
                 catalog,
                 Streams { events, progress, workers },
             )
@@ -387,6 +387,7 @@ impl<H: ReadHandler> RemoteServer<H> {
         mut socket: Socket,
         binding: ProtocolBinding,
         welcome: ServerWelcome,
+        client_version: ProtocolText,
         catalog: RepositoryGrants,
         streams: Streams,
     ) -> Result<()> {
@@ -570,6 +571,8 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let codec = binding.clone();
                                         let response_bytes = self.limits.response_bytes;
                                         let completed = completed.clone();
+                                        let client_version = client_version.clone();
+                                        let daemon_version = welcome.daemon_version.clone();
                                         let task = tokio::spawn(async move {
                                             let id = request.id;
                                             let execution = std::panic::AssertUnwindSafe(handler.execute(request.clone(), cancellation)).catch_unwind();
@@ -594,7 +597,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id, grant_id: request.grant_id.clone(),
-                                                    error: failure(request.method, error, response_bytes)?,
+                                                    error: failure(request.method, workspace_runtime::database_compatibility::daemon_database_error(error, &client_version, &daemon_version), response_bytes)?,
                                                 }),
                                             };
                                             let response = codec.encode_response(&response, &request);
@@ -723,8 +726,7 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
             });
         }
     }
-    // An unencodable refusal degrades to the generic code instead of ending the
-    // session at encode time; see NGG-243.
+    // see NGG-243
     if let Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id } = &error {
         let refusal = RemoteOccupiedRefusal {
             worktree: worktree_path.clone(),

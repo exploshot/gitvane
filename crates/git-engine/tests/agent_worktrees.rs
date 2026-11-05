@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use git2::{Repository, Signature};
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use shared_types::{AgentRunId, WorktreeId, WorktreeLockRequest};
 use tempfile::TempDir;
 
@@ -553,7 +553,11 @@ fn active_checkout_removal_is_refused() {
     let active_repo = identity.canonical_path.to_str().expect("worktree path");
     assert!(matches!(
         git_engine::remove_clean_agent_worktree(active_repo, &identity),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentWorktreeRequest
+            }
+        })
     ));
     assert!(identity.canonical_path.join(INITIAL_FILE).exists());
     assert!(fixture.repo_path.join(INITIAL_FILE).exists());
@@ -758,11 +762,19 @@ fn invalid_repo_path_and_admin_identity_are_refused() {
             run_id(),
             first_worktree_id(),
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentWorktreeRequest
+            }
+        })
     ));
     assert!(matches!(
         git_engine::create_agent_worktree(&oversized, run_id(), first_worktree_id()),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentWorktreeRequest
+            }
+        })
     ));
     let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
         .expect("worktree");
@@ -770,7 +782,11 @@ fn invalid_repo_path_and_admin_identity_are_refused() {
     malformed.admin_identity.push('x');
     assert!(matches!(
         git_engine::inspect_agent_worktree(fixture.repo(), &malformed),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentWorktreeRequest
+            }
+        })
     ));
 }
 #[test]

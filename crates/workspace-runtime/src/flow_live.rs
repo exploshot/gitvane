@@ -114,8 +114,8 @@ fn author_released(run: &AgentRun) -> bool {
 }
 
 pub fn idle_without_result(run_id: AgentRunId) -> Error {
-    Error::Flow {
-        reason: FlowRejection::AgentRunFailed {
+    Error::AgentRun {
+        reason: AgentRunError::RunFailed {
             run_id: run_id.to_hex(),
             failure: AUTHOR_IDLE_WITHOUT_RESULT.to_owned(),
         },

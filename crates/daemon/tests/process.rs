@@ -45,6 +45,8 @@ const POLL: Duration = Duration::from_millis(10);
 const LOG_ABBREV: i32 = 12;
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+const RESOURCE_DIRECTORY: &str = "resources";
+const MIN_RESOURCE_OVERRIDES: usize = 1;
 const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
 const DAEMON_RUN_SEED: u8 = 91;
 const FENCED_RUN_SEED: u8 = 92;
@@ -86,6 +88,7 @@ fn setup() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     let root_path = root.path().canonicalize().unwrap();
     std::fs::set_permissions(&root_path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::create_dir(root_path.join(RESOURCE_DIRECTORY)).unwrap();
     let repo = root_path.join("repository");
     let git = git2::Repository::init(&repo).unwrap();
     let tree = git.index().unwrap().write_tree().unwrap();
@@ -116,7 +119,7 @@ fn daemon_command(root: &Path, agent: Option<&Path>) -> Command {
         .arg(root.canonicalize().unwrap())
         .env("HOME", root.canonicalize().unwrap())
         .env_remove("SSH_AUTH_SOCK")
-        .env_remove(RESOURCE_DIRECTORY_ENV)
+        .env(RESOURCE_DIRECTORY_ENV, root.canonicalize().unwrap().join(RESOURCE_DIRECTORY))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(agent) = agent {
@@ -125,15 +128,18 @@ fn daemon_command(root: &Path, agent: Option<&Path>) -> Command {
     command
 }
 #[test]
-fn daemon_spawn_clears_inherited_resource_dir() {
+fn daemon_spawn_overrides_inherited_resource_dir_with_existing_fixture() {
     let root = setup();
     let command = daemon_command(root.path(), None);
     let resource_overrides: Vec<_> = command
         .get_envs()
         .filter(|(name, _)| *name == std::ffi::OsStr::new(RESOURCE_DIRECTORY_ENV))
         .collect();
+    assert!(resource_overrides.len() >= MIN_RESOURCE_OVERRIDES);
     assert_eq!(resource_overrides.len(), 1);
-    assert!(resource_overrides[0].1.is_none());
+    let resources = root.path().canonicalize().unwrap().join(RESOURCE_DIRECTORY);
+    assert!(resources.is_dir());
+    assert_eq!(resource_overrides[0].1, Some(resources.as_os_str()));
 }
 
 #[tokio::test]
@@ -246,6 +252,7 @@ async fn conflict_dispatch_and_agent_run_share_daemon_host_without_vm_resources(
         tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
         "GitVane daemon ready"
     );
+    wait_for_run_host(root.path()).await;
     let cli = Cli::try_parse_from([
         "gv",
         "--remote",
@@ -385,8 +392,27 @@ async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
     ];
     arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
     let cli = Cli::try_parse_from(arguments).unwrap();
-    let output = Box::pin(commands::run(cli.command, &cli.global)).await.unwrap();
-    serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap()
+    let reply = match Box::pin(commands::run(cli.command, &cli.global)).await {
+        Ok(output) => Reply::from_output(&output),
+        Err(failure) => Reply::failure(&failure),
+    };
+    serde_json::from_str(&reply.to_json().unwrap()).unwrap()
+}
+
+async fn wait_for_run_host(root: &Path) {
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let reply = gv_remote(root, &["agent", "run", "list"]).await;
+            if reply["status"] == "success" {
+                break;
+            }
+            assert_eq!(reply["status"], "failure", "{reply}");
+            assert_eq!(reply["code"], "agent_run_host_starting", "{reply}");
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("run host ready timeout");
 }
 
 #[tokio::test]
@@ -605,6 +631,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
                 tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
                 "GitVane daemon ready"
             );
+            wait_for_run_host(root.path()).await;
             let store = store::open_peer_sql_store(&data).unwrap();
             let run_id = AgentRunId::from_bytes([FENCED_RUN_SEED; 16]);
             let request = AgentRunRequest::new(
@@ -762,8 +789,7 @@ async fn daemon_without_guest_image_resolves_typed_refusal() {
 
 async fn daemon_local_task_resolution(root: &Path, install_guest_image: bool) -> String {
     let data = root.join("app-data");
-    let resources = root.join("resources");
-    std::fs::create_dir_all(&resources).expect("resources");
+    let resources = root.join(RESOURCE_DIRECTORY);
     let digest = if install_guest_image {
         let digest = installed_guest_image::install(&resources, &data);
         assert_eq!(
@@ -789,7 +815,6 @@ async fn daemon_local_task_resolution(root: &Path, install_guest_image: bool) ->
     let mut command = daemon_command(root, None);
     command
         .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
-        .env(RESOURCE_DIRECTORY_ENV, &resources)
         .env(DEFAULT_PROFILE_MARKER_ENV, "1")
         .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).expect("refs"))
         .env("PATH", path)
@@ -810,18 +835,7 @@ async fn daemon_local_task_resolution(root: &Path, install_guest_image: bool) ->
             .trim(),
         "GitVane daemon ready"
     );
-    tokio::time::timeout(DEADLINE, async {
-        loop {
-            let reply = gv_remote(root, &["agent", "run", "list"]).await;
-            if reply["status"] == "success" {
-                break;
-            }
-            assert_eq!(reply["code"], "agent_run_host_starting", "{reply}");
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await
-    .expect("run host ready timeout");
+    wait_for_run_host(root).await;
     let guest_profile = std::fs::read_to_string(data.join(DEFAULT_GUEST_MARKER_FILE))
         .expect("resolved daemon guest profile");
     let expected_guest = if install_guest_image {
@@ -838,11 +852,8 @@ async fn daemon_local_task_resolution(root: &Path, install_guest_image: bool) ->
 async fn daemon_agent_run_start_without_guest_reports_typed_unavailable() {
     let root = setup();
     let data = root.path().join("app-data");
-    let resources = root.path().join("resources");
-    std::fs::create_dir_all(&resources).unwrap();
     let mut daemon = daemon_command(root.path(), None)
         .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
-        .env(RESOURCE_DIRECTORY_ENV, &resources)
         .spawn()
         .unwrap();
     let stdout = daemon.stdout.take().unwrap();
@@ -855,6 +866,7 @@ async fn daemon_agent_run_start_without_guest_reports_typed_unavailable() {
         tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
         "GitVane daemon ready"
     );
+    wait_for_run_host(root.path()).await;
     let absent = Cli::try_parse_from([
         "gv",
         "--remote",

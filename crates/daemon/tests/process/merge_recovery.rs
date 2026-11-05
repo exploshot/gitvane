@@ -59,9 +59,9 @@ impl MergeFixture {
 
     async fn start_merge(&self) -> MergeRecoveryToken {
         let started = gv_remote(self.root.path(), &["merge", "start", INCOMING]).await;
-        assert_eq!(started["class"], "conflict");
-        assert_eq!(started["result"]["operation"], "startMerge");
-        assert_eq!(started["result"]["data"]["status"], "conflicted");
+        assert_eq!(started["status"], "failure", "{started}");
+        assert_eq!(started["code"], "merge_conflict", "{started}");
+        assert_eq!(started["class"], "conflict", "{started}");
         let state = self.state().await;
         let MergeRecoveryState::Conflicted { session, pending_conflicts } = state else {
             panic!("conflicted merge recovery expected")

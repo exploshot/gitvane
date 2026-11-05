@@ -13295,13 +13295,10 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
     assert_eq!(completed.disposition, WorktreeDisposition::Removed);
 }
 
-#[tokio::test]
-async fn disappeared_launch_executable_settles_queued_run_with_profile_site() {
-    let program_directory = tempfile::tempdir().expect("program directory");
-    let executable = program_directory.path().join(DISAPPEARING_PROGRAM_FILE);
-    std::fs::copy(PROCESS_PROGRAM, &executable).expect("temporary executable");
+fn disappearing_process_config(executable: &Path) -> RunLaunchConfig {
+    std::fs::copy(PROCESS_PROGRAM, executable).expect("temporary executable");
     std::fs::set_permissions(
-        &executable,
+        executable,
         std::fs::Permissions::from_mode(DEFINITION_EXECUTABLE_MODE),
     )
     .expect("executable permissions");
@@ -13310,11 +13307,43 @@ async fn disappeared_launch_executable_settles_queued_run_with_profile_site() {
     launch
         .insert(
             workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
-            executable.clone(),
+            executable.to_path_buf(),
             vec![OsString::from(PROCESS_COMMAND_FLAG), OsString::from(SHORT_PROCESS_ARGUMENT)],
             Vec::new(),
         )
         .expect("launch profile");
+    launch
+}
+
+#[tokio::test]
+async fn disappeared_launch_executable_refuses_admission_with_profile_site() {
+    let program_directory = tempfile::tempdir().expect("program directory");
+    let executable = program_directory.path().join(DISAPPEARING_PROGRAM_FILE);
+    let launch = disappearing_process_config(&executable);
+    let fixture = fixture_with_launch(launch).await;
+    std::fs::remove_file(executable).expect("remove executable before admission");
+    let submitted = request(&fixture.path);
+    let run_id = submitted.run_id;
+    let error = fixture.services.submit(submitted).await.expect_err("invalid launch profile");
+    assert!(matches!(
+        &error,
+        Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
+        }
+    ));
+    assert_eq!(error.code(), "agent_run_invalid_request");
+    assert!(error.to_string().contains(InvalidRequestSite::CliProfileInvalid.name()));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn disappeared_launch_executable_settles_queued_run_with_profile_site() {
+    let program_directory = tempfile::tempdir().expect("program directory");
+    let executable = program_directory.path().join(DISAPPEARING_PROGRAM_FILE);
+    let launch = disappearing_process_config(&executable);
     let fixture = fixture_with_launch(launch).await;
     let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
     let services = fixture.services.clone().with_submit_gate_for_test(Arc::clone(&gate));
@@ -13330,12 +13359,19 @@ async fn disappeared_launch_executable_settles_queued_run_with_profile_site() {
     );
     std::fs::remove_file(executable).expect("remove executable after admission");
     gate.release.notify_one();
+    let error = tokio::time::timeout(LIVE_STATE_DEADLINE, submit)
+        .await
+        .expect("dispatch deadline")
+        .expect("submitted dispatch")
+        .expect_err("invalid launch profile");
     assert!(matches!(
-        submit.await.expect("submitted dispatch").expect_err("invalid launch profile"),
+        &error,
         Error::AgentRun {
             reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
         }
     ));
+    assert_eq!(error.code(), "agent_run_invalid_request");
+    assert!(error.to_string().contains(InvalidRequestSite::CliProfileInvalid.name()));
     let failed = fixture.services.get(run_id).await.expect("settled run");
     assert_eq!(failed.state, RunState::Failed);
     assert_eq!(

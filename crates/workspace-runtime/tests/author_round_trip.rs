@@ -2190,18 +2190,6 @@ async fn failed_author_cancels_concurrent_authors_inner(
             let cancelling_id = ids[FLOW_FAILURE_AUTHOR_COUNT - FIRST_FLOW_AUTHOR_ORDINAL];
             let pending = services.get(cancelling_id).await.expect("starting author state");
             assert_eq!(pending.state, RunState::Preparing);
-            let changes = services.state_notifications_for_test();
-            release_third_start.notify_one();
-            loop {
-                let notified = changes.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                let run = services.get(cancelling_id).await.expect("started author state");
-                if run.state == RunState::Running {
-                    break;
-                }
-                notified.await;
-            }
             let completed_path = if complete_second {
                 let completed_id = ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
                 let changes = services.state_notifications_for_test();
@@ -2231,6 +2219,9 @@ async fn failed_author_cancels_concurrent_authors_inner(
                 .wait_for(|requests| requests.contains(&cancelling_id))
                 .await
                 .expect("stale author cancellation");
+            let pending = services.get(cancelling_id).await.expect("blocked author state");
+            assert_eq!(pending.state, RunState::Preparing);
+            release_third_start.notify_one();
             cancellation_gate.reached.notified().await;
             let cancelling = services.get(cancelling_id).await.expect("cancelling author state");
             assert_eq!(cancelling.state, RunState::Cancelling);

@@ -176,13 +176,7 @@ impl RunLaunchConfig {
         if !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
             return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
         }
-        self.resolve(LOCAL_TASK_PROFILE).map_err(|error| match error {
-            Error::AgentRun {
-                reason:
-                    AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid },
-            } => local_task_error(MicroVmRefusal::MissingLaunchProfile),
-            error => error,
-        })
+        self.resolve(LOCAL_TASK_PROFILE)
     }
 
     pub fn resolve_guest_run(&self, cli: AgentCli) -> Result<GuestRunLaunch> {

@@ -178,6 +178,7 @@ async fn remote_flow_start_requires_local_custom_definition() {
         brief: "Require the selected local definition".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
+        programme_approval: None,
     })
     .expect("flow package");
     let (missing, missing_operations) = remote_flow_command(
@@ -277,6 +278,7 @@ fn flow_remote_result_must_match_requested_operation() {
         brief: "Check response correspondence".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
+        programme_approval: None,
     };
     let mut execution = workspace_runtime::flow_execution::start(
         EXECUTION_ID.to_owned(),
@@ -617,6 +619,7 @@ async fn seed_flow_execution(directory: &std::path::Path) -> (String, String) {
         brief: "List the execution".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Inspect execution".to_owned()]),
+        programme_approval: None,
     };
     let mut execution = workspace_runtime::flow_execution::start(
         execution_id.clone(),
@@ -750,6 +753,7 @@ fn gv_flow_run_start_status_and_stop_preserve_unavailable_execution() {
         brief: "Implement the package".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Implement task".to_owned()]),
+        programme_approval: None,
     };
     let package_json = serde_json::to_string(&package).expect("package JSON");
     std::fs::remove_dir_all(&repository).expect("remove repository");
@@ -792,6 +796,7 @@ async fn gv_flow_direct_execution_verbs_match_run_commands() {
         brief: "Check direct flow verbs".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Implement task".to_owned()]),
+        programme_approval: None,
     };
     let package_json = serde_json::to_string(&package).expect("package JSON");
     std::fs::remove_dir_all(&repository).expect("remove repository");
@@ -860,6 +865,7 @@ async fn flow_run_status_human_output_names_failed_node_and_reason() {
         brief: "Check failure output".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
+        programme_approval: None,
     };
     let mut execution = workspace_runtime::flow_execution::start(
         id.clone(),
@@ -956,6 +962,7 @@ async fn gv_flow_run_stop_cannot_complete_cleanup_for_a_missing_repository() {
         brief: "Implement the package".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Implement task".to_owned()]),
+        programme_approval: None,
     };
     let execution = workspace_runtime::flow_execution::start(
         id.clone(),
@@ -1002,6 +1009,7 @@ async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
         brief: "Review the package".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Implement task".to_owned()]),
+        programme_approval: None,
     };
     let approve_id =
         shared_types::agent_runtime::AgentRunId::generate().expect("approve id").to_hex();

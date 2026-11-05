@@ -1,5 +1,21 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProgrammeRejection {
+    #[error("programme PR content changed")]
+    Stale,
+    #[error("programme approval has unanswered required questions")]
+    QuestionsOpen,
+    #[error("programme PR requires its own current approval")]
+    ApprovalRequired,
+    #[error("programme PR is waiting on a blocking prerequisite or check")]
+    BuildBlocked,
+    #[error("programme PR is already merged")]
+    AlreadyMerged,
+    #[error("programme repository is unavailable")]
+    RepositoryUnavailable,
+    #[error("programme build input is unavailable")]
+    BuildUnavailable,
+    #[error("programme timestamp is unavailable")]
+    TimestampUnavailable,
     #[error("programme was not found")]
     NotFound,
     #[error("programme.duplicate_pr")]
@@ -28,6 +44,8 @@ pub enum ProgrammeRejection {
     AmbiguousPullRequestKey,
     #[error("question was not found in the selected scope")]
     QuestionNotFound,
+    #[error("programme revision changed")]
+    StaleRevision,
     #[error("question changed")]
     StaleQuestionHash,
     #[error("question input is invalid")]

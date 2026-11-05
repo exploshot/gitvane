@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import unittest
 
-import ts_source
+from ci.tests import ts_source
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -187,7 +187,7 @@ class FrontendIpcContractTests(unittest.TestCase):
     def test_removed_and_duplicate_frontend_error_codes_fail(self):
         expected = rust_error_codes(ERROR_SOURCE.read_text())
         source = FRONTEND_ERROR_SOURCE.read_text()
-        removed = source.replace("'programme_rejected', ", '', 1)
+        removed = source.replace("  'programme_rejected',\n", '', 1)
         with self.assertRaisesRegex(AssertionError, 'programme_rejected'):
             assert_coverage(self, expected, frontend_error_codes(removed), ERROR_CODE_FLOOR)
         duplicated = source.replace("'programme_rejected',", "'programme_rejected', 'programme_rejected',", 1)

@@ -11811,7 +11811,7 @@ async fn programme_author_admission_rejects_invalid_id_before_persistence() {
     const INVALID_ID: &str = "../outside";
     assert_author_admission_rejects_task_ref(format!(
         "{PROGRAMME_AUTHOR_PREFIX}{INVALID_ID}:{}:{AUTHOR_TITLE}",
-        git2::Oid::zero()
+        git2::Oid::ZERO_SHA1
     ))
     .await;
 }
@@ -11824,7 +11824,7 @@ async fn programme_author_admission_rejects_missing_fields_before_persistence() 
     .await;
     assert_author_admission_rejects_task_ref(format!(
         "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{}",
-        git2::Oid::zero()
+        git2::Oid::ZERO_SHA1
     ))
     .await;
 }

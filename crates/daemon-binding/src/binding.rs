@@ -1272,7 +1272,7 @@ impl DaemonReadBinding {
                     InvalidationDiscontinuitySource::WatchFailure,
                     owner.grant.as_str()
                 );
-                if repository.session.invalidations.discontinue().is_err() {
+                if repository.session.invalidations.close().is_err() {
                     lifecycle.cleanup_failed.store(true, Ordering::Release);
                 }
             }

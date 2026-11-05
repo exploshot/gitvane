@@ -1,4 +1,4 @@
-use super::{Cli, DEADLINE, POLL, Running, commands, gv_remote, setup, spawn};
+use super::{Cli, DEADLINE, POLL, REPLY_FAILURE, Running, commands, gv_remote, setup, spawn};
 use clap::Parser;
 use git2::{Oid, Repository, RepositoryState, WorktreeAddOptions, build::CheckoutBuilder};
 use serde_json::Value;
@@ -25,6 +25,8 @@ const CONFIG_VERSION: u32 = 1;
 const MIN_PENDING_CONFLICTS: usize = 1;
 const MIN_SNAPSHOT_BYTES: usize = 1;
 const MIN_MERGE_PARENTS: usize = 2;
+const MERGE_CONFLICT_CODE: &str = "merge_conflict";
+const MERGE_CONFLICT_CLASS: &str = "conflict";
 
 struct MergeFixture {
     root: tempfile::TempDir,
@@ -59,9 +61,9 @@ impl MergeFixture {
 
     async fn start_merge(&self) -> MergeRecoveryToken {
         let started = gv_remote(self.root.path(), &["merge", "start", INCOMING]).await;
-        assert_eq!(started["class"], "conflict");
-        assert_eq!(started["result"]["operation"], "startMerge");
-        assert_eq!(started["result"]["data"]["status"], "conflicted");
+        assert_eq!(started["status"], REPLY_FAILURE, "{started}");
+        assert_eq!(started["code"], MERGE_CONFLICT_CODE, "{started}");
+        assert_eq!(started["class"], MERGE_CONFLICT_CLASS, "{started}");
         let state = self.state().await;
         let MergeRecoveryState::Conflicted { session, pending_conflicts } = state else {
             panic!("conflicted merge recovery expected")

@@ -89,6 +89,7 @@ impl Fixture {
                 })
                 .collect(),
             dependencies: vec![ProgrammeDependency {
+                id: format!("{FIRST}-{SECOND}-production"),
                 programme_id: PROGRAMME.to_owned(),
                 from_pr_id: FIRST.to_owned(),
                 to_pr_id: SECOND.to_owned(),
@@ -961,4 +962,110 @@ async fn stale_programme_snapshot_cannot_retire_newer_approved_build() {
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn remote_programme_admission_rolls_back_definition_on_stale_claim() {
+    const REMOTE_FLOW_ID: &str = "remote-programme-flow";
+    const EXECUTION_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const VERSION: u32 = 2;
+    let fixture = Fixture::new().await;
+    let revision = fixture.snapshot().programme.revision;
+    let mut definition = flows::built_in_definition();
+    definition.id = REMOTE_FLOW_ID.to_owned();
+    let execution = flow_execution::start(
+        EXECUTION_ID.to_owned(),
+        VERSION,
+        definition,
+        fixture.package().await,
+        revision,
+    )
+    .expect("remote execution");
+    let rejected = fixture
+        .store
+        .admit_programme_flow_execution(execution.clone(), revision - 1, true, flows::validate)
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(Error::Programme { reason: ProgrammeRejection::StaleRevision })
+    ));
+    assert_eq!(fixture.status(), ProgrammePrStatus::NotStarted);
+    assert_eq!(fixture.snapshot().programme.revision, revision);
+    assert!(matches!(
+        fixture.store.get_flow(REMOTE_FLOW_ID.to_owned()).await,
+        Err(Error::Flow { reason: FlowRejection::NotFound })
+    ));
+    assert!(matches!(
+        fixture.store.get_flow_execution(EXECUTION_ID.to_owned()).await,
+        Err(Error::Flow { reason: FlowRejection::ExecutionNotFound })
+    ));
+    let admitted = fixture
+        .store
+        .admit_programme_flow_execution(execution, revision, true, flows::validate)
+        .await
+        .expect("atomic remote admission");
+    let flow = fixture.store.get_flow(REMOTE_FLOW_ID.to_owned()).await.expect("remote flow");
+    assert_eq!(flow.versions.len(), 1);
+    assert_eq!(flow.versions[0].number, VERSION);
+    assert_eq!(flow.versions[0].definition, admitted.definition);
+    assert_eq!(fixture.status(), ProgrammePrStatus::InProgress);
+    let executions = fixture
+        .store
+        .list_programme_flow_executions(PROGRAMME.to_owned(), FIRST.to_owned())
+        .await
+        .expect("programme executions");
+    assert_eq!(executions.len(), 1);
+    assert_eq!(executions[0], admitted);
+}
+
+#[tokio::test]
+async fn missing_repository_admission_releases_programme_claim_and_allows_retry() {
+    const UNAVAILABLE_ID: &str = "cccccccccccccccccccccccccccccccc";
+    const RETRY_ID: &str = "dddddddddddddddddddddddddddddddd";
+    let fixture = Fixture::new().await;
+    let revision = fixture.snapshot().programme.revision;
+    let package = fixture.package().await;
+    let mut unavailable = flow_execution::start(
+        UNAVAILABLE_ID.to_owned(),
+        flows::BUILTIN_FLOW_VERSION,
+        flows::built_in_definition(),
+        package.clone(),
+        revision,
+    )
+    .expect("execution");
+    flow_execution::unavailable(&mut unavailable, revision + 1).expect("repository unavailable");
+    let saved = fixture
+        .store
+        .admit_programme_flow_execution(unavailable, revision, false, flows::validate)
+        .await
+        .expect("unavailable admission");
+    assert_eq!(saved.state, FlowExecutionState::Unavailable);
+    assert_eq!(fixture.status(), ProgrammePrStatus::NotStarted);
+    assert_eq!(
+        fixture.store.get_flow_execution(UNAVAILABLE_ID.to_owned()).await.expect("persisted"),
+        saved
+    );
+    let current_revision = fixture.snapshot().programme.revision;
+    let retry = flow_execution::start(
+        RETRY_ID.to_owned(),
+        flows::BUILTIN_FLOW_VERSION,
+        flows::built_in_definition(),
+        package,
+        saved.updated_at_ms + 1,
+    )
+    .expect("retry");
+    fixture
+        .store
+        .admit_programme_flow_execution(retry.clone(), current_revision, false, flows::validate)
+        .await
+        .expect("claim released for retry");
+    assert_eq!(fixture.status(), ProgrammePrStatus::InProgress);
+    let attempts = fixture
+        .store
+        .list_programme_flow_executions(PROGRAMME.to_owned(), FIRST.to_owned())
+        .await
+        .expect("attempts");
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0], retry);
+    assert_eq!(attempts[1], saved);
 }

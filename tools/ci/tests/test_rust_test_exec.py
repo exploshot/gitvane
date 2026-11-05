@@ -122,12 +122,13 @@ class RustTestExecTests(unittest.TestCase):
 
     def test_cargo_target_runner_restores_limits_after_switching_user(self):
         source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
-        self.assertIn("const RUST_TEST_EXEC = '/src/tools/ci/rust_test_exec.py'", source)
         runners = [line for line in source.splitlines()
                    if line.startswith('const RUST_TEST_RUNNER = ')]
         self.assertEqual(len(runners), 1)
-        self.assertIn('runuser -u ${RUST_TEST_USER} -- env ', runners[0])
-        self.assertTrue(runners[0].endswith(' python3 ${RUST_TEST_EXEC}`'))
+        self.assertIn("const RUST_TEST_RUNNER = 'python3 /src/tools/ci/rust_test_runner.py'", source)
+        wrapper = (SCRIPT.parent / 'rust_test_runner.py').read_text()
+        self.assertIn("TEST_EXEC = SCRIPT.with_name('rust_test_exec.py')", wrapper)
+        self.assertIn('command = [sys.executable, str(TEST_EXEC), *arguments[2:]]', wrapper)
         self.assertIn('withEnvVariable(`CARGO_TARGET_${target}_RUNNER`, RUST_TEST_RUNNER)', source)
 
 

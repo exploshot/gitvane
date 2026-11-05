@@ -24,7 +24,7 @@ export async function listProgrammes(): Promise<Programme[]> {
 }
 
 export async function showProgramme(programmeId: string): Promise<ProgrammeSnapshot> {
-  return unwrapIpc(await commands.programmeShow(programmeId), ProgrammeApiError)
+  return unwrapIpc(await commands.programmeShow(programmeId, null), ProgrammeApiError).snapshot
 }
 
 export async function programmeApprovalStates(programmeId: string): Promise<ProgrammePrApprovalState[]> {

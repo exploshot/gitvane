@@ -1,6 +1,8 @@
 use diesel::prelude::*;
 use shared_errors::{Error, FlowRejection, ProgrammeRejection, Result};
-use shared_types::flow::{FlowExecution, ProgrammeFlowApproval};
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowVersion, ProgrammeFlowApproval,
+};
 use shared_types::programme::ProgrammePrStatus;
 
 use crate::sql::error::{sql_err, write_transaction};
@@ -8,6 +10,7 @@ use crate::sql::flow_executions::{
     ExecutionRow, FLOW_EXECUTION_PAGE_SIZE, create_flow_execution, decode_execution,
     get_flow_execution, update_flow_execution_in_transaction,
 };
+use crate::sql::flows::synchronize_remote_flow_version_in_transaction;
 use crate::sql::programme::{status_from, status_text};
 use crate::sql::schema::{flow_executions, programme, programme_approval, programme_pr};
 use crate::sql::worker::SqlStore;
@@ -229,6 +232,37 @@ fn update_programme_execution(
     })
 }
 
+fn create_programme_execution_in_transaction(
+    connection: &mut SqliteConnection,
+    mut execution: FlowExecution,
+    expected_programme_revision: i64,
+) -> Result<FlowExecution> {
+    let gate = approval(&execution)?.clone();
+    if revision(connection, &gate)? != expected_programme_revision {
+        return Err(rejected(ProgrammeRejection::StaleRevision));
+    }
+    let (status, hash) = pr_state(connection, &gate)?;
+    require_approval(connection, &gate, &hash)?;
+    if matches!(
+        status,
+        ProgrammePrStatus::InProgress | ProgrammePrStatus::ReadyMerge | ProgrammePrStatus::Merged
+    ) {
+        return Err(rejected(ProgrammeRejection::BuildBlocked));
+    }
+    if let Some(latest) = programme_executions(connection, &gate.programme_id, &gate.pr_id)?.first()
+    {
+        let next = latest
+            .created_at_ms
+            .checked_add(1)
+            .ok_or_else(|| rejected(ProgrammeRejection::BuildUnavailable))?;
+        execution.created_at_ms = execution.created_at_ms.max(next);
+        execution.updated_at_ms = execution.updated_at_ms.max(execution.created_at_ms);
+    }
+    let saved = create_flow_execution(connection, &execution)?;
+    set_status(connection, &gate, ProgrammePrStatus::InProgress, execution.updated_at_ms)?;
+    Ok(saved)
+}
+
 impl SqlStore {
     pub async fn list_programme_flow_executions(
         &self,
@@ -238,45 +272,48 @@ impl SqlStore {
         self.call(move |connection| programme_executions(connection, &programme_id, &pr_id)).await
     }
 
+    pub async fn admit_programme_flow_execution(
+        &self,
+        execution: FlowExecution,
+        expected_programme_revision: i64,
+        synchronize: bool,
+        validate: fn(&FlowDefinition) -> Result<()>,
+    ) -> Result<FlowExecution> {
+        self.call(move |connection| {
+            write_transaction(connection, OPERATION, TABLE, |connection| {
+                if synchronize {
+                    let version = FlowVersion {
+                        number: execution.version,
+                        definition: execution.definition.clone(),
+                    };
+                    synchronize_remote_flow_version_in_transaction(connection, &version, validate)?;
+                }
+                let saved = create_programme_execution_in_transaction(
+                    connection,
+                    execution,
+                    expected_programme_revision,
+                )?;
+                if saved.state == FlowExecutionState::Unavailable {
+                    reconcile_status(connection, &saved, ProgrammePrStatus::NotStarted)?;
+                }
+                Ok(saved)
+            })
+        })
+        .await
+    }
+
     pub async fn create_programme_flow_execution(
         &self,
-        mut execution: FlowExecution,
+        execution: FlowExecution,
         expected_programme_revision: i64,
     ) -> Result<FlowExecution> {
         self.call(move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
-                let gate = approval(&execution)?.clone();
-                if revision(connection, &gate)? != expected_programme_revision {
-                    return Err(rejected(ProgrammeRejection::StaleRevision));
-                }
-                let (status, hash) = pr_state(connection, &gate)?;
-                require_approval(connection, &gate, &hash)?;
-                if matches!(
-                    status,
-                    ProgrammePrStatus::InProgress
-                        | ProgrammePrStatus::ReadyMerge
-                        | ProgrammePrStatus::Merged
-                ) {
-                    return Err(rejected(ProgrammeRejection::BuildBlocked));
-                }
-                if let Some(latest) =
-                    programme_executions(connection, &gate.programme_id, &gate.pr_id)?.first()
-                {
-                    let next = latest
-                        .created_at_ms
-                        .checked_add(1)
-                        .ok_or_else(|| rejected(ProgrammeRejection::BuildUnavailable))?;
-                    execution.created_at_ms = execution.created_at_ms.max(next);
-                    execution.updated_at_ms = execution.updated_at_ms.max(execution.created_at_ms);
-                }
-                let saved = create_flow_execution(connection, &execution)?;
-                set_status(
+                create_programme_execution_in_transaction(
                     connection,
-                    &gate,
-                    ProgrammePrStatus::InProgress,
-                    execution.updated_at_ms,
-                )?;
-                Ok(saved)
+                    execution,
+                    expected_programme_revision,
+                )
             })
         })
         .await

@@ -16,7 +16,7 @@ use git2::{Repository, RepositoryInitOptions, Signature};
 use shared_errors::{AgentRunError, Error, FlowRejection, MicroVmSessionId, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
-    RunKind, RunState, WorktreeDisposition,
+    RunFailure, RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNode, FlowNodeType, FlowPackage};
 use shared_types::local_agent_review::{

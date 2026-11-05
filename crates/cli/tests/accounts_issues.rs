@@ -39,7 +39,7 @@ use shared_types::{
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
-const EXPECTED_COMMAND_LEAVES: usize = 46;
+const EXPECTED_COMMAND_LEAVES: usize = 47;
 const OVERSIZED_INLINE_ASSET_BYTES: usize = 32 * 1024 + 1;
 #[cfg(unix)]
 const SOCKET_LOCK_PERMISSIONS: u32 = 0o600;
@@ -391,6 +391,7 @@ fn account_issue_feedback_command_tree_has_every_implemented_path() {
         "issue.tracker.bind",
         "issue.tracker.unbind",
         "issue.tracker.preview",
+        "issue.tracker.previews",
         "issue.tracker.asset",
         "issue.tracker.assigned",
         "issue.tracker.open",
@@ -1701,4 +1702,38 @@ fn provider_issue_lookup_reports_missing_account_without_network() {
     assert_eq!(output.status.code(), Some(3));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     common::assert_failure(&reply, "record_not_found", "not_found");
+}
+
+#[test]
+fn tracker_previews_accepts_multiple_keys_and_requires_a_population() {
+    let parsed = Cli::try_parse_from([
+        "gv",
+        "issue",
+        "tracker",
+        "previews",
+        "--connection-id",
+        "tracker",
+        "--issue-id",
+        "NGG-1",
+        "--issue-id",
+        "NGG-2",
+    ])
+    .expect("batch preview command");
+    let Command::Issue {
+        command:
+            gitvane_cli::commands::issue::IssueCommand::Tracker {
+                command:
+                    gitvane_cli::commands::issue::TrackerCommand::Previews { connection_id, issue_id },
+            },
+    } = parsed.command
+    else {
+        panic!("expected batch preview");
+    };
+    assert!(issue_id.len() >= 2);
+    assert_eq!(issue_id, ["NGG-1", "NGG-2"]);
+    assert_eq!(connection_id, "tracker");
+    assert!(
+        Cli::try_parse_from(["gv", "issue", "tracker", "previews", "--connection-id", "tracker",])
+            .is_err()
+    );
 }

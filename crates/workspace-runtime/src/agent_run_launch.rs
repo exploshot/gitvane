@@ -6,7 +6,8 @@ use agents::{
 #[cfg(feature = "test-support")]
 use serde::Deserialize;
 use shared_errors::{
-    AgentRunError, AgentRunRequestField, Error, MicroVmRefusal, MicroVmStage, Result,
+    AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage,
+    Result,
 };
 use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
@@ -175,12 +176,7 @@ impl RunLaunchConfig {
         if !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
             return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
         }
-        self.resolve(LOCAL_TASK_PROFILE).map_err(|error| match error {
-            Error::AgentRun { reason: AgentRunError::InvalidRequest } => {
-                local_task_error(MicroVmRefusal::MissingLaunchProfile)
-            }
-            error => error,
-        })
+        self.resolve(LOCAL_TASK_PROFILE)
     }
 
     pub fn resolve_guest_run(&self, cli: AgentCli) -> Result<GuestRunLaunch> {
@@ -349,7 +345,11 @@ pub fn set_local_task_launch_override(
     match profile {
         Some(profile) => {
             config.apply_persisted_override(profile.clone()).map_err(|error| match error {
-                Error::AgentRun { reason: AgentRunError::InvalidRequest } => {
+                Error::AgentRun {
+                    reason: AgentRunError::InvalidRequest {
+                        site: InvalidRequestSite::CliProfileInvalid,
+                    },
+                } => {
                     local_task_error(MicroVmRefusal::InvalidGuestProtocol)
                 }
                 error => error,
@@ -527,7 +527,7 @@ fn worker_limits() -> WorkerProcessLimits {
 }
 
 fn invalid_profile() -> Error {
-    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+    Error::invalid_agent_run(InvalidRequestSite::CliProfileInvalid)
 }
 
 fn local_task_error(reason: MicroVmRefusal) -> Error {

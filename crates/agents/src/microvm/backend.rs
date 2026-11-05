@@ -34,6 +34,7 @@ pub const EGRESS_PORT: u32 = 1026;
 pub const PREVIEW_PORT: u32 = 1027;
 pub use super::protocol::SHARE_TAG;
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+pub const MAX_GUEST_DISK_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
 const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-microvm-configuration-v6\0";
 const SPARSE_DIGEST_DOMAIN: &[u8] = b"gitvane-microvm-sparse-digest-v1\0";
@@ -330,7 +331,7 @@ impl BackendSpec {
         let GuestResources { vcpus, memory_bytes, scratch_bytes } = resources;
         if !(MIN_VCPUS..=MAX_VCPUS).contains(&vcpus)
             || !(MIN_MEMORY_BYTES..=MAX_MEMORY_BYTES).contains(&memory_bytes)
-            || !(1..=MAX_SCRATCH_BYTES).contains(&scratch_bytes)
+            || !(1..=MAX_GUEST_DISK_BYTES).contains(&scratch_bytes)
         {
             return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit));
         }

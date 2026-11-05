@@ -3,6 +3,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FLAKE = ROOT / 'flake.nix'
 DEFINITION = ROOT / 'nix/agent-guest-image.nix'
 LINT_SMOKE = ROOT / 'nix/guest-lint-smoke.sh'
+PATH_SMOKE = ROOT / 'nix/tests/guest-path.sh'
 DAGGER = ROOT / 'ci/src/guest_image.ts'
 SIDECAR_DAGGER = ROOT / 'ci/src/sidecar_bundle.ts'
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
@@ -31,6 +33,79 @@ PREVIEW_LAUNCHER = ROOT / 'crates/agents/src/microvm/preview.rs'
 LINUX_BACKEND = ROOT / 'crates/agents/src/microvm/linux.rs'
 MACOS_BACKEND = ROOT / 'crates/agents/src/microvm/macos.rs'
 WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
+
+
+class GuestCommandPathTests(unittest.TestCase):
+    def test_task_path_uses_installed_packages_after_request_environment(self):
+        image = DEFINITION.read_text()
+        self.assertIn(
+            'guestCommandPath = "/bin:${lib.makeBinPath [ pkgs.coreutils busybox git ]}'
+            ':/run/gitvane/layers/user/bin";', image,
+        )
+        self.assertIn('#define GUEST_COMMAND_PATH ${builtins.toJSON guestCommandPath}', image)
+        self.assertIn('-include ${commandHeader}', image)
+        base = image.split('baseRuntimes = [', 1)[1].split('  ];', 1)[0]
+        self.assertIn('{ name = "coreutils"; package = pkgs.coreutils; }', base)
+        self.assertIn('rootPaths = map (runtime: runtime.package) baseRuntimes', image)
+        service = TASK_SERVICE.read_text()
+        self.assertNotIn('#define GUEST_COMMAND_PATH', service)
+        execute = service.split('static int execute(', 1)[1]
+        paths = re.findall(r'setenv\("PATH", ([^,]+), 1\)', execute)
+        self.assertEqual(paths, ['GUEST_COMMAND_PATH'])
+        self.assertLess(execute.index('clearenv()'), execute.index('setenv("PATH"'))
+        self.assertLess(execute.index('setenv(entry, separator + 1, 1)'),
+                        execute.index('setenv("PATH"'))
+        self.assertLess(execute.index('setenv("PATH"'), execute.index('execv(task->program'))
+
+    def test_guest_image_checks_inherited_path_in_both_shell_modes(self):
+        image = DEFINITION.read_text()
+        smoke = LINT_SMOKE.read_text()
+        self.assertIn('${busybox}/bin/sh ${./guest-lint-smoke.sh} '
+                      "'${guestCommandPath}' ${./tests/guest-path.sh}", image)
+        self.assertIn('guestCommandPath="$1"', smoke)
+        self.assertIn('guestPathSmoke="$2"', smoke)
+        self.assertIn('for shellMode in -ec -elc; do', smoke)
+        self.assertIn('env -i PATH="$guestCommandPath"', smoke)
+        self.assertIn('"$(command -v proot)" -R root', smoke)
+        self.assertIn('-b "$guestPathSmoke:/guest-path-smoke.sh"', smoke)
+        self.assertIn('/bin/sh "$shellMode" \'. /guest-path-smoke.sh\'', smoke)
+        self.assertIn('export HOME=/run/gitvane PATH="$2";', smoke)
+        self.assertIn('sh /worktree "$guestCommandPath"', smoke)
+
+    def test_path_smoke_resolves_commands_without_an_optional_user_layer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binaries = Path(directory) / 'bin'
+            binaries.mkdir()
+            for command in ('uname', 'id', 'ls', 'git'):
+                executable = shutil.which(
+                    os.environ.get('NGG_GIT_REAL_BIN', command) if command == 'git' else command,
+                )
+                self.assertIsNotNone(executable, command)
+                (binaries / command).symlink_to(executable)
+            self.assertEqual(len(list(binaries.iterdir())), 4)
+            user_layer = Path(directory) / 'missing-user-layer'
+            self.assertFalse(user_layer.exists())
+            result = subprocess.run(
+                ['/bin/sh', str(PATH_SMOKE)],
+                env={'PATH': f'{binaries}:{user_layer}'},
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(),
+                             [str(binaries / command) for command in ('uname', 'id', 'ls', 'git')])
+
+    def test_path_smoke_rejects_missing_coreutils(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binaries = Path(directory)
+            git = shutil.which(os.environ.get('NGG_GIT_REAL_BIN', 'git'))
+            self.assertIsNotNone(git)
+            (binaries / 'git').symlink_to(git)
+            self.assertEqual(len(list(binaries.iterdir())), 1)
+            result = subprocess.run(
+                ['/bin/sh', str(PATH_SMOKE)], env={'PATH': str(binaries)},
+                text=True, capture_output=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
 
 
 class GuestImageDefinitionTests(unittest.TestCase):
@@ -296,13 +371,13 @@ class GuestImageDefinitionTests(unittest.TestCase):
         layers = source.split('layerRuntimes = [', 1)[1].split('  ];', 1)[0]
         base_names = re.findall(r'name = "([a-z0-9-]+)";', base)
         layer_names = re.findall(r'name = "([a-z0-9-]+)";', layers)
-        self.assertGreater(len(base_names), 0)
-        self.assertEqual(set(base_names), {'busybox', 'e2fsprogs', 'git', 'openssl', 'nodejs', 'npm',
+        self.assertEqual(len(base_names), 11)
+        self.assertEqual(set(base_names), {'busybox', 'coreutils', 'e2fsprogs', 'git', 'openssl', 'nodejs', 'npm',
                                            'python3', 'gitvane-mcp-relay',
                                            'gitvane-task-service', 'gitvane-egress'})
         self.assertGreater(len(layer_names), 0)
         self.assertEqual(set(layer_names), {'codex', 'claude-code', 'rust-toolchain', 'nix-builder'})
-        self.assertIn('const EXPECTED_BASE_PACKAGES = 10', DAGGER.read_text())
+        self.assertIn('const EXPECTED_BASE_PACKAGES = 11', DAGGER.read_text())
         self.assertIn('const EXPECTED_LAYERS = 4', DAGGER.read_text())
         self.assertIn("manifest['layers']", source)
         self.assertIn("manifest['rootfsSha256']", source)
@@ -429,7 +504,12 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('connect(channel, (struct sockaddr *)&address, address_length)', source)
         self.assertIn('STDIN_FILENO', source)
         self.assertIn('STDOUT_FILENO', source)
-        self.assertIn('shutdown(channel, SHUT_WR)', source)
+        self.assertRegex(
+            source,
+            r'int result = copy_bytes\(STDIN_FILENO, channel\);\s+'
+            r'if \(result <= 0\) \{\s+close\(channel\);\s+close\(doorbell\);\s+'
+            r'return result < 0;',
+        )
         self.assertIn('pkgs.pkgsStatic.stdenv.mkDerivation', DEFINITION.read_text())
 
     def test_dagger_build_uses_native_engine_architecture(self):
@@ -517,18 +597,19 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(len(publish_conditions), 1)
         self.assertEqual(len(build_steps), 1)
         self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
-        self.assertIn("DAGGER_RUN='dagger --mod ci call --progress plain'", build_steps[0])
+        dagger_run = 'dagger --mod ci call --cache-slot=b --progress plain'
+        self.assertIn(f"DAGGER_RUN='{dagger_run}'", build_steps[0])
         override_lines = [line for line in workflow.splitlines()
                           if line.lstrip().startswith("printf '%s\\n'") and 'guest-image.override.mk' in line]
         self.assertEqual(len(override_lines), 1)
-        self.assertIn("'override DAGGER_RUN := dagger --mod ci call --progress plain'", override_lines[0])
+        self.assertIn(f"'override DAGGER_RUN := {dagger_run}'", override_lines[0])
         self.assertIn("'override MAKE := make -f Makefile -f \"$(RUNNER_TEMP)/guest-image.override.mk\"'", override_lines[0])
         self.assertTrue(override_lines[0].endswith('> "$RUNNER_TEMP/guest-image.override.mk"'))
         self.assertIn('override MAKE := make', makefile)
         self.assertIn("'$(MAKE) --no-print-directory $(MAKECMDGOALS)'", makefile)
         make_lines = [line for line in workflow.splitlines() if line.startswith('          make -f Makefile ')]
         self.assertEqual(len(make_lines), 1)
-        self.assertTrue(all("DAGGER_RUN='dagger --mod ci call --progress plain'" in line for line in make_lines))
+        self.assertTrue(all(f"DAGGER_RUN='{dagger_run}'" in line for line in make_lines))
 
     def test_ptrace_smoke_runs_on_both_native_builds(self):
         flake = FLAKE.read_text()

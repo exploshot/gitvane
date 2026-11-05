@@ -66,6 +66,14 @@ fn error_codes_are_unique_and_cover_every_variant() {
 }
 
 #[test]
+fn programme_timestamp_failure_has_an_unavailable_code() {
+    let error = Error::Programme { reason: ProgrammeRejection::TimestampUnavailable };
+    assert_eq!(error.code(), "programme_timestamp_unavailable");
+    assert_eq!(error.class(), ErrorClass::Unavailable);
+    assert_eq!(shared_errors::error_class_for_code(error.code()), Some(error.class()));
+}
+
+#[test]
 fn clone_destination_refusal_has_a_distinct_registered_code_and_class() {
     let refusal = Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination };
     // see NGG-1974

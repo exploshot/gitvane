@@ -13,6 +13,7 @@ use store::{AgentRunRecord, SqlStore};
 use crate::local_review_quality;
 
 pub const NEW_AUTHOR_PREFIX: &str = "author:";
+pub const PROGRAMME_AUTHOR_PREFIX: &str = "programme-author:";
 pub const REVISION_AUTHOR_PREFIX: &str = "local-pr:";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const COMMIT_OID_BYTES: usize = 40;
@@ -24,7 +25,7 @@ const PUBLISHED_REF_CHANGED: &str = "local pull request changed after Author pub
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthorTask {
-    New { base_oid: String, title: String },
+    New { id: Option<LocalPullRequestId>, base_oid: String, title: String },
     Revision { id: LocalPullRequestId, expected_revision_oid: String, base_oid: String },
 }
 
@@ -181,7 +182,13 @@ impl AuthorPublishGit for GitAuthor {
 }
 
 pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
-    if let Some(new_task) = value.strip_prefix(NEW_AUTHOR_PREFIX) {
+    let new_task = if let Some(bound) = value.strip_prefix(PROGRAMME_AUTHOR_PREFIX) {
+        let (id, task) = bound.split_once(':').ok_or_else(unavailable)?;
+        Some((Some(LocalPullRequestId::parse(id)?), task))
+    } else {
+        value.strip_prefix(NEW_AUTHOR_PREFIX).map(|task| (None, task))
+    };
+    if let Some((id, new_task)) = new_task {
         let (base_oid, title) = new_task.split_once(':').ok_or_else(unavailable)?;
         validate_oid(base_oid)?;
         if title.trim().is_empty()
@@ -191,6 +198,7 @@ pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
             return Err(unavailable());
         }
         return Ok(Some(AuthorTask::New {
+            id,
             base_oid: base_oid.to_owned(),
             title: title.to_owned(),
         }));
@@ -259,14 +267,17 @@ pub fn author_artifact(
         admin_identity: admin_identity.to_owned(),
     };
     match task {
-        AuthorTask::New { base_oid, title } => {
+        AuthorTask::New { id, base_oid, title } => {
             let Ok(head_oid) = git.head(repo_path, &identity, &base_oid) else {
                 return Ok(AuthorArtifact::Unavailable {
                     reason: AuthorArtifactUnavailableReason::WorktreeChanged,
                 });
             };
             Ok(AuthorArtifact::New {
-                id: format!("{LOCAL_PR_ID_PREFIX}{}", record.run.run_id),
+                id: match id {
+                    Some(id) => id.as_str().to_owned(),
+                    None => local_pr_id_for_run(record.run.run_id),
+                },
                 title,
                 base_oid,
                 head_oid,
@@ -289,6 +300,10 @@ pub fn author_artifact(
             })
         }
     }
+}
+
+pub(crate) fn local_pr_id_for_run(run_id: shared_types::agent_runtime::AgentRunId) -> String {
+    format!("{LOCAL_PR_ID_PREFIX}{run_id}")
 }
 
 pub async fn publish_author_run(

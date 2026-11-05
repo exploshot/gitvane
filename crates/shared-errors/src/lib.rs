@@ -238,8 +238,6 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
-    #[error("programme refused: {reason}")]
-    Programme { reason: ProgrammeRejection },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: &'static str },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -287,6 +285,8 @@ pub enum Error {
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
+    #[error("programme refused: {reason}")]
+    Programme { reason: ProgrammeRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]

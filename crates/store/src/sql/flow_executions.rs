@@ -19,7 +19,7 @@ pub const FLOW_EXECUTION_PAGE_SIZE: usize = 16;
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = flow_executions)]
-struct ExecutionRow {
+pub(crate) struct ExecutionRow {
     id: String,
     flow_id: String,
     created_at_ms: i64,
@@ -46,7 +46,7 @@ fn execution_json(execution: &FlowExecution) -> Result<String> {
     Ok(json)
 }
 
-fn decode_execution(row: ExecutionRow) -> Result<FlowExecution> {
+pub(crate) fn decode_execution(row: ExecutionRow) -> Result<FlowExecution> {
     if row.execution_json.len() > MAX_EXECUTION_JSON_BYTES {
         return Err(rejected(FlowRejection::Size));
     }
@@ -69,6 +69,9 @@ pub fn create_flow_execution(
     execution: &FlowExecution,
 ) -> Result<FlowExecution> {
     let record = get_flow(connection, &execution.flow_id)?;
+    if record.summary.archived {
+        return Err(rejected(FlowRejection::Checkpoint));
+    }
     if !record.versions.iter().any(|version| {
         version.number == execution.version && version.definition == execution.definition
     }) {
@@ -184,6 +187,16 @@ pub fn update_flow_execution(
     execution: &FlowExecution,
     expected_revision: u64,
 ) -> Result<FlowExecution> {
+    write_transaction(connection, EXECUTION_UPDATE_OPERATION, EXECUTION_TABLE, |connection| {
+        update_flow_execution_in_transaction(connection, execution, expected_revision)
+    })
+}
+
+pub(crate) fn update_flow_execution_in_transaction(
+    connection: &mut SqliteConnection,
+    execution: &FlowExecution,
+    expected_revision: u64,
+) -> Result<FlowExecution> {
     let prior = get_flow_execution(connection, &execution.id)?;
     if prior.flow_id != execution.flow_id
         || prior.created_at_ms != execution.created_at_ms
@@ -210,30 +223,28 @@ pub fn update_flow_execution(
         i64::try_from(execution.revision).map_err(|_| rejected(FlowRejection::SimulationLimit))?;
     let expected =
         i64::try_from(expected_revision).map_err(|_| rejected(FlowRejection::SimulationLimit))?;
-    write_transaction(connection, EXECUTION_UPDATE_OPERATION, EXECUTION_TABLE, |connection| {
-        let changed = diesel::update(
-            flow_executions::table
-                .filter(flow_executions::id.eq(&execution.id))
-                .filter(flow_executions::revision.eq(expected)),
-        )
-        .set((flow_executions::revision.eq(revision), flow_executions::execution_json.eq(&json)))
-        .execute(connection)
-        .map_err(sql_err(EXECUTION_UPDATE_OPERATION, EXECUTION_TABLE))?;
-        if changed != 1 {
-            return Err(rejected(FlowRejection::ExecutionChanged));
+    let changed = diesel::update(
+        flow_executions::table
+            .filter(flow_executions::id.eq(&execution.id))
+            .filter(flow_executions::revision.eq(expected)),
+    )
+    .set((flow_executions::revision.eq(revision), flow_executions::execution_json.eq(&json)))
+    .execute(connection)
+    .map_err(sql_err(EXECUTION_UPDATE_OPERATION, EXECUTION_TABLE))?;
+    if changed != 1 {
+        return Err(rejected(FlowRejection::ExecutionChanged));
+    }
+    for (before, after) in prior.nodes.iter().zip(&execution.nodes) {
+        for run_id in &after.agent_run_ids[before.agent_run_ids.len()..] {
+            shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+            let link = ExecutionRunRow { run_id, execution_id: &execution.id };
+            diesel::insert_into(flow_execution_agent_runs::table)
+                .values(&link)
+                .execute(connection)
+                .map_err(sql_err(EXECUTION_UPDATE_OPERATION, EXECUTION_RUN_TABLE))?;
         }
-        for (before, after) in prior.nodes.iter().zip(&execution.nodes) {
-            for run_id in &after.agent_run_ids[before.agent_run_ids.len()..] {
-                shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
-                let link = ExecutionRunRow { run_id, execution_id: &execution.id };
-                diesel::insert_into(flow_execution_agent_runs::table)
-                    .values(&link)
-                    .execute(connection)
-                    .map_err(sql_err(EXECUTION_UPDATE_OPERATION, EXECUTION_RUN_TABLE))?;
-            }
-        }
-        Ok(execution.clone())
-    })
+    }
+    Ok(execution.clone())
 }
 
 impl SqlStore {

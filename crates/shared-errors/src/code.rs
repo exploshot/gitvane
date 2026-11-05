@@ -9,12 +9,14 @@ pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
+const PROGRAMME_REPOSITORY_UNAVAILABLE_CODE: &str = "programme_repository_unavailable";
 const AGENT_ENVIRONMENT_REPOSITORY_UNAVAILABLE_CODE: &str =
     "agent_environment_repository_unavailable";
 
 pub fn is_repository_unavailable_code(code: &str) -> bool {
     code == REPOSITORY_NOT_FOUND_CODE
         || code == REPOSITORY_PATH_UNAVAILABLE_CODE
+        || code == PROGRAMME_REPOSITORY_UNAVAILABLE_CODE
         || code == AGENT_ENVIRONMENT_REPOSITORY_UNAVAILABLE_CODE
 }
 
@@ -328,6 +330,15 @@ define_error_codes! {
     Error::Flow { reason: FlowRejection::ExecutionChanged } => "flow_execution_changed", Conflict,
     Error::Flow { reason: FlowRejection::ExecutionUnavailable } => "flow_execution_unavailable", Unavailable,
     Error::Flow { reason: FlowRejection::AgentRunFailed { .. } } => "flow_agent_run_failed", Unavailable,
+    Error::Programme { reason: ProgrammeRejection::StaleRevision } => "programme_stale_revision", Conflict,
+    Error::Programme { reason: ProgrammeRejection::Stale } => "programme_stale", Conflict,
+    Error::Programme { reason: ProgrammeRejection::QuestionsOpen } => "programme_questions_open", Refused,
+    Error::Programme { reason: ProgrammeRejection::ApprovalRequired } => "programme_approval_required", Refused,
+    Error::Programme { reason: ProgrammeRejection::BuildBlocked } => "programme_build_blocked", Refused,
+    Error::Programme { reason: ProgrammeRejection::AlreadyMerged } => "programme_already_merged", Refused,
+    Error::Programme { reason: ProgrammeRejection::RepositoryUnavailable } => PROGRAMME_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
+    Error::Programme { reason: ProgrammeRejection::BuildUnavailable } => "programme_build_unavailable", Unavailable,
+    Error::Programme { reason: ProgrammeRejection::TimestampUnavailable } => "programme_timestamp_unavailable", Unavailable,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

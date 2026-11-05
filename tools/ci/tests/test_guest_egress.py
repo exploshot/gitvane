@@ -9,6 +9,7 @@ import threading
 import unittest
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 from types import SimpleNamespace
@@ -1040,43 +1041,51 @@ class GuestEgressTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'egress.sock')
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
-                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server, \
+                    ThreadPoolExecutor(max_workers=1) as host_workers:
                 listener.bind(path)
                 listener.listen(len(statuses))
                 listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
 
                 def answer():
+                    closed = []
                     for status in statuses:
                         with listener.accept()[0] as connection:
+                            connection.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
                             module.read_message(connection)
                             module.write_message(connection,
                                                  struct.pack('>HI', status, module.CHUNKED_LENGTH))
-                            module.write_message(connection, bytes((module.STREAM_END,)))
+                            self.assertEqual(connection.recv(1), b'')
+                            closed.append(status)
+                    return closed
 
-                host = threading.Thread(target=answer)
+                host = host_workers.submit(answer)
                 worker = threading.Thread(target=server.serve_forever)
-                host.start()
                 worker.start()
                 try:
                     with mock.patch.object(module, 'SOCKET_PATH', path):
                         for status in statuses:
                             client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
                                                                 timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
-                            client.request('GET', f'/openai/{account}/v1/models')
-                            response = client.getresponse()
-                            observed.append(response.status)
-                            self.assertIsNone(response.getheader('transfer-encoding'))
-                            self.assertIsNone(response.getheader('content-length'))
-                            self.assertEqual(response.read(), b'')
-                            client.close()
+                            try:
+                                client.request('GET', f'/openai/{account}/v1/models')
+                                response = client.getresponse()
+                                observed.append(response.status)
+                                self.assertIsNone(response.getheader('transfer-encoding'))
+                                self.assertIsNone(response.getheader('content-length'))
+                                self.assertEqual(response.read(), b'')
+                            finally:
+                                client.close()
                 finally:
                     server.shutdown()
                     worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
-                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    closed = host.result(timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
                 self.assertFalse(worker.is_alive())
-                self.assertFalse(host.is_alive())
+                self.assertTrue(host.done())
+        self.assertGreaterEqual(len(observed), 2)
         self.assertEqual(len(observed), len(statuses))
         self.assertEqual(observed, list(statuses))
+        self.assertEqual(closed, list(statuses))
 
     def test_model_http_bridge_reports_midstream_failure(self):
         account = '11111111-1111-1111-1111-111111111111'

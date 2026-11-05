@@ -5,6 +5,7 @@ use agents::conflict_delivery::{
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
@@ -63,35 +64,55 @@ fn bundle(content: Vec<u8>) -> ConflictAgentBundle {
     bundle_result(content).expect("sealed bundle")
 }
 
+#[derive(Serialize)]
+struct ReferenceBlob<'a> {
+    oid: &'a str,
+    mode: u32,
+    content: String,
+}
+
+#[derive(Serialize)]
+struct ReferenceStages<'a> {
+    ancestor: Option<ReferenceBlob<'a>>,
+    ours: Option<ReferenceBlob<'a>>,
+    theirs: Option<ReferenceBlob<'a>>,
+}
+
+#[derive(Serialize)]
+struct ReferencePath<'a> {
+    path: &'a str,
+    stages: ReferenceStages<'a>,
+}
+
+#[derive(Serialize)]
+struct ReferenceBundle<'a> {
+    node: &'a ConflictAgentNodeIdentity,
+    paths: Vec<ReferencePath<'a>>,
+}
+
 fn reference_serialization(bundle: &ConflictAgentBundle) -> Vec<u8> {
+    fn stage(blob: &Option<ConflictBlob>) -> Option<ReferenceBlob<'_>> {
+        blob.as_ref().map(|blob| ReferenceBlob {
+            oid: &blob.oid,
+            mode: blob.mode,
+            content: STANDARD.encode(&blob.content),
+        })
+    }
+
     let paths: Vec<_> = bundle
         .paths()
         .iter()
-        .map(|entry| {
-            let stage = |blob: &Option<ConflictBlob>| {
-                blob.as_ref().map_or(serde_json::Value::Null, |blob| {
-                    serde_json::json!({
-                        "oid": blob.oid,
-                        "mode": blob.mode,
-                        "content": STANDARD.encode(&blob.content),
-                    })
-                })
-            };
-            serde_json::json!({
-                "path": entry.path,
-                "stages": {
-                    "ancestor": stage(&entry.stages.ancestor),
-                    "ours": stage(&entry.stages.ours),
-                    "theirs": stage(&entry.stages.theirs),
-                },
-            })
+        .map(|entry| ReferencePath {
+            path: &entry.path,
+            stages: ReferenceStages {
+                ancestor: stage(&entry.stages.ancestor),
+                ours: stage(&entry.stages.ours),
+                theirs: stage(&entry.stages.theirs),
+            },
         })
         .collect();
-    serde_json::to_vec(&serde_json::json!({
-        "node": bundle.node(),
-        "paths": paths,
-    }))
-    .expect("reference serialization")
+    serde_json::to_vec(&ReferenceBundle { node: bundle.node(), paths })
+        .expect("reference serialization")
 }
 
 fn bundle_with_metadata_bytes(
@@ -128,6 +149,7 @@ fn bundle_above_the_old_stdin_limit_is_described_by_size_and_digest() {
     assert!(described.bytes > MAX_INPUT_BYTES);
     assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_BYTES);
     assert_eq!(described.bytes, expected.len());
+    assert_eq!(described.sha256, format!("{:x}", Sha256::digest(&expected)));
     assert_eq!(described.sha256.len(), SHA256_HEX_BYTES);
 }
 

@@ -41,6 +41,7 @@ const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
 const AUTHORITY_KEY: &str = "AUTHORITY";
 const JSON_ESCAPE_HEX_DIGITS: usize = 4;
 const JSON_UNICODE_ESCAPE_BYTES: usize = r"\u0000".len();
+const MAX_JSON_TEXT_ESCAPE_BYTES: usize = JSON_UNICODE_ESCAPE_BYTES * 2;
 const JSON_ESCAPE_RADIX: u32 = 16;
 const UTF16_HIGH_SURROGATE_START: u32 = 0xd800;
 const UTF16_LOW_SURROGATE_START: u32 = 0xdc00;
@@ -507,28 +508,60 @@ pub fn redact_tool_text_credentials(line: &str) -> String {
 
 #[derive(Clone, Default)]
 pub struct ToolTextCredentialPrefix {
+    literal: CredentialPrefix,
+    decoded: CredentialPrefix,
+    escape: String,
+}
+
+#[derive(Clone, Default)]
+struct CredentialPrefix {
     pending: String,
     sensitive: bool,
 }
 
-impl ToolTextCredentialPrefix {
-    pub fn observe(&mut self, bytes: &[u8]) {
+impl CredentialPrefix {
+    fn observe(&mut self, character: char) {
+        if self.sensitive || !(character.is_ascii_alphanumeric() || character == '-') {
+            return;
+        }
         let capacity = CREDENTIAL_MARKERS
             .iter()
             .chain(CREDENTIAL_FLAG_MARKERS.iter())
             .map(|marker| marker.len())
             .fold(0, usize::max)
             + "--".len();
+        self.pending.push(character);
+        if self.pending.len() > capacity {
+            self.pending.remove(0);
+        }
+        self.sensitive = is_tool_credential_key(&self.pending)
+            || credential_flag_cut(&self.pending, false).is_some();
+    }
+}
+
+impl ToolTextCredentialPrefix {
+    fn consume_escape(&mut self) {
+        if let Some(character) = self.escape.chars().next() {
+            let (decoded, consumed) = match json_text_escape(&self.escape) {
+                Some(escape) => escape,
+                None => (character, character.len_utf8()),
+            };
+            self.decoded.observe(decoded);
+            self.escape.drain(..consumed);
+        }
+    }
+
+    pub fn observe(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             if byte == b'\n' {
-                self.pending.clear();
-                self.sensitive = false;
-            } else if !self.sensitive && (byte.is_ascii_alphanumeric() || byte == b'-') {
-                self.pending.push(char::from(byte));
-                if self.pending.len() > capacity {
-                    self.pending.remove(0);
+                *self = Self::default();
+            } else if !(self.literal.sensitive || self.decoded.sensitive) {
+                let character = char::from(byte);
+                self.literal.observe(character);
+                self.escape.push(character);
+                if self.escape.len() >= MAX_JSON_TEXT_ESCAPE_BYTES {
+                    self.consume_escape();
                 }
-                self.sensitive = tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
             }
         }
     }
@@ -537,7 +570,10 @@ impl ToolTextCredentialPrefix {
         let mut probe = self.clone();
         let end = remainder.iter().take_while(|byte| **byte != b'\n').count();
         probe.observe(&remainder[..end]);
-        probe.sensitive
+        while !probe.escape.is_empty() {
+            probe.consume_escape();
+        }
+        probe.literal.sensitive || probe.decoded.sensitive
     }
 }
 

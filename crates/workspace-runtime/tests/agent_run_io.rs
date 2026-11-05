@@ -3052,3 +3052,75 @@ async fn cli_stderr_tail_masks_credentials_when_their_prefix_was_evicted() {
     assert!(!tail.as_str().contains(CREDENTIAL_SUFFIX));
     assert!(tail.as_str().ends_with(DECISIVE_STDERR));
 }
+
+async fn assert_escaped_stderr_prefix_eviction_redacted(credential_prefix: &str) {
+    use workspace_runtime::agent_runs::validate_runner_output_with_stderr_for_test;
+
+    const CREDENTIAL_SUFFIX: &str = "sensitive-credential-suffix";
+    const DECISIVE_STDERR: &str = "model transport closed";
+
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        assert!(credential_prefix.len() < MAX_AGENT_RUN_TEXT_BYTES);
+        let prefix = format!(
+            "{credential_prefix}{}",
+            "x".repeat(MAX_AGENT_RUN_TEXT_BYTES - credential_prefix.len())
+        );
+        let suffix = format!(
+            "{}{CREDENTIAL_SUFFIX}\"}}\n{DECISIVE_STDERR}\n",
+            "x".repeat(credential_prefix.len())
+        );
+        assert!(suffix.len() > credential_prefix.len());
+        let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+        sender
+            .send(stderr_frame(FIRST_SEQUENCE, prefix.as_bytes()))
+            .await
+            .expect("escaped credential prefix");
+        sender
+            .send(stderr_frame(SECOND_SEQUENCE, suffix.as_bytes()))
+            .await
+            .expect("escaped credential suffix and failure");
+        sender
+            .send(SessionEvent::Exited {
+                sequence: THIRD_SEQUENCE,
+                outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+            })
+            .await
+            .expect("failed exit");
+        let mut stream = handle.take_output().await.expect("output stream");
+        let (output, tail) =
+            validate_runner_output_with_stderr_for_test(handle.run_id(), &mut stream)
+                .await
+                .expect("failed output and tail");
+        assert_eq!(output.terminal(), RunTerminal::Failed);
+        assert!(!output.text().as_str().is_empty());
+        assert!(!output.text().as_str().contains(CREDENTIAL_SUFFIX));
+        let tail = tail.expect("stderr tail");
+        assert!(tail.as_str().contains(shared_types::agent_tooling::TOOL_TEXT_REDACTION));
+        assert!(!tail.as_str().contains(CREDENTIAL_SUFFIX));
+        assert!(tail.as_str().ends_with(DECISIVE_STDERR));
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn cli_stderr_tail_masks_evicted_json_escaped_credential_key() {
+    assert_escaped_stderr_prefix_eviction_redacted(r#"{"\u0074oken":""#).await;
+}
+
+#[tokio::test]
+async fn cli_stderr_tail_masks_evicted_fully_escaped_credential_key() {
+    const CREDENTIAL_KEY: &str = "Authorization";
+    let escaped_key: String = CREDENTIAL_KEY
+        .chars()
+        .map(|character| format!("\\u{:04x}", u32::from(character)))
+        .collect();
+    assert_escaped_stderr_prefix_eviction_redacted(&format!(r#"{{"{escaped_key}":""#)).await;
+}
+
+#[tokio::test]
+async fn cli_stderr_tail_masks_evicted_escaped_key_with_long_separators() {
+    let separators = "_".repeat(shared_types::agent_runtime::MAX_CLI_EXIT_DIAGNOSTIC_BYTES);
+    assert_escaped_stderr_prefix_eviction_redacted(&format!(r#"{{"\u0074{separators}oken":""#))
+        .await;
+}

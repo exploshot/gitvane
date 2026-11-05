@@ -30,33 +30,47 @@ fn now_ms() -> Result<i64> {
 }
 
 fn successful_programme_build(execution: &FlowExecution) -> bool {
-    let mut built = false;
-    for node in &execution.definition.nodes {
-        let outcome = match node.kind {
-            FlowNodeType::AgentsRun => flow_execution::OUTCOME_COMPLETED,
-            FlowNodeType::AgentsReview => flow_execution::OUTCOME_ACCEPTED,
-            FlowNodeType::DeliveryHarvest => flow_execution::OUTCOME_COMPLETED,
-            FlowNodeType::DeliveryIntegrate => flow_execution::OUTCOME_PASSED,
-            _ => continue,
+    let latest_stage_event = |kind| {
+        execution.events.iter().rev().find(|event| {
+            execution
+                .definition
+                .nodes
+                .iter()
+                .any(|node| node.id == event.node_id && node.kind == kind)
+        })
+    };
+    let Some(author) = latest_stage_event(FlowNodeType::AgentsRun) else {
+        return false;
+    };
+    if author.state != FlowNodeState::Completed
+        || author.outcome.as_deref() != Some(flow_execution::OUTCOME_COMPLETED)
+    {
+        return false;
+    }
+    for (kind, outcome) in [
+        (FlowNodeType::AgentsReview, flow_execution::OUTCOME_ACCEPTED),
+        (FlowNodeType::DeliveryHarvest, flow_execution::OUTCOME_COMPLETED),
+        (FlowNodeType::DeliveryIntegrate, flow_execution::OUTCOME_PASSED),
+    ] {
+        let Some(event) = latest_stage_event(kind) else {
+            continue;
         };
-        if node.kind == FlowNodeType::DeliveryIntegrate
-            && node.id == execution.current_node_id
+        if event.sequence < author.sequence {
+            continue;
+        }
+        if kind == FlowNodeType::DeliveryIntegrate
+            && event.node_id == execution.current_node_id
             && flow_execution::delivery_approved(execution)
         {
             continue;
         }
-        let Some(event) = execution.events.iter().rev().find(|event| event.node_id == node.id)
-        else {
-            continue;
-        };
         if !matches!(event.state, FlowNodeState::Completed | FlowNodeState::Waiting)
             || event.outcome.as_deref() != Some(outcome)
         {
             return false;
         }
-        built |= node.kind == FlowNodeType::AgentsRun;
     }
-    built
+    true
 }
 
 fn programme_status(execution: &FlowExecution) -> ProgrammePrStatus {

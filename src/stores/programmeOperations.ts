@@ -81,6 +81,14 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
         throw new ProgrammeApiError({ code: 'flow_execution_unavailable',
           message: failure?.outcome ?? PROGRAMME_COPY.failure, refusal: failure?.refusal })
       }
+      if (execution.state === 'completed') {
+        const current = await showProgramme(request.programmeId)
+        const pr = current.prs.find(candidate => candidate.id === request.prId)
+        const buildSucceeded = pr?.status === 'ready-merge' || pr?.status === 'merged'
+        if (current.programme.id !== request.programmeId || !buildSucceeded) {
+          throw new ProgrammeApiError({ code: 'flow_agent_run_failed', message: PROGRAMME_COPY.failure })
+        }
+      }
       if (execution.state === 'stopped') tasks.abandon(task)
       else tasks.settle(task)
       return execution

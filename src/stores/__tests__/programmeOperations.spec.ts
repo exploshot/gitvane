@@ -32,6 +32,9 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.resetAllMocks()
   setActivePinia(createPinia())
+  const snapshot = programmeSnapshot()
+  snapshot.prs[0]!.status = 'ready-merge'
+  api.showProgramme.mockResolvedValue(snapshot)
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -139,6 +142,72 @@ it('publishes an unavailable execution to Message centre and fails its Backgroun
   expect(messages[0]).toMatchObject({ severity: 'error', text: 'Build admission refused',
     failure: { code: 'flow_execution_unavailable' } })
   expect(useToastStore().items).toHaveLength(0)
+})
+
+it('publishes a completed cleanup after a failed author to Message centre', async () => {
+  const execution = programmeExecution()
+  execution.events.push({ sequence: 1, nodeId: 'author', state: 'completed', outcome: 'failed',
+    attempt: 1, atMs: 1 })
+  execution.events.push({ sequence: 2, nodeId: 'cleanup', state: 'completed', outcome: 'cleanup',
+    attempt: 1, atMs: 2 })
+  api.startProgrammeBuild.mockResolvedValue(execution)
+  const snapshot = programmeSnapshot()
+  snapshot.prs[0]!.status = 'needs-fix'
+  api.showProgramme.mockResolvedValue(snapshot)
+  const background = useBackgroundTasksStore()
+  const fail = vi.spyOn(background, 'fail')
+  const settle = vi.spyOn(background, 'settle')
+
+  const started = useProgrammeOperationsStore().start(request)
+  expect(background.tasks).toHaveLength(1)
+  await expect(started).rejects.toThrow('Programme build failed')
+  expect(api.showProgramme).toHaveBeenCalledWith('programme-1')
+  expect(fail).toHaveBeenCalledTimes(1)
+  expect(settle).not.toHaveBeenCalled()
+  expect(background.failures).toHaveLength(1)
+  expect(background.failures[0]?.message).toBe('Programme build failed')
+  expect(background.tasks).toHaveLength(0)
+  const messages = useMessagesStore().items
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ severity: 'error', text: 'Programme build failed',
+    failure: { code: 'flow_agent_run_failed' } })
+})
+
+it('settles a recovered build despite an earlier failed author attempt', async () => {
+  const execution = programmeExecution()
+  execution.events.push({ sequence: 1, nodeId: 'author', state: 'completed', outcome: 'failed',
+    attempt: 1, atMs: 1 })
+  execution.events.push({ sequence: 2, nodeId: 'alternate-author', state: 'completed', outcome: 'completed',
+    attempt: 1, atMs: 2 })
+  execution.events.push({ sequence: 3, nodeId: 'cleanup', state: 'completed', outcome: 'cleanup',
+    attempt: 1, atMs: 3 })
+  api.startProgrammeBuild.mockResolvedValue(execution)
+  const background = useBackgroundTasksStore()
+  const fail = vi.spyOn(background, 'fail')
+  const settle = vi.spyOn(background, 'settle')
+
+  const started = useProgrammeOperationsStore().start(request)
+  expect(background.tasks).toHaveLength(1)
+  await expect(started).resolves.toEqual(execution)
+  expect(api.showProgramme).toHaveBeenCalledWith('programme-1')
+  expect(settle).toHaveBeenCalledTimes(1)
+  expect(fail).not.toHaveBeenCalled()
+  expect(background.failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+})
+
+it('fails a completed build when the approved PR is absent from the authoritative snapshot', async () => {
+  api.startProgrammeBuild.mockResolvedValue(programmeExecution())
+  const snapshot = programmeSnapshot()
+  snapshot.prs = []
+  api.showProgramme.mockResolvedValue(snapshot)
+
+  const background = useBackgroundTasksStore()
+  const started = useProgrammeOperationsStore().start(request)
+  expect(background.tasks).toHaveLength(1)
+  await expect(started).rejects.toThrow('Programme build failed')
+  expect(background.failures).toHaveLength(1)
+  expect(useMessagesStore().items).toHaveLength(1)
 })
 
 it('loads the authoritative snapshot together with approval-state IPC results', async () => {

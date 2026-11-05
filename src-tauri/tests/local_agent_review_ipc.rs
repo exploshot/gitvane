@@ -46,6 +46,7 @@ impl LocalReviewer for RevokingReviewer {
 struct CancellationFailureReviewer {
     identity: Option<String>,
     run_id: Mutex<Option<shared_types::agent_runtime::AgentRunId>>,
+    cleanup_failure: bool,
 }
 
 impl LocalReviewer for CancellationFailureReviewer {
@@ -58,8 +59,13 @@ impl LocalReviewer for CancellationFailureReviewer {
             if let Some(identity) = &self.identity {
                 assert!(remove_repository_grant(identity)?);
             }
-            Err(Error::AgentRun {
+            let error = Error::AgentRun {
                 reason: AgentRunError::StopUnconfirmed { run_id: request.run_id.to_hex() },
+            };
+            Err(if self.cleanup_failure {
+                error.with_cleanup(Error::AgentRun { reason: AgentRunError::Persistence })
+            } else {
+                error
             })
         })
     }
@@ -185,7 +191,7 @@ async fn grant_revoked_during_review_blocks_post_review_read_and_report_save() {
     assert_eq!(saved.len(), 1);
 }
 
-async fn assert_review_cancellation_error_preserved(revoke_grant: bool) {
+async fn assert_review_cancellation_error_preserved(revoke_grant: bool, cleanup_failure: bool) {
     let repository_directory = tempfile::tempdir().expect("repository directory");
     let canonical = repository_directory.path().canonicalize().expect("canonical repository");
     let repository = Repository::init(&canonical).expect("repository");
@@ -219,6 +225,7 @@ async fn assert_review_cancellation_error_preserved(revoke_grant: bool) {
     let reviewer = CancellationFailureReviewer {
         identity: revoke_grant.then_some(identity_text.clone()),
         run_id: Mutex::new(None),
+        cleanup_failure,
     };
     let error = start_admitted_local_agent_review(&reviewer, store, request)
         .await
@@ -226,6 +233,23 @@ async fn assert_review_cancellation_error_preserved(revoke_grant: bool) {
     let submitted = reviewer.run_id.lock().expect("run ID").expect("submitted review");
     assert_eq!(error.code, IpcErrorCode::AgentRunStopUnconfirmed);
     assert!(error.message.contains(&submitted.to_hex()));
+    let source = error.source.as_deref().expect("retained cancellation error");
+    assert!(matches!(
+        source.root_cause(),
+        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id } }
+            if run_id == &submitted.to_hex()
+    ));
+    assert_eq!(source.cleanup().is_some(), cleanup_failure);
+    if let Some(cleanup) = source.cleanup() {
+        assert!(matches!(cleanup, Error::AgentRun { reason: AgentRunError::Persistence }));
+    }
+    assert_eq!(error.message, source.to_string());
+    let serialized = serde_json::to_value(&error).expect("serialized cancellation error");
+    assert_eq!(
+        serialized["code"],
+        serde_json::to_value(IpcErrorCode::AgentRunStopUnconfirmed).expect("serialized error code")
+    );
+    assert_eq!(serialized["message"], error.message);
     if !revoke_grant {
         assert!(remove_repository_grant(&identity_text).expect("remove grant"));
     }
@@ -233,10 +257,12 @@ async fn assert_review_cancellation_error_preserved(revoke_grant: bool) {
 
 #[tokio::test]
 async fn review_cancellation_failure_preserves_run_id() {
-    assert_review_cancellation_error_preserved(false).await;
+    assert_review_cancellation_error_preserved(false, false).await;
+    assert_review_cancellation_error_preserved(false, true).await;
 }
 
 #[tokio::test]
 async fn review_cancellation_failure_survives_revoked_grant() {
-    assert_review_cancellation_error_preserved(true).await;
+    assert_review_cancellation_error_preserved(true, false).await;
+    assert_review_cancellation_error_preserved(true, true).await;
 }

@@ -31,6 +31,7 @@ mod open;
 mod pool_history_retention;
 mod presets;
 pub mod programme;
+mod programme_flow_executions;
 pub mod provider_account_teams;
 pub mod pull_request_cache;
 pub mod pull_request_inbox;

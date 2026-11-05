@@ -24,7 +24,7 @@ const GRANT_LABEL: &str = "settings fixture";
 const PRIVATE_MODE: u32 = 0o700;
 const MIN_REPOSITORY_KEYS: usize = 2;
 
-struct Fixture {
+pub(crate) struct Fixture {
     repository: common::Fixture,
     runtime: tempfile::TempDir,
     _host_data: tempfile::TempDir,
@@ -39,7 +39,7 @@ impl Drop for Fixture {
     }
 }
 
-async fn fixture() -> Fixture {
+pub(crate) async fn fixture() -> Fixture {
     let repository = common::repository();
     let runtime = tempfile::tempdir().expect("runtime");
     std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_MODE))
@@ -91,7 +91,7 @@ async fn fixture() -> Fixture {
     Fixture { repository, runtime, _host_data: host_data, host_store, client_data, server: serving }
 }
 
-async fn call(fixture: &Fixture, daemon: bool, args: &[&str]) -> Value {
+pub(crate) async fn call(fixture: &Fixture, daemon: bool, args: &[&str]) -> Value {
     let mut selection = if daemon {
         vec![
             "--repo",

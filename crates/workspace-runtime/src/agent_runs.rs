@@ -5883,12 +5883,8 @@ impl RunServices {
                 None => break,
             }
         }
-        let output = history.run_output_text(run_id).await?;
-        let has_output = output.is_some();
-        let mut text = match output {
-            Some(output) => output,
-            None => String::new(),
-        };
+        let mut text = history.run_output_text(run_id).await?;
+        let has_output = text.is_some();
         for artifact in candidates.into_iter().flatten() {
             let duplicate_stderr = has_output && artifact.kind == stderr_kind;
             if artifact.size_bytes > u64::from(RUN_OUTPUT_ARTIFACT_READ_BYTES) {
@@ -5901,15 +5897,18 @@ impl RunServices {
             }
             let cause = String::from_utf8(chunk.bytes).map_err(|_| persistence())?;
             if !cause.is_empty() && !duplicate_stderr {
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
+                match text.as_mut() {
+                    Some(text) => {
+                        if !text.is_empty() && !text.ends_with('\n') {
+                            text.push('\n');
+                        }
+                        text.push_str(&cause);
+                    }
+                    None => text = Some(cause),
                 }
-                text.push_str(&cause);
             }
         }
-        if text.is_empty() {
-            return Err(no_output());
-        }
+        let text = text.filter(|text| !text.is_empty()).ok_or_else(no_output)?;
         let output = bounded_failed_output(run_id, text.as_bytes(), &[], 0, true, false, false)?;
         let terminal = match run.state {
             RunState::Completed => RunTerminal::Completed,

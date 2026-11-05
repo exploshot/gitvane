@@ -7369,6 +7369,15 @@ async fn blocked_guest_reads_all_retained_causes_in_order() {
         .expect("blocked before stop");
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
+    services.forget_output_slot_for_test(running.run_id).await;
+    assert!(
+        history.run_output_text(running.run_id).await.expect("retained output lookup").is_none()
+    );
+    assert!(matches!(
+        services.read_validated_output(running.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NoOutput { run_id } })
+            if run_id == running.run_id.to_hex()
+    ));
     for (kind, bytes) in [
         ("cli-stderr-tail", GUEST_STDERR_OUTPUT),
         ("relay-transport-cause", RETAINED_TRANSPORT_CAUSE),
@@ -7385,7 +7394,6 @@ async fn blocked_guest_reads_all_retained_causes_in_order() {
             .await
             .expect("retained cause artifact");
     }
-    services.forget_output_slot_for_test(running.run_id).await;
     let output = services.read_validated_output(running.run_id).await.expect("retained causes");
     assert_eq!(
         output.text().as_str(),

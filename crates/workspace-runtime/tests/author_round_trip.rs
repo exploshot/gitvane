@@ -381,11 +381,9 @@ impl MicroVmBackendHandle for CompletedGuest {
     }
 
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
-        self.events
-            .lock()
-            .expect("events")
-            .take()
-            .ok_or(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        self.events.lock().expect("events").take().ok_or(Error::invalid_agent_run(
+            shared_errors::InvalidRequestSite::DirectOutputUnavailable,
+        ))
     }
 
     fn cancel(&self) {}
@@ -2195,6 +2193,9 @@ async fn failed_author_cancels_concurrent_authors_inner(
             }
             let ids = run_ids.lock().expect("run IDs").clone();
             assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
+            let cancelling_id = ids[FLOW_FAILURE_AUTHOR_COUNT - FIRST_FLOW_AUTHOR_ORDINAL];
+            let pending = services.get(cancelling_id).await.expect("starting author state");
+            assert_eq!(pending.state, RunState::Preparing);
             let completed_path = if complete_second {
                 let completed_id = ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
                 let changes = services.state_notifications_for_test();
@@ -2220,13 +2221,12 @@ async fn failed_author_cancels_concurrent_authors_inner(
             } else {
                 None
             };
-            let cancelling_id = ids[FLOW_FAILURE_AUTHOR_COUNT - FIRST_FLOW_AUTHOR_ORDINAL];
-            let pending = services.get(cancelling_id).await.expect("starting author state");
-            assert_eq!(pending.state, RunState::Preparing);
             control_requests
                 .wait_for(|requests| requests.contains(&cancelling_id))
                 .await
                 .expect("stale author cancellation");
+            let pending = services.get(cancelling_id).await.expect("blocked author state");
+            assert_eq!(pending.state, RunState::Preparing);
             release_third_start.notify_one();
             cancellation_gate.reached.notified().await;
             let cancelling = services.get(cancelling_id).await.expect("cancelling author state");

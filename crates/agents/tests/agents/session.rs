@@ -2477,6 +2477,7 @@ struct FakeBackend {
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    probe_lost: Arc<AtomicBool>,
     defer_exit_monitor: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
@@ -2588,6 +2589,7 @@ impl SessionBackend for FakeBackend {
             console_fails: Arc::clone(&self.console_fails),
             in_process_vm_active: Arc::clone(&self.in_process_vm_active),
             early_exit: Arc::clone(&self.early_exit),
+            probe_lost: Arc::clone(&self.probe_lost),
             defer_exit_monitor: Arc::clone(&self.defer_exit_monitor),
             exit_notify: Arc::clone(&self.exit_notify),
             doorbell_requests: Arc::clone(&self.doorbell_requests),
@@ -2647,6 +2649,7 @@ struct FakeDriver {
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    probe_lost: Arc<AtomicBool>,
     defer_exit_monitor: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -2677,7 +2680,7 @@ impl BackendDriver for FakeDriver {
     }
 
     fn probe_liveness(&self) -> Result<bool> {
-        Ok(!self.early_exit.load(Ordering::Acquire))
+        Ok(!self.early_exit.load(Ordering::Acquire) && !self.probe_lost.load(Ordering::Acquire))
     }
 
     fn share_binding(&self) -> ShareBinding {
@@ -4003,6 +4006,7 @@ struct Fixture {
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    probe_lost: Arc<AtomicBool>,
     defer_exit_monitor: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     exchange_active: Arc<AtomicBool>,
@@ -4247,6 +4251,7 @@ impl Fixture {
         let console_fails = Arc::new(AtomicBool::new(false));
         let in_process_vm_active = Arc::new(AtomicBool::new(false));
         let early_exit = Arc::new(AtomicBool::new(false));
+        let probe_lost = Arc::new(AtomicBool::new(false));
         let defer_exit_monitor = Arc::new(AtomicBool::new(false));
         let exit_notify = Arc::new(Notify::new());
         let exchange_active = Arc::new(AtomicBool::new(false));
@@ -4262,6 +4267,7 @@ impl Fixture {
             console_fails: Arc::clone(&console_fails),
             in_process_vm_active: Arc::clone(&in_process_vm_active),
             early_exit: Arc::clone(&early_exit),
+            probe_lost: Arc::clone(&probe_lost),
             defer_exit_monitor: Arc::clone(&defer_exit_monitor),
             exit_notify: Arc::clone(&exit_notify),
             launch_gate: Arc::clone(&launch_gate),
@@ -4352,6 +4358,7 @@ impl Fixture {
             console_fails,
             in_process_vm_active,
             early_exit,
+            probe_lost,
             defer_exit_monitor,
             exit_notify,
             exchange_active,
@@ -7994,6 +8001,23 @@ async fn host_mcp_write_completes_while_guest_read_is_pending() {
 
 #[tokio::test]
 async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() {
+    let fixture = Fixture::new(None);
+    let probe_lost = Arc::clone(&fixture.probe_lost);
+    let (session, events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let handle = session
+        .into_run_handle(events, RunAttempt::new(STOP_SCAN_RUN_ATTEMPT))
+        .expect("run handle");
+    assert_eq!(handle.inspect_micro_vm().await.expect("live probe"), RunnerLiveness::Alive);
+    probe_lost.store(true, Ordering::Release);
+    assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
+    assert_eq!(handle.inspect_micro_vm().await.expect("exit probe"), RunnerLiveness::Unknown);
+    assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
+    handle.stop_micro_vm().await.expect("stop");
+}
+
+#[tokio::test]
+async fn micro_vm_inspection_probes_exit_while_monitor_is_deferred() {
     let fixture = Fixture::new(None);
     let early_exit = Arc::clone(&fixture.early_exit);
     let defer_exit_monitor = Arc::clone(&fixture.defer_exit_monitor);

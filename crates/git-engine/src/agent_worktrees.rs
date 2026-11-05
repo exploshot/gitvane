@@ -11,7 +11,7 @@ use git2::{
     AttrCheckFlags, AttrValue, ErrorCode, Oid, Repository, Signature, build::CheckoutBuilder,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use shared_types::{AgentRunId, WorktreeId};
 
 use crate::repository::git_err;
@@ -1095,7 +1095,7 @@ fn open_marker(
 }
 
 fn invalid_request() -> Error {
-    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+    Error::invalid_agent_run(InvalidRequestSite::AgentWorktreeRequest)
 }
 
 fn changed(run_id: AgentRunId) -> Error {

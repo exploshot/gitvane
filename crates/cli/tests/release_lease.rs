@@ -28,10 +28,26 @@ const ROLLBACK_LOCK_WINDOW: Duration = Duration::from_millis(100);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
 const OCCUPIED_FD_TEST_CHILD: &str = "GITVANE_OCCUPIED_FD_TEST_CHILD";
 const OCCUPIED_FD_PATH_ENV: &str = "GITVANE_OCCUPIED_FD_PATH";
+const HELPER_STUB: &str = concat!("#!", "/bin/sh\nexit 0\n");
+
+fn install_native_launcher(root: &Path) -> PathBuf {
+    let source = root.join("source");
+    let destination = root.join("bin");
+    fs::create_dir(&source).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_gv"), source.join(EXECUTABLE_NAME)).unwrap();
+    let helper = source.join(HELPER_NAME);
+    fs::write(&helper, HELPER_STUB).unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci/install_cli.py");
+    let output =
+        Command::new("python3").arg(installer).arg(&source).arg(&destination).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    destination.join(RELEASES_NAME)
+}
+
 const FORKED_RELEASE_TEST_CHILD: &str = "GITVANE_FORKED_RELEASE_TEST_CHILD";
 #[cfg(target_os = "linux")]
 const FORKED_INSTALL_TEST_CHILD: &str = "GITVANE_FORKED_INSTALL_TEST_CHILD";
-const LAUNCH_MARKER: &str = "current-release";
 
 fn retry_executable_file_busy<T>(
     mut attempt: impl FnMut() -> std::io::Result<T>,
@@ -48,6 +64,8 @@ fn retry_executable_file_busy<T>(
         }
     }
 }
+
+const LAUNCH_MARKER: &str = "current-release";
 
 fn create_managed_layout(releases: &Path, target: &str) {
     fs::create_dir_all(releases).unwrap();
@@ -67,7 +85,6 @@ fn try_exclusive(release: &Path) -> bool {
         Err(_) => false,
     }
 }
-
 fn fork_with_inherited_fds() -> (libc::pid_t, OwnedFd) {
     let mut ready = [0; 2];
     let mut finish = [0; 2];
@@ -92,7 +109,6 @@ fn fork_with_inherited_fds() -> (libc::pid_t, OwnedFd) {
     assert_eq!(unsafe { libc::close(ready[0]) }, 0);
     (child, unsafe { OwnedFd::from_raw_fd(finish[1]) })
 }
-
 fn release_forked_fd_holder(child: libc::pid_t, finish: OwnedFd) {
     assert_eq!(unsafe { libc::write(finish.as_raw_fd(), b"1".as_ptr().cast(), 1) }, 1);
     drop(finish);
@@ -101,7 +117,6 @@ fn release_forked_fd_holder(child: libc::pid_t, finish: OwnedFd) {
     assert!(libc::WIFEXITED(status));
     assert_eq!(libc::WEXITSTATUS(status), 0);
 }
-
 fn create_cloexec_pipe(pipe: &mut [i32; 2]) {
     #[cfg(target_os = "linux")]
     assert_eq!(unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
@@ -177,7 +192,6 @@ fn dropped_release_unlocks_fd_inherited_by_forked_child() {
     release_forked_fd_holder(child, finish);
     assert!(released);
 }
-
 #[test]
 fn missing_release_directory_is_a_typed_error() {
     let root = tempfile::tempdir().unwrap();
@@ -314,16 +328,13 @@ fn launcher_preserves_occupied_fd_63() {
 #[test]
 fn native_launcher_runs_without_python_on_path() {
     let root = tempfile::tempdir().unwrap();
-    let releases = root.path().join(".gv-releases");
-    let current = releases.join("build");
-    std::fs::create_dir_all(&current).unwrap();
-    std::fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
-    let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
-    std::fs::copy(executable, releases.join("launcher")).unwrap();
-    std::fs::copy(executable, current.join("gv")).unwrap();
-    std::os::unix::fs::symlink("build", releases.join("current")).unwrap();
+    let releases = install_native_launcher(root.path());
     let output = retry_executable_file_busy(|| {
-        Command::new(releases.join("launcher")).arg("--help").env("PATH", "/nonexistent").output()
+        Command::new(releases.join(LAUNCHER_NAME))
+            .arg("--help")
+            .env("GITVANE_DATA_DIR", root.path().join("data"))
+            .env("PATH", "/nonexistent")
+            .output()
     })
     .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -366,7 +377,6 @@ fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }
-
 #[test]
 fn directory_without_install_lock_is_not_a_managed_release() {
     let root = tempfile::tempdir().unwrap();
@@ -388,7 +398,6 @@ fn directory_without_install_lock_is_not_a_managed_release() {
         .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
     assert!(resolve_running_executable(&retired).is_err());
 }
-
 #[test]
 fn managed_launcher_without_current_fails_closed() {
     let root = tempfile::tempdir().unwrap();
@@ -404,7 +413,6 @@ fn managed_launcher_without_current_fails_closed() {
     assert!(launch_current(&launcher).is_err());
     assert!(hold_release(&executable).is_err());
 }
-
 #[test]
 fn launcher_waits_for_rollback_to_restore_current() {
     let root = tempfile::tempdir().unwrap();
@@ -435,25 +443,23 @@ fn launcher_waits_for_rollback_to_restore_current() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }
-
 #[test]
 fn native_launcher_accepts_relative_and_nested_current_targets() {
     let root = tempfile::tempdir().unwrap();
-    let releases = root.path().join(RELEASES_NAME);
+    let releases = install_native_launcher(root.path());
+    let original = releases.join(fs::read_link(releases.join(CURRENT_NAME)).unwrap());
     let release = releases.join("nested").join("build");
-    fs::create_dir_all(&release).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
-    let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
-    fs::copy(executable, releases.join(LAUNCHER_NAME)).unwrap();
-    fs::copy(executable, release.join(EXECUTABLE_NAME)).unwrap();
+    fs::create_dir(release.parent().unwrap()).unwrap();
+    fs::rename(original, &release).unwrap();
     for target in ["./nested/build", "nested/build"] {
         let current = releases.join(CURRENT_NAME);
-        if current.exists() {
-            fs::remove_file(&current).unwrap();
-        }
+        fs::remove_file(&current).unwrap();
         std::os::unix::fs::symlink(target, &current).unwrap();
         let output = retry_executable_file_busy(|| {
-            Command::new(releases.join(LAUNCHER_NAME)).arg("--help").output()
+            Command::new(releases.join(LAUNCHER_NAME))
+                .arg("--help")
+                .env("GITVANE_DATA_DIR", root.path().join("data"))
+                .output()
         })
         .unwrap();
         assert!(output.status.success(), "{target}: {}", String::from_utf8_lossy(&output.stderr));

@@ -79,7 +79,14 @@ fn conflict_bundle_cannot_be_attached_to_a_non_conflict_run() {
         IsolationClass::MicroVm,
         input,
     );
-    assert!(request.is_err());
+    assert!(matches!(
+        request,
+        Err(shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::InvalidRequest {
+                site: shared_errors::InvalidRequestSite::ConflictBundleKindMismatch
+            }
+        })
+    ));
 }
 
 #[test]

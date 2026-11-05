@@ -1,4 +1,6 @@
 pub mod account_registry;
+mod merge_recovery;
+pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 
 pub use account_registry::{
     ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
@@ -44,6 +46,7 @@ pub use microvm::{
 };
 mod agent_worktree_lease;
 pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};
+pub mod cli_artifact;
 pub mod daemon_artifact;
 pub mod daemon_bootstrap;
 pub mod daemon_probe;

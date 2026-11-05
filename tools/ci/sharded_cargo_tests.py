@@ -11,10 +11,10 @@ import sys
 import tempfile
 
 import lane_population
+import rust_test_runner
 
 
 SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
-TEST_EXEC = Path(__file__).with_name('rust_test_exec.py')
 WORKSPACE_ARGS = ('--locked', '--workspace', '--no-fail-fast')
 LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
               'lease-test-support', '--test', 'workspace_runtime_integration',
@@ -425,9 +425,7 @@ def run_binary(binary, names, unprivileged, shard_env=None):
             command.append('--test-threads=1')
         command.extend(('--logfile', str(logfile)))
         if unprivileged:
-            command = ['runuser', '-u', os.environ['RUST_TEST_USER'], '--', 'env',
-                       *(f'{name}={value}' for name, value in shard_env.items()),
-                       sys.executable, str(TEST_EXEC), *command]
+            command = rust_test_runner.unprivileged_command(command, shard_env)
         key = f'{binary["package"]}/{binary["target"]}'
         try:
             result = subprocess.run(command, cwd=binary['cwd'], env=environment,

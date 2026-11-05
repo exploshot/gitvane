@@ -15,6 +15,7 @@ use agents::{
     MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
+use shared_errors::microvm::{GuestTaskProtocolViolation, GuestTaskReadField};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::{CliSessionId, MAX_CLI_SESSION_ID_BYTES};
@@ -486,7 +487,10 @@ fn completion_decoder_enforces_output_updates_and_keeps_terminal() {
         protocol.decode_event(&[2, b'b']),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::OutputFrames {
+                kind: GUEST_STDERR_KIND,
+                ..
+            }),
         })
     ));
     let mut terminal = GuestTaskProtocol::with_output_updates(TEST_OUTPUT_UPDATES).expect("limit");
@@ -591,6 +595,166 @@ const GUEST_TRUNCATED_KIND: u8 = 4;
 const GUEST_EXIT_FRAME: [u8; 6] = [3, 0, 0, 0, 0, 0];
 const SMALL_FRAME_BYTES: usize = 1;
 const OVERFLOW_BYTES: u64 = 1;
+const UNKNOWN_EVENT_KIND: u8 = u8::MAX;
+const INVALID_EXIT_RESIDUE: u8 = 2;
+const EXIT_RESIDUE_OFFSET: usize = GUEST_EXIT_FRAME.len() - 1;
+
+#[test]
+fn silent_task_ack_exit_and_eof_complete_without_output() -> shared_errors::Result<()> {
+    let mut stream = Cursor::new(length_prefixed(&[b"ACK1".to_vec(), GUEST_EXIT_FRAME.to_vec()]));
+    let mut protocol = GuestTaskProtocol::new();
+    protocol.acknowledge(&mut stream)?;
+    let deadline = Instant::now() + TEST_WINDOW;
+    assert!(matches!(
+        protocol.next(&mut stream, deadline)?,
+        (SessionEvent::Exited { sequence: 1, outcome: GuestExit::Code { code: 0 } }, false)
+    ));
+    agents::microvm::task_protocol::await_close(&mut stream, deadline)?;
+    Ok(())
+}
+
+#[test]
+fn guest_cleanup_marker_names_failure_after_valid_exit() -> Result<(), Box<dyn std::error::Error>> {
+    let marker = u8::try_from(guest_define("TASK_CLEANUP_FAILURE_MARKER"))?;
+    let mut bytes = length_prefixed(&[GUEST_EXIT_FRAME.to_vec()]);
+    bytes.push(marker);
+    let mut stream = Cursor::new(bytes);
+    let deadline = Instant::now() + TEST_WINDOW;
+    let mut protocol = GuestTaskProtocol::new();
+    assert!(matches!(protocol.next(&mut stream, deadline)?, (SessionEvent::Exited { .. }, false)));
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut stream, deadline),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(
+                GuestTaskProtocolViolation::CleanupFailed { marker: observed }
+            ),
+        }) if observed == marker
+    ));
+    Ok(())
+}
+
+#[test]
+fn unknown_trailing_byte_retains_its_value() {
+    let mut stream = Cursor::new([UNKNOWN_EVENT_KIND]);
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut stream, Instant::now() + TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::TrailingByte {
+                observed: UNKNOWN_EVENT_KIND
+            }),
+        })
+    ));
+}
+
+#[test]
+fn unknown_task_event_retains_rejected_kind() {
+    assert!(matches!(
+        GuestTaskProtocol::new().decode_event(&[UNKNOWN_EVENT_KIND]),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::UnknownKind {
+                kind: UNKNOWN_EVENT_KIND
+            }),
+        })
+    ));
+}
+
+#[test]
+fn empty_stdout_frame_names_kind_and_length() {
+    assert!(matches!(
+        GuestTaskProtocol::new().decode_event(&[GUEST_STDOUT_KIND]),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::EventLength {
+                kind: Some(GUEST_STDOUT_KIND),
+                observed: 1,
+            }),
+        })
+    ));
+}
+
+#[test]
+fn invalid_exit_residue_names_rejected_field() {
+    let mut frame = GUEST_EXIT_FRAME;
+    frame[EXIT_RESIDUE_OFFSET] = INVALID_EXIT_RESIDUE;
+    assert!(matches!(
+        GuestTaskProtocol::new().decode_event(&frame),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::ExitResidue {
+                observed: INVALID_EXIT_RESIDUE
+            }),
+        })
+    ));
+}
+
+#[test]
+fn zero_task_frame_length_names_rejected_prefix() {
+    let mut stream = Cursor::new(0_u32.to_be_bytes());
+    assert!(matches!(
+        GuestTaskProtocol::new().next(&mut stream, Instant::now() + TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::FrameLength {
+                observed: 0,
+                ..
+            }),
+        })
+    ));
+}
+
+#[test]
+fn task_read_failure_names_prefix_and_after_exit_fields() {
+    struct FailedRead;
+    impl Read for FailedRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::from_raw_os_error(libc::ECONNRESET))
+        }
+    }
+    let deadline = Instant::now() + TEST_WINDOW;
+    assert!(matches!(
+        GuestTaskProtocol::new().next(&mut FailedRead, deadline),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::Read {
+                field: GuestTaskReadField::FrameLength,
+                os_error: Some(libc::ECONNRESET),
+            }),
+        })
+    ));
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut FailedRead, deadline),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::Read {
+                field: GuestTaskReadField::AfterExit,
+                os_error: Some(libc::ECONNRESET),
+            }),
+        })
+    ));
+}
+
+#[test]
+fn genuine_invalid_argument_read_after_exit_stays_a_typed_refusal() {
+    struct InvalidRead;
+    impl Read for InvalidRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::from_raw_os_error(libc::EINVAL))
+        }
+    }
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut InvalidRead, Instant::now() + TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::Read {
+                field: GuestTaskReadField::AfterExit,
+                os_error: Some(libc::EINVAL),
+            }),
+        })
+    ));
+}
 
 fn guest_define(name: &str) -> usize {
     let prefix = format!("#define {name} ");
@@ -709,7 +873,10 @@ fn output_over_the_byte_cap_is_truncated_and_refused() {
         over_bytes.decode_event(&output_frame(GUEST_STDERR_KIND, SMALL_FRAME_BYTES)),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::OutputBytes {
+                kind: GUEST_STDERR_KIND,
+                limit: MAX_OUTPUT_BYTES
+            }),
         })
     ));
     let mut over_frames =
@@ -723,7 +890,10 @@ fn output_over_the_byte_cap_is_truncated_and_refused() {
         over_frames.decode_event(&output_frame(GUEST_STDOUT_KIND, SMALL_FRAME_BYTES)),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::OutputFrames {
+                kind: GUEST_STDOUT_KIND,
+                ..
+            }),
         })
     ));
 }

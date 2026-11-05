@@ -1,4 +1,6 @@
 mod branch_integration;
+mod merge_recovery;
+pub use merge_recovery::MergeRecoveryRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
@@ -25,7 +27,8 @@ pub use agent_tooling::{
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, MicroVmFailureCause, MicroVmRefusal,
+    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, HostFailureCause, HostFailureSource,
+    HostFileType, HostMetadata, HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal,
     MicroVmSessionId, MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
@@ -273,7 +276,9 @@ pub enum Error {
         session_id: MicroVmSessionId,
         cause: Option<MicroVmFailureCause>,
     },
-    #[error("microVM teardown failed for session {session_id}")]
+    #[error("host rejection: {cause:?}")]
+    MicroVmHostRejected { cause: Box<HostFailureCause> },
+    #[error("microVM teardown failed for session {session_id}: {residue:?}")]
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },
@@ -479,6 +484,9 @@ pub enum Error {
     )]
     MergeConflict { head_oid: String },
 
+    #[error("merge recovery refused: {reason}")]
+    MergeRecovery { reason: MergeRecoveryRejection },
+
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
 
@@ -518,9 +526,19 @@ pub enum Error {
     Migration { version_found: u32, version_expected: u32 },
 
     #[error(
-        "gv is older than the database schema (found version {version_found}, expected {version_expected})"
+        "binary is incompatible with the database schema (database schema {version_found}, binary-supported schema {version_expected}); drain active work, deploy compatible gv and gitvane-daemon binaries, then restart the daemon; do not downgrade the database"
     )]
     PeerDatabaseNewer { version_found: u32, version_expected: u32 },
+
+    #[error(
+        "gv/client {client_version}; daemon {daemon_version}; database schema {version_found}; supported schema {version_expected}. Drain active work; deploy compatible gv + gitvane-daemon; restart daemon. Do not downgrade DB."
+    )]
+    DaemonDatabaseNewer {
+        client_version: String,
+        daemon_version: String,
+        version_found: u32,
+        version_expected: u32,
+    },
 
     #[error("provider '{provider}' request failed: {detail}")]
     Provider { provider: String, detail: String },
@@ -940,7 +958,7 @@ pub enum Error {
     #[error("stash operation refused: {reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
-    // see NGG-193: a rollback attempted after another failure also failed;
+    // see NGG-193
     #[error(
         "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"
     )]

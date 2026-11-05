@@ -1,7 +1,7 @@
 use shared_errors::{Error, FlowRejection, ProgrammeRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::{
-    FlowExecution, FlowExecutionState, FlowNodeState, FlowNodeType, FlowPackage,
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeState, FlowNodeType, FlowPackage,
 };
 use shared_types::programme::{ProgrammeApprovalState, ProgrammePrStatus};
 use std::collections::HashMap;
@@ -12,10 +12,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 #[cfg(feature = "test-support")]
 use tokio::sync::Notify;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::flow_execution::{self, FlowNodeRunner, FlowProgress};
+use crate::flow_remote::FlowOperation;
 use crate::flows;
+
+const REMOTE_FLOW_DISCONNECTED: &str = "remote flow admission receiver disconnected";
+const REMOTE_FLOW_FAILED: &str = "remote flow execution failed";
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -126,8 +130,26 @@ fn programme_revision(store: &store::SqlStore, package: &FlowPackage) -> Result<
 pub struct FlowService {
     store: Arc<store::SqlStore>,
     runner: Arc<dyn FlowNodeRunner>,
+    admission: Option<Arc<RemoteAdmission>>,
     #[cfg(feature = "test-support")]
     checkpoint_barrier: Option<Arc<FlowCheckpointBarrier>>,
+}
+
+struct RemoteAdmission {
+    sender: Mutex<Option<oneshot::Sender<Result<FlowExecution>>>>,
+}
+
+impl RemoteAdmission {
+    fn complete(&self, result: Result<FlowExecution>) -> Result<()> {
+        let sender =
+            self.sender.lock().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?.take();
+        if let Some(sender) = sender
+            && sender.send(result).is_err()
+        {
+            tracing::debug!("{REMOTE_FLOW_DISCONNECTED}");
+        }
+        Ok(())
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -212,6 +234,7 @@ struct StoreProgress {
     cancellation: watch::Receiver<bool>,
     runner: Arc<dyn FlowNodeRunner>,
     repository_path: String,
+    admission: Option<Arc<RemoteAdmission>>,
 }
 
 impl StoreProgress {
@@ -221,6 +244,7 @@ impl StoreProgress {
         driver: &DriverGuard,
         runner: Arc<dyn FlowNodeRunner>,
         repository_path: String,
+        admission: Option<Arc<RemoteAdmission>>,
     ) -> Self {
         Self {
             store,
@@ -228,13 +252,14 @@ impl StoreProgress {
             cancellation: driver.driver.cancellation.subscribe(),
             runner,
             repository_path,
+            admission,
         }
     }
 }
 
 impl FlowProgress for StoreProgress {
     fn cancel_requested(&self) -> bool {
-        *self.cancellation.borrow()
+        *self.cancellation.borrow() || self.runner.cancel_requested()
     }
 
     fn ensure_active(&self) -> Result<()> {
@@ -247,14 +272,19 @@ impl FlowProgress for StoreProgress {
     fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
             let mut cancellation = self.cancellation.clone();
-            loop {
-                let requested = *cancellation.borrow_and_update();
-                if requested {
-                    break;
-                }
-                if cancellation.changed().await.is_err() {
-                    break;
-                }
+            tokio::select! {
+                _ = self.runner.revoked() => {}
+                _ = async {
+                    loop {
+                        let requested = *cancellation.borrow_and_update();
+                        if requested {
+                            break;
+                        }
+                        if cancellation.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                } => {}
             }
         })
     }
@@ -268,6 +298,9 @@ impl FlowProgress for StoreProgress {
             self.ensure_active()?;
             persist_execution(&self.store, execution.clone(), *revision).await?;
             *revision = execution.revision;
+            if let Some(admission) = &self.admission {
+                admission.complete(Ok(execution.clone()))?;
+            }
             Ok(())
         })
     }
@@ -278,9 +311,86 @@ impl FlowService {
         Self {
             store,
             runner,
+            admission: None,
             #[cfg(feature = "test-support")]
             checkpoint_barrier: None,
         }
+    }
+
+    async fn detached(&self, operation: FlowOperation) -> Result<FlowExecution> {
+        let (sender, receiver) = oneshot::channel();
+        let admission = Arc::new(RemoteAdmission { sender: Mutex::new(Some(sender)) });
+        let service = Self {
+            store: Arc::clone(&self.store),
+            runner: Arc::clone(&self.runner),
+            admission: Some(Arc::clone(&admission)),
+            #[cfg(feature = "test-support")]
+            checkpoint_barrier: self.checkpoint_barrier.clone(),
+        };
+        tokio::spawn(async move {
+            let result = match operation {
+                FlowOperation::Start { flow_id, version, package, definition } => {
+                    service.start_with_definition(flow_id, version, package, definition).await
+                }
+                FlowOperation::Approve { id, expected_revision } => {
+                    service.approve(id, expected_revision).await
+                }
+                FlowOperation::Reject { id, expected_revision } => {
+                    service.reject(id, expected_revision).await
+                }
+                FlowOperation::Resume { id, expected_revision } => {
+                    service.resume(id, expected_revision).await
+                }
+                FlowOperation::Stop { id, expected_revision } => {
+                    service.stop(id, expected_revision).await
+                }
+                _ => Err(rejected(FlowRejection::Checkpoint)),
+            };
+            if let Err(error) = &result {
+                tracing::error!(%error, "{REMOTE_FLOW_FAILED}");
+            }
+            if let Err(error) = admission.complete(result) {
+                tracing::error!(%error, "{REMOTE_FLOW_FAILED}");
+            }
+        });
+        receiver.await.map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?
+    }
+
+    pub async fn start_remote(
+        &self,
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+        definition: Option<Box<FlowDefinition>>,
+    ) -> Result<FlowExecution> {
+        self.detached(FlowOperation::Start { flow_id, version, package, definition }).await
+    }
+
+    pub async fn approve_remote(
+        &self,
+        id: String,
+        expected_revision: u64,
+    ) -> Result<FlowExecution> {
+        self.detached(FlowOperation::Approve { id, expected_revision }).await
+    }
+
+    pub async fn reject_remote(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        self.detached(FlowOperation::Reject { id, expected_revision }).await
+    }
+
+    pub async fn resume_remote(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        self.detached(FlowOperation::Resume { id, expected_revision }).await
+    }
+
+    pub async fn stop_remote(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        self.detached(FlowOperation::Stop { id, expected_revision }).await
+    }
+
+    fn publish_admission(&self, execution: &FlowExecution) -> Result<()> {
+        if let Some(admission) = &self.admission {
+            admission.complete(Ok(execution.clone()))?;
+        }
+        Ok(())
     }
 
     #[cfg(feature = "test-support")]
@@ -326,13 +436,13 @@ impl FlowService {
         }
     }
 
-    async fn unavailable_execution(&self, id: String) -> Result<FlowExecution> {
+    async fn unavailable_execution(&self, id: String, cause: &Error) -> Result<FlowExecution> {
         let mut execution = self.store.get_flow_execution(id).await?;
         if execution.state == FlowExecutionState::Unavailable {
             return Ok(execution);
         }
         let expected_revision = execution.revision;
-        flow_execution::unavailable(&mut execution, now_ms()?)?;
+        flow_execution::unavailable_because(&mut execution, cause, now_ms()?)?;
         persist_execution(&self.store, execution, expected_revision).await
     }
 
@@ -343,12 +453,36 @@ impl FlowService {
     ) -> Result<FlowExecution> {
         match driven {
             Ok(()) => Ok(execution),
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
-                self.unavailable_execution(execution.id).await
+            Err(
+                error
+                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
+            ) => self.unavailable_execution(execution.id, &error).await,
+            Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
+                if self.runner.cancel_requested() {
+                    return self.unavailable_execution(execution.id, &error).await;
+                }
+                match self.runner.admit_repository(&execution.package.repository_path) {
+                    Ok(()) => Err(rejected(FlowRejection::ExecutionChanged)),
+                    Err(
+                        cause @ (Error::RepositoryPathUnavailable { .. }
+                        | Error::RepositoryNotFound { .. }
+                        | Error::RepositoryNotInSession { .. }
+                        | Error::RemoteGrantRevoked),
+                    ) => self.unavailable_execution(execution.id, &cause).await,
+                    Err(error) => Err(error),
+                }
             }
-            Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => Err(error),
+            Err(error) if self.admission.is_some() => {
+                tracing::error!(%error, execution_id = %execution.id, "{REMOTE_FLOW_FAILED}");
+                let persisted = self.store.get_flow_execution(execution.id).await?;
+                if persisted.state == FlowExecutionState::Running {
+                    self.unavailable_execution(persisted.id, &error).await
+                } else {
+                    Err(error)
+                }
+            }
             Err(error) => {
-                self.unavailable_execution(execution.id).await?;
+                self.unavailable_execution(execution.id, &error).await?;
                 Err(error)
             }
         }
@@ -360,6 +494,28 @@ impl FlowService {
         version: u32,
         package: FlowPackage,
     ) -> Result<FlowExecution> {
+        self.start_with_definition(flow_id, version, package, None).await
+    }
+
+    async fn start_with_definition(
+        &self,
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+        definition: Option<Box<FlowDefinition>>,
+    ) -> Result<FlowExecution> {
+        if definition.as_ref().is_some_and(|definition| definition.id != flow_id) {
+            return Err(rejected(FlowRejection::Identity));
+        }
+        if version == flows::BUILTIN_FLOW_VERSION
+            && definition.as_ref().is_some_and(|definition| {
+                definition.id == flows::BUILTIN_FLOW_ID
+                    && definition.as_ref() != &flows::built_in_definition()
+            })
+        {
+            return Err(rejected(FlowRejection::ExecutionChanged));
+        }
+        self.store.ensure_schema_compatible().await?;
         reconcile_running(self.store.as_ref()).await?;
         if let Some(gate) = &package.programme_approval {
             reconcile_programme_builds(self.store.as_ref(), &gate.programme_id).await?;
@@ -371,35 +527,53 @@ impl FlowService {
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,
             Err(error) => return Err(error),
         };
-        flows::ensure_builtin(self.store.as_ref()).await?;
-        let record = self.store.get_flow(flow_id).await?;
-        if record.summary.archived {
-            return Err(rejected(FlowRejection::Checkpoint));
-        }
-        let pinned = record
-            .versions
-            .into_iter()
-            .find(|entry| entry.number == version)
-            .ok_or_else(|| rejected(FlowRejection::VersionNotFound))?;
+        let synchronize = definition.is_some();
+        let definition = match definition {
+            Some(definition) => *definition,
+            None => {
+                flows::ensure_builtin(self.store.as_ref()).await?;
+                let record = self.store.get_flow(flow_id).await?;
+                if record.summary.archived {
+                    return Err(rejected(FlowRejection::Checkpoint));
+                }
+                record
+                    .versions
+                    .into_iter()
+                    .find(|entry| entry.number == version)
+                    .ok_or_else(|| rejected(FlowRejection::VersionNotFound))?
+                    .definition
+            }
+        };
         let id = AgentRunId::generate()?.to_hex();
         let lock = self
             .store
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
         let mut driver = register_driver(&id, lock)?;
-        let mut execution =
-            flow_execution::start(id, version, pinned.definition, package, now_ms()?)?;
+        let mut execution = flow_execution::start(id, version, definition, package, now_ms()?)?;
+        if repository_missing {
+            flow_execution::unavailable(&mut execution, now_ms()?)?;
+        }
         execution = match expected_programme_revision {
             Some(revision) => {
-                self.store.create_programme_flow_execution(execution, revision).await?
+                self.store
+                    .admit_programme_flow_execution(
+                        execution,
+                        revision,
+                        synchronize,
+                        flows::validate,
+                    )
+                    .await?
             }
-            None => self.store.create_flow_execution(execution).await?,
+            None => {
+                self.store.admit_flow_execution(execution, synchronize, flows::validate).await?
+            }
         };
         driver.driver.publish(&execution)?;
+        self.publish_admission(&execution)?;
         if repository_missing {
-            let expected_revision = execution.revision;
-            flow_execution::unavailable(&mut execution, now_ms()?)?;
-            return persist_execution(&self.store, execution, expected_revision).await;
+            driver.acknowledge(&Ok(()));
+            return Ok(execution);
         }
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
@@ -407,6 +581,7 @@ impl FlowService {
             &driver,
             Arc::clone(&self.runner),
             execution.package.repository_path.clone(),
+            self.admission.clone(),
         );
         let driven = flow_execution::drive_with_progress(
             self.runner.as_ref(),
@@ -449,7 +624,8 @@ impl FlowService {
         ) {
             return Err(rejected(FlowRejection::Checkpoint));
         }
-        let mut claimed = execution.clone();
+        let previous_state = execution.state;
+        let mut claimed = execution;
         let review_decided = claimed.state == FlowExecutionState::WaitingReview;
         if review_decided {
             flow_execution::decide_review(&mut claimed, approved, now_ms()?)?;
@@ -460,7 +636,7 @@ impl FlowService {
                 flow_execution::record_delivery_approval(&mut claimed, now_ms()?)?;
             }
             claimed.state = FlowExecutionState::Running;
-            if execution.state == FlowExecutionState::WaitingGateRetry {
+            if previous_state == FlowExecutionState::WaitingGateRetry {
                 claimed.revision = claimed
                     .revision
                     .checked_add(1)
@@ -469,16 +645,11 @@ impl FlowService {
             claimed.updated_at_ms = now_ms()?;
         }
         persist_execution(&self.store, claimed.clone(), expected_revision).await?;
-        let mut continued = claimed.clone();
-        continued.state = execution.state;
-        Ok((
-            if review_decided || claimed.state == FlowExecutionState::Rejected {
-                claimed
-            } else {
-                continued
-            },
-            review_decided,
-        ))
+        self.publish_admission(&claimed)?;
+        if !review_decided && claimed.state != FlowExecutionState::Rejected {
+            claimed.state = previous_state;
+        }
+        Ok((claimed, review_decided))
     }
 
     async fn lock_checkpoint_driver(
@@ -593,8 +764,11 @@ impl FlowService {
         }
         match self.runner.admit_repository(&pending.package.repository_path) {
             Ok(()) => {}
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
-                return self.unavailable_execution(id).await;
+            Err(
+                error
+                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
+            ) => {
+                return self.unavailable_execution(id, &error).await;
             }
             Err(error) => return Err(error),
         }
@@ -606,6 +780,7 @@ impl FlowService {
             &driver,
             Arc::clone(&self.runner),
             execution.package.repository_path.clone(),
+            self.admission.clone(),
         );
         let driven = if review_decided {
             flow_execution::drive_with_progress(
@@ -644,6 +819,7 @@ impl FlowService {
             &driver,
             Arc::clone(&self.runner),
             execution.package.repository_path.clone(),
+            self.admission.clone(),
         );
         let driven = if execution.state == FlowExecutionState::Rejected {
             Ok(())
@@ -681,6 +857,9 @@ impl FlowService {
                         | FlowExecutionState::Stopped
                 ) {
                     return Err(rejected(FlowRejection::Checkpoint));
+                }
+                if *driver.cancellation.borrow() {
+                    return Err(rejected(FlowRejection::ExecutionChanged));
                 }
                 driver.cancellation.send_replace(true);
             }
@@ -758,8 +937,11 @@ impl FlowService {
         }
         match self.runner.admit_repository(&execution.package.repository_path) {
             Ok(()) => {}
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
-                return self.unavailable_execution(execution.id).await;
+            Err(
+                error
+                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
+            ) => {
+                return self.unavailable_execution(execution.id, &error).await;
             }
             Err(error) => return Err(error),
         }
@@ -769,6 +951,7 @@ impl FlowService {
             &driver,
             Arc::clone(&self.runner),
             execution.package.repository_path.clone(),
+            self.admission.clone(),
         );
         let driven = flow_execution::resume_with_progress(
             self.runner.as_ref(),
@@ -875,6 +1058,7 @@ pub async fn list_flow_executions(
     store: &store::SqlStore,
     flow_id: String,
 ) -> Result<Vec<FlowExecution>> {
+    store.get_flow(flow_id.clone()).await?;
     reconcile_running(store).await?;
     store.list_flow_executions(flow_id).await
 }

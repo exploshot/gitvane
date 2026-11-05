@@ -379,8 +379,8 @@ fn approved_rule_answer_can_withdraw_and_reapprove_without_the_decision() {
         withdrawn.pr_content_hash.as_deref().expect("withdrawn PR hash"),
     )
     .expect("reapprove without withdrawn question");
-    assert_eq!(approved.approval.decision_ids.len(), 1);
-    assert_eq!(reapproved.approval.decision_ids.len(), 0);
+    assert_eq!(approved.approval.decisions.len(), 1);
+    assert_eq!(reapproved.approval.decisions.len(), 0);
     let ready = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(approval_state(&ready, PR_ID).expect("state"), ProgrammeApprovalState::Approved);
     let queued = queued_builds(&ready).expect("reapproved queue");
@@ -490,7 +490,7 @@ fn stale_revision_and_question_hash_refuse_without_writing() {
     };
     assert!(matches!(
         answer_question(&store, request.clone(), "reviewer", 11),
-        Err(Error::Programme { reason: ProgrammeRejection::StaleRevision })
+        Err(Error::ProgrammeRevisionStale { .. })
     ));
     let mut wrong_hash = request;
     wrong_hash.expected_revision = asked.revision;

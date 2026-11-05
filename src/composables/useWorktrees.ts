@@ -7,6 +7,7 @@ import { visibleRecoveryText } from '@/utils/visibleRepositoryText'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, MergeCleanupRecoveryOutcome, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
+  'programme_rejected',
   'flow_version', 'flow_identity', 'flow_limits', 'flow_size', 'flow_node_id',
   'flow_node_shape', 'flow_settings', 'flow_trigger', 'flow_worker',
   'flow_unknown_node', 'flow_unknown_outcome', 'flow_duplicate_outcome',
@@ -18,7 +19,7 @@ export const IPC_ERROR_CODES = [
   'programme_approval_required', 'programme_build_blocked', 'programme_dependency_cycle',
   'programme_cross_repository_stack', 'programme_invalid_dependency', 'programme_already_merged',
   'programme_repository_unavailable', 'programme_build_unavailable', 'programme_timestamp_unavailable',
-  'programme_pr_key_ambiguous', 'programme_question_not_found', 'programme_stale_revision',
+  'programme_pr_key_ambiguous', 'programme_question_not_found',
   'programme_stale_question_hash', 'programme_invalid_question', 'programme_invalid_option',
   'programme_invalid_state', 'programme_agent_suggestions_disabled', 'programme_duplicate_question',
   'programme_random_unavailable', 'programme_invalid_clock', 'programme_revision_stale',
@@ -35,7 +36,7 @@ export const IPC_ERROR_CODES = [
   'agent_tooling_model_rejected', 'agent_tooling_model_unavailable', 'agent_tooling_limit_exceeded', 'agent_tooling_protocol_rejected',
   'agent_tooling_stream_rejected', 'agent_tooling_server_activation_rejected',
   'agent_tooling_server_launch_rejected',
-  'microvm_refused', 'microvm_guest_layer_unavailable', 'microvm_guest_image_missing', 'microvm_user_layer_base_incompatible',
+  'microvm_refused', 'microvm_host_rejected', 'microvm_guest_layer_unavailable', 'microvm_guest_image_missing', 'microvm_user_layer_base_incompatible',
   'microvm_guest_layer_in_use', 'microvm_guest_base_view_in_use', 'microvm_egress_socket_stalled',
   'microvm_egress_dns_timed_out', 'microvm_failed', 'microvm_teardown',
   'feedback_attachment_invalid', 'feedback_attachment_limit', 'feedback_unsupported', 'feedback_log_unavailable', 'feedback_snapshot_failed',
@@ -83,7 +84,7 @@ export const IPC_ERROR_CODES = [
   'agent_run_invalid_transition', 'agent_run_revision_conflict',
   'agent_run_already_admitted',
   'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_limit_attempts_exhausted', 'agent_run_isolation_unavailable', 'agent_run_filtered_worktree_unavailable', 'agent_run_lease_occupied',
-  'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_stop_unconfirmed',
+  'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_failed', 'agent_run_stop_unconfirmed',
   'agent_run_persistence', 'agent_run_random_unavailable', 'agent_run_session_unavailable',
   'agent_run_host_busy', 'agent_run_host_starting', 'agent_run_host_unavailable',
   'agent_run_account_credential_unavailable',
@@ -97,8 +98,7 @@ export const IPC_ERROR_CODES = [
   'model_provider_login_unavailable', 'review_analysis_stale', 'signing',
 ] as const satisfies readonly IpcErrorCode[]
 
-// NGG-221: fails typecheck the moment a Rust IpcErrorCode variant
-// (src-tauri/src/error.rs) has no matching entry above.
+// NGG-221
 type MissingIpcErrorCode = Exclude<IpcErrorCode, typeof IPC_ERROR_CODES[number]>
 const ipcErrorCodesAreExhaustive: MissingIpcErrorCode extends never ? true : never = true
 void ipcErrorCodesAreExhaustive
@@ -134,8 +134,7 @@ export type WorktreeConfirmation = {
 
 const AGENT_LEASE_STATUSES = ['active', 'expired', 'broken', 'ownerClosed', 'draining'] as const satisfies readonly AgentLeaseStatus[]
 
-// NGG-243: fails typecheck the moment a Rust AgentLeaseStatus variant
-// (crates/shared-types/src/agent_worktree_lease.rs) has no matching entry above.
+// NGG-243
 type MissingAgentLeaseStatus = Exclude<AgentLeaseStatus, typeof AGENT_LEASE_STATUSES[number]>
 const agentLeaseStatusesAreExhaustive: MissingAgentLeaseStatus extends never ? true : never = true
 void agentLeaseStatusesAreExhaustive

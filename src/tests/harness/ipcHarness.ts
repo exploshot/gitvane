@@ -211,6 +211,9 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   replyLocalReviewThread: notFixtured('replyLocalReviewThread'),
   resolveLocalReviewThread: notFixtured('resolveLocalReviewThread'),
   listLocalReviewThreads: notFixtured('listLocalReviewThreads'),
+  putLocalCheckDefinition: notFixtured('putLocalCheckDefinition'),
+  listLocalCheckDefinitions: notFixtured('listLocalCheckDefinitions'),
+  removeLocalCheckDefinition: notFixtured('removeLocalCheckDefinition'),
   runLocalChecks: notFixtured('runLocalChecks'),
   getLatestLocalCheckRun: notFixtured('getLatestLocalCheckRun'),
   getProviderReview: notFixtured('getProviderReview'),
@@ -318,6 +321,11 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   amendCommit: notFixtured('amendCommit'),
   resetBranch: notFixtured('resetBranch'),
   revertCommit: notFixtured('revertCommit'),
+  cherryPickCommits: notFixtured('cherryPickCommits'),
+  continueCherryPick: notFixtured('continueCherryPick'),
+  abortCherryPick: notFixtured('abortCherryPick'),
+  skipCherryPick: notFixtured('skipCherryPick'),
+  cherryPickInProgress: vi.fn(async () => ({ status: 'ok' as const, data: false })),
   applyHistoryEdit: notFixtured('applyHistoryEdit'),
   purgeHistory: notFixtured('purgeHistory'),
   undoHistoryPurge: notFixtured('undoHistoryPurge'),
@@ -476,7 +484,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
 }
 
 // NGG-62
-export const KNOWN_COMMAND_COUNT_FLOOR = 20
+export const KNOWN_COMMAND_COUNT_FLOOR = 400
 
 export function buildIpcCommands(overrides: Partial<CommandFixtures> = {}): CommandFixtures {
   return { ...DEFAULT_FIXTURES, ...overrides }

@@ -630,8 +630,12 @@ def compile_snapshot(arguments):
 
         if needs_clean:
             clean = ['cargo', 'clean', '--target-dir', str(target), *selectors]
+            package_names = {
+                f"{package['name']}@{package['version']}": package['name']
+                for package in local_packages
+            }
             for package in packages_to_clean:
-                clean.extend(['-p', package])
+                clean.extend(['-p', package_names[package]])
             trace('cleanup_start')
             subprocess.run(clean, check=True)
             trace('cleanup_done')

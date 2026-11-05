@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::path::Path;
 
 use diesel::prelude::*;
@@ -9,11 +8,12 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::programme::{
-    Programme, ProgrammeApproval, ProgrammeBuildWindow, ProgrammeCiStatus, ProgrammeDecision,
-    ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption, ProgrammeQuestionSource,
-    ProgrammeQuestionState, ProgrammeReadMark, ProgrammeRepositoryState, ProgrammeSize,
-    ProgrammeSnapshot, ProgrammeStep, ProgrammeVerifyCheck, ProviderPrIdentity,
+    Programme, ProgrammeApproval, ProgrammeApprovedDecision, ProgrammeBuildWindow,
+    ProgrammeCiStatus, ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind,
+    ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion,
+    ProgrammeQuestionOption, ProgrammeQuestionSource, ProgrammeQuestionState, ProgrammeReadMark,
+    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
+    ProgrammeVerifyCheck, ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
@@ -45,12 +45,7 @@ const MAX_WEEKDAY: i32 = 6;
 const CLOCK_FIELD_BYTES: usize = 2;
 const HOURS_PER_DAY: u8 = 24;
 const MINUTES_PER_HOUR: u8 = 60;
-const HEAD_FILE: &str = "HEAD";
-const CONFIG_FILE: &str = "config";
-const OBJECTS_DIRECTORY: &str = "objects";
-const REFS_DIRECTORY: &str = "refs";
-const COMMON_DIRECTORY_FILE: &str = "commondir";
-const MAX_COMMON_DIRECTORY_BYTES: u64 = 4_096;
+const INVALIDATED_APPROVAL_PREFIX: &str = "invalidated:";
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = programme)]
@@ -107,6 +102,7 @@ struct DependencyRow {
     to_pr_id: String,
     kind: String,
     evidence: Option<String>,
+    id: String,
 }
 
 #[derive(Queryable, Selectable, Insertable)]
@@ -124,42 +120,6 @@ struct QuestionRow {
     source: String,
     rule_id: Option<String>,
     state: String,
-}
-
-fn question_source_text(source: ProgrammeQuestionSource) -> &'static str {
-    match source {
-        ProgrammeQuestionSource::Rule => "rule",
-        ProgrammeQuestionSource::Manual => "manual",
-        ProgrammeQuestionSource::Agent => "agent",
-    }
-}
-
-fn question_source_from(source: &str) -> Result<ProgrammeQuestionSource> {
-    match source {
-        "rule" => Ok(ProgrammeQuestionSource::Rule),
-        "manual" => Ok(ProgrammeQuestionSource::Manual),
-        "agent" => Ok(ProgrammeQuestionSource::Agent),
-        _ => Err(invalid()),
-    }
-}
-
-fn question_state_text(state: ProgrammeQuestionState) -> &'static str {
-    match state {
-        ProgrammeQuestionState::Open => "open",
-        ProgrammeQuestionState::Suggested => "suggested",
-        ProgrammeQuestionState::Answered => "answered",
-        ProgrammeQuestionState::Withdrawn => "withdrawn",
-    }
-}
-
-fn question_state_from(state: &str) -> Result<ProgrammeQuestionState> {
-    match state {
-        "open" => Ok(ProgrammeQuestionState::Open),
-        "suggested" => Ok(ProgrammeQuestionState::Suggested),
-        "answered" => Ok(ProgrammeQuestionState::Answered),
-        "withdrawn" => Ok(ProgrammeQuestionState::Withdrawn),
-        _ => Err(invalid()),
-    }
 }
 
 #[derive(Queryable, Selectable, Insertable)]
@@ -180,7 +140,7 @@ struct ApprovalRow {
     approved_content_hash: String,
     approved_by: String,
     approved_at_ms: i64,
-    decision_ids_json: String,
+    decisions_json: String,
 }
 
 #[derive(Queryable, Selectable, Insertable)]
@@ -205,6 +165,25 @@ struct BuildWindowRow {
 
 fn invalid() -> Error {
     Error::Validation { reason: INVALID.to_owned() }
+}
+
+fn rejected(reason: ProgrammeRejection) -> Error {
+    Error::Programme { reason }
+}
+
+fn repository_state(path: Option<&str>) -> ProgrammeRepositoryState {
+    match path {
+        None => {
+            ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing }
+        }
+        Some(path) if !Path::new(path).is_absolute() => ProgrammeRepositoryState::Unavailable {
+            reason: RepositoryUnavailableReason::InvalidRepository,
+        },
+        Some(path) => match git_engine::git_directory_unavailable_reason(Path::new(path)) {
+            None => ProgrammeRepositoryState::Available,
+            Some(reason) => ProgrammeRepositoryState::Unavailable { reason },
+        },
+    }
 }
 
 fn invalid_dependency() -> Error {
@@ -348,11 +327,22 @@ pub fn pr_content_hash(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Stri
         .filter(|dependency| dependency.from_pr_id == pr.id || dependency.to_pr_id == pr.id)
         .collect();
     dependencies.sort_by(|left, right| {
-        (&left.from_pr_id, &left.to_pr_id, dependency_text(left.kind)).cmp(&(
-            &right.from_pr_id,
-            &right.to_pr_id,
-            dependency_text(right.kind),
-        ))
+        (
+            &left.from_pr_id,
+            &left.to_pr_id,
+            dependency_text(left.kind),
+            left.evidence.is_none(),
+            &left.evidence,
+            &left.id,
+        )
+            .cmp(&(
+                &right.from_pr_id,
+                &right.to_pr_id,
+                dependency_text(right.kind),
+                right.evidence.is_none(),
+                &right.evidence,
+                &right.id,
+            ))
     });
     dependencies.dedup_by(|left, right| {
         left.from_pr_id == right.from_pr_id
@@ -464,53 +454,6 @@ fn local_clock_ok(value: &str) -> bool {
         && minutes.parse::<u8>().is_ok_and(|minute| minute < MINUTES_PER_HOUR)
 }
 
-fn repository_io_reason(error: std::io::Error) -> RepositoryUnavailableReason {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => RepositoryUnavailableReason::Missing,
-        std::io::ErrorKind::PermissionDenied => RepositoryUnavailableReason::PermissionDenied,
-        _ => RepositoryUnavailableReason::InvalidRepository,
-    }
-}
-
-fn repository_marker(
-    path: &Path,
-    directory: bool,
-) -> std::result::Result<bool, RepositoryUnavailableReason> {
-    match path.metadata() {
-        Ok(metadata) => Ok(if directory { metadata.is_dir() } else { metadata.is_file() }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(repository_io_reason(error)),
-    }
-}
-
-fn git_directory_available(path: &Path) -> std::result::Result<bool, RepositoryUnavailableReason> {
-    if !repository_marker(&path.join(HEAD_FILE), false)? {
-        return Ok(false);
-    }
-    let common_file = path.join(COMMON_DIRECTORY_FILE);
-    let common_path = if repository_marker(&common_file, false)? {
-        let mut contents = String::new();
-        std::fs::File::open(common_file)
-            .map_err(repository_io_reason)?
-            .take(MAX_COMMON_DIRECTORY_BYTES + 1)
-            .read_to_string(&mut contents)
-            .map_err(repository_io_reason)?;
-        if contents.len() as u64 > MAX_COMMON_DIRECTORY_BYTES {
-            return Ok(false);
-        }
-        let target = Path::new(contents.trim());
-        if target.as_os_str().is_empty() {
-            return Ok(false);
-        }
-        if target.is_absolute() { target.to_path_buf() } else { path.join(target) }
-    } else {
-        path.to_path_buf()
-    };
-    Ok(repository_marker(&common_path.join(CONFIG_FILE), false)?
-        && repository_marker(&common_path.join(OBJECTS_DIRECTORY), true)?
-        && repository_marker(&common_path.join(REFS_DIRECTORY), true)?)
-}
-
 pub(crate) fn status_text(value: ProgrammePrStatus) -> &'static str {
     match value {
         ProgrammePrStatus::NotStarted => "not-started",
@@ -589,6 +532,55 @@ fn dependency_from(value: &str) -> Result<ProgrammeDependencyKind> {
     }
 }
 
+fn question_source_text(value: ProgrammeQuestionSource) -> &'static str {
+    match value {
+        ProgrammeQuestionSource::Rule => "rule",
+        ProgrammeQuestionSource::Manual => "manual",
+        ProgrammeQuestionSource::Agent => "agent",
+    }
+}
+
+fn question_source_from(value: &str) -> Result<ProgrammeQuestionSource> {
+    match value {
+        "rule" => Ok(ProgrammeQuestionSource::Rule),
+        "manual" => Ok(ProgrammeQuestionSource::Manual),
+        "agent" => Ok(ProgrammeQuestionSource::Agent),
+        _ => Err(invalid()),
+    }
+}
+
+fn question_state_text(value: ProgrammeQuestionState) -> &'static str {
+    match value {
+        ProgrammeQuestionState::Open => "open",
+        ProgrammeQuestionState::Suggested => "suggested",
+        ProgrammeQuestionState::Answered => "answered",
+        ProgrammeQuestionState::Withdrawn => "withdrawn",
+    }
+}
+
+fn question_state_from(value: &str) -> Result<ProgrammeQuestionState> {
+    match value {
+        "open" => Ok(ProgrammeQuestionState::Open),
+        "suggested" => Ok(ProgrammeQuestionState::Suggested),
+        "answered" => Ok(ProgrammeQuestionState::Answered),
+        "withdrawn" => Ok(ProgrammeQuestionState::Withdrawn),
+        _ => Err(invalid()),
+    }
+}
+
+pub fn validate_programme_build_window(window: &ProgrammeBuildWindow) -> Result<()> {
+    if !id_ok(&window.zone)
+        || TimeZone::get(&window.zone).is_err()
+        || !local_clock_ok(&window.local_start)
+        || window.local_end.as_ref().is_some_and(|end| !local_clock_ok(end))
+        || window.days.iter().any(|day| !(MIN_WEEKDAY..=MAX_WEEKDAY).contains(day))
+        || window.days.iter().copied().collect::<HashSet<_>>().len() != window.days.len()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
     let programme = &snapshot.programme;
     if !id_ok(&programme.id)
@@ -625,13 +617,13 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             return Err(invalid());
         }
     }
-    let mut pr_repositories = HashMap::new();
+    let mut pr_ids = HashMap::new();
     let mut provider_sources = HashSet::new();
     let mut local_sources = HashSet::new();
     for pr in &snapshot.prs {
         if pr.programme_id != programme.id
             || !id_ok(&pr.id)
-            || pr_repositories.insert(pr.id.as_str(), pr.repository_id.as_str()).is_some()
+            || pr_ids.insert(pr.id.as_str(), pr).is_some()
             || !group_ids.contains(pr.group_id.as_str())
             || !id_ok(&pr.repository_id)
             || !repository_ids.contains(pr.repository_id.as_str())
@@ -691,37 +683,37 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             }
         }
     }
+    let mut dependency_ids = HashMap::new();
     for dependency in &snapshot.dependencies {
-        if !optional_text_ok(dependency.evidence.as_deref()) {
+        if !id_ok(&dependency.id) || !optional_text_ok(dependency.evidence.as_deref()) {
             return Err(invalid());
         }
         if dependency.programme_id != programme.id
-            || !pr_repositories.contains_key(dependency.from_pr_id.as_str())
-            || !pr_repositories.contains_key(dependency.to_pr_id.as_str())
+            || !pr_ids.contains_key(dependency.from_pr_id.as_str())
+            || !pr_ids.contains_key(dependency.to_pr_id.as_str())
             || dependency.from_pr_id == dependency.to_pr_id
         {
             return Err(invalid_dependency());
         }
+        let identity =
+            (dependency.from_pr_id.as_str(), dependency.to_pr_id.as_str(), dependency.kind);
+        if dependency_ids
+            .insert(dependency.id.as_str(), identity)
+            .is_some_and(|prior| prior != identity)
+        {
+            return Err(rejected(ProgrammeRejection::DuplicateDependencyId {
+                edge_id: dependency.id.clone(),
+            }));
+        }
         if dependency.kind == ProgrammeDependencyKind::Stack {
-            let from = snapshot
-                .prs
-                .iter()
-                .find(|pr| pr.id == dependency.from_pr_id)
-                .ok_or_else(invalid_dependency)?;
-            let to = snapshot
-                .prs
-                .iter()
-                .find(|pr| pr.id == dependency.to_pr_id)
-                .ok_or_else(invalid_dependency)?;
+            let from = pr_ids[dependency.from_pr_id.as_str()];
+            let to = pr_ids[dependency.to_pr_id.as_str()];
             if from.repository_id != to.repository_id {
-                return Err(Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack });
+                return Err(rejected(ProgrammeRejection::CrossRepositoryStack));
             }
             if from.stack_id.is_none()
                 || from.stack_id != to.stack_id
-                || !matches!(
-                    (from.stack_position, to.stack_position),
-                    (Some(from_position), Some(to_position)) if from_position < to_position
-                )
+                || !matches!((from.stack_position, to.stack_position), (Some(a), Some(b)) if a < b)
             {
                 return Err(invalid_dependency());
             }
@@ -733,20 +725,25 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
         if question.programme_id != programme.id
             || !id_ok(&question.id)
             || !question_ids.insert(question.id.as_str())
-            || question.pr_id.as_ref().is_some_and(|id| !pr_repositories.contains_key(id.as_str()))
+            || question.pr_id.as_ref().is_some_and(|id| !pr_ids.contains_key(id.as_str()))
             || !text_ok(&question.prompt, MAX_TEXT_BYTES)
-            || !optional_text_ok(question.recommendation_note.as_deref())
             || !hash_ok(&question.content_hash)
-            || question.options.is_empty()
             || question.options.len() > MAX_PROGRAMME_ENTRIES
-            || question.rule_id.as_ref().is_some_and(|id| !id_ok(id))
-            || (question.source == ProgrammeQuestionSource::Rule) != question.rule_id.is_some()
+            || match question.source {
+                ProgrammeQuestionSource::Rule => {
+                    !question.rule_id.as_ref().is_some_and(|id| id_ok(id))
+                }
+                ProgrammeQuestionSource::Manual | ProgrammeQuestionSource::Agent => {
+                    question.rule_id.is_some()
+                }
+            }
+            || (question.state == ProgrammeQuestionState::Suggested
+                && question.source != ProgrammeQuestionSource::Agent)
+            || question.options.is_empty()
             || (question.source == ProgrammeQuestionSource::Agent
                 && question.state == ProgrammeQuestionState::Suggested
                 && !programme.agent_questions_enabled)
-            || (question.source != ProgrammeQuestionSource::Agent
-                && question.state == ProgrammeQuestionState::Suggested)
-            || question.recommendation_note.as_ref().is_some_and(|note| note.len() > MAX_TEXT_BYTES)
+            || !optional_text_ok(question.recommendation_note.as_deref())
             || (question.recommendation_note.is_some() && question.recommended_option_id.is_none())
         {
             return Err(invalid());
@@ -780,10 +777,9 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
         if !decision_ids.insert(decision.question_id.as_str())
             || !question.options.iter().any(|option| option.id == decision.option_id)
             || !id_ok(&decision.answered_by)
-            || !optional_text_ok(decision.note.as_deref())
             || !hash_ok(&decision.question_content_hash)
             || decision.answered_at_ms < 0
-            || decision.note.as_ref().is_some_and(|note| note.len() > MAX_TEXT_BYTES)
+            || !optional_text_ok(decision.note.as_deref())
             || question.state != ProgrammeQuestionState::Answered
             || decision.question_content_hash != question.content_hash
         {
@@ -802,23 +798,36 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
         let current = approval.approved_content_hash == pr.content_hash;
         if !approval_ids.insert(approval.pr_id.as_str())
             || !id_ok(&approval.approved_by)
-            || !hash_ok(&approval.approved_content_hash)
+            || !(hash_ok(&approval.approved_content_hash)
+                || approval
+                    .approved_content_hash
+                    .strip_prefix(INVALIDATED_APPROVAL_PREFIX)
+                    .is_some_and(hash_ok))
             || approval.approved_at_ms < 0
-            || approval.decision_ids.len() > MAX_PROGRAMME_ENTRIES
-            || approval.decision_ids.iter().any(|id| {
-                (current && !decision_ids.contains(id.as_str()))
-                    || !snapshot.questions.iter().any(|question| {
-                        question.id == *id
-                            && question.pr_id.as_deref() == Some(approval.pr_id.as_str())
-                    })
-            })
+            || approval.decisions.len() > MAX_PROGRAMME_ENTRIES
         {
             return Err(invalid());
+        }
+        let mut approval_question_ids = HashSet::new();
+        for binding in &approval.decisions {
+            if !id_ok(&binding.question_id)
+                || !id_ok(&binding.option_id)
+                || !hash_ok(&binding.question_content_hash)
+                || !approval_question_ids.insert(binding.question_id.as_str())
+                || (current && !decision_ids.contains(binding.question_id.as_str()))
+                || !optional_text_ok(binding.note.as_deref())
+                || !snapshot.questions.iter().any(|question| {
+                    question.id == binding.question_id
+                        && question.pr_id.as_deref() == Some(approval.pr_id.as_str())
+                })
+            {
+                return Err(invalid());
+            }
         }
     }
     let mut mark_ids = HashSet::new();
     for mark in &snapshot.read_marks {
-        if !pr_repositories.contains_key(mark.pr_id.as_str())
+        if !pr_ids.contains_key(mark.pr_id.as_str())
             || !mark_ids.insert((mark.pr_id.as_str(), mark.read_by.as_str()))
             || !id_ok(&mark.read_by)
             || !hash_ok(&mark.read_content_hash)
@@ -827,16 +836,11 @@ fn validate_snapshot(snapshot: &ProgrammeSnapshot) -> Result<()> {
             return Err(invalid());
         }
     }
-    if let Some(window) = &snapshot.build_window
-        && (window.programme_id != programme.id
-            || !id_ok(&window.zone)
-            || TimeZone::get(&window.zone).is_err()
-            || !local_clock_ok(&window.local_start)
-            || window.local_end.as_ref().is_some_and(|end| !local_clock_ok(end))
-            || window.days.iter().any(|day| !(MIN_WEEKDAY..=MAX_WEEKDAY).contains(day))
-            || window.days.iter().copied().collect::<HashSet<_>>().len() != window.days.len())
-    {
-        return Err(invalid());
+    if let Some(window) = &snapshot.build_window {
+        if window.programme_id != programme.id || window.days.is_empty() {
+            return Err(invalid());
+        }
+        validate_programme_build_window(window)?;
     }
     validate_content_hashes(snapshot)?;
     Ok(())
@@ -992,6 +996,7 @@ impl From<ProgrammeDependency> for DependencyRow {
             to_pr_id: value.to_pr_id,
             kind: dependency_text(value.kind).to_owned(),
             evidence: value.evidence,
+            id: value.id,
         }
     }
 }
@@ -1001,6 +1006,7 @@ impl TryFrom<DependencyRow> for ProgrammeDependency {
 
     fn try_from(value: DependencyRow) -> Result<Self> {
         Ok(Self {
+            id: value.id,
             programme_id: value.programme_id,
             from_pr_id: value.from_pr_id,
             to_pr_id: value.to_pr_id,
@@ -1084,7 +1090,7 @@ impl ApprovalRow {
             approved_content_hash: value.approved_content_hash,
             approved_by: value.approved_by,
             approved_at_ms: value.approved_at_ms,
-            decision_ids_json: encode(&value.decision_ids)?,
+            decisions_json: encode(&value.decisions)?,
         })
     }
 
@@ -1094,7 +1100,7 @@ impl ApprovalRow {
             approved_content_hash: self.approved_content_hash,
             approved_by: self.approved_by,
             approved_at_ms: self.approved_at_ms,
-            decision_ids: decode::<Vec<String>>(&self.decision_ids_json)?,
+            decisions: decode::<Vec<ProgrammeApprovedDecision>>(&self.decisions_json)?,
         })
     }
 }
@@ -1196,9 +1202,28 @@ pub fn save_programme_at_revision(
                     .execute(connection)
                     .map_err(|error| map_backend_error(SAVE, PROGRAMME_PR_TABLE, error))?;
             }
-            let mut dependency_ids = HashSet::new();
-            for dependency in snapshot.dependencies {
-                if !dependency_ids.insert((
+            let mut dependencies = snapshot.dependencies;
+            dependencies.sort_by(|left, right| {
+                (
+                    &left.from_pr_id,
+                    &left.to_pr_id,
+                    left.kind,
+                    left.evidence.is_none(),
+                    &left.evidence,
+                    &left.id,
+                )
+                    .cmp(&(
+                        &right.from_pr_id,
+                        &right.to_pr_id,
+                        right.kind,
+                        right.evidence.is_none(),
+                        &right.evidence,
+                        &right.id,
+                    ))
+            });
+            let mut dependency_identities = HashSet::new();
+            for dependency in dependencies {
+                if !dependency_identities.insert((
                     dependency.from_pr_id.clone(),
                     dependency.to_pr_id.clone(),
                     dependency_text(dependency.kind),
@@ -1412,34 +1437,7 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
                     .first(connection)
                     .optional()
                     .map_err(|error| map_backend_error(LOAD, REPOSITORY_TABLE, error))?;
-                let repository_state = match repository_path {
-                    None => ProgrammeRepositoryState::Unavailable {
-                        reason: RepositoryUnavailableReason::Missing,
-                    },
-                    Some(path) if !Path::new(&path).is_absolute() => {
-                        ProgrammeRepositoryState::Unavailable {
-                            reason: RepositoryUnavailableReason::InvalidRepository,
-                        }
-                    }
-                    Some(path) => match Path::new(&path).metadata() {
-                        Ok(metadata) if metadata.is_dir() => {
-                            match git_directory_available(Path::new(&path)) {
-                                Ok(true) => ProgrammeRepositoryState::Available,
-                                Ok(false) => ProgrammeRepositoryState::Unavailable {
-                                    reason: RepositoryUnavailableReason::InvalidRepository,
-                                },
-                                Err(reason) => ProgrammeRepositoryState::Unavailable { reason },
-                            }
-                        }
-                        Ok(_) => ProgrammeRepositoryState::Unavailable {
-                            reason: RepositoryUnavailableReason::InvalidRepository,
-                        },
-                        Err(error) => ProgrammeRepositoryState::Unavailable {
-                            reason: repository_io_reason(error),
-                        },
-                    },
-                };
-                prs.push(pr.into_pr(repository_state)?);
+                prs.push(pr.into_pr(repository_state(repository_path.as_deref()))?);
             }
             let dependencies = programme_dependency::table
                 .filter(programme_dependency::programme_id.eq(&id))

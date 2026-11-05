@@ -981,6 +981,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_local_review_threads: (): LocalReviewThreadListOutcome => ({
     kind: 'listed', result: { revisionOid: LOCAL_PULL_REQUEST_RECORD.revision_oid, threads: [] },
   }),
+  put_local_check_definition: unavailableQaCommand,
+  list_local_check_definitions: unavailableQaCommand,
+  remove_local_check_definition: unavailableQaCommand,
   run_local_checks: (): RunLocalChecksOutcome => ({
     kind: 'Refused', data: { reason: { kind: 'NotOpen' } },
   }),
@@ -1250,6 +1253,11 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   amend_commit: commitOutcome,
   reset_branch: commitOutcome,
   revert_commit: commitOutcome,
+  cherry_pick_commits: unavailableQaCommand,
+  continue_cherry_pick: unavailableQaCommand,
+  abort_cherry_pick: unavailableQaCommand,
+  skip_cherry_pick: unavailableQaCommand,
+  cherry_pick_in_progress: unavailableQaCommand,
   apply_history_edit: rebaseExecution,
   purge_history: purgeReport,
   undo_history_purge: undonePurgeReport,

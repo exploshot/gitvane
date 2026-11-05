@@ -32,6 +32,13 @@ pub enum LocalCheckStatus {
         #[serde(rename = "exitCode")]
         exit_code: i32,
     },
+    TeardownFailed {
+        #[serde(rename = "exitCode")]
+        exit_code: i32,
+        #[serde(rename = "sessionId")]
+        session_id: shared_errors::MicroVmSessionId,
+        residue: Vec<shared_errors::TeardownResidue>,
+    },
     TimedOut,
     Unavailable {
         reason: String,

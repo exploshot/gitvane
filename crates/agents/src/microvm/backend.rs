@@ -1259,6 +1259,15 @@ fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
 pub trait VmStream: Read + Write + Send + std::any::Any {
     fn as_any(&self) -> &dyn std::any::Any;
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>>;
+    fn shutdown_stream(&self) -> std::io::Result<()>;
+}
+
+fn shutdown_socket(descriptor: std::os::fd::RawFd) -> std::io::Result<()> {
+    if unsafe { libc::shutdown(descriptor, libc::SHUT_RDWR) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() == std::io::ErrorKind::NotConnected { Ok(()) } else { Err(error) }
 }
 
 impl VmStream for std::fs::File {
@@ -1268,6 +1277,10 @@ impl VmStream for std::fs::File {
 
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
         self.try_clone().map(|stream| Box::new(stream) as Box<dyn VmStream>)
+    }
+
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        shutdown_socket(self.as_raw_fd())
     }
 }
 
@@ -1279,6 +1292,10 @@ impl VmStream for std::os::unix::net::UnixStream {
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
         self.try_clone().map(|stream| Box::new(stream) as Box<dyn VmStream>)
     }
+
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        shutdown_socket(self.as_raw_fd())
+    }
 }
 
 impl VmStream for std::io::Cursor<Vec<u8>> {
@@ -1288,6 +1305,10 @@ impl VmStream for std::io::Cursor<Vec<u8>> {
 
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
         Ok(Box::new(self.clone()))
+    }
+
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -1594,6 +1615,25 @@ pub fn macos_restore_completion_for_test(
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_vm_terminal_for_test(state: objc2_virtualization::VZVirtualMachineState) -> bool {
     super::macos::vm_terminal_for_test(state)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_stop_virtual_machine_for_test(
+    session_id: &MicroVmSessionId,
+    grace: Duration,
+    exit_timeout: Duration,
+    state: impl FnMut() -> Result<objc2_virtualization::VZVirtualMachineState>,
+    request_stop: impl FnOnce() -> Result<bool>,
+    force_stop: impl FnOnce(Instant) -> Result<()>,
+) -> Result<GuestExit> {
+    super::macos::stop_virtual_machine(
+        session_id,
+        grace,
+        exit_timeout,
+        state,
+        request_stop,
+        force_stop,
+    )
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

@@ -25,7 +25,7 @@ async parseFlowYaml(yaml: string) : Promise<Result<FlowDefinition, IpcError>> {
 async renderFlowYaml(definition: FlowDefinition) : Promise<Result<string, IpcError>> {
 async simulateFlow(id: string, choices: { [key in string]: string }) : Promise<Result<FlowSimulation, IpcError>> {
 async programmeList() : Promise<Result<Programme[], IpcError>> {
-async programmeShow(programmeId: string) : Promise<Result<ProgrammeSnapshot, IpcError>> {
+async programmeShow(programmeId: string, currentPrId: string | null) : Promise<Result<ProgrammeAnalysis, IpcError>> {
 async programmeApprove(programmeId: string, prKey: string, expectedRevision: number, approvedContentHash: string) : Promise<Result<ProgrammeApprovalReceipt, IpcError>> {
 async programmeQueuedBuilds(programmeId: string) : Promise<Result<ProgrammeQueuedBuild[], IpcError>> {
 async programmeApprovalStates(programmeId: string) : Promise<Result<ProgrammePrApprovalState[], IpcError>> {
@@ -196,6 +196,9 @@ async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<B
 async replyLocalReviewThread(request: ReplyLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async listLocalReviewThreads(request: ListLocalReviewThreadsRequest, job: JobId) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
+async putLocalCheckDefinition(request: PutLocalCheckDefinitionRequest) : Promise<Result<null, IpcError>> {
+async listLocalCheckDefinitions(request: ListLocalCheckDefinitionsRequest) : Promise<Result<LocalCheckDefinition[], IpcError>> {
+async removeLocalCheckDefinition(request: RemoveLocalCheckDefinitionRequest) : Promise<Result<boolean, IpcError>> {
 async runLocalChecks(request: RunLocalChecksRequest) : Promise<Result<RunLocalChecksOutcome, IpcError>> {
 async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<Result<LocalCheckRun | null, IpcError>> {
 async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext, expectedPriorDigest: string | null) : Promise<Result<string, IpcError>> {
@@ -257,6 +260,11 @@ async createCommit(repoPath: string, request: CommitRequest) : Promise<Result<Co
 async amendCommit(repoPath: string, request: CommitRequest) : Promise<Result<CommitOutcome, IpcError>> {
 async resetBranch(repoPath: string, request: ResetRequest) : Promise<Result<CommitOutcome, IpcError>> {
 async revertCommit(repoPath: string, request: RevertRequest) : Promise<Result<CommitOutcome, IpcError>> {
+async cherryPickCommits(repoPath: string, revisions: string[]) : Promise<Result<CommitOutcome, IpcError>> {
+async continueCherryPick(repoPath: string) : Promise<Result<CommitOutcome, IpcError>> {
+async abortCherryPick(repoPath: string) : Promise<Result<CommitOutcome, IpcError>> {
+async skipCherryPick(repoPath: string) : Promise<Result<CommitOutcome, IpcError>> {
+async cherryPickInProgress(repoPath: string) : Promise<Result<boolean, IpcError>> {
 async applyHistoryEdit(repoPath: string, edit: HistoryEdit) : Promise<Result<RebaseExecution, IpcError>> {
 async previewDestructiveOperation(repoPath: string, operation: DestructiveOperation) : Promise<Result<OperationConsequence, IpcError>> {
 async inspectContextTarget(repoPath: string, commitOid: string, branchName: string | null) : Promise<Result<ContextTargetState, IpcError>> {

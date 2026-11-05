@@ -245,7 +245,9 @@ pub fn author_artifact(
     record: &AgentRunRecord,
     git: &impl AuthorGit,
 ) -> Result<AuthorArtifact> {
-    if record.run.kind != RunKind::Author || record.run.state != RunState::Completed {
+    if record.run.kind != RunKind::Author
+        || !matches!(record.run.state, RunState::Completed | RunState::Idle)
+    {
         return Err(unavailable());
     }
     let task = parse_author_task(&record.task_ref)?.ok_or_else(unavailable)?;
@@ -266,13 +268,10 @@ pub fn author_artifact(
     };
     match task {
         AuthorTask::New { id, base_oid, title } => {
-            let head_oid = match git.head(repo_path, &identity, &base_oid) {
-                Ok(head_oid) => head_oid,
-                Err(_) => {
-                    return Ok(AuthorArtifact::Unavailable {
-                        reason: AuthorArtifactUnavailableReason::WorktreeChanged,
-                    });
-                }
+            let Ok(head_oid) = git.head(repo_path, &identity, &base_oid) else {
+                return Ok(AuthorArtifact::Unavailable {
+                    reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+                });
             };
             Ok(AuthorArtifact::New {
                 id: match id {
@@ -289,13 +288,10 @@ pub fn author_artifact(
             if pull_request.state != git_engine::LocalPullRequestState::Open {
                 return Err(unavailable());
             }
-            let head_oid = match git.head(repo_path, &identity, &base_oid) {
-                Ok(head_oid) => head_oid,
-                Err(_) => {
-                    return Ok(AuthorArtifact::Unavailable {
-                        reason: AuthorArtifactUnavailableReason::WorktreeChanged,
-                    });
-                }
+            let Ok(head_oid) = git.head(repo_path, &identity, &base_oid) else {
+                return Ok(AuthorArtifact::Unavailable {
+                    reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+                });
             };
             Ok(AuthorArtifact::Revision {
                 id: id.as_str().to_owned(),

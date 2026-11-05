@@ -3,6 +3,96 @@ use std::{
     process,
 };
 
+#[cfg(unix)]
+const GUEST_SETUP_STAGE_RACE_SUFFIX: &str = "1-1";
+
+#[test]
+fn guest_setup_merge_stage_contract_matches_guest_service() {
+    let service = include_str!("../../../nix/guest-task-service.c");
+    let definitions = service
+        .lines()
+        .filter_map(|line| line.strip_prefix("#define "))
+        .filter_map(|line| line.split_once(' '))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let expected = [
+        ("SETUP_MERGE_STAGE_PREFIX", git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX),
+        ("SETUP_MERGE_BUILDING", git_engine::GUEST_SETUP_MERGE_BUILDING),
+        ("SETUP_MERGE_NEXT", git_engine::GUEST_SETUP_MERGE_NEXT),
+        ("SETUP_MERGE_OLD", git_engine::GUEST_SETUP_MERGE_OLD),
+        ("SETUP_MERGE_INSTALL", git_engine::GUEST_SETUP_MERGE_INSTALL),
+        ("SETUP_MERGE_DELETE", git_engine::GUEST_SETUP_MERGE_DELETE),
+        ("SETUP_MERGE_READY", git_engine::GUEST_SETUP_MERGE_READY),
+        ("SETUP_MERGE_SETTLED", git_engine::GUEST_SETUP_MERGE_SETTLED),
+    ];
+    let actual =
+        definitions.keys().filter(|name| expected.iter().any(|(key, _)| **name == *key)).count();
+    assert_eq!(actual, expected.len());
+    for (name, value) in expected {
+        assert_eq!(definitions.get(name).copied(), Some(format!("\"{value}\"").as_str()));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn guest_setup_merge_rejects_entry_added_before_delete_walk() {
+    let root = tempfile::tempdir().expect("stage parent");
+    let stage = root.path().join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_RACE_SUFFIX
+    ));
+    std::fs::create_dir(&stage).expect("stage");
+    std::fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"")
+        .expect("building marker");
+    let metadata = std::fs::metadata(&stage).expect("stage metadata");
+    let unexpected = stage.join("unexpected");
+    let error = git_engine::staged_directory_removal::remove_staged_directory_tree_no_follow_with(
+        &stage,
+        (metadata.dev(), metadata.ino()),
+        |path| {
+            if path == stage {
+                std::fs::write(&unexpected, b"retained")?;
+            }
+            Ok(())
+        },
+    )
+    .expect_err("late entry must stop removal");
+    assert!(error.to_string().contains(&unexpected.display().to_string()));
+    assert!(unexpected.is_file());
+    assert!(stage.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn guest_setup_merge_rejects_nested_entry_vanishing_before_unlink() {
+    let root = tempfile::tempdir().expect("stage parent");
+    let stage = root.path().join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_RACE_SUFFIX
+    ));
+    let next = stage.join(git_engine::GUEST_SETUP_MERGE_NEXT);
+    std::fs::create_dir_all(&next).expect("next directory");
+    std::fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"")
+        .expect("building marker");
+    let nested = next.join("config");
+    std::fs::write(&nested, b"config").expect("nested file");
+    let metadata = std::fs::metadata(&stage).expect("stage metadata");
+    let error = git_engine::staged_directory_removal::remove_staged_directory_tree_no_follow_with(
+        &stage,
+        (metadata.dev(), metadata.ino()),
+        |path| {
+            if path == nested {
+                std::fs::remove_file(&nested)?;
+            }
+            Ok(())
+        },
+    )
+    .expect_err("vanished nested entry must stop recovery");
+    assert!(error.to_string().contains(&nested.display().to_string()));
+    assert!(stage.is_dir());
+}
+
 #[path = "../src/staged_admin_removal.rs"]
 mod staged_admin_removal;
 
@@ -761,10 +851,10 @@ fn remove_worktree_finishes_after_a_concurrent_staged_file_write() {
         writer_barrier.wait();
         let deadline = std::time::Instant::now() + CONCURRENT_DELETE_WAIT;
         loop {
-            let count = match std::fs::read_dir(&checkout) {
-                Ok(entries) => entries.count(),
-                Err(_) => break,
+            let Ok(entries) = std::fs::read_dir(&checkout) else {
+                break;
             };
+            let count = entries.count();
             if count < STAGED_DELETE_FIXTURE_FILES {
                 break;
             }
@@ -3414,7 +3504,7 @@ fn reconciliation_preserves_changed_quarantine_inside_recorded_holder() {
             stage_token: Some((token_metadata.dev(), token_metadata.ino())),
             sidecar: None,
             holder: Some(git_engine::staged_directory_removal::StagedQuarantineHolder {
-                path: holder.clone(),
+                path: holder,
                 identity: (holder_metadata.dev(), holder_metadata.ino()),
             }),
         },
@@ -5248,7 +5338,7 @@ fn batch_states_include_multiple_linked_worktrees_once_each() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("second worktree must be created");
-    let paths = vec![first.worktree.path.clone(), second.worktree.path.clone()];
+    let paths = vec![first.worktree.path, second.worktree.path];
     let registered_population = fixture.repo.worktrees().expect("worktrees must enumerate").len();
     assert_eq!(registered_population, paths.len());
     let states = git_engine::get_worktree_states(repo_path(&fixture), &paths)

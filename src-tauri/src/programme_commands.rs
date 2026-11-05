@@ -5,10 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use shared_errors::{Error, ProgrammeRejection};
 use shared_types::flow::FlowExecution;
 use shared_types::programme::{
-    Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeApprovalReceipt,
-    ProgrammeAskRequest, ProgrammePrApprovalState, ProgrammeQuestionList,
+    Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnalysis, ProgrammeAnswerRequest,
+    ProgrammeApprovalReceipt, ProgrammeAskRequest, ProgrammePrApprovalState, ProgrammeQuestionList,
     ProgrammeQuestionMutation, ProgrammeQuestionTransitionRequest, ProgrammeQueuedBuild,
-    ProgrammeSnapshot, ProgrammeSuggestionResolutionRequest,
+    ProgrammeSuggestionResolutionRequest,
 };
 use tauri::{AppHandle, Manager, State};
 use workspace_runtime::agent_runs::RunServices;
@@ -29,11 +29,17 @@ pub async fn programme_list(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn programme_show(
-    programme_id: String,
+pub fn programme_show(
     store: State<'_, Arc<store::SqlStore>>,
-) -> Result<ProgrammeSnapshot, IpcError> {
-    workspace_runtime::programme::show(&store, &programme_id).map_err(IpcError::from)
+    programme_id: String,
+    current_pr_id: Option<String>,
+) -> Result<ProgrammeAnalysis, IpcError> {
+    workspace_runtime::programme::load_and_analyse_programme(
+        &store,
+        &programme_id,
+        current_pr_id.as_deref(),
+    )
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

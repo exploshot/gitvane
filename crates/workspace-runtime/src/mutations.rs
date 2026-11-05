@@ -93,10 +93,13 @@ pub enum MutationOperation {
         cleanup: bool,
     },
     ContinueMerge {
+        expected: shared_types::MergeRecoveryToken,
         #[serde(default)]
         cleanup: bool,
     },
-    AbortMerge {},
+    AbortMerge {
+        expected: shared_types::MergeRecoveryToken,
+    },
     IntegrateBranches {
         request: BranchIntegrationRequest,
     },
@@ -204,6 +207,12 @@ pub enum MutationOperation {
     },
     ContinueRevert {},
     AbortRevert {},
+    CherryPickCommits {
+        revisions: Vec<String>,
+    },
+    ContinueCherryPick {},
+    AbortCherryPick {},
+    SkipCherryPick {},
     HistoryEdit {
         edit: HistoryEdit,
     },
@@ -361,6 +370,10 @@ pub enum MutationResult {
     RevertNoCommit(CommitOutcome),
     ContinueRevert(CommitOutcome),
     AbortRevert(CommitOutcome),
+    CherryPickCommits(CommitOutcome),
+    ContinueCherryPick(CommitOutcome),
+    AbortCherryPick(CommitOutcome),
+    SkipCherryPick(CommitOutcome),
     HistoryEdit(RebaseExecution),
     PurgeHistory(PurgeReport),
     UndoHistoryPurge(PurgeReport),
@@ -453,6 +466,10 @@ impl MutationOperation {
             Self::RevertNoCommit { .. } => "revert_no_commit",
             Self::ContinueRevert { .. } => "continue_revert",
             Self::AbortRevert { .. } => "abort_revert",
+            Self::CherryPickCommits { .. } => "cherry_pick_commits",
+            Self::ContinueCherryPick { .. } => "continue_cherry_pick",
+            Self::AbortCherryPick { .. } => "abort_cherry_pick",
+            Self::SkipCherryPick { .. } => "skip_cherry_pick",
             Self::HistoryEdit { .. } => "apply_history_edit",
             Self::PurgeHistory { .. } => "purge_history",
             Self::UndoHistoryPurge { .. } => "undo_history_purge",
@@ -527,6 +544,10 @@ impl MutationResult {
         into_revert_no_commit => RevertNoCommit: CommitOutcome,
         into_continue_revert => ContinueRevert: CommitOutcome,
         into_abort_revert => AbortRevert: CommitOutcome,
+        into_cherry_pick_commits => CherryPickCommits: CommitOutcome,
+        into_continue_cherry_pick => ContinueCherryPick: CommitOutcome,
+        into_abort_cherry_pick => AbortCherryPick: CommitOutcome,
+        into_skip_cherry_pick => SkipCherryPick: CommitOutcome,
         into_apply_history_edit => HistoryEdit: RebaseExecution,
         into_purge_history => PurgeHistory: PurgeReport,
         into_undo_history_purge => UndoHistoryPurge: PurgeReport,
@@ -631,6 +652,10 @@ impl MutationResult {
                 | (Self::RevertNoCommit(_), MutationOperation::RevertNoCommit { .. })
                 | (Self::ContinueRevert(_), MutationOperation::ContinueRevert { .. })
                 | (Self::AbortRevert(_), MutationOperation::AbortRevert { .. })
+                | (Self::CherryPickCommits(_), MutationOperation::CherryPickCommits { .. })
+                | (Self::ContinueCherryPick(_), MutationOperation::ContinueCherryPick { .. })
+                | (Self::AbortCherryPick(_), MutationOperation::AbortCherryPick { .. })
+                | (Self::SkipCherryPick(_), MutationOperation::SkipCherryPick { .. })
                 | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
                 | (Self::PurgeHistory(_), MutationOperation::PurgeHistory { .. })
                 | (Self::UndoHistoryPurge(_), MutationOperation::UndoHistoryPurge { .. })
@@ -946,14 +971,15 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::StartMerge(outcome))
         }
-        MutationOperation::ContinueMerge { cleanup } => {
+        MutationOperation::ContinueMerge { expected, cleanup } => {
             let candidate = match git_engine::read_merge_cleanup_record(path)? {
                 Some(candidate) => Some(candidate),
                 None if cleanup => Some(git_engine::merge_cleanup_candidate(path)?),
                 None => None,
             };
-            let mut outcome = git_engine::continue_merge(
+            let mut outcome = git_engine::resume_merge(
                 path,
+                &expected,
                 environment,
                 crate::repository_settings::policy_at(path)?,
             )?;
@@ -971,8 +997,8 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::ContinueMerge(outcome))
         }
-        MutationOperation::AbortMerge {} => {
-            let outcome = git_engine::abort_merge(path, environment)?;
+        MutationOperation::AbortMerge { expected } => {
+            let outcome = git_engine::abort_merge_recovery(path, &expected, environment)?;
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
         }
@@ -1139,6 +1165,20 @@ fn dispatch_mutation(
         }
         MutationOperation::AbortRevert {} => {
             git_engine::abort_revert(path, environment).map(MutationResult::AbortRevert)
+        }
+        MutationOperation::CherryPickCommits { revisions } => {
+            git_engine::cherry_pick_commits(path, &revisions, environment)
+                .map(MutationResult::CherryPickCommits)
+        }
+        MutationOperation::ContinueCherryPick {} => {
+            git_engine::continue_cherry_pick(path, environment)
+                .map(MutationResult::ContinueCherryPick)
+        }
+        MutationOperation::AbortCherryPick {} => {
+            git_engine::abort_cherry_pick(path, environment).map(MutationResult::AbortCherryPick)
+        }
+        MutationOperation::SkipCherryPick {} => {
+            git_engine::skip_cherry_pick(path, environment).map(MutationResult::SkipCherryPick)
         }
         MutationOperation::HistoryEdit { edit } => git_engine::apply_history_edit(
             path,

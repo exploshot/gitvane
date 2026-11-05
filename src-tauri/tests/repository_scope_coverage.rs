@@ -182,8 +182,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 71;
-const TYPED_READ_COMMANDS: usize = 40;
+const READ_REGISTRY_COMMANDS: usize = 73;
+const TYPED_READ_COMMANDS: usize = 41;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
@@ -192,6 +192,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "BuildRebase",
     "ChangeToken",
     "Changelog",
+    "CherryPickInProgress",
     "CommitGraph",
     "CommitIdentity",
     "CommitPatch",
@@ -229,12 +230,18 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
-const CLI_TYPED_READ_COMMANDS: usize = 19;
+const CLI_TYPED_READ_COMMANDS: usize = 20;
 const CLI_LOG_PAGE_VARIANT: &str = "LogPage";
 const CLI_LOG_PAGE_BUILDER: &str = "checked_log_operation";
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
+    (
+        "MergeRecovery",
+        "merge_recovery_state",
+        "../crates/cli/src/commands/merge.rs",
+        "recovery_state",
+    ),
     (
         "ConfiguredFetchRefspecs",
         "configured_fetch_refspecs",
@@ -315,8 +322,8 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "remaining_conflicts",
     ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 46;
-const MUTATION_REGISTRY_VARIANTS: usize = 75;
+const MUTATION_REGISTRY_COMMANDS: usize = 50;
+const MUTATION_REGISTRY_VARIANTS: usize = 79;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -353,6 +360,10 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "RevertNoCommit",
     "ContinueRevert",
     "AbortRevert",
+    "CherryPickCommits",
+    "ContinueCherryPick",
+    "AbortCherryPick",
+    "SkipCherryPick",
     "HistoryEdit",
     "PurgeHistory",
     "UndoHistoryPurge",
@@ -2556,9 +2567,16 @@ fn verified_phase4_scoped_commands(universe: &Universe) -> BTreeSet<String> {
     assert!(stats_calls.contains("repository_agent_run_stats"));
 
     let flow = universe.commands.get("start_flow_execution").expect("flow command");
-    assert!(EngineScan::of_block(&flow.1).calls.contains("start_flow_execution_with_runtime"));
+    assert!(EngineScan::of_block(&flow.1).calls.contains("start_flow_execution_with_window"));
     let flow_source = parse("src/flow_commands.rs");
     let flow_functions = free_functions(&flow_source);
+    let flow_handler =
+        flow_functions.get("start_flow_execution_with_window").expect("flow window handler");
+    assert!(
+        EngineScan::of_block(&flow_handler.block)
+            .calls
+            .contains("start_flow_execution_with_runtime")
+    );
     let flow_delegate =
         flow_functions.get("start_flow_execution_with_runtime").expect("flow delegate");
     assert!(
@@ -4599,9 +4617,12 @@ fn flow_package_repository_is_admitted_before_execution() {
         Some("FlowPackage")
     );
     let calls = EngineScan::of_block(block);
-    assert!(calls.calls.contains("start_flow_execution_with_runtime"));
+    assert!(calls.calls.contains("start_flow_execution_with_window"));
     let flow = parse("src/flow_commands.rs");
     let functions = free_functions(&flow);
+    let handler = functions.get("start_flow_execution_with_window").expect("flow window handler");
+    let handler_calls = EngineScan::of_block(&handler.block).calls;
+    assert!(handler_calls.contains("start_flow_execution_with_runtime"));
     let delegate =
         functions.get("start_flow_execution_with_runtime").expect("flow execution delegate");
     let delegate_calls = EngineScan::of_block(&delegate.block).calls;

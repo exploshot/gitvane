@@ -4,8 +4,12 @@ mod account_pool;
 mod backend;
 #[path = "guest_mcp.rs"]
 mod guest_mcp;
+#[cfg(target_os = "macos")]
+mod identity;
 #[cfg(target_os = "linux")]
 mod linux_backend;
+#[cfg(target_os = "linux")]
+mod linux_identity;
 #[path = "../../../../tools/benchmarks/microvm/live_guest.rs"]
 mod live_guest;
 #[cfg(target_os = "linux")]

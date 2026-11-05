@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import re
@@ -31,6 +32,34 @@ def manifest(mode, binaries, skips=()):
 
 
 class ShardedCargoTests(unittest.TestCase):
+    def test_unprivileged_binary_preserves_limits_and_shard_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {'TMPDIR': directory, 'HOME': f'{directory}/home',
+                           'XDG_DATA_HOME': f'{directory}/data'}
+            item = binary('store', 'store_integration', ['one'])
+
+            def launch(command, **kwargs):
+                self.assertEqual(command[0], 'limit-preserving-runner')
+                self.assertEqual(kwargs['env']['RUST_TEST_THREADS'], '4')
+                for name, value in environment.items():
+                    self.assertEqual(kwargs['env'][name], value)
+                Path(command[command.index('--logfile') + 1]).write_text('ok one\n')
+                return mock.Mock(returncode=0, stdout=(
+                    'test result: ok. 1 passed; 0 failed; 0 ignored; '
+                    '0 measured; 0 filtered out; finished in 0.00s\n'))
+
+            with mock.patch.dict(shards.os.environ, {'RUST_TEST_USER': 'test-user', 'RUST_TEST_THREADS': '4'}), \
+                    mock.patch.object(shards.pwd, 'getpwnam', return_value=mock.Mock()), \
+                    mock.patch.object(shards.os, 'chown'), \
+                    mock.patch.object(shards.rust_test_runner, 'unprivileged_command',
+                                      side_effect=lambda args, env: ['limit-preserving-runner', *args]) as build, \
+                    mock.patch.object(shards.subprocess, 'run', side_effect=launch):
+                self.assertEqual(shards.run_binary(item, ['one'], True, environment),
+                                 (True, 1, 0, 1))
+            build.assert_called_once()
+            self.assertEqual(build.call_args.args[1], environment)
+            self.assertEqual(build.call_args.args[0][:3], ['/usr/bin/true', 'one', '--exact'])
+
     def test_prepare_emits_rendered_diagnostic_on_failed_build(self):
         rendered = 'error[E0001]: test target failed to compile\n'
         message = {'reason': 'compiler-message',
@@ -661,13 +690,14 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(sum('selected=1 accounted=1 passed=1' in output
                                  for output in outputs), len(items))
 
-    def test_exact_filters_use_unsharded_thread_default(self):
+    def test_exact_filters_preserve_the_allocated_thread_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / 'harness'
             executable.write_text(
                 '#!/usr/bin/env python3\n'
-                'import sys\n'
+                'import os, sys\n'
                 'names = sys.argv[1:sys.argv.index("--exact")]\n'
+                'assert os.environ["RUST_TEST_THREADS"] == "4"\n'
                 'assert not any(arg.startswith("--test-threads") for arg in sys.argv)\n'
                 'for name in names: print(f"test {name} ... ok")\n'
                 'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
@@ -679,14 +709,18 @@ class ShardedCargoTests(unittest.TestCase):
             item = binary('store', 'store_integration', ['one', 'two'],
                           str(executable))
             item['cwd'] = directory
-            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
-                             (True, 2, 0, 2))
+            with mock.patch.dict(os.environ, {'RUST_TEST_THREADS': '4'}):
+                self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                                 (True, 2, 0, 2))
 
     def test_unprivileged_binary_restores_limits_after_switching_user(self):
         def execute(command, **kwargs):
             self.assertEqual(command[:5], ['runuser', '-u', 'test-runner', '--', 'env'])
-            self.assertEqual(command[6:9], [sys.executable, str(shards.TEST_EXEC), '/usr/bin/true'])
-            self.assertEqual(command[9:12], ['one', 'two', '--exact'])
+            self.assertEqual(command[6:9], [sys.executable, str(shards.rust_test_runner.SCRIPT),
+                                             shards.rust_test_runner.RESTORE_NOFILE])
+            self.assertGreater(int(command[9]), 0)
+            self.assertEqual(command[10:13], ['/usr/bin/true', 'one', 'two'])
+            self.assertEqual(command[13], '--exact')
             self.assertEqual(kwargs['cwd'], '/tmp')
             self.assertEqual(kwargs['env']['CARGO_MANIFEST_DIR'], '/tmp')
             logfile = Path(command[command.index('--logfile') + 1])
@@ -713,6 +747,8 @@ class ShardedCargoTests(unittest.TestCase):
                 'import sys\n'
                 'from pathlib import Path\n'
                 'assert sys.argv.count("--test-threads=1") == 1\n'
+                'import os\n'
+                'assert os.environ["RUST_TEST_THREADS"] == "4"\n'
                 'names = sys.argv[1:sys.argv.index("--exact")]\n'
                 'for name in names: print(f"test {name} ... ok")\n'
                 'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text('
@@ -724,8 +760,9 @@ class ShardedCargoTests(unittest.TestCase):
             item = binary('providers-remote', 'ssh_bootstrap', ['one', 'two'],
                           str(executable))
             item['cwd'] = directory
-            self.assertEqual(shards.run_binary(item, item['names'], False),
-                             (True, 2, 0, 2))
+            with mock.patch.dict(os.environ, {'RUST_TEST_THREADS': '4'}):
+                self.assertEqual(shards.run_binary(item, item['names'], False),
+                                 (True, 2, 0, 2))
             source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
             self.assertIn("const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'", source)
             calls = [line for line in source.splitlines()

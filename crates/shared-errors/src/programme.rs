@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProgrammeRejection {
     #[error("programme PR content changed")]
     Stale,
@@ -18,6 +18,26 @@ pub enum ProgrammeRejection {
     TimestampUnavailable,
     #[error("programme was not found")]
     NotFound,
+    #[error("programme.duplicate_pr")]
+    DuplicatePr { pr_id: String },
+    #[error("programme.duplicate_group")]
+    DuplicateGroup { group_id: String },
+    #[error("programme.unknown_group")]
+    UnknownGroup { pr_id: String, group_id: String },
+    #[error("programme.unknown_endpoint")]
+    UnknownEndpoint { pr_id: String },
+    #[error("programme.self_edge")]
+    SelfEdge { pr_id: String },
+    #[error("programme.duplicate_dependency_id")]
+    DuplicateDependencyId { edge_id: String },
+    #[error("programme.invalid_stack_relation")]
+    InvalidStackRelation { from_pr_id: String, to_pr_id: String },
+    #[error("programme.unknown_work_context")]
+    UnknownWorkContext { pr_id: String },
+    #[error("programme.invalid_estimated_minutes")]
+    InvalidEstimatedMinutes { pr_id: String },
+    #[error("programme.critical_path_overflow")]
+    CriticalPathOverflow,
     #[error("pull request was not found in the programme")]
     PullRequestNotFound,
     #[error("pull request key identifies more than one programme PR")]

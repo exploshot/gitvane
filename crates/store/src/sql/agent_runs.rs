@@ -3,7 +3,7 @@ use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunStep, IsolationClass,
     RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState,
@@ -164,7 +164,7 @@ fn run_error(reason: AgentRunError) -> Error {
 }
 
 fn invalid_request() -> Error {
-    run_error(AgentRunError::InvalidRequest)
+    Error::invalid_agent_run(InvalidRequestSite::StoredRunRecord)
 }
 
 fn persistence() -> Error {
@@ -192,16 +192,23 @@ fn encoded_terminal_states() -> Result<Vec<String>> {
 }
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {
-    let serde_json::Value::String(encoded) =
-        serde_json::to_value(value).map_err(|_| invalid_request())?
-    else {
-        return Err(invalid_request());
-    };
-    Ok(encoded)
+    let value = serde_json::to_value(value).map_err(|_| invalid_request())?;
+    match value {
+        serde_json::Value::String(encoded) => Ok(encoded),
+        serde_json::Value::Object(_) => {
+            serde_json::to_string(&value).map_err(|_| invalid_request())
+        }
+        _ => Err(invalid_request()),
+    }
 }
 
 fn decode<T: DeserializeOwned>(value: String) -> Result<T> {
-    serde_json::from_value(serde_json::Value::String(value)).map_err(|_| persistence())
+    let value = if value.starts_with('{') {
+        serde_json::from_str(&value).map_err(|_| persistence())?
+    } else {
+        serde_json::Value::String(value)
+    };
+    serde_json::from_value(value).map_err(|_| persistence())
 }
 
 fn encode_optional<T: Serialize>(value: &Option<T>) -> Result<Option<String>> {

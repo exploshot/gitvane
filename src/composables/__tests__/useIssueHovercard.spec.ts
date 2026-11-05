@@ -3,6 +3,7 @@ import { effectScope, h, nextTick, ref, vShow, withDirectives } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import type { IssueHoverOutcome, IssueHoverReference } from '@/composables/useIssueHovercard'
+import type { IssueReference } from '@/composables/issueReferences'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
@@ -49,6 +50,30 @@ it('opens a prefetched card without a loading state', async () => {
   expect(hover.loading.value).toBe(false)
   expect(hover.outcome.value).toEqual(result)
   expect(fetchIssue).toHaveBeenCalledTimes(1)
+})
+it('keeps a hovered preview alive when its background prefetch is cancelled', async () => {
+  const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
+  let finish!: (outcome: IssueHoverOutcome) => void
+  const fetchIssue = vi.fn((_target: IssueHoverReference, signal: AbortSignal) => {
+    return new Promise<IssueHoverOutcome>(resolve => {
+      finish = resolve
+      expect(signal.aborted).toBe(false)
+    })
+  })
+  const { hover, anchor } = fixture(fetchIssue)
+  const controller = new AbortController()
+  const warming = hover.prefetch([reference], controller.signal)
+  await flushPromises()
+  hover.enter(reference, anchor)
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+  controller.abort()
+  await warming
+  expect(fetchIssue.mock.calls[0]?.[1].aborted).toBe(false)
+  finish(result)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(true)
+  expect(hover.loading.value).toBe(false)
+  expect(hover.outcome.value).toEqual(result)
 })
 it('limits simultaneous prefetch lookups and drains the visible references', async () => {
   const references = Array.from({ length: ISSUE_HOVER.prefetchConcurrency * 2 + 1 }, (_, index) => ({
@@ -178,6 +203,84 @@ it('keeps an expired card visible while its refresh is pending', async () => {
   finish(result)
   await Promise.resolve()
 })
+it('keeps an expired card visible when refresh fails', async () => {
+  const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
+  const fetchIssue = vi.fn()
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ kind: 'unavailable', ...reference, reason: 'network' })
+  const { hover, anchor } = fixture(fetchIssue)
+  await hover.prefetch([reference], new AbortController().signal)
+  vi.setSystemTime(Date.now() + ISSUE_HOVER.cacheTtlMs + 1)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(true)
+  expect(hover.loading.value).toBe(false)
+  expect(hover.outcome.value).toEqual(result)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  expect(fetchIssue).toHaveBeenLastCalledWith(reference, expect.any(AbortSignal), true)
+})
+it('retains the cached card after an explicit retry fails', async () => {
+  const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
+  const fetchIssue = vi.fn()
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ kind: 'unavailable', ...reference, reason: 'network' })
+  const { hover, anchor } = fixture(fetchIssue)
+  await hover.prefetch([reference], new AbortController().signal)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(true)
+  expect(await hover.retry(reference)).toEqual(result)
+  expect(hover.outcome.value).toEqual(result)
+  expect(hover.loading.value).toBe(false)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  expect(fetchIssue).toHaveBeenLastCalledWith(reference, expect.any(AbortSignal), true)
+})
+it.each(['network', 'invalidResponse'] as const)('preserves a %s refusal when retrying a tokenized reference', async reason => {
+  const tokenized: IssueReference = { ...reference, kind: 'tracker', repository: null, start: 0, end: reference.issueId.length }
+  const fetchIssue = vi.fn<() => Promise<IssueHoverOutcome>>()
+  if (reason === 'network') fetchIssue.mockRejectedValueOnce(new Error('Preview unavailable'))
+  else fetchIssue.mockResolvedValueOnce({ kind: 'notFound', connectionId: reference.connectionId, issueId: 'NGG-22' })
+  const { hover } = fixture(fetchIssue)
+  expect(await hover.retry(tokenized)).toEqual({ kind: 'unavailable', ...reference, reason })
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+})
+it.each([
+  { kind: 'notFound', ...reference },
+  { kind: 'signInRequired', ...reference },
+] as const)('evicts the cached card when a retry answers $kind', async miss => {
+  const found: IssueHoverOutcome = { kind: 'found', issue: {
+    connectionId: reference.connectionId, issueId: reference.issueId, summary: 'Cached summary',
+    project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, stateCategory: 'open',
+    priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null,
+    reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null,
+    estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null } }
+  let finish!: (value: IssueHoverOutcome) => void
+  const fetchIssue = vi.fn()
+    .mockResolvedValueOnce(found)
+    .mockResolvedValueOnce(miss)
+    .mockImplementationOnce(() => new Promise<IssueHoverOutcome>(resolve => { finish = resolve }))
+  const { hover, anchor } = fixture(fetchIssue)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.outcome.value).toEqual(found)
+  expect(hover.visible.value).toBe(true)
+  expect(await hover.retry(reference)).toEqual(miss)
+  expect(hover.outcome.value).toEqual(miss)
+  expect(hover.visible.value).toBe(false)
+  hover.dismiss()
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(fetchIssue).toHaveBeenCalledTimes(3)
+  expect(fetchIssue).toHaveBeenLastCalledWith(expect.objectContaining(reference), expect.any(AbortSignal), false)
+  expect(hover.outcome.value).toBeNull()
+  expect(hover.visible.value).toBe(false)
+  expect(hover.loading.value).toBe(true)
+  finish(miss)
+  await flushPromises()
+  expect(hover.outcome.value).toEqual(miss)
+  expect(hover.visible.value).toBe(false)
+  expect(hover.loading.value).toBe(false)
+})
 it('aborts thirty two completed stale requests when the context changes', async () => {
   const staleRefreshCount = 32
   const signals: AbortSignal[] = []
@@ -272,7 +375,7 @@ it('opens linked issues from inside the card without removing their anchor', asy
   expect(hover.loading.value).toBe(false)
   expect(linked.isConnected).toBe(true)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-  expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined }, expect.any(AbortSignal))
+  expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined }, expect.any(AbortSignal), false)
   expect(hover.outcome.value).toEqual({ kind: 'notFound', connectionId: 'tracker', issueId: 'NGG-22' })
   expect(hover.visible.value).toBe(false)
   expect(hover.target.value?.anchor).toBe(anchor)
@@ -362,6 +465,7 @@ it('dismisses a recycled anchor whose visible reference changes', async () => {
 
 it('restores anchor focus on explicit user close without doing so on context invalidation', async () => {
   const { hover, anchor, context } = fixture()
+  anchor.addEventListener('focus', () => hover.enter(reference, anchor, false))
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   const card = document.createElement('section')
@@ -370,6 +474,9 @@ it('restores anchor focus on explicit user close without doing so on context inv
   close.focus()
   hover.close()
   expect(document.activeElement).toBe(anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.target.value).toBeNull()
+  expect(hover.visible.value).toBe(false)
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   close.focus()

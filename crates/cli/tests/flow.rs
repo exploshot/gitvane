@@ -6,8 +6,6 @@ use gitvane_cli::commands::{
 };
 #[cfg(unix)]
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
-#[cfg(unix)]
-use shared_types::flow::FlowExecution;
 use shared_types::flow::{FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage};
 #[cfg(unix)]
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
@@ -41,14 +39,10 @@ const REMOTE_FLOW_TOKEN: [u8; 32] = [71; 32];
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 #[cfg(unix)]
 const REMOTE_FLOW_TIMEOUT: Duration = Duration::from_secs(5);
-#[cfg(unix)]
-const REMOTE_FLOW_EXECUTION_ID: &str = "fixture-execution";
 
 #[cfg(unix)]
 struct MismatchedFlowHost {
     operations: Arc<Mutex<Vec<RepositoryOperation>>>,
-    settle_start: bool,
-    execution: Mutex<Option<FlowExecution>>,
 }
 
 #[cfg(unix)]
@@ -98,35 +92,6 @@ impl ReadHandler for MismatchedFlowHost {
         _: Cancellation,
     ) -> shared_errors::Result<RepositoryResult> {
         self.operations.lock().expect("record remote operation").push(request.params.clone());
-        if self.settle_start {
-            match request.params {
-                RepositoryOperation::Flow(FlowOperation::Start {
-                    version,
-                    package,
-                    definition: Some(definition),
-                    ..
-                }) => {
-                    let execution = workspace_runtime::flow_execution::start(
-                        REMOTE_FLOW_EXECUTION_ID.to_owned(),
-                        version,
-                        *definition,
-                        package,
-                        1,
-                    )?;
-                    *self.execution.lock().expect("flow execution") = Some(execution.clone());
-                    return Ok(RepositoryResult::Flow(FlowResult::Execution(execution)));
-                }
-                RepositoryOperation::Flow(FlowOperation::Get { id }) => {
-                    let mut stored = self.execution.lock().expect("flow execution");
-                    let execution = stored.as_mut().expect("started flow execution");
-                    assert_eq!(id, execution.id);
-                    execution.state = FlowExecutionState::Completed;
-                    execution.revision += 1;
-                    return Ok(RepositoryResult::Flow(FlowResult::Execution(execution.clone())));
-                }
-                _ => {}
-            }
-        }
         Ok(RepositoryResult::Flow(FlowResult::ForRun(None)))
     }
 }
@@ -135,15 +100,6 @@ impl ReadHandler for MismatchedFlowHost {
 async fn remote_flow_command(
     directory: &std::path::Path,
     arguments: &[&str],
-) -> (std::process::Output, Vec<RepositoryOperation>) {
-    remote_flow_command_with_settlement(directory, arguments, false).await
-}
-
-#[cfg(unix)]
-async fn remote_flow_command_with_settlement(
-    directory: &std::path::Path,
-    arguments: &[&str],
-    settle_start: bool,
 ) -> (std::process::Output, Vec<RepositoryOperation>) {
     const REMOTE_INSTANCE: &str = "flow-mismatch-fixture";
 
@@ -154,11 +110,7 @@ async fn remote_flow_command_with_settlement(
     std::fs::write(runtime.path().join("token"), REMOTE_FLOW_TOKEN).expect("remote token");
     let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).expect("remote socket");
     let server = RemoteServer::new(
-        MismatchedFlowHost {
-            operations: Arc::clone(&operations),
-            settle_start,
-            execution: Mutex::new(None),
-        },
+        MismatchedFlowHost { operations: Arc::clone(&operations) },
         AuthSecret::from_bytes(REMOTE_FLOW_TOKEN),
         RemoteIncarnationId::try_from(REMOTE_INSTANCE.to_owned()).expect("remote instance"),
         ProtocolText::try_from(REMOTE_INSTANCE.to_owned()).expect("remote version"),
@@ -192,52 +144,6 @@ async fn remote_flow_command_with_settlement(
         .expect("remote server task");
     let operations = operations.lock().expect("recorded remote operations").clone();
     (output, operations)
-}
-
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_flow_start_keeps_session_until_execution_settles() {
-    const FLOW_VERSION: &str = "1";
-
-    let directory = tempfile::tempdir().expect("flow data directory");
-    let package = serde_json::to_string(&FlowPackage {
-        repository_path: "/fixture/repository".to_owned(),
-        title: "Remote flow".to_owned(),
-        brief: "Keep the admitted flow connected".to_owned(),
-        target_branch: "main".to_owned(),
-        plan: None,
-    })
-    .expect("flow package");
-    let (output, operations) = remote_flow_command_with_settlement(
-        directory.path(),
-        &[
-            "flow",
-            "run",
-            "start",
-            workspace_runtime::flows::BUILTIN_FLOW_ID,
-            "--version",
-            FLOW_VERSION,
-            "--package",
-            &package,
-        ],
-        true,
-    )
-    .await;
-    assert!(
-        output.status.success(),
-        "stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let reply: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("settled flow reply");
-    assert_eq!(reply["result"]["state"], "completed");
-    assert_eq!(operations.len(), 2);
-    assert!(matches!(&operations[0], RepositoryOperation::Flow(FlowOperation::Start { .. })));
-    assert!(matches!(
-        &operations[1],
-        RepositoryOperation::Flow(FlowOperation::Get { id }) if id == REMOTE_FLOW_EXECUTION_ID
-    ));
 }
 
 #[cfg(unix)]

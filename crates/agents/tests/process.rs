@@ -2122,6 +2122,7 @@ fn invalid_profile_or_limits_never_acquire_the_lease() {
             )
         })
         .count();
+    assert!(rejected > 0);
     assert_eq!(rejected, offered);
     let refused = [
         WorkerProcessLimits { output_updates: MIN_WORKER_OUTPUT_UPDATES - 1, ..limits() },
@@ -2147,6 +2148,7 @@ fn invalid_profile_or_limits_never_acquire_the_lease() {
             )
         })
         .count();
+    assert!(rejected > 0);
     assert_eq!(rejected, offered);
     assert!(fixture.service.snapshot().unwrap().is_empty());
 }

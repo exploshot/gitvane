@@ -9,6 +9,8 @@ import threading
 import unittest
 import tempfile
 import time
+from concurrent.futures import Future
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 from types import SimpleNamespace
@@ -1037,6 +1039,7 @@ class GuestEgressTests(unittest.TestCase):
         statuses = (module.HTTP_NO_CONTENT, module.HTTP_NOT_MODIFIED)
         self.assertGreater(len(statuses), 0)
         observed = []
+        host_result = Future()
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'egress.sock')
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
@@ -1046,12 +1049,19 @@ class GuestEgressTests(unittest.TestCase):
                 listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
 
                 def answer():
-                    for status in statuses:
-                        with listener.accept()[0] as connection:
-                            module.read_message(connection)
-                            module.write_message(connection,
-                                                 struct.pack('>HI', status, module.CHUNKED_LENGTH))
-                            module.write_message(connection, bytes((module.STREAM_END,)))
+                    try:
+                        closed = []
+                        for status in statuses:
+                            with listener.accept()[0] as connection:
+                                connection.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+                                module.read_message(connection)
+                                module.write_message(connection,
+                                                     struct.pack('>HI', status, module.CHUNKED_LENGTH))
+                                self.assertEqual(connection.recv(module.DISCONNECT_PEEK_BYTES), b'')
+                                closed.append(status)
+                        host_result.set_result(closed)
+                    except Exception as error:
+                        host_result.set_exception(error)
 
                 host = threading.Thread(target=answer)
                 worker = threading.Thread(target=server.serve_forever)
@@ -1060,23 +1070,27 @@ class GuestEgressTests(unittest.TestCase):
                 try:
                     with mock.patch.object(module, 'SOCKET_PATH', path):
                         for status in statuses:
-                            client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
-                                                                timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
-                            client.request('GET', f'/openai/{account}/v1/models')
-                            response = client.getresponse()
-                            observed.append(response.status)
-                            self.assertIsNone(response.getheader('transfer-encoding'))
-                            self.assertIsNone(response.getheader('content-length'))
-                            self.assertEqual(response.read(), b'')
-                            client.close()
+                            with closing(http.client.HTTPConnection(
+                                    module.HTTP_HOST, server.server_port,
+                                    timeout=HTTP_FIXTURE_DEADLINE_SECONDS)) as client:
+                                client.request('GET', f'/openai/{account}/v1/models')
+                                response = client.getresponse()
+                                observed.append(response.status)
+                                self.assertIsNone(response.getheader('transfer-encoding'))
+                                self.assertIsNone(response.getheader('content-length'))
+                                self.assertEqual(response.read(), b'')
                 finally:
                     server.shutdown()
                     worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
                     host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    closed = host_result.result(timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
+        self.assertGreater(len(observed), 0)
+        self.assertGreater(len(closed), 0)
         self.assertEqual(len(observed), len(statuses))
         self.assertEqual(observed, list(statuses))
+        self.assertEqual(closed, list(statuses))
 
     def test_model_http_bridge_reports_midstream_failure(self):
         account = '11111111-1111-1111-1111-111111111111'

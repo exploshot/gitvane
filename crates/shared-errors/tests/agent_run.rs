@@ -3,7 +3,7 @@ use shared_errors::{
     ErrorClass, InvalidRequestSite, RunHostUnavailableReason,
 };
 
-const EXPECTED_RUN_ERRORS: usize = 45;
+const EXPECTED_RUN_ERRORS: usize = 46;
 const DROPPED_OUTPUT_BYTES: u64 = 17;
 const LIMIT_ATTEMPTS: u64 = 3;
 

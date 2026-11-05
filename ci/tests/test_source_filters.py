@@ -68,7 +68,7 @@ class SourceFilters(unittest.TestCase):
         self.assertIn('nix/guest-profile-control.h', includes)
         self.assertIn('nix/guest-mcp-relay.c', includes)
 
-    def test_guest_c_dependencies_are_in_every_build_source_filter(self):
+    def test_guest_dependencies_are_in_every_build_source_filter(self):
         sources = sorted((ROOT / 'nix').glob('*.c'))
         self.assertGreater(len(sources), 0)
         dependencies = {source.relative_to(ROOT).as_posix() for source in sources}
@@ -89,6 +89,9 @@ class SourceFilters(unittest.TestCase):
         }
         self.assertGreater(len(forced_headers), 0)
         dependencies.update(forced_headers)
+        python_sources = sorted((ROOT / 'nix').glob('guest-*.py'))
+        self.assertGreater(len(python_sources), 0)
+        dependencies.update(source.relative_to(ROOT).as_posix() for source in python_sources)
         self.assertGreater(len(dependencies), 0)
 
         filters = {

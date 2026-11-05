@@ -8061,6 +8061,23 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 .expect("recovery stderr bytes");
             assert_eq!(stderr_chunk.bytes.as_slice(), GUEST_STDERR_OUTPUT.as_bytes());
             assert!(stderr_chunk.eof);
+            if matches!(
+                send_failure.as_ref(),
+                Some(DoorbellFailure::RelayClosesWithVmError(_, _, _, _, true))
+            ) {
+                let output = tokio::time::timeout(
+                    LIVE_STATE_DEADLINE,
+                    services.read_validated_output(running.run_id),
+                )
+                .await
+                .expect("blocked live output deadline")
+                .expect("blocked live output");
+                assert_eq!(
+                    output.text().as_str(),
+                    format!("{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}")
+                );
+                assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+            }
         }
         if read_before_stop {
             let output =
@@ -8317,6 +8334,12 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 .expect("transport cause artifact");
             assert!(!chunk.bytes.is_empty());
             assert!(chunk.eof);
+            assert_eq!(
+                chunk.bytes,
+                Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected }
+                    .to_string()
+                    .into_bytes()
+            );
         }
         let serial_artifacts: Vec<_> = detail
             .artifacts

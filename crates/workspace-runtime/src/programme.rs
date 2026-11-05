@@ -6,7 +6,10 @@ use std::sync::Arc;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, ProgrammeRejection, Result};
-use shared_types::flow::{FlowExecution, FlowPackage, ProgrammeFlowApproval};
+use shared_types::flow::{
+    FlowExecution, FlowExecutionState, FlowNodeState, FlowNodeType, FlowPackage,
+    ProgrammeFlowApproval,
+};
 use shared_types::programme::{
     Programme, ProgrammeAnalysis, ProgrammeApproval, ProgrammeApprovalReceipt,
     ProgrammeApprovalState, ProgrammeApprovedDecision, ProgrammeBlockingCycle, ProgrammeBoardGroup,
@@ -18,7 +21,7 @@ use shared_types::programme::{
     ProgrammeVerifyOutcome,
 };
 
-use crate::flow_execution::FlowNodeRunner;
+use crate::flow_execution::{self, FlowNodeRunner};
 use crate::flow_service::FlowService;
 use crate::flows;
 use crate::unix_millis;
@@ -35,6 +38,12 @@ const COST_SAME_REPOSITORY: u8 = 2;
 const COST_OTHER: u8 = 3;
 const PROVIDER_IDENTITY: u8 = 0;
 const LOCAL_IDENTITY: u8 = 1;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ApprovedPackageStage {
+    Build,
+    MergedRecovery,
+}
 
 fn rejected(reason: ProgrammeRejection) -> Error {
     Error::Programme { reason }
@@ -327,6 +336,17 @@ pub async fn require_current_approval(
 ) -> Result<()> {
     let snapshot = snapshot(store, &gate.programme_id)?;
     let pr = approval_gate(&snapshot, gate)?;
+    require_repository_binding(store, pr, repository_path).await
+}
+
+async fn require_repository_binding(
+    store: &store::SqlStore,
+    pr: &ProgrammePr,
+    repository_path: &str,
+) -> Result<()> {
+    if pr.repository_state != ProgrammeRepositoryState::Available {
+        return Err(rejected(ProgrammeRejection::RepositoryUnavailable));
+    }
     let id = store::RecordId::parse(&pr.repository_id)
         .map_err(|_| rejected(ProgrammeRejection::BuildUnavailable))?;
     let repository = store
@@ -378,13 +398,123 @@ pub(crate) async fn require_bound_flow_package(
         let snapshot = snapshot(store, &gate.programme_id)?;
         let pr = approval_gate(&snapshot, gate)?;
         if *package
-            != approved_flow_package(store, &snapshot, pr, gate, package.repository_path.clone())
-                .await?
+            != approved_flow_package(
+                store,
+                &snapshot,
+                pr,
+                gate,
+                package.repository_path.clone(),
+                ApprovedPackageStage::Build,
+            )
+            .await?
         {
             return Err(rejected(ProgrammeRejection::ApprovalRequired));
         }
     }
     Ok(())
+}
+
+pub(crate) async fn require_resumable_flow_execution(
+    store: &store::SqlStore,
+    execution: &FlowExecution,
+) -> Result<()> {
+    let package = &execution.package;
+    let Some(gate) = &package.programme_approval else {
+        return Ok(());
+    };
+    let snapshot = snapshot(store, &gate.programme_id)?;
+    let pr = approved_pr(&snapshot, gate)?;
+    require_repository_binding(store, pr, &package.repository_path).await?;
+    if !merged_delivery_recovery(execution)? {
+        return require_bound_flow_package(store, package).await;
+    }
+    if *package
+        != approved_flow_package(
+            store,
+            &snapshot,
+            pr,
+            gate,
+            package.repository_path.clone(),
+            ApprovedPackageStage::MergedRecovery,
+        )
+        .await?
+    {
+        return Err(rejected(ProgrammeRejection::ApprovalRequired));
+    }
+    store.set_programme_merged_from_artifact(execution.id.clone(), now_ms()?).await
+}
+
+fn merged_delivery_recovery(execution: &FlowExecution) -> Result<bool> {
+    let node = execution
+        .definition
+        .nodes
+        .iter()
+        .find(|node| node.id == execution.current_node_id)
+        .ok_or_else(|| rejected(ProgrammeRejection::BuildUnavailable))?;
+    let recoverable = match node.kind {
+        FlowNodeType::DeliveryIntegrate => {
+            matches!(
+                execution.state,
+                FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
+            ) && flow_execution::delivery_approved(execution)
+        }
+        _ => {
+            execution.state == FlowExecutionState::Interrupted
+                && execution.definition.nodes.iter().any(|node| {
+                    node.kind == FlowNodeType::DeliveryIntegrate
+                        && flow_execution::delivery_approved_for(execution, &node.id)
+                        && execution.nodes.iter().any(|entry| {
+                            entry.node_id == node.id && entry.state == FlowNodeState::Completed
+                        })
+                        && execution
+                            .events
+                            .iter()
+                            .rev()
+                            .find(|event| event.node_id == node.id)
+                            .is_some_and(|event| {
+                                event.state == FlowNodeState::Completed
+                                    && event.outcome.as_deref()
+                                        == Some(flow_execution::OUTCOME_PASSED)
+                            })
+                })
+        }
+    };
+    if !recoverable {
+        return Ok(false);
+    }
+    let id = programme_build_local_pr_id(execution)?;
+    let mut recorded = false;
+    for entry in &execution.nodes {
+        for artifact_id in &entry.local_pull_request_ids {
+            if *artifact_id != id {
+                return Err(rejected(ProgrammeRejection::ApprovalRequired));
+            }
+            recorded = true;
+        }
+    }
+    if !recorded {
+        return Ok(false);
+    }
+    let id = git_engine::LocalPullRequestId::parse(&id)?;
+    let artifact =
+        match git_engine::open_local_pull_request(&execution.package.repository_path, &id)? {
+            git_engine::OpenLocalPullRequestOutcome::Found(artifact) => artifact,
+            git_engine::OpenLocalPullRequestOutcome::Missing => return Ok(false),
+            git_engine::OpenLocalPullRequestOutcome::Refused(_) => {
+                return Err(rejected(ProgrammeRejection::BuildUnavailable));
+            }
+        };
+    if artifact.state != git_engine::LocalPullRequestState::Merged {
+        return Ok(false);
+    }
+    let target = git_engine::resolve_revision(
+        &execution.package.repository_path,
+        &execution.package.target_branch,
+    )?;
+    if artifact.merge_oid.as_deref() != Some(target.as_str()) {
+        return Err(rejected(ProgrammeRejection::BuildUnavailable));
+    }
+    Ok(true)
 }
 
 pub struct ProgrammeMergeGuard {
@@ -454,6 +584,23 @@ pub fn approval_gate<'a>(
     snapshot: &'a ProgrammeSnapshot,
     gate: &ProgrammeFlowApproval,
 ) -> Result<&'a ProgrammePr> {
+    let pr = approved_pr(snapshot, gate)?;
+    if pr.status == ProgrammePrStatus::Merged {
+        return Err(rejected(ProgrammeRejection::AlreadyMerged));
+    }
+    if pr.repository_state != ProgrammeRepositoryState::Available {
+        return Err(rejected(ProgrammeRejection::RepositoryUnavailable));
+    }
+    if build_state(snapshot, &pr.id)? != ProgrammeBuildState::Ready {
+        return Err(rejected(ProgrammeRejection::BuildBlocked));
+    }
+    Ok(pr)
+}
+
+fn approved_pr<'a>(
+    snapshot: &'a ProgrammeSnapshot,
+    gate: &ProgrammeFlowApproval,
+) -> Result<&'a ProgrammePr> {
     if snapshot.programme.id != gate.programme_id {
         return Err(rejected(ProgrammeRejection::NotFound));
     }
@@ -466,15 +613,6 @@ pub fn approval_gate<'a>(
         || approval_state(snapshot, &pr.id)? != ProgrammeApprovalState::Approved
     {
         return Err(rejected(ProgrammeRejection::ApprovalRequired));
-    }
-    if pr.status == ProgrammePrStatus::Merged {
-        return Err(rejected(ProgrammeRejection::AlreadyMerged));
-    }
-    if pr.repository_state != ProgrammeRepositoryState::Available {
-        return Err(rejected(ProgrammeRejection::RepositoryUnavailable));
-    }
-    if build_state(snapshot, &pr.id)? != ProgrammeBuildState::Ready {
-        return Err(rejected(ProgrammeRejection::BuildBlocked));
     }
     Ok(pr)
 }
@@ -565,6 +703,7 @@ async fn build_target(
     store: &store::SqlStore,
     pr: &ProgrammePr,
     repository_path: &str,
+    stage: ApprovedPackageStage,
 ) -> Result<String> {
     match &pr.source {
         ProgrammePrSource::Local { branch_ref } => Ok(branch_ref.clone()),
@@ -591,7 +730,10 @@ async fn build_target(
             });
             let pull_request =
                 matches.next().ok_or_else(|| rejected(ProgrammeRejection::BuildUnavailable))?;
-            if matches.next().is_some() || pull_request.state != store::PullRequestState::Open {
+            if matches.next().is_some()
+                || (stage == ApprovedPackageStage::Build
+                    && pull_request.state != store::PullRequestState::Open)
+            {
                 return Err(rejected(ProgrammeRejection::BuildUnavailable));
             }
             let branch = pull_request
@@ -600,10 +742,12 @@ async fn build_target(
                 .as_ref()
                 .ok_or_else(|| rejected(ProgrammeRejection::BuildUnavailable))?;
             let branch = format!("{LOCAL_BRANCH_PREFIX}{branch}");
-            let head = git_engine::resolve_revision(repository_path, &branch)
-                .map_err(|_| rejected(ProgrammeRejection::BuildUnavailable))?;
-            if head != pull_request.head_oid.as_str() {
-                return Err(rejected(ProgrammeRejection::BuildUnavailable));
+            if stage == ApprovedPackageStage::Build {
+                let head = git_engine::resolve_revision(repository_path, &branch)
+                    .map_err(|_| rejected(ProgrammeRejection::BuildUnavailable))?;
+                if head != pull_request.head_oid.as_str() {
+                    return Err(rejected(ProgrammeRejection::BuildUnavailable));
+                }
             }
             Ok(branch)
         }
@@ -616,8 +760,9 @@ async fn approved_flow_package(
     pr: &ProgrammePr,
     gate: &ProgrammeFlowApproval,
     repository_path: String,
+    stage: ApprovedPackageStage,
 ) -> Result<FlowPackage> {
-    let target_branch = build_target(store, pr, &repository_path).await?;
+    let target_branch = build_target(store, pr, &repository_path, stage).await?;
     let mut decisions = Vec::new();
     for binding in current_decisions(snapshot, &pr.id)? {
         let id = binding.question_id;
@@ -676,7 +821,8 @@ pub async fn ready_build_package(
     require_current_approval(store, gate, &repository_path).await?;
     let snapshot = snapshot(store, &gate.programme_id)?;
     let pr = approval_gate(&snapshot, gate)?;
-    approved_flow_package(store, &snapshot, pr, gate, repository_path).await
+    approved_flow_package(store, &snapshot, pr, gate, repository_path, ApprovedPackageStage::Build)
+        .await
 }
 
 pub async fn start_ready_build(

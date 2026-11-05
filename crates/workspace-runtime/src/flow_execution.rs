@@ -321,10 +321,14 @@ fn restart_node(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
 }
 
 pub(crate) fn delivery_approved(execution: &FlowExecution) -> bool {
+    delivery_approved_for(execution, &execution.current_node_id)
+}
+
+pub(crate) fn delivery_approved_for(execution: &FlowExecution, node_id: &str) -> bool {
     let mut passed_gate = false;
     let mut approved = false;
     for event in &execution.events {
-        if event.node_id != execution.current_node_id || event.state != FlowNodeState::Waiting {
+        if event.node_id != node_id || event.state != FlowNodeState::Waiting {
             continue;
         }
         match event.outcome.as_deref() {

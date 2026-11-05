@@ -21,8 +21,8 @@ use shared_types::agent_runtime::{
     RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::flow::{
-    FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeType, FlowPackage,
-    ProgrammeFlowApproval,
+    FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType,
+    FlowPackage, ProgrammeFlowApproval,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewListOutcome, LocalAgentReviewOutcome, LocalAgentReviewReport,
@@ -122,6 +122,9 @@ const PROGRAMME_REPOSITORY_ID: &str = "11111111111111111111111111111111";
 const PROGRAMME_INITIAL_HASH: &str =
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PROGRAMME_PLAN_TASK_COUNT: usize = 1;
+const PROGRAMME_RECOVERY_TARGET: &str = "refs/heads/main";
+const PROGRAMME_RECOVERY_ACTIVE: &str = "refs/heads/recovery-active";
+const PROGRAMME_RECOVERY_NODE_FLOOR: usize = 8;
 
 async fn flow_run_diagnostics(store: &store::SqlStore, repository_path: &str) -> String {
     let repository_id = match git_engine::repository_identity(repository_path) {
@@ -1655,11 +1658,13 @@ fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication() {
     );
 }
 
-async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication_inner() {
-    let RoundTrip { repository_path, store, services, _scratch, .. } = reviewed_round_trip().await;
-    let repository = Repository::open(&repository_path).expect("programme repository");
-    let target_branch =
-        repository.head().expect("programme HEAD").name().expect("target branch").to_owned();
+async fn prepare_programme_package(
+    store: &store::SqlStore,
+    repository_path: &str,
+    target_branch: &str,
+    provider: bool,
+) -> (FlowPackage, String) {
+    let repository = Repository::open(repository_path).expect("programme repository");
     store
         .upsert_repository(store::RepositoryRecord {
             id: store::RecordId::parse(PROGRAMME_REPOSITORY_ID).expect("repository ID"),
@@ -1699,7 +1704,11 @@ async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication
             id: PROGRAMME_PR_ID.to_owned(),
             programme_id: PROGRAMME_ID.to_owned(),
             key: PROGRAMME_PR_ID.to_owned(),
-            source: ProgrammePrSource::Local { branch_ref: target_branch.clone() },
+            source: if provider {
+                recovery_provider_source(store, repository_path).await
+            } else {
+                ProgrammePrSource::Local { branch_ref: target_branch.to_owned() }
+            },
             repository_id: PROGRAMME_REPOSITORY_ID.to_owned(),
             repository_state: ProgrammeRepositoryState::Available,
             group_id: PROGRAMME_GROUP_ID.to_owned(),
@@ -1731,19 +1740,17 @@ async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication
         .content_hash
         .clone();
     let revision = snapshot.programme.revision;
-    store::save_programme_at_revision(&store, snapshot, None).expect("seed programme");
-    programme::approve(&store, PROGRAMME_ID, PROGRAMME_PR_ID, revision, &hash)
+    store::save_programme_at_revision(store, snapshot, None).expect("seed programme");
+    programme::approve(store, PROGRAMME_ID, PROGRAMME_PR_ID, revision, &hash)
         .expect("approve programme PR");
     let gate = ProgrammeFlowApproval {
         programme_id: PROGRAMME_ID.to_owned(),
         pr_id: PROGRAMME_PR_ID.to_owned(),
         approved_content_hash: hash,
     };
-    let package = programme::ready_build_package(&store, &gate, repository_path.clone())
+    let package = programme::ready_build_package(store, &gate, repository_path.to_owned())
         .await
         .expect("approved package");
-    let supplied_plan = package.plan.clone().expect("supplied programme plan");
-    assert_eq!(supplied_plan.len(), PROGRAMME_PLAN_TASK_COUNT);
     let mut definition = built_in_definition();
     definition.id = PROGRAMME_FLOW_ID.to_owned();
     let original_node_count = definition.nodes.len();
@@ -1768,6 +1775,18 @@ async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication
         .save_flow_version(PROGRAMME_FLOW_ID.to_owned(), flows::validate)
         .await
         .expect("publish configured flow");
+    (package, implement)
+}
+
+async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication_inner() {
+    let RoundTrip { repository_path, store, services, _scratch, .. } = reviewed_round_trip().await;
+    let repository = Repository::open(&repository_path).expect("programme repository");
+    let target_branch =
+        repository.head().expect("programme HEAD").name().expect("target branch").to_owned();
+    let (package, implement) =
+        prepare_programme_package(&store, &repository_path, &target_branch, false).await;
+    let supplied_plan = package.plan.clone().expect("supplied programme plan");
+    assert_eq!(supplied_plan.len(), PROGRAMME_PLAN_TASK_COUNT);
     let services = Arc::new(services.with_runner_for_test(Arc::new(FlowAuthorRunner {
         active: Arc::new(AtomicUsize::new(0)),
         peak: Arc::new(AtomicUsize::new(0)),
@@ -1841,6 +1860,491 @@ async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication
             .await,
         Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
     ));
+}
+
+async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> ProgrammePrSource {
+    let account = store::RecordId::generate().expect("provider account ID");
+    store
+        .upsert_provider_account(store::ProviderAccountRecord {
+            id: account.clone(),
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").expect("provider host"),
+            origin: "https://api.github.com".to_owned(),
+            remote_account_id: "recovery-account".to_owned(),
+            credential_reference: store::CredentialReference::parse("recovery-fixture")
+                .expect("fixture reference"),
+            login: None,
+        })
+        .await
+        .expect("provider account");
+    let provider_repository = store::ProviderRepositoryRecord {
+        id: store::RecordId::generate().expect("provider repository ID"),
+        provider_account_id: account.clone(),
+        remote_repository_id: "recovery-repository".to_owned(),
+        display_name: TITLE.to_owned(),
+        full_path: "fixture/recovery".to_owned(),
+    };
+    let repository = store
+        .find_repository(store::RecordId::parse(PROGRAMME_REPOSITORY_ID).expect("repository ID"))
+        .await
+        .expect("repository lookup")
+        .expect("repository record");
+    store
+        .persist_repository_provider_link(repository, provider_repository.clone(), FEEDBACK_TIME)
+        .await
+        .expect("provider link");
+    let head =
+        git_engine::resolve_revision(path, PROGRAMME_RECOVERY_TARGET).expect("provider head");
+    store
+        .upsert_pull_request(store::PullRequestRecord {
+            id: store::RecordId::generate().expect("provider PR ID"),
+            provider_repository_id: provider_repository.id,
+            remote_pull_request_id: "recovery-pr".to_owned(),
+            number: 1,
+            title: TITLE.to_owned(),
+            state: store::PullRequestState::Open,
+            head_oid: store::CommitOid::parse(&head).expect("provider head OID"),
+            fetched_at: FEEDBACK_TIME,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            facts: store::PullRequestFacts {
+                head_ref_name: Some("main".to_owned()),
+                ..Default::default()
+            },
+            display: Default::default(),
+        })
+        .await
+        .expect("provider PR");
+    ProgrammePrSource::Provider {
+        identity: shared_types::programme::ProviderPrIdentity {
+            provider_account_id: account.as_str().to_owned(),
+            repository_remote_id: "recovery-repository".to_owned(),
+            remote_pull_request_id: "recovery-pr".to_owned(),
+        },
+    }
+}
+
+struct InterruptedProgrammeRunner {
+    live: Arc<LiveFlowRunner>,
+    phase: FlowNodeType,
+    reached: Notify,
+}
+
+impl FlowNodeRunner for InterruptedProgrammeRunner {
+    fn admit_repository(&self, path: &str) -> Result<()> {
+        self.live.admit_repository(path)
+    }
+
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            let result = self.live.execute(node, execution, progress).await?;
+            if node.kind == FlowNodeType::DeliveryCleanup && self.phase == node.kind {
+                self.reached.notify_one();
+                std::future::pending::<()>().await;
+            }
+            Ok(result)
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.live.integrate(execution, progress).await?;
+            if self.phase == FlowNodeType::DeliveryIntegrate {
+                self.reached.notify_one();
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        })
+    }
+}
+
+struct InterruptedProgramme {
+    _scratch: tempfile::TempDir,
+    repository_path: String,
+    store: Arc<store::SqlStore>,
+    service: FlowService,
+    interrupted: FlowExecution,
+    artifact: LocalPullRequest,
+    open_revision: String,
+    foreign_revision: String,
+    author: AgentRunId,
+    author_path: String,
+}
+
+async fn interrupted_programme(phase: FlowNodeType, provider: bool) -> InterruptedProgramme {
+    let RoundTrip { repository_path, store, services, revised, _scratch, .. } =
+        reviewed_round_trip().await;
+    {
+        let repository = Repository::open(&repository_path).expect("recovery repository");
+        let base = repository.head().expect("HEAD").target().expect("HEAD OID");
+        repository.reference(PROGRAMME_RECOVERY_ACTIVE, base, true, TITLE).expect("active branch");
+        repository.set_head(PROGRAMME_RECOVERY_ACTIVE).expect("active HEAD");
+        repository.reference(PROGRAMME_RECOVERY_TARGET, base, true, TITLE).expect("merge branch");
+        let mut config = repository.config().expect("Git configuration");
+        config.set_str("user.name", "Recovery fixture").expect("merge author");
+        config.set_str("user.email", "recovery@example.test").expect("merge email");
+    }
+    let (package, implement) =
+        prepare_programme_package(&store, &repository_path, PROGRAMME_RECOVERY_TARGET, provider)
+            .await;
+    let services = Arc::new(services.with_runner_for_test(Arc::new(FlowAuthorRunner {
+        active: Arc::new(AtomicUsize::new(0)),
+        peak: Arc::new(AtomicUsize::new(0)),
+        authors_started: None,
+        retry_review: false,
+        reviews: Arc::new(AtomicUsize::new(0)),
+    })));
+    let common = git_engine::repository_identity(&repository_path).expect("repository identity");
+    store
+        .put_local_check_definition(
+            LocalRepositoryIdentity::new(common.to_str().expect("repository identity path")),
+            LocalCheckDefinition {
+                name: FLOW_CHECK_NAME.to_owned(),
+                program: FLOW_CHECK_PROGRAM.to_owned(),
+                args: Vec::new(),
+                timeout_secs: FLOW_CHECK_TIMEOUT_SECS,
+            },
+        )
+        .await
+        .expect("recovery check definition");
+    let guest: Arc<dyn LocalCheckGuest> = Arc::new(super::local_checks::FakeGuest::passing());
+    let live = Arc::new(LiveFlowRunner::new(services, Arc::clone(&store), Some(guest)));
+    let paused = Arc::new(InterruptedProgrammeRunner {
+        live: Arc::clone(&live),
+        phase,
+        reached: Notify::new(),
+    });
+    let service = FlowService::new(Arc::clone(&store), paused.clone());
+    let review = tokio::time::timeout(
+        FLOW_DEADLINE,
+        service.start(PROGRAMME_FLOW_ID.to_owned(), FLOW_DEFINITION_VERSION, package),
+    )
+    .await
+    .expect("programme build deadline")
+    .expect("programme build");
+    assert_waiting_review(&review, &store).await;
+    assert!(review.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+    let author_node = review.nodes.iter().find(|node| node.node_id == implement).expect("author");
+    assert_eq!(author_node.agent_run_ids.len(), PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(author_node.local_pull_request_ids.len(), PROGRAMME_PLAN_TASK_COUNT);
+    let author = AgentRunId::try_from(author_node.agent_run_ids[0].clone()).expect("author ID");
+    let record = store.get_agent_run(author).await.expect("author record");
+    let author_path = record.run.worktree_path.expect("author worktree path");
+    assert!(Path::new(&author_path).is_dir());
+    let id = programme::programme_build_local_pr_id(&review).expect("canonical artifact ID");
+    assert_eq!(author_node.local_pull_request_ids[0], id);
+    let id = LocalPullRequestId::parse(&id).expect("artifact ID");
+    let OpenLocalPullRequestOutcome::Found(open) =
+        open_local_pull_request(&repository_path, &id).expect("open artifact")
+    else {
+        panic!("published artifact missing");
+    };
+    assert_eq!(open.state, LocalPullRequestState::Open);
+    let delivery = tokio::time::timeout(FLOW_DEADLINE, service.approve(review.id, review.revision))
+        .await
+        .expect("delivery checkpoint deadline")
+        .expect("review approval");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    let execution_id = delivery.id.clone();
+    let mut task =
+        tokio::spawn(async move { service.approve(delivery.id, delivery.revision).await });
+    tokio::time::timeout(FLOW_DEADLINE, async {
+        tokio::select! {
+            () = paused.reached.notified() => {},
+            outcome = &mut task => panic!("delivery finished before interruption: {outcome:?}"),
+        }
+    })
+    .await
+    .expect("post-merge interruption reached");
+    task.abort();
+    assert!(task.await.expect_err("aborted delivery").is_cancelled());
+    let snapshot = store::load_programme(&store, PROGRAMME_ID).expect("programme").expect("saved");
+    assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::Merged);
+    let service = FlowService::new(Arc::clone(&store), live);
+    let interrupted = service.get(execution_id).await.expect("restart reconciliation");
+    assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
+    assert!(interrupted.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+    assert!(!interrupted.events.is_empty());
+    assert_eq!(
+        interrupted
+            .definition
+            .nodes
+            .iter()
+            .find(|node| node.id == interrupted.current_node_id)
+            .expect("interrupted node")
+            .kind,
+        phase
+    );
+    let attempts = store
+        .list_programme_flow_executions(PROGRAMME_ID.to_owned(), PROGRAMME_PR_ID.to_owned())
+        .await
+        .expect("persisted attempts");
+    assert_eq!(attempts.len(), PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(attempts[0], interrupted);
+    let OpenLocalPullRequestOutcome::Found(artifact) =
+        open_local_pull_request(&repository_path, &id).expect("merged artifact")
+    else {
+        panic!("merged artifact missing");
+    };
+    assert_eq!(artifact.state, LocalPullRequestState::Merged);
+    assert_eq!(
+        artifact.merge_oid.as_deref(),
+        Some(
+            git_engine::resolve_revision(&repository_path, PROGRAMME_RECOVERY_TARGET)
+                .expect("merged target")
+                .as_str()
+        )
+    );
+    InterruptedProgramme {
+        _scratch,
+        repository_path,
+        store,
+        service,
+        interrupted,
+        artifact,
+        open_revision: open.revision_oid,
+        foreign_revision: revised.revision_oid,
+        author,
+        author_path,
+    }
+}
+
+async fn resume_merged_programme(fixture: &InterruptedProgramme) {
+    let completed = tokio::time::timeout(
+        FLOW_DEADLINE,
+        fixture.service.resume(fixture.interrupted.id.clone(), fixture.interrupted.revision),
+    )
+    .await
+    .expect("recovery deadline")
+    .expect("resume same merged artifact");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    assert_eq!(
+        fixture.store.get_flow_execution(completed.id.clone()).await.expect("persisted"),
+        completed
+    );
+    assert!(completed.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+    let cleanup = completed
+        .definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == FlowNodeType::DeliveryCleanup)
+        .expect("cleanup definition");
+    assert_eq!(
+        completed
+            .nodes
+            .iter()
+            .find(|node| node.node_id == cleanup.id)
+            .expect("cleanup execution")
+            .state,
+        FlowNodeState::Completed
+    );
+    assert!(completed.events.len() > fixture.interrupted.events.len());
+    let record = fixture.store.get_agent_run(fixture.author).await.expect("cleaned author");
+    assert_eq!(record.run.disposition, WorktreeDisposition::Removed);
+    assert!(!Path::new(&fixture.author_path).exists());
+    let OpenLocalPullRequestOutcome::Found(artifact) =
+        open_local_pull_request(&fixture.repository_path, &fixture.artifact.id).expect("artifact")
+    else {
+        panic!("artifact missing after resume");
+    };
+    assert_eq!(artifact, fixture.artifact);
+    assert_eq!(
+        Some(
+            git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+                .expect("target after resume")
+        ),
+        artifact.merge_oid
+    );
+    let repository = Repository::open(&fixture.repository_path).expect("repository");
+    assert_eq!(repository.head().expect("active HEAD").name(), Some(PROGRAMME_RECOVERY_ACTIVE));
+    assert_eq!(
+        repository.head().expect("active HEAD").target().expect("active OID").to_string(),
+        artifact.base_oid
+    );
+    let snapshot =
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("programme").expect("saved");
+    assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::Merged);
+    assert!(matches!(
+        programme::ready_build_package(
+            &fixture.store,
+            completed.package.programme_approval.as_ref().expect("approval"),
+            fixture.repository_path.clone()
+        )
+        .await,
+        Err(Error::Programme { reason: ProgrammeRejection::AlreadyMerged })
+    ));
+}
+
+#[test]
+fn live_programme_resumes_after_merge_before_flow_completion() {
+    run_live_flow_test(|| async {
+        let fixture = interrupted_programme(FlowNodeType::DeliveryIntegrate, false).await;
+        resume_merged_programme(&fixture).await;
+    });
+}
+
+#[test]
+fn live_programme_resumes_after_cleanup_before_flow_completion() {
+    run_live_flow_test(|| async {
+        let fixture = interrupted_programme(FlowNodeType::DeliveryCleanup, false).await;
+        resume_merged_programme(&fixture).await;
+    });
+}
+
+#[test]
+fn live_provider_programme_resumes_after_merge_with_premerge_cached_head() {
+    run_live_flow_test(|| async {
+        let fixture = interrupted_programme(FlowNodeType::DeliveryIntegrate, true).await;
+        resume_merged_programme(&fixture).await;
+    });
+}
+
+#[test]
+fn live_provider_programme_recovers_merge_before_programme_status_write() {
+    run_live_flow_test(|| async {
+        let fixture = interrupted_programme(FlowNodeType::DeliveryIntegrate, true).await;
+        let mut snapshot =
+            store::load_programme(&fixture.store, PROGRAMME_ID).expect("programme").expect("saved");
+        assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+        let revision = snapshot.programme.revision;
+        snapshot.prs[0].status = ProgrammePrStatus::ReadyMerge;
+        snapshot.programme.revision += 1;
+        store::save_programme_at_revision(&fixture.store, snapshot, revision)
+            .expect("premerge programme checkpoint");
+        resume_merged_programme(&fixture).await;
+    });
+}
+
+#[test]
+fn live_programme_recovery_rejects_unproven_artifacts_and_stale_approval() {
+    run_live_flow_test(|| async {
+        let fixture = interrupted_programme(FlowNodeType::DeliveryIntegrate, false).await;
+        let repository = Repository::open(&fixture.repository_path).expect("repository");
+        let reference = format!(
+            "{}{}",
+            git_engine::LOCAL_PULL_REQUEST_REF_PREFIX,
+            fixture.artifact.id.as_str()
+        );
+        let merged_revision =
+            git2::Oid::from_str(&fixture.artifact.revision_oid).expect("merged metadata");
+        let mut refused = 0;
+        for replacement in [None, Some(&fixture.open_revision), Some(&fixture.foreign_revision)] {
+            repository
+                .find_reference(&reference)
+                .expect("artifact ref")
+                .delete()
+                .expect("remove artifact ref");
+            if let Some(replacement) = replacement {
+                repository
+                    .reference(
+                        &reference,
+                        git2::Oid::from_str(replacement).expect("metadata OID"),
+                        false,
+                        TITLE,
+                    )
+                    .expect("replace artifact metadata");
+            }
+            assert!(
+                fixture
+                    .service
+                    .resume(fixture.interrupted.id.clone(), fixture.interrupted.revision)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                fixture
+                    .store
+                    .get_flow_execution(fixture.interrupted.id.clone())
+                    .await
+                    .expect("unchanged execution"),
+                fixture.interrupted
+            );
+            repository
+                .reference(&reference, merged_revision, true, TITLE)
+                .expect("restore merged artifact");
+            refused += 1;
+        }
+        assert_eq!(refused, 3);
+        repository
+            .reference(
+                PROGRAMME_RECOVERY_TARGET,
+                git2::Oid::from_str(&fixture.artifact.base_oid).expect("base OID"),
+                true,
+                TITLE,
+            )
+            .expect("move target");
+        assert!(
+            fixture
+                .service
+                .resume(fixture.interrupted.id.clone(), fixture.interrupted.revision)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fixture
+                .store
+                .get_flow_execution(fixture.interrupted.id.clone())
+                .await
+                .expect("unchanged execution"),
+            fixture.interrupted
+        );
+        repository
+            .reference(
+                PROGRAMME_RECOVERY_TARGET,
+                git2::Oid::from_str(fixture.artifact.merge_oid.as_deref().expect("merge OID"))
+                    .expect("merge OID"),
+                true,
+                TITLE,
+            )
+            .expect("restore target");
+        let mut original = store::load_programme(&fixture.store, PROGRAMME_ID)
+            .expect("programme before edit")
+            .expect("saved programme");
+        assert_eq!(original.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+        assert_eq!(original.approvals.len(), PROGRAMME_PLAN_TASK_COUNT);
+        let mut changed = original.clone();
+        let revision = changed.programme.revision;
+        changed.prs[0].title.push_str(" changed");
+        changed.programme.revision += 1;
+        store::refresh_programme_content_hashes(&mut changed).expect("changed material hashes");
+        assert_ne!(changed.prs[0].content_hash, original.prs[0].content_hash);
+        store::save_programme_at_revision(&fixture.store, changed, revision)
+            .expect("changed programme material");
+        assert!(matches!(
+            fixture
+                .service
+                .resume(fixture.interrupted.id.clone(), fixture.interrupted.revision)
+                .await,
+            Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+        ));
+        assert_eq!(
+            fixture
+                .store
+                .get_flow_execution(fixture.interrupted.id.clone())
+                .await
+                .expect("unchanged execution after stale approval"),
+            fixture.interrupted
+        );
+        original.programme.revision = revision + 2;
+        store::save_programme_at_revision(&fixture.store, original, revision + 1)
+            .expect("restore approved material");
+        resume_merged_programme(&fixture).await;
+    });
 }
 
 async fn retry_review_feedback_and_deliver() {

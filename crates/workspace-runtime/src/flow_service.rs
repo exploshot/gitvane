@@ -945,10 +945,6 @@ impl FlowService {
         ) {
             return Err(rejected(FlowRejection::Checkpoint));
         }
-        if execution.package.programme_approval.is_some() {
-            crate::programme::require_bound_flow_package(self.store.as_ref(), &execution.package)
-                .await?;
-        }
         match self.runner.admit_repository(&execution.package.repository_path) {
             Ok(()) => {}
             Err(
@@ -959,6 +955,7 @@ impl FlowService {
             }
             Err(error) => return Err(error),
         }
+        crate::programme::require_resumable_flow_execution(self.store.as_ref(), &execution).await?;
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             expected_revision,

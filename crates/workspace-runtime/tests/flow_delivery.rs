@@ -185,6 +185,7 @@ async fn integrate_approval_delivers_to_non_checked_out_package_branch()
             brief: LABEL.to_owned(),
             target_branch: TARGET_BRANCH.to_owned(),
             plan: None,
+            programme_approval: None,
         },
         START_TIME,
     )?;

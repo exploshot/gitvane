@@ -157,6 +157,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             ErrorClass::Conflict,
         ),
         (
+            AgentRunError::RunFailed { run_id: "run".into(), failure: "runnerFailed".into() },
+            "agent_run_failed",
+            ErrorClass::Unavailable,
+        ),
+        (
             AgentRunError::InputUnavailable { run_id: "run".into() },
             "agent_run_input_unavailable",
             ErrorClass::Refused,

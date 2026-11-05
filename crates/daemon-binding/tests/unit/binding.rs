@@ -1,5 +1,6 @@
 use super::*;
 use providers_remote::MAX_PENDING_WORKER_FRAMES;
+use shared_types::flow::FlowPackage;
 use shared_types::remote_workers::{WorkerOutcome, WorkerProfileLabel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -13,6 +14,12 @@ const SUBMODULE_PATH: &str = "vendor/library";
 const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
 const PENDING_FRAME_GRANT: &str = "grant-pending-frame-123456789";
 const PENDING_FRAME_LEASE: &str = "0123456789abcdef0123456789abcdef";
+const REMOTE_BUILTIN_VERSION: u32 = 2;
+const SCHEMA_DRIFT_SESSION_ID: &str = "session-flow-schema-drift";
+const SCHEMA_DRIFT_REQUEST_SEQUENCE: u64 = 1;
+const INITIAL_FLOW_REVISION: u64 = 0;
+const NEWER_SCHEMA_MIGRATION_SQL: &str =
+    "INSERT INTO __diesel_schema_migrations(version) VALUES ('99999999999999')";
 
 #[tokio::test]
 async fn revocation_of_pending_frame_keeps_terminal_sequence_contiguous() {
@@ -310,7 +317,7 @@ fn nested_repository_loss_keeps_its_typed_error_during_worker_release() {
                 })),
             }),
         },
-        Error::RepositoryPathUnavailable { path: path.clone() },
+        Error::RepositoryPathUnavailable { path },
     ));
     assert_eq!(cases.len(), 9);
     for (name, error, expected) in cases {
@@ -368,8 +375,8 @@ async fn failed_worker_launch_removes_its_repository_lease_entry() {
     let request = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
-        session_id: session.session_id.clone(),
-        incarnation: session.incarnation.clone(),
+        session_id: session.session_id,
+        incarnation: session.incarnation,
         id: RequestId::new(1).unwrap(),
         grant_id,
         method: RpcMethod::RepositoryWorkerControl,
@@ -449,9 +456,13 @@ use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, RequestId, RpcMethod,
 };
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::time::Duration;
 use workspace_runtime::repository_scope::{GrantSource, repository_identity_from_directory};
 const DEADLINE: Duration = Duration::from_secs(10);
+const FLOW_STOP_RPC_DEADLINE: Duration = Duration::from_secs(5);
+const SESSION_CLOSE_QUIET: Duration = Duration::from_millis(300);
+const FLOW_STOP_COMPLETED_OUTCOME: &str = "completed";
 const REVOCATION_WAIT: Duration = Duration::from_millis(50);
 const CLONE_FIXTURE_URL: &str = "https://127.0.0.1:1/repo.git";
 
@@ -610,8 +621,8 @@ async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
     let request = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
-        session_id: session.session_id.clone(),
-        incarnation: session.incarnation.clone(),
+        session_id: session.session_id,
+        incarnation: session.incarnation,
         id: RequestId::new(1).unwrap(),
         grant_id: grant,
         method: RpcMethod::RepositoryConflictDispatch,
@@ -641,6 +652,625 @@ async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
 }
 
 #[tokio::test]
+async fn flow_start_and_unknown_flow_history_list_empty_on_the_daemon_store() {
+    let (root, scope, scheduler, binding) = fixture();
+    let session = welcome("session-flow-start-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases(),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    let host = Arc::new(AgentRunHost::new());
+    host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
+    let binding =
+        binding.with_agent_run_host(host).with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let flow_id = "locally-saved-flow-without-remote-start".to_owned();
+    let mut local_definition = workspace_runtime::flows::built_in_definition();
+    local_definition.id.clone_from(&flow_id);
+    workspace_runtime::flows::validate_draft(&local_definition).unwrap();
+    assert!(matches!(
+        store.get_flow(flow_id.clone()).await,
+        Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
+    ));
+    let list = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: grant.clone(),
+        method: RpcMethod::RepositoryRead,
+        params: RepositoryOperation::Flow(FlowOperation::List {
+            flow_id: flow_id.clone(),
+            offset: 0,
+        }),
+    };
+    let listed = binding.execute(list, Cancellation::default()).await.unwrap();
+    let RepositoryResult::Flow(FlowResult::List { executions: remote_history, next_offset }) =
+        listed
+    else {
+        panic!("remote flow list result");
+    };
+    assert!(remote_history.is_empty());
+    assert_eq!(next_offset, None);
+    assert!(matches!(
+        workspace_runtime::flow_service::list_flow_executions(&store, flow_id).await,
+        Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
+    ));
+    let source_directory = tempfile::tempdir().unwrap();
+    let source = store::open_peer_sql_store(source_directory.path()).unwrap();
+    workspace_runtime::flows::ensure_builtin(&source).await.unwrap();
+    let mut local_builtin = workspace_runtime::flows::built_in_definition();
+    local_builtin.name = "Locally saved built-in version two".to_owned();
+    source.save_flow_draft(local_builtin.clone()).await.unwrap();
+    let saved = source
+        .save_flow_version(local_builtin.id, workspace_runtime::flows::validate)
+        .await
+        .unwrap();
+    assert_eq!(saved.number, REMOTE_BUILTIN_VERSION);
+    let request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(2).unwrap(),
+        grant_id: grant,
+        method: RpcMethod::RepositoryMutation,
+        params: RepositoryOperation::Flow(FlowOperation::Start {
+            flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            version: saved.number,
+            package: FlowPackage {
+                repository_path: "/untrusted/client/path".to_owned(),
+                title: "Implement issue".to_owned(),
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            definition: Some(Box::new(saved.definition.clone())),
+        }),
+    };
+    assert_eq!(binding.resolve_grant(&request).unwrap(), request.grant_id);
+    let mut omitted = request.clone();
+    let RepositoryOperation::Flow(FlowOperation::Start { definition, .. }) = &mut omitted.params
+    else {
+        panic!("daemon flow start request");
+    };
+    *definition = None;
+    assert!(matches!(
+        binding.execute(omitted, Cancellation::default()).await,
+        Err(Error::Flow { reason: shared_errors::FlowRejection::Identity })
+    ));
+    let result = binding.execute(request, Cancellation::default()).await.unwrap();
+    let RepositoryResult::Flow(FlowResult::Execution(execution)) = result else {
+        panic!("daemon flow execution result");
+    };
+    let canonical = std::fs::canonicalize(root.path()).unwrap();
+    assert_eq!(execution.package.repository_path, canonical.to_str().unwrap());
+    assert_eq!(execution.state, shared_types::flow::FlowExecutionState::Running);
+    assert_eq!(execution.revision, 0);
+    assert_eq!(execution.version, REMOTE_BUILTIN_VERSION);
+    assert_eq!(execution.definition, saved.definition);
+    let catalog = store.get_flow(execution.flow_id.clone()).await.unwrap();
+    assert_eq!(catalog.versions.len(), 1);
+    assert_eq!(catalog.versions[0].number, REMOTE_BUILTIN_VERSION);
+    let persisted = store.get_flow_execution(execution.id.clone()).await.unwrap();
+    assert_eq!(persisted.id, execution.id);
+    assert!(!persisted.nodes.is_empty());
+    let other = tempfile::tempdir().unwrap();
+    git2::Repository::init(other.path()).unwrap();
+    let other_grant = binding.grant_repository(&session.session_id, other.path()).await.unwrap();
+    let read = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id,
+        incarnation: session.incarnation,
+        id: RequestId::new(3).unwrap(),
+        grant_id: other_grant,
+        method: RpcMethod::RepositoryRead,
+        params: RepositoryOperation::Flow(FlowOperation::Get { id: execution.id }),
+    };
+    assert!(matches!(
+        binding.execute(read, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[tokio::test]
+async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-flow-history-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let data_directory = root.path().join("data");
+    let store = Arc::new(store::open_app_sql_store(&data_directory).unwrap());
+    workspace_runtime::flows::ensure_builtin(&store).await.unwrap();
+    let definition = workspace_runtime::flows::built_in_definition();
+    let execution_id = shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex();
+    let run_id = shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex();
+    let package = FlowPackage {
+        repository_path: std::fs::canonicalize(root.path()).unwrap().to_str().unwrap().to_owned(),
+        title: "Stored flow".to_owned(),
+        brief: "Read during host recovery".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Read history".to_owned()]),
+    };
+    let mut execution = workspace_runtime::flow_execution::start(
+        execution_id.clone(),
+        1,
+        definition.clone(),
+        package.clone(),
+        1,
+    )
+    .unwrap();
+    let worker = execution.nodes.iter_mut().find(|node| node.node_id == "implement").unwrap();
+    worker.agent_run_ids.push(run_id.clone());
+    store.create_flow_execution(execution).await.unwrap();
+    for index in 0..store::FLOW_EXECUTION_PAGE_SIZE {
+        let created_at_ms = i64::try_from(index).unwrap() + 2;
+        let id = shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex();
+        let execution = workspace_runtime::flow_execution::start(
+            id,
+            1,
+            definition.clone(),
+            package.clone(),
+            created_at_ms,
+        )
+        .unwrap();
+        store.create_flow_execution(execution).await.unwrap();
+    }
+    let host = Arc::new(AgentRunHost::new());
+    host.unavailable(&Error::Validation { reason: "host initialization failed".to_owned() })
+        .unwrap();
+    assert!(matches!(host.current(), Err(Error::AgentRunHostUnavailable { .. })));
+    let binding = binding.with_agent_run_host(host).with_preview_mapping_opener(move || {
+        store::try_open_peer_sql_store(&data_directory).map(Arc::new)
+    });
+    let read = |sequence: u64, operation| RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(sequence).unwrap(),
+        grant_id: grant.clone(),
+        method: RpcMethod::RepositoryRead,
+        params: RepositoryOperation::Flow(operation),
+    };
+    let get = binding
+        .execute(read(1, FlowOperation::Get { id: execution_id.clone() }), Cancellation::default())
+        .await
+        .unwrap();
+    let RepositoryResult::Flow(FlowResult::Execution(found)) = get else {
+        panic!("stored flow get result");
+    };
+    assert_eq!(found.id, execution_id);
+    let list = binding
+        .execute(
+            read(2, FlowOperation::List { flow_id: found.flow_id.clone(), offset: 0 }),
+            Cancellation::default(),
+        )
+        .await
+        .unwrap();
+    let RepositoryResult::Flow(FlowResult::List { executions: listed, next_offset }) = list else {
+        panic!("stored flow list result");
+    };
+    assert_eq!(listed.len(), store::FLOW_EXECUTION_PAGE_SIZE);
+    assert_eq!(next_offset, Some(store::FLOW_EXECUTION_PAGE_SIZE as u64));
+    let second = binding
+        .execute(
+            read(3, FlowOperation::List { flow_id: found.flow_id, offset: next_offset.unwrap() }),
+            Cancellation::default(),
+        )
+        .await
+        .unwrap();
+    let RepositoryResult::Flow(FlowResult::List { executions: second, next_offset }) = second
+    else {
+        panic!("stored flow second page result");
+    };
+    assert_eq!(second.len(), 1);
+    assert_eq!(next_offset, None);
+    assert_eq!(second[0].id, execution_id);
+    let live = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(5).unwrap(),
+        grant_id: binding.host_grant(&session.session_id).unwrap(),
+        method: RpcMethod::HostLiveControl,
+        params: RepositoryOperation::LiveControl(LiveOperation::Flow {
+            grant_id: grant.clone(),
+            repository_path: package.repository_path,
+            operation: FlowOperation::Get { id: execution_id.clone() },
+        }),
+    };
+    let live_result = binding.execute(live.clone(), Cancellation::default()).await.unwrap();
+    assert!(live_result.matches(&live.params));
+    let RepositoryResult::LiveControl(LiveResult::Flow(live_result)) = live_result else {
+        panic!("live flow get result");
+    };
+    let FlowResult::Execution(live_execution) = *live_result else {
+        panic!("live flow get result");
+    };
+    assert_eq!(live_execution.id, execution_id);
+    let mut invalid_live = live;
+    let RepositoryOperation::LiveControl(LiveOperation::Flow { grant_id, .. }) =
+        &mut invalid_live.params
+    else {
+        panic!("live flow request");
+    };
+    *grant_id = RemoteGrantId::try_from("missing-grant-00000001".to_owned()).unwrap();
+    assert!(binding.execute(invalid_live, Cancellation::default()).await.is_err());
+    let for_run = binding
+        .execute(read(4, FlowOperation::ForRun { run_id }), Cancellation::default())
+        .await
+        .unwrap();
+    let RepositoryResult::Flow(FlowResult::ForRun(Some(linked))) = for_run else {
+        panic!("stored flow for-run result");
+    };
+    assert_eq!(linked.id, execution_id);
+}
+
+struct PendingFlowCancellation {
+    entered: Notify,
+    cancellation_started: Notify,
+    release: Notify,
+}
+
+impl workspace_runtime::flow_execution::FlowNodeRunner for PendingFlowCancellation {
+    fn execute<'a>(
+        &'a self,
+        node: &'a shared_types::flow::FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn workspace_runtime::flow_execution::FlowProgress,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<workspace_runtime::flow_execution::FlowNodeResult>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            if node.kind == shared_types::flow::FlowNodeType::AgentsPlan {
+                let mut result = workspace_runtime::flow_execution::FlowNodeResult::new(
+                    FLOW_STOP_COMPLETED_OUTCOME,
+                );
+                result.plan = execution.package.plan.clone();
+                return Ok(result);
+            }
+            if node.kind == shared_types::flow::FlowNodeType::AgentsRun {
+                self.entered.notify_one();
+                progress.cancelled().await;
+                self.cancellation_started.notify_one();
+                self.release.notified().await;
+                return Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged });
+            }
+            Ok(workspace_runtime::flow_execution::FlowNodeResult::new(FLOW_STOP_COMPLETED_OUTCOME))
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+        _progress: &'a dyn workspace_runtime::flow_execution::FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn flow_stop_rpc_returns_after_driver_cleanup_is_persisted() {
+    let (root, scope, scheduler, binding) = fixture();
+    let session = welcome("session-flow-stop-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases(),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    let host = Arc::new(AgentRunHost::new());
+    host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
+    let binding = binding.with_agent_run_host(host);
+    let runner = Arc::new(PendingFlowCancellation {
+        entered: Notify::new(),
+        cancellation_started: Notify::new(),
+        release: Notify::new(),
+    });
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let execution = service
+        .start_remote(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: std::fs::canonicalize(root.path())
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+                title: "Implement issue".to_owned(),
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(DEADLINE, runner.entered.notified()).await.unwrap();
+    let active = store.get_flow_execution(execution.id).await.unwrap();
+    let stop = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id,
+        incarnation: session.incarnation,
+        id: RequestId::new(1).unwrap(),
+        grant_id: grant,
+        method: RpcMethod::RepositoryMutation,
+        params: RepositoryOperation::Flow(FlowOperation::Stop {
+            id: active.id.clone(),
+            expected_revision: active.revision,
+        }),
+    };
+    let response =
+        tokio::spawn(async move { binding.execute(stop, Cancellation::default()).await });
+    tokio::time::timeout(DEADLINE, runner.cancellation_started.notified()).await.unwrap();
+    assert!(!response.is_finished());
+    assert_eq!(
+        store.get_flow_execution(active.id.clone()).await.unwrap().state,
+        shared_types::flow::FlowExecutionState::Running
+    );
+    runner.release.notify_one();
+    let response = tokio::time::timeout(FLOW_STOP_RPC_DEADLINE, response)
+        .await
+        .expect("stop RPC returned before client timeout")
+        .expect("stop task completed")
+        .expect("stop RPC accepted");
+    let RepositoryResult::Flow(FlowResult::Execution(acknowledged)) = response else {
+        panic!("daemon flow stop result");
+    };
+    assert_eq!(acknowledged.id, active.id);
+    assert_eq!(acknowledged.state, shared_types::flow::FlowExecutionState::Stopped);
+    assert_eq!(store.get_flow_execution(active.id).await.unwrap(), acknowledged);
+}
+
+#[tokio::test]
+async fn flow_dispatch_refuses_replaced_repository_admission() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-flow-replaced-repository");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    std::fs::rename(root.path().join(".git"), root.path().join(".git-parked")).unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    let mut read = request(&session, grant.clone(), 1);
+    read.params = RepositoryOperation::Flow(FlowOperation::Get { id: "missing".to_owned() });
+    assert!(matches!(
+        binding.execute(read, Cancellation::default()).await,
+        Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotInSession { .. })
+    ));
+    let mut start = request(&session, grant, 2);
+    start.method = RpcMethod::RepositoryMutation;
+    start.params = RepositoryOperation::Flow(FlowOperation::Start {
+        flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+        version: 1,
+        package: FlowPackage {
+            repository_path: root.path().to_str().unwrap().to_owned(),
+            title: "Implement issue".to_owned(),
+            brief: "Change code".to_owned(),
+            target_branch: "main".to_owned(),
+            plan: Some(vec!["Change code".to_owned()]),
+        },
+        definition: Some(Box::new(workspace_runtime::flows::built_in_definition())),
+    });
+    assert!(matches!(
+        binding.execute(start, Cancellation::default()).await,
+        Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[tokio::test]
+async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-flow-revocation-driver");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let bound = binding.capture_grant(&session.session_id, &session.incarnation, &grant).unwrap();
+    let operation = GrantOperation::begin(Arc::clone(&bound.grant)).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let blocked = Arc::new(PendingFlowCancellation {
+        entered: Notify::new(),
+        cancellation_started: Notify::new(),
+        release: Notify::new(),
+    });
+    let runner = Arc::new(DaemonFlowRunner {
+        inner: blocked.clone(),
+        lifecycle: Arc::clone(&binding.lifecycle),
+        operation,
+    });
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let execution = service
+        .start_remote(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: std::fs::canonicalize(root.path())
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+                title: "Implement issue".to_owned(),
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    drop(service);
+    tokio::time::timeout(DEADLINE, blocked.entered.notified()).await.unwrap();
+    let revoker = binding;
+    let session_id = session.session_id;
+    let revoking = tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant).await });
+    tokio::time::timeout(DEADLINE, blocked.cancellation_started.notified()).await.unwrap();
+    assert!(!revoking.is_finished());
+    assert_eq!(
+        store.get_flow_execution(execution.id.clone()).await.unwrap().state,
+        shared_types::flow::FlowExecutionState::Running
+    );
+    blocked.release.notify_one();
+    assert!(tokio::time::timeout(DEADLINE, revoking).await.unwrap().unwrap().unwrap());
+    assert_eq!(
+        store.get_flow_execution(execution.id).await.unwrap().state,
+        shared_types::flow::FlowExecutionState::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn closing_the_client_session_keeps_an_admitted_flow_running() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-flow-detached-driver");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let bound = binding.capture_grant(&session.session_id, &session.incarnation, &grant).unwrap();
+    let operation = GrantOperation::begin(Arc::clone(&bound.grant)).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let blocked = Arc::new(PendingFlowCancellation {
+        entered: Notify::new(),
+        cancellation_started: Notify::new(),
+        release: Notify::new(),
+    });
+    let runner = Arc::new(DaemonFlowRunner {
+        inner: blocked.clone(),
+        lifecycle: Arc::clone(&binding.lifecycle),
+        operation,
+    });
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let execution = service
+        .start_remote(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: std::fs::canonicalize(root.path())
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+                title: "Implement issue".to_owned(),
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    drop(service);
+    tokio::time::timeout(DEADLINE, blocked.entered.notified()).await.unwrap();
+    drop(bound);
+    binding.close_session(&session.session_id).unwrap();
+    assert!(
+        tokio::time::timeout(SESSION_CLOSE_QUIET, blocked.cancellation_started.notified())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        store.get_flow_execution(execution.id).await.unwrap().state,
+        shared_types::flow::FlowExecutionState::Running
+    );
+}
+
+#[tokio::test]
+async fn flow_start_refuses_invalid_packages_without_synchronizing_definitions() {
+    assert_remote_flow_start_refusal(false).await;
+}
+
+#[tokio::test]
+async fn flow_start_refuses_conflicting_builtin_definition_without_catalog_changes() {
+    assert_remote_flow_start_refusal(true).await;
+}
+
+async fn assert_remote_flow_start_refusal(forge_builtin: bool) {
+    let (root, scope, scheduler, binding) = fixture();
+    let session = welcome("session-flow-refusal-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    workspace_runtime::flows::ensure_builtin(&store).await.unwrap();
+    let canonical = workspace_runtime::flows::built_in_definition();
+    let original = store.get_flow(canonical.id.clone()).await.unwrap();
+    assert_eq!(original.versions.len(), 1);
+    let mut definition = canonical.clone();
+    if forge_builtin {
+        definition.name = "Forged built-in".to_owned();
+    } else {
+        definition.id = "invalid-package-custom-flow".to_owned();
+    }
+    let flow_id = definition.id.clone();
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases(),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    let host = Arc::new(AgentRunHost::new());
+    host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
+    let binding = binding.with_agent_run_host(host);
+    let request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id,
+        incarnation: session.incarnation,
+        id: RequestId::new(1).unwrap(),
+        grant_id: grant,
+        method: RpcMethod::RepositoryMutation,
+        params: RepositoryOperation::Flow(FlowOperation::Start {
+            flow_id: flow_id.clone(),
+            version: 1,
+            package: FlowPackage {
+                repository_path: "/untrusted/client/path".to_owned(),
+                title: if forge_builtin { "Valid package".to_owned() } else { String::new() },
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            definition: Some(Box::new(definition)),
+        }),
+    };
+    let error = binding.execute(request, Cancellation::default()).await.unwrap_err();
+    if forge_builtin {
+        assert!(matches!(
+            error,
+            Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged }
+        ));
+        let retained = store.get_flow(flow_id).await.unwrap();
+        assert_eq!(retained.versions.len(), original.versions.len());
+        assert_eq!(retained.versions[0].definition, canonical);
+        assert_eq!(retained.draft, original.draft);
+    } else {
+        assert!(matches!(error, Error::Flow { reason: shared_errors::FlowRejection::Package }));
+        assert!(matches!(
+            store.get_flow(flow_id).await,
+            Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
+        ));
+    }
+}
+
+#[tokio::test]
 async fn conflict_dispatch_checkpoint_fences_revocation_and_request_cancellation() {
     let (root, _, _, binding) = fixture();
     let welcome = welcome("session-conflict-fence-0001");
@@ -660,8 +1290,8 @@ async fn conflict_dispatch_checkpoint_fences_revocation_and_request_cancellation
         conflict_dispatch_checkpoint(&bound.session, &operation, &stop),
         Err(Error::JobCancelled { .. })
     ));
-    let revoker = binding.clone();
-    let session_id = welcome.session_id.clone();
+    let revoker = binding;
+    let session_id = welcome.session_id;
     let revoking = tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant_id).await });
     tokio::time::timeout(DEADLINE, async {
         while bound.grant.active.load(Ordering::SeqCst) {
@@ -691,7 +1321,7 @@ async fn revocation_deactivates_grant_before_waiting_for_worker_slots() {
     let slots = lock(&session.workers).unwrap();
     let revoking_session = Arc::clone(&session);
     let revoking_grant = Arc::clone(&grant);
-    let revoking_id = grant_id.clone();
+    let revoking_id = grant_id;
     let revoking = std::thread::spawn(move || {
         cancel_workers(&revoking_session, Some(&revoking_id), Some(&revoking_grant))
     });
@@ -1743,7 +2373,7 @@ async fn submodule_update_fetches_from_admitted_source_after_alias_is_retargeted
             submodule_path: SUBMODULE_PATH.to_owned(),
         },
     );
-    let executor = binding.clone();
+    let executor = binding;
     let mutation =
         tokio::spawn(async move { executor.execute(request, Cancellation::default()).await });
     tokio::time::timeout(DEADLINE, async {
@@ -1805,9 +2435,9 @@ async fn revocation_drains_an_admitted_save_before_returning() {
     let file = root.path().join("change.txt");
     std::fs::write(&file, "before\n").unwrap();
     let path = root.path().to_str().unwrap();
-    let version = match git_engine::read_working_file(path, "change.txt").unwrap() {
-        WorkingFileRead::Editable { version, .. } => version,
-        other => panic!("expected editable working file: {other:?}"),
+    let working_file = git_engine::read_working_file(path, "change.txt").unwrap();
+    let WorkingFileRead::Editable { version, .. } = working_file else {
+        panic!("expected editable working file: {working_file:?}");
     };
     let session = welcome("session-save-revoke-12345678");
     binding.session_opened(&session).unwrap();
@@ -1858,7 +2488,7 @@ async fn revocation_drains_an_admitted_save_before_returning() {
     })
     .await
     .unwrap();
-    let revoker = binding.clone();
+    let revoker = binding;
     let session_id = session.session_id.clone();
     let mut revocation =
         tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant).await });
@@ -1994,7 +2624,7 @@ async fn queued_remote_mutation_cannot_inherit_a_reenrolled_original_grant() {
     });
     started.await.unwrap();
     let job = job_id(&binding.session(&session.session_id).unwrap(), "1");
-    let current = binding.clone();
+    let current = binding;
     let pending = mutation_request(
         &session,
         grant,
@@ -2484,6 +3114,121 @@ async fn remote_job_control_refuses_a_new_grant_at_the_same_worktree_path() {
     ));
 }
 
+fn local_check_request(
+    session: &ServerWelcome,
+    grant: RemoteGrantId,
+    operation: LocalCheckOperation,
+) -> RpcRequest<RepositoryOperation> {
+    let mut request = request(session, grant, 1);
+    request.method = operation.method();
+    request.params = RepositoryOperation::LocalCheck(operation);
+    request
+}
+
+fn check_definition() -> shared_types::LocalCheckDefinition {
+    shared_types::LocalCheckDefinition {
+        name: "verify".to_owned(),
+        program: "sh".to_owned(),
+        args: vec!["-c".to_owned(), "exit 0".to_owned()],
+        timeout_secs: shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS,
+    }
+}
+
+#[tokio::test]
+async fn local_check_definitions_round_trip_and_remain_scoped_to_the_grant() {
+    let (root, scope, _, binding) = fixture();
+    let other = tempfile::tempdir().unwrap();
+    git2::Repository::init(other.path()).unwrap();
+    enroll(&scope, other.path());
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let binding = binding.with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let session = welcome("session-check-definitions-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let other_grant = binding.grant_repository(&session.session_id, other.path()).await.unwrap();
+    let set = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Set { definition: check_definition() },
+    );
+    assert!(matches!(
+        binding.execute(set, Cancellation::default()).await.unwrap(),
+        RepositoryResult::LocalCheck(LocalCheckResult::Set)
+    ));
+    let list = local_check_request(&session, grant.clone(), LocalCheckOperation::List);
+    let RepositoryResult::LocalCheck(LocalCheckResult::List(definitions)) =
+        binding.execute(list, Cancellation::default()).await.unwrap()
+    else {
+        panic!("local check list result");
+    };
+    assert!(!definitions.is_empty());
+    assert_eq!(definitions, vec![check_definition()]);
+    let other_list = local_check_request(&session, other_grant, LocalCheckOperation::List);
+    let RepositoryResult::LocalCheck(LocalCheckResult::List(other_definitions)) =
+        binding.execute(other_list, Cancellation::default()).await.unwrap()
+    else {
+        panic!("local check list result");
+    };
+    assert!(!definitions.is_empty());
+    assert!(other_definitions.is_empty());
+    let remove = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Remove { name: "verify".to_owned() },
+    );
+    assert!(matches!(
+        binding.execute(remove.clone(), Cancellation::default()).await.unwrap(),
+        RepositoryResult::LocalCheck(LocalCheckResult::Remove(true))
+    ));
+    assert!(matches!(
+        binding.execute(remove, Cancellation::default()).await.unwrap(),
+        RepositoryResult::LocalCheck(LocalCheckResult::Remove(false))
+    ));
+}
+
+#[tokio::test]
+async fn local_check_definition_mutations_refuse_cancelled_invalid_and_revoked_requests() {
+    let (root, _, _, binding) = fixture();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let binding = binding.with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let session = welcome("session-check-refusals-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let set = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Set { definition: check_definition() },
+    );
+    let cancellation = Cancellation::default();
+    cancellation.request();
+    assert!(matches!(
+        binding.execute(set.clone(), cancellation).await,
+        Err(Error::JobCancelled { .. })
+    ));
+    let mut invalid = check_definition();
+    invalid.program.clear();
+    let invalid = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Set { definition: invalid },
+    );
+    assert!(matches!(
+        binding.execute(invalid, Cancellation::default()).await,
+        Err(Error::Validation { .. })
+    ));
+    let remove = local_check_request(
+        &session,
+        grant.clone(),
+        LocalCheckOperation::Remove { name: "verify".to_owned() },
+    );
+    assert!(matches!(
+        binding.execute(remove, Cancellation::default()).await.unwrap(),
+        RepositoryResult::LocalCheck(LocalCheckResult::Remove(false))
+    ));
+    assert!(binding.revoke_grant(&session.session_id, &grant).await.unwrap());
+    assert!(binding.execute(set, Cancellation::default()).await.is_err());
+}
+
 #[test]
 fn agent_run_host_preserves_incompatible_schema_refusal() {
     let host = AgentRunHost::new();
@@ -2505,20 +3250,62 @@ fn agent_run_host_preserves_incompatible_schema_refusal() {
     ));
 }
 
+fn advance_database_schema(directory: &Path) {
+    use diesel::{Connection, RunQueryDsl};
+    let path = store::sql_database_path(directory);
+    let mut connection =
+        diesel::SqliteConnection::establish(path.to_str().expect("path")).expect("database");
+    diesel::sql_query(NEWER_SCHEMA_MIGRATION_SQL)
+        .execute(&mut connection)
+        .expect("newer database fixture");
+}
+
 #[tokio::test]
 async fn cached_daemon_store_rechecks_schema_before_use() {
-    use diesel::{Connection, RunQueryDsl};
     let directory = tempfile::tempdir().expect("data directory");
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("peer"));
     let cached = OnDemandSqlStore::new(Arc::new(move || Ok(Arc::clone(&store))));
     cached.get().await.expect("compatible initial acquisition");
-    let path = store::sql_database_path(directory.path());
-    let mut connection =
-        diesel::SqliteConnection::establish(path.to_str().expect("path")).expect("database");
-    diesel::sql_query("INSERT INTO __diesel_schema_migrations(version) VALUES ('99999999999999')")
-        .execute(&mut connection)
-        .expect("newer database fixture");
+    advance_database_schema(directory.path());
     assert!(matches!(cached.get().await,
         Err(Error::PeerDatabaseNewer { version_found, version_expected })
             if version_found > version_expected && version_expected >= 1));
+}
+
+#[tokio::test]
+async fn flow_mutation_rechecks_the_ready_host_schema_after_migration() {
+    let (root, scope, scheduler, binding) = fixture();
+    let session = welcome(SCHEMA_DRIFT_SESSION_ID);
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let directory = root.path().join("data");
+    let store = Arc::new(store::open_app_sql_store(&directory).unwrap());
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases(),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    let host = Arc::new(AgentRunHost::new());
+    host.ready(Arc::new(services.with_granted_scope()), store).unwrap();
+    let binding = binding.with_agent_run_host(host);
+    let mut stop = request(&session, grant, SCHEMA_DRIFT_REQUEST_SEQUENCE);
+    stop.method = RpcMethod::RepositoryMutation;
+    stop.params = RepositoryOperation::Flow(FlowOperation::Stop {
+        id: shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex(),
+        expected_revision: INITIAL_FLOW_REVISION,
+    });
+    assert!(matches!(
+        binding.execute(stop.clone(), Cancellation::default()).await,
+        Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionNotFound })
+    ));
+    advance_database_schema(&directory);
+    assert!(matches!(
+        binding.execute(stop, Cancellation::default()).await,
+        Err(Error::PeerDatabaseNewer { version_found, version_expected })
+            if version_found > version_expected && version_expected > 0
+    ));
 }

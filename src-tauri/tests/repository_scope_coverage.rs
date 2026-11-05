@@ -2567,9 +2567,16 @@ fn verified_phase4_scoped_commands(universe: &Universe) -> BTreeSet<String> {
     assert!(stats_calls.contains("repository_agent_run_stats"));
 
     let flow = universe.commands.get("start_flow_execution").expect("flow command");
-    assert!(EngineScan::of_block(&flow.1).calls.contains("start_flow_execution_with_runtime"));
+    assert!(EngineScan::of_block(&flow.1).calls.contains("start_flow_execution_with_window"));
     let flow_source = parse("src/flow_commands.rs");
     let flow_functions = free_functions(&flow_source);
+    let flow_handler =
+        flow_functions.get("start_flow_execution_with_window").expect("flow window handler");
+    assert!(
+        EngineScan::of_block(&flow_handler.block)
+            .calls
+            .contains("start_flow_execution_with_runtime")
+    );
     let flow_delegate =
         flow_functions.get("start_flow_execution_with_runtime").expect("flow delegate");
     assert!(
@@ -4610,9 +4617,12 @@ fn flow_package_repository_is_admitted_before_execution() {
         Some("FlowPackage")
     );
     let calls = EngineScan::of_block(block);
-    assert!(calls.calls.contains("start_flow_execution_with_runtime"));
+    assert!(calls.calls.contains("start_flow_execution_with_window"));
     let flow = parse("src/flow_commands.rs");
     let functions = free_functions(&flow);
+    let handler = functions.get("start_flow_execution_with_window").expect("flow window handler");
+    let handler_calls = EngineScan::of_block(&handler.block).calls;
+    assert!(handler_calls.contains("start_flow_execution_with_runtime"));
     let delegate =
         functions.get("start_flow_execution_with_runtime").expect("flow execution delegate");
     let delegate_calls = EngineScan::of_block(&delegate.block).calls;

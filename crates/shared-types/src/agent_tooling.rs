@@ -32,12 +32,22 @@ pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
     "AUTH",
     "COOKIE",
     "SESSION",
+    "THREADID",
     "BEARER",
 ];
 const CREDENTIAL_FLAG_MARKERS: &[&str] =
     &["AUTHORIZATION", "PASSPHRASE", "PAT", "JWT", "CERT", "PEM"];
 const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
 const AUTHORITY_KEY: &str = "AUTHORITY";
+const JSON_ESCAPE_HEX_DIGITS: usize = 4;
+const JSON_UNICODE_ESCAPE_BYTES: usize = r"\u0000".len();
+const JSON_ESCAPE_RADIX: u32 = 16;
+const UTF16_HIGH_SURROGATE_START: u32 = 0xd800;
+const UTF16_LOW_SURROGATE_START: u32 = 0xdc00;
+const UTF16_SURROGATE_END: u32 = 0xe000;
+const UTF16_SURROGATE_BITS: u32 = 10;
+const UTF16_SUPPLEMENTARY_START: u32 = 0x10000;
+pub const TOOL_TEXT_REDACTION: &str = "[redacted]";
 
 fn invalid(field: &'static str) -> Error {
     Error::Validation { reason: format!("invalid agent tooling {field}") }
@@ -293,7 +303,7 @@ fn normalized_credential_name(value: &str) -> String {
         .collect()
 }
 
-fn contains_credential_marker(value: &str) -> bool {
+pub fn is_tool_credential_key(value: &str) -> bool {
     let normalized = normalized_credential_name(value);
     if normalized == AUTHORITY_KEY {
         return false;
@@ -312,11 +322,19 @@ pub(crate) fn is_credential_flag(value: &str) -> bool {
     } else {
         return false;
     };
-    if short
+    if (short || flag.len() == 1)
         && flag
             .bytes()
             .next()
             .is_some_and(|byte| CREDENTIAL_SHORT_FLAGS.contains(&byte.to_ascii_lowercase()))
+    {
+        return true;
+    }
+    let normalized = normalized_credential_name(flag);
+    if CREDENTIAL_MARKERS
+        .iter()
+        .chain(CREDENTIAL_FLAG_MARKERS.iter())
+        .any(|marker| normalized.ends_with(*marker))
     {
         return true;
     }
@@ -328,37 +346,227 @@ pub(crate) fn is_credential_flag(value: &str) -> bool {
     })
 }
 
-fn contains_credential_flag(value: &str) -> bool {
-    value.split_whitespace().any(|token| {
-        is_credential_flag(
-            token.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-'),
-        )
+fn whitespace_tokens(value: &str) -> impl Iterator<Item = (usize, &str)> {
+    value
+        .split_inclusive(char::is_whitespace)
+        .scan(0, |offset, piece| {
+            let start = *offset;
+            *offset += piece.len();
+            Some((start, piece.trim_end_matches(char::is_whitespace)))
+        })
+        .filter(|(_, token)| !token.is_empty())
+}
+
+fn credential_key_cut(key: &str) -> Option<usize> {
+    let mut unflagged = String::new();
+    for (offset, token) in whitespace_tokens(key) {
+        let name = token.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-');
+        if name.starts_with('-') {
+            if is_credential_flag(name) {
+                return Some(offset);
+            }
+        } else {
+            if is_tool_credential_key(token) {
+                return Some(offset);
+            }
+            unflagged.push_str(token);
+        }
+    }
+    is_tool_credential_key(&unflagged).then_some(key.len() - key.trim_start().len())
+}
+
+fn credential_assignment_cut(line: &str) -> Option<usize> {
+    let mut key_start = 0;
+    for (index, ch) in line.char_indices() {
+        match ch {
+            ',' | '{' | '}' => key_start = index + ch.len_utf8(),
+            ':' | '=' => {
+                if let Some(cut) = credential_key_cut(&line[key_start..index]) {
+                    return Some(key_start + cut);
+                }
+                key_start = index + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn credential_flag_start(previous: Option<char>, ch: char) -> bool {
+    ch == '-' && previous != Some('-')
+}
+
+fn credential_flag_cut(line: &str) -> Option<usize> {
+    whitespace_tokens(line).find_map(|(offset, token)| {
+        let mut previous = None;
+        let starts: Vec<usize> = token
+            .char_indices()
+            .filter(|&(_, ch)| {
+                let start = credential_flag_start(previous, ch);
+                previous = Some(ch);
+                start
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let ends = starts.iter().skip(1).copied().chain(std::iter::once(token.len()));
+        starts
+            .iter()
+            .zip(ends)
+            .find(|&(&start, end)| is_credential_flag(&token[start..end]))
+            .map(|(&start, _)| offset + start)
     })
 }
 
-pub(crate) fn contains_credential_assignment(value: &str) -> bool {
-    value.split([',', '\n', '{', '}']).any(|field| {
-        let mut start = 0;
-        field.match_indices([':', '=']).any(|(index, delimiter)| {
-            let key = &field[start..index];
-            start = index + delimiter.len();
-            let key = key.trim();
-            match key.split_whitespace().last().map(|token| {
-                token.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
-            }) {
-                Some(flag) if flag.starts_with('-') => is_credential_flag(flag),
-                _ => contains_credential_marker(key),
-            }
-        })
+fn credential_text_cut(line: &str) -> Option<usize> {
+    match (credential_assignment_cut(line), credential_flag_cut(line)) {
+        (Some(assignment), Some(flag)) => Some(assignment.min(flag)),
+        (assignment, flag) => assignment.or(flag),
+    }
+}
+
+fn json_text_code_unit(text: &str) -> Option<u32> {
+    text.strip_prefix(r"\u")?.get(..JSON_ESCAPE_HEX_DIGITS)?.chars().try_fold(0, |value, digit| {
+        Some(value * JSON_ESCAPE_RADIX + digit.to_digit(JSON_ESCAPE_RADIX)?)
     })
+}
+
+fn json_text_escape(text: &str) -> Option<(char, usize)> {
+    let escaped = text.strip_prefix('\\')?.chars().next()?;
+    let character = match escaped {
+        '"' | '\\' | '/' => escaped,
+        'b' => '\u{0008}',
+        'f' => '\u{000c}',
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'u' => {
+            let first = json_text_code_unit(text)?;
+            let (scalar, consumed) =
+                if (UTF16_HIGH_SURROGATE_START..UTF16_LOW_SURROGATE_START).contains(&first) {
+                    let second = json_text_code_unit(&text[JSON_UNICODE_ESCAPE_BYTES..])?;
+                    if !(UTF16_LOW_SURROGATE_START..UTF16_SURROGATE_END).contains(&second) {
+                        return None;
+                    }
+                    (
+                        UTF16_SUPPLEMENTARY_START
+                            + ((first - UTF16_HIGH_SURROGATE_START) << UTF16_SURROGATE_BITS)
+                            + second
+                            - UTF16_LOW_SURROGATE_START,
+                        JSON_UNICODE_ESCAPE_BYTES + JSON_UNICODE_ESCAPE_BYTES,
+                    )
+                } else {
+                    (first, JSON_UNICODE_ESCAPE_BYTES)
+                };
+            return char::from_u32(scalar).map(|character| (character, consumed));
+        }
+        _ => return None,
+    };
+    Some((character, '\\'.len_utf8() + escaped.len_utf8()))
+}
+
+pub fn tool_text_credential_cut(line: &str) -> Option<usize> {
+    let literal_cut = credential_text_cut(line);
+    if !line.contains('\\') {
+        return literal_cut;
+    }
+    let mut view = String::with_capacity(line.len());
+    let mut source_offsets = Vec::with_capacity(line.len());
+    let mut consumed = 0;
+    for (offset, character) in line.char_indices() {
+        if offset < consumed {
+            continue;
+        }
+        let (decoded, length) = match json_text_escape(&line[offset..]) {
+            Some(escape) => escape,
+            None => (character, character.len_utf8()),
+        };
+        view.push(decoded);
+        source_offsets.resize(view.len(), offset);
+        consumed = offset + length;
+    }
+    let decoded_cut = credential_text_cut(&view).map(|cut| source_offsets[cut]);
+    match (literal_cut, decoded_cut) {
+        (Some(literal), Some(decoded)) => Some(literal.min(decoded)),
+        (literal, decoded) => literal.or(decoded),
+    }
+}
+
+pub fn redact_tool_text_credentials(line: &str) -> String {
+    match tool_text_credential_cut(line) {
+        Some(cut) => format!("{}{TOOL_TEXT_REDACTION}", &line[..cut]),
+        None => line.to_owned(),
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct ToolTextCredentialPrefix {
+    pending: String,
+    sensitive: bool,
+}
+
+impl ToolTextCredentialPrefix {
+    pub fn observe(&mut self, bytes: &[u8]) {
+        let capacity = CREDENTIAL_MARKERS
+            .iter()
+            .chain(CREDENTIAL_FLAG_MARKERS.iter())
+            .map(|marker| marker.len())
+            .fold(0, usize::max)
+            + "--".len();
+        for &byte in bytes {
+            if byte == b'\n' {
+                self.pending.clear();
+                self.sensitive = false;
+            } else if !self.sensitive && (byte.is_ascii_alphanumeric() || byte == b'-') {
+                self.pending.push(char::from(byte));
+                if self.pending.len() > capacity {
+                    self.pending.remove(0);
+                }
+                self.sensitive = tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
+            }
+        }
+    }
+
+    pub fn sensitive(&self, remainder: &[u8]) -> bool {
+        let mut probe = self.clone();
+        let end = remainder.iter().take_while(|byte| **byte != b'\n').count();
+        probe.observe(&remainder[..end]);
+        probe.sensitive
+    }
+}
+
+pub(crate) fn contains_credential_assignment(value: &str) -> bool {
+    value.split('\n').any(|line| credential_assignment_cut(line).is_some())
+}
+
+fn valid_tool_json(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(object) => object.iter().all(|(key, value)| {
+            if is_tool_credential_key(key) {
+                value.as_str() == Some(TOOL_TEXT_REDACTION)
+            } else {
+                valid_tool_json(value)
+            }
+        }),
+        serde_json::Value::Array(values) => values.iter().all(valid_tool_json),
+        serde_json::Value::String(text) => {
+            text.split('\n').all(|line| tool_text_credential_cut(line).is_none())
+        }
+        _ => true,
+    }
+}
+
+fn valid_tool_text_record(line: &str) -> bool {
+    match serde_json::from_str::<serde_json::Value>(line) {
+        Ok(value) => valid_tool_json(&value),
+        Err(_) => tool_text_credential_cut(line).is_none(),
+    }
 }
 
 pub(crate) fn valid_tool_text(value: &str, max_bytes: usize, allow_empty: bool) -> bool {
     (allow_empty && value.is_empty() || !value.trim().is_empty())
         && value.len() <= max_bytes
         && !value.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
-        && !contains_credential_flag(value)
-        && !contains_credential_assignment(value)
+        && value.split('\n').all(valid_tool_text_record)
 }
 
 pub(crate) fn valid_tool_oid(value: &str) -> bool {

@@ -128,6 +128,7 @@ SERIAL_BUDGET_TESTS = {
         'pr_parity::browser_launcher_returns_before_a_long_running_handler_exits',
     ),
     'gitvane-core/accounts_issues_success': (
+        'jira_peer_rotation_after_timed_out_read_is_observed_after_sync',
         'jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_client',
     ),
     'providers/providers_integration': (

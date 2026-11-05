@@ -7,8 +7,8 @@ import { visibleRecoveryText } from '@/utils/visibleRepositoryText'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, MergeCleanupRecoveryOutcome, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
-  'programme_not_found', 'programme_pr_not_found', 'programme_pr_key_ambiguous',
-  'programme_question_not_found', 'programme_stale_revision', 'programme_stale_question_hash',
+  'programme_rejected', 'programme_not_found', 'programme_pr_not_found', 'programme_pr_key_ambiguous',
+  'programme_question_not_found', 'programme_stale_question_hash',
   'programme_invalid_question', 'programme_invalid_option', 'programme_invalid_state',
   'programme_agent_suggestions_disabled', 'programme_duplicate_question',
   'programme_random_unavailable', 'programme_invalid_clock', 'programme_cross_repository_stack',

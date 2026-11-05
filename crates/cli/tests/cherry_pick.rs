@@ -1,5 +1,5 @@
 use crate::common::{self, Fixture, TRACKED, json_in};
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, Parser, error::ErrorKind};
 use gitvane_cli::{Cli, Command};
 use std::fs;
 use std::path::Path;
@@ -14,6 +14,8 @@ const FIRST_MESSAGE: &str = "first pick\n";
 const SECOND_MESSAGE: &str = "second pick\n";
 const TARGET_MESSAGE: &str = "target change\n";
 const MINIMUM_HISTORY: usize = 4;
+const EXPECTED_REJECTED_ARGUMENT_CASES: usize = 14;
+const SPACED_REVISION: &str = ":/first pick ";
 
 fn commit(fixture: &Fixture, file: &str, content: &str, message: &str) -> git2::Oid {
     fs::write(fixture.path.join(file), content).unwrap();
@@ -58,6 +60,10 @@ fn cherry_pick_parses_ordered_revisions_and_each_remote_control() {
     let Command::CherryPick { args } = parsed.command else { panic!("cherry-pick required") };
     assert_eq!(args.revisions.len(), 2);
     assert_eq!(args.revisions, ["topic~1", "topic"]);
+    let parsed = Cli::try_parse_from(["gv", "cherry-pick", SPACED_REVISION]).unwrap();
+    let Command::CherryPick { args } = parsed.command else { panic!("cherry-pick required") };
+    assert_eq!(args.revisions.len(), 1);
+    assert_eq!(args.revisions, [SPACED_REVISION]);
     let command = Cli::command();
     let cherry_pick = command.find_subcommand("cherry-pick").expect("cherry-pick command");
     let flags: Vec<_> = cherry_pick
@@ -88,21 +94,28 @@ fn cherry_pick_parses_ordered_revisions_and_each_remote_control() {
 #[test]
 fn cherry_pick_rejects_missing_revisions_and_conflicting_modes() {
     let mut rejected = 0;
-    for arguments in [
-        vec!["gv", "cherry-pick"],
-        vec!["gv", "cherry-pick", "HEAD", "--continue"],
-        vec!["gv", "cherry-pick", "HEAD", "--abort"],
-        vec!["gv", "cherry-pick", "HEAD", "--skip"],
-        vec!["gv", "cherry-pick", "--continue", "--abort"],
-        vec!["gv", "cherry-pick", "--continue", "--skip"],
-        vec!["gv", "cherry-pick", "--abort", "--skip"],
-        vec!["gv", "cherry-pick", " "],
+    for (arguments, expected_error) in [
+        (vec!["gv", "cherry-pick"], ErrorKind::MissingRequiredArgument),
+        (vec!["gv", "cherry-pick", "HEAD", "--continue"], ErrorKind::ArgumentConflict),
+        (vec!["gv", "cherry-pick", "HEAD", "--abort"], ErrorKind::ArgumentConflict),
+        (vec!["gv", "cherry-pick", "HEAD", "--skip"], ErrorKind::ArgumentConflict),
+        (vec!["gv", "cherry-pick", "--continue", "--abort"], ErrorKind::ArgumentConflict),
+        (vec!["gv", "cherry-pick", "--continue", "--skip"], ErrorKind::ArgumentConflict),
+        (vec!["gv", "cherry-pick", "--abort", "--skip"], ErrorKind::ArgumentConflict),
+        (vec!["gv", "cherry-pick", " "], ErrorKind::ValueValidation),
+        (vec!["gv", "cherry-pick", ""], ErrorKind::ValueValidation),
+        (vec!["gv", "cherry-pick", "\t"], ErrorKind::ValueValidation),
+        (vec!["gv", "cherry-pick", "\n"], ErrorKind::ValueValidation),
+        (vec!["gv", "cherry-pick", " \t\r\n"], ErrorKind::ValueValidation),
+        (vec!["gv", "cherry-pick", "HEAD", " "], ErrorKind::ValueValidation),
+        (vec!["gv", "cherry-pick", " ", "HEAD"], ErrorKind::ValueValidation),
     ] {
-        let result = Cli::try_parse_from(arguments);
-        assert!(result.is_err());
+        let result = Cli::try_parse_from(&arguments);
+        assert!(result.is_err(), "{arguments:?}: {result:?}");
         rejected += usize::from(result.is_err());
+        assert_eq!(result.unwrap_err().kind(), expected_error, "{arguments:?}");
     }
-    assert!(rejected >= 8);
+    assert_eq!(rejected, EXPECTED_REJECTED_ARGUMENT_CASES);
 }
 
 #[test]

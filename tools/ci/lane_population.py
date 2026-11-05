@@ -138,7 +138,7 @@ SERIAL_BUDGET_TESTS = {
         'remote_invalidation::remote_status_snapshot_timeout_preserves_original_json_and_exits_within_ten_seconds',
     ),
     'gitvane-core/accounts_issues_success': (
-        'jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_client',
+        'jira_peer_rotation_after_timed_out_read_is_observed_without_sync',
     ),
     'providers/providers_integration': (
         'credential_store::retry_replaces_a_timed_out_pending_call',

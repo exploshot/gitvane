@@ -7568,8 +7568,8 @@ fn append_output_tail(
     Ok(())
 }
 
-fn aligned_cli_tail(tail: &[u8], dropped: u64) -> (&[u8], u64) {
-    if dropped == 0 {
+fn aligned_cli_tail(tail: &[u8], partial_line: bool) -> (&[u8], u64) {
+    if !partial_line {
         return (tail, 0);
     }
     match tail.iter().position(|byte| *byte == b'\n') {
@@ -8401,7 +8401,7 @@ async fn validate_runner_output_until_stop(
         }
     };
     let partial_cli_metadata_sensitive = strict_cli_records
-        && stdout_tail_dropped > 0
+        && stdout_partial_line.has_partial_line()
         && !stdout_tail.contains(&b'\n')
         && (cli_records.pending.is_empty()
             || match redact_output_record(&cli_records.pending, true) {
@@ -8414,7 +8414,7 @@ async fn validate_runner_output_until_stop(
         std::str::from_utf8(&stdout).is_err() || std::str::from_utf8(&stderr).is_err();
     if terminal == RunTerminal::Failed && invalid.as_ref().is_none_or(recoverable_output_cause) {
         let (stdout_tail, stdout_alignment) = if strict_cli_records {
-            aligned_cli_tail(&stdout_tail, stdout_tail_dropped)
+            aligned_cli_tail(&stdout_tail, stdout_partial_line.has_partial_line())
         } else {
             (&stdout_tail[..], 0)
         };

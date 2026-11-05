@@ -4,7 +4,9 @@ use shared_types::agent_runtime::{
     MAX_AGENT_CONTEXT_REF_BYTES, MAX_AGENT_CONTEXT_REFS, MAX_AGENT_PROPOSAL_DRAFT_REFS,
     MAX_AGENT_RUN_TEXT_BYTES,
 };
-use shared_types::agent_tooling::{MAX_PROPOSAL_DRAFT_REF_BYTES, redact_tool_text_credentials};
+use shared_types::agent_tooling::{
+    MAX_PROPOSAL_DRAFT_REF_BYTES, ToolTextCredentialPrefix, redact_tool_text_credentials,
+};
 use shared_types::{
     AgentContextRef, AgentProposalDraftRef, AgentRunId, AgentRunInput, AgentRunOutput,
     AgentRunRequest, BoundedText, IsolationClass, RunKind, RunTerminal,
@@ -395,6 +397,44 @@ fn nested_escaped_json_credentials_require_masked_values() {
     assert!(BoundedText::new(redacted.to_owned()).is_ok());
     let forged = r#"[{"outer":{"ThReAd\u005FId":"[redacted] opaque-session"}}]"#;
     assert!(BoundedText::new(forged.to_owned()).is_err());
+}
+
+#[test]
+fn credential_prefix_masks_escaped_keys_across_eviction_boundaries() {
+    const KEY: &str = r"\u0074oken=";
+    const VALUE: &str = "private-value";
+    let source = format!("{KEY}{VALUE}");
+    let mut checked = 0;
+    for boundary in 1..=KEY.len() {
+        for chunk_size in 1..=boundary {
+            let mut prefix = ToolTextCredentialPrefix::default();
+            for chunk in source.as_bytes()[..boundary].chunks(chunk_size) {
+                prefix.observe(chunk);
+            }
+            assert!(prefix.has_partial_line());
+            assert!(prefix.sensitive(&source.as_bytes()[boundary..]));
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, (1..=KEY.len()).sum::<usize>());
+}
+
+#[test]
+fn credential_prefix_resets_sensitivity_and_alignment_at_newline() {
+    const SAFE_LINE: &[u8] = br"fatal: C:\worktree missing";
+    let mut prefix = ToolTextCredentialPrefix::default();
+    assert!(!prefix.has_partial_line());
+    assert!(!prefix.sensitive(SAFE_LINE));
+    prefix.observe(b"\\");
+    assert!(prefix.has_partial_line());
+    assert!(prefix.sensitive(b"private-value"));
+    prefix.observe(b"\n");
+    assert!(!prefix.has_partial_line());
+    assert!(!prefix.sensitive(SAFE_LINE));
+    prefix.observe(b"ordinary prefix");
+    assert!(prefix.has_partial_line());
+    assert!(!prefix.sensitive(b"ordinary remainder"));
 }
 
 #[test]

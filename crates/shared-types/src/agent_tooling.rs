@@ -502,6 +502,7 @@ pub fn redact_tool_text_credentials(line: &str) -> String {
 pub struct ToolTextCredentialPrefix {
     pending: String,
     sensitive: bool,
+    line_started: bool,
 }
 
 impl ToolTextCredentialPrefix {
@@ -513,9 +514,12 @@ impl ToolTextCredentialPrefix {
             .fold(0, usize::max)
             + "--".len();
         for &byte in bytes {
+            self.line_started = byte != b'\n';
             if byte == b'\n' {
                 self.pending.clear();
                 self.sensitive = false;
+            } else if byte == b'\\' {
+                self.sensitive = true;
             } else if !self.sensitive && (byte.is_ascii_alphanumeric() || byte == b'-') {
                 self.pending.push(char::from(byte));
                 if self.pending.len() > capacity {
@@ -526,7 +530,14 @@ impl ToolTextCredentialPrefix {
         }
     }
 
+    pub fn has_partial_line(&self) -> bool {
+        self.line_started
+    }
+
     pub fn sensitive(&self, remainder: &[u8]) -> bool {
+        if !self.has_partial_line() {
+            return false;
+        }
         let mut probe = self.clone();
         let end = remainder.iter().take_while(|byte| **byte != b'\n').count();
         probe.observe(&remainder[..end]);

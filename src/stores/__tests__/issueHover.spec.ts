@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { commands } from '@/api/ipcCommands'
 import { getIssueTrackerPreview } from '@/api/issuePreview'
+import { issueReferences } from '@/composables/issueReferences'
 import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { useIssueHoverStore } from '@/stores/issueHover'
 import { useMessagesStore } from '@/stores/messages'
@@ -22,7 +23,9 @@ beforeEach(() => { setActivePinia(createPinia()); vi.restoreAllMocks() })
 
 it('publishes one message when a numeric reference has no provider target', async () => {
   const store = useIssueHoverStore()
-  const reference = { connectionId: 'github', issueId: '#2' }
+  const references = issueReferences('#2', [], { connectionId: repository.connectionId, fullPath: repository.fullPath })
+  expect(references).toHaveLength(1)
+  const reference = references[0]!
   const first = await store.lookup(reference, null, '/repo', controller.signal, active, 'repository')
   const second = await store.lookup(reference, null, '/repo', controller.signal, active, 'repository')
   expect([first.kind, second.kind]).toEqual(['unavailable', 'unavailable'])
@@ -91,7 +94,10 @@ it.each([
   const page: ProviderCheckPage = { items: [], nextCursor: null, diagnostics: [] }
   const read = vi.spyOn(useProvidersStore(), 'getReference').mockResolvedValue({ status: 'ok', data: kind === 'issue'
     ? { kind, issue } : { kind, request, checks: page, statuses: page, reviewDecision: 'reviewRequired', diagnostics: [] } })
-  const result = await useIssueHoverStore().lookup({ connectionId: 'github', issueId }, repository,
+  const references = issueReferences(issueId, [], { connectionId: repository.connectionId,
+    fullPath: repository.fullPath, kind: mergeRequest ? 'gitLab' : 'gitHub' })
+  expect(references).toHaveLength(1)
+  const result = await useIssueHoverStore().lookup(references[0]!, repository,
     '/repo', controller.signal, active, 'repository')
   expect(read).toHaveBeenCalledWith(repository, 2, mergeRequest)
   expect(result.kind).toBe(expected)

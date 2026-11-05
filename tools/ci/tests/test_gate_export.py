@@ -112,6 +112,47 @@ class GateExportTests(unittest.TestCase):
             self.assertGreaterEqual(len(siblings), 1)
             self.assertEqual(siblings, [destination])
 
+    def test_frozen_export_reports_timeout_before_stopping_child(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination, artifact = self.published_artifact(root)
+            args = SimpleNamespace(
+                command=[sys.executable, '-c', STALLED, 'export', f'--path={destination}'],
+                silence_seconds=float(SILENCE_SECONDS))
+            stderr = io.StringIO()
+            observations = []
+            original_stop = gate.stop
+
+            def checked_stop(process, **options):
+                try:
+                    observations.append((stderr.getvalue(), flush.call_count,
+                                         Path(args.log).read_text(), options['red_written']))
+                finally:
+                    original_stop(process, **options)
+
+            with mock.patch.object(gate.Path, 'cwd', return_value=root):
+                with redirect_stderr(stderr), mock.patch.object(
+                        stderr, 'flush', wraps=stderr.flush) as flush:
+                    with mock.patch.object(gate, 'stop', side_effect=checked_stop):
+                        result = gate.lane(args)
+
+            self.assertNotEqual(result, 0)
+            self.assertTrue(args.timed_out)
+            self.assertIsNotNone(args.process.poll())
+            self.assertEqual(len(observations), 1)
+            diagnostic, flush_count, verdict, red_written = observations[0]
+            self.assertIn('gate-silence: GATE RED: No command output or export growth',
+                          diagnostic)
+            self.assertEqual(flush_count, 1)
+            self.assertTrue(verdict.startswith('GATE RED\n'))
+            self.assertIn('No command output or export growth', verdict)
+            self.assertTrue(red_written)
+            self.assertEqual(stderr.getvalue().count('gate-silence: GATE RED'), 1)
+            self.assertEqual(artifact.read_bytes(), b'old')
+            siblings = list(destination.parent.iterdir())
+            self.assertEqual(len(siblings), 1)
+            self.assertEqual(siblings, [destination])
+
     def test_frozen_export_does_not_create_new_destination(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

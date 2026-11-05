@@ -9,7 +9,7 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-import rust_test_exec
+import rust_test_runner
 import sharded_cargo_tests
 import soak
 
@@ -39,11 +39,11 @@ class RustTestExecWiringTests(unittest.TestCase):
                                  (True, 1, 0, 1))
             self.assertEqual(launch.call_count, 1)
             command = launch.call_args.args[0]
-            self.assertEqual(command[:8], [
-                'runuser', '-u', 'test-user', '--', sys.executable,
-                str(rust_test_exec.SCRIPT), 'restore', '4096'])
-            self.assertEqual(command[8:-2], [
-                'env', f'TMPDIR={directory}', f'HOME={directory}', f'XDG_DATA_HOME={directory}',
+            self.assertEqual(command[:-2], [
+                'runuser', '-u', 'test-user', '--', 'env',
+                f'TMPDIR={directory}', f'HOME={directory}', f'XDG_DATA_HOME={directory}',
+                sys.executable, str(rust_test_runner.SCRIPT),
+                rust_test_runner.RESTORE_NOFILE, '4096',
                 '/tmp/test binary', 'one', '--exact'])
             self.assertEqual(command[-2], '--logfile')
             self.assertEqual(launch.call_args.kwargs['cwd'], directory)
@@ -59,10 +59,11 @@ class RustTestExecWiringTests(unittest.TestCase):
             soak.run_binary(item, '/tmp', ['suite::test', '--exact'])
         self.assertEqual(launch.call_count, 1)
         self.assertEqual(launch.call_args.args[0], [
-            'runuser', '-u', 'test-user', '--', sys.executable,
-            str(rust_test_exec.SCRIPT), 'restore', '4096',
-            'env', 'HOME=/tmp/test home', 'XDG_CONFIG_HOME=/tmp/test home/.config',
-            'XDG_DATA_HOME=/tmp/test home/.local/share', '/tmp/test binary',
+            'runuser', '-u', 'test-user', '--', 'env',
+            'HOME=/tmp/test home', 'XDG_CONFIG_HOME=/tmp/test home/.config',
+            'XDG_DATA_HOME=/tmp/test home/.local/share',
+            sys.executable, str(rust_test_runner.SCRIPT),
+            rust_test_runner.RESTORE_NOFILE, '4096', '/tmp/test binary',
             'suite::test', '--exact'])
         self.assertEqual(launch.call_args.kwargs['cwd'], '/tmp')
         self.assertEqual(launch.call_args.kwargs['env']['RUST_TEST_THREADS'], '4')

@@ -85,7 +85,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{AccountRegistryMutation, AgentRunRepository, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
-use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
+use workspace_runtime::agent_author::{
+    AuthorArtifact, NEW_AUTHOR_PREFIX, PROGRAMME_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX,
+};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_environment::{AGENT_CONFIG_PATH, agent_environment_at_revision};
 use workspace_runtime::agent_history::AgentHistoryService;
@@ -191,6 +193,9 @@ const UNBORN_LAUNCH_REF: &str = "refs/heads/unborn-launch";
 const GUEST_PROGRAM: &str = "codex";
 const CLAUDE_GUEST_PROGRAM: &str = "claude";
 const AUTHOR_TITLE: &str = "Agent change";
+const AUTHOR_SHORT_BASE_OID: &str = "57de10aaa";
+const AUTHOR_NON_HEX_BASE_OID: &str = "gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PROGRAMME_AUTHOR_ID: &str = "local-programme-author";
 const AUTHOR_CHANGE_FILE: &str = "author-change.txt";
 const REPOSITORY_STATUS_TOOL: &str = "repository_status";
 const DEFINITION_REPOSITORY_IDENTITY: &str = "directory:1:2";
@@ -11529,20 +11534,63 @@ async fn lost_handle_with_dead_runner_settles_after_fence() {
 
 #[tokio::test]
 async fn author_admission_rejects_short_base_oid_before_persistence() {
-    const SHORT_BASE_OID: &str = "57de10aaa";
-    assert_author_admission_rejects_base_oid(SHORT_BASE_OID).await;
+    assert_author_admission_rejects_task_ref(format!(
+        "{NEW_AUTHOR_PREFIX}{AUTHOR_SHORT_BASE_OID}:{AUTHOR_TITLE}"
+    ))
+    .await;
 }
 
 #[tokio::test]
 async fn author_admission_rejects_non_hex_base_oid_before_persistence() {
-    const NON_HEX_BASE_OID: &str = "gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    assert_author_admission_rejects_base_oid(NON_HEX_BASE_OID).await;
+    assert_author_admission_rejects_task_ref(format!(
+        "{NEW_AUTHOR_PREFIX}{AUTHOR_NON_HEX_BASE_OID}:{AUTHOR_TITLE}"
+    ))
+    .await;
 }
 
-async fn assert_author_admission_rejects_base_oid(base_oid: &str) {
+#[tokio::test]
+async fn programme_author_admission_rejects_short_base_oid_before_persistence() {
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{AUTHOR_SHORT_BASE_OID}:{AUTHOR_TITLE}"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_rejects_non_hex_base_oid_before_persistence() {
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{AUTHOR_NON_HEX_BASE_OID}:{AUTHOR_TITLE}"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_rejects_invalid_id_before_persistence() {
+    const INVALID_ID: &str = "../outside";
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{INVALID_ID}:{}:{AUTHOR_TITLE}",
+        git2::Oid::zero()
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_rejects_missing_fields_before_persistence() {
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}"
+    ))
+    .await;
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{}",
+        git2::Oid::zero()
+    ))
+    .await;
+}
+
+async fn assert_author_admission_rejects_task_ref(task_ref: String) {
     let fixture = fixture().await;
     let mut requested = author_request(&fixture.path);
-    requested.task_ref = format!("{NEW_AUTHOR_PREFIX}{base_oid}:{AUTHOR_TITLE}");
+    requested.task_ref = task_ref;
     let run_id = requested.run_id;
     assert!(matches!(
         fixture.services.admit_queued_for_test(requested.clone()).await,
@@ -11563,7 +11611,14 @@ async fn assert_author_admission_rejects_base_oid(base_oid: &str) {
         })
     ));
     assert!(matches!(
-        fixture.services.submit_external_author(requested).await,
+        fixture.services.submit_external_author(requested.clone()).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    assert!(matches!(
+        execute(&fixture.services, &admission, AgentRunOperation::Start(Box::new(requested))).await,
         Err(Error::AgentRun {
             reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
         })
@@ -11578,8 +11633,22 @@ async fn assert_author_admission_rejects_base_oid(base_oid: &str) {
 
 #[tokio::test]
 async fn author_admission_accepts_full_base_oid() {
+    assert_author_admission_accepts_task_prefix(NEW_AUTHOR_PREFIX).await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_accepts_full_base_oid() {
+    assert_author_admission_accepts_task_prefix(&format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:"
+    ))
+    .await;
+}
+
+async fn assert_author_admission_accepts_task_prefix(prefix: &str) {
     let fixture = fixture().await;
-    let requested = author_request(&fixture.path);
+    let mut requested = author_request(&fixture.path);
+    let task = requested.task_ref.strip_prefix(NEW_AUTHOR_PREFIX).expect("new Author task");
+    requested.task_ref = format!("{prefix}{task}");
     let queued = fixture
         .services
         .admit_queued_for_test(requested.clone())

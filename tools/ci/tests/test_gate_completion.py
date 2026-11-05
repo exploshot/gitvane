@@ -229,6 +229,47 @@ class GateCompletionTests(unittest.TestCase):
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertIn('terminal copy failed', args.log.read_text())
 
+    def diagnostic_backpressure(self, export_failure):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = f'import time; time.sleep({CHILD_SECONDS})'
+            args = self.arguments(root, script)
+            if export_failure:
+                args.activity_path = root / 'artifact'
+            reader, writer = os.pipe()
+            with os.fdopen(reader, 'rb') as unread, os.fdopen(writer, 'w') as terminal:
+                os.set_blocking(terminal.fileno(), False)
+                filled = 0
+                try:
+                    while True:
+                        filled += os.write(terminal.fileno(), b'x' * gate.OUTPUT_CHUNK_BYTES)
+                except BlockingIOError:
+                    pass
+                finally:
+                    os.set_blocking(terminal.fileno(), True)
+                self.assertGreater(filled, 0)
+                try:
+                    with mock.patch.object(gate.sys, 'stderr', terminal):
+                        with mock.patch.object(gate, 'export_sizes', side_effect=
+                                               gate.GateSilenceTimeout('export scan timed out')):
+                            self.assertEqual(self.run_gate(args, check_group=True), 1)
+                    self.assertTrue(args.timed_out)
+                    self.assertTrue(os.get_blocking(terminal.fileno()))
+                    verdict = args.log.read_text()
+                    self.assertTrue(verdict.startswith(gate.RED))
+                    self.assertIn('Gate diagnostic delivery failed', verdict)
+                    self.assertIn('export scan timed out' if export_failure else 'No command output',
+                                  verdict)
+                finally:
+                    os.set_blocking(unread.fileno(), False)
+                    self.assertEqual(len(os.read(unread.fileno(), filled)), filled)
+
+    def test_silence_diagnostic_backpressure_stops_child(self):
+        self.diagnostic_backpressure(False)
+
+    def test_timeout_exception_diagnostic_backpressure_stops_child(self):
+        self.diagnostic_backpressure(True)
+
     def test_live_log_open_failure_cannot_return_success(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -282,6 +323,23 @@ class GateCompletionTests(unittest.TestCase):
 
     def test_signal_during_terminal_backpressure_stops_child(self):
         self.terminal_backpressure(True)
+
+    def test_run_restores_existing_signal_wakeup_descriptor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = self.arguments(root, 'print("completed",flush=True)')
+            reader, writer = os.pipe()
+            with os.fdopen(reader, 'rb') as unread, os.fdopen(writer, 'wb') as wakeup:
+                os.set_blocking(wakeup.fileno(), False)
+                previous = signal.set_wakeup_fd(wakeup.fileno())
+                try:
+                    self.assertEqual(self.run_gate(args), 0)
+                    self.assertIsNone(gate.SIGNAL_WAKEUP_FD.get())
+                    restored = signal.set_wakeup_fd(previous)
+                    self.assertEqual(restored, wakeup.fileno())
+                    self.assertFalse(unread.closed)
+                finally:
+                    signal.set_wakeup_fd(previous)
 
     def export_backpressure(self, interrupt):
         with tempfile.TemporaryDirectory() as temporary:

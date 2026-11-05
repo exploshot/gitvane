@@ -16,6 +16,8 @@ ERROR_SOURCE = ROOT / 'src-tauri/src/error.rs'
 REGISTRATION_SOURCE = ROOT / 'src-tauri/src/lib.rs'
 FRONTEND_ERROR_SOURCE = ROOT / 'src/composables/useWorktrees.ts'
 HARNESS_SOURCE = ROOT / 'src/tests/harness/ipcHarness.ts'
+QA_SOURCE = ROOT / 'qa/ipc-mock.ts'
+QA_SPEC_SOURCE = ROOT / 'src/tests/qaIpcMock.spec.ts'
 
 
 def load_tool(name):
@@ -122,6 +124,12 @@ def fixture_commands(source):
         source, ['const', 'DEFAULT_FIXTURES', ':', 'CommandFixtures', '=', '{']))
 
 
+def qa_fixture_commands(source):
+    marker = TYPESCRIPT.tokenize(
+        'const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {')[0]
+    return list(object_entries(source, marker))
+
+
 def assert_coverage(test, expected, actual, floor):
     test.assertGreaterEqual(len(expected), floor)
     test.assertGreaterEqual(len(actual), floor)
@@ -139,6 +147,19 @@ class FrontendIpcContractTests(unittest.TestCase):
         assert_coverage(self, rust_commands(REGISTRATION_SOURCE.read_text()),
                         fixture_commands(HARNESS_SOURCE.read_text()), COMMAND_FLOOR)
 
+    def test_qa_fixtures_cover_every_registered_command(self):
+        assert_coverage(self, CONTRACT.registered_commands(REGISTRATION_SOURCE.read_text()),
+                        qa_fixture_commands(QA_SOURCE.read_text()), COMMAND_FLOOR)
+
+    def test_qa_spec_expects_the_registered_command_count(self):
+        registered = CONTRACT.registered_commands(REGISTRATION_SOURCE.read_text())
+        self.assertGreaterEqual(len(registered), COMMAND_FLOOR)
+        tokens, lines = TYPESCRIPT.tokenize(QA_SPEC_SOURCE.read_text())
+        start = marker_end(tokens, ['const', 'QA_REGISTERED_COMMAND_COUNT', '='])
+        initializer = ''.join(token for token, line in zip(tokens[start:], lines[start:])
+                              if line == lines[start]).removesuffix(';')
+        self.assertEqual(initializer, str(len(registered)))
+
     def test_added_rust_error_without_frontend_coverage_fails(self):
         source = ERROR_SOURCE.read_text().replace(
             'pub enum IpcErrorCode {', 'pub enum IpcErrorCode {\nContractProbe,', 1)
@@ -153,6 +174,9 @@ class FrontendIpcContractTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'contractProbe'):
             assert_coverage(self, rust_commands(source),
                             fixture_commands(HARNESS_SOURCE.read_text()), COMMAND_FLOOR)
+        with self.assertRaisesRegex(AssertionError, 'contract_probe'):
+            assert_coverage(self, CONTRACT.registered_commands(source),
+                            qa_fixture_commands(QA_SOURCE.read_text()), COMMAND_FLOOR)
 
     def test_empty_populations_fail(self):
         with self.assertRaises(AssertionError):
@@ -177,6 +201,23 @@ class FrontendIpcContractTests(unittest.TestCase):
             assert_coverage(self, rust_commands(REGISTRATION_SOURCE.read_text()),
                             fixture_commands(source), COMMAND_FLOOR)
 
+    def test_removed_qa_fixture_fails(self):
+        expected = CONTRACT.registered_commands(REGISTRATION_SOURCE.read_text())
+        for command in ('programme_show', 'put_local_check_definition',
+                        'list_local_check_definitions', 'remove_local_check_definition'):
+            with self.subTest(command=command):
+                source = QA_SOURCE.read_text().replace(
+                    f'  {command}: unavailableQaCommand,\n', '', 1)
+                with self.assertRaisesRegex(AssertionError, command):
+                    assert_coverage(self, expected, qa_fixture_commands(source), COMMAND_FLOOR)
+
+    def test_extra_qa_fixture_fails(self):
+        source = QA_SOURCE.read_text().replace(
+            '  programme_show:', '  contract_probe: unavailableQaCommand,\n  programme_show:', 1)
+        with self.assertRaisesRegex(AssertionError, 'contract_probe'):
+            assert_coverage(self, CONTRACT.registered_commands(REGISTRATION_SOURCE.read_text()),
+                            qa_fixture_commands(source), COMMAND_FLOOR)
+
     def test_regex_array_tokens_preserve_following_declarations(self):
         source = '''const patterns = [/['"]/i, /[\\/]/]; const following = 'value' '''
         tokens = TYPESCRIPT.tokenize(source)[0]
@@ -192,6 +233,7 @@ class FrontendIpcContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(includes), 10)
         paths = (
             ERROR_SOURCE, REGISTRATION_SOURCE, FRONTEND_ERROR_SOURCE, HARNESS_SOURCE,
+            QA_SOURCE, QA_SPEC_SOURCE,
             ROOT / 'src/constants/ipcContract.ts', ROOT / 'src/utils/transientErrors.ts',
             ROOT / 'tools/ci/ipc_bindings_contract.py', ROOT / 'tools/ci/typescript_tokens.py',
             Path(__file__).resolve(), ROOT / 'ci/tests/ts_source.py',
@@ -228,6 +270,11 @@ pub enum IpcErrorCode {
             frontend_error_codes('export const unrelated = []')
         with self.assertRaisesRegex(ValueError, 'found 0'):
             rust_error_codes('enum Unrelated { Value }')
+        qa = 'const fixtures: Record<string, (args?: InvokeArgs) => unknown> = { first: f, first: g }'
+        with self.assertRaisesRegex(ValueError, 'duplicate property'):
+            qa_fixture_commands(qa)
+        with self.assertRaisesRegex(ValueError, 'found 0'):
+            qa_fixture_commands('export const unrelated = {}')
 
     def test_gate_typechecks_fresh_bindings_and_discovers_contract_tests(self):
         source = (ROOT / 'ci/src/index.ts').read_text()

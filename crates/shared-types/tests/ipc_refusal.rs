@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use shared_errors::{
-    AgentRunError, AgentStreamRejection, AgentToolingRejection, ERROR_CODES, Error, InvalidRequestSite, MicroVmRefusal,
+    AgentRunError, AgentStreamRejection, AgentToolingRejection, ERROR_CODES, Error,
+    InvalidRequestSite, MicroVmRefusal,
 };
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcRefusal, refusal};
 use shared_types::remote_protocol::RpcTypedFailure;

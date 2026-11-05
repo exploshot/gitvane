@@ -104,11 +104,11 @@ pub async fn programme_show(
 
 #[tauri::command]
 #[specta::specta]
-pub fn programme_list(
+pub async fn programme_list(
     repository_id: Option<String>,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<Programme>, IpcError> {
-    programme_actions::list(&store, repository_id.as_deref()).map_err(IpcError::from)
+    programme_actions::list(&store, repository_id.as_deref()).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

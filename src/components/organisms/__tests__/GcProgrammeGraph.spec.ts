@@ -5,7 +5,7 @@ import GcProgrammeGraph from '@/components/organisms/GcProgrammeGraph.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { PROGRAMME_GRAPH, PROGRAMME_GRAPH_COPY } from '@/constants/programmeGraph'
 import { programmeGraph, programmeGraphEdge } from '@/tests/support/programmeGraphFixtures'
-import { programmeQuestion } from '@/tests/support/programmeFixtures'
+import { programmePr, programmeQuestion } from '@/tests/support/programmeFixtures'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 
 let wrappers: VueWrapper[] = []
@@ -175,6 +175,33 @@ describe('GcProgrammeGraph', () => {
     await nextTick()
     expect(wrapper.get('output').text()).toBe(PROGRAMME_GRAPH_COPY.zoom(PROGRAMME_GRAPH.minScale))
     expect(wrapper.get(`[aria-label="${PROGRAMME_GRAPH_COPY.zoomOut}"]`).attributes('disabled')).toBeDefined()
+  })
+
+  it('keeps pan and zoom across snapshots with unchanged topology and refits a changed one', async () => {
+    const wrapper = render({ selectedKey: 'b' })
+    await nextTick()
+    const fitted = wrapper.get('output').text()
+    await wrapper.get(`[aria-label="${PROGRAMME_GRAPH_COPY.zoomIn}"]`).trigger('click')
+    const zoomed = wrapper.get('output').text()
+    const transform = () => wrapper.get('.programme-graph__transform').attributes('style')
+    const inspected = transform()
+    expect(zoomed).not.toBe(fitted)
+    const reread = programmeGraph()
+    expect(reread.nodes.length).toBeGreaterThan(1)
+    reread.nodes[1]!.title = 'Service, reranked'
+    reread.criticalPath = null
+    await wrapper.setProps({ graph: reread, selectedKey: 'c' })
+    await nextTick()
+    expect(wrapper.get('output').text()).toBe(zoomed)
+    expect(transform()).toBe(inspected)
+    expect(wrapper.get('[data-programme-pr="c"]').attributes('aria-pressed')).toBe('true')
+    const grown = programmeGraph()
+    grown.nodes.push(programmePr({ id: 'f', key: '#6', groupId: 'delivery', title: 'Follow-up' }))
+    grown.blockingEdges.push(programmeGraphEdge('cf', 'c', 'f', 'production'))
+    await wrapper.setProps({ graph: grown })
+    await nextTick()
+    expect(wrapper.findAll('[data-programme-pr]')).toHaveLength(grown.nodes.length)
+    expect(wrapper.get('output').text()).not.toBe(zoomed)
   })
 
   it('pans blank canvas and releases pointer capture without dragging a PR node', async () => {

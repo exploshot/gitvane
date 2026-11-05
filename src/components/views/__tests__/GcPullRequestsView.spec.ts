@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
-import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import {
   CREDENTIAL_STORE_CAUSE_KEY_PREFIX,
   CREDENTIAL_STORE_COPY,
@@ -68,7 +68,7 @@ beforeEach(() => {
 })
 
 describe('GcPullRequestsView', () => {
-  it('opens Programme from the compact inbox tabs and refreshes its saved analysis', async () => {
+  it('opens Programme from the compact inbox tabs and refreshes providers before rereading its analysis', async () => {
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
     expect(mockCommands.programmeList).not.toHaveBeenCalled()
@@ -81,10 +81,24 @@ describe('GcPullRequestsView', () => {
     const rows = wrapper.findAll('[data-ui="programme.board"] [data-ui="programme.pr-row"]')
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(programmeAnalysis().snapshot.prs.length)
+    let settleSweep: (value: unknown) => void = () => undefined
+    mockCommands.sweepPullRequestInbox.mockReturnValueOnce(new Promise((resolve) => { settleSweep = resolve }))
     await wrapper.get('[data-ui="pr-page.refresh"]').trigger('click')
     await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledOnce()
+    expect(mockCommands.programmeShow).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks.filter(task => task.subject === PR_INBOX_COPY.syncing)).toHaveLength(1)
+    settleSweep(ok({ accounts: [], changed: false }))
+    await flushPromises()
     expect(mockCommands.programmeShow).toHaveBeenCalledTimes(2)
-    expect(mockCommands.sweepPullRequestInbox).not.toHaveBeenCalled()
+    expect(tasks.tasks.filter(task => task.subject === PR_INBOX_COPY.syncing)).toHaveLength(0)
+    mockCommands.sweepPullRequestInbox.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'offline' } })
+    await wrapper.get('[data-ui="pr-page.refresh"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(mockCommands.programmeShow).toHaveBeenCalledTimes(3)
+    expect(useMessagesStore().items.filter(item => item.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)).toHaveLength(1)
     await wrapper.get('[data-bucket="all"]').trigger('click')
     expect(wrapper.find('[data-ui="programme.view"]').exists()).toBe(false)
   })

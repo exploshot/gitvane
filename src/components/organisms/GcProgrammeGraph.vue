@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcProgrammeGraphNode from '@/components/molecules/GcProgrammeGraphNode.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
-import { positionProgrammeGraph, programmeBlockingChain, programmeKeyboardTarget, type GraphLayout } from '@/composables/programmeGraphLayout'
+import { positionProgrammeGraph, programmeBlockingChain, programmeKeyboardTarget, programmeLayoutSignature, type GraphLayout } from '@/composables/programmeGraphLayout'
 import { PROGRAMME_GRAPH, PROGRAMME_GRAPH_COPY } from '@/constants/programmeGraph'
 import type { ProgrammeGraphSnapshot, ProgrammePr, ProgrammeQuestion } from '@/types/generated/bindings'
 
@@ -159,8 +159,8 @@ function leaveFocus(event: FocusEvent): void {
 }
 
 watch(() => props.graph, async (graph) => {
+  const previous = geometry.value === null ? null : programmeLayoutSignature(geometry.value)
   hoveredId.value = null
-  focusedId.value = null
   invalid.value = false
   try {
     geometry.value = positionProgrammeGraph(graph)
@@ -169,6 +169,11 @@ watch(() => props.graph, async (graph) => {
     invalid.value = true
     emit('invalid-graph', error instanceof Error ? error.message : PROGRAMME_GRAPH_COPY.invalidGraph)
   }
+  if (geometry.value !== null && programmeLayoutSignature(geometry.value) === previous) {
+    if (focusedId.value !== null && !graph.nodes.some((node) => node.id === focusedId.value)) focusedId.value = null
+    return
+  }
+  focusedId.value = null
   await nextTick()
   fit()
 }, { immediate: true })

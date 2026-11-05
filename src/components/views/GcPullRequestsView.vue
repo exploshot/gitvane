@@ -25,7 +25,8 @@ const inbox = usePullRequestInboxStore()
 const createOpen = ref(false)
 const programmeSelected = ref(false)
 const programme = useProgrammeStore()
-const refreshing = computed(() => programmeSelected.value ? programme.loading || programme.listing || programme.pending : inbox.syncing)
+const refreshing = computed(() => inbox.syncing
+  || (programmeSelected.value && (programme.loading || programme.listing || programme.pending)))
 const canCreate = computed(() => repository.repoPath !== null && repository.localBranches.length >= LOCAL_PULL_REQUEST_MIN_BRANCHES)
 const createHint = computed(() => repository.repoPath === null
   ? LOCAL_PULL_REQUEST_COPY.noRepository : LOCAL_PULL_REQUEST_COPY.noBranches)
@@ -38,6 +39,12 @@ useBackgroundStatusTask({
   kind: 'component-progress', active: () => providers.accountsLoading,
   subject: () => copy.restoringAccounts,
 })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => inbox.syncing, subject: () => PR_INBOX_COPY.syncing })
+
+async function refreshProgramme(): Promise<void> {
+  await inbox.sweep()
+  await programme.initialize()
+}
 
 onMounted(() => {
   if (!providers.accountsLoaded && !providers.accountsLoading
@@ -56,7 +63,7 @@ onMounted(() => {
         <span :title="canCreate ? undefined : createHint">
           <GcButton data-ui="pr-page.create" variant="secondary" :disabled="!canCreate" :title="canCreate ? undefined : createHint" @click="createOpen = true">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
         </span>
-        <GcButton data-ui="pr-page.refresh" :disabled="refreshing" @click="programmeSelected ? programme.initialize() : inbox.sweep()">{{ PR_INBOX_COPY.refresh }}</GcButton>
+        <GcButton data-ui="pr-page.refresh" :disabled="refreshing" @click="programmeSelected ? refreshProgramme() : inbox.sweep()">{{ PR_INBOX_COPY.refresh }}</GcButton>
       </div>
     </header></template>
     <div class="provider-content" data-ui="provider.content" style="overflow: hidden;">

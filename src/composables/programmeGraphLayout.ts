@@ -75,6 +75,11 @@ export function programmeBlockingChain(graph: ProgrammeGraphSnapshot, id: string
   return chain
 }
 
+export function programmeLayoutSignature(layout: GraphLayout): string {
+  const nodes = Object.entries(layout.nodes).sort(([left], [right]) => left.localeCompare(right))
+  return JSON.stringify([layout.width, layout.height, nodes])
+}
+
 export function programmeKeyboardTarget(graph: ProgrammeGraphSnapshot, layout: GraphLayout, id: string, key: string): string | null {
   const origin = layout.nodes[id]
   if (origin === undefined) throw new Error(PROGRAMME_GRAPH_COPY.invalidGraph)

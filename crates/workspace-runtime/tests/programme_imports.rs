@@ -22,7 +22,7 @@ async fn missing_stack_path_does_not_create_a_programme() {
         .await
         .is_err()
     );
-    assert_eq!(list(&store, None).expect("list").len(), 1);
+    assert_eq!(list(&store, None).await.expect("list").len(), 1);
 }
 
 #[tokio::test]
@@ -30,7 +30,7 @@ async fn empty_programme_nearby_uses_cache_without_repository_discovery() {
     let directory = tempfile::tempdir().expect("directory");
     let store = store::open_app_sql_store(directory.path()).expect("store");
     let created = create(&store, "Existing".to_owned(), 1).expect("existing");
-    assert_eq!(list(&store, None).expect("list").len(), 1);
+    assert_eq!(list(&store, None).await.expect("list").len(), 1);
     assert!(nearby(&store, &created.snapshot.programme.id).await.expect("nearby").is_empty());
 }
 
@@ -241,7 +241,7 @@ async fn closed_and_locked_provider_stack_nodes_refuse_without_creating_programm
                 reason: shared_errors::ProgrammeRejection::InvalidState
             })
         ));
-        assert_eq!(list(&store, None).expect("list").len(), 1);
+        assert_eq!(list(&store, None).await.expect("list").len(), 1);
         refused += 1;
     }
     assert_eq!(refused, 2);
@@ -573,7 +573,14 @@ async fn provider_pr_added_before_repository_link_resolves_once_linked() {
             .expect("unlinked analysis");
     let ranked = unlinked.next.iter().find(|ranked| ranked.pr_id == pr_id).expect("ranked");
     assert_eq!(ranked.bucket, ProgrammeBucket::Waiting);
+    assert!(list(&store, Some(repository.id.as_str())).await.expect("unlinked scope").is_empty());
     link_repository(&store, repository.clone(), provider_repository.clone()).await;
+    let scoped = list(&store, Some(repository.id.as_str())).await.expect("linked scope");
+    assert_eq!(scoped.len(), 1);
+    assert_eq!(scoped[0].id, programme_id);
+    assert_eq!(scoped[0].repository_ids, vec![repository.id.as_str().to_owned()]);
+    let placeholder = list(&store, Some(provider_repository.id.as_str())).await;
+    assert!(placeholder.expect("placeholder scope").is_empty());
     let linked =
         workspace_runtime::programme_imports::current_analysis(&store, &programme_id, None)
             .await
@@ -635,5 +642,5 @@ async fn provider_ci_import_preserves_known_states_and_rejects_unknown_values() 
             reason: shared_errors::ProgrammeRejection::InvalidState
         })
     ));
-    assert_eq!(list(&store, None).expect("list").len(), 1);
+    assert_eq!(list(&store, None).await.expect("list").len(), 1);
 }

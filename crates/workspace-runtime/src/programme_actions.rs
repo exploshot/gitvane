@@ -67,13 +67,15 @@ pub(crate) fn save_new(
     Ok(analysis)
 }
 
-pub fn list(store: &SqlStore, repository_id: Option<&str>) -> Result<Vec<Programme>> {
-    Ok(store::list_programmes(store)?
-        .into_iter()
-        .filter(|programme| {
-            repository_id.is_none_or(|id| programme.repository_ids.iter().any(|repo| repo == id))
-        })
-        .collect())
+pub async fn list(store: &SqlStore, repository_id: Option<&str>) -> Result<Vec<Programme>> {
+    let mut programmes = Vec::new();
+    for saved in store::list_programmes(store)? {
+        let programme = current_analysis(store, &saved.id, None).await?.snapshot.programme;
+        if repository_id.is_none_or(|id| programme.repository_ids.iter().any(|repo| repo == id)) {
+            programmes.push(programme);
+        }
+    }
+    Ok(programmes)
 }
 
 pub async fn next(

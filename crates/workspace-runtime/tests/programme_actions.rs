@@ -72,10 +72,10 @@ fn fixture(available: bool) -> (tempfile::TempDir, SqlStore, ProgrammeSnapshot) 
 #[tokio::test]
 async fn programme_list_filters_repository_and_next_keeps_unavailable_rows() {
     let (_directory, store, snapshot) = fixture(false);
-    let all = list(&store, None).expect("list");
+    let all = list(&store, None).await.expect("list");
     assert_eq!(all.len(), 1);
-    assert_eq!(list(&store, Some("repository")).expect("scope").len(), all.len());
-    assert!(list(&store, Some("other")).expect("other scope").is_empty());
+    assert_eq!(list(&store, Some("repository")).await.expect("scope").len(), all.len());
+    assert!(list(&store, Some("other")).await.expect("other scope").is_empty());
     let ranked = next(&store, &snapshot.programme.id, None, 5).await.expect("next");
     assert_eq!(ranked.len(), snapshot.prs.len());
     assert_eq!(ranked.len(), 1);
@@ -211,14 +211,14 @@ async fn window_validation_and_revision_are_shared_by_clients() {
     assert_eq!(load_programme(&store, id).expect("load").expect("snapshot").programme.revision, 3);
 }
 
-#[test]
-fn empty_creation_is_persisted_and_invalid_title_cannot_be_saved() {
+#[tokio::test]
+async fn empty_creation_is_persisted_and_invalid_title_cannot_be_saved() {
     let directory = tempfile::tempdir().expect("directory");
     let store = open_app_sql_store(directory.path()).expect("store");
     let created = create(&store, "Release".to_owned(), 1).expect("create");
-    assert_eq!(list(&store, None).expect("list").len(), 1);
+    assert_eq!(list(&store, None).await.expect("list").len(), 1);
     assert!(created.snapshot.prs.is_empty());
     assert!(!created.snapshot.programme.agent_questions_enabled);
     assert!(create(&store, String::new(), 2).is_err());
-    assert_eq!(list(&store, None).expect("list").len(), 1);
+    assert_eq!(list(&store, None).await.expect("list").len(), 1);
 }

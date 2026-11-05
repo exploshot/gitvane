@@ -293,7 +293,8 @@ pub async fn run(command: ProgrammeCommand, global: &crate::GlobalArgs) -> Resul
             let programmes = programme_actions::list(
                 &store,
                 repository_id.as_ref().map(store::RecordId::as_str),
-            )?;
+            )
+            .await?;
             let text = programmes
                 .iter()
                 .map(|programme| format!("{}\t{}\n", programme.id, programme.title))

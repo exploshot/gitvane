@@ -511,7 +511,15 @@ fn merged_delivery_recovery(execution: &FlowExecution) -> Result<bool> {
         &execution.package.repository_path,
         &execution.package.target_branch,
     )?;
-    if artifact.merge_oid.as_deref() != Some(target.as_str()) {
+    let merged = artifact
+        .merge_oid
+        .as_deref()
+        .ok_or_else(|| rejected(ProgrammeRejection::BuildUnavailable))?;
+    if merged != target
+        && (node.kind == FlowNodeType::DeliveryIntegrate
+            || git_engine::resolve_merge_base(&execution.package.repository_path, merged, &target)?
+                != merged)
+    {
         return Err(rejected(ProgrammeRejection::BuildUnavailable));
     }
     Ok(true)

@@ -125,6 +125,8 @@ const PROGRAMME_PLAN_TASK_COUNT: usize = 1;
 const PROGRAMME_RECOVERY_TARGET: &str = "refs/heads/main";
 const PROGRAMME_RECOVERY_ACTIVE: &str = "refs/heads/recovery-active";
 const PROGRAMME_RECOVERY_NODE_FLOOR: usize = 8;
+const PROGRAMME_DELIVERY_EVENT_FLOOR: usize = 3;
+const PROGRAMME_RECOVERY_TARGET_MESSAGE: &str = "Advance programme recovery target";
 
 async fn flow_run_diagnostics(store: &store::SqlStore, repository_path: &str) -> String {
     let repository_id = match git_engine::repository_identity(repository_path) {
@@ -1928,9 +1930,25 @@ async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> Progra
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProgrammeInterruption {
+    AfterMerge,
+    BeforeCleanup,
+    AfterCleanup,
+}
+
+impl ProgrammeInterruption {
+    fn node_kind(self) -> FlowNodeType {
+        match self {
+            Self::AfterMerge => FlowNodeType::DeliveryIntegrate,
+            Self::BeforeCleanup | Self::AfterCleanup => FlowNodeType::DeliveryCleanup,
+        }
+    }
+}
+
 struct InterruptedProgrammeRunner {
     live: Arc<LiveFlowRunner>,
-    phase: FlowNodeType,
+    point: ProgrammeInterruption,
     reached: Notify,
 }
 
@@ -1946,8 +1964,16 @@ impl FlowNodeRunner for InterruptedProgrammeRunner {
         progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
+            if node.kind == FlowNodeType::DeliveryCleanup
+                && self.point == ProgrammeInterruption::BeforeCleanup
+            {
+                self.reached.notify_one();
+                std::future::pending::<()>().await;
+            }
             let result = self.live.execute(node, execution, progress).await?;
-            if node.kind == FlowNodeType::DeliveryCleanup && self.phase == node.kind {
+            if node.kind == FlowNodeType::DeliveryCleanup
+                && self.point == ProgrammeInterruption::AfterCleanup
+            {
                 self.reached.notify_one();
                 std::future::pending::<()>().await;
             }
@@ -1962,7 +1988,7 @@ impl FlowNodeRunner for InterruptedProgrammeRunner {
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
             self.live.integrate(execution, progress).await?;
-            if self.phase == FlowNodeType::DeliveryIntegrate {
+            if self.point == ProgrammeInterruption::AfterMerge {
                 self.reached.notify_one();
                 std::future::pending::<()>().await;
             }
@@ -1984,7 +2010,10 @@ struct InterruptedProgramme {
     author_path: String,
 }
 
-async fn interrupted_programme(phase: FlowNodeType, provider: bool) -> InterruptedProgramme {
+async fn interrupted_programme(
+    point: ProgrammeInterruption,
+    provider: bool,
+) -> InterruptedProgramme {
     let RoundTrip { repository_path, store, services, revised, _scratch, .. } =
         reviewed_round_trip().await;
     {
@@ -2024,7 +2053,7 @@ async fn interrupted_programme(phase: FlowNodeType, provider: bool) -> Interrupt
     let live = Arc::new(LiveFlowRunner::new(services, Arc::clone(&store), Some(guest)));
     let paused = Arc::new(InterruptedProgrammeRunner {
         live: Arc::clone(&live),
-        phase,
+        point,
         reached: Notify::new(),
     });
     let service = FlowService::new(Arc::clone(&store), paused.clone());
@@ -2087,7 +2116,7 @@ async fn interrupted_programme(phase: FlowNodeType, provider: bool) -> Interrupt
             .find(|node| node.id == interrupted.current_node_id)
             .expect("interrupted node")
             .kind,
-        phase
+        point.node_kind()
     );
     let attempts = store
         .list_programme_flow_executions(PROGRAMME_ID.to_owned(), PROGRAMME_PR_ID.to_owned())
@@ -2124,6 +2153,17 @@ async fn interrupted_programme(phase: FlowNodeType, provider: bool) -> Interrupt
 }
 
 async fn resume_merged_programme(fixture: &InterruptedProgramme) {
+    resume_merged_programme_at_target(
+        fixture,
+        fixture.artifact.merge_oid.as_deref().expect("merge OID"),
+    )
+    .await;
+}
+
+async fn resume_merged_programme_at_target(
+    fixture: &InterruptedProgramme,
+    expected_target: &str,
+) -> FlowExecution {
     let completed = tokio::time::timeout(
         FLOW_DEADLINE,
         fixture.service.resume(fixture.interrupted.id.clone(), fixture.interrupted.revision),
@@ -2163,11 +2203,9 @@ async fn resume_merged_programme(fixture: &InterruptedProgramme) {
     };
     assert_eq!(artifact, fixture.artifact);
     assert_eq!(
-        Some(
-            git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
-                .expect("target after resume")
-        ),
-        artifact.merge_oid
+        git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+            .expect("target after resume"),
+        expected_target
     );
     let repository = Repository::open(&fixture.repository_path).expect("repository");
     assert_eq!(repository.head().expect("active HEAD").name(), Some(PROGRAMME_RECOVERY_ACTIVE));
@@ -2188,12 +2226,177 @@ async fn resume_merged_programme(fixture: &InterruptedProgramme) {
         .await,
         Err(Error::Programme { reason: ProgrammeRejection::AlreadyMerged })
     ));
+    completed
+}
+
+fn move_programme_recovery_target(fixture: &InterruptedProgramme, oid: &str) {
+    Repository::open(&fixture.repository_path)
+        .expect("recovery repository")
+        .reference(
+            PROGRAMME_RECOVERY_TARGET,
+            git2::Oid::from_str(oid).expect("target OID"),
+            true,
+            PROGRAMME_RECOVERY_TARGET_MESSAGE,
+        )
+        .expect("move recovery target");
+}
+
+fn programme_recovery_commit(fixture: &InterruptedProgramme, parent: Option<&str>) -> String {
+    let repository = Repository::open(&fixture.repository_path).expect("recovery repository");
+    let merged = repository
+        .find_commit(
+            git2::Oid::from_str(fixture.artifact.merge_oid.as_deref().expect("merged OID"))
+                .expect("merged commit OID"),
+        )
+        .expect("merged commit");
+    let tree = merged.tree().expect("merged tree");
+    let parents: Vec<_> = parent
+        .into_iter()
+        .map(|oid| {
+            repository
+                .find_commit(git2::Oid::from_str(oid).expect("parent OID"))
+                .expect("parent commit")
+        })
+        .collect();
+    let parents: Vec<_> = parents.iter().collect();
+    let signature = repository.signature().expect("recovery signature");
+    repository
+        .commit(None, &signature, &signature, PROGRAMME_RECOVERY_TARGET_MESSAGE, &tree, &parents)
+        .expect("recovery target commit")
+        .to_string()
+}
+
+async fn assert_programme_target_recovery_refused(fixture: &InterruptedProgramme) -> Error {
+    let target = git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+        .expect("target before refusal");
+    let programme = store::load_programme(&fixture.store, PROGRAMME_ID)
+        .expect("programme before refusal")
+        .expect("saved programme");
+    assert_eq!(programme.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+    let author = fixture.store.get_agent_run(fixture.author).await.expect("author before refusal");
+    assert!(Path::new(&fixture.author_path).is_dir());
+    let error = tokio::time::timeout(
+        FLOW_DEADLINE,
+        fixture.service.resume(fixture.interrupted.id.clone(), fixture.interrupted.revision),
+    )
+    .await
+    .expect("refusal deadline")
+    .expect_err("refuse target outside recovery proof");
+    assert_eq!(
+        fixture.store.get_flow_execution(fixture.interrupted.id.clone()).await.expect("execution"),
+        fixture.interrupted
+    );
+    assert_eq!(
+        fixture.store.get_agent_run(fixture.author).await.expect("unchanged author"),
+        author
+    );
+    assert!(Path::new(&fixture.author_path).is_dir());
+    assert_eq!(
+        store::load_programme(&fixture.store, PROGRAMME_ID).expect("unchanged programme"),
+        Some(programme)
+    );
+    assert_eq!(
+        git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+            .expect("target after refusal"),
+        target
+    );
+    let OpenLocalPullRequestOutcome::Found(artifact) =
+        open_local_pull_request(&fixture.repository_path, &fixture.artifact.id).expect("artifact")
+    else {
+        panic!("merged artifact missing after refusal");
+    };
+    assert_eq!(artifact, fixture.artifact);
+    error
+}
+
+async fn resume_programme_cleanup_after_target_advance(fixture: &InterruptedProgramme) {
+    assert!(Path::new(&fixture.author_path).is_dir());
+    let integration = fixture
+        .interrupted
+        .definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == FlowNodeType::DeliveryIntegrate)
+        .expect("integration definition");
+    let before = fixture
+        .interrupted
+        .nodes
+        .iter()
+        .find(|node| node.node_id == integration.id)
+        .expect("completed integration");
+    assert_eq!(before.state, FlowNodeState::Completed);
+    let events: Vec<_> =
+        fixture.interrupted.events.iter().filter(|event| event.node_id == integration.id).collect();
+    assert!(events.len() >= PROGRAMME_DELIVERY_EVENT_FLOOR);
+    let last = events.last().expect("integration completion event");
+    assert_eq!(last.state, FlowNodeState::Completed);
+    assert_eq!(last.outcome.as_deref(), Some(flow_execution::OUTCOME_PASSED));
+    let merged = fixture.artifact.merge_oid.as_deref().expect("merged OID");
+    assert_eq!(
+        git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+            .expect("target before advancement"),
+        merged
+    );
+    let advanced = programme_recovery_commit(fixture, Some(merged));
+    assert_ne!(advanced, merged);
+    assert_eq!(
+        git_engine::resolve_merge_base(&fixture.repository_path, merged, &advanced)
+            .expect("advanced target ancestry"),
+        merged
+    );
+    move_programme_recovery_target(fixture, &advanced);
+    let completed = resume_merged_programme_at_target(fixture, &advanced).await;
+    assert_eq!(
+        completed.nodes.iter().find(|node| node.node_id == integration.id).expect("integration"),
+        before
+    );
+    let after: Vec<_> =
+        completed.events.iter().filter(|event| event.node_id == integration.id).collect();
+    assert!(after.len() >= PROGRAMME_DELIVERY_EVENT_FLOOR);
+    assert_eq!(after, events);
+}
+
+#[test]
+fn live_programme_cleanup_requires_merge_ancestry_and_resumes_after_target_advance() {
+    run_live_flow_test(|| async {
+        let fixture = interrupted_programme(ProgrammeInterruption::BeforeCleanup, false).await;
+        move_programme_recovery_target(&fixture, &fixture.artifact.base_oid);
+        assert!(matches!(
+            assert_programme_target_recovery_refused(&fixture).await,
+            Error::Programme { reason: ProgrammeRejection::BuildUnavailable }
+        ));
+        let diverged = programme_recovery_commit(&fixture, Some(&fixture.artifact.base_oid));
+        move_programme_recovery_target(&fixture, &diverged);
+        assert!(matches!(
+            assert_programme_target_recovery_refused(&fixture).await,
+            Error::Programme { reason: ProgrammeRejection::BuildUnavailable }
+        ));
+        let unrelated = programme_recovery_commit(&fixture, None);
+        move_programme_recovery_target(&fixture, &unrelated);
+        assert!(matches!(
+            assert_programme_target_recovery_refused(&fixture).await,
+            Error::Git { .. }
+        ));
+        move_programme_recovery_target(
+            &fixture,
+            fixture.artifact.merge_oid.as_deref().expect("merged OID"),
+        );
+        resume_programme_cleanup_after_target_advance(&fixture).await;
+    });
+}
+
+#[test]
+fn live_provider_programme_cleanup_resumes_after_target_advance() {
+    run_live_flow_test(|| async {
+        let fixture = interrupted_programme(ProgrammeInterruption::BeforeCleanup, true).await;
+        resume_programme_cleanup_after_target_advance(&fixture).await;
+    });
 }
 
 #[test]
 fn live_programme_resumes_after_merge_before_flow_completion() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(FlowNodeType::DeliveryIntegrate, false).await;
+        let fixture = interrupted_programme(ProgrammeInterruption::AfterMerge, false).await;
         resume_merged_programme(&fixture).await;
     });
 }
@@ -2201,7 +2404,7 @@ fn live_programme_resumes_after_merge_before_flow_completion() {
 #[test]
 fn live_programme_resumes_after_cleanup_before_flow_completion() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(FlowNodeType::DeliveryCleanup, false).await;
+        let fixture = interrupted_programme(ProgrammeInterruption::AfterCleanup, false).await;
         resume_merged_programme(&fixture).await;
     });
 }
@@ -2209,7 +2412,7 @@ fn live_programme_resumes_after_cleanup_before_flow_completion() {
 #[test]
 fn live_provider_programme_resumes_after_merge_with_premerge_cached_head() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(FlowNodeType::DeliveryIntegrate, true).await;
+        let fixture = interrupted_programme(ProgrammeInterruption::AfterMerge, true).await;
         resume_merged_programme(&fixture).await;
     });
 }
@@ -2217,7 +2420,7 @@ fn live_provider_programme_resumes_after_merge_with_premerge_cached_head() {
 #[test]
 fn live_provider_programme_recovers_merge_before_programme_status_write() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(FlowNodeType::DeliveryIntegrate, true).await;
+        let fixture = interrupted_programme(ProgrammeInterruption::AfterMerge, true).await;
         let mut snapshot =
             store::load_programme(&fixture.store, PROGRAMME_ID).expect("programme").expect("saved");
         assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
@@ -2233,7 +2436,21 @@ fn live_provider_programme_recovers_merge_before_programme_status_write() {
 #[test]
 fn live_programme_recovery_rejects_unproven_artifacts_and_stale_approval() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(FlowNodeType::DeliveryIntegrate, false).await;
+        let fixture = interrupted_programme(ProgrammeInterruption::AfterMerge, false).await;
+        let merged = fixture.artifact.merge_oid.as_deref().expect("merged OID");
+        let advanced = programme_recovery_commit(&fixture, Some(merged));
+        assert_ne!(advanced, merged);
+        assert_eq!(
+            git_engine::resolve_merge_base(&fixture.repository_path, merged, &advanced)
+                .expect("advanced target ancestry"),
+            merged
+        );
+        move_programme_recovery_target(&fixture, &advanced);
+        assert!(matches!(
+            assert_programme_target_recovery_refused(&fixture).await,
+            Error::Programme { reason: ProgrammeRejection::BuildUnavailable }
+        ));
+        move_programme_recovery_target(&fixture, merged);
         let repository = Repository::open(&fixture.repository_path).expect("repository");
         let reference = format!(
             "{}{}",

@@ -55,6 +55,15 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 #[test]
+fn stale_programme_rejection_keeps_a_typed_conflict_code() {
+    let failure = Error::Programme { reason: shared_errors::ProgrammeRejection::StaleRevision };
+    assert_eq!(failure.code(), "programme_stale_revision");
+    assert_eq!(failure.class(), shared_errors::ErrorClass::Conflict);
+    let ipc = IpcError::from(failure);
+    assert_eq!(ipc.code, IpcErrorCode::ProgrammeRevisionStale);
+}
+
+#[test]
 fn stale_programme_revision_keeps_a_typed_conflict_code() {
     let failure = Error::ProgrammeRevisionStale {
         programme_id: "programme".to_owned(),
@@ -250,7 +259,12 @@ fn repository_checkout_coordination_busy_keeps_holder_and_distinct_ipc_code() {
 #[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
-        (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),
+        (
+            AgentRunError::InvalidRequest {
+                site: shared_errors::InvalidRequestSite::LaunchContextMismatch,
+            },
+            IpcErrorCode::AgentRunInvalidRequest,
+        ),
         (
             AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
             IpcErrorCode::AgentRunInvalidRequestField,

@@ -355,11 +355,45 @@ struct ClientInvalidationChannel {
 struct ClientInvalidationState {
     queue: VecDeque<RepositoryInvalidation>,
     pending: BTreeMap<RemoteGrantId, RepositoryInvalidation>,
-    superseded: BTreeMap<RemoteGrantId, RepositoryInvalidation>,
     closed: bool,
 }
 
+impl ClientInvalidationState {
+    fn next_event(&mut self) -> Result<Option<RepositoryInvalidation>> {
+        if let Some(grant) = self.pending.keys().next().cloned() {
+            let event = self
+                .pending
+                .remove(&grant)
+                .ok_or_else(|| transport("client invalidation state unavailable"))?;
+            self.queue.retain(|queued| {
+                queued.grant_id != grant
+                    || queued.epoch > event.epoch
+                    || (queued.epoch == event.epoch
+                        && queued.sequence.value() > event.sequence.value())
+            });
+            return Ok(Some(event));
+        }
+        Ok(self.queue.pop_front())
+    }
+}
+
 impl ClientInvalidations {
+    pub fn take_pending(&mut self) -> Result<Vec<RepositoryInvalidation>> {
+        let mut state = self
+            .channel
+            .state
+            .lock()
+            .map_err(|_| transport("client invalidation state unavailable"))?;
+        if state.closed {
+            return Err(Error::RemotePeerClosed);
+        }
+        let mut pending = Vec::new();
+        while let Some(event) = state.next_event()? {
+            pending.push(event);
+        }
+        Ok(pending)
+    }
+
     pub async fn next(&mut self) -> Result<RepositoryInvalidation> {
         loop {
             let notified = self.channel.ready.notified();
@@ -374,23 +408,8 @@ impl ClientInvalidations {
                 if state.closed {
                     return Err(Error::RemotePeerClosed);
                 }
-                if let Some(grant) = state.pending.keys().next().cloned() {
-                    let event = state
-                        .pending
-                        .remove(&grant)
-                        .ok_or_else(|| transport("client invalidation state unavailable"))?;
-                    state.superseded.insert(grant, event.clone());
+                if let Some(event) = state.next_event()? {
                     return Ok(event);
-                }
-                while let Some(event) = state.queue.pop_front() {
-                    let stale = state.superseded.get(&event.grant_id).is_some_and(|resync| {
-                        event.epoch < resync.epoch
-                            || (event.epoch == resync.epoch
-                                && event.sequence.value() <= resync.sequence.value())
-                    });
-                    if !stale {
-                        return Ok(event);
-                    }
                 }
             }
             notified.await;
@@ -430,12 +449,14 @@ impl ClientInvalidationQueue {
             event.head_oid = None;
             event.updated_refs.clear();
             event.dirty_worktrees.clear();
-            eprintln!(
-                "remote invalidation discontinuity source={} grant={}",
-                InvalidationDiscontinuitySource::ClientQueueOverflow,
-                event.grant_id.as_str()
-            );
-            state.pending.insert(event.grant_id.clone(), event);
+            let grant = event.grant_id.clone();
+            if state.pending.insert(grant.clone(), event).is_none() {
+                eprintln!(
+                    "remote invalidation discontinuity source={} grant={}",
+                    InvalidationDiscontinuitySource::ClientQueueOverflow,
+                    grant.as_str()
+                );
+            }
         } else {
             state.queue.push_back(event);
         }

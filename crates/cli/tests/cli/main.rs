@@ -136,6 +136,8 @@ mod reflog_differential;
 mod release_lease;
 #[path = "../remote.rs"]
 mod remote;
+#[path = "../remote_invalidation.rs"]
+mod remote_invalidation;
 #[path = "../remote_repository_settings.rs"]
 mod remote_repository_settings;
 #[path = "../remote_workflows.rs"]

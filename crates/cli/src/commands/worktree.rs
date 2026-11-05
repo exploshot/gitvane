@@ -12,6 +12,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const LIST_ABOUT: &str = "List worktrees";
 const ADD_ABOUT: &str = "Add a linked worktree";
 const ADD_DETACHED_ABOUT: &str = "Add a detached worktree at a commit";
+const ADD_PATH_HELP: &str = "Directory for the new worktree";
 const REMOVE_ABOUT: &str = "Remove a linked worktree";
 const REMOVE_REGISTRATION_ABOUT: &str = "Remove an inaccessible worktree registration";
 const PRUNE_ABOUT: &str = "Prune missing worktrees and recover recorded removals";
@@ -41,7 +42,7 @@ pub enum WorktreeCommand {
     List,
     #[command(about = ADD_ABOUT)]
     Add {
-        #[arg(help = "Directory for the new worktree", value_parser = crate::parse_text)]
+        #[arg(help = ADD_PATH_HELP, value_parser = crate::parse_text)]
         path: String,
         #[arg(help = "Existing branch to check out", long, value_parser = crate::parse_text)]
         branch: Option<String>,
@@ -54,7 +55,7 @@ pub enum WorktreeCommand {
     },
     #[command(about = ADD_DETACHED_ABOUT)]
     AddDetached {
-        #[arg(help = "Directory inside the repository for the new worktree", value_parser = crate::parse_text)]
+        #[arg(help = ADD_PATH_HELP, value_parser = crate::parse_text)]
         path: String,
         #[arg(help = "Full commit OID to check out", value_parser = crate::parse_text)]
         commit_oid: String,
@@ -102,7 +103,7 @@ pub async fn run(
             add(target, path, branch, new_branch, start, name, placement).await
         }
         WorktreeCommand::AddDetached { path, commit_oid, name } => {
-            add_detached(target, path, commit_oid, name).await
+            add_detached(target, path, commit_oid, name, placement).await
         }
         WorktreeCommand::Remove { path, with_branch, force } => {
             remove(target, path, with_branch, force).await
@@ -232,9 +233,15 @@ async fn add_detached(
     path: String,
     commit_oid: String,
     name: String,
+    placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     let result = target
-        .mutate(MutationOperation::AddDetachedWorktree { name, worktree_path: path, commit_oid })
+        .mutate(MutationOperation::AddDetachedWorktree {
+            name,
+            worktree_path: path,
+            commit_oid,
+            placement,
+        })
         .await?;
     let MutationResult::AddDetachedWorktree(state) = &result else {
         return Err(result_mismatch(ADD_DETACHED_COMMAND));

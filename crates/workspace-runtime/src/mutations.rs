@@ -168,6 +168,7 @@ pub enum MutationOperation {
         name: String,
         worktree_path: String,
         commit_oid: String,
+        placement: WorktreePlacement,
     },
     RemoveWorktree {
         worktree_path: String,
@@ -1116,9 +1117,16 @@ fn dispatch_mutation(
             environment,
         )
         .map(MutationResult::AddWorktreeAtRevision),
-        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid } => {
-            git_engine::add_detached_worktree(path, &name, &worktree_path, &commit_oid, environment)
-                .map(MutationResult::AddDetachedWorktree)
+        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid, placement } => {
+            git_engine::add_detached_worktree(
+                path,
+                &name,
+                &worktree_path,
+                &commit_oid,
+                placement,
+                environment,
+            )
+            .map(MutationResult::AddDetachedWorktree)
         }
         MutationOperation::RemoveWorktree { worktree_path, force } => {
             git_engine::remove_worktree(path, &worktree_path, force)

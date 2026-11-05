@@ -41,9 +41,9 @@ def harness_source(path, scratch):
         SHA.read_text(),
         section(source, '#define TASK_PORT', '#define PROFILE_IDENTITY_BYTES'),
         '#undef STAGED_CONFLICT_BUNDLE',
-        '#undef STAGED_CONFLICT_BUNDLE_SCRATCH',
+        '#undef BUNDLE_SNAPSHOT_DIRECTORY',
         f'#define STAGED_CONFLICT_BUNDLE {json.dumps(str(path))}',
-        f'#define STAGED_CONFLICT_BUNDLE_SCRATCH {json.dumps(str(scratch))}',
+        f'#define BUNDLE_SNAPSHOT_DIRECTORY {json.dumps(str(scratch))}',
         f'static const char *const commands[] = {{ {command_array} }};',
         section(source, 'struct task {', 'static uint16_t number16('),
         '#define PROFILE_SEQUENCE_BYTES BUNDLE_LENGTH_BYTES',
@@ -192,7 +192,7 @@ static int fake_mount(const char *source, const char *target,
         '#define fstat growing_fstat',
         '#define fdatasync tracked_fdatasync',
         '#define posix_fadvise tracked_fadvise',
-        section(source, 'static int staged_conflict_bundle_file(void)',
+        section(source, 'static int staged_conflict_bundle_file(const char *path)',
                 'static int drop_agent_capabilities(void)'),
         '#undef mount',
         '#undef read',
@@ -225,7 +225,8 @@ int main(int argc, char **argv)
     uint64_t actual_bundle_bytes = 0;
     uint8_t actual_bundle_sha256[MOUNT_SHA256_BYTES];
     int result = protect_staged_conflict_bundle(&task,
-        staged_conflict_bundle_file(), &actual_bundle_bytes, actual_bundle_sha256);
+        staged_conflict_bundle_file(STAGED_CONFLICT_BUNDLE), STAGED_CONFLICT_BUNDLE,
+        &actual_bundle_bytes, actual_bundle_sha256);
     fprintf(stderr, "{\"status\":%d,\"bytes\":%llu,\"mounts\":%d,"
         "\"copied\":%llu,\"snapshot_max_bytes_between_advice\":%llu,"
         "\"input_max_bytes_between_advice\":%llu,"

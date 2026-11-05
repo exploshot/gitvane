@@ -19,7 +19,7 @@ class GuestMemoryTests(unittest.TestCase):
         markers = (
             'write(member, pid_text, (size_t)pid_length) == pid_length',
             'if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0)',
-            'staged_conflict_bundle_file()',
+            'staged_conflict_bundle_file(bundle_path)',
             'prepare_agent_workspace(task)',
             'protect_staged_conflict_bundle(task, bundle_file,',
         )
@@ -40,7 +40,7 @@ class GuestMemoryTests(unittest.TestCase):
         execute = source[source.index(start_marker):source.index(end_marker)]
         self.assert_cgroup_join_before_bundle(execute)
         join_start_marker = '        struct rlimit process_limit = {'
-        bundle_start_marker = '        int bundle_file = task->agent_overlay'
+        bundle_start_marker = '        const char *bundle_path = NULL;'
         late_join_marker = '        if (task->preview && prepare_preview_workspace() != 0)'
         for marker in (join_start_marker, bundle_start_marker, late_join_marker):
             self.assertEqual(execute.count(marker), 1, marker)

@@ -4443,7 +4443,7 @@ fn resource_limits_refuse_zero_and_out_of_envelope_values() {
     );
     assert_eq!(cli_ack_timeout(Some(&reference), base_ack).expect("runtime cap"), base_ack);
     let maximum = ConflictBundleFile {
-        bytes: agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES,
+        bytes: shared_types::conflict_agent::MAX_CONFLICT_AGENT_CONTENT_BYTES,
         ..reference
     };
     assert!(cli_ack_timeout(Some(&maximum), runtime).expect("maximum deadline") > snapshot_ack);

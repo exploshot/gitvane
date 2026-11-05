@@ -1791,8 +1791,7 @@ fn bundle_above_32_mib_reaches_guest_verification_and_corruption_returns_typed_r
     assert!(stdin.len() < MAX_INPUT_BYTES);
     stage_for_launch(&mut share, &input, &stdin).expect("large staged bundle");
     verify_staged_for_launch(&mut share, &input, &stdin).expect("host verification");
-    let reference =
-        describe_conflict_bundle(input.conflict_bundle().expect("bundle")).expect("descriptor");
+    let reference = staged_reference(&stdin);
     assert!(reference.bytes > FORMER_LIMIT_BYTES);
     let command = GuestCommandSpec {
         program: "/bin/codex",
@@ -1807,7 +1806,7 @@ fn bundle_above_32_mib_reaches_guest_verification_and_corruption_returns_typed_r
         .expect("guest request");
     let request_path = fixture._root.path().join("bundle-request.bin");
     fs::write(&request_path, request).expect("request file");
-    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let staged = staged_path(&fixture.identity.canonical_path, &reference);
     let harness =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci/tests/guest_bundle_delivery.py");
     let guest_reply = || {

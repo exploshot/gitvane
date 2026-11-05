@@ -206,11 +206,17 @@ fn oversized_blob_names_the_shared_types_limit_and_actual_size() {
     assert_eq!(
         reason,
         &ConflictAgentRefusal::BlobTooLarge {
-            actual_bytes,
+            input_bytes: actual_bytes,
             limit_bytes: MAX_CONFLICT_AGENT_BLOB_BYTES,
         }
     );
-    assert_eq!(IpcConflictAgentRefusal::from(reason), IpcConflictAgentRefusal::InvalidBundle);
+    assert_eq!(
+        IpcConflictAgentRefusal::from(reason),
+        IpcConflictAgentRefusal::BlobTooLarge {
+            input_bytes: actual_bytes,
+            limit_bytes: MAX_CONFLICT_AGENT_BLOB_BYTES,
+        }
+    );
     let message = error.to_string();
     assert!(message.contains("MAX_CONFLICT_AGENT_BLOB_BYTES"));
     assert!(message.contains(&actual_bytes.to_string()));

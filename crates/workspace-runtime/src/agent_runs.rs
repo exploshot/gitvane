@@ -46,7 +46,7 @@ use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
-use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_history::{AgentArtifact, AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunOutputTruncation,
     AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
@@ -108,6 +108,7 @@ const GUEST_OUTPUT_CAUSE_ARTIFACT_KIND: &str = "guest-output-cause";
 const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_USAGE_FIELD: &str = "usage";
+const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const TURN_FAILED_EVENT_MARKER: &str = "\"turn.failed\"";
 const TURN_FAILED_EVENT_TYPE: &str = "turn.failed";
 const CLI_EVENT_TYPE_FIELD: &str = "type";
@@ -835,7 +836,14 @@ async fn failure_artifacts(
         .lock()
         .await
         .as_ref()
-        .and_then(|value| value.as_ref().err().map(|error| error.to_string().into_bytes()));
+        .and_then(|value| value.as_ref().err())
+        .filter(|error| {
+            !matches!(
+                error.root_cause(),
+                Error::AgentRun { reason: AgentRunError::NoOutput { .. } }
+            )
+        })
+        .map(|error| error.to_string().into_bytes());
     if let Some(cause) = output_cause {
         let output = bounded_failed_output(run_id, &[], &cause, 0, true, false, false)?;
         push_changed_failure_artifact(
@@ -869,6 +877,37 @@ fn push_changed_failure_artifact(
         artifact.kind.push_str(FINAL_TAIL_ARTIFACT_SUFFIX);
     }
     artifacts.push(artifact);
+}
+
+async fn retained_output_artifacts(
+    history: &AgentHistoryService,
+    run_id: AgentRunId,
+    kinds: &[String],
+) -> Result<Vec<Option<AgentArtifact>>> {
+    let mut candidates = vec![(None, None); kinds.len()];
+    let mut cursor = None;
+    loop {
+        let detail = history.detail(run_id, None, cursor, AGENT_RUN_PAGE_LIMIT).await?;
+        for artifact in detail.artifacts {
+            let final_kind = artifact.kind.strip_suffix(FINAL_TAIL_ARTIFACT_SUFFIX);
+            let kind = final_kind.map_or(artifact.kind.as_str(), |kind| kind);
+            if let Some(index) = kinds.iter().position(|candidate| candidate == kind) {
+                let candidate = if final_kind.is_some() {
+                    &mut candidates[index].1
+                } else {
+                    &mut candidates[index].0
+                };
+                if candidate.replace(artifact).is_some() {
+                    return Err(persistence());
+                }
+            }
+        }
+        match detail.next_artifact_id {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    Ok(candidates.into_iter().map(|(initial, final_tail)| final_tail.or(initial)).collect())
 }
 
 #[cfg(feature = "test-support")]
@@ -1750,7 +1789,7 @@ impl RunServices {
         &self,
         current: &AgentRunRecord,
         entry: &LiveRun,
-        failure: RunFailure,
+        mut failure: RunFailure,
     ) -> Result<AgentRunRecord> {
         let intent = if current.run.state == RunState::RecoveryBlocked {
             if current.run.failure.as_ref() != Some(&failure) {
@@ -1759,13 +1798,27 @@ impl RunServices {
             current.clone()
         } else {
             for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-                let artifacts = failure_artifacts(
+                let artifacts = match failure_artifacts(
                     &entry.output_slot,
                     entry.handle.as_ref(),
                     current.run.run_id,
                     &HashMap::new(),
                 )
-                .await?;
+                .await
+                {
+                    Ok(artifacts) => artifacts,
+                    Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+                        if !matches!(
+                            failure,
+                            RunFailure::OutputInvalid { .. }
+                                | RunFailure::RunnerHostRejected { .. }
+                        ) {
+                            failure = RunFailure::OutputInvalid { cause };
+                        }
+                        None
+                    }
+                    Err(error) => return Err(error),
+                };
                 match self
                     .terminal_transition_with_artifacts(
                         current,
@@ -5709,14 +5762,29 @@ impl RunServices {
             }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
-                && output.terminal() != RunTerminal::Failed
             {
                 let history = crate::agent_history::AgentHistoryService::new(
                     Arc::clone(&self.store),
                     root.clone(),
                 );
                 let mut artifact_id = slot.artifact_id.lock().await;
-                if artifact_id.is_none() && !slot.artifact_capacity.load(Ordering::Acquire) {
+                if output.terminal() == RunTerminal::Failed && artifact_id.is_none() {
+                    let artifacts = retained_output_artifacts(
+                        &history,
+                        run_id,
+                        std::slice::from_ref(&slot.artifact_kind),
+                    )
+                    .await?;
+                    *artifact_id = artifacts
+                        .into_iter()
+                        .next()
+                        .ok_or_else(persistence)?
+                        .map(|artifact| artifact.id);
+                }
+                if output.terminal() != RunTerminal::Failed
+                    && artifact_id.is_none()
+                    && !slot.artifact_capacity.load(Ordering::Acquire)
+                {
                     let artifact = history
                         .record_artifact(
                             run_id,
@@ -5752,8 +5820,13 @@ impl RunServices {
                             },
                         });
                     }
-                } else if !slot.artifact_capacity.load(Ordering::Acquire) {
-                    return Err(persistence());
+                } else if !slot.artifact_capacity.load(Ordering::Acquire)
+                    && (output.terminal() != RunTerminal::Failed
+                        || current_state == RunState::Failed)
+                {
+                    return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                        run_id: run_id.to_hex(),
+                    }));
                 }
             }
             if !retained {
@@ -5817,35 +5890,23 @@ impl RunServices {
         drop(_dispatch);
         let no_output = || run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() });
         let Some(root) = self.history_root.clone() else {
-            return Err(no_output());
+            return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                run_id: run_id.to_hex(),
+            }));
         };
         let history = AgentHistoryService::new(Arc::clone(&self.store), root);
         let kinds = [
+            format!("{RUN_OUTPUT_ARTIFACT_KIND}-{}", run.attempt.value()),
             format!("{CLI_STDERR_ARTIFACT_KIND}-{}", run.attempt.value()),
             format!("{RELAY_TRANSPORT_ARTIFACT_KIND}-{}", run.attempt.value()),
             format!("{GUEST_OUTPUT_CAUSE_ARTIFACT_KIND}-{}", run.attempt.value()),
         ];
-        let mut candidates = vec![None; kinds.len()];
-        let mut cursor = None;
-        loop {
-            let detail = history.detail(run_id, None, cursor, AGENT_RUN_PAGE_LIMIT).await?;
-            for artifact in detail.artifacts {
-                if let Some(index) = kinds.iter().position(|kind| artifact.kind == *kind)
-                    && candidates[index].replace(artifact).is_some()
-                {
-                    return Err(persistence());
-                }
-            }
-            match detail.next_artifact_id {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
+        let mut candidates = retained_output_artifacts(&history, run_id, &kinds).await?.into_iter();
+        let output = candidates.next().ok_or_else(persistence)?;
+        let stderr = candidates.next().ok_or_else(persistence)?;
+        let stderr = if output.is_some() { None } else { stderr };
         let mut text = String::new();
-        if let Some(output) = history.run_output_text(run_id).await? {
-            text = output;
-        }
-        for artifact in candidates.into_iter().flatten() {
+        for artifact in output.into_iter().chain(stderr).chain(candidates.flatten()) {
             if artifact.size_bytes > u64::from(RUN_OUTPUT_ARTIFACT_READ_BYTES) {
                 return Err(persistence());
             }
@@ -7648,7 +7709,7 @@ fn failed_output_line(
         (None, Some(0))
     } else {
         match redaction {
-            RedactedOutputRecord::Json { text, .. } => (Some(text), None),
+            RedactedOutputRecord::Json { text, redacted } => (redacted.then_some(text), None),
             RedactedOutputRecord::Text { cut, .. } => (None, cut),
         }
     };
@@ -7746,7 +7807,7 @@ fn bounded_failed_output(
         }
     }
     let mut text = lines.into_iter().rev().collect::<String>();
-    if !text.is_empty() && text.trim().is_empty() {
+    if source_len > 0 && text.trim().is_empty() {
         text = TOOL_TEXT_REDACTION.to_owned();
         retained_source_len = 0;
     }
@@ -7981,9 +8042,10 @@ enum RedactedOutputRecord {
 fn redact_json_output(value: &mut serde_json::Value, remove_usage: bool) {
     match value {
         serde_json::Value::Object(object) => {
-            if remove_usage {
-                object.retain(|key, _| !key.eq_ignore_ascii_case(CLI_USAGE_FIELD));
-            }
+            object.retain(|key, _| {
+                !CLI_SESSION_FIELDS.iter().any(|field| key.eq_ignore_ascii_case(field))
+                    && !(remove_usage && key.eq_ignore_ascii_case(CLI_USAGE_FIELD))
+            });
             for (key, value) in object {
                 if is_tool_credential_key(key) {
                     *value = serde_json::Value::String(TOOL_TEXT_REDACTION.to_owned());
@@ -8011,7 +8073,9 @@ fn redact_output_record(record: &[u8], remove_usage: bool) -> RedactedOutputReco
             let original = value.to_string();
             redact_json_output(&mut value, remove_usage);
             let text = value.to_string();
-            let redacted = text != original;
+            let redacted = text != original
+                || record.contains(&b'\\')
+                || tool_text_credential_cut(&String::from_utf8_lossy(record)).is_some();
             RedactedOutputRecord::Json { text, redacted }
         }
         Err(_) => {
@@ -8043,7 +8107,8 @@ fn redact_cli_metadata(
     for line in text.split_inclusive('\n') {
         let record = line.trim_end_matches('\n');
         match redact_output_record(record.as_bytes(), remove_usage) {
-            RedactedOutputRecord::Json { text, .. } => redacted.push_str(&text),
+            RedactedOutputRecord::Json { text, redacted: true } => redacted.push_str(&text),
+            RedactedOutputRecord::Json { redacted: false, .. } => redacted.push_str(record),
             RedactedOutputRecord::Text { malformed_json: true, .. } => {
                 return Err(output_invalid(
                     run_id,

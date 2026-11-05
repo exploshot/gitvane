@@ -312,8 +312,12 @@ pub fn is_tool_credential_key(value: &str) -> bool {
 }
 
 pub(crate) fn is_credential_flag(value: &str) -> bool {
+    credential_flag_matches(value, true)
+}
+
+fn credential_flag_matches(value: &str, allow_attached_short: bool) -> bool {
     let token = value.trim_matches(['\'', '"', '`']);
-    let name = token.split_once('=').map_or(token, |(name, _)| name);
+    let name = token.split_once([':', '=']).map_or(token, |(name, _)| name);
     let name = name.trim_matches(['\'', '"', '`']);
     let (flag, short) = if let Some(flag) = name.strip_prefix("--") {
         (flag, false)
@@ -322,7 +326,7 @@ pub(crate) fn is_credential_flag(value: &str) -> bool {
     } else {
         return false;
     };
-    if (short || flag.len() == 1)
+    if (short && allow_attached_short || flag.len() == 1)
         && flag
             .bytes()
             .next()
@@ -412,7 +416,11 @@ fn credential_flag_cut(line: &str) -> Option<usize> {
         starts
             .iter()
             .zip(ends)
-            .find(|&(&start, end)| is_credential_flag(&token[start..end]))
+            .find(|&(&start, end)| {
+                let allow_attached_short =
+                    token[..start].chars().next_back().is_none_or(|ch| !ch.is_alphanumeric());
+                credential_flag_matches(&token[start..end], allow_attached_short)
+            })
             .map(|(&start, _)| offset + start)
     })
 }

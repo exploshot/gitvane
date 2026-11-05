@@ -316,6 +316,55 @@ fn credential_redaction_leaves_no_rejected_line_and_no_secret() {
 }
 
 #[test]
+fn embedded_short_credential_assignments_are_rejected_and_redacted() {
+    const SECRET: &str = "opaque123";
+    let cases = [
+        "a--t: Bearer opaque123",
+        "abc-t=opaque123",
+        "--foo-t : opaque123",
+        "run \"--t\":opaque123",
+        "run '-T'=opaque123",
+        "run -topaque123",
+    ];
+    let mut checked = 0;
+    for text in cases {
+        assert!(BoundedText::new(text.to_owned()).is_err(), "{text}");
+        let redacted = redact_tool_text_credentials(text);
+        assert!(!redacted.contains(SECRET), "{text}");
+        assert!(BoundedText::new(redacted).is_ok(), "{text}");
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, cases.len());
+}
+
+#[test]
+fn hyphenated_prose_is_preserved_on_run_wires_and_in_json_diff_text() {
+    let cases = ["base-tail", "head-tail", "non-terminal", "é-tail", "path/to/file-tail"];
+    let mut checked = 0;
+    let mut expected = 0;
+    for text in cases {
+        let record = json!({ "content": text }).to_string();
+        let values = [text, record.as_str()];
+        expected += values.len();
+        for value in values {
+            assert_eq!(redact_tool_text_credentials(value), value);
+            let mut input_wire = serde_json::to_value(input()).unwrap();
+            input_wire["instructions"] = json!(value);
+            let parsed_input: AgentRunInput = serde_json::from_value(input_wire).unwrap();
+            assert_eq!(parsed_input.instructions().as_str(), value);
+            let mut output_wire = serde_json::to_value(output()).unwrap();
+            output_wire["text"] = json!(value);
+            let parsed_output: AgentRunOutput = serde_json::from_value(output_wire).unwrap();
+            assert_eq!(parsed_output.text().as_str(), value);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, expected);
+}
+
+#[test]
 fn thread_id_text_forms_share_credential_redaction() {
     let cases = [
         "warning thread_id=opaque-session",

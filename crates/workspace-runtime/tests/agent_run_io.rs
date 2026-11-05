@@ -2144,7 +2144,7 @@ async fn assert_embedded_json_text_redacted(terminal: RunTerminal, line: &str, p
     assert_eq!(output.terminal(), terminal);
     assert_eq!(raw.expect("unchanged raw records"), stdout.as_bytes());
     let redacted = format!("{prefix}[redacted]");
-    let expected_start = serde_json::json!({"type":"thread.started", "thread_id":"[redacted]"});
+    let expected_start = serde_json::json!({"type":"thread.started"});
     let expected_record = serde_json::json!({"type":"turn.started", "diagnostic":redacted});
     assert_eq!(
         output.text().as_str(),
@@ -2272,18 +2272,12 @@ async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
         .map(|line| serde_json::from_str(line).expect("JSON record"))
         .collect();
     assert_eq!(records.len(), 4);
-    assert_eq!(
-        records[0],
-        serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
-    );
+    assert_eq!(records[0], serde_json::json!({"type": "thread.started"}));
     assert_eq!(
         records[1],
-        serde_json::json!({"type":"turn.started","item":{"children":[{"ThReAd_Id":"[redacted]"},{"password":"[redacted]"},{"thr\"ead_id":"[redacted]"},{"session_id":"[redacted]"}],"text":"first\n[redacted]","safe":"diagnostic"}})
+        serde_json::json!({"type":"turn.started","item":{"children":[{},{"password":"[redacted]"},{"thr\"ead_id":"[redacted]"},{}],"text":"first\n[redacted]","safe":"diagnostic"}})
     );
-    assert_eq!(
-        records[2],
-        serde_json::json!([{"outer":[{"thread_id":"[redacted]"},{"AUTHORIZATION":"[redacted]"}]}])
-    );
+    assert_eq!(records[2], serde_json::json!([{"outer":[{},{"AUTHORIZATION":"[redacted]"}]}]));
     assert_eq!(records[3], serde_json::json!("warning [redacted]"));
     if terminal == RunTerminal::Failed {
         let newlines = stdout.bytes().chain(stderr.bytes()).filter(|byte| *byte == b'\n').count();
@@ -2352,7 +2346,11 @@ async fn failed_strict_in_budget_non_json_credentials_return_failed_output() {
     assert_eq!(checked, 8);
 }
 
-async fn assert_escaped_cli_metadata_redacted(key: &str, terminal: RunTerminal) {
+async fn assert_escaped_cli_metadata_redacted(
+    key: &str,
+    retained_key: Option<&str>,
+    terminal: RunTerminal,
+) {
     let stdout = format!(
         "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{{\"type\":\"turn.started\",\"{key}\":\"{CODEX_PLAN_SESSION}\"}}\n"
     );
@@ -2379,16 +2377,15 @@ async fn assert_escaped_cli_metadata_redacted(key: &str, terminal: RunTerminal) 
         .map(|line| serde_json::from_str(line).expect("redacted JSON"))
         .collect();
     assert_eq!(records.len(), 3);
-    let decoded_key: String = serde_json::from_str(&format!("\"{key}\"")).expect("decoded key");
-    assert_eq!(
-        records[0],
-        serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
-    );
-    assert_eq!(
-        records[1],
-        serde_json::json!({"type": "turn.started", decoded_key.clone(): "[redacted]"})
-    );
-    assert_eq!(records[2], serde_json::json!({"message": "diagnostic", decoded_key: "[redacted]"}));
+    assert_eq!(records[0], serde_json::json!({"type": "thread.started"}));
+    let mut expected_stdout = serde_json::json!({"type": "turn.started"});
+    let mut expected_stderr = serde_json::json!({"message": "diagnostic"});
+    if let Some(key) = retained_key {
+        expected_stdout[key] = serde_json::json!("[redacted]");
+        expected_stderr[key] = serde_json::json!("[redacted]");
+    }
+    assert_eq!(records[1], expected_stdout);
+    assert_eq!(records[2], expected_stderr);
     assert_eq!(raw.expect("original session metadata"), stdout.as_bytes());
     if terminal == RunTerminal::Failed {
         let retained_newlines =
@@ -2403,32 +2400,42 @@ async fn assert_escaped_cli_metadata_redacted(key: &str, terminal: RunTerminal) 
 
 #[tokio::test]
 async fn failed_cli_metadata_redacts_escaped_underscore_key() {
-    assert_escaped_cli_metadata_redacted(r#"thread\u005fid"#, RunTerminal::Failed).await;
+    assert_escaped_cli_metadata_redacted(r#"thread\u005fid"#, None, RunTerminal::Failed).await;
 }
 
 #[tokio::test]
 async fn completed_cli_metadata_redacts_escaped_underscore_key() {
-    assert_escaped_cli_metadata_redacted(r#"thread\u005fid"#, RunTerminal::Completed).await;
+    assert_escaped_cli_metadata_redacted(r#"thread\u005fid"#, None, RunTerminal::Completed).await;
 }
 
 #[tokio::test]
 async fn failed_cli_metadata_redacts_escaped_mixed_case_key() {
-    assert_escaped_cli_metadata_redacted(r#"ThReAd\u005FId"#, RunTerminal::Failed).await;
+    assert_escaped_cli_metadata_redacted(r#"ThReAd\u005FId"#, None, RunTerminal::Failed).await;
 }
 
 #[tokio::test]
 async fn completed_cli_metadata_redacts_escaped_mixed_case_key() {
-    assert_escaped_cli_metadata_redacted(r#"ThReAd\u005FId"#, RunTerminal::Completed).await;
+    assert_escaped_cli_metadata_redacted(r#"ThReAd\u005FId"#, None, RunTerminal::Completed).await;
 }
 
 #[tokio::test]
 async fn failed_cli_metadata_redacts_escaped_quote_in_key() {
-    assert_escaped_cli_metadata_redacted(r#"thr\"ead\u005fid"#, RunTerminal::Failed).await;
+    assert_escaped_cli_metadata_redacted(
+        r#"thr\"ead\u005fid"#,
+        Some("thr\"ead_id"),
+        RunTerminal::Failed,
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn completed_cli_metadata_redacts_escaped_quote_in_key() {
-    assert_escaped_cli_metadata_redacted(r#"thr\"ead\u005fid"#, RunTerminal::Completed).await;
+    assert_escaped_cli_metadata_redacted(
+        r#"thr\"ead\u005fid"#,
+        Some("thr\"ead_id"),
+        RunTerminal::Completed,
+    )
+    .await;
 }
 
 async fn assert_malformed_cli_metadata_fails_closed(terminal: RunTerminal) {
@@ -2454,7 +2461,7 @@ async fn assert_malformed_cli_metadata_fails_closed(terminal: RunTerminal) {
         let (start, diagnostic) = output.text().as_str().split_once('\n').expect("records");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(start).expect("start JSON"),
-            serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
+            serde_json::json!({"type": "thread.started"})
         );
         assert_eq!(diagnostic, "[redacted]");
         assert_eq!(
@@ -2566,6 +2573,75 @@ async fn validate_frames(
     });
     let mut stream = handle.take_output().await.expect("stream");
     validate_runner_output(handle.run_id(), &mut stream).await
+}
+
+#[tokio::test]
+async fn safe_json_output_preserves_original_bytes_without_truncation() {
+    const OUTPUTS: [&str; 3] = [
+        "{ \"z\": 2, \"a\": 1 }\n",
+        "[ { \"safe\": \"diagnostic\" }, 2 ]\n",
+        "{\"type\":\"turn.failed\",\"error\":{\"message\":\"index.lock denied\"}}\n",
+    ];
+    let terminals = [RunTerminal::Completed, RunTerminal::Failed];
+    let mut checked = 0;
+    for text in OUTPUTS {
+        for terminal in terminals {
+            let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+            let output = validate_frames(vec![
+                stdout_frame(FIRST_SEQUENCE, text.as_bytes()),
+                SessionEvent::Exited {
+                    sequence: SECOND_SEQUENCE,
+                    outcome: GuestExit::Code { code },
+                },
+            ])
+            .await
+            .expect("safe JSON output");
+            assert_eq!(output.text().as_str(), text);
+            assert_eq!(output.terminal(), terminal);
+            assert_eq!(output.truncation(), None);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, OUTPUTS.len() * terminals.len());
+}
+
+#[tokio::test]
+async fn duplicate_json_fields_cannot_restore_hidden_credentials() {
+    const SECRET: &str = "opaque-secret";
+    const OUTPUTS: [&str; 3] = [
+        r#"{"a":"--token opaque-secret","a":"ok"}"#,
+        r#"{"outer":{"a":"\\u002d\\u002dtoken opaque-secret","a":"ok"}}"#,
+        r#"{"outer":[{"a":"\\u0074hread_id=opaque-secret","a":"ok"}]}"#,
+    ];
+    let terminals = [RunTerminal::Completed, RunTerminal::Failed];
+    let mut checked = 0;
+    for text in OUTPUTS {
+        let expected: serde_json::Value = serde_json::from_str(text).expect("duplicate JSON");
+        for terminal in terminals {
+            let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+            let output = validate_frames(vec![
+                stdout_frame(FIRST_SEQUENCE, text.as_bytes()),
+                SessionEvent::Exited {
+                    sequence: SECOND_SEQUENCE,
+                    outcome: GuestExit::Code { code },
+                },
+            ])
+            .await
+            .expect("duplicate fields redacted");
+            assert_eq!(output.text().as_str(), expected.to_string());
+            assert!(!output.text().as_str().contains(SECRET));
+            assert_eq!(output.terminal(), terminal);
+            if terminal == RunTerminal::Failed {
+                let truncation = output.truncation().expect("rewritten source bytes");
+                assert_eq!(truncation.dropped_bytes, text.len() as u64);
+                assert_eq!(truncation.replaced_control_characters, 0);
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, OUTPUTS.len() * terminals.len());
 }
 
 #[tokio::test]

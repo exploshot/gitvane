@@ -680,7 +680,7 @@ where
         Command::Layer { command } => return layer::run(command, global).await,
         Command::Flow { command } => return flow::run(command, global).await,
         Command::Checks { command } => return checks::run(command, global).await,
-        Command::Programme { command } => return programme::run(command).await,
+        Command::Programme { command } => return programme::run(command, global).await,
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
@@ -839,7 +839,7 @@ async fn dispatch(
         Command::Layer { command } => layer::run(command, global).await,
         Command::Flow { command } => flow::run(command, global).await,
         Command::Checks { command } => checks::run(command, global).await,
-        Command::Programme { command } => programme::run(command).await,
+        Command::Programme { command } => programme::run(command, global).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             insights::run_ci(number, global).await
         }

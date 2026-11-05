@@ -3,11 +3,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
-    ProgrammeAgentQuestionsRequest, ProgrammeAnalysis, ProgrammeAnswerRequest, ProgrammeAskRequest,
-    ProgrammeQuestionList, ProgrammeQuestionMutation, ProgrammeQuestionTransitionRequest,
-    ProgrammeSuggestionResolutionRequest,
+    Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnalysis, ProgrammeAnswerRequest,
+    ProgrammeAskRequest, ProgrammeBuildWindow, ProgrammePr, ProgrammeQuestionList,
+    ProgrammeQuestionMutation, ProgrammeQuestionTransitionRequest, ProgrammeRankedPr,
+    ProgrammeSuggestionResolutionRequest, ProviderPrIdentity,
 };
 use tauri::State;
+use workspace_runtime::programme_actions;
 use workspace_runtime::programme_questions;
 
 use crate::error::IpcError;
@@ -96,5 +98,143 @@ pub fn programme_show(
         &programme_id,
         current_pr_id.as_deref(),
     )
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn programme_list(
+    repository_id: Option<String>,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<Programme>, IpcError> {
+    programme_actions::list(&store, repository_id.as_deref()).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn programme_create(
+    title: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<ProgrammeAnalysis, IpcError> {
+    programme_actions::create(&store, title, now_ms()?).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn programme_next(
+    programme_id: String,
+    limit: usize,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<ProgrammeRankedPr>, IpcError> {
+    programme_actions::next(&store, &programme_id, limit).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn programme_approve(
+    programme_id: String,
+    pr_id: String,
+    expected_revision: i64,
+    expected_content_hash: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<ProgrammeAnalysis, IpcError> {
+    programme_actions::approve(
+        &store,
+        &programme_id,
+        &pr_id,
+        expected_revision,
+        &expected_content_hash,
+        now_ms()?,
+    )
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn programme_mark_read(
+    programme_id: String,
+    pr_id: String,
+    expected_revision: i64,
+    expected_content_hash: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<ProgrammeAnalysis, IpcError> {
+    programme_actions::mark_read(
+        &store,
+        &programme_id,
+        &pr_id,
+        expected_revision,
+        &expected_content_hash,
+        now_ms()?,
+    )
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn programme_window_get(
+    programme_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Option<ProgrammeBuildWindow>, IpcError> {
+    programme_actions::window_get(&store, &programme_id).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn programme_window_set(
+    programme_id: String,
+    window: ProgrammeBuildWindow,
+    expected_revision: i64,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<ProgrammeAnalysis, IpcError> {
+    programme_actions::window_set(&store, &programme_id, window, expected_revision, now_ms()?)
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn programme_nearby(
+    programme_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<ProgrammePr>, IpcError> {
+    workspace_runtime::programme_imports::nearby(&store, &programme_id)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn programme_add_provider(
+    programme_id: String,
+    identity: ProviderPrIdentity,
+    expected_revision: i64,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<ProgrammeAnalysis, IpcError> {
+    workspace_runtime::programme_imports::add_provider(
+        &store,
+        &programme_id,
+        identity,
+        expected_revision,
+        now_ms()?,
+    )
+    .await
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn programme_create_from_stack(
+    title: String,
+    repository_path: String,
+    stack_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<ProgrammeAnalysis, IpcError> {
+    workspace_runtime::programme_imports::create_from_stack(
+        &store,
+        title,
+        &repository_path,
+        &stack_id,
+        now_ms()?,
+    )
+    .await
     .map_err(IpcError::from)
 }

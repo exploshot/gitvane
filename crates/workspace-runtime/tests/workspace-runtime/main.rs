@@ -134,6 +134,10 @@ mod preview_configuration;
 mod programme;
 #[path = "../programme_questions.rs"]
 mod programme_questions;
+#[path = "../programme_actions.rs"]
+mod programme_actions;
+#[path = "../programme_imports.rs"]
+mod programme_imports;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../read_lane_isolation.rs"]

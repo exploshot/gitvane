@@ -3,9 +3,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Subcommand;
 use shared_errors::{Error, ProgrammeRejection};
 use shared_types::programme::{
-    ProgrammeAnswerRequest, ProgrammeAskRequest, ProgrammeQuestionTransitionRequest,
-    ProgrammeSuggestionResolution, ProgrammeSuggestionResolutionRequest,
+    ProgrammeAnswerRequest, ProgrammeAskRequest, ProgrammeBuildWindow,
+    ProgrammeQuestionTransitionRequest, ProgrammeSuggestionResolution,
+    ProgrammeSuggestionResolutionRequest,
 };
+use workspace_runtime::programme_actions;
 use workspace_runtime::programme_questions::{self, LOCAL_DECISION_ACTOR};
 
 use crate::data_dir;
@@ -21,9 +23,66 @@ const PR_KEY_HELP: &str = "Pull request key within the programme";
 const QUESTION_ID_HELP: &str = "Question identifier";
 const REVISION_HELP: &str = "Expected programme revision";
 const QUESTION_HASH_HELP: &str = "Expected question content hash";
+const PROGRAMME_LIST: &str = "programme.list";
+const PROGRAMME_CREATE: &str = "programme.create";
+const PROGRAMME_ADD: &str = "programme.add";
+const PROGRAMME_SHOW: &str = "programme.show";
+const PROGRAMME_NEXT: &str = "programme.next";
+const PROGRAMME_APPROVE: &str = "programme.approve";
+const PROGRAMME_WINDOW: &str = "programme.window";
+const WINDOW_DAYS_HELP: &str = "Comma-separated weekdays, Monday=0 through Sunday=6";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ProgrammeCommand {
+    Create {
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        stack: Option<String>,
+    },
+    Add {
+        programme_id: String,
+        #[arg(long)]
+        provider_pr: String,
+        #[arg(long)]
+        revision: i64,
+    },
+    List,
+    Show {
+        programme_id: String,
+    },
+    Next {
+        programme_id: String,
+        #[arg(long, default_value_t = programme_actions::NEXT_LIMIT)]
+        limit: usize,
+    },
+    Approve {
+        programme_id: String,
+        pr_key: String,
+        #[arg(long)]
+        revision: i64,
+        #[arg(long)]
+        content_hash: String,
+    },
+    Window {
+        programme_id: String,
+        #[arg(long)]
+        start: Option<String>,
+        #[arg(long)]
+        zone: Option<String>,
+        #[arg(long, value_delimiter = ',', help = WINDOW_DAYS_HELP)]
+        days: Option<Vec<i32>>,
+        #[arg(long, conflicts_with = "clear_end")]
+        end: Option<String>,
+        #[arg(long)]
+        clear_end: bool,
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        #[arg(long)]
+        disable: bool,
+        #[arg(long)]
+        revision: Option<i64>,
+    },
     #[command(about = "List questions and open counts")]
     Questions {
         #[arg(help = PROGRAMME_ID_HELP)]
@@ -131,9 +190,160 @@ fn scope_id(
     }
 }
 
-pub async fn run(command: ProgrammeCommand) -> Result<Output, Failure> {
+pub async fn run(command: ProgrammeCommand, global: &crate::GlobalArgs) -> Result<Output, Failure> {
     let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
     match command {
+        ProgrammeCommand::Create { title, stack } => {
+            let analysis = match stack {
+                None => programme_actions::create(&store, title, now_ms()?)?,
+                Some(stack) => {
+                    let path = global
+                        .repo
+                        .as_ref()
+                        .and_then(|path| path.to_str())
+                        .ok_or_else(|| refused(ProgrammeRejection::InvalidState))?;
+                    workspace_runtime::programme_imports::create_from_stack(
+                        &store,
+                        title,
+                        path,
+                        &stack,
+                        now_ms()?,
+                    )
+                    .await?
+                }
+            };
+            let text = format!("{}\n", analysis.snapshot.programme.id);
+            Output::new(PROGRAMME_CREATE, &analysis, text)
+        }
+        ProgrammeCommand::Add { programme_id, provider_pr, revision } => {
+            let identity = serde_json::from_str(&provider_pr)
+                .map_err(|_| refused(ProgrammeRejection::InvalidState))?;
+            let analysis = workspace_runtime::programme_imports::add_provider(
+                &store,
+                &programme_id,
+                identity,
+                revision,
+                now_ms()?,
+            )
+            .await?;
+            let text = format!("{}\n", analysis.snapshot.programme.revision);
+            Output::new(PROGRAMME_ADD, &analysis, text)
+        }
+        ProgrammeCommand::List => {
+            let repository_id = global
+                .repo
+                .as_ref()
+                .map(|path| path.to_str().ok_or_else(|| refused(ProgrammeRejection::InvalidState)))
+                .transpose()?;
+            let programmes = programme_actions::list(&store, repository_id)?;
+            let text = programmes
+                .iter()
+                .map(|programme| format!("{}\t{}\n", programme.id, programme.title))
+                .collect::<String>();
+            Output::new(PROGRAMME_LIST, &programmes, text)
+        }
+        ProgrammeCommand::Show { programme_id } => {
+            let analysis = workspace_runtime::programme::load_and_analyse_programme(
+                &store,
+                &programme_id,
+                None,
+            )?;
+            let text = format!(
+                "{}\t{}\n",
+                analysis.snapshot.programme.id, analysis.snapshot.programme.title
+            );
+            Output::new(PROGRAMME_SHOW, &analysis, text)
+        }
+        ProgrammeCommand::Next { programme_id, limit } => {
+            let ranked = programme_actions::next(&store, &programme_id, limit)?;
+            let text = ranked
+                .iter()
+                .map(|pr| format!("{}\t{:?}\n", pr.key, pr.bucket))
+                .collect::<String>();
+            Output::new(PROGRAMME_NEXT, &ranked, text)
+        }
+        ProgrammeCommand::Approve { programme_id, pr_key, revision, content_hash } => {
+            let pr_id = programme_questions::resolve_pr_key(&store, &programme_id, &pr_key)?;
+            let analysis = programme_actions::approve(
+                &store,
+                &programme_id,
+                &pr_id,
+                revision,
+                &content_hash,
+                now_ms()?,
+            )?;
+            Output::new(PROGRAMME_APPROVE, &analysis, format!("{}\n", pr_key))
+        }
+        ProgrammeCommand::Window {
+            programme_id,
+            start,
+            zone,
+            days,
+            end,
+            clear_end,
+            enable,
+            disable,
+            revision,
+        } => {
+            let changes = start.is_some()
+                || zone.is_some()
+                || days.is_some()
+                || end.is_some()
+                || clear_end
+                || enable
+                || disable;
+            let existing = programme_actions::window_get(&store, &programme_id)?;
+            if !changes {
+                if revision.is_some() {
+                    return Err(refused(ProgrammeRejection::InvalidState).into());
+                }
+                let text = existing.as_ref().map_or_else(String::new, |window| {
+                    format!("{}\t{}\n", window.zone, window.local_start)
+                });
+                return Output::new(PROGRAMME_WINDOW, &existing, text);
+            }
+            let revision = revision.ok_or_else(|| refused(ProgrammeRejection::InvalidState))?;
+            let window = match existing {
+                Some(mut window) => {
+                    if let Some(start) = start {
+                        window.local_start = start;
+                    }
+                    if let Some(zone) = zone {
+                        window.zone = zone;
+                    }
+                    if let Some(days) = days {
+                        window.days = days;
+                    }
+                    if clear_end {
+                        window.local_end = None;
+                    } else if end.is_some() {
+                        window.local_end = end;
+                    }
+                    if enable {
+                        window.enabled = true;
+                    }
+                    if disable {
+                        window.enabled = false;
+                    }
+                    window
+                }
+                None => ProgrammeBuildWindow {
+                    programme_id: programme_id.clone(),
+                    zone: zone.ok_or_else(|| refused(ProgrammeRejection::InvalidState))?,
+                    local_start: start.ok_or_else(|| refused(ProgrammeRejection::InvalidState))?,
+                    local_end: end,
+                    days: days.ok_or_else(|| refused(ProgrammeRejection::InvalidState))?,
+                    enabled: !disable,
+                },
+            };
+            let analysis =
+                programme_actions::window_set(&store, &programme_id, window, revision, now_ms()?)?;
+            Output::new(
+                PROGRAMME_WINDOW,
+                &analysis,
+                format!("{}\n", analysis.snapshot.programme.revision),
+            )
+        }
         ProgrammeCommand::Questions { programme_id, pr_key } => {
             let pr_id = scope_id(&store, &programme_id, pr_key.as_deref())?;
             let listed =

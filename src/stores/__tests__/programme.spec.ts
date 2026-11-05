@@ -1,0 +1,267 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { programmeApi } from '@/api/programme'
+import { useProgrammeStore } from '@/stores/programme'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
+import { programmeAnalysis } from '@/tests/support/programmeFixtures'
+import type { ProgrammeAnalysis } from '@/types/generated/bindings'
+
+vi.mock('@/api/programme', () => ({ programmeApi: {
+  list: vi.fn(), show: vi.fn(), answer: vi.fn(), approve: vi.fn(), markRead: vi.fn(), window: vi.fn(), create: vi.fn(),
+  nearby: vi.fn(), addProvider: vi.fn(), createFromStack: vi.fn(),
+} }))
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands({}) }
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  const fixture = programmeAnalysis()
+  vi.mocked(programmeApi.list).mockResolvedValue([fixture.snapshot.programme])
+  vi.mocked(programmeApi.show).mockResolvedValue(fixture)
+  vi.mocked(programmeApi.nearby).mockResolvedValue([])
+})
+
+describe('Programme store', () => {
+  it('loads saved unavailable PRs while reporting progress through Background jobs', async () => {
+    const store = useProgrammeStore()
+    const tasks = useBackgroundTasksStore()
+    const response = deferred<ProgrammeAnalysis>()
+    const fixture = programmeAnalysis()
+    const pr = fixture.snapshot.prs[0]!
+    pr.repositoryState = { kind: 'unavailable', reason: 'missing' }
+    vi.mocked(programmeApi.show).mockReturnValue(response.promise)
+    const loading = store.initialize()
+    await vi.waitFor(() => expect(programmeApi.show).toHaveBeenCalledOnce())
+    expect(tasks.tasks.length).toBeGreaterThan(0)
+    response.resolve(fixture)
+    expect(await loading).toBe(true)
+    expect(store.analysis?.snapshot.prs.length).toBeGreaterThan(0)
+    expect(store.analysis?.snapshot.prs[0]?.repositoryState.kind).toBe('unavailable')
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('opens and navigates PRs without marking anything read', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const prs = store.analysis!.snapshot.prs
+    expect(prs.length).toBeGreaterThan(0)
+    store.openPr(prs[0]!.id)
+    expect(store.selectedPr?.id).toBe(prs[0]!.id)
+    expect(programmeApi.markRead).not.toHaveBeenCalled()
+  })
+
+  it('ignores a late response from a previously selected programme', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const late = deferred<ProgrammeAnalysis>()
+    const first = programmeAnalysis()
+    const second = programmeAnalysis()
+    second.snapshot.programme.id = 'programme-2'
+    store.programmes.push(second.snapshot.programme)
+    vi.mocked(programmeApi.show).mockReturnValueOnce(late.promise).mockResolvedValueOnce(second)
+    const loading = store.load()
+    expect(await store.select(second.snapshot.programme.id)).toBe(true)
+    late.resolve(first)
+    expect(await loading).toBe(false)
+    expect(store.analysis?.snapshot.programme.id).toBe(second.snapshot.programme.id)
+    expect(store.loading).toBe(false)
+  })
+
+  it('retains saved content on refresh failure and publishes one message', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis
+    vi.mocked(programmeApi.show).mockRejectedValueOnce(new Error('repository unavailable'))
+    expect(await store.load()).toBe(false)
+    expect(store.analysis).toBe(saved)
+    const messages = useMessagesStore().items
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.filter(item => item.text === 'repository unavailable')).toHaveLength(1)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+
+  it('answers the displayed revision and exact question hash then reloads backend analysis', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const snapshot = store.analysis!.snapshot
+    const question = snapshot.questions[0]!
+    expect(snapshot.questions.length).toBeGreaterThan(0)
+    expect(question.options.length).toBeGreaterThan(0)
+    const updated = programmeAnalysis()
+    updated.snapshot.programme.revision++
+    vi.mocked(programmeApi.show).mockResolvedValueOnce(updated)
+    expect(await store.answer(question.prId!, question.id, question.options[0]!.id, 'decision')).toBe(true)
+    expect(programmeApi.answer).toHaveBeenCalledWith({ programmeId: snapshot.programme.id, prId: question.prId,
+      questionId: question.id, optionId: question.options[0]!.id, note: 'decision',
+      expectedRevision: snapshot.programme.revision, expectedQuestionHash: question.contentHash })
+    expect(store.analysis?.snapshot.programme.revision).toBe(updated.snapshot.programme.revision)
+  })
+
+  it('rejects an unknown question locally and preserves the saved revision', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis
+    expect(saved!.snapshot.prs.length).toBeGreaterThan(0)
+    expect(await store.answer(saved!.snapshot.prs[0]!.id, 'missing', 'option', null)).toBe(false)
+    expect(programmeApi.answer).not.toHaveBeenCalled()
+    expect(store.analysis).toBe(saved)
+    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+  })
+
+  it('serializes decisions and submits exact PR hash and revision for approval', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis!
+    const pr = saved.snapshot.prs[0]!
+    const response = deferred<ProgrammeAnalysis>()
+    vi.mocked(programmeApi.approve).mockReturnValue(response.promise)
+    const approving = store.approve(pr.id)
+    expect(store.pending).toBe(true)
+    expect(await store.markRead(pr.id)).toBe(false)
+    expect(programmeApi.markRead).not.toHaveBeenCalled()
+    expect(programmeApi.approve).toHaveBeenCalledWith(saved.snapshot.programme.id, pr.id, saved.snapshot.programme.revision, pr.contentHash)
+    response.resolve(saved)
+    expect(await approving).toBe(true)
+    expect(store.pending).toBe(false)
+  })
+
+  it('marks only the explicitly selected content revision read', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis!
+    const pr = saved.snapshot.prs[0]!
+    vi.mocked(programmeApi.markRead).mockResolvedValue(saved)
+    expect(await store.markRead(pr.id)).toBe(true)
+    expect(programmeApi.markRead).toHaveBeenCalledWith(saved.snapshot.programme.id, pr.id, saved.snapshot.programme.revision, pr.contentHash)
+  })
+
+  it('keeps a stale approval refusal in Message centre without changing content', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis!
+    vi.mocked(programmeApi.approve).mockRejectedValueOnce(new Error('stale revision'))
+    expect(await store.approve(saved.snapshot.prs[0]!.id)).toBe(false)
+    expect(store.analysis).toBe(saved)
+    expect(store.pending).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'stale revision')).toBe(true)
+  })
+
+  it('saves the build window at the displayed programme revision', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis!
+    const window = { programmeId: saved.snapshot.programme.id, zone: 'Europe/Berlin', localStart: '23:00',
+      localEnd: null, days: [0, 1, 2, 3, 4], enabled: true }
+    vi.mocked(programmeApi.window).mockResolvedValue(saved)
+    expect(await store.saveWindow(window)).toBe(true)
+    expect(programmeApi.window).toHaveBeenCalledWith(window.programmeId, window, saved.snapshot.programme.revision)
+  })
+
+  it('reports blocking cycles through Message centre while keeping the board usable', async () => {
+    const fixture = programmeAnalysis()
+    fixture.graph.blockingCycle = { edgeIds: ['edge-cycle'] }
+    vi.mocked(programmeApi.show).mockResolvedValueOnce(fixture)
+    const store = useProgrammeStore()
+    expect(await store.initialize()).toBe(true)
+    expect(store.analysis?.snapshot.prs.length).toBeGreaterThan(0)
+    const messages = useMessagesStore().items
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.some(item => item.detail === 'edge-cycle')).toBe(true)
+  })
+
+  it('selects a newly created programme from the first-run empty state', async () => {
+    const store = useProgrammeStore()
+    vi.mocked(programmeApi.list).mockResolvedValueOnce([])
+    await store.initialize()
+    expect(store.loaded).toBe(true)
+    expect(store.programmes).toHaveLength(0)
+    const created = programmeAnalysis()
+    vi.mocked(programmeApi.create).mockResolvedValueOnce(created)
+    expect(await store.create(' Programme ')).toBe(true)
+    expect(programmeApi.create).toHaveBeenCalledWith('Programme')
+    expect(store.programmes.length).toBeGreaterThan(0)
+    expect(store.selectedId).toBe(created.snapshot.programme.id)
+  })
+
+  it('ignores a programme list started before creation completed', async () => {
+    const store = useProgrammeStore()
+    const listing = deferred<ProgrammeAnalysis['snapshot']['programme'][]>()
+    vi.mocked(programmeApi.list).mockReturnValueOnce(listing.promise)
+    const loading = store.initialize()
+    const created = programmeAnalysis()
+    vi.mocked(programmeApi.create).mockResolvedValueOnce(created)
+    expect(await store.create('New programme')).toBe(true)
+    listing.resolve([])
+    expect(await loading).toBe(false)
+    expect(store.programmes.length).toBeGreaterThan(0)
+    expect(store.selectedId).toBe(created.snapshot.programme.id)
+    expect(store.analysis?.snapshot.programme.id).toBe(created.snapshot.programme.id)
+    expect(store.listing).toBe(false)
+  })
+
+  it('imports a selected stack through IPC without inventing a frontend plan', async () => {
+    const store = useProgrammeStore()
+    const created = programmeAnalysis()
+    vi.mocked(programmeApi.createFromStack).mockResolvedValueOnce(created)
+    expect(await store.create('Stack programme', { repositoryPath: '/repository', stackId: 'stack-1' })).toBe(true)
+    expect(programmeApi.createFromStack).toHaveBeenCalledWith('Stack programme', '/repository', 'stack-1')
+    expect(store.analysis?.snapshot.prs.length).toBeGreaterThan(0)
+    expect(store.analysis?.snapshot.prs).toEqual(created.snapshot.prs)
+  })
+
+  it('selects the new programme when an older empty list returns before creation', async () => {
+    const store = useProgrammeStore()
+    const listing = deferred<ProgrammeAnalysis['snapshot']['programme'][]>()
+    const creating = deferred<ProgrammeAnalysis>()
+    vi.mocked(programmeApi.list).mockReturnValueOnce(listing.promise)
+    vi.mocked(programmeApi.create).mockReturnValueOnce(creating.promise)
+    const loading = store.initialize()
+    const saving = store.create('New programme')
+    listing.resolve([])
+    expect(await loading).toBe(false)
+    const created = programmeAnalysis()
+    creating.resolve(created)
+    expect(await saving).toBe(true)
+    expect(store.selectedId).toBe(created.snapshot.programme.id)
+    expect(store.analysis?.snapshot.programme.id).toBe(created.snapshot.programme.id)
+    expect(store.programmes.length).toBeGreaterThan(0)
+  })
+
+  it('adds a nearby identity at the current revision and opens the returned PR', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const identity = { providerAccountId: 'account', repositoryRemoteId: 'remote', remotePullRequestId: 'remote-pr' }
+    const updated = programmeAnalysis()
+    const added = { ...updated.snapshot.prs[0]!, id: 'pr-2', source: { kind: 'provider' as const, identity } }
+    updated.snapshot.prs.push(added)
+    updated.snapshot.programme.revision++
+    vi.mocked(programmeApi.addProvider).mockResolvedValueOnce(updated)
+    expect(await store.addProvider(identity)).toBe(true)
+    expect(programmeApi.addProvider).toHaveBeenCalledWith(updated.snapshot.programme.id, identity, updated.snapshot.programme.revision - 1)
+    expect(store.selectedPrId).toBe(added.id)
+    expect(store.analysis?.snapshot.prs.length).toBeGreaterThan(1)
+    expect(store.nearby).toHaveLength(0)
+  })
+
+  it('keeps the programme board when nearby discovery fails', async () => {
+    const store = useProgrammeStore()
+    vi.mocked(programmeApi.nearby).mockRejectedValueOnce(new Error('cache unavailable'))
+    expect(await store.initialize()).toBe(true)
+    expect(store.analysis?.snapshot.prs.length).toBeGreaterThan(0)
+    const messages = useMessagesStore().items
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.some(item => item.text === 'cache unavailable')).toBe(true)
+    expect(store.nearbyLoading).toBe(false)
+    expect(store.nearbyLoaded).toBe(false)
+  })
+})

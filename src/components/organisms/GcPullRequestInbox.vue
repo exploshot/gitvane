@@ -23,6 +23,7 @@ import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
+import { PROGRAMME_COPY, PROGRAMME_TAB } from '@/constants/programme'
 import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
@@ -43,7 +44,8 @@ import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pull
 import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
-const emit = defineEmits<{ 'create-local': [] }>()
+const props = withDefaults(defineProps<{ programmeSelected?: boolean }>(), { programmeSelected: false })
+const emit = defineEmits<{ 'create-local': []; 'select-programme': [selected: boolean] }>()
 const localPullRequests = useLocalPullRequestsStore()
 const repository = useRepositoryStore()
 const shell = useShellStore()
@@ -69,7 +71,7 @@ useCredentialApprovalTask(() => credentialStoreWaiting.value && !accountsLoading
   && !isCredentialPending(providerStore.accountLoadCode), () => null,
   () => 'pull-request-inbox')
 useCredentialStoreFocusRetry(() => credentialStoreWaiting.value && !accountsLoading.value, () => store.retryLoad())
-const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')
+const selectedTab = computed(() => props.programmeSelected ? PROGRAMME_TAB : localSelected.value ? 'local' : bucket.value ?? 'all')
 const allCount = computed(() => {
   if (bucket.value === null) return rows.value.length
   const identities = PR_INBOX_BUCKETS.flatMap(entry => store.pages[entry]?.items ?? [])
@@ -80,8 +82,11 @@ const tabs = computed(() => ([
   { id: 'all', label: copy.allBuckets, count: allCount.value, countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': 'all' } },
   ...PR_INBOX_BUCKETS.map(entry => ({ id: entry, label: PR_INBOX_BUCKET_COPY[entry], count: counts.value[entry], countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': entry } })),
   { id: 'local', label: copy.localScope, count: localPullRequests.records.length, countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': 'local' } },
+  { id: PROGRAMME_TAB, label: PROGRAMME_COPY.title, attributes: { 'data-ui': 'pr-inbox.programme' } },
 ] as const))
 function selectTab(value: string): void {
+  emit('select-programme', value === PROGRAMME_TAB)
+  if (value === PROGRAMME_TAB) return
   if (value === 'local') { localSelected.value = true; return }
   selectProvider(value === 'all' ? null : value as typeof bucket.value)
 }
@@ -223,13 +228,13 @@ async function saveFilter(): Promise<void> {
         @update:model-value="selectTab" />
       </template>
       <template #end>
-      <GcFormField v-if="!localSelected && accounts.length > 0" class="pr-inbox-saved" :label="copy.savedFilters">
+      <GcFormField v-if="!programmeSelected && !localSelected && accounts.length > 0" class="pr-inbox-saved" :label="copy.savedFilters">
         <GcSelect data-ui="pr-inbox.saved-filters" surface="raised" :model-value="savedFilterId ?? ''" @update:model-value="selectSaved">
           <option value="">{{ copy.noSavedFilter }}</option>
           <option v-for="saved in savedFilters" :key="saved.id" :value="saved.id">{{ saved.name }}</option>
         </GcSelect>
       </GcFormField>
-      <div v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
+      <div v-if="!programmeSelected && !localSelected && accounts.length > 0" class="pr-inbox-filters">
         <GcButton ref="filterTrigger" data-ui="pr-inbox.filters-toggle" size="row" aria-haspopup="dialog" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<GcCountBadge v-if="activeFilterCount > 0" :count="activeFilterCount" tone="accent" class="ml-gc-5" /></GcButton>
         <GcPopover :open="filtersOpen" inline :anchor="filterTrigger?.getElement()" :label="copy.filters" placement="belowEnd" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @close="filtersOpen = false">
           <form @submit.prevent="applyFilter">
@@ -252,7 +257,8 @@ async function saveFilter(): Promise<void> {
     </GcToolbar>
 
     <GcSurface variant="island" class="pr-inbox-card">
-    <template v-if="localSelected">
+    <slot v-if="programmeSelected" name="programme" />
+    <template v-else-if="localSelected">
       <GcEmptyState v-if="repository.repoPath === null" icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.noRepository">
         <GcButton disabled :title="LOCAL_PULL_REQUEST_COPY.noRepository">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
       </GcEmptyState>

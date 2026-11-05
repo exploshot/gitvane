@@ -4556,6 +4556,22 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
 async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     let stderr_input = format!("{GUEST_STDERR_OUTPUT}{CLI_STDERR_SESSION_LINES}");
     let stderr_expected = format!("{GUEST_STDERR_OUTPUT}{CLI_STDERR_REDACTED_LINES}");
+    let expected_failure = Some(RunFailure::AgentCliExited {
+        code: DOORBELL_FAILURE_EXIT_CODE,
+        diagnostic: Some(
+            shared_types::agent_runtime::CliExitDiagnostic::try_from(
+                "wrapped {[redacted]".to_owned(),
+            )
+            .expect("sanitized exit diagnostic"),
+        ),
+        stderr_tail: Some(
+            shared_types::agent_runtime::CliStderrTail::try_from(
+                stderr_expected.trim_end().to_owned(),
+            )
+            .expect("sanitized stderr tail"),
+        ),
+        relay_reason: None,
+    });
     let fixture = microvm_fixture().await;
     let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
@@ -4606,42 +4622,28 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
         .await
         .expect("output ingestion deadline");
-    assert_eq!(services.get(running.run_id).await.expect("held run").state, RunState::Running);
+    let blocked = wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
+    assert_eq!(blocked.failure, expected_failure);
     let pending = fixture
         .store
         .get_agent_run_detail(running.run_id, None, None, PAGE_LIMIT)
         .await
         .expect("pending failure detail");
     assert!(!pending.steps.is_empty());
-    assert!(pending.artifacts.is_empty());
+    let mut pending_kinds: Vec<_> =
+        pending.artifacts.iter().map(|artifact| artifact.kind.as_str()).collect();
+    pending_kinds.sort_unstable();
+    assert_eq!(pending_kinds, ["cli-stderr-tail-1", "guest-serial-tail-1"]);
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
-    assert_eq!(
-        failed.failure,
-        Some(RunFailure::AgentCliExited {
-            code: DOORBELL_FAILURE_EXIT_CODE,
-            diagnostic: Some(
-                shared_types::agent_runtime::CliExitDiagnostic::try_from(
-                    "wrapped {[redacted]".to_owned(),
-                )
-                .expect("sanitized exit diagnostic"),
-            ),
-            stderr_tail: Some(
-                shared_types::agent_runtime::CliStderrTail::try_from(
-                    stderr_expected.trim_end().to_owned(),
-                )
-                .expect("sanitized stderr tail"),
-            ),
-            relay_reason: None,
-        })
-    );
+    assert_eq!(failed.failure, expected_failure);
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
     let detail = history
         .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
         .await
         .expect("failed run detail");
-    assert!(detail.artifacts.len() >= 3);
+    assert_eq!(detail.artifacts.len(), 3);
     let stdout: Vec<_> =
         detail.artifacts.iter().filter(|artifact| artifact.kind == "run-output-1").collect();
     let stderr: Vec<_> =
@@ -4651,14 +4653,21 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(stdout.len(), 1);
     assert_eq!(stderr.len(), 1);
     assert_eq!(serial.len(), 1);
-    let failure_step = detail
+    let failure_steps: Vec<_> = detail
         .steps
         .iter()
-        .find(|step| step.kind == shared_types::agent_runtime::RunStepKind::GuestExit)
-        .expect("guest exit step");
-    assert_eq!(failure_step.failure.as_ref(), failed.failure.as_ref());
-    for artifact in stdout.iter().chain(stderr.iter()).chain(serial.iter()) {
-        assert_eq!(artifact.step_sequence, Some(failure_step.sequence));
+        .filter(|step| step.kind == shared_types::agent_runtime::RunStepKind::Reconcile)
+        .collect();
+    assert_eq!(failure_steps.len(), 2);
+    assert_eq!(failure_steps[0].run_state, RunState::RecoveryBlocked);
+    assert_eq!(failure_steps[1].run_state, RunState::Failed);
+    assert!(failure_steps[0].sequence < failure_steps[1].sequence);
+    for step in &failure_steps {
+        assert_eq!(step.failure.as_ref(), failed.failure.as_ref());
+    }
+    assert_eq!(stdout[0].step_sequence, Some(failure_steps[1].sequence));
+    for artifact in stderr.iter().chain(serial.iter()) {
+        assert_eq!(artifact.step_sequence, Some(failure_steps[0].sequence));
     }
     let stdout_chunk = history
         .artifact_chunk(stdout[0].id.clone(), 0, GUEST_PARTIAL_OUTPUT.len() as u32 + 1)
@@ -6759,10 +6768,11 @@ async fn successful_guest_ignores_unavailable_serial_storage() {
 async fn failed_run_waits_for_bounded_output_collection() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let before_stop = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     queued_guest_mail_reaches_guest_with_cleanup(
         Some(DoorbellFailure::CorruptOutput(Arc::clone(&attempts))),
         None,
-        None,
+        Some(before_stop),
         false,
         Some(gate),
         None,
@@ -7546,6 +7556,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     );
     let expect_corrupt_output =
         matches!(send_failure.as_ref(), Some(DoorbellFailure::CorruptOutput(_)));
+    let consume_corrupt_before_stop = expect_corrupt_output && output_before_finish.is_some();
     let expect_partial_output = matches!(
         send_failure.as_ref(),
         Some(
@@ -8060,7 +8071,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             gate.release.notify_one();
         }
     }
-    if let Some(gate) = before_stop {
+    if let Some(gate) = &before_stop {
         let protocol_skew_during_stop = matches!(
             send_failure.as_ref(),
             Some(DoorbellFailure::RelayClosesThenProtocolSkewDuringStop(_))
@@ -8129,7 +8140,9 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         if let Some(failures) = failure_injection {
             failures.store(FAILED_TERMINAL_TRANSITIONS, Ordering::Release);
         }
-        gate.release.notify_one();
+        if !consume_corrupt_before_stop {
+            gate.release.notify_one();
+        }
     }
     if let Some(expected_failure) = expected_failure.as_ref() {
         let mut pending_read = if let Some(gate) = output_before_finish {
@@ -8154,6 +8167,24 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         } else {
             None
         };
+        if consume_corrupt_before_stop {
+            let result = tokio::time::timeout(
+                LIVE_STATE_DEADLINE,
+                pending_read.take().expect("pre-stop corrupt output reader"),
+            )
+            .await
+            .expect("pre-stop corrupt output deadline")
+            .expect("pre-stop corrupt output task");
+            assert!(matches!(
+                result,
+                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+            ));
+            assert_eq!(
+                services.get(running.run_id).await.expect("held failure intent").state,
+                RunState::RecoveryBlocked,
+            );
+            before_stop.as_ref().expect("corrupt output stop gate").release.notify_one();
+        }
         let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
         assert_eq!(failed.failure.as_ref(), Some(expected_failure));
         if let Some((attempts, attempts_at_eof)) = attempts_after_relay_eof.take() {

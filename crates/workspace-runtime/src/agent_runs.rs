@@ -677,6 +677,7 @@ struct LiveRun {
 struct OutputSlot {
     value: AsyncMutex<Option<Result<AgentRunOutput>>>,
     failure_output: AsyncMutex<Option<Vec<u8>>>,
+    output_cause: AsyncMutex<Option<Vec<u8>>>,
     session: AsyncMutex<Option<Result<Option<CliSessionId>>>>,
     artifact_root: Option<PathBuf>,
     artifact_kind: String,
@@ -831,20 +832,7 @@ async fn failure_artifacts(
             },
         );
     }
-    let output_cause = slot
-        .value
-        .lock()
-        .await
-        .as_ref()
-        .and_then(|value| value.as_ref().err())
-        .filter(|error| {
-            !matches!(
-                error.root_cause(),
-                Error::AgentRun { reason: AgentRunError::NoOutput { .. } }
-            )
-        })
-        .map(|error| error.to_string().into_bytes());
-    if let Some(cause) = output_cause {
+    if let Some(cause) = slot.output_cause.lock().await.clone() {
         let output = bounded_failed_output(run_id, &[], &cause, 0, true, false, false)?;
         push_changed_failure_artifact(
             &mut artifacts,
@@ -3267,7 +3255,8 @@ impl RunServices {
 
     #[cfg(feature = "test-support")]
     pub async fn drain_queued_for_test(&self) -> Result<()> {
-        self.drain_queue().await.map(|_| ())
+        let _dispatch = self.dispatch_lock.lock().await;
+        Box::pin(self.drain_queue_locked(None)).await.map(|_| ())
     }
 
     #[cfg(feature = "test-support")]
@@ -4120,6 +4109,7 @@ impl RunServices {
                 let slot = Arc::new(OutputSlot {
                     value: AsyncMutex::new(None),
                     failure_output: AsyncMutex::new(None),
+                    output_cause: AsyncMutex::new(None),
                     session: AsyncMutex::new(None),
                     artifact_root: self.history_root.clone(),
                     artifact_kind: format!(
@@ -4287,6 +4277,16 @@ impl RunServices {
                         });
                         *slot.session.lock().await = Some(session);
                     }
+                    *slot.output_cause.lock().await = output
+                        .as_ref()
+                        .err()
+                        .filter(|error| {
+                            !matches!(
+                                error.root_cause(),
+                                Error::AgentRun { reason: AgentRunError::NoOutput { .. } }
+                            )
+                        })
+                        .map(|error| error.to_string().into_bytes());
                     *slot.value.lock().await = Some(output);
                     slot.finished.store(true, Ordering::Release);
                     slot.notify.notify_waiters();

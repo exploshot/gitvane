@@ -470,6 +470,39 @@ fn credential_prefix_masks_escaped_keys_across_eviction_boundaries() {
 }
 
 #[test]
+fn credential_prefix_retains_marker_and_short_flag_sensitivity_after_eviction() {
+    const HEADERS: &[&str] = &[
+        "api-key=",
+        "AUTH ORIZATION:",
+        "--pat=",
+        "--jwt=",
+        "--cert=",
+        "--pem=",
+        "--passphrase=",
+        "-t=",
+        "-topaque",
+        "session_id=",
+        "thread_id=",
+    ];
+    const PADDING: usize = 256;
+    let mut checked = 0;
+    for header in HEADERS {
+        let source = format!("{header}{}", "x".repeat(PADDING));
+        for boundary in 1..=source.len() {
+            let mut prefix = ToolTextCredentialPrefix::default();
+            prefix.observe(&source.as_bytes()[..boundary]);
+            assert!(prefix.has_partial_line());
+            assert!(prefix.sensitive(&source.as_bytes()[boundary..]), "{header} at {boundary}");
+            prefix.observe(b"\nordinary prefix");
+            assert!(!prefix.sensitive(b"ordinary remainder"));
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, HEADERS.iter().map(|header| header.len() + PADDING).sum::<usize>());
+}
+
+#[test]
 fn credential_prefix_resets_sensitivity_and_alignment_at_newline() {
     const SAFE_LINE: &[u8] = br"fatal: C:\worktree missing";
     let mut prefix = ToolTextCredentialPrefix::default();

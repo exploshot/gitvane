@@ -38,6 +38,7 @@ pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
 const CREDENTIAL_FLAG_MARKERS: &[&str] =
     &["AUTHORIZATION", "PASSPHRASE", "PAT", "JWT", "CERT", "PEM"];
 const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
+const CREDENTIAL_SHORT_FLAG_BYTES: usize = "-t".len();
 const AUTHORITY_KEY: &str = "AUTHORITY";
 const JSON_ESCAPE_HEX_DIGITS: usize = 4;
 const JSON_UNICODE_ESCAPE_BYTES: usize = r"\u0000".len();
@@ -521,6 +522,7 @@ impl ToolTextCredentialPrefix {
             .map(|marker| marker.len())
             .fold(0, usize::max)
             + "--".len();
+        let mut normalized_pending = String::with_capacity(capacity);
         for &byte in bytes {
             self.line_started = byte != b'\n';
             if byte == b'\n' {
@@ -533,7 +535,26 @@ impl ToolTextCredentialPrefix {
                 if self.pending.len() > capacity {
                     self.pending.remove(0);
                 }
-                self.sensitive = tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
+                normalized_pending.clear();
+                normalized_pending.extend(
+                    self.pending
+                        .bytes()
+                        .filter(u8::is_ascii_alphanumeric)
+                        .map(|byte| char::from(byte.to_ascii_uppercase())),
+                );
+                let marker = CREDENTIAL_MARKERS
+                    .iter()
+                    .chain(CREDENTIAL_FLAG_MARKERS.iter())
+                    .any(|marker| normalized_pending.contains(*marker));
+                let short_flag =
+                    self.pending.as_bytes().windows(CREDENTIAL_SHORT_FLAG_BYTES).any(|pair| {
+                        pair[0] == b'-'
+                            && CREDENTIAL_SHORT_FLAGS.contains(&pair[1].to_ascii_lowercase())
+                    });
+                if marker || short_flag {
+                    self.sensitive =
+                        tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
+                }
             }
         }
     }

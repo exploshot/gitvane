@@ -405,6 +405,75 @@ fn successful_sparse_reservation_materializes_the_entire_scratch_quota() {
 }
 
 #[test]
+fn scratch_allocation_admits_bundle_capacity_through_the_guest_disk_ceiling() {
+    use agents::conflict_delivery::conflict_bundle_scratch_bytes;
+    use agents::microvm::backend::{MAX_GUEST_DISK_BYTES, MAX_SCRATCH_BYTES};
+    use shared_types::conflict_agent::MAX_CONFLICT_AGENT_CONTENT_BYTES;
+
+    let bundle_capacity =
+        conflict_bundle_scratch_bytes(MAX_SCRATCH_BYTES, MAX_CONFLICT_AGENT_CONTENT_BYTES)
+            .expect("bundle capacity");
+    assert!(bundle_capacity > MAX_SCRATCH_BYTES);
+    assert!(bundle_capacity < MAX_GUEST_DISK_BYTES);
+    let directory = temp();
+    let scratch = tempfile::tempfile_in(directory.path()).expect("scratch");
+    let mut reservations = 0;
+    for bytes in [bundle_capacity, MAX_GUEST_DISK_BYTES] {
+        assert_eq!(ScratchQuota::new(bytes).expect("guest disk quota").bytes(), bytes);
+        for stage in [MicroVmStage::Preflight, MicroVmStage::Boot] {
+            let result = allocate_scratch_with_reservation_for_test(
+                &scratch,
+                bytes,
+                stage,
+                |_, requested, reservation_stage| {
+                    reservations += 1;
+                    assert_eq!(requested, bytes);
+                    assert_eq!(reservation_stage, stage);
+                    Err(Error::MicroVmRefused {
+                        stage: reservation_stage,
+                        reason: MicroVmRefusal::UnsafeWorktree,
+                    })
+                },
+            );
+            assert!(matches!(
+                result,
+                Err(Error::MicroVmRefused { stage: actual, reason: MicroVmRefusal::UnsafeWorktree })
+                    if actual == stage
+            ));
+        }
+    }
+    assert_eq!(reservations, 4);
+    assert_eq!(scratch.metadata().expect("unallocated scratch").len(), 0);
+}
+
+#[test]
+fn scratch_allocation_rejects_invalid_capacity_before_reserving() {
+    let directory = temp();
+    let scratch = tempfile::tempfile_in(directory.path()).expect("scratch");
+    let mut refused = 0;
+    for bytes in [0, OVER_CEILING_BYTES] {
+        for stage in [MicroVmStage::Preflight, MicroVmStage::Boot] {
+            assert!(matches!(
+                ScratchQuota::new(bytes),
+                Err(Error::MicroVmRefused { reason: MicroVmRefusal::DiskLimit, .. })
+            ));
+            let result =
+                allocate_scratch_with_reservation_for_test(&scratch, bytes, stage, |_, _, _| {
+                    panic!("invalid capacity must not be reserved")
+                });
+            assert!(matches!(
+                result,
+                Err(Error::MicroVmRefused { stage: actual, reason: MicroVmRefusal::DiskLimit })
+                    if actual == stage
+            ));
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 4);
+    assert_eq!(scratch.metadata().expect("unallocated scratch").len(), 0);
+}
+
+#[test]
 fn scratch_reservation_error_is_not_replaced_by_zero_filling() {
     let directory = temp();
     let scratch = tempfile::tempfile_in(directory.path()).expect("scratch");

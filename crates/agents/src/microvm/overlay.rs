@@ -597,7 +597,11 @@ fn allocate_scratch_with(
 ) -> Result<()> {
     let insufficient = || refused(stage, MicroVmRefusal::DiskLimit);
     let original = file.metadata().map_err(|_| insufficient())?;
-    if !original.is_file() || original.len() != 0 || bytes == 0 || bytes > MAX_SCRATCH_BYTES {
+    if !original.is_file()
+        || original.len() != 0
+        || bytes == 0
+        || bytes > super::backend::MAX_GUEST_DISK_BYTES
+    {
         return Err(insufficient());
     }
     reserve(file, bytes, stage)?;

@@ -2,7 +2,7 @@ import { CacheSharingMode, Container, Directory, File, Secret, type Platform, ar
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { guestImage } from './guest_image.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
@@ -451,6 +451,7 @@ export class Ci {
     const cached = this.withCargoTargetCache(container, cacheVolume)
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}'`])
     return cached.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+      .withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs)))
   }
 
   private muslCrossContainer(container: Container, nativeTarget: string, target: string): Container {
@@ -789,6 +790,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
     return this.withCargoTargetCache(container, cacheVolume)
       .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+      .withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs)))
   }
 
   private withGnuGateLinker(container: Container): Container {
@@ -1178,13 +1180,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       throw new Error('invalid shard inventory')
     }
     const count = Math.min(requestedCount, inventory.selectedBinaries)
+    const concurrentShards = Math.min(count, cargoJobs, MAX_CONCURRENT_TEST_SHARDS)
     const frozen = prepared.withoutMount(CARGO_TARGET_PATH)
       .withDirectory(CARGO_TARGET_PATH, prepared.directory(`${SHARDED_TEST_COPY_ROOT}/${inventory.mode}`))
       .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
     const output = await verifyLanes(Array.from({ length: count }, (_, index) => ({
       name: `shard-${index}`,
-      run: () => frozen.withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
-    })), { maxConcurrent: Math.min(count, cargoJobs, MAX_CONCURRENT_TEST_SHARDS), reportAll: true })
+      run: () => frozen.withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs, concurrentShards)))
+        .withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
+    })), { maxConcurrent: concurrentShards, reportAll: true })
     const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+) binaries=(\d+)$/gm)]
     if (populations.length !== count
       || new Set(populations.map(population => Number(population[1]))).size !== count

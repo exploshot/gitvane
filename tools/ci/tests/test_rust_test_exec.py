@@ -124,7 +124,8 @@ class RustTestExecTests(unittest.TestCase):
                 'try:\n'
                 ' print(json.dumps({"count": len(descriptors), "limits": '
                 'resource.getrlimit(resource.RLIMIT_NOFILE), "argv": sys.argv[1:], '
-                '"home": os.environ["HOME"], "marker": os.environ["NGG_TEST_MARKER"]}))\n'
+                '"home": os.environ["HOME"], "marker": os.environ["NGG_TEST_MARKER"], '
+                '"test_threads": os.environ["RUST_TEST_THREADS"]}))\n'
                 'finally:\n'
                 ' for descriptor in descriptors: os.close(descriptor)\n'
                 'raise SystemExit(37)\n'
@@ -138,6 +139,7 @@ class RustTestExecTests(unittest.TestCase):
             environment = os.environ.copy()
             environment['PATH'] = directory + os.pathsep + environment['PATH']
             environment['NGG_TEST_MARKER'] = 'preserved'
+            environment['RUST_TEST_THREADS'] = '4'
             arguments = ['with spaces', '$(false)', '--exact', '--test-threads=1']
             control = subprocess.run(
                 [sys.executable, '-c', bootstrap, str(runuser), '-u', 'rust-test', '--',
@@ -159,6 +161,7 @@ class RustTestExecTests(unittest.TestCase):
         self.assertEqual(report['argv'], arguments)
         self.assertEqual(report['home'], '/tmp/test home')
         self.assertEqual(report['marker'], 'preserved')
+        self.assertEqual(report['test_threads'], '4')
         self.assertIn('rust test resources: nofile soft=2048 hard=', result.stderr)
 
     def test_real_child_insufficient_hard_limit_never_executes_target(self):

@@ -6539,7 +6539,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     let before_inbox_observe = read_while_running
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
-    let read_after_selection = (read_while_running && expect_partial_output)
+    let read_after_selection = read_while_running
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
     if fail_subscription_finish_once {
         bus.fail_next_subscription_finish_for_test();
@@ -6677,17 +6677,28 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
             .await
             .expect("inbox observer deadline");
-        let mut read = Box::pin(services.read_validated_output(running.run_id));
-        assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, read.as_mut()).await.is_err());
+        let read_services = services.clone();
+        let mut read = Box::pin(tokio::spawn(async move {
+            read_services.read_validated_output(running.run_id).await
+        }));
         if let Some(read_gate) = &read_after_selection {
-            tokio::time::timeout(LIVE_STATE_DEADLINE, read_gate.reached.notified())
-                .await
-                .expect("read selected before failure");
+            tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+                tokio::select! {
+                    _ = read_gate.reached.notified() => {}
+                    result = read.as_mut() => panic!("output completed before selection: {result:?}"),
+                }
+            })
+            .await
+            .expect("read selected before failure");
         }
+        assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, read.as_mut()).await.is_err());
         assert_eq!(
             services.get(running.run_id).await.expect("active output read").state,
             RunState::Running
         );
+        if !expect_partial_output {
+            read_after_selection.as_ref().expect("read selection gate").release.notify_one();
+        }
         gate.release.notify_one();
         Some(read)
     } else {
@@ -6886,7 +6897,15 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             let blocked =
                 wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
             assert_eq!(blocked.failure.as_ref(), Some(expected_failure));
-            let mut read = Box::pin(services.read_validated_output(running.run_id));
+            let mut read = match early_read.take() {
+                Some(read) => read,
+                None => {
+                    let read_services = services.clone();
+                    Box::pin(tokio::spawn(async move {
+                        read_services.read_validated_output(running.run_id).await
+                    }))
+                }
+            };
             assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, read.as_mut()).await.is_err());
             gate.release.notify_one();
             Some(read)
@@ -6899,7 +6918,9 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             assert!(attempts_at_eof >= 2);
             assert_eq!(attempts.load(Ordering::Acquire), attempts_at_eof);
         }
-        if let Some(read_gate) = &read_after_selection {
+        if let Some(read_gate) = &read_after_selection
+            && expect_partial_output
+        {
             read_gate.release.notify_one();
             let output = tokio::time::timeout(
                 LIVE_STATE_DEADLINE,
@@ -6907,26 +6928,19 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             )
             .await
             .expect("failed selected output deadline")
+            .expect("selected output task")
             .expect("failed selected output");
             assert_eq!(output.text().as_str(), GUEST_PARTIAL_OUTPUT);
             assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
         }
         if let Some(read) = pending_read.as_mut() {
-            if let Some(early_read) = early_read.take() {
-                assert!(matches!(
-                    tokio::time::timeout(LIVE_STATE_DEADLINE, early_read)
-                        .await
-                        .expect("failed early output deadline"),
-                    Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-                ));
-            } else {
-                assert!(matches!(
-                    tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
-                        .await
-                        .expect("failed output deadline"),
-                    Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-                ));
-            }
+            assert!(matches!(
+                tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
+                    .await
+                    .expect("failed output deadline")
+                    .expect("output task"),
+                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+            ));
         }
         if expect_no_output && !read_while_running {
             assert!(matches!(

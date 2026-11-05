@@ -5,6 +5,7 @@ use syn::visit::Visit;
 use syn::{Attribute, Meta};
 
 const MIN_DAEMON_SOURCE_FILES: usize = 10;
+const MIN_DAEMON_DATA_DIRECTORY_CALL_SITES: usize = 3;
 
 #[derive(Default)]
 struct TestAttributeVisitor {
@@ -119,6 +120,40 @@ fn daemon_run_host_and_worker_bundle_use_packaged_resources() {
     assert!(host.contains("packaged_resource_directory(),"));
     assert!(!host.contains("packaged_resource_directory()?"));
     assert!(host.contains("open_cli_bus_sql_store"));
+}
+
+#[test]
+fn daemon_run_host_worker_bundle_and_preview_share_data_directory() -> Result<(), &'static str> {
+    let source = include_str!("../src/main.rs");
+    let definitions = source.matches("fn daemon_data_directory(").count();
+    assert_eq!(definitions, 1);
+    let call_sites = source.matches("daemon_data_directory(").count() - definitions;
+    assert!(call_sites >= MIN_DAEMON_DATA_DIRECTORY_CALL_SITES);
+    let helper = function_body(source, "fn daemon_data_directory(");
+    assert!(helper.contains("workspace_runtime::app_data::run_data_directory(owned, ||"));
+    assert!(helper.contains("runtime_data_directory(config_directory)"));
+    let worker = function_body(source, "fn worker_bundle(");
+    assert!(worker.contains("daemon_data_directory(config_directory, owned)?"));
+    assert!(!worker.contains("runtime_data_directory(config_directory)"));
+    let host = function_body(source, "async fn initialize_agent_runs(");
+    assert!(host.contains("daemon_data_directory(config_directory, owned)?"));
+    assert!(!host.contains("runtime_data_directory(config_directory)"));
+    let preview = function_body(source, "async fn serve_claimed(")
+        .split_once(".with_preview_mapping_opener(move || {")
+        .ok_or("preview mapping opener")?
+        .1
+        .split_once(".with_agent_run_host(")
+        .ok_or("preview mapping opener boundary")?
+        .0;
+    assert!(preview.contains("daemon_data_directory(&store_config_directory, owned)?"));
+    assert!(!preview.contains("runtime_data_directory("));
+    let startup = function_body(source, "fn serve(");
+    assert!(startup.contains("worker_backend(&runtime.config.path, owned)"));
+    let backend = function_body(source, "fn worker_backend(");
+    assert!(backend.contains("LazyWorkerBackend::new(config_directory.to_owned(), owned)"));
+    let lazy_backend = include_str!("../src/worker_backend.rs");
+    assert!(lazy_backend.contains("super::worker_bundle(&self.config_directory, self.owned)?"));
+    Ok(())
 }
 
 #[test]

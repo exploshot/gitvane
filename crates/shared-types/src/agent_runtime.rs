@@ -3,7 +3,9 @@ use crate::agent_tooling::{valid_tool_oid, valid_tool_text};
 use crate::{AgentProposalDraftRef, Worktree};
 use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, AgentRunRequestField, Error, Result};
+use shared_errors::{
+    AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, Error, MicroVmStage, Result,
+};
 use specta::Type;
 use std::fmt;
 use std::marker::PhantomData;
@@ -272,6 +274,7 @@ pub enum WorktreeDisposition {
 }
 
 pub const MAX_CLI_EXIT_DIAGNOSTIC_BYTES: usize = 512;
+pub const MAX_CLI_STDERR_TAIL_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(try_from = "String", into = "String")]
@@ -301,16 +304,46 @@ impl From<CliExitDiagnostic> for String {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(transparent)]
+pub struct CliStderrTail(String);
+
+impl CliStderrTail {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CliStderrTail {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if !valid_tool_text(&value, MAX_CLI_STDERR_TAIL_BYTES, false) {
+            return Err(invalid_request());
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<CliStderrTail> for String {
+    fn from(value: CliStderrTail) -> Self {
+        value.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RelayEndReason {
     Eof,
     WriteError,
+    EofWithoutGuestExit,
 }
 
 const RELAY_OPEN: u8 = 0;
 const RELAY_EOF: u8 = 1;
 const RELAY_WRITE_ERROR: u8 = 2;
+const RELAY_EOF_WITHOUT_GUEST_EXIT: u8 = 3;
 
 pub struct RelayExitSignal {
     reason: AtomicU8,
@@ -341,10 +374,20 @@ impl RelayExitSignal {
         );
     }
 
+    pub fn mark_guest_exit_missing(&self) {
+        let _ = self.reason.compare_exchange(
+            RELAY_EOF,
+            RELAY_EOF_WITHOUT_GUEST_EXIT,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
     pub fn reason(&self) -> Option<RelayEndReason> {
         match self.reason.load(Ordering::Acquire) {
             RELAY_EOF => Some(RelayEndReason::Eof),
             RELAY_WRITE_ERROR => Some(RelayEndReason::WriteError),
+            RELAY_EOF_WITHOUT_GUEST_EXIT => Some(RelayEndReason::EofWithoutGuestExit),
             _ => None,
         }
     }
@@ -395,6 +438,8 @@ pub enum RunFailure {
     AgentCliExited {
         code: i32,
         diagnostic: Option<CliExitDiagnostic>,
+        #[serde(rename = "stderrTail")]
+        stderr_tail: Option<CliStderrTail>,
         #[serde(rename = "relayReason")]
         relay_reason: Option<RelayEndReason>,
     },
@@ -412,7 +457,19 @@ pub enum RunFailure {
         actual_bytes: usize,
     },
     RunnerLost,
+    RunnerHostRejected {
+        cause: Box<shared_errors::HostFailureCause>,
+    },
+    RunnerStageFailed {
+        stage: MicroVmStage,
+    },
     RunnerFailed,
+    OutputInvalid {
+        cause: Box<AgentRunOutputInvalidCause>,
+    },
+    RunnerExitCode {
+        code: i32,
+    },
     EgressSocketStalled,
     LimitAttemptsExhausted,
     StopUnconfirmed,
@@ -693,12 +750,21 @@ pub enum RunTerminal {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunOutputTruncation {
+    pub dropped_bytes: u64,
+    pub replaced_control_characters: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunOutput")]
 pub struct AgentRunOutput {
     text: BoundedText,
     proposals: Vec<AgentProposalDraftRef>,
     terminal: RunTerminal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    truncation: Option<AgentRunOutputTruncation>,
 }
 
 #[derive(Deserialize)]
@@ -708,6 +774,8 @@ struct WireAgentRunOutput {
     #[serde(deserialize_with = "de_proposals")]
     proposals: Vec<AgentProposalDraftRef>,
     terminal: RunTerminal,
+    #[serde(default)]
+    truncation: Option<AgentRunOutputTruncation>,
 }
 
 impl AgentRunOutput {
@@ -719,7 +787,7 @@ impl AgentRunOutput {
         if proposals.len() > MAX_AGENT_PROPOSAL_DRAFT_REFS {
             return Err(invalid_request());
         }
-        Ok(Self { text, proposals, terminal })
+        Ok(Self { text, proposals, terminal, truncation: None })
     }
 
     pub fn text(&self) -> &BoundedText {
@@ -733,13 +801,24 @@ impl AgentRunOutput {
     pub fn terminal(&self) -> RunTerminal {
         self.terminal
     }
+
+    pub fn with_truncation(mut self, truncation: AgentRunOutputTruncation) -> Self {
+        self.truncation = Some(truncation);
+        self
+    }
+
+    pub fn truncation(&self) -> Option<AgentRunOutputTruncation> {
+        self.truncation
+    }
 }
 
 impl TryFrom<WireAgentRunOutput> for AgentRunOutput {
     type Error = Error;
 
     fn try_from(wire: WireAgentRunOutput) -> Result<Self> {
-        Self::new(wire.text, wire.proposals, wire.terminal)
+        let mut output = Self::new(wire.text, wire.proposals, wire.terminal)?;
+        output.truncation = wire.truncation;
+        Ok(output)
     }
 }
 
@@ -1031,6 +1110,7 @@ pub struct AgentRunEvent {
     pub state: RunState,
     pub revision: u64,
     pub sequence: u64,
+    pub failure: Option<RunFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

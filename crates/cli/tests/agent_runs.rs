@@ -334,9 +334,8 @@ async fn publish_command_creates_a_review_from_a_completed_author_run() {
     let output = run_command(&fixture, RunCommand::Publish { run_id: run_id.to_hex() }).await;
     assert_bounded(&output);
     let outcome: AuthorPublishOutcome = serde_json::from_value(output.result).expect("outcome");
-    let record = match outcome {
-        AuthorPublishOutcome::Published { record } => record,
-        other => panic!("expected published review, got {other:?}"),
+    let AuthorPublishOutcome::Published { record } = outcome else {
+        panic!("expected published review, got {outcome:?}");
     };
     assert_eq!(record.head_oid.as_str(), head.to_string());
     assert_eq!(record.id.as_str(), format!("local-{run_id}"));
@@ -408,7 +407,7 @@ async fn oversized_run_list_returns_typed_pages_with_a_resumable_cursor() {
             run_command(&fixture, RunCommand::List { cursor, limit: store::AGENT_RUN_PAGE_LIMIT })
                 .await;
         assert!(serde_json::to_vec(&output.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
-        let text = output.text.clone();
+        let text = output.text;
         let page: AgentRunPage = serde_json::from_value(output.result).unwrap();
         assert!(!page.rows().is_empty());
         if page_count == 0 {
@@ -612,7 +611,7 @@ fn mcp_single_ownership_row_keeps_typed_truncation_and_field_cursor() {
                     row.path_cursor.clone(),
                     *field,
                     offset,
-                    revision.clone(),
+                    revision,
                 )
                 .unwrap()
                 .result,
@@ -771,7 +770,7 @@ fn oversized_ownership_reason_exposes_typed_incompleteness_and_full_field_chunks
             rows[0].path_cursor.clone(),
             OwnershipField::LockReason,
             offset,
-            revision.clone(),
+            revision,
         )
         .unwrap();
         assert_bounded(&output);
@@ -825,7 +824,7 @@ fn unavailable_worktree_lock_reason_remains_readable_after_truncation() {
             cursor.clone(),
             OwnershipField::LockReason,
             offset,
-            revision.clone(),
+            revision,
         )
         .unwrap();
         let result: OwnershipFieldResult = serde_json::from_value(output.result).unwrap();
@@ -883,7 +882,7 @@ fn oversized_worktree_path_retains_a_field_cursor_and_round_trips_in_chunks() {
             rows[0].path_cursor.clone(),
             OwnershipField::Path,
             offset,
-            revision.clone(),
+            revision,
         )
         .unwrap();
         let result: OwnershipFieldResult = serde_json::from_value(output.result).unwrap();
@@ -977,7 +976,7 @@ fn owner_field_reports_unavailable_states_and_rejects_invalid_offsets() {
         .unwrap(),
         OwnershipFieldResult::WorktreeUnavailable
     ));
-    let mut unavailable_row = snapshot.clone();
+    let mut unavailable_row = snapshot;
     let AgentWorktreeOwnershipSnapshot::Available { rows } = &mut unavailable_row else {
         panic!("available ownership snapshot reported unavailable");
     };
@@ -1223,6 +1222,12 @@ async fn headless_detail_reports_guest_exit_diagnostic_and_relay_reason() {
     let failure = RunFailure::AgentCliExited {
         code: GUEST_CLI_FAILURE_EXIT_CODE,
         diagnostic: Some(CliExitDiagnostic::try_from(CLI_EXIT_TEST_DIAGNOSTIC.to_owned()).unwrap()),
+        stderr_tail: Some(
+            shared_types::agent_runtime::CliStderrTail::try_from(
+                "connection failed\nrequest terminated".to_owned(),
+            )
+            .expect("stderr tail"),
+        ),
         relay_reason: Some(RelayEndReason::Eof),
     };
     let mut failed = current.clone();
@@ -1242,7 +1247,7 @@ async fn headless_detail_reports_guest_exit_diagnostic_and_relay_reason() {
         state: RunStepState::Failed,
         started_at_ms: failed.run.updated_at_ms,
         finished_at_ms: Some(failed.run.updated_at_ms),
-        failure: Some(failure.clone()),
+        failure: Some(failure),
     };
     fixture.store.transition_agent_run(run_id, current.run.revision, failed, step).await.unwrap();
     let runtime_base = fixture.repository.temp.path().join("empty-runtime-base");
@@ -1262,6 +1267,7 @@ async fn headless_detail_reports_guest_exit_diagnostic_and_relay_reason() {
     let text = std::str::from_utf8(&output.stdout).unwrap();
     assert!(text.contains(&format!("agent-cli-exited\t{GUEST_CLI_FAILURE_EXIT_CODE}")));
     assert!(text.contains(&format!("diagnostic\t{CLI_EXIT_TEST_DIAGNOSTIC}")));
+    assert!(text.contains("stderr-tail\tconnection failed\\nrequest terminated"));
     assert!(text.contains("relay-end\tEof"));
 }
 

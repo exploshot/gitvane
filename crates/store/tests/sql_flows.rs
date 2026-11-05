@@ -24,16 +24,19 @@ use shared_types::flow::{
     FlowNode, FlowNodeExecution, FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage,
     FlowPosition, FlowSimulation, FlowSimulationEvent,
 };
+use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
 use store::{
-    FLOW_EXECUTION_PAGE_SIZE, create_flow, create_flow_execution, get_flow, list_flow_executions,
-    list_flow_executions_page, list_running_flow_executions, record_flow_simulation,
-    save_flow_draft, save_flow_version, set_flow_archived, sql_database_path,
-    update_flow_execution,
+    FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, create_flow, create_flow_execution,
+    get_flow, list_flow_executions, list_flow_executions_page, list_running_flow_executions,
+    record_flow_simulation, save_flow_draft, save_flow_version, set_flow_archived,
+    sql_database_path, update_flow_execution,
 };
 
 use crate::sql_support::{open_in, scratch};
 
 const REPLACE_DRAFT_SQL: &str = "UPDATE flow_definitions SET draft_json = ? WHERE id = ?";
+const _: [(); 1] =
+    [(); (FLOW_EXECUTION_PAGE_SIZE * MAX_EXECUTION_JSON_BYTES <= MAX_RESPONSE_BYTES / 2) as usize];
 
 #[cfg(unix)]
 type FlowLockWait<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>;
@@ -155,7 +158,7 @@ fn execution(
 }
 
 #[test]
-fn execution_history_paginates_beyond_one_hundred_rows() {
+fn execution_history_paginates_beyond_one_page() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let flow = definition();
@@ -189,6 +192,19 @@ fn execution_history_paginates_beyond_one_hundred_rows() {
     assert_eq!(second[0].id, "execution-000");
     assert_eq!(all[0].id, first[0].id);
     assert_eq!(all[FLOW_EXECUTION_PAGE_SIZE].id, second[0].id);
+}
+
+#[test]
+fn execution_history_of_unknown_flow_is_empty() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let missing = definition().id;
+    assert!(list_flow_executions(&mut connection, &missing).expect("unknown history").is_empty());
+    assert!(
+        list_flow_executions_page(&mut connection, &missing, 0)
+            .expect("unknown history page")
+            .is_empty()
+    );
 }
 
 #[test]

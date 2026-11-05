@@ -25,7 +25,7 @@ const INDEX_SNAPSHOT = 'renewed-index'
 function validWorktreeState(): WorktreeState {
   return {
     worktree: { path: LINKED_WORKTREE_PATH, branchName: 'wip/stash-backend', headOid: 'a'.repeat(40), locked: false, lockReason: null, prunable: false },
-    isCurrent: false,
+    cleanupRecovery: [], isCurrent: false,
     status: { head: 'wip/stash-backend', headSha: 'a'.repeat(40), detached: false, entries: [] },
   }
 }

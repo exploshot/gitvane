@@ -7,11 +7,17 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { transientRetryDelayMs } from '@/utils/ipcError'
-import type { IpcError } from '@/types/generated/bindings'
+import type { IpcError, WorktreeState } from '@/types/generated/bindings'
 
 const REPO_PATH = '/repo'
 const LEASE_IDENTITY = '/repo/worktree'
 const LEASE_BUSY: IpcError = { code: 'worktree_occupied_by_agent', message: 'Agent owns the worktree' }
+const WORKTREE_STATE: WorktreeState = {
+  worktree: { path: LEASE_IDENTITY, branchName: 'feature', headOid: null, locked: false,
+    lockReason: null, prunable: false },
+  cleanupRecovery: [], isCurrent: false,
+  status: { head: 'feature', headSha: null, detached: false, entries: [] },
+}
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -62,14 +68,14 @@ it('abandons a queued worktree open when its repository scope changes', async ()
 it('keeps a worktree lease refusal queued until the action succeeds', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const operation = vi.fn().mockResolvedValueOnce({ status: 'error', error: LEASE_BUSY })
-    .mockResolvedValueOnce({ status: 'ok', data: null })
+    .mockResolvedValueOnce({ status: 'ok', data: WORKTREE_STATE })
   const pending = useRepositoryStore().performWorktreeAction(REPO_PATH, LEASE_IDENTITY, operation)
   await flushPromises()
   expect(operation).toHaveBeenCalledTimes(1)
   expect(useBackgroundTasksStore().tasks).toMatchObject([{ phase: 'queued' }])
   expect(useMessagesStore().items).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
-  expect(await pending).toEqual({ status: 'ok', data: null })
+  expect(await pending).toEqual({ status: 'ok', data: WORKTREE_STATE })
   expect(operation).toHaveBeenCalledTimes(2)
   expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
@@ -80,7 +86,7 @@ it.each(['result', 'rejection'] as const)('keeps a typed %s lease refusal queued
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const busyResponses = TRANSIENT_READ_RETRY.attempts * 4
   const operation = vi.fn().mockImplementation(async () => {
-    if (operation.mock.calls.length > busyResponses) return { status: 'ok', data: null }
+    if (operation.mock.calls.length > busyResponses) return { status: 'ok', data: WORKTREE_STATE }
     if (kind === 'rejection') throw LEASE_BUSY
     return { status: 'error', error: LEASE_BUSY }
   })
@@ -95,7 +101,7 @@ it.each(['result', 'rejection'] as const)('keeps a typed %s lease refusal queued
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
   }
-  expect(await pending).toEqual({ status: 'ok', data: null })
+  expect(await pending).toEqual({ status: 'ok', data: WORKTREE_STATE })
   expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
   expect(useMessagesStore().items).toHaveLength(0)

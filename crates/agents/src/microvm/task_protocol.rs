@@ -6,18 +6,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+use shared_errors::microvm::{GuestTaskProtocolViolation, GuestTaskReadField};
 use shared_errors::{
     AgentRunError, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
+use shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES;
 
 use crate::conflict_delivery::{self, ConflictBundleFile};
 use crate::{
     GuestCommandSpec, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
-    MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile,
 };
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
@@ -53,7 +55,12 @@ const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024 + 1;
 const MAX_VALUE_BYTES: usize = 4096;
 pub const MAX_INPUT_BYTES: usize = 256 * 1024;
-const EXIT_BYTES: usize = 6;
+const EVENT_KIND_BYTES: usize = 1;
+const EXIT_CODE_BYTES: usize = 4;
+const EXIT_RESIDUE_OFFSET: usize = EVENT_KIND_BYTES + EXIT_CODE_BYTES;
+const EXIT_BYTES: usize = EXIT_RESIDUE_OFFSET + 1;
+const RESIDUE_PRESENT: u8 = 1;
+const CLEANUP_FAILURE_MARKER: u8 = 0;
 const STDOUT_KIND: u8 = 1;
 const STDERR_KIND: u8 = 2;
 const EXIT_KIND: u8 = 3;
@@ -62,6 +69,11 @@ const TIMEOUT_KIND: u8 = 5;
 const TRUNCATED_BYTES: usize = 9;
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const RESERVED_OUTPUT_UPDATES: usize = 2;
+const OUTPUT_STREAM_COUNT: usize = 2;
+pub const MIN_GUEST_OUTPUT_UPDATES: usize = MAX_OUTPUT_BYTES
+    .div_ceil(MAX_WORKER_OUTPUT_CHUNK_BYTES)
+    + OUTPUT_STREAM_COUNT
+    + RESERVED_OUTPUT_UPDATES;
 const COMMAND_SET: &str = include_str!("../../../../nix/guest-commands.json");
 const DOORBELL_RUNTIME: Duration = Duration::from_secs(2);
 pub const OUTPUT_FRAME_DRAIN: Duration = Duration::from_secs(1);
@@ -107,7 +119,7 @@ pub fn encode_inbox_doorbell(revision: u64) -> Result<Vec<u8>> {
             max_runtime: DOORBELL_RUNTIME,
             termination_grace: DOORBELL_RUNTIME,
             drain_deadline: DOORBELL_RUNTIME,
-            output_updates: MIN_WORKER_OUTPUT_UPDATES,
+            output_updates: MIN_GUEST_OUTPUT_UPDATES,
         },
     })
     .map_err(|_| invalid(MicroVmStage::Preflight))?;
@@ -134,7 +146,7 @@ impl GuestTaskProtocol {
     }
 
     pub fn with_output_updates(updates: usize) -> Result<Self> {
-        if !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&updates) {
+        if !(MIN_GUEST_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&updates) {
             return Err(invalid(MicroVmStage::Preflight));
         }
         Ok(Self {
@@ -229,25 +241,46 @@ impl GuestTaskProtocol {
     }
 
     pub fn decode_event(&mut self, frame: &[u8]) -> Result<(SessionEvent, bool)> {
-        self.sequence =
-            self.sequence.checked_add(1).ok_or_else(|| invalid(MicroVmStage::Stream))?;
-        let kind = *frame.first().ok_or_else(|| invalid(MicroVmStage::Stream))?;
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| protocol_violation(GuestTaskProtocolViolation::SequenceOverflow))?;
+        let kind = *frame.first().ok_or_else(|| {
+            protocol_violation(GuestTaskProtocolViolation::EventLength {
+                kind: None,
+                observed: frame.len(),
+            })
+        })?;
+        let invalid_length = || {
+            protocol_violation(GuestTaskProtocolViolation::EventLength {
+                kind: Some(kind),
+                observed: frame.len(),
+            })
+        };
         match kind {
-            STDOUT_KIND | STDERR_KIND if frame.len() > 1 => {
-                self.output_frames = self
-                    .output_frames
-                    .checked_add(1)
-                    .ok_or_else(|| invalid(MicroVmStage::Stream))?;
+            STDOUT_KIND | STDERR_KIND if frame.len() > EVENT_KIND_BYTES => {
+                let invalid_frames = || {
+                    protocol_violation(GuestTaskProtocolViolation::OutputFrames {
+                        kind,
+                        limit: self.output_frame_limit,
+                    })
+                };
+                self.output_frames =
+                    self.output_frames.checked_add(1).ok_or_else(invalid_frames)?;
                 if self.output_frames > self.output_frame_limit {
-                    return Err(invalid(MicroVmStage::Stream));
+                    return Err(invalid_frames());
                 }
-                let bytes = frame[1..].to_vec();
-                self.output_bytes = self
-                    .output_bytes
-                    .checked_add(bytes.len())
-                    .ok_or_else(|| invalid(MicroVmStage::Stream))?;
+                let bytes = frame[EVENT_KIND_BYTES..].to_vec();
+                let invalid_bytes = || {
+                    protocol_violation(GuestTaskProtocolViolation::OutputBytes {
+                        kind,
+                        limit: MAX_OUTPUT_BYTES,
+                    })
+                };
+                self.output_bytes =
+                    self.output_bytes.checked_add(bytes.len()).ok_or_else(invalid_bytes)?;
                 if self.output_bytes > MAX_OUTPUT_BYTES {
-                    return Err(invalid(MicroVmStage::Stream));
+                    return Err(invalid_bytes());
                 }
                 let bytes = EventBytes::try_from(bytes)?;
                 let event = if kind == STDOUT_KIND {
@@ -257,33 +290,53 @@ impl GuestTaskProtocol {
                 };
                 Ok((event, false))
             }
-            EXIT_KIND if frame.len() == EXIT_BYTES && frame[5] <= 1 => {
+            EXIT_KIND if frame.len() == EXIT_BYTES => {
+                let residue = frame[EXIT_RESIDUE_OFFSET];
+                if residue > RESIDUE_PRESENT {
+                    return Err(protocol_violation(GuestTaskProtocolViolation::ExitResidue {
+                        observed: residue,
+                    }));
+                }
                 let code = i32::from_be_bytes(
-                    frame[1..5].try_into().map_err(|_| invalid(MicroVmStage::Stream))?,
+                    frame[EVENT_KIND_BYTES..EXIT_RESIDUE_OFFSET]
+                        .try_into()
+                        .map_err(|_| invalid_length())?,
                 );
                 let outcome = if code < 0 {
                     GuestExit::Signal {
-                        signal: code.checked_neg().ok_or_else(|| invalid(MicroVmStage::Stream))?,
+                        signal: code.checked_neg().ok_or_else(|| {
+                            protocol_violation(GuestTaskProtocolViolation::ExitCode {
+                                observed: code,
+                            })
+                        })?,
                     }
                 } else {
                     GuestExit::Code { code }
                 };
-                Ok((SessionEvent::Exited { sequence: self.sequence, outcome }, frame[5] == 1))
+                Ok((
+                    SessionEvent::Exited { sequence: self.sequence, outcome },
+                    residue == RESIDUE_PRESENT,
+                ))
             }
             TRUNCATED_KIND if frame.len() == TRUNCATED_BYTES => {
                 let dropped_bytes = u64::from_be_bytes(
-                    frame[1..].try_into().map_err(|_| invalid(MicroVmStage::Stream))?,
+                    frame[EVENT_KIND_BYTES..].try_into().map_err(|_| invalid_length())?,
                 );
                 if dropped_bytes == 0 {
-                    return Err(invalid(MicroVmStage::Stream));
+                    return Err(protocol_violation(GuestTaskProtocolViolation::DroppedBytes {
+                        observed: dropped_bytes,
+                    }));
                 }
                 Ok((
                     SessionEvent::OutputTruncated { sequence: self.sequence, dropped_bytes },
                     false,
                 ))
             }
-            TIMEOUT_KIND if frame.len() == 1 => Err(timeout()),
-            _ => Err(invalid(MicroVmStage::Stream)),
+            TIMEOUT_KIND if frame.len() == EVENT_KIND_BYTES => Err(timeout()),
+            STDOUT_KIND | STDERR_KIND | EXIT_KIND | TRUNCATED_KIND | TIMEOUT_KIND => {
+                Err(invalid_length())
+            }
+            _ => Err(protocol_violation(GuestTaskProtocolViolation::UnknownKind { kind })),
         }
     }
 }
@@ -461,7 +514,7 @@ fn encode_fields(
         || profile.environment().len() > MAX_WORKER_PROFILE_ENVIRONMENT
         || limits.max_runtime.is_zero()
         || limits.max_runtime > MAX_WORKER_PROCESS_RUNTIME
-        || !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&limits.output_updates)
+        || !(MIN_GUEST_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&limits.output_updates)
     {
         return Err(invalid(MicroVmStage::Preflight));
     }
@@ -608,13 +661,20 @@ pub fn await_close(stream: &mut impl Read, deadline: Instant) -> Result<()> {
         }
         match read {
             Ok(0) => return Ok(()),
-            Ok(_) => return Err(invalid(MicroVmStage::Stream)),
+            Ok(_) => {
+                let violation = if byte[0] == CLEANUP_FAILURE_MARKER {
+                    GuestTaskProtocolViolation::CleanupFailed { marker: byte[0] }
+                } else {
+                    GuestTaskProtocolViolation::TrailingByte { observed: byte[0] }
+                };
+                return Err(protocol_violation(violation));
+            }
             Err(error)
                 if matches!(
                     error.kind(),
                     ErrorKind::Interrupted | ErrorKind::TimedOut | ErrorKind::WouldBlock
                 ) => {}
-            Err(_) => return Err(invalid(MicroVmStage::Stream)),
+            Err(error) => return Err(read_failure(GuestTaskReadField::AfterExit, &error)),
         }
     }
 }
@@ -631,14 +691,16 @@ fn append_field(body: &mut Vec<u8>, value: &[u8]) -> Result<()> {
 
 fn read_frame(stream: &mut impl Read, limit: usize, deadline: Option<Instant>) -> Result<Vec<u8>> {
     let mut prefix = [0; PREFIX_BYTES];
-    read_exact_retry(stream, &mut prefix, deadline)?;
-    let length =
-        usize::try_from(u32::from_be_bytes(prefix)).map_err(|_| invalid(MicroVmStage::Stream))?;
+    read_exact_retry(stream, &mut prefix, deadline, GuestTaskReadField::FrameLength)?;
+    let observed = u32::from_be_bytes(prefix);
+    let invalid_length =
+        || protocol_violation(GuestTaskProtocolViolation::FrameLength { observed, limit });
+    let length = usize::try_from(observed).map_err(|_| invalid_length())?;
     if length == 0 || length > limit {
-        return Err(invalid(MicroVmStage::Stream));
+        return Err(invalid_length());
     }
     let mut body = vec![0; length];
-    read_exact_retry(stream, &mut body, deadline)?;
+    read_exact_retry(stream, &mut body, deadline, GuestTaskReadField::FrameBody)?;
     Ok(body)
 }
 
@@ -646,6 +708,7 @@ fn read_exact_retry(
     stream: &mut impl Read,
     mut bytes: &mut [u8],
     deadline: Option<Instant>,
+    field: GuestTaskReadField,
 ) -> Result<()> {
     while !bytes.is_empty() {
         if deadline.is_some_and(|end| Instant::now() >= end) {
@@ -673,7 +736,7 @@ fn read_exact_retry(
                     return Err(timeout());
                 }
             }
-            Err(_) => return Err(invalid(MicroVmStage::Stream)),
+            Err(error) => return Err(read_failure(field, &error)),
         }
     }
     Ok(())
@@ -692,4 +755,15 @@ fn unsupported() -> Error {
 
 fn invalid(stage: MicroVmStage) -> Error {
     Error::MicroVmRefused { stage, reason: MicroVmRefusal::InvalidGuestProtocol }
+}
+
+fn protocol_violation(violation: GuestTaskProtocolViolation) -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Stream,
+        reason: MicroVmRefusal::GuestTaskProtocol(violation),
+    }
+}
+
+fn read_failure(field: GuestTaskReadField, error: &std::io::Error) -> Error {
+    protocol_violation(GuestTaskProtocolViolation::Read { field, os_error: error.raw_os_error() })
 }

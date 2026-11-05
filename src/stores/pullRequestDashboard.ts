@@ -24,7 +24,6 @@ import {
 import type { PrEmptyStateKind, PrFilterPillId, PrSortOptionId } from '@/constants/pullRequestDashboard'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { errorMessage } from '@/utils/ipcError'
 import type {
   NormalizedPullRequest,
   PrCacheFreshness,

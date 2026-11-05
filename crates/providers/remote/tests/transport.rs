@@ -62,7 +62,7 @@ const HOST_GRANT: &str = "fixture-host-grant-one";
 const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
 const HIGHER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
 const PINNED_REFUSAL_FRAME: &[u8] =
-    br#"{"kind":"protocolVersionRefusal","serverVersion":17,"clientVersion":16}"#;
+    br#"{"kind":"protocolVersionRefusal","serverVersion":20,"clientVersion":19}"#;
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -81,6 +81,8 @@ enum Operation {
     HeldMutation { value: u32 },
     RefusedMutation { value: u32 },
     InvalidMutation { value: u32 },
+    DatabaseNewer { value: u32 },
+    OldDatabaseNewer { value: u32 },
     UncertainMutation { value: u32 },
     UncertainTransport { value: u32 },
     Padded { value: u32, padding: String },
@@ -113,7 +115,9 @@ impl RpcOperation for Operation {
             Self::Mutation { .. }
             | Self::HeldMutation { .. }
             | Self::RefusedMutation { .. }
-            | Self::InvalidMutation { .. } => RpcMethod::RepositoryMutation,
+            | Self::InvalidMutation { .. }
+            | Self::DatabaseNewer { .. }
+            | Self::OldDatabaseNewer { .. } => RpcMethod::RepositoryMutation,
             Self::PaddedMutation { .. } => RpcMethod::RepositoryMutation,
             Self::UncertainMutation { .. } => RpcMethod::RepositoryMutation,
             Self::UncertainTransport { .. } => RpcMethod::RepositoryTransport,
@@ -167,6 +171,8 @@ impl ReadHandler for Handler {
             | Operation::HeldMutation { value }
             | Operation::RefusedMutation { value }
             | Operation::InvalidMutation { value }
+            | Operation::DatabaseNewer { value }
+            | Operation::OldDatabaseNewer { value }
             | Operation::UncertainMutation { value }
             | Operation::UncertainTransport { value }
             | Operation::Padded { value, .. } => value == result,
@@ -191,6 +197,18 @@ impl ReadHandler for Handler {
             }
             Operation::InvalidMutation { .. } => {
                 return Err(Error::Validation { reason: "invalid remote input".to_owned() });
+            }
+            Operation::DatabaseNewer { .. } => {
+                return Err(Error::PeerDatabaseNewer { version_found: 126, version_expected: 125 });
+            }
+            Operation::OldDatabaseNewer { .. } => {
+                return Err(Error::RemoteCall {
+                    code: "peer_database_newer",
+                    class: shared_errors::ErrorClass::Refused,
+                    message:
+                        "gv is older than the database schema (found version 126, expected 125)"
+                            .to_owned(),
+                });
             }
             Operation::UncertainMutation { .. } | Operation::UncertainTransport { .. } => {
                 return Err(Error::RemoteTransport { reason: "remote effect unconfirmed" });
@@ -364,7 +382,7 @@ fn refusal_codec_decodes_pinned_wire_fixture_without_encoding() -> TestResult {
         Err(Error::RemoteProtocolVersionMismatch { server_version, client_version })
             if server_version == REMOTE_PROTOCOL_VERSION && client_version == LOWER_PROTOCOL_VERSION
     ));
-    let missing_kind = br#"{"serverVersion":17,"clientVersion":16}"#;
+    let missing_kind = br#"{"serverVersion":20,"clientVersion":19}"#;
     assert!(matches!(
         decode_welcome(missing_kind, &hello),
         Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope })
@@ -2413,4 +2431,59 @@ async fn remote_mutation_and_transport_errors_keep_outcomes_unknown() -> TestRes
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())
+}
+
+async fn schema_refusal(operation: Operation, expected_code: &str) -> TestResult {
+    let state = Arc::new(State::default());
+    let server = Arc::new(RemoteServer::new(
+        Handler(Arc::clone(&state)),
+        AuthSecret::from_bytes([7; 32]),
+        RemoteIncarnationId::try_from("fixture-incarnation".to_owned())?,
+        ProtocolText::try_from("daemon-old".to_owned())?,
+        limits(),
+    )?);
+    let (stream, task) = pair(server).await?;
+    let mut identity = hello()?;
+    identity.client_version = ProtocolText::try_from("gv-new".to_owned())?;
+    let client: RemoteClient<Operation, u32> = RemoteClient::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([7; 32]),
+        identity,
+        limits(),
+    )
+    .await?;
+    let RpcResponse::Failure(failure) = client.request(grant()?, operation).await? else {
+        panic!("schema mismatch must refuse admission");
+    };
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    let typed = failure.error.typed.as_ref().expect("typed schema refusal");
+    assert_eq!(typed.code()?, expected_code);
+    assert_eq!(typed.class()?, shared_errors::ErrorClass::Refused);
+    let message = failure.error.message.as_str();
+    assert!(message.contains("gv/client gv-new; daemon daemon-old"));
+    assert!(message.contains("126"));
+    assert!(message.contains("125"));
+    assert!(
+        message
+            .contains("Drain active work; deploy compatible gv + gitvane-daemon; restart daemon")
+    );
+    assert!(message.contains("Do not downgrade DB."));
+    let response = client.request(grant()?, Operation::Immediate { value: 42 }).await?;
+    assert!(matches!(response, RpcResponse::Success(value) if value.result == 42));
+    assert_eq!(state.finished.load(Ordering::SeqCst), 1);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn schema_refusal_keeps_both_versions_and_actionable_typed_diagnostic() -> TestResult {
+    schema_refusal(Operation::DatabaseNewer { value: 7 }, "peer_database_newer").await
+}
+
+#[tokio::test]
+async fn older_daemon_wire_failure_gains_binary_versions_without_parsing_schema_text() -> TestResult
+{
+    schema_refusal(Operation::OldDatabaseNewer { value: 7 }, "peer_database_newer").await
 }

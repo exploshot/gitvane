@@ -1333,6 +1333,103 @@ pub async fn revert_commit(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn cherry_pick_commits(
+    repo_path: String,
+    revisions: Vec<String>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<CommitOutcome, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::CherryPickCommits { revisions },
+        None,
+    )
+    .await?
+    .into_cherry_pick_commits()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn continue_cherry_pick(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<CommitOutcome, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::ContinueCherryPick {},
+        None,
+    )
+    .await?
+    .into_continue_cherry_pick()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn abort_cherry_pick(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<CommitOutcome, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::AbortCherryPick {},
+        None,
+    )
+    .await?
+    .into_abort_cherry_pick()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn skip_cherry_pick(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<CommitOutcome, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::SkipCherryPick {},
+        None,
+    )
+    .await?
+    .into_skip_cherry_pick()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn cherry_pick_in_progress(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<bool, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::CherryPickInProgress {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_cherry_pick_in_progress()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn apply_history_edit(
     repo_path: String,
     edit: HistoryEdit,

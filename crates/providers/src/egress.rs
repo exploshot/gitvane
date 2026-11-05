@@ -9,6 +9,11 @@ use std::sync::{
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use sha1::{Digest, Sha1};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
 use reqwest::{
     Url,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION},
@@ -62,7 +67,19 @@ const ACCOUNT_ROUTING_US: &str = "us";
 const ACCOUNT_ROUTING_US_CR: &str = "us_cr";
 const CONTENT_ENCODING_HEADER: &str = "content-encoding";
 const ZSTD_CONTENT_ENCODING: &str = "zstd";
-const MAX_GUEST_HEADERS: usize = 9;
+const UPGRADE_HEADER: &str = "upgrade";
+const CONNECTION_HEADER: &str = "connection";
+const WEBSOCKET_KEY_HEADER: &str = "sec-websocket-key";
+const WEBSOCKET_VERSION_HEADER: &str = "sec-websocket-version";
+const WEBSOCKET_ACCEPT_HEADER: &str = "sec-websocket-accept";
+const OPENAI_BETA_HEADER: &str = "openai-beta";
+const WEBSOCKET_PROTOCOL: &str = "websocket";
+const KEEP_ALIVE_CONNECTION: &str = "keep-alive";
+const WEBSOCKET_VERSION: &str = "13";
+const WEBSOCKET_KEY_BYTES: usize = 16;
+const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const WEBSOCKET_STATUS: u16 = 101;
+const MAX_GUEST_HEADERS: usize = 14;
 const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const JSON_CONTENT_TYPE: &str = "application/json";
@@ -254,6 +271,11 @@ pub enum EgressBody {
     Complete(Vec<u8>),
     Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
     Chunked(mpsc::Receiver<Result<Option<Vec<u8>>>>),
+    WebSocket {
+        accept: String,
+        sender: mpsc::Sender<Vec<u8>>,
+        receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
+    },
 }
 
 pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
@@ -280,7 +302,9 @@ impl HttpTransport for PinnedHttpsTransport {
     ) -> HttpFuture<'a> {
         Box::pin(async move {
             let timeouts = egress_timeout_contract()?;
+            let websocket_key = websocket_request_key(request)?;
             let client = reqwest::Client::builder()
+                .http1_only()
                 .https_only(true)
                 .no_proxy()
                 .redirect(Policy::none())
@@ -322,9 +346,142 @@ impl HttpTransport for PinnedHttpsTransport {
                 .await
                 .map_err(|_| refused())?
                 .map_err(|_| refused())?;
+            if let Some(key) = websocket_key
+                && response.status().as_u16() == WEBSOCKET_STATUS
+            {
+                return receive_upstream_websocket(response, key).await;
+            }
             receive_upstream_response_streaming_with_contract(response, timeouts).await
         })
     }
+}
+
+fn websocket_connection(value: &str) -> bool {
+    let mut upgrade = false;
+    for token in value.split(',').map(str::trim) {
+        if token.eq_ignore_ascii_case(UPGRADE_HEADER) && !upgrade {
+            upgrade = true;
+        } else if !token.eq_ignore_ascii_case(KEEP_ALIVE_CONNECTION) {
+            return false;
+        }
+    }
+    upgrade
+}
+
+fn websocket_request_key(request: &EgressRequest) -> Result<Option<&str>> {
+    let websocket_headers =
+        [UPGRADE_HEADER, CONNECTION_HEADER, WEBSOCKET_KEY_HEADER, WEBSOCKET_VERSION_HEADER];
+    if !request.headers.iter().any(|(name, _)| websocket_headers.contains(&name.as_str())) {
+        return Ok(None);
+    }
+    let url = Url::parse(&request.url).map_err(|_| refused())?;
+    if request.method != EgressMethod::Get
+        || url.scheme() != "https"
+        || !url.host_str().is_some_and(chatgpt_workspace_host)
+        || !url.path().starts_with(MODEL_CHATGPT_PATH)
+    {
+        return Err(refused());
+    }
+    for name in websocket_headers {
+        if request.headers.iter().filter(|(candidate, _)| candidate == name).count() != 1 {
+            return Err(refused());
+        }
+    }
+    let value = |name| {
+        request
+            .headers
+            .iter()
+            .find(|(candidate, _)| candidate == name)
+            .map(|(_, value)| value.as_str())
+            .ok_or_else(refused)
+    };
+    if !value(UPGRADE_HEADER)?.eq_ignore_ascii_case(WEBSOCKET_PROTOCOL)
+        || !websocket_connection(value(CONNECTION_HEADER)?)
+        || value(WEBSOCKET_VERSION_HEADER)? != WEBSOCKET_VERSION
+    {
+        return Err(refused());
+    }
+    let key = value(WEBSOCKET_KEY_HEADER)?;
+    if BASE64.decode(key).map_err(|_| refused())?.len() != WEBSOCKET_KEY_BYTES {
+        return Err(refused());
+    }
+    Ok(Some(key))
+}
+
+pub async fn receive_upstream_websocket(
+    response: reqwest::Response,
+    key: &str,
+) -> Result<HttpResponse> {
+    let expected_accept = BASE64.encode(Sha1::digest(format!("{key}{WEBSOCKET_GUID}").as_bytes()));
+    let headers = response.headers();
+    let header = |name| {
+        if headers.get_all(name).iter().count() != 1 {
+            return Err(refused());
+        }
+        headers.get(name).ok_or_else(refused)?.to_str().map_err(|_| refused())
+    };
+    if response.status().as_u16() != WEBSOCKET_STATUS
+        || !header(UPGRADE_HEADER)?.eq_ignore_ascii_case(WEBSOCKET_PROTOCOL)
+        || !websocket_connection(header(CONNECTION_HEADER)?)
+        || header(WEBSOCKET_ACCEPT_HEADER)? != expected_accept
+    {
+        return Err(refused());
+    }
+    let upgraded = tokio::time::timeout(EGRESS_FIRST_REPLY_TIMEOUT, response.upgrade())
+        .await
+        .map_err(|_| refused())?
+        .map_err(|_| refused())?;
+    let (sender, mut input) = mpsc::channel::<Vec<u8>>(STREAM_CHANNEL_CAPACITY);
+    let (output, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    let timeout = Duration::from_secs(egress_timeout_contract()?.inter_chunk_seconds);
+    tokio::spawn(async move {
+        let (mut read, mut write) = tokio::io::split(upgraded);
+        let download = async {
+            let mut buffer = vec![0; STREAM_CHUNK_BYTES];
+            let mut received = 0_usize;
+            loop {
+                let length = tokio::time::timeout(timeout, read.read(&mut buffer))
+                    .await
+                    .map_err(|_| refused())?
+                    .map_err(|_| refused())?;
+                if length == 0 {
+                    return Ok(None);
+                }
+                received = received.checked_add(length).ok_or_else(refused)?;
+                if received > MAX_RESPONSE_BYTES {
+                    return Err(refused());
+                }
+                output.send(Ok(Some(buffer[..length].to_vec()))).await.map_err(|_| refused())?;
+            }
+        };
+        let upload = async {
+            let mut sent = 0_usize;
+            while let Some(chunk) = input.recv().await {
+                sent = sent.checked_add(chunk.len()).ok_or_else(refused)?;
+                if chunk.is_empty() || chunk.len() > STREAM_CHUNK_BYTES || sent > MAX_RESPONSE_BYTES
+                {
+                    return Err(refused());
+                }
+                tokio::time::timeout(timeout, write.write_all(&chunk))
+                    .await
+                    .map_err(|_| refused())?
+                    .map_err(|_| refused())?;
+            }
+            Ok(None)
+        };
+        let result = tokio::select! {
+            biased;
+            () = output.closed() => return,
+            result = upload => result,
+            result = download => result,
+        };
+        let _ = output.send(result).await;
+    });
+    Ok(HttpResponse {
+        status: WEBSOCKET_STATUS,
+        location: None,
+        body: EgressBody::WebSocket { accept: expected_accept, sender, receiver },
+    })
 }
 
 pub async fn receive_upstream_response(response: reqwest::Response) -> Result<HttpResponse> {
@@ -862,7 +1019,8 @@ impl EgressService {
         let header_host =
             Url::parse(&request.url).ok().and_then(|url| url.host_str().map(str::to_owned));
         let chatgpt_host = header_host.as_deref().is_some_and(chatgpt_workspace_host);
-        if request.headers.len() > MAX_GUEST_HEADERS
+        if websocket_request_key(&request).is_err()
+            || request.headers.len() > MAX_GUEST_HEADERS
             || request.headers.iter().any(|(name, value)| {
                 !matches!(
                     name.as_str(),
@@ -875,7 +1033,13 @@ impl EgressService {
                         | ACCOUNT_ROUTING_HEADER
                         | FEDRAMP_HEADER
                         | CONTENT_ENCODING_HEADER
-                ) || (name == CHATGPT_ACCOUNT_HEADER && !chatgpt_host)
+                        | UPGRADE_HEADER
+                        | CONNECTION_HEADER
+                        | WEBSOCKET_KEY_HEADER
+                        | WEBSOCKET_VERSION_HEADER
+                        | OPENAI_BETA_HEADER
+                ) || (name == OPENAI_BETA_HEADER && !chatgpt_host)
+                    || (name == CHATGPT_ACCOUNT_HEADER && !chatgpt_host)
                     || (name == FEDRAMP_HEADER && (!chatgpt_host || value != FEDRAMP_TRUE))
                     || (name == ACCOUNT_ROUTING_HEADER
                         && (!chatgpt_host

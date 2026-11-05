@@ -20,13 +20,13 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 123;
-pub const RESERVED_MIGRATION_VERSION: usize = 90;
-pub const LATEST_MIGRATION_VERSION: usize = 124;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 127;
+pub const RESERVED_MIGRATION_VERSIONS: [usize; 1] = [90];
+pub const LATEST_MIGRATION_VERSION: usize = 128;
 
 pub fn expected_migration_versions() -> Vec<String> {
     (1..=LATEST_MIGRATION_VERSION)
-        .filter(|version| *version != RESERVED_MIGRATION_VERSION)
+        .filter(|version| !RESERVED_MIGRATION_VERSIONS.contains(version))
         .map(|version| format!("{version:014}"))
         .collect()
 }

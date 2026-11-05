@@ -6,6 +6,7 @@ use crate::relay::{
 };
 use crate::rpc::success as json_rpc_success;
 use agents::RepositoryLeaseFence;
+use agents::microvm::protocol::HOST_NONCE_BYTES;
 use agents::microvm::session::McpHostChannel;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ClientJsonRpcMessage, ClientRequest,
@@ -19,7 +20,7 @@ use serde::de::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
 use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_tooling::{
     GitVaneTool, MAX_TOOL_CALL_ELAPSED_MS, MAX_TOOL_IDENTIFIER_BYTES, MAX_TOOL_PAYLOAD_BYTES,
@@ -472,11 +473,25 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         grant: RunToolGrant,
         relay_exited: Option<Arc<RelayExitSignal>>,
     ) -> Result<()> {
-        let fence = RepositoryLeaseFence::new(grant.fence())
-            .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
         let vm_id = channel.peer_session_id().clone();
         let nonce = channel.peer_nonce();
-        let mut reader = RelayReader::new(channel).with_exit_signal(relay_exited);
+        let reader = RelayReader::new(channel).with_exit_signal(relay_exited);
+        let closer = reader.sender();
+        let served = match RepositoryLeaseFence::new(grant.fence()) {
+            Ok(fence) => self.serve_reader(reader, grant, fence, vm_id, nonce).await,
+            Err(_) => Err(rejected(AgentToolingRejection::StaleGrant)),
+        };
+        served.and(closer.shutdown())
+    }
+
+    async fn serve_reader<C: RelayChannel + 'static>(
+        &self,
+        mut reader: RelayReader<C>,
+        grant: RunToolGrant,
+        fence: RepositoryLeaseFence,
+        vm_id: MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+    ) -> Result<()> {
         let handler = Arc::new(RunHandler {
             authority: Arc::clone(&self.authority),
             executor: Arc::clone(&self.executor),
@@ -585,12 +600,9 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                 _ => None,
             };
             let observed = observation.into_inner();
-            let raw = match raw {
-                Some(message) => message,
-                None => {
-                    handler.audit_malformed(None, &line, true).await?;
-                    continue;
-                }
+            let Some(raw) = raw else {
+                handler.audit_malformed(None, &line, true).await?;
+                continue;
             };
             let tool_call = observed.methods.iter().any(|method| method == TOOL_CALL_METHOD);
             if raw.ambiguous {

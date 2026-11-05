@@ -69,7 +69,7 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
   async function loadExecutions(repository: string | null, flowId: string,
     current: () => boolean): Promise<FlowExecution[]> {
     try {
-      const executions = await listFlowExecutions(flowId)
+      const executions = await listFlowExecutions(flowId, repository)
       if (current()) recordExecutionFailures(executions)
       return executions
     } catch (reason: unknown) {
@@ -82,8 +82,8 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
     runId: AgentRunId | null, current: () => boolean): Promise<FlowExecution | null> {
     try {
       const linked = executionId === null
-        ? runId === null ? null : await getFlowExecutionForRun(runId)
-        : await getFlowExecution(executionId)
+        ? runId === null ? null : await getFlowExecutionForRun(runId, repository)
+        : await getFlowExecution(executionId, repository)
       if (linked !== null && current()) recordExecutionFailures([linked])
       return linked
     } catch (reason: unknown) {
@@ -219,7 +219,7 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
     return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current,
       () => backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows',
         repoPath: execution.package.repositoryPath, subject: execution.definition.name },
-      () => useFlowExecutionsStore().decide(action, execution.id, revision),
+      () => useFlowExecutionsStore().decide(action, execution.id, revision, execution.package.repositoryPath),
       { publishMessage: false }))
   }
 

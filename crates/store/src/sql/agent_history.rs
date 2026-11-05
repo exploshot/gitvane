@@ -39,7 +39,7 @@ use crate::sql::worker::SqlStore;
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const AGENT_ARTIFACT_CHUNK_MAX_BYTES: u32 = 64 * 1024;
 pub const AGENT_ARTIFACTS_PER_RUN_MAX: i64 = 100;
-const AGENT_FAILURE_ARTIFACT_RESERVE: i64 = 4;
+const AGENT_FAILURE_ARTIFACT_RESERVE: i64 = 5;
 pub const AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX: i64 = 32;
 pub const AGENT_EGRESS_ALLOWED_PER_RUN_MAX: i64 = 32;
 pub const AGENT_RETENTION_BATCH_MAX: u32 = 100;
@@ -583,7 +583,7 @@ impl SqlStore {
                 false
             } else {
                 self.call({
-                    let id = name.clone();
+                    let id = name;
                     move |connection| {
                         agent_artifacts::table
                             .find(id)

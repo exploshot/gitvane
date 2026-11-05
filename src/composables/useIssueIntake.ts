@@ -280,7 +280,6 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   async function open(issue: ProviderIssue): Promise<void> {
     const target = repository
     if (target === null || opening.value) return
-    const scope = JSON.stringify([target.connectionId, target.remoteId])
     opening.value = true
     try {
       await useIssueIntakeRequestsStore().openProviderIssue(target, issue.number)
@@ -290,7 +289,6 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   async function openTracker(issue: TrackerIssuePreview): Promise<void> {
     const path = props.repoPath
     if (path === null || opening.value) return
-    const scope = JSON.stringify([path, issue.connectionId])
     opening.value = true
     try {
       await useIssueIntakeRequestsStore().openTrackerIssue(path, issue.connectionId, issue.issueId)

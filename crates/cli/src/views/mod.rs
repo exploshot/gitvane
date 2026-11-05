@@ -72,6 +72,7 @@ pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};
 pub use transport::{fetch, pull, push, push_delete};
 use unicode_width::UnicodeWidthStr;
+pub use worktrees::recovery as merge_cleanup_recovery;
 pub use worktrees::render as worktrees;
 pub use worktrees::render_state as worktree_state;
 
@@ -112,6 +113,10 @@ pub fn bounded_report(value: &str, limit_bytes: usize) -> String {
     safe.truncate(end);
     safe.push_str(notice);
     safe
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
 pub fn error(message: &str) -> String {

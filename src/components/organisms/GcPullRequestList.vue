@@ -34,7 +34,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { NormalizedPullRequest } from '@/types/generated/bindings'
 
 const store = usePullRequestDashboardStore()
-const { displayItems, selectedIndex, emptyState, repository, viewRows, hasMore, syncState, filter } = storeToRefs(store)
+const { displayItems, selectedIndex, emptyState, repository, viewRows, hasMore, filter } = storeToRefs(store)
 const settings = useSettingsStore()
 const now = useClock()
 const previewId = ref<string | null>(null)

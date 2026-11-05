@@ -1,0 +1,482 @@
+use diesel::prelude::*;
+use shared_errors::{Error, ProgrammeRejection};
+use shared_types::programme::{
+    Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeAskRequest,
+    ProgrammeCiStatus, ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus,
+    ProgrammeQuestionState, ProgrammeQuestionTransitionRequest, ProgrammeRepositoryState,
+    ProgrammeSize, ProgrammeSnapshot, ProgrammeSuggestionResolution,
+    ProgrammeSuggestionResolutionRequest,
+};
+use shared_types::repository_unavailable::RepositoryUnavailableReason;
+use store::{
+    SqlStore, load_programme, open_app_sql_store, open_migrated, refresh_programme_content_hashes,
+    save_programme_at_revision, sql_database_path, sql_schema,
+};
+use workspace_runtime::programme_questions::{
+    ProgrammeQuestionRule, ProgrammeRuleObservation, answer_question, ask_question, list_questions,
+    propose_agent_question, question_counts, reopen_question, resolve_pr_key, resolve_suggestion,
+    set_agent_questions_enabled, sync_rule_question,
+};
+
+const PROGRAMME_ID: &str = "programme-questions";
+const PR_ID: &str = "pr-a";
+const OTHER_PR_ID: &str = "pr-b";
+const HASH_LENGTH: usize = 64;
+
+fn hash(character: char) -> String {
+    character.to_string().repeat(HASH_LENGTH)
+}
+
+fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
+    let pr = ProgrammePr {
+        id: PR_ID.to_owned(),
+        programme_id: PROGRAMME_ID.to_owned(),
+        key: "GV-1".to_owned(),
+        source: ProgrammePrSource::Local { branch_ref: "refs/heads/a".to_owned() },
+        repository_id: "missing-repository".to_owned(),
+        repository_state: ProgrammeRepositoryState::Unavailable {
+            reason: RepositoryUnavailableReason::Missing,
+        },
+        group_id: "group-a".to_owned(),
+        title: "First PR".to_owned(),
+        stack_id: None,
+        stack_position: None,
+        status: ProgrammePrStatus::WaitsYou,
+        ci: ProgrammeCiStatus::Unknown,
+        content_hash: hash('a'),
+        steps: Vec::new(),
+        verify_checks: Vec::new(),
+        size: ProgrammeSize::S,
+        estimated_minutes: None,
+        updated_at_ms: 2,
+    };
+    let mut other = pr.clone();
+    other.id = OTHER_PR_ID.to_owned();
+    other.key = "GV-2".to_owned();
+    other.source = ProgrammePrSource::Local { branch_ref: "refs/heads/b".to_owned() };
+    other.status = ProgrammePrStatus::NotStarted;
+    let mut snapshot = ProgrammeSnapshot {
+        programme: Programme {
+            id: PROGRAMME_ID.to_owned(),
+            title: "Release".to_owned(),
+            revision: 1,
+            content_hash: hash('b'),
+            repository_ids: vec!["missing-repository".to_owned()],
+            agent_questions_enabled,
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        },
+        groups: vec![ProgrammeGroup {
+            id: "group-a".to_owned(),
+            programme_id: PROGRAMME_ID.to_owned(),
+            label: "Group".to_owned(),
+            order: 0,
+        }],
+        prs: vec![pr, other],
+        dependencies: Vec::new(),
+        questions: Vec::new(),
+        decisions: Vec::new(),
+        approvals: Vec::new(),
+        read_marks: Vec::new(),
+        build_window: None,
+    };
+    refresh_programme_content_hashes(&mut snapshot).expect("fixture hashes");
+    snapshot
+}
+
+fn open_store(agent_questions_enabled: bool) -> (tempfile::TempDir, SqlStore) {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = open_app_sql_store(directory.path()).expect("open store");
+    save_programme_at_revision(&store, fixture(agent_questions_enabled), None)
+        .expect("save fixture");
+    (directory, store)
+}
+
+fn ask_request(pr_id: Option<&str>, revision: i64) -> ProgrammeAskRequest {
+    ProgrammeAskRequest {
+        programme_id: PROGRAMME_ID.to_owned(),
+        pr_id: pr_id.map(str::to_owned),
+        prompt: "Which path?".to_owned(),
+        options: vec!["Ship".to_owned(), "Wait".to_owned()],
+        recommended_option_index: Some(0),
+        recommendation_note: Some("Ready".to_owned()),
+        required: true,
+        expected_revision: revision,
+    }
+}
+
+fn open_count(
+    counts: &[shared_types::programme::ProgrammeQuestionCount],
+    pr_id: Option<&str>,
+) -> u32 {
+    counts.iter().find(|count| count.pr_id.as_deref() == pr_id).expect("question count").open_count
+}
+
+#[test]
+fn ask_answer_reopen_recomputes_counts_with_missing_repository() {
+    let (_directory, store) = open_store(false);
+    let asked = ask_question(&store, ask_request(Some(PR_ID), 1), 10).expect("ask PR question");
+    assert_eq!(asked.question.state, ProgrammeQuestionState::Open);
+    assert_eq!(open_count(&asked.counts, None), 1);
+    assert_eq!(open_count(&asked.counts, Some(PR_ID)), 1);
+    let programme_asked = ask_question(&store, ask_request(None, asked.revision), 11)
+        .expect("ask programme question");
+    assert_eq!(open_count(&programme_asked.counts, None), 2);
+    assert_eq!(open_count(&programme_asked.counts, Some(PR_ID)), 1);
+    assert_eq!(open_count(&programme_asked.counts, Some(OTHER_PR_ID)), 0);
+    let answered = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(PR_ID.to_owned()),
+            question_id: asked.question.id.clone(),
+            option_id: asked.question.options[0].id.clone(),
+            note: Some("Chosen after review".to_owned()),
+            expected_revision: programme_asked.revision,
+            expected_question_hash: asked.question.content_hash.clone(),
+        },
+        "reviewer",
+        12,
+    )
+    .expect("answer");
+    assert_eq!(answered.question.state, ProgrammeQuestionState::Answered);
+    assert_eq!(
+        answered.decision.as_ref().expect("decision").note.as_deref(),
+        Some("Chosen after review")
+    );
+    assert_eq!(open_count(&answered.counts, None), 1);
+    assert_eq!(open_count(&answered.counts, Some(PR_ID)), 0);
+    assert_eq!(
+        answered.repository_state,
+        Some(ProgrammeRepositoryState::Unavailable {
+            reason: RepositoryUnavailableReason::Missing,
+        })
+    );
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs[0].status, ProgrammePrStatus::NotStarted);
+    let reopened = reopen_question(
+        &store,
+        ProgrammeQuestionTransitionRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(PR_ID.to_owned()),
+            question_id: asked.question.id,
+            expected_revision: answered.revision,
+            expected_question_hash: answered.question.content_hash,
+        },
+        13,
+    )
+    .expect("reopen");
+    assert_eq!(reopened.question.state, ProgrammeQuestionState::Open);
+    assert!(reopened.decision.is_none());
+    assert_eq!(open_count(&reopened.counts, None), 2);
+    assert_eq!(open_count(&reopened.counts, Some(PR_ID)), 1);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs[0].status, ProgrammePrStatus::WaitsYou);
+    assert_eq!(loaded.questions.len(), 2);
+    assert!(loaded.decisions.is_empty());
+}
+
+#[test]
+fn optional_question_does_not_move_pr_into_needs_answer() {
+    let (_directory, store) = open_store(false);
+    let mut optional_request = ask_request(Some(OTHER_PR_ID), 1);
+    optional_request.required = false;
+    let optional = ask_question(&store, optional_request, 10).expect("ask optional question");
+    assert_eq!(open_count(&optional.counts, Some(OTHER_PR_ID)), 1);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs[1].status, ProgrammePrStatus::NotStarted);
+    let required = ask_question(&store, ask_request(Some(OTHER_PR_ID), optional.revision), 11)
+        .expect("ask required question");
+    assert_eq!(open_count(&required.counts, Some(OTHER_PR_ID)), 2);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs[1].status, ProgrammePrStatus::WaitsYou);
+    let answered = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(OTHER_PR_ID.to_owned()),
+            question_id: required.question.id,
+            option_id: required.question.options[0].id.clone(),
+            note: None,
+            expected_revision: required.revision,
+            expected_question_hash: required.question.content_hash,
+        },
+        "reviewer",
+        12,
+    )
+    .expect("answer required question");
+    assert_eq!(open_count(&answered.counts, Some(OTHER_PR_ID)), 1);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.prs[1].status, ProgrammePrStatus::NotStarted);
+}
+
+#[test]
+fn answering_succeeds_after_a_registered_repository_directory_disappears() {
+    let (directory, store) = open_store(false);
+    let git_directory = directory.path().join("repository.git");
+    std::fs::create_dir(&git_directory).expect("git directory");
+    std::fs::write(git_directory.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+    std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
+    std::fs::create_dir(git_directory.join("objects")).expect("objects");
+    std::fs::create_dir(git_directory.join("refs")).expect("refs");
+    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir
+                .eq(git_directory.to_str().expect("git directory path")),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    drop(connection);
+    let present = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(present.prs.len(), 2);
+    assert_eq!(present.prs[0].repository_state, ProgrammeRepositoryState::Available);
+    std::fs::remove_dir_all(&git_directory).expect("remove git directory");
+    let asked = ask_question(&store, ask_request(Some(PR_ID), 1), 10).expect("ask");
+    let answered = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: Some(PR_ID.to_owned()),
+            question_id: asked.question.id,
+            option_id: asked.question.options[0].id.clone(),
+            note: None,
+            expected_revision: asked.revision,
+            expected_question_hash: asked.question.content_hash,
+        },
+        "reviewer",
+        11,
+    )
+    .expect("answer after disappearance");
+    assert_eq!(
+        answered.repository_state,
+        Some(ProgrammeRepositoryState::Unavailable {
+            reason: RepositoryUnavailableReason::Missing,
+        })
+    );
+}
+
+#[test]
+fn stale_revision_and_question_hash_refuse_without_writing() {
+    let (_directory, store) = open_store(false);
+    let asked = ask_question(&store, ask_request(Some(PR_ID), 1), 10).expect("ask");
+    let request = ProgrammeAnswerRequest {
+        programme_id: PROGRAMME_ID.to_owned(),
+        pr_id: Some(PR_ID.to_owned()),
+        question_id: asked.question.id.clone(),
+        option_id: asked.question.options[0].id.clone(),
+        note: None,
+        expected_revision: 1,
+        expected_question_hash: asked.question.content_hash.clone(),
+    };
+    assert!(matches!(
+        answer_question(&store, request.clone(), "reviewer", 11),
+        Err(Error::ProgrammeRevisionStale { .. })
+    ));
+    let mut wrong_hash = request;
+    wrong_hash.expected_revision = asked.revision;
+    wrong_hash.expected_question_hash = hash('f');
+    assert!(matches!(
+        answer_question(&store, wrong_hash, "reviewer", 11),
+        Err(Error::Programme { reason: ProgrammeRejection::StaleQuestionHash })
+    ));
+    let listed = list_questions(&store, PROGRAMME_ID, Some(PR_ID)).expect("list");
+    assert_eq!(listed.questions.len(), 1);
+    assert_eq!(listed.questions[0].state, ProgrammeQuestionState::Open);
+    assert_eq!(listed.revision, asked.revision);
+}
+
+#[test]
+fn programme_question_can_be_answered_without_a_pr() {
+    let (_directory, store) = open_store(false);
+    let asked = ask_question(&store, ask_request(None, 1), 10).expect("ask programme question");
+    let answered = answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: None,
+            question_id: asked.question.id,
+            option_id: asked.question.options[1].id.clone(),
+            note: None,
+            expected_revision: asked.revision,
+            expected_question_hash: asked.question.content_hash,
+        },
+        "reviewer",
+        11,
+    )
+    .expect("answer programme question");
+    assert_eq!(answered.question.state, ProgrammeQuestionState::Answered);
+    assert_eq!(answered.decision.expect("decision").option_id, "option-2");
+    assert_eq!(open_count(&answered.counts, None), 0);
+    assert!(answered.repository_state.is_none());
+}
+
+#[test]
+fn agent_suggestions_are_opt_in_and_accept_or_dismiss_recomputes_counts() {
+    let (_disabled_directory, disabled) = open_store(false);
+    assert!(matches!(
+        propose_agent_question(&disabled, ask_request(Some(PR_ID), 1), 10),
+        Err(Error::Programme { reason: ProgrammeRejection::AgentSuggestionsDisabled })
+    ));
+    let (_directory, store) = open_store(true);
+    let original = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    let original_hash = original.prs[0].content_hash.clone();
+    let first =
+        propose_agent_question(&store, ask_request(Some(PR_ID), 1), 10).expect("first suggestion");
+    assert_eq!(first.question.state, ProgrammeQuestionState::Suggested);
+    assert_eq!(first.pr_content_hash.as_deref(), Some(original_hash.as_str()));
+    assert_eq!(open_count(&first.counts, None), 0);
+    let second = propose_agent_question(&store, ask_request(Some(PR_ID), first.revision), 11)
+        .expect("second suggestion");
+    assert_eq!(open_count(&second.counts, None), 0);
+    let accepted = resolve_suggestion(
+        &store,
+        ProgrammeSuggestionResolutionRequest {
+            transition: ProgrammeQuestionTransitionRequest {
+                programme_id: PROGRAMME_ID.to_owned(),
+                pr_id: Some(PR_ID.to_owned()),
+                question_id: first.question.id,
+                expected_revision: second.revision,
+                expected_question_hash: first.question.content_hash,
+            },
+            resolution: ProgrammeSuggestionResolution::Accept,
+        },
+        12,
+    )
+    .expect("accept");
+    assert_eq!(accepted.question.state, ProgrammeQuestionState::Open);
+    assert_eq!(open_count(&accepted.counts, None), 1);
+    let dismissed = resolve_suggestion(
+        &store,
+        ProgrammeSuggestionResolutionRequest {
+            transition: ProgrammeQuestionTransitionRequest {
+                programme_id: PROGRAMME_ID.to_owned(),
+                pr_id: Some(PR_ID.to_owned()),
+                question_id: second.question.id,
+                expected_revision: accepted.revision,
+                expected_question_hash: second.question.content_hash,
+            },
+            resolution: ProgrammeSuggestionResolution::Dismiss,
+        },
+        13,
+    )
+    .expect("dismiss");
+    assert_eq!(dismissed.question.state, ProgrammeQuestionState::Withdrawn);
+    assert_eq!(open_count(&dismissed.counts, None), 1);
+    assert_eq!(open_count(&dismissed.counts, Some(PR_ID)), 1);
+}
+
+#[test]
+fn disabling_agent_questions_withdraws_pending_suggestions() {
+    let (_directory, store) = open_store(false);
+    let enabled = set_agent_questions_enabled(
+        &store,
+        ProgrammeAgentQuestionsRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            enabled: true,
+            expected_revision: 1,
+        },
+        10,
+    )
+    .expect("enable suggestions");
+    let suggested = propose_agent_question(&store, ask_request(Some(PR_ID), enabled.revision), 11)
+        .expect("suggest");
+    let disabled = set_agent_questions_enabled(
+        &store,
+        ProgrammeAgentQuestionsRequest {
+            programme_id: PROGRAMME_ID.to_owned(),
+            enabled: false,
+            expected_revision: suggested.revision,
+        },
+        12,
+    )
+    .expect("disable suggestions");
+    assert_eq!(disabled.questions.len(), 1);
+    assert_eq!(disabled.questions[0].state, ProgrammeQuestionState::Withdrawn);
+    assert_eq!(open_count(&disabled.counts, None), 0);
+}
+
+#[test]
+fn rule_question_is_stable_and_withdraws_when_evidence_clears() {
+    let (_directory, store) = open_store(false);
+    let first = sync_rule_question(
+        &store,
+        ProgrammeRuleObservation {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: PR_ID.to_owned(),
+            rule: ProgrammeQuestionRule::MissingReviewer,
+            evidence_id: "provider-pr-1".to_owned(),
+            active: true,
+            expected_revision: 1,
+        },
+        10,
+    )
+    .expect("rule")
+    .expect("new rule");
+    assert_eq!(open_count(&first.counts, None), 1);
+    assert!(
+        sync_rule_question(
+            &store,
+            ProgrammeRuleObservation {
+                programme_id: PROGRAMME_ID.to_owned(),
+                pr_id: PR_ID.to_owned(),
+                rule: ProgrammeQuestionRule::MissingReviewer,
+                evidence_id: "provider-pr-1".to_owned(),
+                active: true,
+                expected_revision: first.revision,
+            },
+            11,
+        )
+        .expect("rerun")
+        .is_none()
+    );
+    let withdrawn = sync_rule_question(
+        &store,
+        ProgrammeRuleObservation {
+            programme_id: PROGRAMME_ID.to_owned(),
+            pr_id: PR_ID.to_owned(),
+            rule: ProgrammeQuestionRule::MissingReviewer,
+            evidence_id: "provider-pr-1".to_owned(),
+            active: false,
+            expected_revision: first.revision,
+        },
+        12,
+    )
+    .expect("clear evidence")
+    .expect("withdraw");
+    assert_eq!(withdrawn.question.id, first.question.id);
+    assert_eq!(withdrawn.question.state, ProgrammeQuestionState::Withdrawn);
+    assert_eq!(open_count(&withdrawn.counts, None), 0);
+    let snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(snapshot.questions.len(), 1);
+    assert_eq!(question_counts(&snapshot).len(), snapshot.prs.len() + 1);
+}
+
+#[test]
+fn display_key_resolution_refuses_ambiguity() {
+    let (_directory, store) = open_store(false);
+    let mut snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(snapshot.prs.len(), 2);
+    snapshot.prs[1].key = snapshot.prs[0].key.clone();
+    let expected_revision = snapshot.programme.revision;
+    snapshot.programme.revision += 1;
+    save_programme_at_revision(&store, snapshot, expected_revision)
+        .expect("duplicate display keys remain distinct identities");
+    assert!(matches!(
+        resolve_pr_key(&store, PROGRAMME_ID, "GV-1"),
+        Err(Error::Programme { reason: ProgrammeRejection::AmbiguousPullRequestKey })
+    ));
+    assert!(matches!(
+        resolve_pr_key(&store, PROGRAMME_ID, "missing"),
+        Err(Error::Programme { reason: ProgrammeRejection::PullRequestNotFound })
+    ));
+}

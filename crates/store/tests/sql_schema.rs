@@ -18,9 +18,11 @@ use store::sql_schema::{
     mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
     microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
     pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
-    preview_settings, preview_vm_ownership, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
+    preview_settings, preview_vm_ownership, programme, programme_approval, programme_build_window,
+    programme_decision, programme_dependency, programme_group, programme_pr, programme_question,
+    programme_read_mark, provider_account, provider_account_team, provider_account_team_refresh,
+    provider_repository, pull_request, pull_request_cache_revision, pull_request_inbox_entry,
+    pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
     repository_provider_link, repository_settings, review_analysis, review_analysis_chunk,
@@ -1701,6 +1703,64 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("preview VM ownership projection");
     assert!(preview_vm_rows.is_empty());
     covered += 1;
+
+    let programme_rows = programme::table
+        .select(programme::id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme projection");
+    let group_rows = programme_group::table
+        .select(programme_group::id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme group projection");
+    let pr_rows = programme_pr::table
+        .select(programme_pr::id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme PR projection");
+    let dependency_rows = programme_dependency::table
+        .select(programme_dependency::programme_id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme dependency projection");
+    let question_rows = programme_question::table
+        .select(programme_question::id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme question projection");
+    let decision_rows = programme_decision::table
+        .select(programme_decision::question_id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme decision projection");
+    let approval_rows = programme_approval::table
+        .select(programme_approval::pr_id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme approval projection");
+    let read_mark_rows = programme_read_mark::table
+        .select(programme_read_mark::pr_id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme read mark projection");
+    let window_rows = programme_build_window::table
+        .select(programme_build_window::programme_id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("programme build window projection");
+    let projected = [
+        programme_rows,
+        group_rows,
+        pr_rows,
+        dependency_rows,
+        question_rows,
+        decision_rows,
+        approval_rows,
+        read_mark_rows,
+        window_rows,
+    ];
+    covered += projected.len();
 
     let catalogued = user_table_names(&mut connection);
     assert!(!catalogued.is_empty());

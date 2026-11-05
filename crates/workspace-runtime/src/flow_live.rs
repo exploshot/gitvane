@@ -14,9 +14,7 @@ use shared_types::agent_runtime::{
     RunFailure, RunKind, RunState, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
-use shared_types::flow::{
-    FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType,
-};
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNode, FlowNodeType};
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
@@ -1372,16 +1370,18 @@ impl LiveFlowRunner {
                 let mut run = match self.runs.get(AgentRunId::try_from(id.clone())?).await {
                     Ok(run) => run,
                     Err(error @ Error::AgentRun { reason: AgentRunError::NotFound { .. } })
-                        if retain_local_tasks
-                            && entry.node_id == current.id
-                            && current.kind == FlowNodeType::AgentsPlan
-                            && matches!(
-                                entry.state,
-                                FlowNodeState::Running | FlowNodeState::Failed
-                            ) =>
+                        if execution.definition.nodes.iter().any(|node| {
+                            node.id == entry.node_id && node.kind == FlowNodeType::AgentsPlan
+                        }) =>
                     {
                         let owner = self.store.get_flow_execution_for_run(id.clone()).await?;
-                        if !owner.is_some_and(|owner| owner.id == execution.id) {
+                        if !owner.is_some_and(|owner| {
+                            owner.id == execution.id
+                                && owner.definition == execution.definition
+                                && owner.nodes.iter().any(|node| {
+                                    node.node_id == entry.node_id && node.agent_run_ids.contains(id)
+                                })
+                        }) {
                             return Err(error);
                         }
                         continue;

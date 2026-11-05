@@ -9,6 +9,10 @@ const FLOW_TEST_TASK: &str = "Implement the local task";
 const FLOW_TEST_SESSION: &str = "01234567-89ab-cdef-0123-456789abcdef";
 const FLOW_TEST_PAGE_LIMIT: u32 = 32;
 const FLOW_TEST_TERMINAL_STATES: usize = 5;
+const FLOW_TEST_PLAN_NODE: &str = "plan";
+const FLOW_TEST_PLANNER_ATTEMPTS: usize = 2;
+const FLOW_TEST_SURVIVING_RUNS: usize = 2;
+const FLOW_TEST_REVISION_INCREMENT: u64 = 1;
 
 struct LinkedPlannerRunner {
     run_id: AgentRunId,
@@ -68,6 +72,9 @@ impl FlowNodeRunner for SettlingPlannerRunner {
         execution: &'a mut FlowExecution,
         progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        if node.kind == FlowNodeType::DeliveryCleanup {
+            return self.live.execute(node, execution, progress);
+        }
         self.planner.execute(node, execution, progress)
     }
 
@@ -203,6 +210,295 @@ async fn seed_run(fixture: &Fixture, requested: AgentRunRequest, paused: bool) -
 
 async fn seed_idle(fixture: &Fixture) -> AgentRun {
     seed_run(fixture, request(&fixture.path), false).await
+}
+
+fn planner_ids(execution: &FlowExecution) -> &[String] {
+    assert!(!execution.nodes.is_empty());
+    let planner = execution
+        .nodes
+        .iter()
+        .find(|node| node.node_id == FLOW_TEST_PLAN_NODE)
+        .expect("planner node");
+    assert!(!planner.agent_run_ids.is_empty());
+    &planner.agent_run_ids
+}
+
+async fn interrupted_planner(fixture: &Fixture) -> (FlowExecution, AgentRunId) {
+    let run_id = AgentRunId::generate().expect("unsubmitted planner ID");
+    let registered = Arc::new(Notify::new());
+    let service = Arc::new(FlowService::new(
+        Arc::clone(&fixture.store),
+        Arc::new(PendingPlannerRunner {
+            run_id,
+            registered: Arc::clone(&registered),
+            live: LiveFlowRunner::new(
+                Arc::new(fixture.services.clone()),
+                Arc::clone(&fixture.store),
+                None,
+            ),
+        }),
+    ));
+    let starting = {
+        let service = Arc::clone(&service);
+        let package = flow_package(fixture);
+        tokio::spawn(async move {
+            service
+                .start(
+                    workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+                    workspace_runtime::flows::BUILTIN_FLOW_VERSION,
+                    package,
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, registered.notified())
+        .await
+        .expect("planner registration deadline");
+    let running = fixture
+        .store
+        .get_flow_execution_for_run(run_id.to_hex())
+        .await
+        .expect("registered planner lookup")
+        .expect("registered planner owner");
+    assert_eq!(running.state, FlowExecutionState::Running);
+    assert_eq!(planner_ids(&running), [run_id.to_hex()]);
+    starting.abort();
+    assert!(
+        tokio::time::timeout(TEST_OPERATION_DEADLINE, starting)
+            .await
+            .expect("crashed driver deadline")
+            .expect_err("driver aborted before submission")
+            .is_cancelled()
+    );
+    drop(service);
+    let restarted = FlowService::new(
+        Arc::clone(&fixture.store),
+        Arc::new(LiveFlowRunner::new(
+            Arc::new(fixture.services.clone()),
+            Arc::clone(&fixture.store),
+            None,
+        )),
+    );
+    let interrupted = restarted.get(running.id).await.expect("reconcile crashed flow");
+    assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
+    assert_eq!(planner_ids(&interrupted), [run_id.to_hex()]);
+    assert_eq!(restarted.get(interrupted.id.clone()).await.expect("reconcile again"), interrupted);
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { run_id: missing } })
+            if missing == run_id.to_hex()
+    ));
+    (interrupted, run_id)
+}
+
+async fn resume_planner(
+    fixture: &Fixture,
+    interrupted: FlowExecution,
+    missing: AgentRunId,
+    idle: AgentRun,
+) -> (FlowService, FlowExecution, AgentRun) {
+    let service = FlowService::new(
+        Arc::clone(&fixture.store),
+        Arc::new(SettlingPlannerRunner {
+            planner: LinkedPlannerRunner {
+                run_id: idle.run_id,
+                fail_plan: false,
+                fail_integration: false,
+            },
+            live: LiveFlowRunner::new(
+                Arc::new(fixture.services.clone()),
+                Arc::clone(&fixture.store),
+                None,
+            ),
+        }),
+    );
+    let review = service
+        .resume(interrupted.id, interrupted.revision)
+        .await
+        .expect("resume interrupted planner");
+    assert_eq!(review.state, FlowExecutionState::WaitingReview);
+    let registered = planner_ids(&review);
+    assert!(registered.len() >= FLOW_TEST_PLANNER_ATTEMPTS);
+    assert_eq!(registered, [missing.to_hex(), idle.run_id.to_hex()]);
+    assert_eq!(fixture.services.get(idle.run_id).await.expect("resumed planner"), idle);
+    (service, review, idle)
+}
+
+async fn delivery_fixture() -> Fixture {
+    let source = idle_author_flow(true).await;
+    Fixture {
+        _scratch: source._scratch,
+        path: PathBuf::from(source.repository_path),
+        scope: source._scope,
+        services: source.services.as_ref().clone(),
+        scheduler: source._scheduler,
+        store: source.store,
+    }
+}
+
+async fn submit_idle_planner(fixture: &Fixture) -> AgentRun {
+    let mut submitted = request(&fixture.path);
+    submitted.required_isolation = IsolationClass::MicroVm;
+    submitted.input = submitted
+        .input
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("planner model"));
+    let started = fixture.services.submit(submitted).await.expect("submit planner");
+    wait_for_state(&fixture.services, started.run_id, RunState::Idle).await
+}
+
+#[tokio::test]
+async fn crashed_planner_registration_resumes_through_delivery_cleanup() {
+    let fixture = delivery_fixture().await;
+    let unrelated = submit_idle_planner(&fixture).await;
+    let (interrupted, missing) = interrupted_planner(&fixture).await;
+    let idle = submit_idle_planner(&fixture).await;
+    let (service, review, idle) = resume_planner(&fixture, interrupted, missing, idle).await;
+    let delivery = service.approve(review.id, review.revision).await.expect("delivery checkpoint");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    let completed = service.approve(delivery.id, delivery.revision).await.expect("deliver flow");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    let registered = planner_ids(&completed);
+    assert!(registered.len() >= FLOW_TEST_PLANNER_ATTEMPTS);
+    assert_eq!(registered, [missing.to_hex(), idle.run_id.to_hex()]);
+    let cleaned = fixture.store.get_agent_run(idle.run_id).await.expect("cleaned planner");
+    assert_eq!(cleaned.run.state, RunState::Cancelled);
+    assert_eq!(cleaned.run.disposition, WorktreeDisposition::Removed);
+    assert!(!Path::new(idle.worktree_path.as_deref().expect("planner worktree")).exists());
+    let live =
+        LiveFlowRunner::new(Arc::new(fixture.services.clone()), Arc::clone(&fixture.store), None);
+    live.cleanup_stopped(&completed).await.expect("repeat cleanup");
+    let report = fixture.services.reconcile().await.expect("reconcile after delivery");
+    assert!(report.examined > 0);
+    assert_eq!(fixture.store.get_agent_run(idle.run_id).await.expect("stable planner"), cleaned);
+    let page = fixture
+        .services
+        .list(
+            fixture.path.to_str().expect("repository path").to_owned(),
+            None,
+            FLOW_TEST_PAGE_LIMIT,
+        )
+        .await
+        .expect("runs after delivery");
+    assert!(page.rows().len() >= FLOW_TEST_SURVIVING_RUNS);
+    assert_eq!(fixture.services.get(unrelated.run_id).await.expect("unrelated run"), unrelated);
+    assert_eq!(service.get(completed.id.clone()).await.expect("completed flow"), completed);
+    eprintln!(
+        "flow={} unsubmitted={} resumed={} unrelated={} before=Interrupted after=Completed child=Cancelled disposition=Removed",
+        completed.id, missing, idle.run_id, unrelated.run_id
+    );
+}
+
+#[tokio::test]
+async fn crashed_planner_registration_can_stop_after_restart() {
+    let fixture = fixture().await;
+    let (interrupted, missing) = interrupted_planner(&fixture).await;
+    let service = FlowService::new(
+        Arc::clone(&fixture.store),
+        Arc::new(LiveFlowRunner::new(
+            Arc::new(fixture.services.clone()),
+            Arc::clone(&fixture.store),
+            None,
+        )),
+    );
+    let stopped = service.stop(interrupted.id, interrupted.revision).await.expect("stop planner");
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    assert_eq!(planner_ids(&stopped), [missing.to_hex()]);
+    assert_eq!(service.get(stopped.id.clone()).await.expect("persisted stop"), stopped);
+    eprintln!("flow={} unsubmitted={} before=Interrupted after=Stopped", stopped.id, missing);
+}
+
+#[tokio::test]
+async fn crashed_planner_registration_can_stop_after_resume() {
+    let fixture = fixture().await;
+    let unrelated = seed_idle(&fixture).await;
+    let (interrupted, missing) = interrupted_planner(&fixture).await;
+    let idle = seed_idle(&fixture).await;
+    let (service, review, idle) = resume_planner(&fixture, interrupted, missing, idle).await;
+    let stopped = service.stop(review.id, review.revision).await.expect("stop resumed flow");
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    let retired = fixture.services.get(idle.run_id).await.expect("retired planner");
+    assert_retired(&idle, &retired);
+    assert_eq!(fixture.services.get(unrelated.run_id).await.expect("unrelated run"), unrelated);
+    assert_eq!(service.get(stopped.id.clone()).await.expect("persisted stop"), stopped);
+    eprintln!(
+        "flow={} unsubmitted={} resumed={} unrelated={} before=WaitingReview after=Stopped child=Failed disposition=RetainedUnknown",
+        stopped.id, missing, idle.run_id, unrelated.run_id
+    );
+}
+
+async fn assert_missing_cleanup(
+    live: &LiveFlowRunner,
+    execution: &FlowExecution,
+    missing: AgentRunId,
+) {
+    assert!(!execution.nodes.is_empty());
+    assert!(matches!(
+        live.cleanup_stopped(execution).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { run_id } })
+            if run_id == missing.to_hex()
+    ));
+}
+
+#[tokio::test]
+async fn cleanup_accepts_only_durably_owned_planner_registrations() {
+    let fixture = fixture().await;
+    let missing = AgentRunId::generate().expect("registered planner ID");
+    let mut review = linked_review(&fixture, missing).await;
+    let live =
+        LiveFlowRunner::new(Arc::new(fixture.services.clone()), Arc::clone(&fixture.store), None);
+    live.cleanup_stopped(&review).await.expect("registered planner has no worktree to clean");
+    let unregistered = AgentRunId::generate().expect("unregistered planner ID");
+    let mut unowned = review.clone();
+    unowned
+        .nodes
+        .iter_mut()
+        .find(|node| node.node_id == FLOW_TEST_PLAN_NODE)
+        .expect("planner node")
+        .agent_run_ids = vec![unregistered.to_hex()];
+    assert_missing_cleanup(&live, &unowned, unregistered).await;
+    let foreign = AgentRunId::generate().expect("foreign planner ID");
+    let foreign_review = linked_review(&fixture, foreign).await;
+    unowned.id = foreign_review.id;
+    unowned
+        .nodes
+        .iter_mut()
+        .find(|node| node.node_id == FLOW_TEST_PLAN_NODE)
+        .expect("planner node")
+        .agent_run_ids = vec![missing.to_hex()];
+    assert_missing_cleanup(&live, &unowned, missing).await;
+    let nonplanner = AgentRunId::generate().expect("nonplanner run ID");
+    assert!(!review.definition.nodes.is_empty());
+    let author_node = review
+        .definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == FlowNodeType::AgentsRun)
+        .expect("author definition")
+        .id
+        .clone();
+    review
+        .nodes
+        .iter_mut()
+        .find(|node| node.node_id == author_node)
+        .expect("author node")
+        .agent_run_ids
+        .push(nonplanner.to_hex());
+    let revision = review.revision;
+    review.revision += FLOW_TEST_REVISION_INCREMENT;
+    let review = fixture.store.update_flow_execution(review, revision).await.expect("author link");
+    assert_missing_cleanup(&live, &review, nonplanner).await;
+    let mut moved = review.clone();
+    moved
+        .nodes
+        .iter_mut()
+        .find(|node| node.node_id == FLOW_TEST_PLAN_NODE)
+        .expect("planner node")
+        .agent_run_ids = vec![nonplanner.to_hex()];
+    assert_missing_cleanup(&live, &moved, nonplanner).await;
+    assert_eq!(
+        fixture.store.get_flow_execution(review.id.clone()).await.expect("stable flow"),
+        review
+    );
 }
 
 async fn linked_review(fixture: &Fixture, run_id: AgentRunId) -> FlowExecution {

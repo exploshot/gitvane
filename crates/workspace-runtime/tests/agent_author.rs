@@ -14,8 +14,9 @@ use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
 use workspace_runtime::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishGit,
-    AuthorPublishOutcome, AuthorPublishRefusal, author_artifact, prepare_author_worktree,
-    publish_author_artifact, publish_author_artifact_with_git, publish_author_run,
+    AuthorPublishOutcome, AuthorPublishRefusal, PROGRAMME_AUTHOR_PREFIX, author_artifact,
+    prepare_author_worktree, publish_author_artifact, publish_author_artifact_with_git,
+    publish_author_run,
 };
 
 const REPOSITORY: &str = "/repository";
@@ -263,6 +264,30 @@ fn new_author_run_positions_from_chosen_base_and_exposes_committed_head() {
             .expect("completed run yields artifact");
     assert!(matches!(artifact, AuthorArtifact::New { base_oid, head_oid, .. }
         if base_oid == BASE && head_oid == NEXT_REVISION));
+}
+
+#[test]
+fn programme_author_artifact_keeps_the_bound_identity_before_publication() {
+    let git = FakeGit::new();
+    let task_ref = format!("{PROGRAMME_AUTHOR_PREFIX}{ID}:{BASE}:Review");
+    prepare_author_worktree(REPOSITORY, &identity(), &task_ref, &git).expect("position");
+    assert_eq!(git.positioned.borrow().as_deref(), Some(BASE));
+    let artifact = author_artifact(REPOSITORY, &record(task_ref, RunState::Completed), &git)
+        .expect("bound artifact");
+    assert!(matches!(artifact, AuthorArtifact::New { id, base_oid, head_oid, .. }
+        if id == ID && base_oid == BASE && head_oid == NEXT_REVISION));
+    assert!(
+        author_artifact(
+            REPOSITORY,
+            &record(
+                format!("{PROGRAMME_AUTHOR_PREFIX}../outside:{BASE}:Review"),
+                RunState::Completed
+            ),
+            &git
+        )
+        .is_err()
+    );
+    assert_eq!(git.head_reads.get(), 1);
 }
 
 #[test]

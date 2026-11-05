@@ -8,6 +8,7 @@ use shared_types::{
     TrackerIssueListOutcome, TrackerIssueOutcome,
 };
 use tauri::State;
+use workspace_runtime::issue_previews::{TrackerPreviewOperation, TrackerPreviewResult};
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
@@ -274,6 +275,30 @@ pub async fn remove_issue_tracker_binding(
     .await
 }
 
+async fn execute_preview_operation(
+    service: &TrackerService,
+    mut operation: TrackerPreviewOperation,
+) -> Result<TrackerPreviewResult, IpcError> {
+    match &mut operation {
+        TrackerPreviewOperation::Lookup { repo_path, .. }
+        | TrackerPreviewOperation::Refresh { repo_path, .. }
+        | TrackerPreviewOperation::Warm { repo_path, .. } => {
+            *repo_path = run_repository_workdir_operation(
+                repo_path.clone(),
+                GitOperationKind::Read,
+                |canonical| {
+                    canonical.into_os_string().into_string().map_err(|_| Error::Validation {
+                        reason: ISSUE_TRACKER_REPOSITORY_PATH_INVALID.to_owned(),
+                    })
+                },
+            )
+            .await?;
+        }
+        TrackerPreviewOperation::Cancel { .. } => {}
+    }
+    gitvane_core::issue_previews::execute(service, operation, admitted_bindings).await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_issue_tracker_preview(
@@ -282,14 +307,13 @@ pub async fn get_issue_tracker_preview(
     issue_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerIssueOutcome, IpcError> {
-    gitvane_core::issue_trackers::preview_admitted(
+    execute_preview_operation(
         &service,
-        repo_path,
-        connection_id,
-        issue_id,
-        admitted_bindings,
+        TrackerPreviewOperation::Lookup { repo_path, connection_id, issue_id, request_id: None },
     )
-    .await
+    .await?
+    .into_preview()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -299,17 +323,20 @@ pub async fn get_cancellable_issue_tracker_preview(
     connection_id: String,
     issue_id: String,
     request_id: String,
+    refresh: Option<bool>,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerIssueOutcome, IpcError> {
-    gitvane_core::issue_trackers::preview_request_admitted(
-        &service,
-        repo_path,
-        connection_id,
-        issue_id,
-        request_id,
-        admitted_bindings,
-    )
-    .await
+    let operation = if refresh == Some(true) {
+        TrackerPreviewOperation::Refresh { repo_path, connection_id, issue_id, request_id }
+    } else {
+        TrackerPreviewOperation::Lookup {
+            repo_path,
+            connection_id,
+            issue_id,
+            request_id: Some(request_id),
+        }
+    };
+    execute_preview_operation(&service, operation).await?.into_preview().map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -320,25 +347,26 @@ pub async fn warm_issue_tracker_previews(
     issue_ids: Vec<String>,
     request_id: String,
     service: State<'_, Arc<TrackerService>>,
-) -> Result<usize, IpcError> {
-    gitvane_core::issue_trackers::warm_previews_admitted(
+) -> Result<Vec<TrackerIssueOutcome>, IpcError> {
+    execute_preview_operation(
         &service,
-        repo_path,
-        connection_id,
-        issue_ids,
-        request_id,
-        admitted_bindings,
+        TrackerPreviewOperation::Warm { repo_path, connection_id, issue_ids, request_id },
     )
-    .await
+    .await?
+    .into_warmed()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn cancel_issue_tracker_preview(
+pub async fn cancel_issue_tracker_preview(
     request_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<(), IpcError> {
-    service.cancel_preview_request(&request_id).map_err(IpcError::from)
+    execute_preview_operation(&service, TrackerPreviewOperation::Cancel { request_id })
+        .await?
+        .into_cancelled()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

@@ -60,6 +60,14 @@ pub enum IpcErrorCode {
     FlowExecutionChanged,
     FlowExecutionUnavailable,
     FlowAgentRunFailed,
+    ProgrammeStale,
+    ProgrammeQuestionsOpen,
+    ProgrammeApprovalRequired,
+    ProgrammeBuildBlocked,
+    ProgrammeAlreadyMerged,
+    ProgrammeRepositoryUnavailable,
+    ProgrammeBuildUnavailable,
+    ProgrammeTimestampUnavailable,
     AgentBusUnknownPrincipal,
     AgentBusUnknownThread,
     AgentBusGrantDenied,
@@ -345,7 +353,12 @@ pub enum IpcErrorCode {
 
 impl IpcErrorCode {
     pub fn is_repository_loss(self) -> bool {
-        matches!(self, Self::RepositoryPathUnavailable | Self::RepositoryNotFound)
+        matches!(
+            self,
+            Self::RepositoryPathUnavailable
+                | Self::RepositoryNotFound
+                | Self::ProgrammeRepositoryUnavailable
+        )
     }
 }
 
@@ -454,7 +467,7 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentLayerUnavailable } => AgentEnvironmentLayerUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRestoreUnavailable } => AgentEnvironmentRestoreUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentOverlayUnavailable } => AgentEnvironmentOverlayUnavailable,
-    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest { .. } } => AgentRunInvalidRequest,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequestField { .. } } => AgentRunInvalidRequestField,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::ModelRequired } => AgentRunModelRequired,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,
@@ -530,6 +543,17 @@ define_ipc_error_codes! {
     shared_errors::Error::FeedbackSnapshotFailed { .. } => FeedbackSnapshotFailed,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::NotFound } => ProgrammeNotFound,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::PullRequestNotFound } => ProgrammePrNotFound,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::StaleRevision } => ProgrammeRevisionStale,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::Stale } => ProgrammeStale,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::QuestionsOpen } => ProgrammeQuestionsOpen,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::ApprovalRequired } => ProgrammeApprovalRequired,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::BuildBlocked } => ProgrammeBuildBlocked,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::CrossRepositoryStack } => ProgrammeCrossRepositoryStack,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::InvalidDependency } => ProgrammeInvalidDependency,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::AlreadyMerged } => ProgrammeAlreadyMerged,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::RepositoryUnavailable } => ProgrammeRepositoryUnavailable,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::BuildUnavailable } => ProgrammeBuildUnavailable,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::TimestampUnavailable } => ProgrammeTimestampUnavailable,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::AmbiguousPullRequestKey } => ProgrammePrKeyAmbiguous,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::QuestionNotFound } => ProgrammeQuestionNotFound,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::StaleQuestionHash } => ProgrammeStaleQuestionHash,
@@ -540,8 +564,6 @@ define_ipc_error_codes! {
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::DuplicateQuestion } => ProgrammeDuplicateQuestion,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::RandomUnavailable } => ProgrammeRandomUnavailable,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::InvalidClock } => ProgrammeInvalidClock,
-    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::CrossRepositoryStack } => ProgrammeCrossRepositoryStack,
-    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::InvalidDependency } => ProgrammeInvalidDependency,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::DependencyCycle } => ProgrammeDependencyCycle,
     shared_errors::Error::Validation { .. } => Validation,
     shared_errors::Error::PreviewDraftStale => PreviewDraftStale,
@@ -777,6 +799,7 @@ impl IpcError {
             self.code,
             IpcErrorCode::RepositoryNotFound
                 | IpcErrorCode::RepositoryPathUnavailable
+                | IpcErrorCode::ProgrammeRepositoryUnavailable
                 | IpcErrorCode::AgentEnvironmentRepositoryUnavailable
         )
     }

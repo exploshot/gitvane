@@ -22,7 +22,6 @@ use store::guest_layer_cache::{GUEST_DISK_FILE_MODE, guest_disk_is_read_only};
 use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
-const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 #[cfg(target_os = "macos")]
 const STAT_BLOCK_BYTES: u64 = 512;
@@ -107,7 +106,7 @@ pub struct ScratchQuota(u64);
 
 impl ScratchQuota {
     pub fn new(bytes: u64) -> Result<Self> {
-        if bytes == 0 || bytes > MAX_SCRATCH_BYTES {
+        if bytes == 0 || bytes > super::backend::MAX_GUEST_DISK_BYTES {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit));
         }
         Ok(Self(bytes))

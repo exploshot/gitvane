@@ -2,7 +2,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use providers::credential_store::{CREDENTIAL_STORE_DEADLINE, read_with, retry_all};
+use providers::contract::auth::ApiToken;
+use providers::credential_store::{
+    CREDENTIAL_STORE_DEADLINE, Keychain, delete_with, mutation_revision, read_fresh_with,
+    read_with, retry_all, write_guarded_with, write_with,
+};
+use providers::issue_tracker::ValidatedTrackerConnection;
+use providers::jira::{JiraCredential, OsJiraCredentialStore};
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 
 const SERVICE: &str = "credential-store-test";
@@ -249,4 +255,168 @@ fn inaccessible_storage_is_named_locked() {
         Err(keyring::Error::NoStorageAccess(Box::new(failure)))
     }));
     assert_eq!(reason, CredentialStoreUnavailableReason::Locked);
+}
+
+#[derive(Default)]
+struct RevisionKeychain {
+    bytes: Mutex<Option<Vec<u8>>>,
+    reads: AtomicUsize,
+    mutations: AtomicUsize,
+    release: Option<Mutex<mpsc::Receiver<()>>>,
+    started: Option<mpsc::Sender<()>>,
+    fail: bool,
+}
+
+impl RevisionKeychain {
+    fn mutate(&self, bytes: Option<Vec<u8>>) -> std::result::Result<(), keyring::Error> {
+        self.mutations.fetch_add(1, Ordering::SeqCst);
+        if let Some(started) = &self.started {
+            started.send(()).expect("mutation started");
+        }
+        if let Some(release) = &self.release {
+            release.lock().expect("release lock").recv().expect("release mutation");
+        }
+        if self.fail {
+            return Err(keyring::Error::NoEntry);
+        }
+        *self.bytes.lock().expect("credential bytes") = bytes;
+        Ok(())
+    }
+}
+
+impl Keychain for RevisionKeychain {
+    fn read(&self, _: &str, _: &str) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        Ok(self.bytes.lock().expect("credential bytes").clone())
+    }
+
+    fn write(&self, _: &str, _: &str, bytes: &[u8]) -> std::result::Result<(), keyring::Error> {
+        self.mutate(Some(bytes.to_vec()))
+    }
+
+    fn delete(&self, _: &str, _: &str) -> std::result::Result<(), keyring::Error> {
+        self.mutate(None)
+    }
+}
+
+#[test]
+fn credential_mutation_revision_changes_only_for_writes_and_deletes() {
+    const ACCOUNT: &str = "mutation-revision-stable";
+    let keychain = Arc::new(RevisionKeychain::default());
+    let initial = mutation_revision(SERVICE, ACCOUNT).expect("initial revision");
+    assert!(initial.is_some());
+    assert_eq!(read_fresh_with(SERVICE, ACCOUNT, keychain.clone()).expect("first read"), None);
+    assert_eq!(mutation_revision(SERVICE, ACCOUNT).expect("read revision"), initial);
+    write_with(SERVICE, ACCOUNT, &[1], keychain.clone()).expect("write credential");
+    let written = mutation_revision(SERVICE, ACCOUNT).expect("write revision");
+    assert!(written > initial);
+    assert_eq!(
+        read_fresh_with(SERVICE, ACCOUNT, keychain.clone()).expect("second read"),
+        Some(vec![1])
+    );
+    assert_eq!(mutation_revision(SERVICE, ACCOUNT).expect("second read revision"), written);
+    delete_with(SERVICE, ACCOUNT, keychain.clone()).expect("delete credential");
+    assert!(mutation_revision(SERVICE, ACCOUNT).expect("delete revision") > written);
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 2);
+    assert_eq!(keychain.mutations.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn timed_out_mutation_keeps_revision_unavailable_until_worker_finishes() {
+    let _serial = RETRY_TESTS.lock().unwrap();
+    const ACCOUNT: &str = "mutation-revision-timeout";
+    let (release, held) = mpsc::channel();
+    let (started, entered) = mpsc::channel();
+    let keychain = Arc::new(RevisionKeychain {
+        release: Some(Mutex::new(held)),
+        started: Some(started),
+        ..Default::default()
+    });
+    let initial = mutation_revision(SERVICE, ACCOUNT).expect("initial revision");
+    assert!(initial.is_some());
+    let guard = Arc::new(());
+    let held_guard = Arc::downgrade(&guard);
+    assert!(matches!(
+        write_guarded_with(SERVICE, ACCOUNT, &[1], keychain.clone(), guard),
+        Err(Error::CredentialStoreUnavailable {
+            reason: CredentialStoreUnavailableReason::PromptPending
+        })
+    ));
+    entered.recv_timeout(WAIT_MARGIN).expect("mutation entered");
+    assert!(held_guard.upgrade().is_some());
+    assert_eq!(mutation_revision(SERVICE, ACCOUNT).expect("pending revision"), None);
+    retry_all().expect("retry timed-out mutation");
+    assert_eq!(mutation_revision(SERVICE, ACCOUNT).expect("retried revision"), None);
+    assert!(read_fresh_with(SERVICE, ACCOUNT, keychain.clone()).is_err());
+    assert!(delete_with(SERVICE, ACCOUNT, keychain.clone()).is_err());
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0);
+    assert_eq!(keychain.mutations.load(Ordering::SeqCst), 1);
+    release.send(()).expect("release mutation");
+    let deadline = Instant::now() + CREDENTIAL_STORE_DEADLINE + WAIT_MARGIN;
+    loop {
+        let current = mutation_revision(SERVICE, ACCOUNT).expect("completed revision");
+        if current.is_some() {
+            assert!(current > initial);
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    assert!(held_guard.upgrade().is_none());
+    retry_all().expect("retry completed mutation");
+    assert_eq!(
+        read_fresh_with(SERVICE, ACCOUNT, keychain.clone()).expect("read written value"),
+        Some(vec![1])
+    );
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn failed_mutations_advance_revision_without_keychain_reads() {
+    let _serial = RETRY_TESTS.lock().unwrap();
+    const ACCOUNT: &str = "mutation-revision-failure";
+    let keychain = Arc::new(RevisionKeychain { fail: true, ..Default::default() });
+    let initial = mutation_revision(SERVICE, ACCOUNT).expect("initial revision");
+    assert!(initial.is_some());
+    assert!(write_with(SERVICE, ACCOUNT, &[1], keychain.clone()).is_err());
+    let failed_write = mutation_revision(SERVICE, ACCOUNT).expect("failed write revision");
+    assert!(failed_write > initial);
+    retry_all().expect("retry failed write");
+    assert!(delete_with(SERVICE, ACCOUNT, keychain.clone()).is_err());
+    assert!(mutation_revision(SERVICE, ACCOUNT).expect("failed delete revision") > failed_write);
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0);
+    assert_eq!(keychain.mutations.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn jira_peer_mutations_change_revision_without_keychain_reads() {
+    let keychain = Arc::new(RevisionKeychain::default());
+    let primary = OsJiraCredentialStore::with_keychain(keychain.clone());
+    let peer = OsJiraCredentialStore::with_keychain(keychain.clone());
+    let connection = ValidatedTrackerConnection::new(&shared_types::TrackerConnection {
+        connection_id: "jira-peer-mutation-revision".into(),
+        base_url: "https://mutation-revision.atlassian.net/".into(),
+        label: "Mutation revision".into(),
+        source: shared_types::TrackerSource::Jira,
+    })
+    .expect("validated connection");
+    let initial = primary.mutation_revision(&connection).expect("initial revision");
+    assert!(initial.is_some());
+    peer.save(
+        &connection,
+        &JiraCredential::new(
+            "fixture@example.com",
+            ApiToken::new("fixture-token").expect("fixture token"),
+        )
+        .expect("fixture credential"),
+    )
+    .expect("save peer credential");
+    let saved = primary.mutation_revision(&connection).expect("saved revision");
+    assert!(saved > initial);
+    assert!(primary.load(&connection).expect("read saved credential").is_some());
+    assert_eq!(primary.mutation_revision(&connection).expect("read revision"), saved);
+    peer.disconnect(&connection).expect("delete peer credential");
+    assert!(primary.mutation_revision(&connection).expect("deleted revision") > saved);
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 1);
+    assert_eq!(keychain.mutations.load(Ordering::SeqCst), 2);
 }

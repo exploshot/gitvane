@@ -5,13 +5,19 @@ import { computed, inject, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { issueReferences } from '@/composables/issueReferences'
 import type { IssueReference } from '@/composables/issueReferences'
+import type { IssueHoverScope } from '@/composables/useIssueHovercard'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
-const props = withDefaults(defineProps<{ text: string; reference?: IssueReference; pillTabindex?: number }>(), { pillTabindex: 0 })
+const props = withDefaults(defineProps<{ text: string; reference?: IssueReference; pillTabindex?: number; scope?: IssueHoverScope | null }>(), { pillTabindex: 0 })
 const root = ref<HTMLElement | null>(null)
 const hover = inject(ISSUE_HOVER_CONTEXT, null)
-const references = computed(() => hover === null ? [] : props.reference === undefined
-  ? issueReferences(props.text, hover.bindings.value, hover.provider.value)
-  : [{ ...props.reference, start: 0, end: props.text.length }])
+const references = computed(() => {
+  const scope = props.scope
+  if (hover === null || scope === null) return []
+  const parsed = props.reference === undefined
+    ? issueReferences(props.text, scope?.bindings ?? hover.bindings.value, scope === undefined ? hover.provider.value : scope.provider)
+    : [{ ...props.reference, start: 0, end: props.text.length }]
+  return parsed.map(reference => ({ ...reference, scope }))
+})
 const owner = Symbol('issue-text')
 watch([references, root], async ([value, element]) => {
   await nextTick()
@@ -20,7 +26,7 @@ watch([references, root], async ([value, element]) => {
 }, { immediate: true, flush: 'post' })
 onScopeDispose(() => hover?.register?.(owner, null))
 const parts = computed(() => {
-  const result: { text: string; reference?: IssueReference }[] = []
+  const result: { text: string; reference?: IssueReference & { scope?: IssueHoverScope } }[] = []
   let offset = 0
   for (const reference of references.value) {
     result.push({ text: props.text.slice(offset, reference.start) }, { text: props.text.slice(reference.start, reference.end), reference })

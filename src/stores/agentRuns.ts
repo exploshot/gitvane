@@ -27,7 +27,7 @@ function publishRunFailure(run: AgentRun): void {
   }
   messages.add({ key: `agent-run:${run.runId}`,
     identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
-    failure: { kind: 'agent-run', code: agentRunFailureCode(run.failure) ?? AGENT_RUN_COPY.runFailed },
+    failure: { kind: 'agent-run', code: agentRunFailureCode(run.failure) ?? undefined },
     source: AGENT_RUN_COPY.runFailed, text: message })
 }
 

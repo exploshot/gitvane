@@ -95,6 +95,8 @@ pub enum MutationOperation {
     ContinueMerge {
         expected: shared_types::MergeRecoveryToken,
         #[serde(default)]
+        resolution_paths: Vec<String>,
+        #[serde(default)]
         cleanup: bool,
     },
     AbortMerge {
@@ -971,7 +973,7 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::StartMerge(outcome))
         }
-        MutationOperation::ContinueMerge { expected, cleanup } => {
+        MutationOperation::ContinueMerge { expected, resolution_paths, cleanup } => {
             let candidate = match git_engine::read_merge_cleanup_record(path)? {
                 Some(candidate) => Some(candidate),
                 None if cleanup => Some(git_engine::merge_cleanup_candidate(path)?),
@@ -980,6 +982,7 @@ fn dispatch_mutation(
             let mut outcome = git_engine::resume_merge(
                 path,
                 &expected,
+                &resolution_paths,
                 environment,
                 crate::repository_settings::policy_at(path)?,
             )?;

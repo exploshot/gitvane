@@ -17,7 +17,7 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const STORE_SCHEMA_PATH = 'crates/store/src/schema.rs'
-const QA_REGISTERED_COMMAND_COUNT = 435
+const QA_REGISTERED_COMMAND_COUNT = 438
 const QA_INSIGHT_COMMAND_COUNT = 9
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'
@@ -136,8 +136,10 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     })
   })
 
-  it('covers programme_show with a typed unavailable result without QA state', async () => {
-    const command = 'programme_show'
+  it.each([
+    'programme_show', 'put_local_check_definition',
+    'list_local_check_definitions', 'remove_local_check_definition',
+  ])('covers %s with a typed unavailable result without QA state', async command => {
     expect(registeredCommands()).toContain(command)
     expect(Object.hasOwn(fixtures, command)).toBe(true)
     await expect(internals.invoke(command)).rejects.toMatchObject({

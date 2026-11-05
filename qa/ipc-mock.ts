@@ -976,6 +976,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_local_review_threads: (): LocalReviewThreadListOutcome => ({
     kind: 'listed', result: { revisionOid: LOCAL_PULL_REQUEST_RECORD.revision_oid, threads: [] },
   }),
+  put_local_check_definition: unavailableQaCommand,
+  list_local_check_definitions: unavailableQaCommand,
+  remove_local_check_definition: unavailableQaCommand,
   run_local_checks: (): RunLocalChecksOutcome => ({
     kind: 'Refused', data: { reason: { kind: 'NotOpen' } },
   }),

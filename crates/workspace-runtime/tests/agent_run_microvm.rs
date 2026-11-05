@@ -177,6 +177,10 @@ impl Write for ProbeStream {
 
 #[cfg(target_os = "linux")]
 impl VmStream for ProbeStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

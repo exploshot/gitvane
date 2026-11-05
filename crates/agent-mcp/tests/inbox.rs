@@ -71,6 +71,10 @@ impl RelayChannel for GuestChannel {
         self.outgoing.lock().await.push(value);
         Ok(())
     }
+
+    fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 struct GuestAuthority;

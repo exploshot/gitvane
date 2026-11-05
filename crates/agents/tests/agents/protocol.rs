@@ -163,11 +163,11 @@ fn truncated_and_trailing_frame_bytes_are_refused() {
 }
 
 #[test]
-fn unknown_version_is_refused() {
-    let mut bytes =
-        frame(GuestChannel::Control, b"hello").encode(FrameLimits::default()).expect("encode");
+fn unknown_version_is_refused() -> shared_errors::Result<()> {
+    let mut bytes = frame(GuestChannel::Control, b"hello").encode(FrameLimits::default())?;
     bytes[VERSION_OFFSET] = PROTOCOL_VERSION + 1;
-    assert_stream_refusal(GuestFrame::decode(&bytes, FrameLimits::default()));
+    assert_version_skew(GuestFrame::decode(&bytes, FrameLimits::default()), MicroVmStage::Stream);
+    Ok(())
 }
 
 #[test]
@@ -201,16 +201,8 @@ fn handshake_accepts_matching_session_nonce_and_manifest() {
 }
 
 #[test]
-fn handshake_rejects_wrong_version_session_nonce_and_manifest() {
+fn handshake_rejects_wrong_session_nonce_and_manifest() {
     let proof = handshake();
-    let mut wrong_version = proof.clone();
-    wrong_version.version = PROTOCOL_VERSION + 1;
-    assert_handshake_refusal(
-        &wrong_version,
-        &proof.session_id,
-        &proof.nonce,
-        &proof.manifest_digest,
-    );
     let other_session = MicroVmSessionId::try_from(OTHER_SESSION_ID.to_owned()).expect("session");
     assert_handshake_refusal(&proof, &other_session, &proof.nonce, &proof.manifest_digest);
     let wrong_nonce = vec![0xa5; HOST_NONCE_BYTES];
@@ -406,7 +398,13 @@ fn fragmented_duplex_frames_are_read_in_order() {
         GuestFrame::read_from(&mut reader, FrameLimits::default()).expect("read second"),
         second
     );
-    assert_stream_refusal(GuestFrame::read_from(&mut reader, FrameLimits::default()));
+    assert!(matches!(
+        GuestFrame::read_from(&mut reader, FrameLimits::default()),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestStreamClosed,
+        })
+    ));
 }
 
 #[test]
@@ -449,6 +447,56 @@ fn invalid_header_is_rejected_before_reading_payload() {
         frame(GuestChannel::Control, b"unread").encode(FrameLimits::default()).expect("encode");
     bytes[VERSION_OFFSET] = PROTOCOL_VERSION + 1;
     let mut reader = Fragmented { bytes: &bytes };
-    assert_stream_refusal(GuestFrame::read_from(&mut reader, FrameLimits::default()));
+    assert_version_skew(
+        GuestFrame::read_from(&mut reader, FrameLimits::default()),
+        MicroVmStage::Stream,
+    );
     assert_eq!(reader.bytes, b"unread");
+}
+
+fn assert_version_skew<T: std::fmt::Debug>(result: shared_errors::Result<T>, stage: MicroVmStage) {
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: actual_stage,
+            reason: MicroVmRefusal::GuestProtocolVersionSkew { expected, observed },
+        }) if actual_stage == stage && expected == PROTOCOL_VERSION && observed == PROTOCOL_VERSION + 1
+    ));
+}
+
+#[test]
+fn handshake_version_skew_retains_expected_and_observed_versions() {
+    let mut proof = handshake();
+    proof.version = PROTOCOL_VERSION + 1;
+    assert_version_skew(
+        proof.verify(&proof.session_id, &proof.nonce, &proof.manifest_digest),
+        MicroVmStage::Handshake,
+    );
+}
+
+#[test]
+fn handshake_version_skew_precedes_version_dependent_payload_schema()
+-> std::result::Result<(), serde_json::Error> {
+    let payload = serde_json::to_vec(&serde_json::json!({ "version": PROTOCOL_VERSION + 1 }))?;
+    assert_version_skew(GuestHandshake::decode(&payload), MicroVmStage::Handshake);
+    Ok(())
+}
+
+#[test]
+fn stream_eof_is_distinct_from_protocol_rejection() -> shared_errors::Result<()> {
+    let bytes = frame(GuestChannel::Control, b"terminal").encode(FrameLimits::default())?;
+    let mut population = 0;
+    for length in 0..bytes.len() {
+        let mut reader = &bytes[..length];
+        assert!(matches!(
+            GuestFrame::read_from(&mut reader, FrameLimits::default()),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::GuestStreamClosed,
+            })
+        ));
+        population += 1;
+    }
+    assert!(population > FRAME_LENGTH_PREFIX_BYTES + FRAME_METADATA_BYTES);
+    Ok(())
 }

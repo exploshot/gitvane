@@ -33,7 +33,7 @@ export const IPC_ERROR_CODES = [
   'agent_tooling_model_rejected', 'agent_tooling_model_unavailable', 'agent_tooling_limit_exceeded', 'agent_tooling_protocol_rejected',
   'agent_tooling_stream_rejected', 'agent_tooling_server_activation_rejected',
   'agent_tooling_server_launch_rejected',
-  'microvm_refused', 'microvm_guest_layer_unavailable', 'microvm_guest_image_missing', 'microvm_user_layer_base_incompatible',
+  'microvm_refused', 'microvm_host_rejected', 'microvm_guest_layer_unavailable', 'microvm_guest_image_missing', 'microvm_user_layer_base_incompatible',
   'microvm_guest_layer_in_use', 'microvm_guest_base_view_in_use', 'microvm_egress_socket_stalled',
   'microvm_egress_dns_timed_out', 'microvm_failed', 'microvm_teardown',
   'feedback_attachment_invalid', 'feedback_attachment_limit', 'feedback_unsupported', 'feedback_log_unavailable', 'feedback_snapshot_failed',
@@ -81,7 +81,7 @@ export const IPC_ERROR_CODES = [
   'agent_run_invalid_transition', 'agent_run_revision_conflict',
   'agent_run_already_admitted',
   'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_limit_attempts_exhausted', 'agent_run_isolation_unavailable', 'agent_run_filtered_worktree_unavailable', 'agent_run_lease_occupied',
-  'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_stop_unconfirmed',
+  'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_failed', 'agent_run_stop_unconfirmed',
   'agent_run_persistence', 'agent_run_random_unavailable', 'agent_run_session_unavailable',
   'agent_run_host_busy', 'agent_run_host_starting', 'agent_run_host_unavailable',
   'agent_run_account_credential_unavailable',
@@ -95,8 +95,7 @@ export const IPC_ERROR_CODES = [
   'model_provider_login_unavailable', 'review_analysis_stale', 'signing',
 ] as const satisfies readonly IpcErrorCode[]
 
-// NGG-221: fails typecheck the moment a Rust IpcErrorCode variant
-// (src-tauri/src/error.rs) has no matching entry above.
+// NGG-221
 type MissingIpcErrorCode = Exclude<IpcErrorCode, typeof IPC_ERROR_CODES[number]>
 const ipcErrorCodesAreExhaustive: MissingIpcErrorCode extends never ? true : never = true
 void ipcErrorCodesAreExhaustive
@@ -132,8 +131,7 @@ export type WorktreeConfirmation = {
 
 const AGENT_LEASE_STATUSES = ['active', 'expired', 'broken', 'ownerClosed', 'draining'] as const satisfies readonly AgentLeaseStatus[]
 
-// NGG-243: fails typecheck the moment a Rust AgentLeaseStatus variant
-// (crates/shared-types/src/agent_worktree_lease.rs) has no matching entry above.
+// NGG-243
 type MissingAgentLeaseStatus = Exclude<AgentLeaseStatus, typeof AGENT_LEASE_STATUSES[number]>
 const agentLeaseStatusesAreExhaustive: MissingAgentLeaseStatus extends never ? true : never = true
 void agentLeaseStatusesAreExhaustive

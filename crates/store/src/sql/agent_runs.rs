@@ -10,12 +10,13 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId, validate_repository_id,
 };
 use shared_types::agent_tooling::CliSessionId;
+use shared_types::microvm::MicroVmState;
 
 use crate::sql::bus::sync_session_principal;
 use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::schema::{
     agent_run_inbox_wakes, agent_run_process_identity, agent_run_steps, agent_run_unread_output,
-    agent_runs, bus_deliveries, bus_principals,
+    agent_runs, bus_deliveries, bus_principals, microvm_sessions,
 };
 use crate::sql::tables::AGENT_RUNS_TABLE;
 use crate::sql::worker::SqlStore;
@@ -39,15 +40,12 @@ const RUN_RECORD_OPERATION: &str = "agent_run_record";
 const RECONCILE_OPERATION: &str = "agent_run_reconcile";
 const TRANSITION_OPERATION: &str = "agent_run_transition";
 const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
+const OUTPUT_RELEASE_OPERATION: &str = "agent_run_output_release";
 const OUTPUT_PENDING: &str = "pending";
 const OUTPUT_UNREAD: &str = "unread";
-const OCCUPIED_STATES: [RunState; 5] = [
-    RunState::Preparing,
-    RunState::Running,
-    RunState::Pausing,
-    RunState::Cancelling,
-    RunState::RecoveryBlocked,
-];
+const OCCUPIED_STATES: [RunState; 4] =
+    [RunState::Preparing, RunState::Running, RunState::Pausing, RunState::Cancelling];
+const TERMINAL_STATES: [RunState; 3] = [RunState::Completed, RunState::Failed, RunState::Cancelled];
 
 struct TransitionOutputPolicy {
     capacity: Option<usize>,
@@ -189,6 +187,10 @@ fn process_identity_backend_error(error: DieselError) -> Error {
     typed_store_error(map_backend_error(PROCESS_IDENTITY_OPERATION, AGENT_RUNS_TABLE, error))
 }
 
+fn encoded_terminal_states() -> Result<Vec<String>> {
+    TERMINAL_STATES.iter().map(encode).collect()
+}
+
 fn encode<T: Serialize>(value: &T) -> Result<String> {
     let serde_json::Value::String(encoded) =
         serde_json::to_value(value).map_err(|_| invalid_request())?
@@ -210,30 +212,33 @@ fn decode_optional<T: DeserializeOwned>(value: Option<String>) -> Result<Option<
     value.map(decode).transpose()
 }
 
-fn encode_failure(value: &RunFailure) -> Result<String> {
-    match serde_json::to_value(value).map_err(|_| invalid_request())? {
-        serde_json::Value::String(code) => Ok(code),
-        value @ serde_json::Value::Object(_) => {
-            serde_json::to_string(&value).map_err(|_| invalid_request())
-        }
-        _ => Err(invalid_request()),
-    }
-}
-
-fn decode_failure(value: String) -> Result<RunFailure> {
-    if value.starts_with('{') {
-        serde_json::from_str(&value).map_err(|_| persistence())
-    } else {
-        decode(value)
-    }
-}
-
 fn encode_optional_failure(value: &Option<RunFailure>) -> Result<Option<String>> {
-    value.as_ref().map(encode_failure).transpose()
+    value
+        .as_ref()
+        .map(|failure| match serde_json::to_value(failure).map_err(|_| invalid_request())? {
+            serde_json::Value::String(code) => Ok(code),
+            object @ serde_json::Value::Object(_) => {
+                serde_json::to_string(&object).map_err(|_| invalid_request())
+            }
+            _ => Err(invalid_request()),
+        })
+        .transpose()
 }
+
+const LEGACY_INBOX_RELAY_EXITED: &str = "inboxRelayExited";
 
 fn decode_optional_failure(value: Option<String>) -> Result<Option<RunFailure>> {
-    value.map(decode_failure).transpose()
+    value
+        .map(|encoded| {
+            if encoded == LEGACY_INBOX_RELAY_EXITED {
+                Ok(RunFailure::InboxRelayExited { reason: None })
+            } else if encoded.starts_with('{') {
+                serde_json::from_str(&encoded).map_err(|_| persistence())
+            } else {
+                decode(encoded)
+            }
+        })
+        .transpose()
 }
 
 fn positive_i64(value: u64) -> Result<i64> {
@@ -819,6 +824,48 @@ impl AgentRunRepository {
         Ok(())
     }
 
+    pub fn terminal_output_reservations(
+        connection: &mut SqliteConnection,
+    ) -> Result<Vec<AgentRunId>> {
+        let terminal = encoded_terminal_states()?;
+        let run_ids: Vec<String> = agent_run_unread_output::table
+            .filter(
+                agent_run_unread_output::run_id.eq_any(
+                    agent_runs::table
+                        .filter(agent_runs::state.eq_any(terminal))
+                        .select(agent_runs::run_id),
+                ),
+            )
+            .select(agent_run_unread_output::run_id)
+            .order(agent_run_unread_output::run_id.asc())
+            .load(connection)
+            .map_err(run_backend_error)?;
+        run_ids
+            .into_iter()
+            .map(|run_id| AgentRunId::try_from(run_id).map_err(|_| persistence()))
+            .collect()
+    }
+
+    pub fn release_terminal_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+    ) -> Result<()> {
+        write_transaction(connection, OUTPUT_RELEASE_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            let state: String = agent_runs::table
+                .find(run_id.to_hex())
+                .select(agent_runs::state)
+                .first(connection)
+                .map_err(run_backend_error)?;
+            if !encoded_terminal_states()?.contains(&state) {
+                return Err(invalid_request());
+            }
+            diesel::delete(agent_run_unread_output::table.find(run_id.to_hex()))
+                .execute(connection)
+                .map_err(run_backend_error)?;
+            Ok(())
+        })
+    }
+
     pub fn insert(connection: &mut SqliteConnection, record: &AgentRunRecord) -> Result<()> {
         let row = DbAgentRun::from_record(record)?;
         if record.run.state != RunState::Queued
@@ -1089,14 +1136,39 @@ impl AgentRunRepository {
                     .into_iter()
                     .map(|state| encode(&state))
                     .collect::<Result<Vec<_>>>()?;
+                let stopped_microvm = encode(&MicroVmState::Stopped)?;
+                let recovery_blocked = encode(&RunState::RecoveryBlocked)?;
+                let microvm = encode(&IsolationClass::MicroVm)?;
                 let active: i64 = agent_runs::table
-                    .filter(agent_runs::state.eq_any(&occupied))
+                    .filter(
+                        agent_runs::state.eq_any(&occupied).or(agent_runs::state
+                            .eq(&recovery_blocked)
+                            .and(
+                                agent_runs::required_isolation.ne(&microvm).or(agent_runs::run_id
+                                    .eq_any(
+                                        microvm_sessions::table
+                                            .filter(microvm_sessions::state.ne(&stopped_microvm))
+                                            .select(microvm_sessions::run_id),
+                                    )),
+                            )),
+                    )
                     .filter(agent_runs::owner_instance_id.is_not_null())
                     .count()
                     .get_result(connection)
                     .map_err(run_backend_error)?;
                 let mut repository_occupants = agent_runs::table
-                    .filter(agent_runs::state.eq_any(&occupied))
+                    .filter(
+                        agent_runs::state.eq_any(&occupied).or(agent_runs::state
+                            .eq(&recovery_blocked)
+                            .and(
+                                agent_runs::required_isolation.ne(&microvm).or(agent_runs::run_id
+                                    .eq_any(
+                                        microvm_sessions::table
+                                            .filter(microvm_sessions::state.ne(&stopped_microvm))
+                                            .select(microvm_sessions::run_id),
+                                    )),
+                            )),
+                    )
                     .filter(agent_runs::owner_instance_id.is_not_null())
                     .filter(agent_runs::repository_id.eq(&next.run.repository_id))
                     .into_boxed();
@@ -1566,6 +1638,16 @@ impl SqlStore {
 
     pub async fn release_agent_run_pending_output(&self, run_id: AgentRunId) -> Result<()> {
         self.call(move |connection| AgentRunRepository::release_pending_output(connection, run_id))
+            .await
+            .map_err(typed_store_error)
+    }
+
+    pub async fn terminal_agent_run_output_reservations(&self) -> Result<Vec<AgentRunId>> {
+        self.call(AgentRunRepository::terminal_output_reservations).await.map_err(typed_store_error)
+    }
+
+    pub async fn release_terminal_agent_run_output(&self, run_id: AgentRunId) -> Result<()> {
+        self.call(move |connection| AgentRunRepository::release_terminal_output(connection, run_id))
             .await
             .map_err(typed_store_error)
     }

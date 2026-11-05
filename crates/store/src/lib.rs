@@ -234,7 +234,7 @@ pub use sql::agent_tooling::{
 };
 pub use sql::cache_provider_repository;
 pub use sql::flow_executions::{
-    FLOW_EXECUTION_PAGE_SIZE, create_flow_execution, get_flow_execution,
+    FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, create_flow_execution, get_flow_execution,
     get_flow_execution_for_run, list_flow_executions, list_flow_executions_page,
     list_running_flow_executions, update_flow_execution,
 };

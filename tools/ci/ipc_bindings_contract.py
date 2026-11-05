@@ -37,7 +37,7 @@ class ContractError(Exception):
     pass
 
 
-def rust_tokens(source: str) -> list[str]:
+def rust_tokens(source: str, include_strings: bool = False) -> list[str]:
     tokens = []
     index = 0
     while index < len(source):
@@ -66,14 +66,19 @@ def rust_tokens(source: str) -> list[str]:
                 closing = source.find('"' + raw.group(1), raw.end())
                 if closing < 0:
                     raise ContractError("unterminated Rust raw string")
+                if include_strings:
+                    tokens.append(source[index:closing + 1 + len(raw.group(1))])
                 index = closing + 1 + len(raw.group(1))
             elif source[index] == '"':
+                start = index
                 index += 1
                 while index < len(source) and source[index] != '"':
                     index += 2 if source[index] == "\\" else 1
                 if index >= len(source):
                     raise ContractError("unterminated Rust string")
                 index += 1
+                if include_strings:
+                    tokens.append(source[start:index])
             elif source[index] == "'" and (character := RUST_CHAR.match(source, index)):
                 index = character.end()
             else:

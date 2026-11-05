@@ -486,7 +486,7 @@ async fn list_retirement_and_restart_reconciliation_are_idempotent() {
         .list(path.clone(), None, FLOW_TEST_PAGE_LIMIT)
         .await
         .expect("list retired task");
-    assert!(page.rows().len() >= 1);
+    assert!(!page.rows().is_empty());
     let listed = page.rows().iter().find(|run| run.run_id == idle.run_id).expect("listed task");
     assert_retired(&idle, listed);
     let first = fixture.store.get_agent_run(idle.run_id).await.expect("settled row");
@@ -720,7 +720,7 @@ async fn approved_delivery_unavailable_preserves_linked_idle_task_for_retry() {
         )
         .await
         .expect("retryable task list");
-    assert!(page.rows().len() >= 1);
+    assert!(!page.rows().is_empty());
     assert_eq!(page.rows()[0], idle);
     eprintln!("flow={} run={} state=Idle", unavailable.id, idle.run_id);
 }

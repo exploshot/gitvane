@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { ProgrammeApiError } from '@/api/programme'
 import { useProgrammeOperationsStore } from '@/stores/programmeOperations'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -48,6 +49,108 @@ it('keeps blocked approval queued without starting a build', async () => {
   expect(tasks[0]).toMatchObject({ phase: 'queued', identityKey: JSON.stringify(['programme-1', 'pr-2']) })
   expect(api.startProgrammeBuild).not.toHaveBeenCalled()
 })
+
+it('keeps a refused blocked start queued and reuses its task when the dependency is ready', async () => {
+  api.approveProgrammePr.mockResolvedValue(receipt)
+  api.queuedProgrammeBuilds.mockResolvedValue([{ prId: request.prId, buildState: receipt.buildState }])
+  const refusal = new ProgrammeApiError({ code: 'programme_build_blocked', message: 'Build blocked' })
+  api.startProgrammeBuild.mockRejectedValueOnce(refusal)
+  const operations = useProgrammeOperationsStore()
+  const background = useBackgroundTasksStore()
+  await operations.approve(request, 1, 'a'.repeat(64))
+  expect(background.tasks).toHaveLength(1)
+  const queuedTask = background.tasks[0]!.id
+
+  await expect(operations.start(request)).rejects.toBe(refusal)
+  expect(background.tasks).toHaveLength(1)
+  expect(background.tasks[0]).toMatchObject({ id: queuedTask, phase: 'queued',
+    identityKey: JSON.stringify([request.programmeId, request.prId]) })
+  expect(background.failures).toHaveLength(1)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]).toMatchObject({ severity: 'error', text: 'Build blocked',
+    failure: { code: 'programme_build_blocked' } })
+  expect(useToastStore().items).toHaveLength(0)
+
+  const builds = await operations.refresh(request.programmeId)
+  expect(builds).toHaveLength(1)
+  expect(api.startProgrammeBuild).toHaveBeenCalledTimes(1)
+  expect(background.tasks).toHaveLength(1)
+  expect(background.tasks[0]).toMatchObject({ id: queuedTask, phase: 'queued' })
+
+  api.queuedProgrammeBuilds.mockResolvedValue([{ prId: request.prId, buildState: { kind: 'ready' } }])
+  let complete!: (value: FlowExecution) => void
+  api.startProgrammeBuild.mockImplementation(() => new Promise<FlowExecution>(resolve => { complete = resolve }))
+  await operations.refresh(request.programmeId)
+  await operations.refresh(request.programmeId)
+  expect(api.startProgrammeBuild).toHaveBeenCalledTimes(2)
+  expect(background.tasks).toHaveLength(1)
+  expect(background.tasks[0]).toMatchObject({ id: queuedTask, phase: 'running' })
+  const started = operations.start(request)
+  expect(api.startProgrammeBuild).toHaveBeenCalledTimes(2)
+  complete(programmeExecution())
+  await started
+  expect(background.tasks).toHaveLength(0)
+  expect(background.failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+})
+
+it('removes a refused queued build when the authoritative queue drops its approval', async () => {
+  api.approveProgrammePr.mockResolvedValue(receipt)
+  const refusal = new ProgrammeApiError({ code: 'programme_build_blocked', message: 'Build blocked' })
+  api.startProgrammeBuild.mockRejectedValueOnce(refusal)
+  const operations = useProgrammeOperationsStore()
+  const background = useBackgroundTasksStore()
+  await operations.approve(request, 1, 'a'.repeat(64))
+  expect(background.tasks).toHaveLength(1)
+  const queuedTask = background.tasks[0]!.id
+
+  await expect(operations.start(request)).rejects.toBe(refusal)
+  expect(background.tasks).toHaveLength(1)
+  expect(background.tasks[0]).toMatchObject({ id: queuedTask, phase: 'queued' })
+  const builds = await operations.refresh(request.programmeId)
+  expect(builds).toHaveLength(0)
+  expect(background.tasks).toHaveLength(0)
+  expect(background.failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(api.startProgrammeBuild).toHaveBeenCalledTimes(1)
+})
+
+it.each(['completed', 'removed'] as const)(
+  'clears a hydrated build refusal when the queued build is %s', async outcome => {
+    api.queuedProgrammeBuilds.mockResolvedValue([{ prId: request.prId, buildState: receipt.buildState }])
+    const operations = useProgrammeOperationsStore()
+    const background = useBackgroundTasksStore()
+    const builds = await operations.refresh(request.programmeId)
+    expect(builds).toHaveLength(1)
+    expect(background.tasks).toHaveLength(1)
+    const queuedTask = background.tasks[0]!
+    expect(queuedTask.repoPath).toBeNull()
+
+    const refusal = new ProgrammeApiError({ code: 'programme_build_blocked', message: 'Build blocked' })
+    api.startProgrammeBuild.mockRejectedValueOnce(refusal)
+    await expect(operations.start(request)).rejects.toBe(refusal)
+    expect(background.tasks).toHaveLength(1)
+    expect(background.tasks[0]).toMatchObject({ id: queuedTask.id, phase: 'queued' })
+    expect(background.failures).toHaveLength(1)
+    expect(background.failures[0]).toMatchObject({ repoPath: queuedTask.repoPath,
+      subject: queuedTask.subject, identityKey: queuedTask.identityKey })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(0)
+
+    if (outcome === 'completed') {
+      api.startProgrammeBuild.mockResolvedValue(programmeExecution())
+      await operations.start(request)
+      expect(api.startProgrammeBuild).toHaveBeenCalledTimes(2)
+    } else {
+      api.queuedProgrammeBuilds.mockResolvedValue([])
+      await operations.refresh(request.programmeId)
+      expect(api.startProgrammeBuild).toHaveBeenCalledTimes(1)
+    }
+    expect(background.tasks).toHaveLength(0)
+    expect(background.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  }
+)
 
 it('reconstructs a queued Background task from persisted approval state', async () => {
   api.queuedProgrammeBuilds.mockResolvedValue([{
@@ -185,7 +288,7 @@ it.each(['waiting_review', 'waiting_delivery'] as const)(
     expect(background.tasks).toHaveLength(0)
     expect(background.failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
-  })
+  }
 )
 
 it('publishes a completed cleanup after a failed author to Message centre', async () => {

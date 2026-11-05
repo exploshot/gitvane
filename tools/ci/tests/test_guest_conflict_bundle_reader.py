@@ -101,6 +101,7 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
         metadata_cases = [{}, {'claudecode/toolUseId': 'toolu_bundle'},
                           {'progressToken': ''}, {'progressToken': 0}, {'progressToken': -1},
                           {'progressToken': 1.5}, {'vendor/opaque': {'value': [None, True, 'data']}}]
+        checked_metadata = 0
         for metadata in metadata_cases:
             with self.subTest(metadata=metadata):
                 frames = [rpc('notifications/initialized', {}, identifier=None, metadata=metadata)]
@@ -108,6 +109,9 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
                 output = io.BytesIO()
                 reader.serve(-1, 0, io.BytesIO(b''.join(frames)), output)
                 self.assertEqual(output.getvalue(), baseline.getvalue())
+                checked_metadata += 1
+        self.assertGreaterEqual(checked_metadata, 7)
+        self.assertEqual(checked_metadata, len(metadata_cases))
 
     def test_invalid_metadata_is_rejected_before_reading_and_server_recovers(self):
         metadata_cases = [None, False, 0, 'opaque', [], {'progressToken': None},
@@ -171,10 +175,13 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
                  {'offset': 0, 'count': 0}, {'offset': 0, 'count': 4097},
                  {'offset': 0.0, 'count': 1}, {'offset': '0', 'count': 1},
                  {'offset': 0, 'count': 1, 'path': '/etc/passwd'}]
-        self.assertGreaterEqual(len(cases), 10)
+        checked_arguments = 0
         for arguments in cases:
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 reader.read_chunk(-1, 3, arguments)
+            checked_arguments += 1
+        self.assertGreaterEqual(checked_arguments, 10)
+        self.assertEqual(checked_arguments, len(cases))
 
     def test_short_reads_and_interrupts_preserve_bytes(self):
         with mock.patch.object(reader.os, 'pread', side_effect=[InterruptedError(), b'a', b'bc']) as pread:
@@ -193,10 +200,13 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
     def test_descriptor_rejects_paths_sizes_symlinks_and_nonregular_files(self):
         paths = ['/etc/passwd', '/worktree/../' + BUNDLE_NAME,
                  '/worktree/' + BUNDLE_NAME + '/extra', '/worktree/.gitvane-conflict-bundle-x.json']
-        self.assertGreaterEqual(len(paths), 4)
+        checked_paths = 0
         for path in paths:
             with self.subTest(path=path), self.assertRaises(ValueError):
                 reader.open_bundle(path, 0)
+            checked_paths += 1
+        self.assertGreaterEqual(checked_paths, 4)
+        self.assertEqual(checked_paths, len(paths))
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / BUNDLE_NAME
             path.write_bytes(b'abc')
@@ -226,26 +236,32 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
                   rpc('tools/call', {'name': 'Read', 'arguments': {}}),
                   rpc('tools/call', {'name': 'read_chunk', 'arguments': {}, 'path': '/etc/passwd'}),
                   rpc('tools/list', {'extra': True}), rpc('ping', {}, True)]
-        self.assertGreaterEqual(len(frames), 7)
         output = io.BytesIO()
         reader.serve(-1, 0, io.BytesIO(b''.join(frames)), output)
         responses = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertGreaterEqual(len(responses), 7)
         self.assertEqual(len(responses), len(frames))
         for response in responses:
             self.assertIn('error', response)
+        checked_frames = 0
         for frame in (b'x' * (reader.MAX_FRAME_BYTES + 1), b'{}'):
             with self.assertRaises(ValueError):
                 reader.serve(-1, 0, io.BytesIO(frame), io.BytesIO())
+            checked_frames += 1
+        self.assertEqual(checked_frames, 2)
 
     def test_executable_rejects_untrusted_descriptor_arguments(self):
         cases = [[], ['/etc/passwd', '0'], ['/worktree/' + BUNDLE_NAME, '-1'],
                  ['/worktree/' + BUNDLE_NAME, 'true'], ['/worktree/' + BUNDLE_NAME, '0', 'extra']]
-        self.assertGreaterEqual(len(cases), 5)
+        checked_processes = 0
         for arguments in cases:
             process = subprocess.run([sys.executable, '-I', str(MODULE_PATH), *arguments],
                                      capture_output=True, timeout=5)
             self.assertNotEqual(process.returncode, 0)
             self.assertEqual(process.stdout, b'')
+            checked_processes += 1
+        self.assertGreaterEqual(checked_processes, 5)
+        self.assertEqual(checked_processes, len(cases))
 
 
 if __name__ == '__main__':

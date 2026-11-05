@@ -721,14 +721,13 @@ async fn credential_resolution_failure_is_redacted_and_retriable() -> Result<()>
     let first_line = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
     stream.push_line(&guest_stdout_line(&mut protocol, first_line.as_bytes())?)?;
     let limited = guest_stdout_line(&mut protocol, CLAUDE_RATE_LIMIT)?;
-    let error = match stream
+    let Err(error) = stream
         .push_line_with_pool(&limited, &mut lease, &package, |_| {
             Err(Error::Validation { reason: SECRET_MARKER.to_owned() })
         })
         .await
-    {
-        Ok(_) => panic!("credential failure was accepted"),
-        Err(error) => error,
+    else {
+        panic!("credential failure was accepted");
     };
     assert!(matches!(
         &error,
@@ -846,6 +845,12 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "approval_policy=\"never\"".to_owned(),
             "-c".to_owned(),
             "features.apps=false".to_owned(),
+            "-c".to_owned(),
+            format!(
+                "sandbox_workspace_write.writable_roots=[\"{}/{}\"]",
+                agents::microvm::protocol::SHARE_MOUNT_POINT,
+                git_engine::MICROVM_WORKTREE_GIT_DIRECTORY
+            ),
             "-c".to_owned(),
             "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
             "-c".to_owned(),
@@ -970,6 +975,29 @@ fn local_codex_launch_requests_oss_without_changing_the_model() -> Result<()> {
     assert!(
         command.arguments.windows(2).any(|args| args[0] == "--model" && args[1] == CODEX_MODEL)
     );
+    Ok(())
+}
+
+#[test]
+fn guest_codex_egress_uses_http_only_provider() -> Result<()> {
+    let account = "22222222-2222-2222-2222-222222222222";
+    let backend = format!("https://127.0.0.1:43176/chatgpt/{account}/backend-api");
+    let request = request(CODEX_MODEL)?
+        .with_environment(vec![("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), account.to_owned())])?;
+    let command = CodexDriver::new(model(CODEX_MODEL)?, None).guest_launch(&request)?;
+    let options = command
+        .arguments
+        .windows(2)
+        .filter(|pair| pair[0] == "-c")
+        .map(|pair| pair[1].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(options.len(), 9);
+    assert!(options.contains(&"model_provider=\"gitvane_http\""));
+    assert!(options.contains(&format!("openai_base_url=\"{backend}/codex\"").as_str()));
+    assert!(options.contains(&format!("chatgpt_base_url=\"{backend}\"").as_str()));
+    assert!(options.contains(&format!(
+        "model_providers.gitvane_http={{name=\"OpenAI\",base_url=\"{backend}/codex\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false,supports_standalone_web_search=true,http_headers={{version=\"{CODEX_CLI_VERSION}\"}}}}"
+    ).as_str()));
     Ok(())
 }
 
@@ -1376,9 +1404,8 @@ const STREAM_SECRET: &str = "stream-secret-must-not-escape";
 const OVERSIZED_TOKEN_COUNT: u64 = u64::MAX;
 
 fn stream_cause<T>(result: Result<T>) -> (AgentStreamRejection, String) {
-    let error = match result {
-        Ok(_) => panic!("stream record was accepted"),
-        Err(error) => error,
+    let Err(error) = result else {
+        panic!("stream record was accepted");
     };
     let Error::AgentTooling { reason: AgentToolingRejection::StreamRejected { cause } } = &error
     else {

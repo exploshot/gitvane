@@ -335,6 +335,7 @@ fn a_peer_reports_when_the_database_is_newer_than_the_build() {
         .execute(&mut connection)
         .expect("future migration version recorded");
     let before = connection.applied_migrations().expect("future migration journal");
+    assert!(before.len() >= 2);
     assert!(before.iter().any(|version| version.to_string() == FUTURE_MIGRATION_VERSION));
     drop(connection);
 
@@ -345,7 +346,7 @@ fn a_peer_reports_when_the_database_is_newer_than_the_build() {
             assert!(
                 Error::PeerDatabaseNewer { version_found, version_expected }
                     .to_string()
-                    .contains("gv is older than the database schema")
+                    .contains("binary is incompatible with the database schema")
             );
         }
         Err(other) => panic!("peer returned the wrong error: {other:?}"),

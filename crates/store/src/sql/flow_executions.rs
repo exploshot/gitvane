@@ -1,9 +1,9 @@
 use diesel::prelude::*;
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::flow::{FlowExecution, FlowExecutionState};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowVersion};
 
 use crate::sql::error::{sql_err, write_transaction};
-use crate::sql::flows::get_flow;
+use crate::sql::flows::{get_flow, synchronize_remote_flow_version_in_transaction};
 use crate::sql::schema::{flow_execution_agent_runs, flow_executions};
 use crate::sql::worker::SqlStore;
 
@@ -14,8 +14,8 @@ const EXECUTION_GET_OPERATION: &str = "flow_execution_get";
 const EXECUTION_LIST_OPERATION: &str = "flow_execution_list";
 const EXECUTION_RECOVERY_LIST_OPERATION: &str = "flow_execution_recovery_list";
 const EXECUTION_UPDATE_OPERATION: &str = "flow_execution_update";
-const MAX_EXECUTION_JSON_BYTES: usize = 1_000_000;
-pub const FLOW_EXECUTION_PAGE_SIZE: usize = 100;
+pub const MAX_EXECUTION_JSON_BYTES: usize = 1_000_000;
+pub const FLOW_EXECUTION_PAGE_SIZE: usize = 16;
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = flow_executions)]
@@ -135,7 +135,6 @@ pub fn list_flow_executions_page(
     flow_id: &str,
     offset: u64,
 ) -> Result<Vec<FlowExecution>> {
-    get_flow(connection, flow_id)?;
     let offset = i64::try_from(offset).map_err(|_| rejected(FlowRejection::Size))?;
     let limit =
         i64::try_from(FLOW_EXECUTION_PAGE_SIZE).map_err(|_| rejected(FlowRejection::Size))?;
@@ -238,6 +237,38 @@ pub fn update_flow_execution(
 }
 
 impl SqlStore {
+    pub async fn admit_flow_execution(
+        &self,
+        execution: FlowExecution,
+        synchronize: bool,
+        validate: fn(&FlowDefinition) -> Result<()>,
+    ) -> Result<FlowExecution> {
+        self.call(move |connection| {
+            write_transaction(
+                connection,
+                EXECUTION_CREATE_OPERATION,
+                EXECUTION_TABLE,
+                |connection| {
+                    if synchronize {
+                        let version = FlowVersion {
+                            number: execution.version,
+                            definition: execution.definition.clone(),
+                        };
+                        synchronize_remote_flow_version_in_transaction(
+                            connection, &version, validate,
+                        )?;
+                    }
+                    let record = get_flow(connection, &execution.flow_id)?;
+                    if record.summary.archived {
+                        return Err(rejected(FlowRejection::Checkpoint));
+                    }
+                    create_flow_execution(connection, &execution)
+                },
+            )
+        })
+        .await
+    }
+
     pub async fn create_flow_execution(&self, execution: FlowExecution) -> Result<FlowExecution> {
         self.call(move |connection| create_flow_execution(connection, &execution)).await
     }

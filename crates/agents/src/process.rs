@@ -93,9 +93,9 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProcessIdentity {
-    pid: u32,
-    start_time: u64,
-    boot_id: String,
+    pub(crate) pid: u32,
+    pub(crate) start_time: u64,
+    pub(crate) boot_id: String,
 }
 
 pub(crate) type ProcessIdentityRecorder =
@@ -151,7 +151,7 @@ fn process_boot_id() -> WorkerResult<String> {
     }
 }
 
-fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
+pub(crate) fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
     #[cfg(target_os = "linux")]
     {
         let data = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
@@ -205,7 +205,7 @@ fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
     }
 }
 
-fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
+pub(crate) fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
     let boot_id = process_boot_id()?;
     let start_time = process_start_time(pid)?
         .filter(|start| *start > 0)
@@ -496,6 +496,7 @@ pub fn start_owned_contained_worker_with_start_check(
     let recorded = Arc::clone(&outcome);
     let confirmed = Arc::clone(&teardown_confirmed);
     let finished = Arc::clone(&outcome);
+    let terminal_confirmed = Arc::clone(&teardown_confirmed);
     let launch_state = Arc::clone(&checks.worker_start);
     #[cfg(feature = "test-support")]
     let start_observer = Arc::clone(&service);
@@ -528,7 +529,9 @@ pub fn start_owned_contained_worker_with_start_check(
             )
         },
         move || {
-            if let Some(outcome) = finished.get() {
+            if terminal_confirmed.load(Ordering::Acquire)
+                && let Some(outcome) = finished.get()
+            {
                 let _sent = terminal.send(WorkerOutputUpdate::Finished { outcome: *outcome });
             }
         },
@@ -721,7 +724,7 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
             .filter(|error| crate::cancellation_refusal(error))
             .map(|_| WorkerOutcome::Fenced {})
     });
-    if clean && let Some(outcome_value) = terminal {
+    if let Some(outcome_value) = terminal {
         outcome.set(outcome_value).map_err(|_| WorkerError::JoinFailed)?;
     }
     result
@@ -976,9 +979,11 @@ fn contained_outcome(exit: GuestExit) -> WorkerResult<WorkerOutcome> {
             signal: WorkerSignal::try_from(u8::try_from(signal).map_err(|_| protocol_refusal())?)
                 .map_err(|_| protocol_refusal())?,
         }),
-        GuestExit::Lost | GuestExit::Refused { .. } | GuestExit::SubscriptionRefreshFailed => {
-            Err(protocol_refusal())
-        }
+        GuestExit::Lost
+        | GuestExit::Failed { .. }
+        | GuestExit::HostRejected { .. }
+        | GuestExit::Refused { .. }
+        | GuestExit::SubscriptionRefreshFailed => Err(protocol_refusal()),
     }
 }
 

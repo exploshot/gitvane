@@ -35,9 +35,9 @@ use agents::microvm::session::{
     MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits,
     SelectedCliProfile, SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity,
     SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
-    clear_idle_read_timeout, connect_session_stream, forward_worker_events,
-    guest_subscription_command, read_handshake_frame_bounded, read_output_ready_bounded,
-    validate_preview_snapshot_mount, validate_worker_mount,
+    await_guest_task_close_bounded, clear_idle_read_timeout, connect_session_stream,
+    forward_worker_events, guest_subscription_command, read_handshake_frame_bounded,
+    read_output_ready_bounded, validate_preview_snapshot_mount, validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
@@ -61,10 +61,11 @@ use providers::egress::{
     HttpFuture, HttpResponse, HttpTransport, NoCredentials, PinnedDestination, Resolver,
 };
 use sha2::Digest;
-use shared_errors::microvm::ResidueKind;
+use shared_errors::microvm::{GuestTaskProtocolViolation, ResidueKind};
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, MicroVmFailureCause, MicroVmRefusal,
-    MicroVmSessionId, MicroVmStage, Result, WorkerError, WorkerResult,
+    AgentRunError, AgentToolingRejection, Error, HostFailureSource, HostOperation, HostPredicate,
+    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError,
+    WorkerResult,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
@@ -159,6 +160,10 @@ impl Write for DroppedMcpFrameStream {
 }
 
 impl VmStream for DroppedMcpFrameStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -203,6 +208,10 @@ impl Write for TimeoutThenHelloStream {
 }
 
 impl VmStream for TimeoutThenHelloStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -210,6 +219,39 @@ impl VmStream for TimeoutThenHelloStream {
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
         Ok(Box::new(Cursor::new(Vec::new())))
     }
+}
+
+const RETAINED_PEER_READ_TIMEOUT: Duration = Duration::from_millis(200);
+
+fn guest_peer_with_retained_host_descriptor()
+-> (std::os::unix::net::UnixStream, std::os::unix::net::UnixStream, McpHostChannel) {
+    let (host, guest) = std::os::unix::net::UnixStream::pair().expect("vsock stand-in pair");
+    guest.set_read_timeout(Some(RETAINED_PEER_READ_TIMEOUT)).expect("guest read timeout");
+    let retained = host.try_clone().expect("framework-owned descriptor stand-in");
+    let channel = McpHostChannel::for_test_stream(
+        AgentRunId::from_bytes(RUN_BYTES),
+        Box::new(host),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .expect("MCP channel over socket pair");
+    (guest, retained, channel)
+}
+
+#[test]
+fn mcp_channel_shutdown_delivers_eof_while_framework_descriptor_lives() {
+    let (mut guest, _retained, channel) = guest_peer_with_retained_host_descriptor();
+    channel.shutdown().expect("shut MCP channel down");
+    let mut byte = [0_u8; 1];
+    assert_eq!(guest.read(&mut byte).expect("guest observes host EOF"), 0);
+}
+
+#[test]
+fn dropping_mcp_channel_without_shutdown_leaves_guest_waiting() {
+    let (mut guest, _retained, channel) = guest_peer_with_retained_host_descriptor();
+    drop(channel);
+    let mut byte = [0_u8; 1];
+    let error = guest.read(&mut byte).expect_err("guest still waits for host EOF");
+    assert!(matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut));
 }
 
 #[tokio::test]
@@ -382,6 +424,137 @@ fn worker_teardown_cleans_retained_template_with_session_backend() {
     assert!(residue.iter().any(|item| item.kind == ResidueKind::Overlay));
 }
 
+#[cfg(target_os = "macos")]
+const TEST_VM_STOP_EXIT_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_vm_stop_waits_for_stopping_after_rejected_shutdown_request() {
+    use agents::microvm::backend::macos_stop_virtual_machine_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    let mut states = VecDeque::from([
+        VZVirtualMachineState::Running,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopped,
+    ]);
+    let mut observed = 0;
+    let result = macos_stop_virtual_machine_for_test(
+        &session_id(),
+        Duration::ZERO,
+        TEST_VM_STOP_EXIT_TIMEOUT,
+        || {
+            observed += 1;
+            Ok(states.pop_front().expect("bounded VM state sample"))
+        },
+        || Ok(false),
+        |_| panic!("a stopping VM must not be force stopped"),
+    );
+
+    assert!(observed >= 4);
+    assert!(states.is_empty());
+    assert_eq!(result.expect("wait for terminal VM state"), GuestExit::Lost);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_vm_stop_waits_after_grace_expires_while_stopping() {
+    use agents::microvm::backend::macos_stop_virtual_machine_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    let mut states = VecDeque::from([
+        VZVirtualMachineState::Running,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopped,
+    ]);
+    let mut observed = 0;
+    let result = macos_stop_virtual_machine_for_test(
+        &session_id(),
+        Duration::ZERO,
+        TEST_VM_STOP_EXIT_TIMEOUT,
+        || {
+            observed += 1;
+            Ok(states.pop_front().expect("bounded VM state sample"))
+        },
+        || Ok(true),
+        |_| panic!("a stopping VM must not be force stopped"),
+    );
+
+    assert!(observed >= 5);
+    assert!(states.is_empty());
+    assert_eq!(result.expect("wait beyond shutdown grace"), GuestExit::Lost);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_vm_stop_waits_for_terminal_state_after_force_callback() {
+    use agents::microvm::backend::macos_stop_virtual_machine_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    let mut states = VecDeque::from([
+        VZVirtualMachineState::Running,
+        VZVirtualMachineState::Running,
+        VZVirtualMachineState::Stopping,
+        VZVirtualMachineState::Stopped,
+    ]);
+    let mut observed = 0;
+    let mut forced = 0;
+    let result = macos_stop_virtual_machine_for_test(
+        &session_id(),
+        Duration::ZERO,
+        TEST_VM_STOP_EXIT_TIMEOUT,
+        || {
+            observed += 1;
+            Ok(states.pop_front().expect("bounded VM state sample"))
+        },
+        || Ok(false),
+        |_| {
+            forced += 1;
+            Ok(())
+        },
+    );
+
+    assert!(observed >= 4);
+    assert!(states.is_empty());
+    assert_eq!(forced, 1);
+    assert_eq!(result.expect("wait after force completion"), GuestExit::Lost);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_vm_stop_timeout_keeps_typed_process_residue() {
+    use agents::microvm::backend::macos_stop_virtual_machine_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    let id = session_id();
+    let mut observed = 0;
+    let result = macos_stop_virtual_machine_for_test(
+        &id,
+        Duration::ZERO,
+        Duration::ZERO,
+        || {
+            observed += 1;
+            Ok(VZVirtualMachineState::Stopping)
+        },
+        || Ok(false),
+        |_| panic!("a stopping VM must not be force stopped"),
+    );
+
+    assert!(observed >= 3);
+    let Error::MicroVmTeardown { session_id: stopped, residue } =
+        result.expect_err("bounded wait refuses live VM")
+    else {
+        panic!("expected typed teardown residue");
+    };
+    assert_eq!(stopped, id);
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::VmProcess);
+    assert_eq!(residue[0].identifier, id.as_str());
+}
+
 #[test]
 fn native_worker_connect_retries_listener_and_preserves_typed_failure() {
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -428,6 +601,33 @@ fn native_handshake_reader_rejects_silent_guest_within_deadline() {
 }
 
 #[test]
+fn native_handshake_reader_preserves_version_skew()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(1);
+    const VERSION_OFFSET: usize = agents::microvm::protocol::FRAME_LENGTH_PREFIX_BYTES;
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    let mut frame = GuestFrame::new(
+        GuestChannel::Control,
+        session_id(),
+        [0; HOST_NONCE_BYTES],
+        1,
+        Vec::new(),
+        agents::microvm::protocol::FrameLimits::default(),
+    )?
+    .encode(agents::microvm::protocol::FrameLimits::default())?;
+    frame[VERSION_OFFSET] = PROTOCOL_VERSION + 1;
+    guest.write_all(&frame)?;
+    assert!(matches!(
+        read_handshake_frame_bounded(&mut host, &session_id(), HANDSHAKE_DEADLINE),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::GuestProtocolVersionSkew { expected, observed },
+        }) if expected == PROTOCOL_VERSION && observed == PROTOCOL_VERSION + 1
+    ));
+    Ok(())
+}
+
+#[test]
 fn native_handshake_reader_rejects_task_protocol_ack() {
     let (mut host, mut guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");
     guest.write_all(b"\0\0\0\x04ACK1").expect("task acknowledgement");
@@ -439,6 +639,141 @@ fn native_handshake_reader_rejects_task_protocol_ack() {
             reason: MicroVmRefusal::InvalidGuestProtocol,
         })
     ));
+}
+
+const NATIVE_READ_DEADLINE: Duration = Duration::from_secs(1);
+const NATIVE_IDLE_TIMEOUT: Duration = Duration::from_secs(7);
+const NATIVE_SILENT_DEADLINE: Duration = Duration::from_millis(20);
+const CHECK_FAILURE_CODE: i32 = 7;
+const CLEANUP_FAILURE_BYTE: u8 = 0;
+const INVALID_TRAILING_BYTE: u8 = u8::MAX;
+
+#[test]
+fn native_bounded_read_preserves_socket_timeout()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    host.set_read_timeout(Some(NATIVE_IDLE_TIMEOUT))?;
+    let original_timeout = host.read_timeout()?;
+    let frame = GuestFrame::new(
+        GuestChannel::Control,
+        session_id(),
+        [0; HOST_NONCE_BYTES],
+        1,
+        Vec::new(),
+        agents::microvm::protocol::FrameLimits::default(),
+    )?;
+    guest.write_all(&frame.encode(agents::microvm::protocol::FrameLimits::default())?)?;
+    assert_eq!(
+        read_handshake_frame_bounded(&mut host, &session_id(), NATIVE_READ_DEADLINE)?,
+        frame
+    );
+    assert_eq!(host.read_timeout()?, original_timeout);
+    Ok(())
+}
+
+#[test]
+fn native_task_close_reads_eof_on_shutdown_socket()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, _guest) = std::os::unix::net::UnixStream::pair()?;
+    host.shutdown(std::net::Shutdown::Both)?;
+    await_guest_task_close_bounded(
+        &mut host,
+        &session_id(),
+        Instant::now() + NATIVE_READ_DEADLINE,
+    )?;
+    Ok(())
+}
+
+fn native_check_exit_after_peer_close(
+    code: i32,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    let mut terminal = vec![GUEST_EXIT_KIND];
+    terminal.extend_from_slice(&code.to_be_bytes());
+    terminal.push(CLEANUP_FAILURE_BYTE);
+    guest.write_all(&guest_frame(&terminal))?;
+    drop(guest);
+    let host = std::cell::RefCell::new(host);
+    let deadline = Instant::now() + NATIVE_READ_DEADLINE;
+    let mut protocol = GuestTaskProtocol::new();
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(WORKER_EVENT_QUEUE_CAPACITY);
+    forward_worker_events(
+        || protocol.next(&mut *host.borrow_mut(), deadline),
+        || await_guest_task_close_bounded(&mut *host.borrow_mut(), &session_id(), deadline),
+        || Ok(()),
+        sender,
+    );
+    assert!(matches!(receiver.blocking_recv(), Some(Ok(SessionEvent::Exited {
+        outcome: GuestExit::Code { code: observed }, ..
+    })) if observed == code));
+    assert!(receiver.blocking_recv().is_none());
+    Ok(())
+}
+
+#[test]
+fn native_check_success_survives_peer_close() -> std::result::Result<(), Box<dyn std::error::Error>>
+{
+    native_check_exit_after_peer_close(0)
+}
+
+#[test]
+fn native_check_failure_survives_peer_close() -> std::result::Result<(), Box<dyn std::error::Error>>
+{
+    native_check_exit_after_peer_close(CHECK_FAILURE_CODE)
+}
+
+#[test]
+fn native_task_close_drains_failure_bytes_before_eof()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    guest.write_all(&[CLEANUP_FAILURE_BYTE])?;
+    drop(guest);
+    assert!(matches!(
+        await_guest_task_close_bounded(
+            &mut host,
+            &session_id(),
+            Instant::now() + NATIVE_READ_DEADLINE
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::CleanupFailed {
+                marker: CLEANUP_FAILURE_BYTE
+            }),
+        })
+    ));
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    guest.write_all(&[INVALID_TRAILING_BYTE])?;
+    drop(guest);
+    assert!(matches!(
+        await_guest_task_close_bounded(
+            &mut host,
+            &session_id(),
+            Instant::now() + NATIVE_READ_DEADLINE
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::TrailingByte {
+                observed: INVALID_TRAILING_BYTE
+            }),
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn native_task_close_still_requires_peer_eof_before_deadline()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, _guest) = std::os::unix::net::UnixStream::pair()?;
+    let started = Instant::now();
+    assert!(matches!(
+        await_guest_task_close_bounded(&mut host, &session_id(), started + NATIVE_SILENT_DEADLINE),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
+    ));
+    assert!(started.elapsed() < NATIVE_READ_DEADLINE);
+    Ok(())
 }
 
 #[test]
@@ -1983,10 +2318,10 @@ fn outside_worktree_hardlink_refused() {
     );
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Preflight
+                && cause.operation == HostOperation::Scan
+                && cause.predicate == HostPredicate::SingleLink
     ));
 }
 
@@ -2002,10 +2337,10 @@ fn native_worker_mount_refuses_outside_hardlink() {
     fs::hard_link(&outside, worktree.join("linked-mount")).expect("outside hardlink");
     assert!(matches!(
         validate_worker_mount(&held, worktree, &common, FENCE),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Mount,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Mount
+                && cause.operation == HostOperation::Scan
+                && cause.predicate == HostPredicate::SingleLink
     ));
 }
 
@@ -2125,6 +2460,7 @@ enum Failure {
     GuestIoProtocol,
     GuestIoTimeout,
     TransportClose,
+    ExitProof,
 }
 
 enum RestoreCacheChange {
@@ -2534,6 +2870,10 @@ impl Write for FakeDoorbellStream {
 }
 
 impl VmStream for FakeDoorbellStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -2662,6 +3002,34 @@ impl SessionRecords for FakeRecords {
                 .find(|row| row.session.session_id == id)
                 .expect("session record");
             row.oauth_revoked_at_ms = Some(1);
+            Ok(())
+        })
+    }
+
+    fn process_exited(
+        &self,
+        id: MicroVmSessionId,
+        expected_identity: String,
+        stopped_identity: String,
+    ) -> SessionFuture<()> {
+        let records = Arc::clone(&self.records);
+        let failure = self.failure;
+        Box::pin(async move {
+            if failure == Some(Failure::ExitProof) {
+                return Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Stop,
+                    session_id: id,
+                    cause: None,
+                });
+            }
+            let mut records = records.lock().expect("records");
+            let row = records
+                .iter_mut()
+                .find(|row| row.session.session_id == id)
+                .expect("session record");
+            assert_eq!(row.process_identity, expected_identity);
+            assert!(matches!(row.session.state, MicroVmState::Failed | MicroVmState::Stopping));
+            row.process_identity = stopped_identity;
             Ok(())
         })
     }
@@ -3524,6 +3892,10 @@ struct BlockingMcpStream {
 }
 
 impl VmStream for BlockingMcpStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -3563,6 +3935,10 @@ impl Write for BlockingMcpStream {
 }
 
 impl VmStream for SlowMcpStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -3893,7 +4269,7 @@ impl Fixture {
             exit_notify: Arc::clone(&exit_notify),
             launch_gate: Arc::clone(&launch_gate),
             worktree_path: worktree.canonical_path.clone(),
-            checkout_path: checkout.clone(),
+            checkout_path: checkout,
             mounted_root: Arc::clone(&mounted_root),
             mounted_path: Arc::clone(&mounted_path),
             doorbell_requests: Arc::clone(&doorbell_requests),
@@ -4141,10 +4517,10 @@ async fn changed_worktree_refuses_before_artifact_preflight() {
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Preflight
+                && cause.operation == HostOperation::Owner
+                && cause.predicate == HostPredicate::WorktreeOwner
     ));
     assert!(fixture.log.lock().expect("log").is_empty());
 }
@@ -4157,7 +4533,10 @@ async fn changed_worktree_refuses_immediately_before_launch() {
     assert!(matches!(&result, Err(Error::PrimaryCleanup { .. })));
     assert!(matches!(
         result.as_ref().err().expect("changed worktree").root_cause(),
-        Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }
+        Error::MicroVmHostRejected { cause }
+            if cause.phase == MicroVmStage::Mount
+                && cause.operation == HostOperation::PathIdentity
+                && cause.predicate == HostPredicate::SameIdentity
     ));
     assert!(matches!(
         result.as_ref().err().expect("changed worktree").cleanup(),
@@ -4184,10 +4563,10 @@ async fn hardlink_added_during_mount_refuses_before_guest_task() {
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Mount,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::Mount
+                && cause.operation == HostOperation::Scan
+                && cause.predicate == HostPredicate::SingleLink
     ));
     let log = fixture.log.lock().expect("log");
     assert!(log.contains(&"launch"));
@@ -4520,6 +4899,113 @@ async fn failed_transport_shutdown_is_recorded_as_socket_residue() {
     assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn stopped_vm_recovers_without_scratch_while_host_remains_alive() {
+    let fixture = Fixture::new(Some(Failure::TransportClose));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    assert_eq!(record.session.state, MicroVmState::Stopping);
+    assert!(!Path::new(&record.scratch_path).parent().expect("session directory").exists());
+    let identity: serde_json::Value =
+        serde_json::from_str(&record.process_identity).expect("identity");
+    assert_eq!(identity["backend_exited"], true);
+    assert!(
+        agents::process_identity_live_json(identity["backend"].as_str().expect("backend"))
+            .expect("host remains alive")
+    );
+    let report = NativeSessionBackend.recover(record, RunAttempt::new(1)).expect("recover");
+    assert!(report.guest_stopped);
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+    let mut mismatched = record.clone();
+    mismatched.run_fence += 1;
+    assert!(matches!(
+        NativeSessionBackend.recover(&mismatched, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn failed_backend_stop_never_records_exit_proof_or_reclaims_scratch() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    fixture.stop_fails.store(true, Ordering::Release);
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    let identity: serde_json::Value =
+        serde_json::from_str(&record.process_identity).expect("identity");
+    assert_eq!(identity["backend_exited"], false);
+    assert!(Path::new(&record.scratch_path).is_file());
+    assert!(matches!(
+        NativeSessionBackend.recover(record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(Path::new(&record.scratch_path).is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn exit_proof_persistence_failure_retains_scratch_for_recovery() {
+    let fixture = Fixture::new(Some(Failure::ExitProof));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let error = session.stop(STOP_GRACE).await.expect_err("unpersisted exit");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert!(!residue.is_empty());
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::Record));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    let identity: serde_json::Value =
+        serde_json::from_str(&record.process_identity).expect("identity");
+    assert_eq!(identity["backend_exited"], false);
+    assert!(Path::new(&record.scratch_path).is_file());
+    assert!(matches!(
+        NativeSessionBackend.recover(record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(Path::new(&record.scratch_path).is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn exited_vm_recovery_refuses_replaced_scratch_directory_symlink() {
+    let fixture = Fixture::new(Some(Failure::TransportClose));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    let identity: serde_json::Value =
+        serde_json::from_str(&record.process_identity).expect("identity");
+    assert_eq!(identity["backend_exited"], true);
+    let session_path = Path::new(&record.scratch_path).parent().expect("session directory");
+    assert!(!session_path.exists());
+    let outside = fixture._root.path().join("outside-scratch");
+    fs::create_dir(&outside).expect("outside directory");
+    let sentinel = outside.join("sentinel");
+    fs::write(&sentinel, b"retained").expect("sentinel");
+    std::os::unix::fs::symlink(&outside, session_path).expect("replacement symlink");
+    assert!(matches!(
+        NativeSessionBackend.recover(record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(fs::symlink_metadata(session_path).expect("symlink metadata").is_symlink());
+    assert_eq!(fs::read(sentinel).expect("retained sentinel"), b"retained");
+}
+
 #[tokio::test]
 async fn stdout_frames_remain_complete_and_exit_sequence_is_later() {
     let fixture = Fixture::new_with_stream(None, STREAM_FRAME_COUNT);
@@ -4574,7 +5060,10 @@ async fn output_quota_emits_truncation_before_exit() {
     else {
         panic!("expected truncation");
     };
-    let SessionEvent::Exited { sequence: exit_sequence, outcome: GuestExit::Lost } = terminal
+    let SessionEvent::Exited {
+        sequence: exit_sequence,
+        outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+    } = terminal
     else {
         panic!("expected lost exit");
     };
@@ -4738,7 +5227,10 @@ async fn changed_worktree_identity_refuses_mcp() {
         .await;
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+        Err(Error::MicroVmHostRejected { cause })
+            if cause.phase == MicroVmStage::ShareRevalidation
+                && cause.operation == HostOperation::PathIdentity
+                && cause.predicate == HostPredicate::SameIdentity
     ));
     let stopped = session.stop(STOP_GRACE).await.expect_err("displaced worktree residue");
     let Error::MicroVmTeardown { residue, .. } = stopped else {
@@ -4759,7 +5251,10 @@ async fn child_exit_without_guest_report_is_lost() {
         .await
         .expect("terminal deadline")
         .expect("terminal event");
-    assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    assert!(matches!(
+        event,
+        SessionEvent::Exited { outcome: GuestExit::Failed { stage: MicroVmStage::Stream }, .. }
+    ));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -4831,6 +5326,10 @@ async fn runner_recovery_retains_unproven_resources() {
     let fixture = Fixture::new(None);
     let run_id = fixture.spec.description().run_id;
     let description = fixture.spec.description().clone();
+    let initial_residue = TeardownResidue {
+        kind: ResidueKind::Socket,
+        identifier: format!("{}:original-close", description.session_id),
+    };
     fixture.records.lock().expect("records").push(MicroVmRecord {
         session: description,
         run_fence: FENCE,
@@ -4841,7 +5340,7 @@ async fn runner_recovery_retains_unproven_resources() {
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
-        residue: Vec::new(),
+        residue: vec![initial_residue.clone()],
     });
     let runner = MicroVmRunner::new(
         GuestArchitecture::X86_64,
@@ -4863,7 +5362,8 @@ async fn runner_recovery_retains_unproven_resources() {
     let records = fixture.records.lock().expect("records");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].session.state, MicroVmState::Preparing);
-    assert_eq!(records[0].residue.len(), 1);
+    assert_eq!(records[0].residue.len(), 2);
+    assert!(records[0].residue.contains(&initial_residue));
 }
 
 #[tokio::test]
@@ -4894,6 +5394,261 @@ async fn runner_recovery_proves_absent_session_never_started() {
         next_fence,
     ));
     assert_eq!(fixture.records.lock().expect("records").len(), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn legacy_reused_pid_and_missing_overlay_settle_stopping_session() {
+    let fixture = Fixture::new(None);
+    let description = fixture.spec.description();
+    let id = description.session_id.clone();
+    let run_id = description.run_id;
+    let scratch_path = ScratchLayer::planned_path(&fixture.scratch_root, &id);
+    let mut child = Command::new("/bin/sleep").arg("30").spawn().expect("other process");
+    let residue = [ResidueKind::Record, ResidueKind::VmProcess, ResidueKind::Overlay]
+        .into_iter()
+        .map(|kind| TeardownResidue { kind, identifier: id.as_str().to_owned() })
+        .collect::<Vec<_>>();
+    assert_eq!(residue.len(), 3);
+    let mut session = description.clone();
+    session.state = MicroVmState::Stopping;
+    fixture.records.lock().expect("records").push(MicroVmRecord {
+        session,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: serde_json::json!({
+            "session_id": id.as_str(),
+            "run_fence": FENCE,
+            "backend": format!("pid:{}", child.id()),
+        })
+        .to_string(),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue,
+    });
+    let records = Arc::clone(&fixture.records);
+    let services = SessionServices::new(
+        Arc::new(NativeSessionBackend),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        services,
+    )
+    .expect("runner");
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    let recovery = runner.recover_lost(run_id, RunAttempt::new(1), fence).await;
+    child.kill().expect("stop other process");
+    child.wait().expect("reap other process");
+    let proof = recovery.expect("recovery").expect("proof");
+    runner.complete_recovery(proof).await.expect("complete recovery");
+    let rows = records.lock().expect("records");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session.state, MicroVmState::Stopped);
+    assert!(rows[0].residue.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+fn stopping_recovery_record(fixture: &Fixture) -> MicroVmRecord {
+    let description = fixture.spec.description();
+    let id = description.session_id.clone();
+    let mut session = description.clone();
+    session.state = MicroVmState::Stopping;
+    MicroVmRecord {
+        session,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: exited_process_identity(&id, fixture._root.path()),
+        scratch_path: ScratchLayer::planned_path(&fixture.scratch_root, &id)
+            .to_str()
+            .expect("scratch path")
+            .to_owned(),
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+const GUEST_SETUP_STAGE_TEST_SUFFIX: &str = "69-1";
+
+#[cfg(target_os = "macos")]
+#[test]
+fn exited_host_removes_abandoned_guest_setup_merge() {
+    let fixture = Fixture::new(None);
+    let guest = fixture.worktree.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    git_engine::stage_microvm_worktree_gitdir(&fixture.worktree.canonical_path)
+        .expect("guest directory");
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    let next = stage.join(git_engine::GUEST_SETUP_MERGE_NEXT);
+    fs::create_dir_all(next.join(MICROVM_WORKTREE_GIT_DIRECTORY)).expect("next guest directory");
+    fs::create_dir(stage.join(git_engine::GUEST_SETUP_MERGE_OLD)).expect("old directory");
+    assert_eq!(
+        fs::read_dir(stage.join(git_engine::GUEST_SETUP_MERGE_OLD))
+            .expect("empty old directory")
+            .count(),
+        0
+    );
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    fs::hard_link(guest.join("config"), next.join(MICROVM_WORKTREE_GIT_DIRECTORY).join("config"))
+        .expect("hardlinked guest config");
+    assert_eq!(fs::metadata(guest.join("config")).expect("config metadata").nlink(), 2);
+    let record = stopping_recovery_record(&fixture);
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("clean recovery");
+    assert!(report.residue.is_empty());
+    assert!(report.overlay_removed);
+    assert!(!stage.exists());
+    assert!(!guest.exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ready_guest_setup_merge_retains_every_old_file_and_names_stage() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    let old = stage.join(git_engine::GUEST_SETUP_MERGE_OLD);
+    fs::create_dir_all(old.join("nested")).expect("old directory");
+    let original = old.join("original");
+    let nested = old.join("nested").join("saved");
+    fs::write(&original, b"original content").expect("original file");
+    fs::write(&nested, b"nested content").expect("nested file");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_READY), b"").expect("ready marker");
+    let error = NativeSessionBackend
+        .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
+        .expect_err("committed stage must be retained");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert_eq!(residue[0].identifier, stage.display().to_string());
+    assert_eq!(fs::read(&original).expect("original retained"), b"original content");
+    assert_eq!(fs::read(&nested).expect("nested retained"), b"nested content");
+    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_READY).is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn nonempty_old_without_ready_is_retained_and_names_stage() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    let old = stage.join(git_engine::GUEST_SETUP_MERGE_OLD);
+    fs::create_dir_all(&old).expect("old directory");
+    let original = old.join("original");
+    fs::write(&original, b"original content").expect("original file");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    let error = NativeSessionBackend
+        .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
+        .expect_err("nonempty old must be retained");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert_eq!(residue[0].identifier, stage.display().to_string());
+    assert_eq!(fs::read(&original).expect("original retained"), b"original content");
+    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING).is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn unexpected_guest_setup_merge_entry_is_retained_and_named() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    fs::create_dir(&stage).expect("stage directory");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    fs::write(stage.join("unexpected"), b"retained").expect("unexpected entry");
+    let error = NativeSessionBackend
+        .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
+        .expect_err("unexpected stage entry");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert_eq!(residue[0].identifier, stage.join("unexpected").display().to_string());
+    assert!(stage.join("unexpected").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn symlink_in_guest_setup_merge_is_retained_and_named() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    fs::create_dir(&stage).expect("stage directory");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    let link = stage.join(git_engine::GUEST_SETUP_MERGE_NEXT);
+    std::os::unix::fs::symlink(fixture._root.path(), &link).expect("stage symlink");
+    let error = NativeSessionBackend
+        .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
+        .expect_err("symlink stage entry");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert_eq!(residue[0].identifier, link.display().to_string());
+    assert!(link.symlink_metadata().expect("retained link").file_type().is_symlink());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_vm_proof_preserves_guest_setup_merge_stage() {
+    let fixture = Fixture::new(None);
+    let stage = fixture.worktree.canonical_path.join(format!(
+        "{}{}",
+        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        GUEST_SETUP_STAGE_TEST_SUFFIX
+    ));
+    fs::create_dir(&stage).expect("stage directory");
+    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    let mut record = stopping_recovery_record(&fixture);
+    record.process_identity = serde_json::json!({
+        "session_id": record.session.session_id.as_str(),
+        "run_fence": FENCE,
+        "backend": agents::microvm::session::live_process_identity_for_test()
+            .expect("live process identity"),
+    })
+    .to_string();
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING).exists());
 }
 
 #[tokio::test]
@@ -5828,6 +6583,13 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
                 selected_account.as_str()
             ),
             "-c".to_owned(),
+            "model_provider=\"gitvane_http\"".to_owned(),
+            "-c".to_owned(),
+            format!(
+                "model_providers.gitvane_http={{name=\"OpenAI\",base_url=\"https://127.0.0.1:43176/chatgpt/{}/backend-api/codex\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false,supports_standalone_web_search=true,http_headers={{version=\"0.157.0\"}}}}",
+                selected_account.as_str()
+            ),
+            "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
             "-c".to_owned(),
             "features.apps=false".to_owned(),
@@ -5860,7 +6622,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             .to_vec(),
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: input.clone(),
-        resume_session: Some(session_id.clone()),
+        resume_session: Some(session_id),
     };
     let expected = agents::microvm::task_protocol::encode_cli_request(
         &expected_command,
@@ -6288,7 +7050,7 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
                 Some(RestoreCacheChange::Republish(
                     Arc::clone(&cache),
                     snapshot_key.clone(),
-                    image.clone(),
+                    image,
                     replacement,
                 ));
         }
@@ -6518,9 +7280,8 @@ async fn setup_start_refusal_with_budget(
         fixture.services,
     )
     .expect("runner");
-    let failure = match runner.start(context).await {
-        Err(error) => error,
-        Ok(_) => panic!("setup must refuse agent start"),
+    let Err(failure) = runner.start(context).await else {
+        panic!("setup must refuse agent start");
     };
     assert!(!cache.setup_recorded(&snapshot_key).expect("setup key"));
     failure
@@ -6557,7 +7318,10 @@ async fn setup_guest_protocol_failure_keeps_isolation_refusal() {
         setup_start_refusal(reply, false).await,
         Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::FrameLength {
+                observed: 0,
+                ..
+            })
         }
     ));
 }
@@ -6834,9 +7598,8 @@ async fn non_subscription_run_without_fetchable_cli_layer_refuses_at_launch() {
             })
         })
     }));
-    let failure = match runner.start(context).await {
-        Err(error) => error,
-        Ok(_) => panic!("missing CLI layer must refuse launch"),
+    let Err(failure) = runner.start(context).await else {
+        panic!("missing CLI layer must refuse launch");
     };
     assert!(matches!(
         failure,
@@ -7254,7 +8017,9 @@ async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() 
     tokio::time::timeout(INSPECTION_MONITOR_EXIT_DEADLINE, async {
         loop {
             if handle.cached_liveness_for_test()
-                == RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Lost))
+                == RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Failed {
+                    stage: MicroVmStage::Stream,
+                }))
             {
                 break;
             }
@@ -7520,7 +8285,7 @@ async fn worktree_revalidation_refusal_stops_session() {
             .expect("scan gate wait");
         assert!(*released, "scan gate was not released");
         Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Mount,
+            stage: MicroVmStage::ShareRevalidation,
             reason: MicroVmRefusal::UnsafeWorktree,
         })
     }));
@@ -7552,7 +8317,12 @@ async fn worktree_revalidation_refusal_stops_session() {
     let terminal = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv()).await;
     ready_empty_frames.store(false, Ordering::Release);
     let terminal = terminal.expect("terminal deadline").expect("terminal event");
-    assert!(matches!(terminal, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    assert!(matches!(
+        terminal,
+        SessionEvent::Exited { outcome: GuestExit::HostRejected { cause }, .. }
+            if cause.phase == MicroVmStage::ShareRevalidation
+                && cause.source == HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree)
+    ));
     assert!(ready_sequence.load(Ordering::Acquire) > FIRST_EVENT_SEQUENCE);
     assert!(ready_sequence.load(Ordering::Acquire) < REVALIDATION_OUTPUT_BYTES);
     assert!(checks.load(Ordering::Acquire) >= 1);
@@ -7648,7 +8418,10 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
         .await
         .expect("exit deadline")
         .expect("exit event");
-    assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    assert!(matches!(
+        event,
+        SessionEvent::Exited { outcome: GuestExit::Failed { stage: MicroVmStage::Stream }, .. }
+    ));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -7988,14 +8761,23 @@ async fn excess_egress_flows_report_refusals_and_only_stalled_replies_stop_sessi
         .expect("exit deadline")
         .expect("exit event");
         if early_backend_exit {
-            assert!(matches!(exit, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+            assert!(matches!(
+                exit,
+                SessionEvent::Exited {
+                    outcome: GuestExit::Failed { stage: MicroVmStage::Stream },
+                    ..
+                }
+            ));
         } else {
             assert!(matches!(
                 exit,
                 SessionEvent::Exited {
-                    outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
+                    outcome: GuestExit::HostRejected { cause },
                     ..
-                }
+                } if cause.phase == MicroVmStage::Egress
+                    && cause.source == HostFailureSource::Refused(
+                        MicroVmRefusal::EgressSocketStalled,
+                    )
             ));
         }
         blocked.store(false, Ordering::Release);
@@ -8110,10 +8892,11 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
             SessionEvent::EgressDenied { reason: EgressDenyReason::SocketStalled, .. } => {
                 socket_stalled += 1;
             }
-            SessionEvent::Exited {
-                outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
-                ..
-            } => {
+            SessionEvent::Exited { outcome: GuestExit::HostRejected { cause }, .. }
+                if cause.phase == MicroVmStage::Egress
+                    && cause.source
+                        == HostFailureSource::Refused(MicroVmRefusal::EgressSocketStalled) =>
+            {
                 exited += 1;
             }
             SessionEvent::EgressDenied { reason: EgressDenyReason::HostNotAllowed, .. } => {}
@@ -9162,7 +9945,10 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
                 last_sequence = sequence;
                 truncation = Some(dropped_bytes);
             }
-            SessionEvent::Exited { sequence, outcome: GuestExit::Lost } => {
+            SessionEvent::Exited { sequence, outcome: GuestExit::HostRejected { cause } }
+                if cause.phase == MicroVmStage::Stream
+                    && cause.source == HostFailureSource::Failed(None) =>
+            {
                 assert!(sequence > last_sequence);
                 break;
             }
@@ -9192,7 +9978,12 @@ async fn empty_guest_frames_on_unsupported_channels_fail_the_session() {
             .await
             .expect("terminal deadline")
             .expect("terminal event");
-        assert!(matches!(terminal, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+        assert!(matches!(
+            terminal,
+            SessionEvent::Exited { outcome: GuestExit::HostRejected { cause }, .. }
+                if cause.phase == MicroVmStage::Stream
+                    && cause.source == HostFailureSource::Refused(MicroVmRefusal::InvalidGuestProtocol)
+        ));
         session.stop(STOP_GRACE).await.expect("stop");
         assert!(events.try_recv().is_err());
     }
@@ -9217,10 +10008,15 @@ async fn empty_guest_frame_flood_emits_truncation_and_lost_exit() {
     let SessionEvent::OutputFrameLimitExceeded { sequence: truncation_sequence } = truncated else {
         panic!("expected truncation");
     };
-    let SessionEvent::Exited { sequence: exit_sequence, outcome: GuestExit::Lost } = terminal
+    let SessionEvent::Exited {
+        sequence: exit_sequence,
+        outcome: GuestExit::HostRejected { cause },
+    } = terminal
     else {
         panic!("expected lost exit");
     };
+    assert_eq!(cause.phase, MicroVmStage::Stream);
+    assert_eq!(cause.source, HostFailureSource::Failed(None));
     assert!(truncation_sequence < exit_sequence);
     session.stop(STOP_GRACE).await.expect("stop");
     assert!(events.try_recv().is_err());
@@ -9606,7 +10402,7 @@ async fn measured_cycle_captures_console_after_startup_failure() {
 }
 
 #[tokio::test]
-async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
+async fn measured_cycle_reports_owned_in_process_vm_after_stop_attempt() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
 
     let fixture = Fixture::new_with_stream(None, 0);
@@ -9623,7 +10419,14 @@ async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
     )
     .with_resource_probe(Arc::new(FixedMeasurementProbe))
     .expect("resource probe");
-    cycle.run().await.expect("measured cycle");
+    let outcome = cycle.run().await;
+    #[cfg(target_os = "macos")]
+    assert!(matches!(
+        outcome,
+        Err(measurement_harness::MeasurementError::Session(Error::MicroVmTeardown { .. }))
+    ));
+    #[cfg(not(target_os = "macos"))]
+    outcome.expect("measured cycle");
     let during = cycle.in_cycle_snapshot().expect("sample").expect("handshake sample");
     assert!(during.in_process_vm_active);
     assert!(cycle.in_process_vm_active().expect("owned VM state"));
@@ -9893,7 +10696,10 @@ async fn guest_reader_error_stops_vm_before_releasing_task_fence() {
         result,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::FrameLength {
+                observed: 0,
+                ..
+            }),
         })
     ));
     let log = fixture.log.lock().expect("log");
@@ -9924,9 +10730,69 @@ fn task_terminal_requires_clean_guest_channel_close() {
         agents::microvm::task_protocol::await_close(&mut trailing, deadline),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::TrailingByte {
+                observed: 1
+            })
         })
     ));
+}
+
+#[tokio::test]
+async fn native_worker_cleanup_marker_withholds_exit_and_keeps_typed_failure()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const CLEANUP_FAILURE_MARKER: u8 = 0;
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(WORKER_EVENT_QUEUE_CAPACITY);
+    let reader = tokio::task::spawn_blocking(move || {
+        let mut bytes = guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, 0]);
+        bytes.push(CLEANUP_FAILURE_MARKER);
+        let stream = std::cell::RefCell::new(Cursor::new(bytes));
+        let mut protocol = GuestTaskProtocol::new();
+        let deadline = Instant::now() + STOP_GRACE;
+        forward_worker_events(
+            || protocol.next(&mut *stream.borrow_mut(), deadline),
+            || agents::microvm::task_protocol::await_close(&mut *stream.borrow_mut(), deadline),
+            || Ok(()),
+            sender,
+        );
+    });
+    let received = receiver.recv().await;
+    assert!(received.is_some());
+    assert!(matches!(
+        received,
+        Some(Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::CleanupFailed {
+                marker: CLEANUP_FAILURE_MARKER
+            }),
+        }))
+    ));
+    assert!(receiver.recv().await.is_none());
+    reader.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn guest_cleanup_marker_stops_vm_and_retains_typed_cause()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const CLEANUP_FAILURE_MARKER: u8 = 0;
+    let fixture = Fixture::new(None);
+    let (session, _events) = MicroVmSession::start(fixture.spec, fixture.services).await?;
+    let mut reply = DOORBELL_REPLY.to_vec();
+    reply.push(CLEANUP_FAILURE_MARKER);
+    *fixture.doorbell_reply.lock().map_err(|_| "reply lock poisoned")? = reply;
+    assert!(matches!(
+        session.run_guest_task(&contained_task()).await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::CleanupFailed {
+                marker: CLEANUP_FAILURE_MARKER
+            }),
+        })
+    ));
+    let log = fixture.log.lock().map_err(|_| "log lock poisoned")?;
+    assert!(!log.is_empty());
+    assert!(log.contains(&"backend_stop"));
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -10687,6 +11553,10 @@ impl Write for DelayedNativeStream {
 }
 
 impl VmStream for DelayedNativeStream {
+    fn shutdown_stream(&self) -> std::io::Result<()> {
+        self.inner.shutdown_stream()
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -10918,9 +11788,8 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
         Ok(console) => console,
         Err(error) => panic!("guest console lock: {error}"),
     };
-    let console = match console.as_deref() {
-        Some(console) => console,
-        None => panic!("guest console tail unavailable"),
+    let Some(console) = console.as_deref() else {
+        panic!("guest console tail unavailable");
     };
     let report = match stopped {
         Ok(report) => report,
@@ -11361,7 +12230,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
     sql.mutate_configured_account_registry(
         revision,
         store::AccountRegistryMutation::Add(shared_types::account_registry::AccountProfile {
-            id: account.clone(),
+            id: account,
             tool: shared_types::account_registry::AccountToolKind::ClaudeCode,
             label: "selected model".to_owned(),
             credential:
@@ -11784,4 +12653,315 @@ impl GuestTransport for LiveEgressProbeTransport {
         *self.task.lock().expect("task stream lock") = Some(stream);
         Ok(())
     }
+}
+
+#[path = "session_host_rejection.rs"]
+mod host_rejection;
+
+const WEBSOCKET_ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+const WEBSOCKET_STATUS: u16 = 101;
+const WEBSOCKET_LENGTH: u32 = u32::MAX - 2;
+const WEBSOCKET_DATA_OPCODE: u8 = 3;
+
+struct WebSocketGateway {
+    body: Mutex<Option<GatewayEgressBody>>,
+}
+
+impl SessionGateway for WebSocketGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&AccountId>,
+    ) -> Result<Vec<u8>> {
+        Ok(b"websocket capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async move {
+            if request.url == "https://allowed.example.test/" {
+                return Ok(GatewayEgressOutcome {
+                    decisions: Vec::new(),
+                    response: Ok(GatewayEgressResponse {
+                        status: TEST_EGRESS_OK_STATUS,
+                        body: GatewayEgressBody::Complete(b"ok".to_vec()),
+                    }),
+                });
+            }
+            Ok(GatewayEgressOutcome {
+                decisions: vec![GatewayEgressDecision {
+                    host: EgressHost::try_from("chatgpt.com".to_owned())?,
+                    verdict: GatewayEgressVerdict::Allowed {
+                        status: WEBSOCKET_STATUS,
+                        elapsed_ms: TEST_EGRESS_ELAPSED_MS,
+                    },
+                }],
+                response: Ok(GatewayEgressResponse {
+                    status: WEBSOCKET_STATUS,
+                    body: self.body.lock().expect("body").take().expect("one upgrade"),
+                }),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn websocket_egress_relays_duplex_bytes_and_cancels_upstream() {
+    websocket_egress_exchange(false).await;
+}
+
+#[tokio::test]
+async fn websocket_remote_close_tolerates_queued_client_close() {
+    websocket_egress_exchange(true).await;
+}
+
+async fn websocket_egress_exchange(remote_end: bool) {
+    const REQUEST_ID: u64 = 1;
+    const DATA_SEQUENCE: u64 = 2;
+    const CANCEL_SEQUENCE: u64 = 3;
+    const CANCEL_OPCODE: u8 = 2;
+    const STREAM_DATA: u8 = 1;
+    const CHANNEL_CAPACITY: usize = 4;
+    const MASKED_CLIENT_FRAME: &[u8] = b"\x81\x82\x01\x02\x03\x04ik";
+    const SERVER_FRAME: &[u8] = b"\x81\x02ok";
+    let mut fixture = Fixture::new(None);
+    let (upstream, receiver) = mpsc::channel(CHANNEL_CAPACITY);
+    let (sender, mut outbound) = mpsc::channel(CHANNEL_CAPACITY);
+    fixture.gateway_service = Arc::new(WebSocketGateway {
+        body: Mutex::new(Some(GatewayEgressBody::WebSocket {
+            accept: WEBSOCKET_ACCEPT.to_owned(),
+            sender,
+            receiver,
+        })),
+    });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        REQUEST_ID,
+        egress_request_with_credit(
+            "https://chatgpt.com/backend-api/codex/responses",
+            b"websocket capability",
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    let header = wait_for_egress_frames(&replies, REQUEST_ID, 1).await;
+    assert_eq!(header.len(), 1);
+    assert_eq!(
+        header[0],
+        [
+            WEBSOCKET_STATUS.to_be_bytes().as_slice(),
+            WEBSOCKET_LENGTH.to_be_bytes().as_slice(),
+            WEBSOCKET_ACCEPT.as_bytes()
+        ]
+        .concat()
+    );
+    let data = [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), MASKED_CLIENT_FRAME]
+        .concat();
+    queue_egress_frame(&session, &nonce, &frames, &available, DATA_SEQUENCE, data);
+    assert_eq!(
+        tokio::time::timeout(EVENT_WAIT, outbound.recv())
+            .await
+            .expect("outbound deadline")
+            .expect("outbound data"),
+        MASKED_CLIENT_FRAME
+    );
+    let acknowledgement = wait_for_egress_frames(&replies, REQUEST_ID, 2).await;
+    assert_eq!(acknowledgement.len(), 2);
+    assert_eq!(acknowledgement[1], vec![WEBSOCKET_DATA_OPCODE]);
+    upstream.send(Ok(Some(SERVER_FRAME.to_vec()))).await.expect("server data");
+    let received = wait_for_egress_frames(&replies, REQUEST_ID, 3).await;
+    assert_eq!(received.len(), 3);
+    assert_eq!(received[2], [&[STREAM_DATA], SERVER_FRAME].concat());
+    if remote_end {
+        upstream.send(Ok(None)).await.expect("remote EOF");
+        let terminal = wait_for_egress_frames(&replies, REQUEST_ID, 4).await;
+        assert_eq!(terminal.len(), 4);
+        assert_eq!(terminal[3], vec![0]);
+        queue_egress_frame(
+            &session,
+            &nonce,
+            &frames,
+            &available,
+            CANCEL_SEQUENCE,
+            [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), MASKED_CLIENT_FRAME]
+                .concat(),
+        );
+        const FOLLOWUP_SEQUENCE: u64 = 4;
+        queue_egress_frame(
+            &session,
+            &nonce,
+            &frames,
+            &available,
+            FOLLOWUP_SEQUENCE,
+            egress_request_with_credit(
+                "https://allowed.example.test/",
+                b"websocket capability",
+                TEST_EGRESS_MAILBOX_CREDITS,
+            ),
+        );
+        let followup = wait_for_egress_frames(&replies, FOLLOWUP_SEQUENCE, 1).await;
+        assert_eq!(followup.len(), 1);
+        assert_eq!(&followup[0][..2], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+        session.stop(STOP_GRACE).await.expect("stop after late close");
+        return;
+    }
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        CANCEL_SEQUENCE,
+        [&[CANCEL_OPCODE], REQUEST_ID.to_be_bytes().as_slice()].concat(),
+    );
+    tokio::time::timeout(EVENT_WAIT, upstream.closed()).await.expect("upstream cancelled");
+    assert_eq!(
+        tokio::time::timeout(EVENT_WAIT, outbound.recv()).await.expect("outbound cancelled"),
+        None
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn websocket_data_without_an_upgraded_request_is_refused() {
+    const REQUEST_ID: u64 = 1;
+    let fixture = Fixture::new(None);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        REQUEST_ID,
+        [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), b"data"].concat(),
+    );
+    let mut population = 0;
+    let exit = tokio::time::timeout(EVENT_WAIT, async {
+        while let Some(event) = events.recv().await {
+            population += 1;
+            if let SessionEvent::Exited { outcome, .. } = event {
+                return outcome;
+            }
+        }
+        panic!("terminal event missing");
+    })
+    .await
+    .expect("refusal deadline");
+    assert!(population > 0);
+    assert!(matches!(exit, GuestExit::HostRejected { .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn websocket_upload_backpressure_preserves_peer_requests_and_cancellation() {
+    const REQUEST_ID: u64 = 1;
+    const UPLOAD_SEQUENCE: u64 = 2;
+    const PEER_SEQUENCE: u64 = 3;
+    const CANCEL_SEQUENCE: u64 = 4;
+    const CHANNEL_CAPACITY: usize = 1;
+    const CANCEL_OPCODE: u8 = 2;
+    let mut fixture = Fixture::new(None);
+    let (upstream, receiver) = mpsc::channel(CHANNEL_CAPACITY);
+    let (sender, mut outbound) = mpsc::channel(CHANNEL_CAPACITY);
+    sender.try_send(b"pending upstream write".to_vec()).expect("fill upload queue");
+    fixture.gateway_service = Arc::new(WebSocketGateway {
+        body: Mutex::new(Some(GatewayEgressBody::WebSocket {
+            accept: WEBSOCKET_ACCEPT.to_owned(),
+            sender,
+            receiver,
+        })),
+    });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        REQUEST_ID,
+        egress_request_with_credit(
+            "https://chatgpt.com/backend-api/codex/responses",
+            b"websocket capability",
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    assert_eq!(wait_for_egress_frames(&replies, REQUEST_ID, 1).await.len(), 1);
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        UPLOAD_SEQUENCE,
+        [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), b"blocked upload"].concat(),
+    );
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        PEER_SEQUENCE,
+        egress_request_with_credit(
+            "https://allowed.example.test/",
+            b"websocket capability",
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    let peer = wait_for_egress_frames(&replies, PEER_SEQUENCE, 1).await;
+    assert_eq!(peer.len(), 1);
+    assert_eq!(&peer[0][..2], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        CANCEL_SEQUENCE,
+        [&[CANCEL_OPCODE], REQUEST_ID.to_be_bytes().as_slice()].concat(),
+    );
+    tokio::time::timeout(EVENT_WAIT, upstream.closed()).await.expect("upstream cancelled");
+    assert_eq!(outbound.recv().await.expect("initial queued upload"), b"pending upstream write");
+    assert_eq!(
+        tokio::time::timeout(EVENT_WAIT, outbound.recv()).await.expect("upload cancelled"),
+        None
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
 }

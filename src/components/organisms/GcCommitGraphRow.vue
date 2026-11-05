@@ -23,6 +23,7 @@ import { signatureLabel } from '@/composables/useSignature'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActions'
 import type { CommitActionRequest } from '@/constants/commitActions'
+import { CHERRY_PICK_COPY, CHERRY_PICK_MAX_PARENT_COUNT } from '@/constants/cherryPick'
 import { ROOT_COMMIT_PARENT_COUNT } from '@/constants/historyActions'
 import { COMMIT_HOVER_KEYS, commitHovercardId } from '@/constants/commitHover'
 import { COMMIT_DETAILS_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
@@ -269,6 +270,8 @@ function commitActions(): ContextMenuAction[] {
     menuSeparator('separator-history'),
     conditionalItem(targetState.rewriteReason.value === null, COMMIT_ACTION_IDS.editMessage,
       menuLabels.editCommitMessage, targetState.rewriteReason.value ?? unavailable.targetUnavailable),
+    conditionalItem(props.commit.parents.length <= CHERRY_PICK_MAX_PARENT_COUNT, COMMIT_ACTION_IDS.cherryPick,
+      menuLabels.cherryPick, CHERRY_PICK_COPY.mergeUnsupported),
     conditionalItem(revertable, COMMIT_ACTION_IDS.revert, menuLabels.revertCommit, unavailable.revertRootCommit, true),
     conditionalItem(targetState.rewriteReason.value === null, COMMIT_ACTION_IDS.drop,
       menuLabels.dropCommit, targetState.rewriteReason.value ?? unavailable.targetUnavailable, true),
@@ -298,6 +301,7 @@ async function chooseCommitAction(action: string): Promise<void> {
     && targetState.rewriteReason.value !== null) return
   if (action === COMMIT_ACTION_IDS.rebaseInteractive && rebaseAvailability.reason.value !== null) return
   if (action === COMMIT_ACTION_IDS.moveDown && targetState.moveDownReason.value !== null) return
+  if (action === COMMIT_ACTION_IDS.cherryPick && props.commit.parents.length > CHERRY_PICK_MAX_PARENT_COUNT) return
   if (!isEmittedCommitAction(action)) return
   emit('commitAction', {
     repositoryKey: props.repositoryKey, contextKey: props.contextKey, sha: props.commit.sha,

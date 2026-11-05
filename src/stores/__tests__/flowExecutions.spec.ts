@@ -27,11 +27,26 @@ describe('flow execution decisions', () => {
 
     await expect(store.decide(action, before.id, before.revision)).resolves.toEqual(after)
 
-    expect(commands[method]).toHaveBeenCalledWith('execution-1', 4)
+    expect(commands[method]).toHaveBeenCalledWith('execution-1', 4, null)
     expect(store.executionList.phase).toBe('available')
     if (store.executionList.phase === 'available') {
       expect(store.executionList.executions.length).toBeGreaterThan(0)
       expect(store.executionList.executions[0]).toEqual(after)
     }
+  })
+
+  it.each([
+    ['approve', 'approveFlowExecution'],
+    ['reject', 'rejectFlowExecution'],
+    ['stop', 'stopFlowExecution'],
+  ] as const)('%s forwards the selected remote repository', async (action, method) => {
+    const store = useFlowExecutionsStore()
+    const execution = { id: 'execution-1', revision: 4 } as FlowExecution
+    const repoPath = 'remote://daemon/session/repository'
+    commands[method].mockResolvedValue(execution)
+
+    await expect(store.decide(action, execution.id, execution.revision, repoPath)).resolves.toEqual(execution)
+
+    expect(commands[method]).toHaveBeenCalledWith(execution.id, execution.revision, repoPath)
   })
 })

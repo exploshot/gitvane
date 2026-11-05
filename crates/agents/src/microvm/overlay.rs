@@ -32,6 +32,8 @@ const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SESSION_MARKER: &str = "gitvane-microvm-scratch-v2";
 const MARKER_NAME: &str = ".owner";
 const SCRATCH_NAME: &str = "scratch.raw";
+pub const HOST_FAILURE_DIAGNOSTIC_NAME: &str = "host-rejection.json";
+pub const MAX_HOST_FAILURE_DIAGNOSTIC_BYTES: usize = 64 * 1024;
 pub const STAGED_SCRATCH_DIRECTORY_NAME: &str = ".vz-scratch-stage";
 pub const STAGED_SCRATCH_FILE_NAME: &str = "scratch-disk";
 pub const STAGED_SCRATCH_LINK_COUNT: u64 = 2;
@@ -228,6 +230,26 @@ impl ScratchLayer {
         Self::planned_path(&self.root, &self.session)
     }
 
+    pub fn write_host_failure_diagnostic(&self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > MAX_HOST_FAILURE_DIAGNOSTIC_BYTES {
+            return Err(diagnostic_write_error(None));
+        }
+        if !directory_matches(&self.root, &self.session, &self.directory) {
+            return Err(diagnostic_write_error(None));
+        }
+        let fd = openat(
+            self.directory.as_ref(),
+            HOST_FAILURE_DIAGNOSTIC_NAME,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(FILE_MODE as _),
+        )
+        .map_err(|error| diagnostic_write_error(Some(error.raw_os_error())))?;
+        let mut file = File::from(fd);
+        file.write_all(bytes).map_err(|error| diagnostic_write_error(error.raw_os_error()))?;
+        file.sync_all().map_err(|error| diagnostic_write_error(error.raw_os_error()))?;
+        Ok(())
+    }
+
     pub fn planned_path(root: &ScratchRoot, session: &MicroVmSessionId) -> PathBuf {
         root.path.join(session.as_str()).join(SCRATCH_NAME)
     }
@@ -401,10 +423,20 @@ impl ScratchLayer {
         let root_path = parent
             .parent()
             .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
-        let root = ScratchRoot::new(root_path.to_path_buf())?;
-        if recorded_path != root.path.join(session.as_str()).join(SCRATCH_NAME) {
+        if !root_path.is_absolute()
+            || root_path
+                .components()
+                .any(|component| !matches!(component, Component::RootDir | Component::Normal(_)))
+            || recorded_path != root_path.join(session.as_str()).join(SCRATCH_NAME)
+        {
             return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
         }
+        match std::fs::symlink_metadata(root_path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(failed(MicroVmStage::Reconcile)),
+            Ok(_) => {}
+        }
+        let root = ScratchRoot::new(root_path.to_path_buf())?;
         discard_directory(&root, session, None)
     }
 
@@ -666,20 +698,19 @@ fn discard_directory(
     if !discard_staged_scratch(&directory) {
         return Ok(vec![overlay_residue(&path.join(STAGED_SCRATCH_DIRECTORY_NAME))]);
     }
-    let entries = match Dir::read_from(&directory) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(vec![overlay_residue(&path)]),
+    let Ok(entries) = Dir::read_from(&directory) else {
+        return Ok(vec![overlay_residue(&path)]);
     };
     for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => return Ok(vec![overlay_residue(&path)]),
+        let Ok(entry) = entry else {
+            return Ok(vec![overlay_residue(&path)]);
         };
         let name = entry.file_name().to_bytes();
         if name != b"."
             && name != b".."
             && name != SCRATCH_NAME.as_bytes()
             && name != MARKER_NAME.as_bytes()
+            && name != HOST_FAILURE_DIAGNOSTIC_NAME.as_bytes()
         {
             return Ok(vec![overlay_residue(&path)]);
         }
@@ -699,6 +730,14 @@ fn discard_directory(
     if !residue.is_empty() || !directory_matches(root, session, &directory) {
         residue.push(overlay_residue(&path));
         return Ok(residue);
+    }
+    match safe_file(&directory, HOST_FAILURE_DIAGNOSTIC_NAME) {
+        Some(true) => return Ok(residue),
+        Some(false) => {
+            residue.push(overlay_residue(&path.join(HOST_FAILURE_DIAGNOSTIC_NAME)));
+            return Ok(residue);
+        }
+        None => {}
     }
     match safe_file(&directory, MARKER_NAME) {
         None => {}
@@ -743,9 +782,8 @@ fn discard_staged_scratch(directory: &File) -> bool {
     {
         return false;
     }
-    let entries = match Dir::read_from(&staged) {
-        Ok(entries) => entries,
-        Err(_) => return false,
+    let Ok(entries) = Dir::read_from(&staged) else {
+        return false;
     };
     let mut has_link = false;
     for entry in entries {
@@ -973,4 +1011,15 @@ fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
 
 fn failed(stage: MicroVmStage) -> Error {
     Error::MicroVmRefused { stage, reason: MicroVmRefusal::UnsafeWorktree }
+}
+
+fn diagnostic_write_error(os_error: Option<i32>) -> Error {
+    let mut cause = shared_errors::HostFailureCause::new(
+        shared_errors::HostOperation::Diagnostic,
+        MicroVmStage::Stop,
+        shared_errors::HostPredicate::DiagnosticWritten,
+    );
+    cause.source = shared_errors::HostFailureSource::Io;
+    cause.os_error = os_error;
+    Error::MicroVmHostRejected { cause: Box::new(cause) }
 }

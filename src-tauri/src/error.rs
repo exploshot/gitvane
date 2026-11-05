@@ -12,11 +12,11 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
+    ProgrammeRejected,
     ProgrammeNotFound,
     ProgrammePrNotFound,
     ProgrammePrKeyAmbiguous,
     ProgrammeQuestionNotFound,
-    ProgrammeStaleRevision,
     ProgrammeStaleQuestionHash,
     ProgrammeInvalidQuestion,
     ProgrammeInvalidOption,
@@ -82,6 +82,8 @@ pub enum IpcErrorCode {
     AgentBusGuiOwnerBusy,
     #[serde(rename = "microvm_refused")]
     MicroVmRefused,
+    #[serde(rename = "microvm_host_rejected")]
+    MicroVmHostRejected,
     #[serde(rename = "microvm_guest_layer_unavailable")]
     MicroVmGuestLayerUnavailable,
     #[serde(rename = "microvm_guest_image_missing")]
@@ -130,6 +132,7 @@ pub enum IpcErrorCode {
     AgentRunLeaseFenced,
     AgentRunWorktreeChanged,
     AgentRunRunnerLost,
+    AgentRunFailed,
     AgentRunInputUnavailable,
     AgentRunArtifactReferenceRequired,
     AgentRunOutputTerminalMissing,
@@ -418,6 +421,7 @@ define_ipc_error_codes! {
     } => MicroVmEgressDnsTimedOut,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
+    shared_errors::Error::MicroVmHostRejected { .. } => MicroVmHostRejected,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::UnknownPrincipal } => AgentBusUnknownPrincipal,
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::UnknownThread } => AgentBusUnknownThread,
@@ -469,6 +473,7 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::LeaseFenced { .. } } => AgentRunLeaseFenced,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::WorktreeChanged { .. } } => AgentRunWorktreeChanged,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::RunnerLost { .. } } => AgentRunRunnerLost,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::RunFailed { .. } } => AgentRunFailed,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InputUnavailable { .. } } => AgentRunInputUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::ArtifactReferenceRequired { .. } } => AgentRunArtifactReferenceRequired,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::OutputTerminalMissing { .. } } => AgentRunOutputTerminalMissing,
@@ -527,7 +532,6 @@ define_ipc_error_codes! {
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::PullRequestNotFound } => ProgrammePrNotFound,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::AmbiguousPullRequestKey } => ProgrammePrKeyAmbiguous,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::QuestionNotFound } => ProgrammeQuestionNotFound,
-    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::StaleRevision } => ProgrammeStaleRevision,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::StaleQuestionHash } => ProgrammeStaleQuestionHash,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::InvalidQuestion } => ProgrammeInvalidQuestion,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::InvalidOption } => ProgrammeInvalidOption,
@@ -615,6 +619,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RebaseRangeContainsMerge { .. } => RebaseRangeContainsMerge,
     shared_errors::Error::RebaseConflict { .. } => RebaseConflict,
     shared_errors::Error::MergeConflict { .. } => Conflict,
+    shared_errors::Error::MergeRecovery { .. } => Conflict,
     shared_errors::Error::StackRestackConflict { .. } => Conflict,
     shared_errors::Error::Conflict { .. } => Conflict,
     shared_errors::Error::Worktree { .. } => Worktree,
@@ -627,6 +632,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RecordNotFound { .. } => NotFound,
     shared_errors::Error::Migration { .. } => Migration,
     shared_errors::Error::PeerDatabaseNewer { .. } => Migration,
+    shared_errors::Error::DaemonDatabaseNewer { .. } => Migration,
     shared_errors::Error::Agent { .. } => Agent,
     shared_errors::Error::Ipc { .. } => Ipc,
     shared_errors::Error::SchedulerParallelismUnavailable { .. } => Ipc,
@@ -721,6 +727,7 @@ define_ipc_error_codes! {
     shared_errors::Error::BranchHygiene { .. } => BranchHygiene,
     shared_errors::Error::BranchRemoval { .. } => BranchRemoval,
     shared_errors::Error::SavedPrView { .. } => SavedPrView,
+    shared_errors::Error::Programme { .. } => ProgrammeRejected,
     shared_errors::Error::LeaseSettlement { .. } => LeaseSettlement,
     shared_errors::Error::RepositoryConfiguration { .. } => RepositoryConfiguration,
     shared_errors::Error::SubmoduleUrlUnusable { .. } => SubmoduleUrlUnusable,

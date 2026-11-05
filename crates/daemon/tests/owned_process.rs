@@ -6,6 +6,7 @@ use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmRefusal, MicroVmStage};
 use shared_types::AgentWorktreeLease;
+use shared_types::flow::FlowPackage;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, MAX_RESPONSE_BYTES, ProtocolText, REMOTE_PROTOCOL_VERSION,
@@ -22,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
+use workspace_runtime::agent_run_remote::AgentRunOperation;
+use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -54,7 +57,102 @@ const TEST_GUEST_OUTPUT: &str = "guest ready\n";
 const TEST_LAYER_VERSION: &str = "1";
 const TEST_GUEST_FORMAT: &str = "squashfs";
 const STAGED_GUEST_DIRECTORY: &str = "gitvane-data/guest-image";
+const OWNED_DATA_DIRECTORY: &str = "gitvane-data";
 const GUEST_MANIFEST_FILE: &str = "manifest.json";
+const HOST_READY_PROBE_LIMIT: u32 = 1;
+
+#[tokio::test]
+async fn owned_daemon_reads_started_flow_from_its_runtime_store() {
+    let fixture = Fixture::new();
+    let mut daemon = fixture.spawn(true);
+    let client = fixture.ready(&mut daemon).await;
+    let grant = client.repository_grants().repositories[0].grant_id.clone();
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let status = client
+                .request(
+                    grant.clone(),
+                    RepositoryOperation::AgentRun(AgentRunOperation::List {
+                        cursor: None,
+                        limit: HOST_READY_PROBE_LIMIT,
+                    }),
+                )
+                .await
+                .unwrap();
+            match status {
+                RpcResponse::Success(_) => break,
+                RpcResponse::Failure(failure)
+                    if matches!(
+                        failure.error.typed.as_ref().and_then(|error| error.code().ok()),
+                        Some(
+                            "agent_run_host_starting"
+                                | "agent_run_host_busy"
+                                | "agent_run_host_unavailable"
+                        )
+                    ) =>
+                {
+                    tokio::time::sleep(POLL).await;
+                }
+                other => panic!("owned agent host failed: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("owned agent host ready");
+    let definition = workspace_runtime::flows::built_in_definition();
+    let started = client
+        .request(
+            grant.clone(),
+            RepositoryOperation::Flow(FlowOperation::Start {
+                flow_id: definition.id.clone(),
+                version: workspace_runtime::flows::BUILTIN_FLOW_VERSION,
+                package: FlowPackage {
+                    repository_path: fixture.root.join("repository").to_string_lossy().into_owned(),
+                    title: "Owned flow".to_owned(),
+                    brief: "Read the flow from its daemon".to_owned(),
+                    target_branch: "main".to_owned(),
+                    plan: Some(vec!["Read history".to_owned()]),
+                },
+                definition: Some(Box::new(definition)),
+            }),
+        )
+        .await
+        .unwrap();
+    let RpcResponse::Success(started) = started else { panic!("owned flow start failed") };
+    let RepositoryResult::Flow(FlowResult::Execution(started)) = started.result else {
+        panic!("owned flow start result")
+    };
+    let read = client
+        .request(
+            grant.clone(),
+            RepositoryOperation::Flow(FlowOperation::Get { id: started.id.clone() }),
+        )
+        .await
+        .unwrap();
+    let RpcResponse::Success(read) = read else { panic!("owned flow get failed") };
+    let RepositoryResult::Flow(FlowResult::Execution(found)) = read.result else {
+        panic!("owned flow get result")
+    };
+    assert_eq!(found.id, started.id);
+    let listed = client
+        .request(
+            grant,
+            RepositoryOperation::Flow(FlowOperation::List {
+                flow_id: started.flow_id.clone(),
+                offset: 0,
+            }),
+        )
+        .await
+        .unwrap();
+    let RpcResponse::Success(listed) = listed else { panic!("owned flow list failed") };
+    let RepositoryResult::Flow(FlowResult::List { executions, next_offset }) = listed.result else {
+        panic!("owned flow list result")
+    };
+    assert_eq!(executions.len(), 1);
+    assert_eq!(next_offset, None);
+    assert_eq!(executions[0].id, started.id);
+    assert!(fixture.root.join(OWNED_DATA_DIRECTORY).join(store::SQL_DATABASE_FILE_NAME).exists());
+}
 
 #[tokio::test]
 async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {

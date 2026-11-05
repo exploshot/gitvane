@@ -67,7 +67,7 @@ elif args[0] == 'clean':
     if os.environ.get('FAIL_CLEAN'):
         sys.exit(4)
     artifact.unlink(missing_ok=True)
-    if any(argument.startswith('git-engine@') for argument in args):
+    if 'git-engine' in args:
         (root / 'target' / 'debug' / 'gitvane-structural-helper').unlink(missing_ok=True)
 else:
     artifact.parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +154,7 @@ class CargoSnapshotTests(unittest.TestCase):
             'test', '--locked', '-p', 'gitvane-cli', '--test', 'gitvane_cli_integration',
         ], FAKE_GIT_ENGINE='1', REQUIRE_HELPER='1')[before:]
         self.assertEqual([call[0] for call in calls], ['metadata', 'clean', 'build', 'test'])
-        self.assertIn('git-engine@1.0.0', calls[1])
+        self.assertIn('git-engine', calls[1])
         self.assertEqual(calls[2], [
             'build', '--locked', '--profile', 'dev', '-p', 'git-engine',
             '--bin', 'gitvane-structural-helper',
@@ -383,7 +383,7 @@ class CargoSnapshotTests(unittest.TestCase):
             changed += 1
             self.assertEqual(self.clean_count(), initial_cleans + changed)
             clean = [call for call in calls if call[0] == 'clean'][-1]
-            self.assertIn('vendor@1.0.0', clean)
+            self.assertIn('vendor', clean)
         self.assertGreater(changed, 0)
 
     def test_diagnostics_explain_invalidation_without_exposing_configuration(self):
@@ -442,8 +442,8 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(self.clean_count(), initial_cleans + 1)
         cleans = [call for call in calls if call[0] == 'clean']
         self.assertGreater(len(cleans), 0)
-        self.assertIn('ngg@1.0.0', cleans[-1])
-        self.assertNotIn('shared-types@1.0.0', cleans[-1])
+        self.assertIn('ngg', cleans[-1])
+        self.assertNotIn('shared-types', cleans[-1])
 
     def test_ipc_contract_and_unrelated_package_change_clean_ngg(self):
         contract = self.root / 'tools' / 'ci' / 'contracts' / 'ipc-bindings-v1.json'
@@ -462,7 +462,7 @@ class CargoSnapshotTests(unittest.TestCase):
         packages = [argument for index, argument in enumerate(cleans[-1])
                     if index > 0 and cleans[-1][index - 1] == '-p']
         self.assertEqual(len(packages), 2)
-        self.assertEqual(set(packages), {'ngg@1.0.0', 'vendor@1.0.0'})
+        self.assertEqual(set(packages), {'ngg', 'vendor'})
 
     def test_older_mtime_ipc_refusal_change_cleans_shared_types(self):
         refusal = self.source.parent / 'src' / 'ipc_refusal.rs'
@@ -477,7 +477,7 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(self.clean_count(), initial_cleans + 1)
         cleans = [call for call in calls if call[0] == 'clean']
         self.assertGreater(len(cleans), 0)
-        self.assertIn('shared-types@1.0.0', cleans[-1])
+        self.assertIn('shared-types', cleans[-1])
 
     def test_older_mtime_source_changes_and_reverts_invalidate_shared_contracts(self):
         self.run_cargo()
@@ -497,9 +497,9 @@ class CargoSnapshotTests(unittest.TestCase):
         calls = self.run_cargo()
         self.assertEqual(self.clean_count(), 1)
         clean = next(call for call in calls if call[0] == 'clean')
-        self.assertIn('ngg@1.0.0', clean)
-        self.assertIn('shared-types@1.0.0', clean)
-        self.assertNotIn('registry-dependency@1.0.0', clean)
+        self.assertIn('ngg', clean)
+        self.assertIn('shared-types', clean)
+        self.assertNotIn('registry-dependency', clean)
 
     def test_failed_build_has_no_success_marker_and_retry_cleans_partial_artifacts(self):
         self.run_cargo()
@@ -525,10 +525,10 @@ class CargoSnapshotTests(unittest.TestCase):
         toolchain.write_text('[toolchain]\nchannel = "1.99.0"\n')
         calls = self.run_cargo()
         clean = [call for call in calls if call[0] == 'clean'][-1]
-        self.assertIn('ngg@1.0.0', clean)
-        self.assertIn('shared-types@1.0.0', clean)
-        self.assertNotIn('vendor@1.0.0', clean)
-        self.assertNotIn('registry-dependency@1.0.0', clean)
+        self.assertIn('ngg', clean)
+        self.assertIn('shared-types', clean)
+        self.assertNotIn('vendor', clean)
+        self.assertNotIn('registry-dependency', clean)
 
     def test_metadata_failure_does_not_compile_or_mark_success(self):
         calls = self.run_cargo(succeeds=False, FAIL_METADATA='1')
@@ -551,14 +551,14 @@ class CargoSnapshotTests(unittest.TestCase):
         calls = self.run_cargo()
         clean = [call for call in calls if call[0] == 'clean']
         self.assertEqual(len(clean), 2)
-        self.assertIn('vendor@1.0.0', clean[0])
-        self.assertNotIn('vendor@1.0.0', clean[1])
+        self.assertIn('vendor', clean[0])
+        self.assertNotIn('vendor', clean[1])
         self.vendor.write_text('vendor version B')
         os.utime(self.vendor, (1, 1))
         calls = self.run_cargo()
         clean = [call for call in calls if call[0] == 'clean']
         self.assertEqual(len(clean), 3)
-        self.assertIn('vendor@1.0.0', clean[2])
+        self.assertIn('vendor', clean[2])
 
     def test_unchanged_workspace_member_is_not_cleaned_when_a_sibling_changes(self):
         self.run_cargo()
@@ -567,8 +567,8 @@ class CargoSnapshotTests(unittest.TestCase):
         clean_calls = [call for call in calls if call[0] == 'clean']
         self.assertGreaterEqual(len(clean_calls), 1)
         clean = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', clean)
-        self.assertNotIn('ngg@1.0.0', clean)
+        self.assertIn('shared-types', clean)
+        self.assertNotIn('ngg', clean)
 
     def test_package_removed_from_the_workspace_drops_its_recorded_digest(self):
         self.run_cargo()
@@ -580,8 +580,8 @@ class CargoSnapshotTests(unittest.TestCase):
         clean_calls = [call for call in calls if call[0] == 'clean']
         self.assertGreaterEqual(len(clean_calls), 1)
         clean = clean_calls[-1]
-        self.assertNotIn('ngg@1.0.0', clean)
-        self.assertIn('shared-types@1.0.0', clean)
+        self.assertNotIn('ngg', clean)
+        self.assertIn('shared-types', clean)
         marker = json.loads((self.root / 'target' / '.gitvane-source-v2').read_text())
         self.assertNotIn('ngg@1.0.0', marker['scopes'][scope]['packages'])
         self.assertIn('shared-types@1.0.0', marker['scopes'][scope]['packages'])
@@ -666,8 +666,12 @@ class CargoSnapshotTests(unittest.TestCase):
             clean = [call for call in calls if call[0] == 'clean'][-1]
             self.assertEqual(clean[:3], ['clean', '--target-dir', str(self.root.resolve() / 'target')])
             self.assertEqual(clean[3:3 + len(selectors)], selectors)
-            self.assertIn('shared-types@1.0.0', clean)
-            self.assertNotIn('registry-dependency@1.0.0', clean)
+            packages = [clean[index + 1] for index, argument in enumerate(clean)
+                        if argument == '-p']
+            self.assertGreaterEqual(len(packages), 1)
+            self.assertTrue(all('@' not in package for package in packages))
+            self.assertIn('shared-types', clean)
+            self.assertNotIn('registry-dependency', clean)
             self.assertEqual(calls[-1], arguments)
         self.assertEqual(self.clean_count(), 7)
 
@@ -799,8 +803,8 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(self.clean_count(), 3)
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertIn('shared-types', last_clean)
+        self.assertNotIn('vendor', last_clean)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse((self.root / 'target' / '.gitvane-recovery-v1').exists())
 
@@ -814,8 +818,8 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(self.clean_count(), 3)
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertIn('shared-types', last_clean)
+        self.assertNotIn('vendor', last_clean)
         self.assertEqual((self.root / 'target' / 'artifact').read_text(), 'version A')
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse((self.root / 'target' / '.gitvane-recovery-v1').exists())
@@ -834,8 +838,8 @@ class CargoSnapshotTests(unittest.TestCase):
         calls = self.run_cargo()
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertIn('shared-types', last_clean)
+        self.assertNotIn('vendor', last_clean)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists())
 
@@ -855,9 +859,9 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(self.clean_count(), 2)
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertIn('ngg@1.0.0', last_clean)
-        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertIn('shared-types', last_clean)
+        self.assertIn('ngg', last_clean)
+        self.assertNotIn('vendor', last_clean)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists())
 
@@ -879,8 +883,8 @@ class CargoSnapshotTests(unittest.TestCase):
         calls = self.run_cargo()
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertIn('shared-types', last_clean)
+        self.assertNotIn('vendor', last_clean)
         self.assertTrue(marker.is_file())
         self.assertFalse(journal.exists())
 
@@ -895,8 +899,8 @@ class CargoSnapshotTests(unittest.TestCase):
         calls = self.run_cargo()
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertIn('shared-types', last_clean)
+        self.assertNotIn('vendor', last_clean)
         self.assertTrue(marker.is_file())
         self.assertFalse(journal.exists())
 
@@ -907,13 +911,11 @@ class CargoSnapshotTests(unittest.TestCase):
         single = ['build', '--release', '--target', target_x]
         overlap = ['build', '--release', '--target', target_x, '--target', target_y]
 
-        # 1. Successful source A build targets X,Y
         self.run_cargo(arguments=overlap)
         self.assertEqual(self.clean_count(), 1)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse((self.root / 'target' / '.gitvane-recovery-v1').exists())
 
-        # 2. Source B failed build X,Y
         self.source.write_text('version B')
         os.utime(self.source, (1, 1))
         self.run_cargo(succeeds=False, FAIL_BUILD='1', arguments=overlap)
@@ -922,26 +924,24 @@ class CargoSnapshotTests(unittest.TestCase):
         journal = self.root / 'target' / '.gitvane-recovery-v1'
         self.assertTrue(journal.is_file())
 
-        # 3. Successful B build X only
         calls = self.run_cargo(arguments=single)
         self.assertEqual(self.clean_count(), 3)
         clean_calls = [call for call in calls if call[0] == 'clean']
         clean_x = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', clean_x)
-        self.assertNotIn('vendor@1.0.0', clean_x)
+        self.assertIn('shared-types', clean_x)
+        self.assertNotIn('vendor', clean_x)
         marker = json.loads((self.root / 'target' / '.gitvane-source-v2').read_text())
         self.assertEqual(len(marker['scopes']), 1, 'Only successfully built scope X is in marker')
         self.assertTrue(journal.is_file(), 'Journal state must be retained for untouched scope/target Y')
         journal_data = json.loads(journal.read_text())
         self.assertTrue(bool(journal_data['dirty_by_scope']), 'Dirty ownership for untouched scope preserved')
 
-        # 4. B retry X,Y must still clean remaining dirty artifacts, never trust failed X,Y scope
         calls_retry = self.run_cargo(arguments=overlap)
         self.assertEqual(self.clean_count(), 4, 'Retry X,Y must clean remaining dirty artifacts')
         clean_calls_retry = [call for call in calls_retry if call[0] == 'clean']
         clean_xy = clean_calls_retry[-1]
-        self.assertIn('shared-types@1.0.0', clean_xy)
-        self.assertNotIn('vendor@1.0.0', clean_xy)
+        self.assertIn('shared-types', clean_xy)
+        self.assertNotIn('vendor', clean_xy)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists(), 'Journal retired after all dirty scopes discharged')
 
@@ -951,14 +951,12 @@ class CargoSnapshotTests(unittest.TestCase):
         configuration.mkdir(exist_ok=True)
         config_path = configuration / 'config.toml'
 
-        # 1. Successful config A/source A
         config_path.write_text('# config A\n[env]\nTEST_VAR = "A"\n')
         self.run_cargo()
         self.assertEqual(self.clean_count(), 1)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse((self.root / 'target' / '.gitvane-recovery-v1').exists())
 
-        # 2. Configuration B/source B failed compilation same target/profile
         config_path.write_text('# config B\n[env]\nTEST_VAR = "B"\n')
         self.source.write_text('version B')
         os.utime(self.source, (1, 1))
@@ -970,21 +968,19 @@ class CargoSnapshotTests(unittest.TestCase):
         journal_data = json.loads(journal.read_text())
         self.assertTrue(bool(journal_data['dirty_by_scope']))
 
-        # 3. Restore config A/source A with old mtimes
         config_path.write_text('# config A\n[env]\nTEST_VAR = "A"\n')
         os.utime(config_path, (1, 1))
         self.source.write_text('version A')
         os.utime(self.source, (1, 1))
 
-        # Config B had no baseline, so recovery also cleans its dirty vendor
-        # artifacts when returning to config A. See NGG-265.
+        # NGG-265
         calls = self.run_cargo()
         self.assertEqual(self.clean_count(), 3)
         clean_calls = [call for call in calls if call[0] == 'clean']
         last_clean = clean_calls[-1]
-        self.assertIn('shared-types@1.0.0', last_clean)
-        self.assertIn('ngg@1.0.0', last_clean)
-        self.assertIn('vendor@1.0.0', last_clean)
+        self.assertIn('shared-types', last_clean)
+        self.assertIn('ngg', last_clean)
+        self.assertIn('vendor', last_clean)
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertTrue(journal.is_file(), 'Config B dirty must be retained in journal until covered')
         journal_data = json.loads(journal.read_text())
@@ -995,7 +991,6 @@ class CargoSnapshotTests(unittest.TestCase):
         b_config_digest = hashlib.sha256(b'# config B\n[env]\nTEST_VAR = "B"\n').hexdigest()
         self.assertIn(b_config_digest, retained_scope)
 
-        # 5. Covering config B discharges the retained dirty state
         config_path.write_text('# config B\n[env]\nTEST_VAR = "B"\n')
         self.run_cargo()
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())

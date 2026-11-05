@@ -1,8 +1,10 @@
 use crate::agent_run_remote::{AgentRunOperation, AgentRunResult};
 #[cfg(unix)]
 use crate::clone_operation::{CloneOperation, CloneResult};
+use crate::flow_remote::{FlowOperation, FlowResult};
 use crate::jobs::JobLane;
 use crate::live_control::{LiveOperation, LiveResult};
+use crate::local_check_remote::{LocalCheckOperation, LocalCheckResult};
 use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::transport::{TransportOperation, TransportResult};
@@ -44,6 +46,8 @@ pub enum RepositoryOperation {
     LeaseControl(LeaseControlOperation),
     WorkerControl(WorkerControlOperation),
     AgentRun(AgentRunOperation),
+    Flow(FlowOperation),
+    LocalCheck(LocalCheckOperation),
     LiveControl(LiveOperation),
     #[serde(rename_all = "camelCase")]
     ConflictDispatch {
@@ -68,6 +72,8 @@ pub enum RepositoryResult {
     LeaseControl(LeaseControlResult),
     WorkerControl(WorkerControlResult),
     AgentRun(AgentRunResult),
+    Flow(FlowResult),
+    LocalCheck(LocalCheckResult),
     LiveControl(LiveResult),
     ConflictDispatch(AgentRun),
 }
@@ -88,6 +94,8 @@ impl RpcOperation for RepositoryOperation {
             Self::LeaseControl(operation) => operation.method(),
             Self::WorkerControl(operation) => operation.method(),
             Self::AgentRun(_) => RpcMethod::RepositoryAgentRun,
+            Self::Flow(operation) => operation.method(),
+            Self::LocalCheck(operation) => operation.method(),
             Self::LiveControl(operation) => operation.method(),
             Self::ConflictDispatch { .. } => RpcMethod::RepositoryConflictDispatch,
         }
@@ -95,6 +103,8 @@ impl RpcOperation for RepositoryOperation {
     fn interrupted_outcome_unknown(&self) -> bool {
         match self {
             Self::LiveControl(operation) => operation.interrupted_outcome_unknown(),
+            Self::Flow(operation) => operation.interrupted_outcome_unknown(),
+            Self::LocalCheck(operation) => operation.interrupted_outcome_unknown(),
             _ => true,
         }
     }
@@ -188,6 +198,12 @@ impl RepositoryResult {
                 result.matches(operation)
             }
             (Self::AgentRun(result), RepositoryOperation::AgentRun(operation)) => {
+                result.matches(operation)
+            }
+            (Self::Flow(result), RepositoryOperation::Flow(operation)) => {
+                result.matches_operation(operation)
+            }
+            (Self::LocalCheck(result), RepositoryOperation::LocalCheck(operation)) => {
                 result.matches(operation)
             }
             (Self::LiveControl(result), RepositoryOperation::LiveControl(operation)) => {

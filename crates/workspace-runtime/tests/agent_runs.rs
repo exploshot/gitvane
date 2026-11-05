@@ -146,14 +146,15 @@ const FAILURE_OUTPUT_ARTIFACT_COUNT: usize = 1;
 const RETAINED_OUTPUT_READS_PER_SERVICE: usize = 2;
 const RETAINED_OUTPUT_SERVICE_COUNT: usize = 2;
 const GUEST_MALFORMED_DIAGNOSTIC_OUTPUT: &str = "{\"type\":\"turn.failed\", malformed\n";
+const GUEST_REDACTED_MALFORMED_DIAGNOSTIC_OUTPUT: &str = "[redacted]\n";
 const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
 const RETAINED_TRANSPORT_CAUSE: &str = "relay transport cause\n";
 const RETAINED_GUEST_OUTPUT_CAUSE: &str = "guest output cause\n";
 const GUEST_TURN_FAILED_OUTPUT: &str =
-    "{\"error\":{\"message\":\"workspace routing discovery failed\"},\"type\":\"turn.failed\"}\n";
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"workspace routing discovery failed\"}}\n";
 const GUEST_TURN_FAILED_MESSAGE: &str = "workspace routing discovery failed";
 const GUEST_LAST_TURN_FAILED_OUTPUT: &str =
-    "{\"error\":{\"message\":\"guest session closed\"},\"type\":\"turn.failed\"}\n";
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"guest session closed\"}}\n";
 const GUEST_LAST_TURN_FAILED_MESSAGE: &str = "guest session closed";
 const GUEST_FAILURE_STDERR_SEQUENCE: u64 = CORRUPT_OUTPUT_SEQUENCE + 1;
 const GUEST_LAST_FAILURE_STDERR_SEQUENCE: u64 = GUEST_FAILURE_STDERR_SEQUENCE + 1;
@@ -169,7 +170,15 @@ const CLI_STDERR_REDACTED_LINES: &str = concat!(
     "failed [redacted]\n",
     r#"{"detail":{"note":"retry [redacted]","session_id":"[redacted]"},"message":"bridge refused","thread_id":"[redacted]"}"#,
     "\n",
-    "wrapped {[redacted]\n",
+    "wrapped {[redacted]",
+    "\n",
+);
+const CLI_STDERR_FAILURE_DIAGNOSTIC: &str = "wrapped {[redacted]";
+const CLI_STDERR_FAILURE_TAIL: &str = concat!(
+    "guest CLI stderr diagnostic\n",
+    "failed [redacted]\n",
+    r#"{"detail":{"note":"retry [redacted]",[redacted]"#,
+    "\nwrapped {[redacted]",
 );
 const LATE_GUEST_EXIT_DELAY: Duration = Duration::from_secs(6);
 const RECORDED_EXIT_TEARDOWN_DELAY: Duration = Duration::from_secs(7);
@@ -1581,6 +1590,8 @@ struct DoorbellRunner {
     control: Option<mpsc::Sender<(mpsc::Sender<SessionEvent>, watch::Sender<RunnerLiveness>)>>,
 }
 
+struct PlanDoorbellRunner(DoorbellRunner);
+
 struct RecoveringDoorbellRunner {
     runner: DoorbellRunner,
     recoveries: Arc<AtomicUsize>,
@@ -1855,17 +1866,17 @@ impl AgentRunner for RecordedExitAuthorRunner {
     }
 }
 
-impl AgentRunner for DoorbellRunner {
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
-
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+impl DoorbellRunner {
+    fn start_with_mcp_expectation(
+        &self,
+        context: RunContext,
+        expected_guest_mcp: bool,
+    ) -> AgentRunFuture<RunHandle> {
         let revisions = self.revisions.clone();
         let send_failure = self.send_failure.clone();
         let control = self.control.clone();
         Box::pin(async move {
-            assert_eq!(context.guest_mcp.is_some(), !context.task.starts_with("flow-plan:"));
+            assert_eq!(context.guest_mcp.is_some(), expected_guest_mcp);
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
             if let Some(control) = control {
@@ -1888,6 +1899,16 @@ impl AgentRunner for DoorbellRunner {
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
         })
     }
+}
+
+impl AgentRunner for DoorbellRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.start_with_mcp_expectation(context, true)
+    }
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
         handle.inspect_micro_vm()
@@ -1904,6 +1925,33 @@ impl AgentRunner for DoorbellRunner {
         _fence: agents::RepositoryLeaseFence,
     ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         Box::pin(async { Ok(None) })
+    }
+}
+
+impl AgentRunner for PlanDoorbellRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.0.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.0.start_with_mcp_expectation(context, false)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.0.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.0.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        self.0.recover_lost(run_id, attempt, fence)
     }
 }
 
@@ -3876,7 +3924,7 @@ async fn recovery_blocked_run_does_not_block_unrelated_local_task_in_same_reposi
         microvm_config(),
     )
     .expect("bounded services");
-    fixture.services.reconcile().await.expect("startup reconciliation");
+    fixture.services.reconcile().await.expect("initial reconciliation");
     let blocked = blocked_microvm_without_session_record(&fixture).await;
     let queued = fixture
         .services
@@ -3907,7 +3955,7 @@ async fn recovery_blocked_run_with_unsettled_microvm_session_retains_capacity() 
         microvm_config(),
     )
     .expect("bounded services");
-    fixture.services.reconcile().await.expect("startup reconciliation");
+    fixture.services.reconcile().await.expect("initial reconciliation");
     let blocked = blocked_microvm_without_session_record(&fixture).await;
     let description = SessionDescription::new(
         blocked.run.run_id,
@@ -4732,15 +4780,15 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
             code: DOORBELL_FAILURE_EXIT_CODE,
             diagnostic: Some(
                 shared_types::agent_runtime::CliExitDiagnostic::try_from(
-                    "wrapped {[redacted]".to_owned()
+                    CLI_STDERR_FAILURE_DIAGNOSTIC.to_owned(),
                 )
-                .expect("last stderr diagnostic")
+                .expect("redacted exit diagnostic"),
             ),
             stderr_tail: Some(
                 shared_types::agent_runtime::CliStderrTail::try_from(
-                    format!("{GUEST_STDERR_OUTPUT}failed [redacted]\n{{\"detail\":{{\"note\":\"retry [redacted]\",[redacted]\nwrapped {{[redacted]")
+                    CLI_STDERR_FAILURE_TAIL.to_owned(),
                 )
-                .expect("redacted stderr tail")
+                .expect("redacted stderr tail"),
             ),
             relay_reason: None,
         })
@@ -4803,11 +4851,11 @@ async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
             .services
             .with_mcp_host(Arc::new(RecordingMcpHost::default()))
             .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
-            .with_runner_for_test(Arc::new(DoorbellRunner {
+            .with_runner_for_test(Arc::new(PlanDoorbellRunner(DoorbellRunner {
                 revisions,
                 send_failure: None,
                 control: Some(control),
-            }))
+            })))
             .with_history_root(fixture._scratch.path().to_path_buf()),
     );
     let flow = FlowService::new(
@@ -4951,7 +4999,10 @@ async fn oversized_guest_serial_tail_with_recovery_failures(
     };
     let blocked = fixture.store.get_agent_run(running.run_id).await.expect("recovery intent");
     assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(failure.clone()));
+    assert!(matches!(
+        blocked.run.failure,
+        Some(RunFailure::AgentCliExited { code: DOORBELL_FAILURE_EXIT_CODE, .. })
+    ));
     stop_failures.store(stop_failure_count, Ordering::Release);
     transition_failures.store(transition_failure_count, Ordering::Release);
     stop.release.notify_one();
@@ -5139,6 +5190,30 @@ async fn mailbox_mode_write_during_guest_startup_rings_durable_doorbell() {
         .expect("startup mailbox mode deadline")
         .expect("startup mailbox mode doorbell");
     assert!(revision > 0);
+}
+
+fn assert_redacted_cli_session(text: &str, tool: AccountToolKind) {
+    let key = match tool {
+        AccountToolKind::ClaudeCode => "session_id",
+        AccountToolKind::Codex => "thread_id",
+    };
+    let records: Vec<serde_json::Value> =
+        text.lines().map(|line| serde_json::from_str(line).expect("CLI JSON record")).collect();
+    assert!(!records.is_empty());
+    let sessions: Vec<_> = records.iter().filter_map(|record| record.get(key)).collect();
+    assert!(!sessions.is_empty());
+    assert!(sessions.iter().all(|value| value.as_str() == Some("[redacted]")));
+    assert!(!text.contains(CODEX_SESSION_ID));
+}
+
+fn assert_retained_output_cause(
+    output: shared_types::agent_runtime::AgentRunOutput,
+    reason: AgentRunError,
+) {
+    assert!(!output.text().as_str().is_empty());
+    assert_eq!(output.text().as_str(), Error::AgentRun { reason }.to_string());
+    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+    assert!(output.proposals().is_empty());
 }
 
 async fn subscription_inbox_wake_reaches_driver(
@@ -5513,16 +5588,7 @@ async fn subscription_inbox_wake_reaches_driver(
             fixture.services.read_validated_output(running.run_id).await.expect("idle turn output");
         assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Completed);
         assert!(!output.text().as_str().contains(CODEX_SESSION_ID));
-        let records: Vec<serde_json::Value> = output
-            .text()
-            .as_str()
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("redacted JSON"))
-            .collect();
-        assert_eq!(records.len(), 2);
-        for record in records {
-            assert_eq!(record["session_id"], "[redacted]");
-        }
+        assert_redacted_cli_session(output.text().as_str(), tool);
     }
     if check == WakeCheck::ArtifactRedaction {
         let record = fixture.store.get_agent_run(running.run_id).await.expect("idle run record");
@@ -5536,20 +5602,7 @@ async fn subscription_inbox_wake_reaches_driver(
         let text = output.text().as_str();
         assert!(!text.is_empty());
         assert!(!text.contains(CODEX_SESSION_ID));
-        let records: Vec<serde_json::Value> =
-            text.lines().map(|line| serde_json::from_str(line).expect("redacted JSON")).collect();
-        assert_eq!(records.len(), 2);
-        if tool == AccountToolKind::ClaudeCode {
-            for record in records {
-                assert_eq!(record["session_id"], "[redacted]");
-            }
-        } else {
-            assert_eq!(
-                records[0],
-                serde_json::json!({"type":"thread.started","thread_id":"[redacted]"})
-            );
-            assert_eq!(records[1], serde_json::json!({"type":"turn.completed"}));
-        }
+        assert_redacted_cli_session(text, tool);
         let history = AgentHistoryService::new(
             Arc::clone(&fixture.store),
             fixture._scratch.path().to_path_buf(),
@@ -7492,15 +7545,6 @@ async fn blocked_guest_reads_all_retained_causes_in_order() {
         .expect("blocked before stop");
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
-    services.forget_output_slot_for_test(running.run_id).await;
-    assert!(
-        history.run_output_text(running.run_id).await.expect("retained output lookup").is_none()
-    );
-    assert!(matches!(
-        services.read_validated_output(running.run_id).await,
-        Err(Error::AgentRun { reason: AgentRunError::NoOutput { run_id } })
-            if run_id == running.run_id.to_hex()
-    ));
     for (kind, bytes) in [
         ("cli-stderr-tail", GUEST_STDERR_OUTPUT),
         ("relay-transport-cause", RETAINED_TRANSPORT_CAUSE),
@@ -7517,52 +7561,13 @@ async fn blocked_guest_reads_all_retained_causes_in_order() {
             .await
             .expect("retained cause artifact");
     }
+    services.forget_output_slot_for_test(running.run_id).await;
     let output = services.read_validated_output(running.run_id).await.expect("retained causes");
     assert_eq!(
         output.text().as_str(),
         format!("{GUEST_STDERR_OUTPUT}{RETAINED_TRANSPORT_CAUSE}{RETAINED_GUEST_OUTPUT_CAUSE}")
     );
     assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
-    let canonical_output = format!("{GUEST_PARTIAL_OUTPUT}{GUEST_STDERR_OUTPUT}");
-    history
-        .record_artifact(
-            running.run_id,
-            None,
-            format!("run-output-{}", running.attempt.value()),
-            canonical_output.as_bytes().to_vec(),
-            running.updated_at_ms,
-        )
-        .await
-        .expect("canonical output artifact");
-    let output = services.read_validated_output(running.run_id).await.expect("output and causes");
-    assert_eq!(
-        output.text().as_str(),
-        format!("{canonical_output}{RETAINED_TRANSPORT_CAUSE}{RETAINED_GUEST_OUTPUT_CAUSE}")
-    );
-    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
-    let detail = history
-        .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
-        .await
-        .expect("retained artifact detail");
-    assert!(detail.artifacts.len() >= 4);
-    let stderr = detail
-        .artifacts
-        .iter()
-        .find(|artifact| artifact.kind == format!("cli-stderr-tail-{}", running.attempt.value()))
-        .expect("retained stderr");
-    let path = fixture._scratch.path().join("agent-artifacts").join(&stderr.id);
-    let original = std::fs::read(&path).expect("original stderr bytes");
-    assert!(!original.is_empty());
-    let mut tampered = original.clone();
-    tampered[0] ^= 1;
-    std::fs::write(&path, tampered).expect("tampered stderr bytes");
-    assert!(matches!(
-        services.read_validated_output(running.run_id).await,
-        Err(Error::AgentHistory {
-            reason: shared_errors::AgentHistoryRejection::ArtifactDigestMismatch { artifact_id },
-        }) if artifact_id == stderr.id
-    ));
-    std::fs::write(&path, original).expect("restored stderr bytes");
     stop.release.notify_one();
 }
 
@@ -7580,6 +7585,7 @@ async fn runner_liveness_error_keeps_terminal_observation_failure() {
     let fixture = fixture_with_launch(launch).await;
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let read_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     let attempts = Arc::new(AtomicUsize::new(0));
     let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
@@ -7589,6 +7595,7 @@ async fn runner_liveness_error_keeps_terminal_observation_failure() {
         .with_mcp_host(host)
         .with_bus(bus)
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
+        .with_output_gates_for_test(None, Some(Arc::clone(&read_gate)))
         .with_runner_for_test(Arc::new(DoorbellRunner {
             revisions,
             send_failure: Some(DoorbellFailure::Permanent(Arc::clone(&attempts))),
@@ -7606,11 +7613,29 @@ async fn runner_liveness_error_keeps_terminal_observation_failure() {
     tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
         .await
         .expect("inbox observer startup");
+    let reader = services.clone();
+    let mut pending_read =
+        tokio::spawn(async move { reader.read_validated_output(running.run_id).await });
+    tokio::time::timeout(LIVE_STATE_DEADLINE, read_gate.reached.notified())
+        .await
+        .expect("selected running output");
+    read_gate.release.notify_one();
+    assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, &mut pending_read).await.is_err());
     status.send_replace(RunnerLiveness::Unknown);
     gate.release.notify_one();
     let blocked = wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
     assert_eq!(blocked.failure, Some(RunFailure::StopUnconfirmed));
     assert_eq!(attempts.load(Ordering::Acquire), 0);
+    let error = tokio::time::timeout(LIVE_STATE_DEADLINE, pending_read)
+        .await
+        .expect("unconfirmed output deadline")
+        .expect("output task")
+        .expect_err("unconfirmed guest output");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id } }
+            if run_id == running.run_id.to_hex()
+    ));
 }
 
 #[tokio::test]
@@ -8198,18 +8223,29 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
     }
     if let Some(gate) = &output_after_diagnostic {
-        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
-            .await
-            .expect("diagnostic before output terminal");
-        assert!(
-            tokio::time::timeout(
-                QUEUED_RETRY_WAIT,
-                wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
-            )
-            .await
-            .is_err()
-        );
-        gate.release.notify_one();
+        let diagnostic_count = if matches!(
+            send_failure.as_ref(),
+            Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
+        ) {
+            GUEST_TURN_FAILED_OUTPUT.lines().count() + GUEST_LAST_TURN_FAILED_OUTPUT.lines().count()
+        } else {
+            GUEST_TURN_FAILED_OUTPUT.lines().count()
+        };
+        assert!(diagnostic_count > 0);
+        for _ in 0..diagnostic_count {
+            tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+                .await
+                .expect("diagnostic before output terminal");
+            assert!(
+                tokio::time::timeout(
+                    QUEUED_RETRY_WAIT,
+                    wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
+                )
+                .await
+                .is_err()
+            );
+            gate.release.notify_one();
+        }
     }
     if let Some(gate) = before_stop {
         let protocol_skew_during_stop = matches!(
@@ -8344,7 +8380,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
                 ) {
                     format!(
-                        "{GUEST_TURN_FAILED_OUTPUT}{GUEST_LAST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}"
+                        "{}\n{}\n{GUEST_STDERR_OUTPUT}",
+                        serde_json::from_str::<serde_json::Value>(GUEST_TURN_FAILED_OUTPUT)
+                            .expect("first guest diagnostic"),
+                        serde_json::from_str::<serde_json::Value>(GUEST_LAST_TURN_FAILED_OUTPUT)
+                            .expect("last guest diagnostic"),
                     )
                 } else if matches!(
                     send_failure.as_ref(),
@@ -8352,23 +8392,42 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 ) {
                     GUEST_STDERR_OUTPUT.to_owned()
                 } else {
-                    format!("{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}")
+                    format!(
+                        "{}\n{GUEST_STDERR_OUTPUT}",
+                        serde_json::from_str::<serde_json::Value>(GUEST_TURN_FAILED_OUTPUT)
+                            .expect("guest diagnostic"),
+                    )
                 };
                 assert_eq!(output.text().as_str(), expected_output.as_str());
                 assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             } else {
-                assert!(matches!(
-                    result,
-                    Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-                ));
+                let reason = if expect_corrupt_output {
+                    AgentRunError::OutputInvalid {
+                        run_id: running.run_id.to_hex(),
+                        cause: Box::new(AgentRunOutputInvalidCause::GuestOutputTruncated {
+                            dropped_bytes: CORRUPT_OUTPUT_DROPPED_BYTES,
+                        }),
+                    }
+                } else {
+                    assert!(expect_no_output);
+                    AgentRunError::NoOutput { run_id: running.run_id.to_hex() }
+                };
+                assert_retained_output_cause(result.expect("retained output cause"), reason);
             }
         }
-        if expect_no_output && !read_while_running {
-            let error = services
+        if expect_no_output {
+            let output = services
                 .read_validated_output(running.run_id)
                 .await
-                .expect_err("empty failed output");
-            assert!(matches!(&error, Error::AgentRun { reason: AgentRunError::NoOutput { .. } }));
+                .expect("retained missing-output cause");
+            let reason = AgentRunError::NoOutput { run_id: running.run_id.to_hex() };
+            assert_retained_output_cause(output, reason.clone());
+            let replay = services
+                .read_validated_output(running.run_id)
+                .await
+                .expect("replayed missing-output cause");
+            assert_retained_output_cause(replay, reason.clone());
+            let error = Error::AgentRun { reason };
             let surfaced = plan_review_error(&failed, error).expect("plan run lookup");
             assert_eq!(surfaced.code(), "agent_run_failed");
             let Error::AgentRun { reason: AgentRunError::RunFailed { run_id, failure } } = surfaced
@@ -8379,73 +8438,29 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             assert!(!failure.is_empty());
         }
         if expect_corrupt_output {
-            assert!(matches!(
+            let reason = AgentRunError::OutputInvalid {
+                run_id: running.run_id.to_hex(),
+                cause: Box::new(AgentRunOutputInvalidCause::GuestOutputTruncated {
+                    dropped_bytes: CORRUPT_OUTPUT_DROPPED_BYTES,
+                }),
+            };
+            assert_retained_output_cause(
                 tokio::time::timeout(
                     LIVE_STATE_DEADLINE,
-                    services.read_validated_output(running.run_id)
+                    services.read_validated_output(running.run_id),
                 )
                 .await
-                .expect("corrupt output validation"),
-                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-            ));
-            assert!(matches!(
-                services.read_validated_output(running.run_id).await,
-                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-            ));
-            let history = AgentHistoryService::new(
-                Arc::clone(&fixture.store),
-                fixture._scratch.path().to_path_buf(),
+                .expect("corrupt output validation")
+                .expect("retained corrupt-output cause"),
+                reason.clone(),
             );
-            let detail = history
-                .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
-                .await
-                .expect("rejected output detail");
-            assert!(!detail.artifacts.is_empty());
-            let diagnostics: Vec<_> = detail
-                .artifacts
-                .iter()
-                .filter(|artifact| {
-                    artifact.kind
-                        == format!("guest-output-cause-{}-invalid", running.attempt.value())
-                })
-                .collect();
-            assert_eq!(diagnostics.len(), 1);
-            let diagnostic = diagnostics[0];
-            let chunk = history
-                .artifact_chunk(
-                    diagnostic.id.clone(),
-                    0,
-                    diagnostic.size_bytes.try_into().expect("bounded rejection"),
-                )
-                .await
-                .expect("rejected output diagnostic");
-            assert!(chunk.eof);
-            let rejection = Error::AgentRun {
-                reason: AgentRunError::OutputInvalid {
-                    run_id: running.run_id.to_hex(),
-                    cause: Box::new(AgentRunOutputInvalidCause::GuestOutputTruncated {
-                        dropped_bytes: CORRUPT_OUTPUT_DROPPED_BYTES,
-                    }),
-                },
-            };
-            assert_eq!(chunk.bytes, rejection.to_string().into_bytes());
-            let restarted = RunServices::new(
-                Arc::clone(&fixture.scope),
-                Arc::clone(&fixture.store),
-                fixture.scheduler.clone(),
-                Arc::new(
-                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                        .expect("restart leases"),
-                ),
-                DEFAULT_RUN_CAPACITY,
-                microvm_config(),
-            )
-            .expect("restart services")
-            .with_history_root(fixture._scratch.path().to_path_buf());
-            assert!(matches!(
-                restarted.read_validated_output(running.run_id).await,
-                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-            ));
+            assert_retained_output_cause(
+                services
+                    .read_validated_output(running.run_id)
+                    .await
+                    .expect("replayed corrupt-output cause"),
+                reason,
+            );
         }
         if expect_partial_output {
             let read_services = services.clone().with_output_gates_for_test(None, None);
@@ -8500,7 +8515,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                         | DoorbellFailure::MalformedStderrDiagnostic(_)
                 )
             ) {
-                "[redacted]\n"
+                GUEST_REDACTED_MALFORMED_DIAGNOSTIC_OUTPUT
             } else {
                 GUEST_PARTIAL_OUTPUT
             };

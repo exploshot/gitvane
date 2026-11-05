@@ -17,7 +17,6 @@ const LIST_ABOUT: &str = "List this repository's local checks";
 const REMOVE_ABOUT: &str = "Remove a named local check";
 const NAME_HELP: &str = "Name of the repository-local check";
 const PROGRAM_HELP: &str = "Program name available in the check guest";
-const NAME_HELP: &str = "Name of the local check";
 const TIMEOUT_HELP: &str = "Maximum check duration in seconds";
 const ARGUMENTS_HELP: &str = "Program arguments after --";
 const INVALID_TARGET: &str =

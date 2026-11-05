@@ -454,7 +454,7 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentLayerUnavailable } => AgentEnvironmentLayerUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRestoreUnavailable } => AgentEnvironmentRestoreUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentOverlayUnavailable } => AgentEnvironmentOverlayUnavailable,
-    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest { .. } } => AgentRunInvalidRequest,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequestField { .. } } => AgentRunInvalidRequestField,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::ModelRequired } => AgentRunModelRequired,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,

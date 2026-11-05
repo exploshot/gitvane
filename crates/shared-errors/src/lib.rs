@@ -17,6 +17,8 @@ mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod agent_run;
 pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField};
+mod invalid_request_site;
+pub use invalid_request_site::InvalidRequestSite;
 mod agent_history;
 pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;
@@ -225,19 +227,16 @@ pub enum RunHostUnavailableReason {
 
 #[derive(Debug, Clone)]
 pub struct MergeCleanupRecoveryCause(std::sync::Arc<std::io::Error>);
-
 impl From<std::io::Error> for MergeCleanupRecoveryCause {
     fn from(error: std::io::Error) -> Self {
         Self(std::sync::Arc::new(error))
     }
 }
-
 impl std::fmt::Display for MergeCleanupRecoveryCause {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&self.0, formatter)
     }
 }
-
 impl std::error::Error for MergeCleanupRecoveryCause {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self.0.get_ref() {
@@ -1001,6 +1000,10 @@ pub enum Error {
 }
 
 impl Error {
+    pub const fn invalid_agent_run(site: InvalidRequestSite) -> Self {
+        Self::AgentRun { reason: AgentRunError::InvalidRequest { site } }
+    }
+
     pub fn with_dispatch_phase(self, phase: DispatchPhase) -> Self {
         match self {
             dispatch @ Self::Dispatch { .. } => dispatch,

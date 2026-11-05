@@ -157,6 +157,12 @@ fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound>
         return Err(unavailable());
     }
     let mut latest = vec![None; count];
+    if execution.package.programme_approval.is_some() {
+        for id in execution.nodes.iter().flat_map(|entry| &entry.local_pull_request_ids) {
+            crate::programme::require_flow_merge_identity(execution, id)?;
+            *latest.first_mut().ok_or_else(unavailable)? = Some(id.clone());
+        }
+    }
     let mut cursor = 0;
     let mut group = None;
     for (attempt, id) in task_attempts.into_iter().zip(&entry.local_pull_request_ids) {

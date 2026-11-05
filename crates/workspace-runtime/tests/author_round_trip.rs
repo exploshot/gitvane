@@ -21,8 +21,8 @@ use shared_types::agent_runtime::{
     RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::flow::{
-    FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType,
-    FlowPackage, ProgrammeFlowApproval,
+    FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState,
+    FlowNodeType, FlowPackage, ProgrammeFlowApproval,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewListOutcome, LocalAgentReviewOutcome, LocalAgentReviewReport,
@@ -127,6 +127,10 @@ const PROGRAMME_RECOVERY_ACTIVE: &str = "refs/heads/recovery-active";
 const PROGRAMME_RECOVERY_NODE_FLOOR: usize = 8;
 const PROGRAMME_DELIVERY_EVENT_FLOOR: usize = 3;
 const PROGRAMME_RECOVERY_TARGET_MESSAGE: &str = "Advance programme recovery target";
+const PROGRAMME_SUCCESSIVE_FLOW_ID: &str = "approved-successive-authors";
+const PROGRAMME_SECOND_AUTHOR: &str = "refine";
+const PROGRAMME_AUTHOR_NODE_COUNT: usize = 2;
+const PROGRAMME_AUTHOR_COMPLETED: &str = "completed";
 
 async fn flow_run_diagnostics(store: &store::SqlStore, repository_path: &str) -> String {
     let repository_id = match git_engine::repository_identity(repository_path) {
@@ -564,10 +568,9 @@ impl AgentRunner for FlowAuthorRunner {
                         commit_in_worktree(&context.worktree.canonical_path, AUTHOR_CONTENT);
                     }
                 } else {
-                    assert!(matches!(
-                        parse_author_task(&context.task).expect("new author task"),
-                        Some(AuthorTask::New { .. })
-                    ));
+                    let task = parse_author_task(&context.task)
+                        .expect("flow author task")
+                        .expect("author task");
                     let file_name = format!("task-{}.txt", context.run_id.to_hex());
                     let repository = Repository::open(&context.worktree.canonical_path)
                         .expect("flow author worktree");
@@ -587,6 +590,11 @@ impl AgentRunner for FlowAuthorRunner {
                         .expect("author HEAD")
                         .peel_to_commit()
                         .expect("author parent");
+                    let base_oid = match task {
+                        AuthorTask::New { base_oid, .. }
+                        | AuthorTask::Revision { base_oid, .. } => base_oid,
+                    };
+                    assert_eq!(parent.id().to_string(), base_oid);
                     let signature = Signature::now("Flow fixture", "flow@example.test")
                         .expect("flow signature");
                     repository
@@ -1862,6 +1870,320 @@ async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication
             .await,
         Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
     ));
+}
+
+async fn successive_programme_definition(
+    store: &store::SqlStore,
+    implement: &str,
+) -> FlowDefinition {
+    let mut definition = store
+        .get_flow(PROGRAMME_FLOW_ID.to_owned())
+        .await
+        .expect("configured programme flow")
+        .draft;
+    assert!(definition.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+    assert!(definition.edges.len() >= definition.nodes.len());
+    let mut second = definition
+        .nodes
+        .iter()
+        .find(|node| node.id == implement)
+        .expect("first author definition")
+        .clone();
+    second.id = PROGRAMME_SECOND_AUTHOR.to_owned();
+    let first_edges =
+        definition.edges.iter().filter(|edge| edge.from == implement).cloned().collect::<Vec<_>>();
+    assert_eq!(first_edges.len(), flows::outcomes(FlowNodeType::AgentsRun).len());
+    for mut edge in first_edges {
+        edge.from = second.id.clone();
+        definition.edges.push(edge);
+    }
+    definition
+        .edges
+        .iter_mut()
+        .find(|edge| edge.from == implement && edge.outcome == PROGRAMME_AUTHOR_COMPLETED)
+        .expect("first author completion")
+        .to = second.id.clone();
+    definition.nodes.push(second);
+    definition.id = PROGRAMME_SUCCESSIVE_FLOW_ID.to_owned();
+    assert_eq!(
+        definition.nodes.iter().filter(|node| node.kind == FlowNodeType::AgentsRun).count(),
+        PROGRAMME_AUTHOR_NODE_COUNT
+    );
+    store.create_flow(definition.clone()).await.expect("successive author flow");
+    store
+        .save_flow_version(definition.id.clone(), flows::validate)
+        .await
+        .expect("published successive author flow");
+    definition
+}
+
+#[test]
+fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_changes() {
+    run_live_flow_test(|| async {
+        let RoundTrip { repository_path, store, services, _scratch, .. } =
+            reviewed_round_trip().await;
+        let repository = Repository::open(&repository_path).expect("programme repository");
+        let base = repository.head().expect("HEAD").target().expect("base commit");
+        repository
+            .reference(PROGRAMME_RECOVERY_TARGET, base, true, TITLE)
+            .expect("delivery branch");
+        repository.reference(PROGRAMME_RECOVERY_ACTIVE, base, true, TITLE).expect("active branch");
+        repository.set_head(PROGRAMME_RECOVERY_ACTIVE).expect("active HEAD");
+        let mut config = repository.config().expect("Git configuration");
+        config.set_str("user.name", "Fixture").expect("merge author");
+        config.set_str("user.email", "fixture@example.test").expect("merge email");
+        let (package, implement) =
+            prepare_programme_package(&store, &repository_path, PROGRAMME_RECOVERY_TARGET, false)
+                .await;
+        let definition = successive_programme_definition(&store, &implement).await;
+        let services = Arc::new(services.with_runner_for_test(Arc::new(FlowAuthorRunner {
+            active: Arc::new(AtomicUsize::new(0)),
+            peak: Arc::new(AtomicUsize::new(0)),
+            authors_started: None,
+            retry_review: false,
+            reviews: Arc::new(AtomicUsize::new(0)),
+        })));
+        let common =
+            git_engine::repository_identity(&repository_path).expect("repository identity");
+        store
+            .put_local_check_definition(
+                LocalRepositoryIdentity::new(common.to_str().expect("repository identity path")),
+                LocalCheckDefinition {
+                    name: FLOW_CHECK_NAME.to_owned(),
+                    program: FLOW_CHECK_PROGRAM.to_owned(),
+                    args: Vec::new(),
+                    timeout_secs: FLOW_CHECK_TIMEOUT_SECS,
+                },
+            )
+            .await
+            .expect("delivery check definition");
+        let guest: Arc<dyn LocalCheckGuest> = Arc::new(super::local_checks::FakeGuest::passing());
+        let live =
+            Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), Some(guest)));
+        let service = FlowService::new(Arc::clone(&store), live);
+        let review = tokio::time::timeout(
+            FLOW_DEADLINE,
+            service.start(definition.id, FLOW_DEFINITION_VERSION, package),
+        )
+        .await
+        .expect("successive authors deadline")
+        .expect("successive author execution");
+        assert_waiting_review(&review, &store).await;
+        assert!(review.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+        let authors =
+            review
+                .nodes
+                .iter()
+                .filter(|entry| {
+                    review.definition.nodes.iter().any(|node| {
+                        node.id == entry.node_id && node.kind == FlowNodeType::AgentsRun
+                    })
+                })
+                .collect::<Vec<_>>();
+        assert_eq!(authors.len(), PROGRAMME_AUTHOR_NODE_COUNT);
+        let canonical_id =
+            programme::programme_build_local_pr_id(&review).expect("bound artifact ID");
+        let mut runs = Vec::new();
+        for author in &authors {
+            assert_eq!(author.state, FlowNodeState::Completed);
+            assert_eq!(author.attempts, FLOW_AUTHOR_ATTEMPT);
+            assert_eq!(author.agent_run_ids.len(), PROGRAMME_PLAN_TASK_COUNT);
+            assert_eq!(author.local_pull_request_ids.len(), author.agent_run_ids.len());
+            assert_eq!(author.local_pull_request_ids[0], canonical_id);
+            let id = AgentRunId::try_from(author.agent_run_ids[0].clone()).expect("author run ID");
+            let run = services.get(id).await.expect("completed author");
+            assert_eq!(run.state, RunState::Completed);
+            runs.push(run);
+        }
+        assert_eq!(runs.len(), PROGRAMME_AUTHOR_NODE_COUNT);
+        assert_ne!(runs[0].run_id, runs[1].run_id);
+        let AuthorArtifact::New { head_oid: first_head, id: first_id, .. } =
+            services.get_author_artifact(runs[0].run_id).await.expect("first author artifact")
+        else {
+            panic!("first author must create the artifact")
+        };
+        let AuthorArtifact::Revision { id, expected_revision_oid, head_oid } =
+            services.get_author_artifact(runs[1].run_id).await.expect("second author artifact")
+        else {
+            panic!("second author must revise the artifact")
+        };
+        assert_eq!(first_id, canonical_id);
+        assert_eq!(id, canonical_id);
+        assert_ne!(head_oid, first_head);
+        let id = LocalPullRequestId::parse(&id).expect("artifact ID");
+        let OpenLocalPullRequestOutcome::Found(first) =
+            git_engine::open_local_pull_request_revision(
+                &repository_path,
+                &id,
+                &expected_revision_oid,
+            )
+            .expect("first published revision")
+        else {
+            panic!("first revision missing")
+        };
+        assert_eq!(first.head_oid, first_head);
+        let OpenLocalPullRequestOutcome::Found(revised) =
+            open_local_pull_request(&repository_path, &id).expect("revised artifact")
+        else {
+            panic!("revised artifact missing")
+        };
+        assert_eq!(revised.head_oid, head_oid);
+        assert_eq!(revised.base_oid, first.base_oid);
+        assert!(revised.revision > first.revision);
+        let head = repository
+            .find_commit(git2::Oid::from_str(&head_oid).expect("second head"))
+            .expect("second commit");
+        assert_eq!(head.parent_id(0).expect("revision parent").to_string(), first_head);
+        assert_eq!(
+            git_engine::resolve_revision(&repository_path, PROGRAMME_RECOVERY_TARGET)
+                .expect("unmerged target"),
+            base.to_string()
+        );
+        let delivery = tokio::time::timeout(
+            FLOW_DEADLINE,
+            service.approve(review.id.clone(), review.revision),
+        )
+        .await
+        .expect("delivery checkpoint deadline")
+        .expect("review approval");
+        assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+        let completed = tokio::time::timeout(
+            FLOW_DEADLINE,
+            service.approve(delivery.id.clone(), delivery.revision),
+        )
+        .await
+        .expect("delivery deadline")
+        .expect("delivery approval");
+        assert_eq!(completed.state, FlowExecutionState::Completed);
+        let OpenLocalPullRequestOutcome::Found(merged) =
+            open_local_pull_request(&repository_path, &id).expect("delivered artifact")
+        else {
+            panic!("delivered artifact missing")
+        };
+        assert_eq!(merged.state, LocalPullRequestState::Merged);
+        let target = repository
+            .find_reference(PROGRAMME_RECOVERY_TARGET)
+            .expect("delivered target")
+            .peel_to_tree()
+            .expect("delivered tree");
+        assert!(target.len() >= runs.len());
+        for run in &runs {
+            let file = format!("task-{}.txt", run.run_id.to_hex());
+            let entry = target.get_name(&file).expect("delivered author change");
+            assert_eq!(
+                repository.find_blob(entry.id()).expect("author content").content(),
+                file.as_bytes()
+            );
+            assert_eq!(
+                services.get(run.run_id).await.expect("cleaned author").disposition,
+                WorktreeDisposition::Removed
+            );
+            assert!(!Path::new(run.worktree_path.as_deref().expect("author worktree")).exists());
+        }
+        let snapshot = store::load_programme(&store, PROGRAMME_ID)
+            .expect("programme")
+            .expect("saved programme");
+        assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+        assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::Merged);
+        assert_eq!(
+            store.get_flow_execution(completed.id.clone()).await.expect("persisted execution"),
+            completed
+        );
+    });
+}
+
+async fn refuse_inherited_programme_artifact(foreign: bool) {
+    let RoundTrip { repository_path, store, services, revised, author_run_ids, _scratch, .. } =
+        reviewed_round_trip().await;
+    let repository = Repository::open(&repository_path).expect("programme repository");
+    let target = repository.head().expect("HEAD").name().expect("target branch").to_owned();
+    let (package, implement) =
+        prepare_programme_package(&store, &repository_path, &target, false).await;
+    let definition = successive_programme_definition(&store, &implement).await;
+    let second = definition
+        .nodes
+        .iter()
+        .find(|node| node.id == PROGRAMME_SECOND_AUTHOR)
+        .expect("second author")
+        .clone();
+    let mut execution = flow_execution::start(
+        AgentRunId::generate().expect("execution ID").to_hex(),
+        FLOW_DEFINITION_VERSION,
+        definition,
+        package,
+        FEEDBACK_TIME,
+    )
+    .expect("successive author execution");
+    let id = programme::programme_build_local_pr_id(&execution).expect("bound ID");
+    let expected = if foreign { revised.id.as_str().to_owned() } else { id.clone() };
+    assert_ne!(revised.id.as_str(), id);
+    assert!(author_run_ids.len() >= ROUND_TRIP_AUTHOR_RUN_COUNT);
+    let first =
+        execution.nodes.iter_mut().find(|entry| entry.node_id == implement).expect("first author");
+    first.state = FlowNodeState::Completed;
+    first.attempts = FLOW_AUTHOR_ATTEMPT;
+    first.agent_run_ids.push(author_run_ids.last().expect("prior author").to_hex());
+    first.local_pull_request_ids.push(expected);
+    execution.current_node_id = second.id.clone();
+    let current = execution
+        .nodes
+        .iter_mut()
+        .find(|entry| entry.node_id == second.id)
+        .expect("current author");
+    current.state = FlowNodeState::Running;
+    current.attempts = FLOW_AUTHOR_ATTEMPT;
+    let services = Arc::new(services.with_runner_for_test(Arc::new(FlowAuthorRunner {
+        active: Arc::new(AtomicUsize::new(0)),
+        peak: Arc::new(AtomicUsize::new(0)),
+        authors_started: None,
+        retry_review: false,
+        reviews: Arc::new(AtomicUsize::new(0)),
+    })));
+    let live = LiveFlowRunner::new(services, Arc::clone(&store), None);
+    let common = git_engine::repository_identity(&repository_path).expect("repository identity");
+    let repository_id = common.to_str().expect("repository identity path").to_owned();
+    let before = store
+        .list_agent_runs(repository_id.clone(), None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("prior agent runs");
+    assert!(before.rows().len() >= ROUND_TRIP_AUTHOR_RUN_COUNT);
+    let error = tokio::time::timeout(
+        FLOW_DEADLINE,
+        live.execute(&second, &mut execution, &UncancelledFlowProgress),
+    )
+    .await
+    .expect("artifact refusal deadline")
+    .err()
+    .expect("refused inherited artifact");
+    if foreign {
+        assert!(matches!(error, Error::Programme { reason: ProgrammeRejection::ApprovalRequired }));
+    } else {
+        assert!(matches!(error, Error::Flow { reason: FlowRejection::ExecutionUnavailable }));
+    }
+    let after = store
+        .list_agent_runs(repository_id, None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("runs after refusal");
+    assert_eq!(after.rows(), before.rows());
+    let id = LocalPullRequestId::parse(&id).expect("bound artifact ID");
+    assert!(matches!(
+        open_local_pull_request(&repository_path, &id).expect("bound artifact"),
+        OpenLocalPullRequestOutcome::Missing
+    ));
+    assert!(
+        matches!(open_local_pull_request(&repository_path, &revised.id).expect("foreign artifact"),
+        OpenLocalPullRequestOutcome::Found(record) if record == revised)
+    );
+}
+
+#[test]
+fn live_programme_author_refuses_foreign_artifacts_from_another_node() {
+    run_live_flow_test(|| refuse_inherited_programme_artifact(true));
+}
+
+#[test]
+fn live_programme_author_refuses_missing_artifacts_from_another_node() {
+    run_live_flow_test(|| refuse_inherited_programme_artifact(false));
 }
 
 async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> ProgrammePrSource {

@@ -65,6 +65,9 @@ const TAURI_CLI_BUNDLE = `/src/src-tauri/binaries/${CLI_BINARY}`
 const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
 const TAURI_ICONS = 'src-tauri/icons'
 const TAURI_BUNDLE_OUTPUT = '/tauri-bundle'
+const TAURI_APPIMAGE_APPDIR = 'GitVane.AppDir'
+const TAURI_APPIMAGE_APPDIR_VARIABLE = 'GITVANE_APPIMAGE_APPDIR'
+const TAURI_APPIMAGE_PATCHELF = '/src/tools/ci/appimage_patchelf.py'
 const MACOS_CODESIGN_VERSION = '0.29.0'
 const MACOS_CODESIGN_SHA256 = '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f'
 const MACOS_DMG_COMMIT = '3d3581c3dfa304a59b0a91915229285805b43ff6'
@@ -2051,9 +2054,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const cacheVolume = `${CARGO_NATIVE_BUILD_VOLUME_PREFIX}-${target}-${cacheProfile}`
     const builder = this.rustToolchainContainer(source, cargoJobs, cacheVolume)
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested Tauri target must match the engine native Rust host' >&2; exit 1; }`])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file', 'xdg-utils'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file', 'xdg-utils', 'patchelf'])
       .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
       .withEnvVariable('NO_STRIP', 'true')
+      .withEnvVariable('PATCHELF', TAURI_APPIMAGE_PATCHELF)
+      .withEnvVariable(TAURI_APPIMAGE_APPDIR_VARIABLE, `${CARGO_TARGET_PATH}/${target}/${profile}/bundle/appimage/${TAURI_APPIMAGE_APPDIR}`)
+      .withExec(['chmod', '+x', TAURI_APPIMAGE_PATCHELF])
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))

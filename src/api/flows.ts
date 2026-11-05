@@ -7,32 +7,32 @@ import type {
 
 export class FlowApiError extends IpcApiError {}
 
-export async function listFlowExecutions(flowId: string): Promise<FlowExecution[]> {
-  return unwrapIpc(await retryTransientRead(() => commands.listFlowExecutions(flowId)), FlowApiError)
+export async function listFlowExecutions(flowId: string, repoPath: string | null = null): Promise<FlowExecution[]> {
+  return unwrapIpc(await retryTransientRead(() => commands.listFlowExecutions(flowId, repoPath)), FlowApiError)
 }
 
-export async function getFlowExecution(id: string): Promise<FlowExecution> {
-  return unwrapIpc(await retryTransientRead(() => commands.getFlowExecution(id)), FlowApiError)
+export async function getFlowExecution(id: string, repoPath: string | null = null): Promise<FlowExecution> {
+  return unwrapIpc(await retryTransientRead(() => commands.getFlowExecution(id, repoPath)), FlowApiError)
 }
 
-export async function getFlowExecutionForRun(runId: string): Promise<FlowExecution | null> {
-  return unwrapIpc(await retryTransientRead(() => commands.getFlowExecutionForRun(runId)), FlowApiError)
+export async function getFlowExecutionForRun(runId: string, repoPath: string | null = null): Promise<FlowExecution | null> {
+  return unwrapIpc(await retryTransientRead(() => commands.getFlowExecutionForRun(runId, repoPath)), FlowApiError)
 }
 
 export async function startFlowExecution(flowId: string, version: number, packageValue: FlowPackage): Promise<FlowExecution> {
   return unwrapIpc(await retryTransientRead(() => commands.startFlowExecution(flowId, version, packageValue)), FlowApiError)
 }
 
-export async function approveFlowExecution(id: string, expectedRevision: number): Promise<FlowExecution> {
-  return unwrapIpc(await retryTransientRead(() => commands.approveFlowExecution(id, expectedRevision)), FlowApiError)
+export async function approveFlowExecution(id: string, expectedRevision: number, repoPath: string | null = null): Promise<FlowExecution> {
+  return unwrapIpc(await retryTransientRead(() => commands.approveFlowExecution(id, expectedRevision, repoPath)), FlowApiError)
 }
 
-export async function rejectFlowExecution(id: string, expectedRevision: number): Promise<FlowExecution> {
-  return unwrapIpc(await retryTransientRead(() => commands.rejectFlowExecution(id, expectedRevision)), FlowApiError)
+export async function rejectFlowExecution(id: string, expectedRevision: number, repoPath: string | null = null): Promise<FlowExecution> {
+  return unwrapIpc(await retryTransientRead(() => commands.rejectFlowExecution(id, expectedRevision, repoPath)), FlowApiError)
 }
 
-export async function stopFlowExecution(id: string, expectedRevision: number): Promise<FlowExecution> {
-  return unwrapIpc(await retryTransientRead(() => commands.stopFlowExecution(id, expectedRevision)), FlowApiError)
+export async function stopFlowExecution(id: string, expectedRevision: number, repoPath: string | null = null): Promise<FlowExecution> {
+  return unwrapIpc(await retryTransientRead(() => commands.stopFlowExecution(id, expectedRevision, repoPath)), FlowApiError)
 }
 
 export async function listFlows(): Promise<FlowSummary[]> {

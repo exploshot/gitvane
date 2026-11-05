@@ -43,6 +43,8 @@ use tauri::{Emitter, State};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
+use workspace_runtime::flow_remote::FlowOperation;
+use workspace_runtime::local_check_remote::LocalCheckOperation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -532,7 +534,14 @@ impl RemoteConnections {
             let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
             if matches!(
                 &operation,
-                RepositoryOperation::Read(_) | RepositoryOperation::ReadInLane { .. }
+                RepositoryOperation::Read(_)
+                    | RepositoryOperation::ReadInLane { .. }
+                    | RepositoryOperation::LocalCheck(LocalCheckOperation::List)
+                    | RepositoryOperation::Flow(
+                        FlowOperation::Get { .. }
+                            | FlowOperation::List { .. }
+                            | FlowOperation::ForRun { .. },
+                    )
             ) {
                 state.read_binding(owner, endpoint)?
             } else {
@@ -1200,6 +1209,12 @@ fn fenced(operation: &RepositoryOperation) -> bool {
         operation,
         RepositoryOperation::Read(_)
             | RepositoryOperation::ReadInLane { .. }
+            | RepositoryOperation::LocalCheck(LocalCheckOperation::List)
+            | RepositoryOperation::Flow(
+                FlowOperation::Get { .. }
+                    | FlowOperation::List { .. }
+                    | FlowOperation::ForRun { .. },
+            )
             | RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {})
             | RepositoryOperation::LeaseControl(
                 LeaseControlOperation::List {} | LeaseControlOperation::ListRepository {},
@@ -1682,6 +1697,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_lease_fenced" => Ok(IpcErrorCode::AgentRunLeaseFenced),
         "agent_run_worktree_changed" => Ok(IpcErrorCode::AgentRunWorktreeChanged),
         "agent_run_runner_lost" => Ok(IpcErrorCode::AgentRunRunnerLost),
+        "agent_run_failed" => Ok(IpcErrorCode::AgentRunFailed),
         "agent_run_input_unavailable" => Ok(IpcErrorCode::AgentRunInputUnavailable),
         "agent_run_artifact_reference_required" => {
             Ok(IpcErrorCode::AgentRunArtifactReferenceRequired)

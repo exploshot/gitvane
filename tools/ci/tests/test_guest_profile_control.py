@@ -318,7 +318,7 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         'static void free_task(struct task *task) { (void)task; }',
         *doorbell,
         *task_service,
-        section(source, 'static int send_dispatch_failure(', 'static int serve_task('),
+        section(source, 'static int send_dispatch_failure(', 'static int cleanup_task_cgroup('),
         section(source, 'static int send_input_packet(',
                 'static int create_mcp_listener('),
         section(source, 'static int create_mcp_listener(',

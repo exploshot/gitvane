@@ -49,6 +49,7 @@ pub enum MicroVmStage {
     Preflight,
     Artifact,
     Mount,
+    ShareRevalidation,
     Boot,
     Handshake,
     Stream,
@@ -142,6 +143,7 @@ impl fmt::Display for MicroVmStage {
             Self::Preflight => "preflight",
             Self::Artifact => "artifact",
             Self::Mount => "mount",
+            Self::ShareRevalidation => "shareRevalidation",
             Self::Boot => "boot",
             Self::Handshake => "handshake",
             Self::Stream => "stream",
@@ -180,6 +182,8 @@ pub enum MicroVmRefusal {
     UnsupportedGuestCommand,
     InvalidGuestLaunchEnvironment,
     InvalidGuestProtocol,
+    GuestTaskProtocol(GuestTaskProtocolViolation),
+    GuestProtocolVersionSkew { expected: u8, observed: u8 },
     GuestTaskInputTooLarge { input_bytes: usize, limit_bytes: usize },
     InboxDoorbellDeliveryFailed { exit_code: i32 },
     GuestStreamClosed,
@@ -195,6 +199,31 @@ pub enum MicroVmRefusal {
     StaleFence,
     HarvestRefused,
     GuestImageUnreadable(GuestImageProbeFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestTaskProtocolViolation {
+    FrameLength { observed: u32, limit: usize },
+    EventLength { kind: Option<u8>, observed: usize },
+    UnknownKind { kind: u8 },
+    ExitResidue { observed: u8 },
+    ExitCode { observed: i32 },
+    OutputFrames { kind: u8, limit: usize },
+    OutputBytes { kind: u8, limit: usize },
+    SequenceOverflow,
+    DroppedBytes { observed: u64 },
+    CleanupFailed { marker: u8 },
+    TrailingByte { observed: u8 },
+    Read { field: GuestTaskReadField, os_error: Option<i32> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestTaskReadField {
+    FrameLength,
+    FrameBody,
+    AfterExit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -280,6 +309,13 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("invalid guest launch environment")
             }
             Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
+            Self::GuestTaskProtocol(violation) => {
+                write!(formatter, "invalid guest task protocol: {violation:?}")
+            }
+            Self::GuestProtocolVersionSkew { expected, observed } => write!(
+                formatter,
+                "guest protocol version skew: expected {expected}, observed {observed}"
+            ),
             Self::GuestTaskInputTooLarge { input_bytes, limit_bytes } => write!(
                 formatter,
                 "guest task input {input_bytes} bytes exceeds limit {limit_bytes} bytes"
@@ -325,4 +361,168 @@ pub enum ResidueKind {
 pub struct TeardownResidue {
     pub kind: ResidueKind,
     pub identifier: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HostOperation {
+    Scan,
+    Owner,
+    PathIdentity,
+    ScanJoin,
+    Egress,
+    EgressJoin,
+    Monitor,
+    Diagnostic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HostPredicate {
+    Open,
+    Metadata,
+    ReadDirectory,
+    Stat,
+    SameDevice,
+    SameMount,
+    SupportedType,
+    SingleLink,
+    SameIdentity,
+    Canonicalize,
+    CheckoutDisjoint,
+    WorktreeOwner,
+    Utf8Path,
+    AbsolutePath,
+    TaskCompleted,
+    SharePresent,
+    OperationSucceeded,
+    DiagnosticWritten,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HostFileType {
+    Directory,
+    Regular,
+    Symlink,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HostMetadata {
+    pub device: Option<u64>,
+    pub inode: Option<u64>,
+    pub owner: Option<u32>,
+    pub file_type: Option<HostFileType>,
+    pub links: Option<u64>,
+    pub mount: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HostFailureSource {
+    Refused(MicroVmRefusal),
+    Failed(Option<MicroVmFailureCause>),
+    TaskPanicked,
+    TaskCancelled,
+    TaskMissing,
+    Io,
+    WorktreeChanged,
+    InvalidRequest,
+    Repository { operation: String },
+    RepositoryNotFound,
+    RepositoryIdentityChanged,
+    RepositoryMetadataChanged { role: String },
+    RepositoryPathUnavailable,
+    Git { operation: String },
+    Validation,
+    Other,
+}
+
+pub const HOST_DIAGNOSTIC_PATH_BYTES: usize = 4096;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HostFailureCause {
+    pub operation: HostOperation,
+    pub phase: MicroVmStage,
+    pub relative_path: Vec<u8>,
+    pub path_truncated: bool,
+    pub predicate: HostPredicate,
+    pub source: HostFailureSource,
+    pub os_error: Option<i32>,
+    pub observed: Option<HostMetadata>,
+    pub expected: Option<HostMetadata>,
+    pub expected_types: Vec<HostFileType>,
+}
+
+impl HostFailureCause {
+    pub fn new(operation: HostOperation, phase: MicroVmStage, predicate: HostPredicate) -> Self {
+        Self {
+            operation,
+            phase,
+            relative_path: Vec::new(),
+            path_truncated: false,
+            predicate,
+            source: HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree),
+            os_error: None,
+            observed: None,
+            expected: None,
+            expected_types: Vec::new(),
+        }
+    }
+
+    pub fn from_error(error: &crate::Error, phase: MicroVmStage) -> Self {
+        if let crate::Error::MicroVmHostRejected { cause } = error.root_cause() {
+            return cause.as_ref().clone();
+        }
+        let phase = match error.root_cause() {
+            crate::Error::MicroVmRefused { stage, .. }
+            | crate::Error::MicroVmFailed { stage, .. } => *stage,
+            _ => phase,
+        };
+        let operation = if phase == MicroVmStage::Egress {
+            HostOperation::Egress
+        } else {
+            HostOperation::Monitor
+        };
+        let mut cause = Self::new(operation, phase, HostPredicate::OperationSucceeded);
+        cause.source = match error.root_cause() {
+            crate::Error::MicroVmRefused { reason, .. } => HostFailureSource::Refused(*reason),
+            crate::Error::MicroVmFailed { cause, .. } => HostFailureSource::Failed(cause.clone()),
+            crate::Error::AgentRun { reason: crate::AgentRunError::WorktreeChanged { .. } } => {
+                HostFailureSource::WorktreeChanged
+            }
+            crate::Error::AgentRun { reason: crate::AgentRunError::InvalidRequest } => {
+                HostFailureSource::InvalidRequest
+            }
+            crate::Error::Repo { operation, .. } => {
+                HostFailureSource::Repository { operation: (*operation).to_owned() }
+            }
+            crate::Error::RepositoryNotFound { .. } => HostFailureSource::RepositoryNotFound,
+            crate::Error::RepositoryIdentityChanged { .. } => {
+                HostFailureSource::RepositoryIdentityChanged
+            }
+            crate::Error::RepositoryMetadataChanged { role, .. } => {
+                HostFailureSource::RepositoryMetadataChanged { role: (*role).to_owned() }
+            }
+            crate::Error::RepositoryPathUnavailable { .. } => {
+                HostFailureSource::RepositoryPathUnavailable
+            }
+            crate::Error::Git { operation, .. } => {
+                HostFailureSource::Git { operation: (*operation).to_owned() }
+            }
+            crate::Error::Validation { .. } => HostFailureSource::Validation,
+            _ => HostFailureSource::Other,
+        };
+        cause
+    }
+
+    pub fn at_path(mut self, relative_path: &[u8]) -> Self {
+        self.path_truncated = relative_path.len() > HOST_DIAGNOSTIC_PATH_BYTES;
+        self.relative_path =
+            relative_path[..relative_path.len().min(HOST_DIAGNOSTIC_PATH_BYTES)].to_vec();
+        self
+    }
 }

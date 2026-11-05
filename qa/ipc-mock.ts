@@ -799,6 +799,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   parse_flow_yaml: unavailableQaCommand,
   render_flow_yaml: unavailableQaCommand,
   simulate_flow: unavailableQaCommand,
+  programme_show: unavailableQaCommand,
   programme_list_questions: unavailableQaCommand,
   programme_ask: unavailableQaCommand,
   programme_answer: unavailableQaCommand,
@@ -975,6 +976,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_local_review_threads: (): LocalReviewThreadListOutcome => ({
     kind: 'listed', result: { revisionOid: LOCAL_PULL_REQUEST_RECORD.revision_oid, threads: [] },
   }),
+  put_local_check_definition: unavailableQaCommand,
+  list_local_check_definitions: unavailableQaCommand,
+  remove_local_check_definition: unavailableQaCommand,
   run_local_checks: (): RunLocalChecksOutcome => ({
     kind: 'Refused', data: { reason: { kind: 'NotOpen' } },
   }),

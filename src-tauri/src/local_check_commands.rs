@@ -1,7 +1,8 @@
 use shared_errors::Error;
 use shared_types::{
-    GetLatestLocalCheckRunRequest, LocalCheckRun, LocalCheckRunRefusal, LocalRepositoryIdentity,
-    RunLocalChecksOutcome, RunLocalChecksRequest,
+    GetLatestLocalCheckRunRequest, ListLocalCheckDefinitionsRequest, LocalCheckDefinition,
+    LocalCheckRun, LocalCheckRunRefusal, LocalRepositoryIdentity, PutLocalCheckDefinitionRequest,
+    RemoveLocalCheckDefinitionRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,8 +12,9 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
     GitOperationKind, repository_scope, run_custom_repository_mutation,
-    run_repository_identity_operation,
+    run_repository_identity_operation, run_repository_workdir_operation,
 };
+use crate::local_command_support::repository_path_str;
 use gitvane_core::stack_journal::block_on;
 use workspace_runtime::local_checks::{
     BackendGuest, LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate,
@@ -146,6 +148,54 @@ pub fn run_local_checks_impl(
         &|| Ok(()),
         None,
     ))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn put_local_check_definition(
+    mut request: PutLocalCheckDefinitionRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<(), IpcError> {
+    let store = Arc::clone(store.inner());
+    run_custom_repository_mutation(request.repository_path.clone(), move |path, checkpoint| {
+        checkpoint()?;
+        request.repository_path = repository_path_str(&path)?.to_owned();
+        block_on(workspace_runtime::local_checks::put_local_check_definition(&store, request))
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_local_check_definitions(
+    mut request: ListLocalCheckDefinitionsRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<LocalCheckDefinition>, IpcError> {
+    let store = Arc::clone(store.inner());
+    run_repository_workdir_operation(
+        request.repository_path.clone(),
+        GitOperationKind::Read,
+        move |path| {
+            request.repository_path = repository_path_str(&path)?.to_owned();
+            block_on(workspace_runtime::local_checks::list_local_check_definitions(&store, request))
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_local_check_definition(
+    mut request: RemoveLocalCheckDefinitionRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<bool, IpcError> {
+    let store = Arc::clone(store.inner());
+    run_custom_repository_mutation(request.repository_path.clone(), move |path, checkpoint| {
+        checkpoint()?;
+        request.repository_path = repository_path_str(&path)?.to_owned();
+        block_on(workspace_runtime::local_checks::remove_local_check_definition(&store, request))
+    })
+    .await
 }
 
 #[tauri::command]

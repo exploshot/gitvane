@@ -279,16 +279,21 @@ export const AGENT_RUN_COPY = {
   worktreeChanged: 'The run worktree changed.',
   sessionUnavailable: 'CLI session unavailable',
   inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
+  inboxRelayExited: 'The agent inbox relay ended while the agent was still running.',
+  agentCliExited: 'The agent CLI exited with code',
   inboxProtocolRejected: 'The agent inbox rejected an invalid protocol frame.',
   admission: 'The run was not admitted.',
   isolationUnavailable: 'Required isolation could not be established for this run.',
   leaseOccupied: 'The worktree is leased by another task.',
   leaseFenced: 'The run lost its worktree lease.',
   inboxRelayUnavailable: 'The agent inbox relay is unavailable.',
-  inboxRelayExited: 'The agent inbox relay exited.',
   userLayerBaseIncompatible: 'The user layer is incompatible with the base image.',
   runnerLost: 'The agent runner was lost.',
   runnerFailed: 'The agent runner failed.',
+  runnerHostRejected: (phase: string, operation: string, predicate: string) =>
+    `The host rejected the agent runner at ${phase}: ${operation} (${predicate}).`,
+  runnerExitCode: (code: number) => `The agent runner exited with code ${code}.`,
+  runnerStageFailed: (stage: string) => `The agent runner failed at ${stage}.`,
   outputInvalid: 'The agent output is invalid.',
   egressSocketStalled: 'An egress socket stalled.',
   limitAttemptsExhausted: 'Account limit retries were exhausted.',
@@ -489,7 +494,8 @@ export const AGENT_RUN_FAILURE_STAGES = {
   worktree: 'Worktree check failed',
 } as const
 export type AgentRunFailureStage = keyof typeof AGENT_RUN_FAILURE_STAGES
-type AgentRunFailureCode = Extract<NonNullable<AgentRun['failure']>, string> | 'stagedBundleMismatch' | 'outputInvalid'
+type FailureCode<Failure> = Failure extends string ? Failure : keyof Failure
+type AgentRunFailureCode = FailureCode<NonNullable<AgentRun['failure']>>
 const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<AgentRunFailureCode, AgentRunFailureStage>> = {
   admission: 'admission', isolationUnavailable: 'preflight',
   modelRequired: 'preflight', subscriptionRefreshFailed: 'preflight', modelUnavailable: 'preflight',
@@ -507,20 +513,22 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<AgentRunFailureCode, Agen
   toolLimitExceeded: 'running', toolProtocolRejected: 'running', toolStreamRejected: 'running',
   toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
   sessionUnavailable: 'session', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
-  inboxRelayExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
-  runnerFailed: 'running', outputInvalid: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
+  inboxRelayExited: 'running', agentCliExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
+  runnerFailed: 'running', runnerHostRejected: 'running', runnerExitCode: 'running', runnerStageFailed: 'running', outputInvalid: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
   stopUnconfirmed: 'stopping', persistence: 'saving',
 }
 export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CODE)
+
+function isAgentRunFailureCode(code: string): code is AgentRunFailureCode {
+  return Object.prototype.hasOwnProperty.call(AGENT_RUN_FAILURE_STAGE_BY_CODE, code)
+}
 
 export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRun['state']): string | null {
   if (failure === null) return null
   const cause = agentRunUnavailableReason(failure)
   if (cause === null) return null
-  const code: AgentRunFailureCode = typeof failure === 'object'
-    ? 'stagedBundleMismatch' in failure ? 'stagedBundleMismatch' : 'outputInvalid'
-    : failure
-  if (!Object.prototype.hasOwnProperty.call(AGENT_RUN_FAILURE_STAGE_BY_CODE, code)) return cause
+  const code = agentRunFailureCode(failure)
+  if (code === null || !isAgentRunFailureCode(code)) return cause
   const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
     ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[code]
   return AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
@@ -530,12 +538,32 @@ export type AgentRecordedLogPhase = 'loading' | 'ready' | 'unavailable' | 'empty
 
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
+  if (typeof failure === 'object') {
+    if ('agentCliExited' in failure) {
+      const exit = failure.agentCliExited
+      const code = typeof exit.code === 'number' && Number.isInteger(exit.code) && exit.code !== 0 ? exit.code : null
+      const diagnostic = typeof exit.diagnostic === 'string' ? exit.diagnostic : null
+      if (code === null) return AGENT_RUN_COPY.runFailed
+      return `${AGENT_RUN_COPY.agentCliExited} ${code}${diagnostic ? `: ${diagnostic}` : '.'}`
+    }
+    if ('inboxRelayExited' in failure) return AGENT_RUN_COPY.inboxRelayExited
+    if ('runnerHostRejected' in failure) {
+      const cause = failure.runnerHostRejected.cause
+      return AGENT_RUN_COPY.runnerHostRejected(cause.phase, cause.operation, cause.predicate)
+    }
+  }
   if (typeof failure === 'string' && !Object.prototype.hasOwnProperty.call(AGENT_RUN_FAILURE_STAGE_BY_CODE, failure)) {
     return AGENT_RUN_COPY.runFailed
   }
   if (typeof failure === 'object' && 'stagedBundleMismatch' in failure) {
     const mismatch = failure.stagedBundleMismatch
     return `${AGENT_RUN_COPY.stagedBundleMismatch}: ${mismatch.path}; expected SHA-256 ${mismatch.expectedSha256} (${mismatch.expectedBytes} bytes), actual SHA-256 ${mismatch.actualSha256} (${mismatch.actualBytes} bytes).`
+  }
+  if (typeof failure === 'object' && 'runnerStageFailed' in failure) {
+    return AGENT_RUN_COPY.runnerStageFailed(failure.runnerStageFailed.stage)
+  }
+  if (typeof failure === 'object' && 'runnerExitCode' in failure) {
+    return AGENT_RUN_COPY.runnerExitCode(failure.runnerExitCode.code)
   }
   if (typeof failure === 'object' && 'outputInvalid' in failure) {
     return agentRunOutputInvalidReason(failure.outputInvalid.cause)
@@ -578,7 +606,6 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'leaseOccupied': return AGENT_RUN_COPY.leaseOccupied
     case 'leaseFenced': return AGENT_RUN_COPY.leaseFenced
     case 'inboxRelayUnavailable': return AGENT_RUN_COPY.inboxRelayUnavailable
-    case 'inboxRelayExited': return AGENT_RUN_COPY.inboxRelayExited
     case 'userLayerBaseIncompatible': return AGENT_RUN_COPY.userLayerBaseIncompatible
     case 'runnerLost': return AGENT_RUN_COPY.runnerLost
     case 'runnerFailed': return AGENT_RUN_COPY.runnerFailed
@@ -591,4 +618,14 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
       return unhandled
     }
   }
+}
+
+export function agentRunFailureCode(failure: AgentRun['failure']): string | null {
+  if (failure === null) return null
+  const value: unknown = failure
+  if (typeof value === 'object' && value !== null) {
+    const [code] = Object.keys(value)
+    if (code !== undefined) return code
+  }
+  return String(failure)
 }

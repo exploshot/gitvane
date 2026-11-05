@@ -122,6 +122,18 @@ impl IpcRefusal {
 #[serde(rename_all = "camelCase")]
 pub enum IpcConflictAgentRefusal {
     InvalidBundle,
+    BlobTooLarge {
+        #[serde(rename = "inputBytes")]
+        input_bytes: usize,
+        #[serde(rename = "limitBytes")]
+        limit_bytes: usize,
+    },
+    MetadataTooLarge {
+        #[serde(rename = "inputBytes")]
+        input_bytes: usize,
+        #[serde(rename = "limitBytes")]
+        limit_bytes: usize,
+    },
     OutsideConflictSet,
     EmptyResolutions,
     AcceptanceRequired,
@@ -134,6 +146,12 @@ impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
     fn from(reason: &shared_errors::ConflictAgentRefusal) -> Self {
         match reason {
             shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
+            shared_errors::ConflictAgentRefusal::BlobTooLarge { input_bytes, limit_bytes } => {
+                Self::BlobTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
+            }
+            shared_errors::ConflictAgentRefusal::MetadataTooLarge { input_bytes, limit_bytes } => {
+                Self::MetadataTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
+            }
             shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
             shared_errors::ConflictAgentRefusal::EmptyResolutions => Self::EmptyResolutions,
             shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,
@@ -359,7 +377,7 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::EnvironmentOverlayUnavailable => {
                 Self::EnvironmentOverlayUnavailable
             }
-            shared_errors::AgentRunError::InvalidRequest => Self::InvalidRequest,
+            shared_errors::AgentRunError::InvalidRequest { .. } => Self::InvalidRequest,
             shared_errors::AgentRunError::InvalidRequestField { .. } => Self::InvalidRequestField,
             shared_errors::AgentRunError::ModelRequired => Self::ModelRequired,
             shared_errors::AgentRunError::NotFound { .. } => Self::NotFound,

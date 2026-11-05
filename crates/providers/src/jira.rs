@@ -161,12 +161,21 @@ pub fn save_credential(
     connection: &ValidatedTrackerConnection,
     credential: &JiraCredential,
 ) -> Result<()> {
+    save_credential_with(credential, |bytes| {
+        backend.write(KEYCHAIN_SERVICE, &connection.credential_account(), bytes)
+    })
+}
+
+fn save_credential_with(
+    credential: &JiraCredential,
+    write: impl FnOnce(&[u8]) -> Result<()>,
+) -> Result<()> {
     let mut bytes =
         Vec::with_capacity(credential.email.len() + credential.token.expose_bytes().len() + 1);
     bytes.extend_from_slice(credential.email.as_bytes());
     bytes.push(EMAIL_SEPARATOR);
     bytes.extend_from_slice(credential.token.expose_bytes());
-    let result = backend.write(KEYCHAIN_SERVICE, &connection.credential_account(), &bytes);
+    let result = write(&bytes);
     bytes.fill(0);
     result
 }
@@ -183,6 +192,13 @@ impl OsJiraCredentialStore {
         Self { keychain }
     }
 
+    pub fn mutation_revision(
+        &self,
+        connection: &ValidatedTrackerConnection,
+    ) -> Result<Option<u64>> {
+        credential_store::mutation_revision(KEYCHAIN_SERVICE, &connection.credential_account())
+    }
+
     pub fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<JiraCredential>> {
         load_credential(self, connection)
     }
@@ -197,6 +213,36 @@ impl OsJiraCredentialStore {
 
     pub fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()> {
         delete_credential(self, connection)
+    }
+
+    pub fn save_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        credential: &JiraCredential,
+        guard: credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        save_credential_with(credential, |bytes| {
+            credential_store::write_guarded_with(
+                KEYCHAIN_SERVICE,
+                &connection.credential_account(),
+                bytes,
+                Arc::clone(&self.keychain),
+                guard,
+            )
+        })
+    }
+
+    pub fn disconnect_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        guard: credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        credential_store::delete_guarded_with(
+            KEYCHAIN_SERVICE,
+            &connection.credential_account(),
+            Arc::clone(&self.keychain),
+            guard,
+        )
     }
 }
 

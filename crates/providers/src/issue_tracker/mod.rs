@@ -61,9 +61,27 @@ pub struct TrackerTrustRoots {
 }
 
 pub trait TrackerCredentialStore: Send + Sync {
+    fn mutation_revision(&self, _: &ValidatedTrackerConnection) -> Result<Option<u64>> {
+        Ok(Some(crate::credential_store::INITIAL_CREDENTIAL_MUTATION_REVISION))
+    }
     fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>>;
     fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()>;
     fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()>;
+    fn save_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        token: &ApiToken,
+        _guard: crate::credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        self.save(connection, token)
+    }
+    fn disconnect_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        _guard: crate::credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        self.disconnect(connection)
+    }
 }
 
 pub fn credential_fingerprint(token: &ApiToken) -> [u8; 32] {
@@ -73,6 +91,10 @@ pub fn credential_fingerprint(token: &ApiToken) -> [u8; 32] {
 pub struct OsTrackerCredentialStore;
 
 impl TrackerCredentialStore for OsTrackerCredentialStore {
+    fn mutation_revision(&self, connection: &ValidatedTrackerConnection) -> Result<Option<u64>> {
+        credentials::mutation_revision(connection)
+    }
+
     fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
         credentials::load(connection)
     }
@@ -83,6 +105,23 @@ impl TrackerCredentialStore for OsTrackerCredentialStore {
 
     fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()> {
         credentials::disconnect(connection)
+    }
+
+    fn save_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        token: &ApiToken,
+        guard: crate::credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        credentials::save_guarded(connection, token, guard)
+    }
+
+    fn disconnect_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        guard: crate::credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        credentials::disconnect_guarded(connection, guard)
     }
 }
 

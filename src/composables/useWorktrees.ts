@@ -7,12 +7,7 @@ import { visibleRecoveryText } from '@/utils/visibleRepositoryText'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, MergeCleanupRecoveryOutcome, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
-  'programme_not_found', 'programme_pr_not_found', 'programme_pr_key_ambiguous',
-  'programme_question_not_found', 'programme_stale_revision', 'programme_stale_question_hash',
-  'programme_invalid_question', 'programme_invalid_option', 'programme_invalid_state',
-  'programme_agent_suggestions_disabled', 'programme_duplicate_question',
-  'programme_random_unavailable', 'programme_invalid_clock', 'programme_cross_repository_stack',
-  'programme_invalid_dependency', 'programme_dependency_cycle', 'programme_revision_stale',
+  'programme_rejected',
   'flow_version', 'flow_identity', 'flow_limits', 'flow_size', 'flow_node_id',
   'flow_node_shape', 'flow_settings', 'flow_trigger', 'flow_worker',
   'flow_unknown_node', 'flow_unknown_outcome', 'flow_duplicate_outcome',
@@ -20,6 +15,14 @@ export const IPC_ERROR_CODES = [
   'flow_yaml', 'flow_simulation_choice', 'flow_simulation_limit',
   'flow_not_found', 'flow_version_not_found', 'flow_duplicate_id',
   'flow_package', 'flow_execution_not_found', 'flow_checkpoint', 'flow_execution_changed', 'flow_execution_unavailable', 'flow_agent_run_failed',
+  'programme_not_found', 'programme_pr_not_found', 'programme_stale', 'programme_questions_open',
+  'programme_approval_required', 'programme_build_blocked', 'programme_dependency_cycle',
+  'programme_cross_repository_stack', 'programme_invalid_dependency', 'programme_already_merged',
+  'programme_repository_unavailable', 'programme_build_unavailable', 'programme_timestamp_unavailable',
+  'programme_pr_key_ambiguous', 'programme_question_not_found',
+  'programme_stale_question_hash', 'programme_invalid_question', 'programme_invalid_option',
+  'programme_invalid_state', 'programme_agent_suggestions_disabled', 'programme_duplicate_question',
+  'programme_random_unavailable', 'programme_invalid_clock', 'programme_revision_stale',
   'preview_draft_stale', 'preview_proposal_stale',
   'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
   'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',
@@ -95,8 +98,7 @@ export const IPC_ERROR_CODES = [
   'model_provider_login_unavailable', 'review_analysis_stale', 'signing',
 ] as const satisfies readonly IpcErrorCode[]
 
-// NGG-221: fails typecheck the moment a Rust IpcErrorCode variant
-// (src-tauri/src/error.rs) has no matching entry above.
+// NGG-221
 type MissingIpcErrorCode = Exclude<IpcErrorCode, typeof IPC_ERROR_CODES[number]>
 const ipcErrorCodesAreExhaustive: MissingIpcErrorCode extends never ? true : never = true
 void ipcErrorCodesAreExhaustive
@@ -132,8 +134,7 @@ export type WorktreeConfirmation = {
 
 const AGENT_LEASE_STATUSES = ['active', 'expired', 'broken', 'ownerClosed', 'draining'] as const satisfies readonly AgentLeaseStatus[]
 
-// NGG-243: fails typecheck the moment a Rust AgentLeaseStatus variant
-// (crates/shared-types/src/agent_worktree_lease.rs) has no matching entry above.
+// NGG-243
 type MissingAgentLeaseStatus = Exclude<AgentLeaseStatus, typeof AGENT_LEASE_STATUSES[number]>
 const agentLeaseStatusesAreExhaustive: MissingAgentLeaseStatus extends never ? true : never = true
 void agentLeaseStatusesAreExhaustive

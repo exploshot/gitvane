@@ -21,6 +21,7 @@ pub const MAX_FLOW_TEXT_CHARS: usize = 150;
 pub const MAX_FLOW_POSITION: i32 = 6_000;
 pub const BUILTIN_FLOW_ID: &str = "implement-review-deliver";
 pub const BUILTIN_FLOW_NAME: &str = "Implement, review & deliver";
+pub const BUILTIN_FLOW_VERSION: u32 = 1;
 const DEFAULT_PROVIDER: &str = "auto";
 const DEFAULT_ROLE: &str = "From task plan";
 const ISOLATED_WORKSPACE: &str = "isolated";

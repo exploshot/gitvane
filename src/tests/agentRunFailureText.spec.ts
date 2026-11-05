@@ -13,7 +13,7 @@ type AgentRunOutputInvalidCause = Extract<NonNullable<AgentRun['failure']>, { ou
 type AgentToolingRejection = Extract<AgentRunOutputInvalidCause, { cliRecordRejected: unknown }>['cliRecordRejected']['rejection']
 type AgentStreamRejection = Extract<AgentToolingRejection, { streamRejected: unknown }>['streamRejected']['cause']
 
-const EXPECTED_RUN_FAILURES = 48
+const EXPECTED_RUN_FAILURES = 52
 const EXPECTED_OUTPUT_INVALID_CAUSES = 14
 const EXPECTED_TOOLING_REJECTIONS = 13
 const EXPECTED_STREAM_REJECTIONS = 11
@@ -132,10 +132,14 @@ const EXPECTED_FAILURE_TEXT = {
   inboxDeliveryFailed: ['running', 'inboxDeliveryFailed'],
   inboxRelayUnavailable: ['running', 'inboxRelayUnavailable'],
   inboxRelayExited: ['running', 'inboxRelayExited'],
+  agentCliExited: ['running', 'agentCliExited'],
   inboxProtocolRejected: ['running', 'inboxProtocolRejected'],
   runnerLost: ['running', 'runnerLost'],
   parentFlowEnded: ['recovering', 'parentFlowEnded'],
   runnerFailed: ['running', 'runnerFailed'],
+  runnerHostRejected: ['running', 'runnerHostRejected'],
+  runnerStageFailed: ['running', 'runnerStageFailed'],
+  runnerExitCode: ['running', 'runnerFailed'],
   outputInvalid: ['running', 'outputInvalid'],
   egressSocketStalled: ['running', 'egressSocketStalled'],
   limitAttemptsExhausted: ['running', 'limitAttemptsExhausted'],
@@ -241,7 +245,9 @@ function rustEnumCodes(source: string, enumName: string): string[] {
     }
     codes.push(variant.charAt(0).toLowerCase() + variant.slice(1))
     cursor += 1
-    if (tokens[cursor] === '{') {
+    if (tokens[cursor] === '{' || tokens[cursor] === '(') {
+      const opening = tokens[cursor]
+      const closing = opening === '{' ? '}' : ')'
       let depth = 0
       do {
         const token = tokens[cursor]
@@ -249,10 +255,11 @@ function rustEnumCodes(source: string, enumName: string): string[] {
         if (token === '{') depth += 1
         if (token === '}') depth -= 1
         cursor += 1
-      } while (depth > 0)
+      } while (depth > 0 && cursor < tokens.length)
+      if (depth !== 0) throw new Error(`RunFailure variant ${variant} is not closed`)
     }
     if (tokens[cursor] === '}') break
-    if (tokens[cursor] !== ',') throw new Error(`${enumName} variant ${variant} is not a unit variant`)
+    if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not separated`)
     cursor += 1
   }
   if (tokens[cursor] !== '}') throw new Error(`${enumName} body is not closed`)
@@ -276,9 +283,44 @@ describe('agent run failure text', () => {
     expect([...codes].sort()).toEqual(Object.keys(EXPECTED_FAILURE_TEXT).sort())
     for (const code of codes) {
       const [stage, cause] = EXPECTED_FAILURE_TEXT[code as keyof typeof EXPECTED_FAILURE_TEXT]
+      if (code === 'agentCliExited') {
+        const failure: AgentRun['failure'] = { agentCliExited: { code: 1, diagnostic: 'CLI failed', stderrTail: null, relayReason: 'eof' } }
+        expect(agentRunFailureText(failure, 'failed'))
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.agentCliExited} 1: CLI failed`)
+        continue
+      }
       if (code === 'stagedBundleMismatch') {
         expect(agentRunFailureText(STAGED_MISMATCH_FAILURE, 'failed'), code)
           .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${STAGED_MISMATCH_TEXT}`)
+        continue
+      }
+      if (code === 'inboxRelayExited') {
+        expect(agentRunFailureText({ inboxRelayExited: { reason: 'eof' } }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.inboxRelayExited}`)
+        continue
+      }
+      if (code === 'runnerStageFailed') {
+        expect(agentRunFailureText({ runnerStageFailed: { stage: 'shareRevalidation' } }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.runnerStageFailed('shareRevalidation')}`)
+        continue
+      }
+      if (code === 'runnerHostRejected') {
+        const failure: AgentRun['failure'] = {
+          runnerHostRejected: {
+            cause: {
+              operation: 'scan', phase: 'shareRevalidation', predicate: 'singleLink',
+              relativePath: [], pathTruncated: false, source: { refused: 'unsafeWorktree' },
+              osError: null, observed: null, expected: null, expectedTypes: [],
+            },
+          },
+        }
+        expect(agentRunFailureText(failure, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.runnerHostRejected('shareRevalidation', 'scan', 'singleLink')}`)
+        continue
+      }
+      if (code === 'runnerExitCode') {
+        expect(agentRunFailureText({ runnerExitCode: { code: 1 } }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.runnerExitCode(1)}`)
         continue
       }
       if (code === 'outputInvalid') {

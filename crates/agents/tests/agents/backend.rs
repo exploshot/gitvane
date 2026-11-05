@@ -1304,7 +1304,7 @@ fn blank_scratch_source_is_preserved_across_macos_snapshot_restore() {
     );
     prepare_macos_launch_scratch_for_test(&plan, &template).expect("restore preparation");
     assert_eq!(fs::read(&scratch).expect("attached scratch"), blank);
-    let mut different = blank.clone();
+    let mut different = blank;
     different[0] = MODIFIED_SCRATCH_BYTE;
     fs::write(template.join(TEMPLATE_SCRATCH), different).expect("change template image");
     assert_eq!(
@@ -2243,6 +2243,27 @@ fn guest_image_enables_mount_namespaces_for_setup_overlay() {
 }
 
 #[test]
+fn guest_kernel_supports_the_agent_cli_sandbox() {
+    let image = include_str!("../../../../nix/agent-guest-image.nix");
+    let lines: Vec<&str> = image.lines().map(str::trim).collect();
+    let required = [
+        "CONFIG_USER_NS=y",
+        "CONFIG_PID_NS=y",
+        "CONFIG_UTS_NS=y",
+        "CONFIG_NET_NS=y",
+        "CONFIG_SYSVIPC=y",
+        "CONFIG_POSIX_MQUEUE=y",
+        "CONFIG_IPC_NS=y",
+        "CONFIG_SECCOMP=y",
+        "CONFIG_SECCOMP_FILTER=y",
+    ];
+    assert_eq!(required.len(), 9);
+    for option in required {
+        assert!(lines.contains(&option), "{option}");
+    }
+}
+
+#[test]
 fn preview_recovery_requires_proven_exit_before_removing_share() {
     let root = tempfile::tempdir().expect("scratch root");
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
@@ -2718,14 +2739,14 @@ impl BackendDriver for FakeDriver {
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         let mut outcome = self.outcome.lock().expect("lock");
         let exit = GuestExit::Code { code: 0 };
-        *outcome = Some(exit);
+        *outcome = Some(exit.clone());
         Ok(exit)
     }
 
     fn wait(&self) -> GuestExitFuture<'_> {
         Box::pin(async move {
             let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned())?;
-            let outcome = *self.outcome.lock().expect("lock");
+            let outcome = self.outcome.lock().expect("lock").clone();
             outcome.ok_or(Error::MicroVmFailed {
                 stage: MicroVmStage::Stop,
                 session_id,

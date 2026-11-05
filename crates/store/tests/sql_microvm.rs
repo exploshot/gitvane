@@ -609,3 +609,51 @@ fn process_identity_is_persisted_before_and_during_boot() {
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
     ));
 }
+
+#[test]
+fn stopped_process_proof_requires_matching_identity_and_stop_state() {
+    const SEED: u8 = 25;
+    const STOPPED_IDENTITY: &str = "stopped-process-proof";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, SEED);
+    let id = &new.session.session_id;
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    assert!(matches!(
+        MicroVmRepository::record_microvm_process_exited(
+            &mut connection,
+            id,
+            &new.process_identity,
+            STOPPED_IDENTITY
+        ),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
+    ));
+    MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Preparing,
+        MicroVmState::Failed,
+    )
+    .expect("failed");
+    assert!(matches!(
+        MicroVmRepository::record_microvm_process_exited(
+            &mut connection,
+            id,
+            "different-process",
+            STOPPED_IDENTITY
+        ),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
+    ));
+    MicroVmRepository::record_microvm_process_exited(
+        &mut connection,
+        id,
+        &new.process_identity,
+        STOPPED_IDENTITY,
+    )
+    .expect("persist exit proof");
+    drop(connection);
+    let mut reopened = open_in(directory.path());
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut reopened).expect("persisted rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].process_identity, STOPPED_IDENTITY);
+}

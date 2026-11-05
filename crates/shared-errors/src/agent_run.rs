@@ -73,6 +73,8 @@ pub enum AgentRunError {
     WorktreeChanged { run_id: String },
     #[error("agent run {run_id} runner was lost")]
     RunnerLost { run_id: String },
+    #[error("agent run {run_id} failed: {failure}")]
+    RunFailed { run_id: String, failure: String },
     #[error("agent run {run_id} has no durable input")]
     InputUnavailable { run_id: String },
     #[error("agent run {run_id} output requires a verified artifact reference")]

@@ -1,6 +1,6 @@
 use shared_errors::{
     AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, ERROR_CODES, Error,
-    ErrorClass, RunHostUnavailableReason,
+    ErrorClass, InvalidRequestSite, RunHostUnavailableReason,
 };
 
 const EXPECTED_RUN_ERRORS: usize = 46;
@@ -65,7 +65,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             "agent_environment_overlay_unavailable",
             ErrorClass::Unavailable,
         ),
-        (AgentRunError::InvalidRequest, "agent_run_invalid_request", ErrorClass::InvalidInput),
+        (
+            AgentRunError::InvalidRequest { site: InvalidRequestSite::LaunchContextMismatch },
+            "agent_run_invalid_request",
+            ErrorClass::InvalidInput,
+        ),
         (
             AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
             "agent_run_invalid_request_field",

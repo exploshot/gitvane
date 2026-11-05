@@ -34,8 +34,8 @@ use git_engine::{
 use git2::{Repository, Signature};
 use shared_errors::{
     AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, AgentStreamRecord,
-    AgentStreamRejection, AgentStreamTransition, AgentToolingRejection, Error, MicroVmRefusal,
-    MicroVmSessionId, MicroVmStage,
+    AgentStreamRejection, AgentStreamTransition, AgentToolingRejection, Error, InvalidRequestSite,
+    MicroVmRefusal, MicroVmSessionId, MicroVmStage,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -115,6 +115,8 @@ use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
+
+const VALIDATION_FAILURE_REASON: &str = "worker profile contains an invalid environment name";
 
 const AGENT_WORKERS: usize = 4;
 const DOORBELL_FAILURE_EXIT_CODE: i32 = 2;
@@ -230,6 +232,8 @@ const FAILURE_STDOUT_SEQUENCE: u64 = 1;
 const FAILURE_STDERR_SEQUENCE: u64 = 2;
 const FAILURE_EXIT_SEQUENCE: u64 = 3;
 const PROCESS_PROGRAM: &str = "/bin/sh";
+const DISAPPEARING_PROGRAM_FILE: &str = "runner";
+const PROCESS_COMMAND_FLAG: &str = "-c";
 const PROCESS_ARGUMENT: &str = "read -r task || :; trap 'exit 0' TERM; while :; do sleep 1; done";
 const SHORT_PROCESS_ARGUMENT: &str = "read -r task || :; exit 0";
 const DIRTY_PROCESS_ARGUMENT: &str = "read -r task || :; touch dirty-artifact; exit 0";
@@ -1960,6 +1964,35 @@ struct SetupFailureRunner {
     cleanup_fails: bool,
 }
 
+struct ValidationFailureRunner;
+
+impl AgentRunner for ValidationFailureRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::DirectProcess
+    }
+
+    fn start(&self, _context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async { Err(Error::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() }) })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() }) })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
 struct EnvironmentDecisionRunner {
     decisions: Arc<Mutex<Vec<(bool, bool)>>>,
     evict_after_lookup: bool,
@@ -2836,6 +2869,35 @@ async fn unsupported_setup_is_recorded_on_failed_run() {
 }
 
 #[tokio::test]
+async fn launch_invalid_request_field_is_preserved_in_run_failure() {
+    let mut field_cases = 0;
+    for (field, site) in [
+        (AgentRunRequestField::TaskRef, InvalidRequestSite::TaskRefInvalid),
+        (AgentRunRequestField::LocalTaskRef, InvalidRequestSite::LocalTaskRefInvalid),
+    ] {
+        let fixture = microvm_fixture().await;
+        let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+            reason: AgentRunError::InvalidRequestField { field },
+            cleanup_fails: false,
+        }));
+        let mut requested = request(&fixture.path);
+        requested.required_isolation = IsolationClass::MicroVm;
+        let run_id = requested.run_id;
+        assert!(matches!(
+            services.submit(requested).await,
+            Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequestField { field: actual }
+            }) if actual == field
+        ));
+        let failed = services.get(run_id).await.expect("failed run");
+        assert_eq!(failed.state, RunState::Failed);
+        assert_eq!(failed.failure, Some(RunFailure::InvalidRequestAt(site)));
+        field_cases += 1;
+    }
+    assert_eq!(field_cases, 2);
+}
+
+#[tokio::test]
 async fn setup_timeout_with_cleanup_failure_is_recorded_on_failed_run() {
     let fixture = microvm_fixture().await;
     let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
@@ -2900,6 +2962,31 @@ async fn overlay_mount_failure_with_cleanup_failure_is_recorded_on_failed_run() 
 
 async fn live_fixture() -> Fixture {
     fixture_with_launch(process_config(PROCESS_ARGUMENT)).await
+}
+
+#[tokio::test]
+async fn validation_reason_survives_submitted_and_queued_dispatch() {
+    let fixture = live_fixture().await;
+    let services = fixture.services.with_runner_for_test(Arc::new(ValidationFailureRunner));
+    let submitted = request(&fixture.path);
+    let submitted_id = submitted.run_id;
+    assert!(matches!(
+        services.submit(submitted).await,
+        Err(Error::Validation { reason }) if reason == VALIDATION_FAILURE_REASON
+    ));
+    let failed = services.get(submitted_id).await.expect("submitted failure");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() })
+    );
+
+    let queued = services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+    let failed = wait_for_state(&services, queued.run_id, RunState::Failed).await;
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() })
+    );
 }
 
 #[tokio::test]
@@ -3080,7 +3167,9 @@ async fn author_submission_rejects_cli_change_after_backend_selection() {
     let run_id = requested.run_id;
     assert!(matches!(
         services.submit(requested).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::SelectedCliMismatch }
+        })
     ));
     assert!(matches!(
         fixture.store.get_agent_run(run_id).await,
@@ -9580,7 +9669,10 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     ));
     let failed = fixture.services.get(oversized_id).await.expect("settled oversized run");
     assert_eq!(failed.state, RunState::Failed);
-    assert_eq!(failed.failure, Some(RunFailure::InvalidRequest));
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge))
+    );
     assert_account_available(&subscription_pool);
     tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
     assert_eq!(fixture.services.get(oversized_id).await.expect("terminal run"), failed);
@@ -9596,7 +9688,10 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     fixture.services.reconcile().await.expect("wake queued oversized run");
     let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(queued_failed.state, RunState::Failed);
-    assert_eq!(queued_failed.failure, Some(RunFailure::InvalidRequest));
+    assert_eq!(
+        queued_failed.failure,
+        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge))
+    );
     assert_account_available(&subscription_pool);
     std::fs::remove_dir(&profile_directory).expect("remove subscription profile directory");
     std::os::unix::fs::symlink(fixture._scratch.path(), &profile_directory)
@@ -9697,13 +9792,21 @@ async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() 
     let mut incompatible = request(&fixture.path);
     incompatible.required_isolation = IsolationClass::MicroVm;
     let run_id = incompatible.run_id;
+    let refused = fixture.services.submit(incompatible).await;
     assert!(matches!(
-        fixture.services.submit(incompatible).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        refused,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::PoolNoEligibleAccount
+            }
+        })
     ));
     let stored = fixture.store.get_agent_run(run_id).await.expect("settled run");
     assert_eq!(stored.run.state, RunState::Failed);
-    assert_eq!(stored.run.failure, Some(RunFailure::InvalidRequest));
+    assert_eq!(
+        stored.run.failure,
+        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::PoolNoEligibleAccount))
+    );
     assert_eq!(
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
@@ -9772,7 +9875,10 @@ async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() 
         .with_provider_model(ModelField::new(CLAUDE_MODEL_ID.to_owned()).expect("legacy model"));
     let queued = fixture.services.admit_queued_for_test(legacy).await.expect("legacy queued run");
     let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
-    assert_eq!(failed.failure, Some(RunFailure::InvalidRequest));
+    assert!(matches!(
+        failed.failure,
+        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::AccountLaneModelUnresolved))
+    ));
     assert_eq!(
         dispatches.lock().expect("recorded lane dispatches").len(),
         EXPECTED_SETTINGS_CHANGE_DISPATCHES
@@ -9878,7 +9984,9 @@ async fn recovered_terminal_settlement_completes_model_account_lease() {
     assert_eq!(failures.load(Ordering::Acquire), 0);
     assert!(matches!(
         pool.acquire(&pool_package(started.run_id)),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::PoolPackageInvalid }
+        })
     ));
     assert_account_available(&pool);
 }
@@ -9938,7 +10046,9 @@ async fn first_reconciliation_propagates_terminal_account_completion_failure() {
     assert_eq!(completed.state, RunState::Completed);
     assert!(matches!(
         pool.acquire(&pool_package(started.run_id)),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::PoolPackageInvalid }
+        })
     ));
     assert_account_available(&pool);
 }
@@ -10054,7 +10164,9 @@ async fn terminal_recovery_continues_after_first_account_completion_failure() {
     );
     assert!(matches!(
         pool.acquire(&pool_package(started[1].run_id)),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::PoolPackageInvalid }
+        })
     ));
 
     first_completion_failure.store(false, Ordering::Release);
@@ -11280,7 +11392,9 @@ async fn absent_and_unknown_launch_profiles_refuse_without_a_run_row() {
     let configured = process_config(PROCESS_ARGUMENT);
     assert!(matches!(
         configured.resolve("unknown"),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
+        })
     ));
     assert!(matches!(
         fixture.services.submit(request.clone()).await,
@@ -11527,19 +11641,25 @@ async fn retry_with_same_admission_id_rejects_conflicting_origin() {
     renamed.display_name = Some(OTHER_DISPLAY_NAME.to_owned());
     assert!(matches!(
         fixture.services.admit_queued_for_test(renamed).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::RunRequestMismatch }
+        })
     ));
     let mut reprovided = request.clone();
     reprovided.provider = Some(OTHER_PROVIDER.to_owned());
     assert!(matches!(
         fixture.services.admit_queued_for_test(reprovided).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::RunRequestMismatch }
+        })
     ));
     let mut reticketed = request;
     reticketed.ticket_ref = Some(OTHER_TICKET_REF.to_owned());
     assert!(matches!(
         fixture.services.admit_queued_for_test(reticketed).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::RunRequestMismatch }
+        })
     ));
 
     let stored = fixture.services.get(admitted.run_id).await.expect("stored run");
@@ -12062,7 +12182,11 @@ async fn invalid_ids_paths_and_pause_refuse() {
     assert!(AgentRunId::try_from("bad".to_owned()).is_err());
     assert!(matches!(
         fixture.services.list("relative".to_owned(), None, PAGE_LIMIT).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::RepositoryPathInvalid
+            }
+        })
     ));
     let run =
         fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("admitted run");
@@ -13324,6 +13448,91 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
     assert_eq!(completed.disposition, WorktreeDisposition::Removed);
 }
 
+fn disappearing_process_config(executable: &Path) -> RunLaunchConfig {
+    std::fs::copy(PROCESS_PROGRAM, executable).expect("temporary executable");
+    std::fs::set_permissions(
+        executable,
+        std::fs::Permissions::from_mode(DEFINITION_EXECUTABLE_MODE),
+    )
+    .expect("executable permissions");
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    launch
+        .insert(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            executable.to_path_buf(),
+            vec![OsString::from(PROCESS_COMMAND_FLAG), OsString::from(SHORT_PROCESS_ARGUMENT)],
+            Vec::new(),
+        )
+        .expect("launch profile");
+    launch
+}
+
+#[tokio::test]
+async fn disappeared_launch_executable_refuses_admission_with_profile_site() {
+    let program_directory = tempfile::tempdir().expect("program directory");
+    let executable = program_directory.path().join(DISAPPEARING_PROGRAM_FILE);
+    let launch = disappearing_process_config(&executable);
+    let fixture = fixture_with_launch(launch).await;
+    std::fs::remove_file(executable).expect("remove executable before admission");
+    let submitted = request(&fixture.path);
+    let run_id = submitted.run_id;
+    let error = fixture.services.submit(submitted).await.expect_err("invalid launch profile");
+    assert!(matches!(
+        &error,
+        Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
+        }
+    ));
+    assert_eq!(error.code(), "agent_run_invalid_request");
+    assert!(error.to_string().contains(InvalidRequestSite::CliProfileInvalid.name()));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn disappeared_launch_executable_settles_queued_run_with_profile_site() {
+    let program_directory = tempfile::tempdir().expect("program directory");
+    let executable = program_directory.path().join(DISAPPEARING_PROGRAM_FILE);
+    let launch = disappearing_process_config(&executable);
+    let fixture = fixture_with_launch(launch).await;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture.services.clone().with_submit_gate_for_test(Arc::clone(&gate));
+    let submitted = request(&fixture.path);
+    let run_id = submitted.run_id;
+    let submit = tokio::spawn(async move { services.submit(submitted).await });
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("admission deadline");
+    assert_eq!(
+        fixture.store.get_agent_run(run_id).await.expect("queued row").run.state,
+        RunState::Queued
+    );
+    std::fs::remove_file(executable).expect("remove executable after admission");
+    gate.release.notify_one();
+    let error = tokio::time::timeout(LIVE_STATE_DEADLINE, submit)
+        .await
+        .expect("dispatch deadline")
+        .expect("submitted dispatch")
+        .expect_err("invalid launch profile");
+    assert!(matches!(
+        &error,
+        Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
+        }
+    ));
+    assert_eq!(error.code(), "agent_run_invalid_request");
+    assert!(error.to_string().contains(InvalidRequestSite::CliProfileInvalid.name()));
+    let failed = fixture.services.get(run_id).await.expect("settled run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::CliProfileInvalid))
+    );
+}
+
 #[tokio::test]
 async fn cancelled_submit_after_insert_keeps_queue_worker_alive() {
     let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
@@ -13511,12 +13720,16 @@ async fn reused_run_id_from_another_repository_does_not_name_task_ref() {
     reused.repository_path = foreign.to_str().expect("UTF-8 repository").to_owned();
     assert!(matches!(
         fixture.services.admit_queued_for_test(reused.clone()).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::RunRequestMismatch }
+        })
     ));
     reused.task_ref = DIFFERENT_TASK_REF.to_owned();
     assert!(matches!(
         fixture.services.admit_queued_for_test(reused).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::RunRequestMismatch }
+        })
     ));
 }
 

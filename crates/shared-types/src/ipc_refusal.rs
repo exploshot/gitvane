@@ -359,7 +359,7 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::EnvironmentOverlayUnavailable => {
                 Self::EnvironmentOverlayUnavailable
             }
-            shared_errors::AgentRunError::InvalidRequest => Self::InvalidRequest,
+            shared_errors::AgentRunError::InvalidRequest { .. } => Self::InvalidRequest,
             shared_errors::AgentRunError::InvalidRequestField { .. } => Self::InvalidRequestField,
             shared_errors::AgentRunError::ModelRequired => Self::ModelRequired,
             shared_errors::AgentRunError::NotFound { .. } => Self::NotFound,

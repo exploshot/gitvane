@@ -88,16 +88,17 @@ pub async fn programme_set_agent_questions_enabled(
 
 #[tauri::command]
 #[specta::specta]
-pub fn programme_show(
+pub async fn programme_show(
     store: State<'_, Arc<store::SqlStore>>,
     programme_id: String,
     current_pr_id: Option<String>,
 ) -> Result<ProgrammeAnalysis, IpcError> {
-    workspace_runtime::programme::load_and_analyse_programme(
+    workspace_runtime::programme_imports::current_analysis(
         &store,
         &programme_id,
         current_pr_id.as_deref(),
     )
+    .await
     .map_err(IpcError::from)
 }
 
@@ -121,17 +122,17 @@ pub fn programme_create(
 
 #[tauri::command]
 #[specta::specta]
-pub fn programme_next(
+pub async fn programme_next(
     programme_id: String,
     limit: usize,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<ProgrammeRankedPr>, IpcError> {
-    programme_actions::next(&store, &programme_id, limit).map_err(IpcError::from)
+    programme_actions::next(&store, &programme_id, limit).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn programme_approve(
+pub async fn programme_approve(
     programme_id: String,
     pr_id: String,
     expected_revision: i64,
@@ -146,12 +147,13 @@ pub fn programme_approve(
         &expected_content_hash,
         now_ms()?,
     )
+    .await
     .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn programme_mark_read(
+pub async fn programme_mark_read(
     programme_id: String,
     pr_id: String,
     expected_revision: i64,
@@ -166,6 +168,7 @@ pub fn programme_mark_read(
         &expected_content_hash,
         now_ms()?,
     )
+    .await
     .map_err(IpcError::from)
 }
 
@@ -180,13 +183,14 @@ pub fn programme_window_get(
 
 #[tauri::command]
 #[specta::specta]
-pub fn programme_window_set(
+pub async fn programme_window_set(
     programme_id: String,
     window: ProgrammeBuildWindow,
     expected_revision: i64,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<ProgrammeAnalysis, IpcError> {
     programme_actions::window_set(&store, &programme_id, window, expected_revision, now_ms()?)
+        .await
         .map_err(IpcError::from)
 }
 

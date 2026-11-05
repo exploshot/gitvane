@@ -296,11 +296,9 @@ pub async fn run(command: ProgrammeCommand, global: &crate::GlobalArgs) -> Resul
             Output::new(PROGRAMME_LIST, &programmes, text)
         }
         ProgrammeCommand::Show { programme_id } => {
-            let analysis = workspace_runtime::programme::load_and_analyse_programme(
-                &store,
-                &programme_id,
-                None,
-            )?;
+            let analysis =
+                workspace_runtime::programme_imports::current_analysis(&store, &programme_id, None)
+                    .await?;
             let text = format!(
                 "{}\t{}\n",
                 analysis.snapshot.programme.id, analysis.snapshot.programme.title
@@ -308,7 +306,7 @@ pub async fn run(command: ProgrammeCommand, global: &crate::GlobalArgs) -> Resul
             Output::new(PROGRAMME_SHOW, &analysis, text)
         }
         ProgrammeCommand::Next { programme_id, limit } => {
-            let ranked = programme_actions::next(&store, &programme_id, limit)?;
+            let ranked = programme_actions::next(&store, &programme_id, limit).await?;
             let text = ranked
                 .iter()
                 .map(|pr| format!("{}\t{:?}\n", pr.key, pr.bucket))
@@ -324,7 +322,8 @@ pub async fn run(command: ProgrammeCommand, global: &crate::GlobalArgs) -> Resul
                 revision,
                 &content_hash,
                 now_ms()?,
-            )?;
+            )
+            .await?;
             Output::new(PROGRAMME_APPROVE, &analysis, format!("{}\n", pr_key))
         }
         ProgrammeCommand::Window {
@@ -390,7 +389,8 @@ pub async fn run(command: ProgrammeCommand, global: &crate::GlobalArgs) -> Resul
                 },
             };
             let analysis =
-                programme_actions::window_set(&store, &programme_id, window, revision, now_ms()?)?;
+                programme_actions::window_set(&store, &programme_id, window, revision, now_ms()?)
+                    .await?;
             Output::new(
                 PROGRAMME_WINDOW,
                 &analysis,

@@ -69,41 +69,41 @@ fn fixture(available: bool) -> (tempfile::TempDir, SqlStore, ProgrammeSnapshot) 
     (directory, store, snapshot)
 }
 
-#[test]
-fn programme_list_filters_repository_and_next_keeps_unavailable_rows() {
+#[tokio::test]
+async fn programme_list_filters_repository_and_next_keeps_unavailable_rows() {
     let (_directory, store, snapshot) = fixture(false);
     let all = list(&store, None).expect("list");
     assert_eq!(all.len(), 1);
     assert_eq!(list(&store, Some("repository")).expect("scope").len(), all.len());
     assert!(list(&store, Some("other")).expect("other scope").is_empty());
-    let ranked = next(&store, &snapshot.programme.id, 5).expect("next");
+    let ranked = next(&store, &snapshot.programme.id, 5).await.expect("next");
     assert_eq!(ranked.len(), snapshot.prs.len());
     assert_eq!(ranked.len(), 1);
     assert_eq!(ranked[0].bucket, ProgrammeBucket::Waiting);
-    assert!(next(&store, &snapshot.programme.id, 0).is_err());
-    assert!(next(&store, &snapshot.programme.id, 6).is_err());
+    assert!(next(&store, &snapshot.programme.id, 0).await.is_err());
+    assert!(next(&store, &snapshot.programme.id, 6).await.is_err());
 }
 
-#[test]
-fn read_marks_require_exact_revision_and_hash_and_survive_missing_repository() {
+#[tokio::test]
+async fn read_marks_require_exact_revision_and_hash_and_survive_missing_repository() {
     let (_directory, store, snapshot) = fixture(false);
     let id = &snapshot.programme.id;
     let hash = &snapshot.prs[0].content_hash;
     assert!(matches!(
-        mark_read(&store, id, "pr", 1, hash, 3),
+        mark_read(&store, id, "pr", 1, hash, 3).await,
         Err(Error::ProgrammeRevisionStale { .. })
     ));
     assert!(matches!(
-        mark_read(&store, id, "pr", 2, "stale", 3),
+        mark_read(&store, id, "pr", 2, "stale", 3).await,
         Err(Error::ProgrammeRevisionStale { .. })
     ));
-    let read = mark_read(&store, id, "pr", 2, hash, 3).expect("read missing repository");
+    let read = mark_read(&store, id, "pr", 2, hash, 3).await.expect("read missing repository");
     assert_eq!(read.snapshot.read_marks.len(), 1);
     assert_eq!(read.snapshot.read_marks[0].read_content_hash, *hash);
     assert_eq!(read.unavailable_repositories.len(), 1);
     assert_eq!(read.snapshot.programme.revision, 3);
     assert!(matches!(
-        approve(&store, id, "pr", 3, hash, 4),
+        approve(&store, id, "pr", 3, hash, 4).await,
         Err(Error::Programme { reason: ProgrammeRejection::InvalidState })
     ));
     let loaded = load_programme(&store, id).expect("load").expect("snapshot");
@@ -112,8 +112,8 @@ fn read_marks_require_exact_revision_and_hash_and_survive_missing_repository() {
     assert_eq!(loaded.programme.revision, 3);
 }
 
-#[test]
-fn approval_captures_current_decisions_and_rejects_unanswered_questions() {
+#[tokio::test]
+async fn approval_captures_current_decisions_and_rejects_unanswered_questions() {
     let (_directory, store, snapshot) = fixture(true);
     let id = &snapshot.programme.id;
     let asked = workspace_runtime::programme_questions::ask_question(
@@ -139,7 +139,8 @@ fn approval_captures_current_decisions_and_rejects_unanswered_questions() {
             asked.revision,
             asked.pr_content_hash.as_deref().expect("hash"),
             4
-        ),
+        )
+        .await,
         Err(Error::Programme { reason: ProgrammeRejection::InvalidState })
     ));
     let answered = workspace_runtime::programme_questions::answer_question(
@@ -165,6 +166,7 @@ fn approval_captures_current_decisions_and_rejects_unanswered_questions() {
         answered.pr_content_hash.as_deref().expect("hash"),
         5,
     )
+    .await
     .expect("approve");
     assert_eq!(approved.snapshot.approvals.len(), 1);
     assert_eq!(approved.snapshot.approvals[0].decisions.len(), 1);
@@ -177,13 +179,14 @@ fn approval_captures_current_decisions_and_rejects_unanswered_questions() {
             answered.revision,
             answered.pr_content_hash.as_deref().expect("hash"),
             6
-        ),
+        )
+        .await,
         Err(Error::ProgrammeRevisionStale { .. })
     ));
 }
 
-#[test]
-fn window_validation_and_revision_are_shared_by_clients() {
+#[tokio::test]
+async fn window_validation_and_revision_are_shared_by_clients() {
     let (_directory, store, snapshot) = fixture(false);
     let id = &snapshot.programme.id;
     let window = ProgrammeBuildWindow {
@@ -195,16 +198,16 @@ fn window_validation_and_revision_are_shared_by_clients() {
         enabled: true,
     };
     assert!(window_get(&store, id).expect("no window").is_none());
-    let saved = window_set(&store, id, window.clone(), 2, 3).expect("window");
+    let saved = window_set(&store, id, window.clone(), 2, 3).await.expect("window");
     assert_eq!(saved.snapshot.build_window.as_ref(), Some(&window));
     assert_eq!(window_get(&store, id).expect("read window"), Some(window.clone()));
     assert!(matches!(
-        window_set(&store, id, window.clone(), 2, 4),
+        window_set(&store, id, window.clone(), 2, 4).await,
         Err(Error::ProgrammeRevisionStale { .. })
     ));
     let mut invalid = window;
     invalid.zone = "not-a-zone".to_owned();
-    assert!(window_set(&store, id, invalid, 3, 4).is_err());
+    assert!(window_set(&store, id, invalid, 3, 4).await.is_err());
     assert_eq!(load_programme(&store, id).expect("load").expect("snapshot").programme.revision, 3);
 }
 

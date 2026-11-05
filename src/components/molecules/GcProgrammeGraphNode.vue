@@ -40,11 +40,11 @@ defineEmits<{
 </template>
 
 <style scoped>
-.programme-graph-node { display: flex; flex-direction: column; gap: var(--gc-size-5); width: 100%; height: 100%; min-width: 0; padding: var(--gc-size-8) var(--gc-size-10); text-align: left; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); color: var(--gc-tx); }
+.programme-graph-node { display: flex; flex-direction: column; gap: var(--gc-size-5); width: 100%; height: 100%; min-width: 0; padding: var(--gc-size-8) var(--gc-size-10); text-align: left; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); color: var(--gc-tx); }
 .programme-graph-node.is-loose { border-style: dashed; }
 .programme-graph-node.is-merged { border-left: var(--gc-size-3) solid var(--gc-green); }
 .programme-graph-node.is-selected, .programme-graph-node.is-highlighted { border-color: var(--gc-ac2); background: var(--gc-acbg); }
-.programme-graph-node.is-dimmed { opacity: .25; }
+.programme-graph-node.is-dimmed { opacity: var(--gc-programme-node-dimmed-opacity); }
 .programme-graph-node__identity, .programme-graph-node__state { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-5); width: 100%; font-size: var(--gc-size-10); }
 .programme-graph-node__identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--gc-font-mono); }
 .programme-graph-node__title { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); }

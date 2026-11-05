@@ -147,6 +147,7 @@ export const useProgrammeStore = defineStore('programme', () => {
     const value = analysis.value
     if (value === null || pending.value) return false
     const selection = selectionVersion
+    const discovering = nearbyLoading.value
     ++loadVersion
     ++nearbyVersion
     nearbyLoading.value = false
@@ -165,6 +166,7 @@ export const useProgrammeStore = defineStore('programme', () => {
       tasks.settle(task)
       pending.value = false
       if (selection !== selectionVersion && selectedId.value !== null) void load()
+      else if (selection === selectionVersion && discovering) void loadNearby()
     }
   }
 

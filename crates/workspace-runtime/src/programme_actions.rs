@@ -8,6 +8,7 @@ use shared_types::programme::{
 use store::SqlStore;
 
 use crate::programme::load_and_analyse_programme;
+use crate::programme_imports::current_analysis;
 use crate::programme_questions::LOCAL_DECISION_ACTOR;
 
 pub const NEXT_LIMIT: usize = 5;
@@ -75,11 +76,15 @@ pub fn list(store: &SqlStore, repository_id: Option<&str>) -> Result<Vec<Program
         .collect())
 }
 
-pub fn next(store: &SqlStore, programme_id: &str, limit: usize) -> Result<Vec<ProgrammeRankedPr>> {
+pub async fn next(
+    store: &SqlStore,
+    programme_id: &str,
+    limit: usize,
+) -> Result<Vec<ProgrammeRankedPr>> {
     if limit == 0 || limit > NEXT_LIMIT {
         return Err(refused(ProgrammeRejection::InvalidState));
     }
-    let mut analysis = load_and_analyse_programme(store, programme_id, None)?;
+    let mut analysis = current_analysis(store, programme_id, None).await?;
     analysis.next.truncate(limit);
     Ok(analysis.next)
 }
@@ -92,12 +97,12 @@ fn stale(snapshot: &ProgrammeSnapshot, expected_revision: i64) -> Error {
     }
 }
 
-pub(crate) fn checked_analysis(
+pub(crate) async fn checked_analysis(
     store: &SqlStore,
     programme_id: &str,
     expected_revision: i64,
 ) -> Result<ProgrammeAnalysis> {
-    let analysis = load_and_analyse_programme(store, programme_id, None)?;
+    let analysis = current_analysis(store, programme_id, None).await?;
     if analysis.snapshot.programme.revision != expected_revision {
         return Err(stale(&analysis.snapshot, expected_revision));
     }
@@ -139,7 +144,7 @@ pub(crate) fn commit(
     Ok(analysis)
 }
 
-pub fn approve(
+pub async fn approve(
     store: &SqlStore,
     programme_id: &str,
     pr_id: &str,
@@ -147,7 +152,7 @@ pub fn approve(
     expected_content_hash: &str,
     now_ms: i64,
 ) -> Result<ProgrammeAnalysis> {
-    let analysis = checked_analysis(store, programme_id, expected_revision)?;
+    let analysis = checked_analysis(store, programme_id, expected_revision).await?;
     checked_pr(&analysis.snapshot, pr_id, expected_revision, expected_content_hash)?;
     if analysis.graph.blocking_cycle.is_some() {
         return Err(refused(ProgrammeRejection::DependencyCycle));
@@ -195,7 +200,7 @@ pub fn approve(
     commit(store, snapshot, expected_revision, now_ms)
 }
 
-pub fn mark_read(
+pub async fn mark_read(
     store: &SqlStore,
     programme_id: &str,
     pr_id: &str,
@@ -203,7 +208,7 @@ pub fn mark_read(
     expected_content_hash: &str,
     now_ms: i64,
 ) -> Result<ProgrammeAnalysis> {
-    let mut snapshot = checked_analysis(store, programme_id, expected_revision)?.snapshot;
+    let mut snapshot = checked_analysis(store, programme_id, expected_revision).await?.snapshot;
     checked_pr(&snapshot, pr_id, expected_revision, expected_content_hash)?;
     snapshot.read_marks.retain(|mark| mark.pr_id != pr_id || mark.read_by != LOCAL_DECISION_ACTOR);
     snapshot.read_marks.push(ProgrammeReadMark {
@@ -219,7 +224,7 @@ pub fn window_get(store: &SqlStore, programme_id: &str) -> Result<Option<Program
     Ok(load_and_analyse_programme(store, programme_id, None)?.snapshot.build_window)
 }
 
-pub fn window_set(
+pub async fn window_set(
     store: &SqlStore,
     programme_id: &str,
     window: ProgrammeBuildWindow,
@@ -230,7 +235,7 @@ pub fn window_set(
         return Err(refused(ProgrammeRejection::InvalidState));
     }
     store::validate_programme_build_window(&window)?;
-    let mut snapshot = checked_analysis(store, programme_id, expected_revision)?.snapshot;
+    let mut snapshot = checked_analysis(store, programme_id, expected_revision).await?.snapshot;
     snapshot.build_window = Some(window);
     commit(store, snapshot, expected_revision, now_ms)
 }

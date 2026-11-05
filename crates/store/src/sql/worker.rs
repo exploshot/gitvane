@@ -2361,6 +2361,21 @@ impl SqlStore {
         self.call(move |connection| store::find_pull_request(connection, &id)).await
     }
 
+    pub async fn find_pull_request_by_provider_repository_and_remote_id(
+        &self,
+        provider_repository_id: RecordId,
+        remote_pull_request_id: String,
+    ) -> Result<Option<PullRequestRecord>> {
+        self.call(move |connection| {
+            store::find_pull_request_by_provider_repository_and_remote_id(
+                connection,
+                &provider_repository_id,
+                &remote_pull_request_id,
+            )
+        })
+        .await
+    }
+
     pub async fn find_pull_request_by_provider_repository_and_number(
         &self,
         provider_repository_id: RecordId,

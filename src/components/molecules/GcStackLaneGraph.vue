@@ -207,14 +207,13 @@ function toggle(branchName: string): void {
 .stack-lane-graph { min-width: 0; overflow: auto; }
 .stack-lane-graph.is-spatial { position: relative; overflow: visible; }
 .stack-lane-graph__spatial-lanes { position: absolute; inset: 0; pointer-events: none; }
-.stack-lane-graph__band { fill: color-mix(in srgb, var(--band-color) 5%, var(--gc-panel)); stroke: color-mix(in srgb, var(--band-color) 22%, var(--gc-bd)); }
+.stack-lane-graph__band { fill: color-mix(in srgb, var(--band-color) var(--gc-programme-band-fill-mix), var(--gc-panel)); stroke: color-mix(in srgb, var(--band-color) var(--gc-programme-band-stroke-mix), var(--gc-bd)); }
 .stack-lane-graph__band-label { position: absolute; padding: var(--gc-size-10) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .stack-lane-graph__spatial-node { position: absolute; }
 .stack-lane-graph__spatial-edge.is-production { stroke: var(--gc-amber); }
-.stack-lane-graph__spatial-edge.is-relates { stroke: var(--gc-tx3); stroke-width: 1; stroke-dasharray: 2 5; }
-.stack-lane-graph__spatial-edge.is-critical { stroke-width: 3; }
-.stack-lane-graph__spatial-edge.is-highlighted { stroke-width: 3; }
-.stack-lane-graph__spatial-edge.is-dimmed { opacity: .18; }
+.stack-lane-graph__spatial-edge.is-relates { stroke: var(--gc-tx3); stroke-width: var(--gc-programme-relates-width); stroke-dasharray: var(--gc-programme-relates-dash); }
+.stack-lane-graph__spatial-edge.is-critical, .stack-lane-graph__spatial-edge.is-highlighted { stroke-width: var(--gc-programme-emphasis-width); }
+.stack-lane-graph__spatial-edge.is-dimmed { opacity: var(--gc-programme-edge-dimmed-opacity); }
 .stack-lane-graph__header { display: flex; align-items: center; gap: 8px; height: 28px; font-size: 10px; opacity: .6; border-bottom: 1px solid var(--gc-bd); }
 .stack-lane-graph__body { position: relative; }
 .stack-lane-graph__lanes { position: absolute; left: 28px; top: 0; pointer-events: none; }

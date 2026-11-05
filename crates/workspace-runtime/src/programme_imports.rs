@@ -21,6 +21,8 @@ const MAX_CANDIDATES: usize = 4_096;
 const GROUP_LABEL: &str = "Pull requests";
 const GROUP_ORDER: i64 = 0;
 const INITIAL_STACK_POSITION: i64 = 0;
+const PROVIDER_PR_UNAVAILABLE: ProgrammeRepositoryState =
+    ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing };
 
 fn refused(reason: ProgrammeRejection) -> Error {
     Error::Programme { reason }
@@ -135,6 +137,63 @@ async fn provider_candidate(
     })
 }
 
+async fn current_provider_pr(
+    store: &SqlStore,
+    identity: &ProviderPrIdentity,
+) -> Result<Option<store::PullRequestRecord>> {
+    let Some(repository) = store
+        .find_provider_repository_by_remote_id(
+            RecordId::parse(&identity.provider_account_id)?,
+            identity.repository_remote_id.clone(),
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    store
+        .find_pull_request_by_provider_repository_and_remote_id(
+            repository.id,
+            identity.remote_pull_request_id.clone(),
+        )
+        .await
+}
+
+async fn refresh_provider_facts(store: &SqlStore, snapshot: &mut ProgrammeSnapshot) -> Result<()> {
+    for pr in &mut snapshot.prs {
+        let ProgrammePrSource::Provider { identity } = &pr.source else {
+            continue;
+        };
+        let Some(record) = current_provider_pr(store, identity).await? else {
+            pr.repository_state = PROVIDER_PR_UNAVAILABLE;
+            continue;
+        };
+        match record.state {
+            PullRequestState::Open => {
+                pr.ci = provider_ci_status(record.facts.ci_status.as_deref())?;
+            }
+            PullRequestState::Merged => {
+                pr.ci = provider_ci_status(record.facts.ci_status.as_deref())?;
+                pr.status = ProgrammePrStatus::Merged;
+            }
+            PullRequestState::Closed | PullRequestState::Locked => {
+                pr.repository_state = PROVIDER_PR_UNAVAILABLE;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn current_analysis(
+    store: &SqlStore,
+    programme_id: &str,
+    current_pr_id: Option<&str>,
+) -> Result<ProgrammeAnalysis> {
+    let mut snapshot = store::load_programme(store, programme_id)?
+        .ok_or_else(|| refused(ProgrammeRejection::NotFound))?;
+    refresh_provider_facts(store, &mut snapshot).await?;
+    crate::programme::analyse_programme(&snapshot, current_pr_id)
+}
+
 pub async fn nearby(store: &SqlStore, programme_id: &str) -> Result<Vec<ProgrammePr>> {
     let snapshot =
         crate::programme::load_and_analyse_programme(store, programme_id, None)?.snapshot;
@@ -195,7 +254,7 @@ pub async fn add_provider(
     expected_revision: i64,
     now_ms: i64,
 ) -> Result<ProgrammeAnalysis> {
-    let mut snapshot = checked_analysis(store, programme_id, expected_revision)?.snapshot;
+    let mut snapshot = checked_analysis(store, programme_id, expected_revision).await?.snapshot;
     if included(&snapshot, &identity) {
         return Err(refused(ProgrammeRejection::DuplicatePr {
             pr_id: identity.remote_pull_request_id,

@@ -9,6 +9,9 @@ const TRACK_SPACING = 10;
 const CHANNEL_INSET = 16;
 const RECT_CLEARANCE = 4;
 const WEST_PORT_OFFSET = 0.5;
+const GAP_CENTRE_OFFSET = 0.5;
+const BAND_INSET = 24;
+const BOTH_SIDES = 2;
 
 const edgeId = (edge, index) => edge.id ?? `edge-${index}`;
 const keyOf = node => node.key ?? node.id;
@@ -108,18 +111,18 @@ export function layoutGraph(model) {
   const channelEdges = Array.from({length: columnCount + 1}, () => []);
   const gapEdges = Array.from({length: lanes.length + 1}, () => []);
   for (const route of routePlan) {
-    const sourceEnd = route.adjacent ? route.targetBand : route.gap - 0.5;
+    const sourceEnd = route.adjacent ? route.targetBand : route.gap - GAP_CENTRE_OFFSET;
     channelEdges[route.sourceChannel].push({id: route.id, low: Math.min(route.sourceBand, sourceEnd), high: Math.max(route.sourceBand, sourceEnd)});
     if (!route.adjacent && route.targetChannel !== route.sourceChannel) {
-      const gapPosition = route.gap - 0.5;
+      const gapPosition = route.gap - GAP_CENTRE_OFFSET;
       channelEdges[route.targetChannel].push({id: route.id, low: Math.min(gapPosition, route.targetBand), high: Math.max(gapPosition, route.targetBand)});
     }
     if (route.gap !== null) gapEdges[route.gap].push({id: route.id, low: Math.min(route.sourceChannel, route.targetChannel), high: Math.max(route.sourceChannel, route.targetChannel)});
   }
   const channelTracks = channelEdges.map(greedyTracks);
   const gapTracks = gapEdges.map(greedyTracks);
-  const channelWidths = channelTracks.map(tracks => Math.max(MIN_CHANNEL, 2 * CHANNEL_INSET + TRACK_SPACING * tracks.count));
-  const gapHeights = gapTracks.map(tracks => Math.max(MIN_BAND_GAP, 2 * CHANNEL_INSET + TRACK_SPACING * tracks.count));
+  const channelWidths = channelTracks.map(tracks => Math.max(MIN_CHANNEL, BOTH_SIDES * CHANNEL_INSET + TRACK_SPACING * tracks.count));
+  const gapHeights = gapTracks.map(tracks => Math.max(MIN_BAND_GAP, BOTH_SIDES * CHANNEL_INSET + TRACK_SPACING * tracks.count));
   const columnX = [];
   let x = channelWidths[0];
   for (let col = 0; col < columnCount; col++) {
@@ -130,7 +133,7 @@ export function layoutGraph(model) {
   const bands = [];
   let y = gapHeights[0];
   for (let index = 0; index < lanes.length; index++) {
-    bands.push({lane: lanes[index], x: 24, y, width: width - 48, height: bandHeights[index]});
+    bands.push({lane: lanes[index], x: BAND_INSET, y, width: width - BOTH_SIDES * BAND_INSET, height: bandHeights[index]});
     y += bandHeights[index] + gapHeights[index + 1];
   }
   const height = y;

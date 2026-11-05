@@ -5,8 +5,8 @@ import type { ProgrammeQuestionDraft } from '@/api/programme'
 import { useProgrammeStore } from '@/stores/programme'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import { programmeAnalysis, programmeQuestion } from '@/tests/support/programmeFixtures'
-import type { ProgrammeAnalysis } from '@/types/generated/bindings'
+import { programmeAnalysis, programmePr, programmeQuestion } from '@/tests/support/programmeFixtures'
+import type { ProgrammeAnalysis, ProgrammePr } from '@/types/generated/bindings'
 
 vi.mock('@/api/programme', () => ({ programmeApi: {
   list: vi.fn(), show: vi.fn(), answer: vi.fn(), approve: vi.fn(), markRead: vi.fn(), window: vi.fn(), create: vi.fn(),
@@ -380,6 +380,26 @@ describe('Programme store', () => {
     expect(store.selectedPrId).toBe(added.id)
     expect(store.analysis?.snapshot.prs.length).toBeGreaterThan(1)
     expect(store.nearby).toHaveLength(0)
+  })
+
+  it('restarts nearby discovery that a mutation superseded', async () => {
+    const store = useProgrammeStore()
+    const superseded = deferred<ProgrammePr[]>()
+    const candidate = programmePr({ id: 'nearby-pr' })
+    vi.mocked(programmeApi.nearby).mockReturnValueOnce(superseded.promise).mockResolvedValueOnce([candidate])
+    const loading = store.initialize()
+    await vi.waitFor(() => expect(programmeApi.nearby).toHaveBeenCalledOnce())
+    expect(store.nearbyLoading).toBe(true)
+    const saved = store.analysis!
+    vi.mocked(programmeApi.markRead).mockResolvedValue(saved)
+    expect(await store.markRead(saved.snapshot.prs[0]!.id)).toBe(true)
+    superseded.resolve([])
+    await loading
+    await vi.waitFor(() => expect(store.nearbyLoaded).toBe(true))
+    expect(programmeApi.nearby).toHaveBeenCalledTimes(2)
+    expect(store.nearby.length).toBeGreaterThan(0)
+    expect(store.nearby.map(pr => pr.id)).toEqual([candidate.id])
+    expect(store.nearbyLoading).toBe(false)
   })
 
   it('keeps the programme board when nearby discovery fails', async () => {

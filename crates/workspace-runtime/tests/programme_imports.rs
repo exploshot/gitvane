@@ -127,7 +127,7 @@ async fn bind_parent(
     stack: &mut StackRecord,
     state: store::PullRequestState,
     ci_status: Option<&str>,
-) {
+) -> store::PullRequestRecord {
     let registered = store
         .register_pull_request_cache(store::PullRequestCacheRegistration {
             provider_kind: store::StoredProviderKind::GitHub,
@@ -147,29 +147,27 @@ async fn bind_parent(
         .await
         .expect("register provider");
     let parent = stack.nodes.iter_mut().find(|node| node.branch_name == "parent").expect("parent");
-    store
-        .upsert_pull_request(store::PullRequestRecord {
-            id: RecordId::generate().expect("PR id"),
-            provider_repository_id: registered.repository.id,
-            remote_pull_request_id: "remote-parent".to_owned(),
-            number: 1,
-            title: "Parent".to_owned(),
-            state,
-            head_oid: parent.tip_oid.clone(),
-            fetched_at: 1,
-            base_oid: None,
-            author: None,
-            labels: None,
-            review_decision: None,
-            provider_updated_at: None,
-            facts: store::PullRequestFacts {
-                ci_status: ci_status.map(str::to_owned),
-                ..store::PullRequestFacts::default()
-            },
-            display: shared_types::PullRequestDisplay::default(),
-        })
-        .await
-        .expect("cached parent");
+    let cached = store::PullRequestRecord {
+        id: RecordId::generate().expect("PR id"),
+        provider_repository_id: registered.repository.id,
+        remote_pull_request_id: "remote-parent".to_owned(),
+        number: 1,
+        title: "Parent".to_owned(),
+        state,
+        head_oid: parent.tip_oid.clone(),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: store::PullRequestFacts {
+            ci_status: ci_status.map(str::to_owned),
+            ..store::PullRequestFacts::default()
+        },
+        display: shared_types::PullRequestDisplay::default(),
+    };
+    store.upsert_pull_request(cached.clone()).await.expect("cached parent");
     parent.provider_binding = Some(store::StackProviderBindingDetails {
         provider: store::StoredProviderKind::GitHub,
         account_id: registered.account.id.as_str().to_owned(),
@@ -180,6 +178,7 @@ async fn bind_parent(
         target_branch: "main".to_owned(),
         state: store::StoredProviderRequestState::Open,
     });
+    cached
 }
 
 #[tokio::test]
@@ -259,10 +258,10 @@ async fn failed_provider_ci_survives_stack_import_and_blocks_approval_after_answ
     assert_eq!(imported.snapshot.prs.len(), 2);
     let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
     assert_eq!(parent.ci, ProgrammeCiStatus::Red);
-    assert_failed_ci_blocks_approval(&store, &imported, &parent.id);
+    assert_failed_ci_blocks_approval(&store, &imported, &parent.id).await;
 }
 
-fn assert_failed_ci_blocks_approval(
+async fn assert_failed_ci_blocks_approval(
     store: &store::SqlStore,
     imported: &shared_types::programme::ProgrammeAnalysis,
     pr_id: &str,
@@ -289,11 +288,12 @@ fn assert_failed_ci_blocks_approval(
         3,
     )
     .expect("answer parent");
-    let analysed = workspace_runtime::programme::load_and_analyse_programme(
+    let analysed = workspace_runtime::programme_imports::current_analysis(
         store,
         &imported.snapshot.programme.id,
         None,
     )
+    .await
     .expect("analyse");
     assert!(!analysed.next.is_empty());
     let ranked = analysed.next.iter().find(|ranked| ranked.pr_id == pr_id).expect("ranked parent");
@@ -306,7 +306,8 @@ fn assert_failed_ci_blocks_approval(
             answered.revision,
             answered.pr_content_hash.as_deref().expect("parent hash"),
             4,
-        ),
+        )
+        .await,
         Err(shared_errors::Error::Programme {
             reason: shared_errors::ProgrammeRejection::InvalidState
         })
@@ -316,6 +317,113 @@ fn assert_failed_ci_blocks_approval(
         .expect("programme");
     assert_eq!(saved.programme.revision, answered.revision);
     assert!(saved.approvals.is_empty());
+}
+
+#[tokio::test]
+async fn provider_ci_turning_red_after_import_refuses_approval() {
+    use shared_types::programme::ProgrammeCiStatus;
+    let (_directory, store, path, mut stack) = stack_fixture().await;
+    let cached =
+        bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("success")).await;
+    assert!(store.create_stack(stack, None).await.expect("stack"));
+    let imported =
+        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
+    assert_eq!(imported.snapshot.prs.len(), 2);
+    let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
+    assert_eq!(parent.ci, ProgrammeCiStatus::Green);
+    store
+        .upsert_pull_request(store::PullRequestRecord {
+            fetched_at: cached.fetched_at + 1,
+            facts: store::PullRequestFacts {
+                ci_status: Some("failure".to_owned()),
+                ..store::PullRequestFacts::default()
+            },
+            ..cached
+        })
+        .await
+        .expect("red parent");
+    assert_failed_ci_blocks_approval(&store, &imported, &parent.id).await;
+}
+
+#[tokio::test]
+async fn prerequisite_merged_after_import_no_longer_blocks_answered_child() {
+    use shared_types::programme::{ProgrammeAnswerRequest, ProgrammeBucket, ProgrammePrStatus};
+    let (_directory, store, path, mut stack) = stack_fixture().await;
+    let cached =
+        bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("success")).await;
+    assert!(store.create_stack(stack, None).await.expect("stack"));
+    let imported =
+        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
+    assert_eq!(imported.snapshot.prs.len(), 2);
+    let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
+    let child = imported.snapshot.prs.iter().find(|pr| pr.key == "child").expect("child");
+    assert_ne!(parent.status, ProgrammePrStatus::Merged);
+    let question = imported
+        .snapshot
+        .questions
+        .iter()
+        .find(|question| question.pr_id.as_deref() == Some(child.id.as_str()))
+        .expect("child scope question");
+    let answered = workspace_runtime::programme_questions::answer_question(
+        &store,
+        ProgrammeAnswerRequest {
+            programme_id: imported.snapshot.programme.id.clone(),
+            pr_id: Some(child.id.clone()),
+            question_id: question.id.clone(),
+            option_id: question.options[0].id.clone(),
+            note: None,
+            expected_revision: imported.snapshot.programme.revision,
+            expected_question_hash: question.content_hash.clone(),
+        },
+        "reviewer",
+        3,
+    )
+    .expect("answer child");
+    let child_hash = answered.pr_content_hash.as_deref().expect("child hash");
+    let blocked = workspace_runtime::programme_imports::current_analysis(
+        &store,
+        &imported.snapshot.programme.id,
+        None,
+    )
+    .await
+    .expect("blocked analysis");
+    assert!(!blocked.next.is_empty());
+    let ranked = blocked.next.iter().find(|ranked| ranked.pr_id == child.id).expect("child");
+    assert_eq!(ranked.bucket, ProgrammeBucket::Waiting);
+    store
+        .upsert_pull_request(store::PullRequestRecord {
+            fetched_at: cached.fetched_at + 1,
+            state: store::PullRequestState::Merged,
+            ..cached
+        })
+        .await
+        .expect("merged parent");
+    let unblocked = workspace_runtime::programme_imports::current_analysis(
+        &store,
+        &imported.snapshot.programme.id,
+        None,
+    )
+    .await
+    .expect("unblocked analysis");
+    assert!(!unblocked.next.is_empty());
+    let ranked = unblocked.next.iter().find(|ranked| ranked.pr_id == child.id).expect("child");
+    assert_eq!(ranked.bucket, ProgrammeBucket::NeedsApproval);
+    let approved = workspace_runtime::programme_actions::approve(
+        &store,
+        &imported.snapshot.programme.id,
+        &child.id,
+        answered.revision,
+        child_hash,
+        4,
+    )
+    .await
+    .expect("approve child");
+    assert_eq!(approved.snapshot.approvals.len(), 1);
+    let saved = store::load_programme(&store, &imported.snapshot.programme.id)
+        .expect("load")
+        .expect("programme");
+    let saved_parent = saved.prs.iter().find(|pr| pr.id == parent.id).expect("saved parent");
+    assert_eq!(saved_parent.status, ProgrammePrStatus::Merged);
 }
 
 #[tokio::test]
@@ -398,7 +506,7 @@ async fn failed_provider_ci_survives_nearby_add_and_blocks_approval_after_answer
     .expect("add");
     assert_eq!(added.snapshot.prs.len(), 1);
     assert_eq!(added.snapshot.prs[0].ci, ProgrammeCiStatus::Red);
-    assert_failed_ci_blocks_approval(&store, &added, &added.snapshot.prs[0].id);
+    assert_failed_ci_blocks_approval(&store, &added, &added.snapshot.prs[0].id).await;
 }
 
 #[tokio::test]

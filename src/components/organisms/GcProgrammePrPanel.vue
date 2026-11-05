@@ -144,7 +144,7 @@ async function requestApproval(): Promise<void> {
 </template>
 
 <style scoped>
-.programme-pr-panel { position: absolute; z-index: 2; inset-block: 0; right: 0; display: flex; width: min(100%, var(--programme-panel-width)); min-width: 0; min-height: 0; flex-direction: column; border-left: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); box-shadow: calc(-1 * var(--gc-size-8)) 0 var(--gc-size-24) var(--gc-bd2); }
+.programme-pr-panel { position: absolute; z-index: var(--gc-programme-panel-layer); inset-block: 0; right: 0; display: flex; width: min(100%, var(--programme-panel-width)); min-width: 0; min-height: 0; flex-direction: column; border-left: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); box-shadow: calc(-1 * var(--gc-size-8)) 0 var(--gc-size-24) var(--gc-bd2); }
 .programme-panel-header, .programme-panel-footer { flex: none; padding: var(--gc-size-12) var(--gc-size-16); }
 .programme-panel-header { display: flex; flex-direction: column; gap: var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .programme-panel-content { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: var(--gc-size-24); overflow: auto; overscroll-behavior: contain; padding: var(--gc-size-16); }

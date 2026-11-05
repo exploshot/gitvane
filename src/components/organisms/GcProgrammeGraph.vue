@@ -208,8 +208,8 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
 </template>
 
 <style scoped>
-.programme-graph { min-width: 0; max-width: 100%; overflow: hidden; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-8); }
-.programme-graph__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); font-size: var(--gc-size-11); }
+.programme-graph { min-width: 0; max-width: 100%; overflow: hidden; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); }
+.programme-graph__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); font-size: var(--gc-size-11); }
 .programme-graph__legend, .programme-graph__controls { display: flex; align-items: center; gap: var(--gc-size-8); }
 .programme-graph__legend .stack { color: var(--gc-ac2); }
 .programme-graph__legend .production { color: var(--gc-amber); }
@@ -222,5 +222,5 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
 .programme-graph__transform { position: absolute; transform-origin: top left; }
 .programme-graph__empty, .programme-graph__cycle { padding: var(--gc-size-16); color: var(--gc-tx2); }
 .programme-graph__cycle ul { display: flex; flex-wrap: wrap; gap: var(--gc-size-8); padding-top: var(--gc-size-8); }
-.programme-graph__cycle li { display: flex; align-items: center; gap: var(--gc-size-5); border-bottom: 1px solid var(--gc-amber); }
+.programme-graph__cycle li { display: flex; align-items: center; gap: var(--gc-size-5); border-bottom: var(--gc-size-1) solid var(--gc-amber); }
 </style>

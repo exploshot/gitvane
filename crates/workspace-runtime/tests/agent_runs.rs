@@ -4109,7 +4109,30 @@ async fn recovery_completion_logs_each_changed_cause_once_per_run() {
     assert!(!fixture.services.record_recovery_completion_error_for_test(first, &unavailable).await);
     assert!(fixture.services.record_recovery_completion_error_for_test(first, &capacity).await);
     assert!(!fixture.services.record_recovery_completion_error_for_test(first, &capacity).await);
+    assert!(!fixture.services.record_recovery_completion_error_for_test(first, &unavailable).await);
     assert!(fixture.services.record_recovery_completion_error_for_test(second, &capacity).await);
+}
+
+#[tokio::test]
+async fn recovery_error_logging_is_bounded_per_run() {
+    let fixture = microvm_fixture().await;
+    let first = AgentRunId::generate().expect("first run ID");
+    let second = AgentRunId::generate().expect("second run ID");
+    let mut logged = 0;
+    for index in 0..workspace_runtime::agent_runs::MAX_RECOVERY_ERROR_CAUSES_PER_RUN {
+        let error =
+            Error::AgentRun { reason: AgentRunError::NotFound { run_id: index.to_string() } };
+        let accepted =
+            fixture.services.record_recovery_completion_error_for_test(first, &error).await;
+        assert!(accepted);
+        logged += usize::from(accepted);
+    }
+    assert!(logged > 0);
+    let exhausted = Error::AgentRun { reason: AgentRunError::Persistence };
+    assert!(!fixture.services.record_recovery_completion_error_for_test(first, &exhausted).await);
+    assert!(fixture.services.record_recovery_completion_error_for_test(second, &exhausted).await);
+    let repeated = Error::AgentRun { reason: AgentRunError::NotFound { run_id: 0.to_string() } };
+    assert!(!fixture.services.record_recovery_completion_error_for_test(first, &repeated).await);
 }
 
 #[tokio::test]

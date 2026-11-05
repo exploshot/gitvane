@@ -144,6 +144,49 @@ it('publishes an unavailable execution to Message centre and fails its Backgroun
   expect(useToastStore().items).toHaveLength(0)
 })
 
+it('fails the Background task and publishes a failed gate checkpoint to Message centre', async () => {
+  const execution = programmeExecution('waiting_gate_retry')
+  execution.currentNodeId = 'gate'
+  execution.events.push({ sequence: 1, nodeId: 'gate', state: 'waiting', outcome: 'failed',
+    attempt: 1, atMs: 1 })
+  api.startProgrammeBuild.mockResolvedValue(execution)
+  const background = useBackgroundTasksStore()
+  const fail = vi.spyOn(background, 'fail')
+  const settle = vi.spyOn(background, 'settle')
+
+  const started = useProgrammeOperationsStore().start(request)
+  expect(background.tasks).toHaveLength(1)
+  expect(background.tasks[0]?.phase).toBe('running')
+  await expect(started).rejects.toThrow('Programme build failed')
+  expect(fail).toHaveBeenCalledTimes(1)
+  expect(settle).not.toHaveBeenCalled()
+  expect(background.tasks).toHaveLength(0)
+  expect(background.failures).toHaveLength(1)
+  expect(background.failures[0]?.message).toBe('Programme build failed')
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]).toMatchObject({ severity: 'error', text: 'Programme build failed',
+    failure: { code: 'flow_agent_run_failed' } })
+  expect(useToastStore().items).toHaveLength(0)
+  expect(api.showProgramme).not.toHaveBeenCalled()
+})
+
+it.each(['waiting_review', 'waiting_delivery'] as const)(
+  'settles a build at the %s checkpoint without reporting an error', async state => {
+    const execution = programmeExecution(state)
+    api.startProgrammeBuild.mockResolvedValue(execution)
+    const background = useBackgroundTasksStore()
+    const settle = vi.spyOn(background, 'settle')
+    const fail = vi.spyOn(background, 'fail')
+
+    await expect(useProgrammeOperationsStore().start(request)).resolves.toEqual(execution)
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(fail).not.toHaveBeenCalled()
+    expect(background.tasks).toHaveLength(0)
+    expect(background.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+)
+
 it('publishes a completed cleanup after a failed author to Message centre', async () => {
   const execution = programmeExecution()
   execution.events.push({ sequence: 1, nodeId: 'author', state: 'completed', outcome: 'failed',

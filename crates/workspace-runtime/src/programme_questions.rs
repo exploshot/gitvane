@@ -251,7 +251,7 @@ pub fn set_agent_questions_enabled(
     Ok(listed)
 }
 
-fn refresh_status(snapshot: &mut ProgrammeSnapshot, pr_id: Option<&str>) {
+fn refresh_status(snapshot: &mut ProgrammeSnapshot, pr_id: Option<&str>, changed_build: bool) {
     if let Some(pr_id) = pr_id {
         let has_open = snapshot.questions.iter().any(|question| {
             question.pr_id.as_deref() == Some(pr_id)
@@ -260,6 +260,13 @@ fn refresh_status(snapshot: &mut ProgrammeSnapshot, pr_id: Option<&str>) {
         });
         if let Some(pr) = snapshot.prs.iter_mut().find(|pr| pr.id == pr_id) {
             match (pr.status, has_open) {
+                (ProgrammePrStatus::ReadyMerge, _) if changed_build => {
+                    pr.status = if has_open {
+                        ProgrammePrStatus::WaitsYou
+                    } else {
+                        ProgrammePrStatus::NotStarted
+                    };
+                }
                 (ProgrammePrStatus::WaitsYou, false) => pr.status = ProgrammePrStatus::NotStarted,
                 (ProgrammePrStatus::NotStarted, true) => pr.status = ProgrammePrStatus::WaitsYou,
                 _ => {}
@@ -285,8 +292,19 @@ fn commit(
         .find(|question| question.id == question_id)
         .ok_or_else(|| refused(ProgrammeRejection::QuestionNotFound))?;
     let pr_id = question.pr_id.clone();
+    let changed_build = match pr_id.as_deref() {
+        Some(pr_id) => {
+            let pr = snapshot
+                .prs
+                .iter()
+                .find(|pr| pr.id == pr_id)
+                .ok_or_else(|| refused(ProgrammeRejection::PullRequestNotFound))?;
+            pr.content_hash != store::pr_content_hash(&snapshot, pr_id)?
+        }
+        None => false,
+    };
     if material_changed {
-        refresh_status(&mut snapshot, pr_id.as_deref());
+        refresh_status(&mut snapshot, pr_id.as_deref(), changed_build);
     }
     refresh_programme_content_hashes(&mut snapshot)?;
     snapshot.programme.revision =

@@ -272,6 +272,189 @@ async fn delivery_checkpoint_and_integration_release_production_and_stack_depend
 }
 
 #[tokio::test]
+async fn upstream_answer_change_blocks_started_dependent_delivery_before_reconciliation() {
+    use shared_types::programme::{
+        ProgrammeAnswerRequest, ProgrammeApprovalState, ProgrammeAskRequest,
+        ProgrammeQuestionTransitionRequest,
+    };
+    use workspace_runtime::programme_questions;
+
+    let mut fixture = Fixture::new().await;
+    let asked = programme_questions::ask_question(
+        &fixture.store,
+        ProgrammeAskRequest {
+            programme_id: PROGRAMME.to_owned(),
+            pr_id: Some(FIRST.to_owned()),
+            prompt: "Choose the implementation".to_owned(),
+            options: vec!["First implementation".to_owned(), "Second implementation".to_owned()],
+            recommended_option_index: None,
+            recommendation_note: None,
+            required: true,
+            expected_revision: fixture.snapshot().programme.revision,
+        },
+        2,
+    )
+    .expect("ask upstream question");
+    assert_eq!(asked.question.options.len(), 2);
+    let answer = |revision, option: &str| ProgrammeAnswerRequest {
+        programme_id: PROGRAMME.to_owned(),
+        pr_id: Some(FIRST.to_owned()),
+        question_id: asked.question.id.clone(),
+        option_id: option.to_owned(),
+        note: None,
+        expected_revision: revision,
+        expected_question_hash: asked.question.content_hash.clone(),
+    };
+    let answered = programme_questions::answer_question(
+        &fixture.store,
+        answer(asked.revision, &asked.question.options[0].id),
+        "reviewer",
+        3,
+    )
+    .expect("initial upstream answer");
+    let hash = answered.pr_content_hash.expect("upstream content hash");
+    programme::approve(&fixture.store, PROGRAMME, FIRST, answered.revision, &hash)
+        .expect("approve upstream answer");
+    fixture.gate.approved_content_hash = hash;
+    let upstream = FlowService::new(
+        Arc::clone(&fixture.store),
+        Runner::outcomes(&[
+            "completed",
+            "completed",
+            "accepted",
+            "completed",
+            "passed",
+            "completed",
+            "completed",
+            "accepted",
+            "completed",
+            "passed",
+        ]),
+    );
+    let started = upstream
+        .start(flows::BUILTIN_FLOW_ID.to_owned(), 1, fixture.package().await)
+        .await
+        .expect("upstream build");
+    let prior_upstream =
+        upstream.approve(started.id, started.revision).await.expect("upstream delivery checkpoint");
+    assert_eq!(prior_upstream.state, FlowExecutionState::WaitingDelivery);
+    assert_eq!(fixture.status(), ProgrammePrStatus::ReadyMerge);
+
+    let snapshot = fixture.snapshot();
+    let dependent_hash =
+        snapshot.prs.iter().find(|pr| pr.id == SECOND).expect("dependent").content_hash.clone();
+    programme::approve(
+        &fixture.store,
+        PROGRAMME,
+        SECOND,
+        snapshot.programme.revision,
+        &dependent_hash,
+    )
+    .expect("approve dependent");
+    let dependent_gate =
+        programme::ready_build_gate(&fixture.store, PROGRAMME, SECOND).expect("dependent gate");
+    let dependent_package =
+        programme::ready_build_package(&fixture.store, &dependent_gate, fixture.path.clone())
+            .await
+            .expect("dependent package");
+    let dependent = FlowService::new(
+        Arc::clone(&fixture.store),
+        Runner::outcomes(&["completed", "completed", "accepted", "completed", "passed", "cleanup"]),
+    );
+    let started = dependent
+        .start(flows::BUILTIN_FLOW_ID.to_owned(), 1, dependent_package)
+        .await
+        .expect("dependent build");
+    let delivery = dependent.approve(started.id, started.revision).await.expect("dependent review");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+
+    let reopened = programme_questions::reopen_question(
+        &fixture.store,
+        ProgrammeQuestionTransitionRequest {
+            programme_id: PROGRAMME.to_owned(),
+            pr_id: Some(FIRST.to_owned()),
+            question_id: asked.question.id.clone(),
+            expected_revision: fixture.snapshot().programme.revision,
+            expected_question_hash: asked.question.content_hash.clone(),
+        },
+        4,
+    )
+    .expect("reopen upstream question");
+    assert_eq!(fixture.status(), ProgrammePrStatus::WaitsYou);
+    let changed = programme_questions::answer_question(
+        &fixture.store,
+        answer(reopened.revision, &asked.question.options[1].id),
+        "reviewer",
+        5,
+    )
+    .expect("change upstream answer");
+    assert_eq!(fixture.status(), ProgrammePrStatus::NotStarted);
+    let snapshot = fixture.snapshot();
+    assert_eq!(snapshot.dependencies.len(), 1);
+    assert_eq!(snapshot.approvals.len(), 2);
+    assert_eq!(
+        programme::approval_state(&snapshot, FIRST).expect("upstream approval"),
+        ProgrammeApprovalState::Changed
+    );
+    assert_eq!(
+        programme::approval_state(&snapshot, SECOND).expect("dependent approval"),
+        ProgrammeApprovalState::Approved
+    );
+    let blocked = ProgrammeBuildState::Queued {
+        waiting_on_pr_ids: vec![FIRST.to_owned()],
+        waiting_on_checks: false,
+    };
+    assert_eq!(programme::build_state(&snapshot, SECOND).expect("changed dependency"), blocked);
+    assert!(matches!(
+        dependent.approve(delivery.id.clone(), delivery.revision).await,
+        Err(Error::Programme { reason: ProgrammeRejection::BuildBlocked })
+    ));
+    assert_eq!(
+        fixture
+            .store
+            .get_flow_execution(prior_upstream.id.clone())
+            .await
+            .expect("unreconciled upstream")
+            .state,
+        FlowExecutionState::WaitingDelivery
+    );
+    let hash = changed.pr_content_hash.expect("changed upstream hash");
+    programme::approve(&fixture.store, PROGRAMME, FIRST, changed.revision, &hash)
+        .expect("reapprove upstream");
+    fixture.gate.approved_content_hash = hash;
+    assert_eq!(fixture.status(), ProgrammePrStatus::NotStarted);
+    assert_eq!(
+        programme::build_state(&fixture.snapshot(), SECOND).expect("rebuild pending"),
+        blocked
+    );
+    assert!(matches!(
+        dependent.approve(delivery.id.clone(), delivery.revision).await,
+        Err(Error::Programme { reason: ProgrammeRejection::BuildBlocked })
+    ));
+    let queue = programme::load_queued_builds(&fixture.store, PROGRAMME).await.expect("queue");
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].pr_id, FIRST);
+    assert_eq!(queue[0].build_state, ProgrammeBuildState::Ready);
+    assert_eq!(
+        fixture.store.get_flow_execution(prior_upstream.id).await.expect("retired upstream").state,
+        FlowExecutionState::Unavailable
+    );
+    let rebuilt = upstream
+        .start(flows::BUILTIN_FLOW_ID.to_owned(), 1, fixture.package().await)
+        .await
+        .expect("rebuild upstream");
+    let built =
+        upstream.approve(rebuilt.id, rebuilt.revision).await.expect("review rebuilt upstream");
+    assert_eq!(built.state, FlowExecutionState::WaitingDelivery);
+    assert_eq!(fixture.status(), ProgrammePrStatus::ReadyMerge);
+    let finished = dependent
+        .approve(delivery.id, delivery.revision)
+        .await
+        .expect("deliver after upstream rebuild");
+    assert_eq!(finished.state, FlowExecutionState::Completed);
+}
+
+#[tokio::test]
 async fn failed_and_stopped_builds_release_the_claim_for_retry() {
     let fixture = Fixture::new().await;
     let failed_runner = Arc::new(Runner {

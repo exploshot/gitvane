@@ -2119,7 +2119,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
         ("flow_agent_run_failed", IpcErrorCode::FlowAgentRunFailed),
         ("programme_not_found", IpcErrorCode::ProgrammeNotFound),
-        ("programme_stale_revision", IpcErrorCode::ProgrammeRejected),
+        ("programme_stale_revision", IpcErrorCode::ProgrammeRevisionStale),
         ("programme_pr_not_found", IpcErrorCode::ProgrammePrNotFound),
         ("programme_stale", IpcErrorCode::ProgrammeStale),
         ("programme_questions_open", IpcErrorCode::ProgrammeQuestionsOpen),

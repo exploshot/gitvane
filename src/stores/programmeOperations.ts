@@ -81,6 +81,9 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
         throw new ProgrammeApiError({ code: 'flow_execution_unavailable',
           message: failure?.outcome ?? PROGRAMME_COPY.failure, refusal: failure?.refusal })
       }
+      if (execution.state === 'waiting_gate_retry') {
+        throw new ProgrammeApiError({ code: 'flow_agent_run_failed', message: PROGRAMME_COPY.failure })
+      }
       if (execution.state === 'completed') {
         const current = await showProgramme(request.programmeId)
         const pr = current.prs.find(candidate => candidate.id === request.prId)

@@ -195,7 +195,58 @@ fn cross_repository_production_blocks_until_built() {
         }
     );
     snapshot.prs[0].status = ProgrammePrStatus::ReadyMerge;
+    assert_eq!(
+        build_state(&snapshot, SECOND_ID).expect("unapproved build"),
+        ProgrammeBuildState::Queued {
+            waiting_on_pr_ids: vec![FIRST_ID.to_owned()],
+            waiting_on_checks: false,
+        }
+    );
+    approve_current(&mut snapshot, FIRST_KEY, 1, 2).expect("upstream approval");
+    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::NotStarted);
+    snapshot.prs[0].status = ProgrammePrStatus::ReadyMerge;
     assert_eq!(build_state(&snapshot, SECOND_ID).expect("built"), ProgrammeBuildState::Ready);
+}
+
+#[test]
+fn reapproval_of_changed_ready_build_requires_rebuild_but_merged_anchor_stays_satisfied() {
+    let mut snapshot = fixture();
+    snapshot.dependencies.push(dependency(
+        FIRST_ID,
+        SECOND_ID,
+        ProgrammeDependencyKind::Production,
+    ));
+    assert_eq!(snapshot.prs.len(), 2);
+    assert_eq!(snapshot.dependencies.len(), 1);
+    approve_current(&mut snapshot, FIRST_KEY, 1, 2).expect("approve upstream");
+    snapshot.prs[0].status = ProgrammePrStatus::ReadyMerge;
+    approve_current(&mut snapshot, FIRST_KEY, 2, 3).expect("repeat current approval");
+    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::ReadyMerge);
+    assert_eq!(build_state(&snapshot, SECOND_ID).expect("built"), ProgrammeBuildState::Ready);
+    snapshot.prs[0].title = "Changed build plan".to_owned();
+    refresh_hashes(&mut snapshot);
+    let blocked = ProgrammeBuildState::Queued {
+        waiting_on_pr_ids: vec![FIRST_ID.to_owned()],
+        waiting_on_checks: false,
+    };
+    assert_eq!(build_state(&snapshot, SECOND_ID).expect("changed upstream"), blocked);
+    approve_current(&mut snapshot, FIRST_KEY, 3, 4).expect("approve changed upstream");
+    assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::NotStarted);
+    assert_eq!(build_state(&snapshot, SECOND_ID).expect("upstream rebuild pending"), blocked);
+    let queued = queued_builds(&snapshot).expect("upstream queued for rebuild");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].pr_id, FIRST_ID);
+    snapshot.prs[0].status = ProgrammePrStatus::Merged;
+    snapshot.prs[0].title = "Changed merged plan".to_owned();
+    refresh_hashes(&mut snapshot);
+    assert_eq!(
+        approval_state(&snapshot, FIRST_ID).expect("changed merged approval"),
+        ProgrammeApprovalState::Changed
+    );
+    assert_eq!(
+        build_state(&snapshot, SECOND_ID).expect("merged anchor"),
+        ProgrammeBuildState::Ready
+    );
 }
 
 #[test]

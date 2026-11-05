@@ -1769,7 +1769,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "programme_build_unavailable" => Ok(IpcErrorCode::ProgrammeBuildUnavailable),
         "programme_timestamp_unavailable" => Ok(IpcErrorCode::ProgrammeTimestampUnavailable),
         "programme_not_found" => Ok(IpcErrorCode::ProgrammeNotFound),
-        "programme_stale_revision" => Ok(IpcErrorCode::ProgrammeRejected),
+        "programme_stale_revision" => Ok(IpcErrorCode::ProgrammeRevisionStale),
         "programme_duplicate_pr" => Ok(IpcErrorCode::ProgrammeRejected),
         "programme_duplicate_group" => Ok(IpcErrorCode::ProgrammeRejected),
         "programme_unknown_group" => Ok(IpcErrorCode::ProgrammeRejected),

@@ -543,6 +543,7 @@ define_ipc_error_codes! {
     shared_errors::Error::FeedbackSnapshotFailed { .. } => FeedbackSnapshotFailed,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::NotFound } => ProgrammeNotFound,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::PullRequestNotFound } => ProgrammePrNotFound,
+    shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::StaleRevision } => ProgrammeRevisionStale,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::Stale } => ProgrammeStale,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::QuestionsOpen } => ProgrammeQuestionsOpen,
     shared_errors::Error::Programme { reason: shared_errors::ProgrammeRejection::ApprovalRequired } => ProgrammeApprovalRequired,

@@ -176,7 +176,9 @@ pub fn build_state(snapshot: &ProgrammeSnapshot, pr_id: &str) -> Result<Programm
             ProgrammeDependencyKind::Relates => true,
             ProgrammeDependencyKind::Stack => ready.status == ProgrammePrStatus::Merged,
             ProgrammeDependencyKind::Production => {
-                matches!(ready.status, ProgrammePrStatus::ReadyMerge | ProgrammePrStatus::Merged)
+                ready.status == ProgrammePrStatus::Merged
+                    || (ready.status == ProgrammePrStatus::ReadyMerge
+                        && approval_state(snapshot, &ready.id)? == ProgrammeApprovalState::Approved)
             }
         };
         if !satisfied && seen.insert(dependency.from_pr_id.as_str()) {
@@ -308,6 +310,8 @@ pub fn approve_snapshot(
         return Err(rejected(ProgrammeRejection::RepositoryUnavailable));
     }
     let pr_id = pr.id.clone();
+    let invalidate_build = pr.status == ProgrammePrStatus::ReadyMerge
+        && approval_state(snapshot, &pr_id)? != ProgrammeApprovalState::Approved;
     let decisions = current_decisions(snapshot, &pr_id)?;
     let build_state = build_state(snapshot, &pr_id)?;
     let approval = ProgrammeApproval {
@@ -317,6 +321,15 @@ pub fn approve_snapshot(
         approved_at_ms,
         decisions,
     };
+    if invalidate_build {
+        let pr = snapshot
+            .prs
+            .iter_mut()
+            .find(|pr| pr.id == pr_id)
+            .ok_or_else(|| rejected(ProgrammeRejection::PullRequestNotFound))?;
+        pr.status = ProgrammePrStatus::NotStarted;
+        pr.updated_at_ms = approved_at_ms;
+    }
     snapshot.approvals.retain(|entry| entry.pr_id != pr_id);
     snapshot.approvals.push(approval.clone());
     snapshot.programme.revision = snapshot

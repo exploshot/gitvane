@@ -202,15 +202,15 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 547),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1159),
-    'ngg': ('ngg_integration', 707),
+    'ngg': ('ngg_integration', 708),
     'providers': ('providers_integration', 992),
     'shared-errors': ('shared_errors_integration', 49),
     'shared-types': ('shared_types_integration', 475),
-    'workspace-runtime': ('workspace_runtime_integration', 1566),
+    'workspace-runtime': ('workspace_runtime_integration', 1569),
     'gitvane-cli': ('gitvane_cli_integration', 1465),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 556, 'git-engine': 2406, 'ngg': 692, 'shared-types': 476, 'workspace-runtime': 1573, 'gitvane-cli': 1465}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1595}
+MACOS_CONSOLIDATED_TESTS = {'agents': 556, 'git-engine': 2406, 'ngg': 693, 'shared-types': 476, 'workspace-runtime': 1576, 'gitvane-cli': 1465}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1598}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
     ('gitvane-core', 'stack_land', 27),
@@ -245,12 +245,12 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1588)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1591)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '13a99fe23e691bd6d3804be542e5afe9bf3182cd90d034cfffd4184bf3b5db94',
     'git-engine': 'a84c62ee47e8877d3f51d4355084037f2f1cba0e3ad9df55c808c117bf076dc4',
     'agents': 'ed2f5762e68adc0d7e79c9c3bdda7a4d9de5405dbc308e624f03faa7bd57bc7b',
-    'ngg': '0fe1c37c2dcf79eb678c39a2f87b1cabc6a7bb14bb439f037d387c73b9ed5657',
+    'ngg': 'caea6c7bfc8b426213759b3c8e65161d1ece4e4fda6f6bbd3e6e7ecd289f3068',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
@@ -269,18 +269,18 @@ EXPECTED_NAME_DIGESTS = {
     'shared-errors': '1b6cb66628af9f0bd1270fb28d48a1f9c12642099e5facb66fd87f5e763bfdf9',
     'shared-types': 'bf39e5849e8b3e94dbe37901af0783658fc144b4fd793527da753ecf0f27ec8e',
     'gitvane-cli': '1ef5ab30c580ef01748792fd6471be7c7d07b0e25221c7aad1b570b85f2acdf4',
-    'workspace-runtime': 'e40c9e2fbecab97dd0982d649239e1c03105b5aaef3a766a1c51d0c37711fabd',
-    'workspace-runtime+lease-test-support': '6c7154591fcf05243ee45cfafb545529d2eefcdebf3ed091084a45d4b14407d5',
+    'workspace-runtime': '4b1484b52b0eefd612a3b338e4cf376aaf9c9400d641ad55493a45f39cc05054',
+    'workspace-runtime+lease-test-support': '5604818564b7a38d92ab71d28450249504931fc67b8e07682e56932f4de6a28d',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '964cd75a55c9749625a0b22b3671a205b453635f853fa0fd2c24d032778dfa73',
     'agents': '6aaa33b75954967e4338cca0f617269b2a1e703949230f61804e8f0954fa7678',
-    'ngg': 'cfbafbb9acb2e37139425b5ee88e3c88d078ee938a90e364208a5c35999819e4',
+    'ngg': '0fe238a9613d31f72f4e55fe5001d8c13eec14c216c5b81c78494de7a7d404f8',
     'shared-types': 'f6b6fbc82b2864e43666aeffdc96c0b0708bd59583e80e012b798e8c9ae38f3f',
     'gitvane-cli': 'a52165173714cebfc8d8de1e88f890ae79cca2c2bfca44f8e0ea99bf5d8e0e7a',
-    'workspace-runtime': 'a722f6cd6d0f3fa6f869973df57b346e2afdba61c79756a9c85c6f30b267acab',
-    'workspace-runtime+lease-test-support': '3906d556eb330cf7424274fff34ef111616ff4e4fe5b9bc62d4e244ca5a7e064',
+    'workspace-runtime': '84e29b1544861de7cbb4501bf28bc524fa6172150f520865022746dde126697b',
+    'workspace-runtime+lease-test-support': '39667fe6d7b7c56d0f89fdee86999639f133504dc687c15b2b239902cab5c0a4',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2409),

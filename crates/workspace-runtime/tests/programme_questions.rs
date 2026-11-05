@@ -704,3 +704,62 @@ fn display_key_resolution_refuses_ambiguity() {
         Err(Error::Programme { reason: ProgrammeRejection::PullRequestNotFound })
     ));
 }
+
+#[test]
+fn question_edits_preserve_merged_and_running_status_and_nonmaterial_ready_builds() {
+    let (_directory, store) = open_store(true);
+    let mut snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(snapshot.prs.len(), 2);
+    snapshot.prs.iter_mut().find(|pr| pr.id == PR_ID).expect("built PR").status =
+        ProgrammePrStatus::ReadyMerge;
+    snapshot.prs.iter_mut().find(|pr| pr.id == OTHER_PR_ID).expect("merged PR").status =
+        ProgrammePrStatus::Merged;
+    let revision = snapshot.programme.revision;
+    snapshot.programme.revision += 1;
+    save_programme_at_revision(&store, snapshot, revision).expect("build statuses");
+    let suggested = propose_agent_question(&store, ask_request(Some(PR_ID), revision + 1), 10)
+        .expect("suggest question");
+    let snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(snapshot.prs.len(), 2);
+    let built = snapshot.prs.iter().find(|pr| pr.id == PR_ID).expect("built PR");
+    assert_eq!(built.status, ProgrammePrStatus::ReadyMerge);
+    let prior_hash = built.content_hash.clone();
+    let dismissed = resolve_suggestion(
+        &store,
+        ProgrammeSuggestionResolutionRequest {
+            transition: ProgrammeQuestionTransitionRequest {
+                programme_id: PROGRAMME_ID.to_owned(),
+                pr_id: Some(PR_ID.to_owned()),
+                question_id: suggested.question.id,
+                expected_revision: suggested.revision,
+                expected_question_hash: suggested.question.content_hash,
+            },
+            resolution: ProgrammeSuggestionResolution::Dismiss,
+        },
+        11,
+    )
+    .expect("dismiss nonmaterial suggestion");
+    let snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    let built = snapshot.prs.iter().find(|pr| pr.id == PR_ID).expect("built PR");
+    assert_eq!(built.status, ProgrammePrStatus::ReadyMerge);
+    assert_eq!(built.content_hash, prior_hash);
+    let merged_question =
+        ask_question(&store, ask_request(Some(OTHER_PR_ID), dismissed.revision), 12)
+            .expect("question on merged anchor");
+    let mut snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(
+        snapshot.prs.iter().find(|pr| pr.id == OTHER_PR_ID).expect("merged PR").status,
+        ProgrammePrStatus::Merged
+    );
+    snapshot.prs.iter_mut().find(|pr| pr.id == PR_ID).expect("running PR").status =
+        ProgrammePrStatus::InProgress;
+    snapshot.programme.revision += 1;
+    save_programme_at_revision(&store, snapshot, merged_question.revision).expect("running build");
+    ask_question(&store, ask_request(Some(PR_ID), merged_question.revision + 1), 13)
+        .expect("question while running");
+    let snapshot = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(
+        snapshot.prs.iter().find(|pr| pr.id == PR_ID).expect("running PR").status,
+        ProgrammePrStatus::InProgress
+    );
+}

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::account_registry::{AccountId, AccountRegistry, AccountToolKind, MAX_ACCOUNTS};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::ModelLane;
@@ -20,8 +20,8 @@ const MAX_MODEL_FAMILIES_PER_ACCOUNT: usize = 8;
 const POOL_STATE_VERSION: u16 = 1;
 const MAX_POOL_CAS_RETRIES: usize = 16;
 
-fn invalid() -> Error {
-    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+fn invalid(site: InvalidRequestSite) -> Error {
+    Error::invalid_agent_run(site)
 }
 
 fn unavailable() -> Error {
@@ -153,7 +153,7 @@ impl AccountLeaseGuard {
     }
 
     pub fn lease(&self) -> Result<&AccountLease> {
-        self.lease.as_ref().ok_or_else(invalid)
+        self.lease.as_ref().ok_or_else(|| invalid(InvalidRequestSite::PoolLeaseNotHeld))
     }
 
     pub fn leased_account(&self) -> Result<ModelAccount> {
@@ -162,7 +162,7 @@ impl AccountLeaseGuard {
 
     pub fn resume(&mut self, package: &PoolPackage) -> Result<PoolAdmission> {
         if self.lease.is_some() || package.run_id != self.run_id {
-            return Err(invalid());
+            return Err(invalid(InvalidRequestSite::PoolResumeLeaseMismatch));
         }
         let admission = self.pool.acquire(package)?;
         if let PoolAdmission::Leased(lease) = &admission {
@@ -186,7 +186,7 @@ impl AccountLeaseGuard {
     }
 
     pub fn preserve_for_recovery(&mut self) -> Result<()> {
-        self.lease.take().ok_or_else(invalid)?;
+        self.lease.take().ok_or_else(|| invalid(InvalidRequestSite::PoolLeaseNotHeld))?;
         Ok(())
     }
 
@@ -272,7 +272,7 @@ impl AccountPool {
     ) -> Result<Self> {
         registry.validate().map_err(|reason| Error::AccountRegistry { reason })?;
         if accounts.is_empty() || accounts.len() > MAX_ACCOUNTS {
-            return Err(invalid());
+            return Err(invalid(InvalidRequestSite::PoolAccountCountOutOfRange));
         }
         let mut states = Vec::with_capacity(accounts.len());
         for account in accounts {
@@ -280,7 +280,7 @@ impl AccountPool {
                 .accounts()
                 .iter()
                 .find(|profile| profile.id == account.credential_id)
-                .ok_or_else(invalid)?;
+                .ok_or_else(|| invalid(InvalidRequestSite::PoolAccountDefinitionInvalid))?;
             if account.tool != profile.tool
                 || account.concurrency_cap == 0
                 || account.model_families.is_empty()
@@ -292,7 +292,7 @@ impl AccountPool {
                     .any(|(index, family)| account.model_families[..index].contains(family))
                 || states.iter().any(|state: &AccountState| state.account.id == account.id)
             {
-                return Err(invalid());
+                return Err(invalid(InvalidRequestSite::PoolAccountDefinitionInvalid));
             }
             for family in &account.model_families {
                 ModelField::new(family.clone())?;
@@ -412,7 +412,7 @@ impl AccountPool {
 
     pub fn with_capacity_sample_limit(mut self, limit: u32) -> Result<Self> {
         if limit == 0 || limit > MAX_POOL_CAPACITY_SAMPLE_LIMIT {
-            return Err(invalid());
+            return Err(invalid(InvalidRequestSite::PoolCapacitySampleLimitOutOfRange));
         }
         self.capacity_sample_limit = limit;
         Ok(self)
@@ -484,7 +484,7 @@ impl AccountPool {
                 .accounts
                 .iter()
                 .find(|entry| &entry.account.id == account_id)
-                .ok_or_else(invalid)?;
+                .ok_or_else(|| invalid(InvalidRequestSite::PoolAccountDefinitionInvalid))?;
             Ok(account.cooling)
         })
     }
@@ -507,7 +507,7 @@ impl AccountPool {
                 })
                 .collect();
             if eligible.is_empty() {
-                return Err(invalid());
+                return Err(invalid(InvalidRequestSite::PoolNoEligibleAccountForResume));
             }
             if eligible.iter().any(|entry| entry.cooling.is_none()) {
                 return Ok(None);
@@ -553,7 +553,7 @@ impl AccountPool {
         signal: &LimitSignal,
     ) -> Result<PoolAdmission> {
         if lease.run_id != package.run_id {
-            return Err(invalid());
+            return Err(invalid(InvalidRequestSite::PoolLimitSignalRunMismatch));
         }
         let now = self.clock.now_ms()?;
         self.change_observed(Some(package.model_family.clone()), Some(signal.clone()), |state| {
@@ -740,7 +740,7 @@ impl PoolState {
             || self.leases.contains_key(&package.run_id)
             || self.completed.contains(&package.run_id)
         {
-            return Err(invalid());
+            return Err(invalid(InvalidRequestSite::PoolPackageInvalid));
         }
         let eligible: Vec<usize> = self
             .accounts
@@ -757,7 +757,7 @@ impl PoolState {
             .map(|(index, _)| index)
             .collect();
         if eligible.is_empty() {
-            return Err(invalid());
+            return Err(invalid(InvalidRequestSite::PoolNoEligibleAccount));
         }
         let pin = package.pin.as_ref().or_else(|| self.sticky_accounts.get(&package.run_id));
         let chosen = if let Some(pin) = pin {
@@ -765,7 +765,7 @@ impl PoolState {
                 .iter()
                 .copied()
                 .find(|index| &self.accounts[*index].account.id == pin)
-                .ok_or_else(invalid)?;
+                .ok_or_else(|| invalid(InvalidRequestSite::PoolNoEligibleAccount))?;
             let entry = &self.accounts[index];
             if entry.cooling.is_some() || entry.held >= entry.account.concurrency_cap {
                 return Ok(PoolAdmission::Queued);
@@ -811,7 +811,7 @@ impl PoolState {
 
     fn check_lease(&self, lease: &AccountLease) -> Result<()> {
         if self.leases.get(&lease.run_id) != Some(lease) {
-            return Err(invalid());
+            return Err(invalid(InvalidRequestSite::PoolLeaseNotHeld));
         }
         Ok(())
     }

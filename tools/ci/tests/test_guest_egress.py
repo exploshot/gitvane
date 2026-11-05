@@ -9,7 +9,10 @@ import threading
 import unittest
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from http import HTTPStatus
 from pathlib import Path
 from unittest import mock
 from types import SimpleNamespace
@@ -29,6 +32,8 @@ HOST = 'api.example.test'
 SOCKET_TIMEOUT_SECONDS = 0.05
 ROUTING_DEADLINE_SECONDS = 1
 HTTP_FIXTURE_DEADLINE_SECONDS = 5
+BODYLESS_RESPONSE_ITERATIONS = 200
+BODYLESS_STATUS_POPULATION_FLOOR = 2
 MAILBOX_CAPACITY = 2
 HTTP_OK = 200
 LARGE_REPLY_BYTES = 128 * 1024
@@ -1035,49 +1040,105 @@ class GuestEgressTests(unittest.TestCase):
 
     def test_model_http_bridge_omits_framing_for_bodyless_statuses(self):
         account = '11111111-1111-1111-1111-111111111111'
-        statuses = (module.HTTP_NO_CONTENT, module.HTTP_NOT_MODIFIED)
-        self.assertGreater(len(statuses), 0)
-        observed = []
+        cases = [(status, framing) for status in sorted(module.BODYLESS_RESPONSE_STATUSES)
+                 for framing in (0, module.CHUNKED_LENGTH, module.STREAM_LENGTH)]
+        observed = Counter()
+        closed = Counter()
+        stop = threading.Event()
+        write_message = module.write_message
+
+        def write_before_peer_close(connection, payload):
+            write_message(connection, payload)
+            if len(payload) == module.STATUS_BYTES + module.LENGTH_BYTES:
+                status, framing = struct.unpack('>HI', payload)
+                if status in module.BODYLESS_RESPONSE_STATUSES:
+                    self.assertEqual(connection.recv(module.DISCONNECT_PEEK_BYTES), b'')
+                    closed[status, framing] += 1
+
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'egress.sock')
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
                     module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
                 listener.bind(path)
-                listener.listen(len(statuses))
+                listener.listen(len(cases))
                 listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
 
                 def answer():
-                    for status in statuses:
+                    for status, framing in cases * BODYLESS_RESPONSE_ITERATIONS:
+                        if stop.is_set():
+                            return
                         with listener.accept()[0] as connection:
                             connection.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
                             module.read_message(connection)
-                            module.write_message(connection,
-                                                 struct.pack('>HI', status, module.CHUNKED_LENGTH))
-                            self.assertEqual(connection.recv(module.DISCONNECT_PEEK_BYTES), b'')
+                            module.write_message(connection, struct.pack('>HI', status, framing))
 
-                with ThreadPoolExecutor(max_workers=1) as executor:
+                with mock.patch.object(module, 'SOCKET_PATH', path), \
+                        mock.patch.object(module, 'write_message', side_effect=write_before_peer_close), \
+                        ThreadPoolExecutor(max_workers=1) as executor:
                     host = executor.submit(answer)
                     worker = threading.Thread(target=server.serve_forever)
                     worker.start()
                     try:
-                        with mock.patch.object(module, 'SOCKET_PATH', path):
-                            for status in statuses:
-                                client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
-                                                                    timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
+                        for status, framing in cases * BODYLESS_RESPONSE_ITERATIONS:
+                            with closing(http.client.HTTPConnection(
+                                    module.HTTP_HOST, server.server_port,
+                                    timeout=HTTP_FIXTURE_DEADLINE_SECONDS)) as client:
                                 client.request('GET', f'/openai/{account}/v1/models')
-                                response = client.getresponse()
-                                observed.append(response.status)
-                                self.assertIsNone(response.getheader('transfer-encoding'))
-                                self.assertIsNone(response.getheader('content-length'))
-                                self.assertEqual(response.read(), b'')
-                                client.close()
+                                with client.getresponse() as response:
+                                    self.assertEqual(response.status, status)
+                                    self.assertIsNone(response.getheader('transfer-encoding'))
+                                    self.assertIsNone(response.getheader('content-length'))
+                                    self.assertEqual(response.read(), b'')
+                                    observed[response.status, framing] += 1
                     finally:
+                        stop.set()
                         server.shutdown()
                         worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
                         host.result(timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
                     self.assertFalse(worker.is_alive())
-        self.assertEqual(len(observed), len(statuses))
-        self.assertEqual(observed, list(statuses))
+        self.assertGreaterEqual(len({status for status, _ in observed}),
+                                BODYLESS_STATUS_POPULATION_FLOOR)
+        self.assertEqual(observed, Counter({case: BODYLESS_RESPONSE_ITERATIONS for case in cases}))
+        self.assertEqual(closed, observed)
+
+    def test_model_http_bridge_bodyless_continue_and_head_responses(self):
+        observed = Counter()
+        cases = (('POST', HTTPStatus.CONTINUE), ('HEAD', HTTPStatus.NOT_IMPLEMENTED))
+        with module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                for method, status in cases * BODYLESS_RESPONSE_ITERATIONS:
+                    with socket.create_connection(server.server_address,
+                                                  timeout=HTTP_FIXTURE_DEADLINE_SECONDS) as client:
+                        headers = 'Expect: 100-continue\r\n' if method == 'POST' else ''
+                        client.sendall((f'{method} /invalid {module.HTTP_PROTOCOL}\r\n'
+                                        f'Host: localhost\r\nContent-Length: 0\r\n'
+                                        f'{headers}\r\n').encode())
+                        with client.makefile('rb') as response:
+                            version, code, _reason = response.readline().split(b' ', 2)
+                            self.assertEqual(version, module.HTTP_PROTOCOL.encode())
+                            self.assertEqual(int(code), status)
+                            response_headers = http.client.parse_headers(response)
+                            self.assertIsNone(response_headers.get('Transfer-Encoding'))
+                            if status == HTTPStatus.CONTINUE:
+                                self.assertIsNone(response_headers.get('Content-Length'))
+                                self.assertEqual(response.readline(),
+                                                 f'{module.HTTP_PROTOCOL} '
+                                                 f'{HTTPStatus.BAD_REQUEST.value} '
+                                                 f'{HTTPStatus.BAD_REQUEST.phrase}\r\n'.encode())
+                                final_headers = http.client.parse_headers(response)
+                                self.assertEqual(len(response.read()),
+                                                 int(final_headers['Content-Length']))
+                            else:
+                                self.assertEqual(response.read(), b'')
+                            observed[method, status] += 1
+            finally:
+                server.shutdown()
+                worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+            self.assertFalse(worker.is_alive())
+        self.assertGreaterEqual(len(observed), BODYLESS_STATUS_POPULATION_FLOOR)
+        self.assertEqual(observed, Counter({case: BODYLESS_RESPONSE_ITERATIONS for case in cases}))
 
     def test_model_http_bridge_reports_midstream_failure(self):
         account = '11111111-1111-1111-1111-111111111111'
@@ -1763,6 +1824,8 @@ class GuestEgressTests(unittest.TestCase):
         client_frame = b'\x81\x82abcd\x09\x0b'
         server_frame = b'\x81\x02ok'
         forwarded = []
+        observed = Counter()
+        stop = threading.Event()
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'egress.sock')
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
@@ -1772,51 +1835,60 @@ class GuestEgressTests(unittest.TestCase):
                 listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
 
                 def answer():
-                    with listener.accept()[0] as channel:
-                        channel.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
-                        forwarded.append(json.loads(module.read_message(channel)))
-                        module.write_message(channel, struct.pack('>HI',
-                            module.HTTP_SWITCHING_PROTOCOLS, module.WEBSOCKET_LENGTH) + accept)
-                        forwarded.append(module.read_message(channel))
-                        module.write_message(channel, bytes((module.STREAM_DATA,)) + server_frame)
-                        module.write_message(channel, bytes((module.STREAM_END,)))
+                    for _ in range(BODYLESS_RESPONSE_ITERATIONS):
+                        if stop.is_set():
+                            return
+                        with listener.accept()[0] as channel:
+                            channel.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+                            forwarded.append(json.loads(module.read_message(channel)))
+                            module.write_message(channel, struct.pack('>HI',
+                                module.HTTP_SWITCHING_PROTOCOLS, module.WEBSOCKET_LENGTH) + accept)
+                            forwarded.append(module.read_message(channel))
+                            module.write_message(channel, bytes((module.STREAM_DATA,)) + server_frame)
+                            module.write_message(channel, bytes((module.STREAM_END,)))
 
-                host = threading.Thread(target=answer)
-                worker = threading.Thread(target=server.serve_forever)
-                host.start()
-                worker.start()
-                try:
-                    with mock.patch.object(module, 'SOCKET_PATH', path), \
-                            socket.create_connection(server.server_address,
-                                                     timeout=HTTP_FIXTURE_DEADLINE_SECONDS) as client:
-                        client.sendall((f'GET /chatgpt/{account}/backend-api/codex/responses HTTP/1.1\r\n'
-                            f'Host: localhost\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n'
-                            f'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n'
-                            'OpenAI-Beta: responses_websockets=2026-02-06\r\n\r\n').encode())
-                        response = client.makefile('rb')
-                        self.assertIn(b'101', response.readline())
-                        headers = []
-                        while True:
-                            line = response.readline()
-                            if line == b'\r\n':
-                                break
-                            self.assertTrue(line)
-                            headers.append(line)
-                        self.assertIn(b'Sec-WebSocket-Accept: ' + accept + b'\r\n', headers)
-                        client.sendall(client_frame)
-                        self.assertEqual(response.read(len(server_frame)), server_frame)
-                        response.close()
-                finally:
-                    server.shutdown()
-                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
-                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
-                self.assertFalse(host.is_alive())
-                self.assertEqual(len(forwarded), 2)
-                self.assertEqual(forwarded[0]['url'], 'https://chatgpt.com/backend-api/codex/responses')
-                self.assertIn(['upgrade', 'websocket'], forwarded[0]['headers'])
-                self.assertIn(['openai-beta', 'responses_websockets=2026-02-06'],
-                              forwarded[0]['headers'])
-                self.assertEqual(forwarded[1], client_frame)
+                with mock.patch.object(module, 'SOCKET_PATH', path), \
+                        ThreadPoolExecutor(max_workers=1) as executor:
+                    host = executor.submit(answer)
+                    worker = threading.Thread(target=server.serve_forever)
+                    worker.start()
+                    try:
+                        for _ in range(BODYLESS_RESPONSE_ITERATIONS):
+                            with socket.create_connection(server.server_address,
+                                    timeout=HTTP_FIXTURE_DEADLINE_SECONDS) as client:
+                                client.sendall((
+                                    f'GET /chatgpt/{account}/backend-api/codex/responses HTTP/1.1\r\n'
+                                    'Host: localhost\r\nConnection: keep-alive, Upgrade\r\n'
+                                    f'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n'
+                                    f'Sec-WebSocket-Key: {key}\r\n'
+                                    'OpenAI-Beta: responses_websockets=2026-02-06\r\n\r\n').encode())
+                                with client.makefile('rb') as response:
+                                    version, code, _reason = response.readline().split(b' ', 2)
+                                    self.assertEqual(version, module.HTTP_PROTOCOL.encode())
+                                    self.assertEqual(int(code), module.HTTP_SWITCHING_PROTOCOLS)
+                                    headers = http.client.parse_headers(response)
+                                    self.assertEqual(headers['Sec-WebSocket-Accept'], accept.decode())
+                                    self.assertEqual(headers['Upgrade'], module.WEBSOCKET_PROTOCOL)
+                                    self.assertEqual(headers['Connection'].lower(), 'upgrade')
+                                    self.assertIsNone(headers.get('Content-Length'))
+                                    self.assertIsNone(headers.get('Transfer-Encoding'))
+                                    client.sendall(client_frame)
+                                    self.assertEqual(response.read(len(server_frame)), server_frame)
+                                    self.assertEqual(response.read(), b'')
+                                    observed[int(code)] += 1
+                    finally:
+                        stop.set()
+                        server.shutdown()
+                        worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                        host.result(timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
+                    self.assertFalse(worker.is_alive())
+        self.assertEqual(observed[module.HTTP_SWITCHING_PROTOCOLS], BODYLESS_RESPONSE_ITERATIONS)
+        self.assertEqual(len(forwarded), BODYLESS_RESPONSE_ITERATIONS * 2)
+        for request, frame in zip(forwarded[::2], forwarded[1::2]):
+            self.assertEqual(request['url'], 'https://chatgpt.com/backend-api/codex/responses')
+            self.assertIn(['upgrade', 'websocket'], request['headers'])
+            self.assertIn(['openai-beta', 'responses_websockets=2026-02-06'], request['headers'])
+            self.assertEqual(frame, client_frame)
 
     def test_websocket_upgrade_rejects_unapproved_route_without_contacting_host(self):
         account = '22222222-2222-2222-2222-222222222222'

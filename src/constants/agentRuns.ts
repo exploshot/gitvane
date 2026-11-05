@@ -274,6 +274,8 @@ export const AGENT_RUN_COPY = {
   toolServerActivationRejected: 'The agent tool server activation was rejected.',
   toolServerLaunchRejected: 'The agent tool server launch was rejected.',
   invalidRequest: 'The agent run request is invalid.',
+  invalidRequestAt: (site: string) => `The agent run request is invalid at ${site}.`,
+  validation: (reason: string) => `The agent run request is invalid: ${reason}`,
   outputUnread: 'Previous agent output is still unread.',
   runSourceUnavailable: 'Repository or worktree unavailable',
   worktreeChanged: 'The run worktree changed.',
@@ -499,7 +501,8 @@ type AgentRunFailureCode = FailureCode<NonNullable<AgentRun['failure']>>
 const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<AgentRunFailureCode, AgentRunFailureStage>> = {
   admission: 'admission', isolationUnavailable: 'preflight',
   modelRequired: 'preflight', subscriptionRefreshFailed: 'preflight', modelUnavailable: 'preflight',
-  invalidRequest: 'preflight', outputUnread: 'preflight',
+  invalidRequest: 'preflight', invalidRequestAt: 'preflight', validation: 'preflight',
+  outputUnread: 'preflight',
   environmentConfigurationInvalid: 'preflight', environmentConfigurationVersion: 'preflight',
   environmentRepositoryUnavailable: 'preflight', environmentSetupUnsupported: 'preflight',
   environmentSetupFailed: 'preflight', environmentSetupTimedOut: 'preflight',
@@ -539,6 +542,16 @@ export type AgentRecordedLogPhase = 'loading' | 'ready' | 'unavailable' | 'empty
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
   if (typeof failure === 'object') {
+    if ('invalidRequestAt' in failure) {
+      return typeof failure.invalidRequestAt === 'string'
+        ? AGENT_RUN_COPY.invalidRequestAt(failure.invalidRequestAt) : AGENT_RUN_COPY.runFailed
+    }
+    if ('validation' in failure) {
+      const validation = failure.validation
+      return validation !== null && typeof validation === 'object'
+        && 'reason' in validation && typeof validation.reason === 'string'
+        ? AGENT_RUN_COPY.validation(validation.reason) : AGENT_RUN_COPY.runFailed
+    }
     if ('agentCliExited' in failure) {
       const exit = failure.agentCliExited
       const code = typeof exit.code === 'number' && Number.isInteger(exit.code) && exit.code !== 0 ? exit.code : null

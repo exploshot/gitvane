@@ -1,6 +1,9 @@
-use shared_errors::{Error, FlowRejection, Result};
+use shared_errors::{Error, FlowRejection, ProgrammeRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
-use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowPackage};
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeState, FlowNodeType, FlowPackage,
+};
+use shared_types::programme::{ProgrammeApprovalState, ProgrammePrStatus};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -24,6 +27,118 @@ fn rejected(reason: FlowRejection) -> Error {
 
 fn now_ms() -> Result<i64> {
     crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
+}
+
+fn successful_programme_build(execution: &FlowExecution) -> bool {
+    let latest_stage_event = |kind| {
+        execution.events.iter().rev().find(|event| {
+            execution
+                .definition
+                .nodes
+                .iter()
+                .any(|node| node.id == event.node_id && node.kind == kind)
+        })
+    };
+    let Some(author) = latest_stage_event(FlowNodeType::AgentsRun) else {
+        return false;
+    };
+    if author.state != FlowNodeState::Completed
+        || author.outcome.as_deref() != Some(flow_execution::OUTCOME_COMPLETED)
+    {
+        return false;
+    }
+    for (kind, outcome) in [
+        (FlowNodeType::AgentsReview, flow_execution::OUTCOME_ACCEPTED),
+        (FlowNodeType::DeliveryHarvest, flow_execution::OUTCOME_COMPLETED),
+        (FlowNodeType::DeliveryIntegrate, flow_execution::OUTCOME_PASSED),
+    ] {
+        let Some(event) = latest_stage_event(kind) else {
+            continue;
+        };
+        if event.sequence < author.sequence {
+            continue;
+        }
+        if kind == FlowNodeType::DeliveryIntegrate
+            && event.node_id == execution.current_node_id
+            && flow_execution::delivery_approved(execution)
+        {
+            continue;
+        }
+        if !matches!(event.state, FlowNodeState::Completed | FlowNodeState::Waiting)
+            || event.outcome.as_deref() != Some(outcome)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn programme_status(execution: &FlowExecution) -> ProgrammePrStatus {
+    let integrated = execution.definition.nodes.iter().any(|node| {
+        node.kind == FlowNodeType::DeliveryIntegrate
+            && execution
+                .nodes
+                .iter()
+                .any(|entry| entry.node_id == node.id && entry.state == FlowNodeState::Completed)
+    });
+    if integrated {
+        return ProgrammePrStatus::Merged;
+    }
+    match execution.state {
+        FlowExecutionState::WaitingDelivery | FlowExecutionState::Completed
+            if successful_programme_build(execution) =>
+        {
+            ProgrammePrStatus::ReadyMerge
+        }
+        FlowExecutionState::WaitingDelivery | FlowExecutionState::Completed => {
+            ProgrammePrStatus::NeedsFix
+        }
+        FlowExecutionState::Running
+        | FlowExecutionState::WaitingReview
+        | FlowExecutionState::WaitingGateRetry => ProgrammePrStatus::InProgress,
+        FlowExecutionState::Interrupted
+        | FlowExecutionState::Rejected
+        | FlowExecutionState::Stopped
+        | FlowExecutionState::NeedsAttention
+        | FlowExecutionState::Unavailable => ProgrammePrStatus::NotStarted,
+    }
+}
+
+async fn persist_execution(
+    store: &store::SqlStore,
+    execution: FlowExecution,
+    expected_revision: u64,
+) -> Result<FlowExecution> {
+    let driver = active_driver(&execution.id)?;
+    let _publication = match &driver {
+        Some(driver) => Some(driver.publication.lock().await),
+        None => None,
+    };
+    if driver.as_ref().is_some_and(|driver| *driver.cancellation.borrow())
+        && !matches!(execution.state, FlowExecutionState::Stopped | FlowExecutionState::Unavailable)
+    {
+        return Err(rejected(FlowRejection::ExecutionChanged));
+    }
+    let saved = if execution.package.programme_approval.is_some() {
+        let status = programme_status(&execution);
+        store.update_programme_flow_execution(execution, expected_revision, status).await?
+    } else {
+        store.update_flow_execution(execution, expected_revision).await?
+    };
+    if let Some(driver) = &driver {
+        driver.publish(&saved)?;
+    }
+    Ok(saved)
+}
+
+fn programme_revision(store: &store::SqlStore, package: &FlowPackage) -> Result<Option<i64>> {
+    let Some(gate) = &package.programme_approval else {
+        return Ok(None);
+    };
+    let snapshot = store::load_programme(store, &gate.programme_id)?
+        .ok_or(Error::Programme { reason: ProgrammeRejection::NotFound })?;
+    crate::programme::approval_gate(&snapshot, gate)?;
+    Ok(Some(snapshot.programme.revision))
 }
 
 pub struct FlowService {
@@ -68,6 +183,15 @@ struct Driver {
     finished: watch::Sender<Option<bool>>,
     publication: Arc<tokio::sync::Mutex<()>>,
     lock: Mutex<Option<store::FlowExecutionDriverLock>>,
+    persisted: Mutex<Option<(u64, FlowExecutionState)>>,
+}
+
+impl Driver {
+    fn publish(&self, execution: &FlowExecution) -> Result<()> {
+        *self.persisted.lock().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))? =
+            Some((execution.revision, execution.state));
+        Ok(())
+    }
 }
 
 struct DriverGuard {
@@ -107,6 +231,7 @@ fn register_driver(id: &str, lock: store::FlowExecutionDriverLock) -> Result<Dri
         finished,
         publication: Arc::new(tokio::sync::Mutex::new(())),
         lock: Mutex::new(Some(lock)),
+        persisted: Mutex::new(None),
     });
     entries.insert(id.to_owned(), Arc::downgrade(&driver));
     Ok(DriverGuard { driver, acknowledged: false })
@@ -121,7 +246,6 @@ struct StoreProgress {
     store: Arc<store::SqlStore>,
     revision: tokio::sync::Mutex<u64>,
     cancellation: watch::Receiver<bool>,
-    publication: Arc<tokio::sync::Mutex<()>>,
     runner: Arc<dyn FlowNodeRunner>,
     repository_path: String,
     admission: Option<Arc<RemoteAdmission>>,
@@ -140,7 +264,6 @@ impl StoreProgress {
             store,
             revision: tokio::sync::Mutex::new(revision),
             cancellation: driver.driver.cancellation.subscribe(),
-            publication: Arc::clone(&driver.driver.publication),
             runner,
             repository_path,
             admission,
@@ -186,9 +309,8 @@ impl FlowProgress for StoreProgress {
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let mut revision = self.revision.lock().await;
-            let _publication = self.publication.lock().await;
             self.ensure_active()?;
-            self.store.update_flow_execution(execution.clone(), *revision).await?;
+            persist_execution(&self.store, execution.clone(), *revision).await?;
             *revision = execution.revision;
             if let Some(admission) = &self.admission {
                 admission.complete(Ok(execution.clone()))?;
@@ -335,7 +457,7 @@ impl FlowService {
         }
         let expected_revision = execution.revision;
         flow_execution::unavailable_because(&mut execution, cause, now_ms()?)?;
-        self.store.update_flow_execution(execution, expected_revision).await
+        persist_execution(&self.store, execution, expected_revision).await
     }
 
     async fn settle_drive(
@@ -373,7 +495,10 @@ impl FlowService {
                     Err(error)
                 }
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                self.unavailable_execution(execution.id, &error).await?;
+                Err(error)
+            }
         }
     }
 
@@ -404,12 +529,18 @@ impl FlowService {
         {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
+        self.store.ensure_schema_compatible().await?;
+        reconcile_running(self.store.as_ref()).await?;
+        if let Some(gate) = &package.programme_approval {
+            reconcile_programme_builds(self.store.as_ref(), &gate.programme_id).await?;
+        }
+        let expected_programme_revision = programme_revision(self.store.as_ref(), &package)?;
+        crate::programme::require_flow_package(self.store.as_ref(), &package).await?;
         let repository_missing = match self.runner.admit_repository(&package.repository_path) {
             Ok(()) => false,
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,
             Err(error) => return Err(error),
         };
-        self.store.ensure_schema_compatible().await?;
         let synchronize = definition.is_some();
         let definition = match definition {
             Some(definition) => *definition,
@@ -437,7 +568,22 @@ impl FlowService {
         if repository_missing {
             flow_execution::unavailable(&mut execution, now_ms()?)?;
         }
-        self.store.admit_flow_execution(execution.clone(), synchronize, flows::validate).await?;
+        execution = match expected_programme_revision {
+            Some(revision) => {
+                self.store
+                    .admit_programme_flow_execution(
+                        execution,
+                        revision,
+                        synchronize,
+                        flows::validate,
+                    )
+                    .await?
+            }
+            None => {
+                self.store.admit_flow_execution(execution, synchronize, flows::validate).await?
+            }
+        };
+        driver.driver.publish(&execution)?;
         self.publish_admission(&execution)?;
         if repository_missing {
             driver.acknowledge(&Ok(()));
@@ -512,7 +658,7 @@ impl FlowService {
             }
             claimed.updated_at_ms = now_ms()?;
         }
-        self.store.update_flow_execution(claimed.clone(), expected_revision).await?;
+        persist_execution(&self.store, claimed.clone(), expected_revision).await?;
         self.publish_admission(&claimed)?;
         if !review_decided && claimed.state != FlowExecutionState::Rejected {
             claimed.state = previous_state;
@@ -617,6 +763,7 @@ impl FlowService {
         if pending.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
+        driver.driver.publish(&pending)?;
         if !matches!(
             pending.state,
             FlowExecutionState::WaitingReview
@@ -624,6 +771,10 @@ impl FlowService {
                 | FlowExecutionState::WaitingGateRetry
         ) {
             return Err(rejected(FlowRejection::Checkpoint));
+        }
+        if pending.package.programme_approval.is_some() {
+            crate::programme::require_bound_flow_package(self.store.as_ref(), &pending.package)
+                .await?;
         }
         match self.runner.admit_repository(&pending.package.repository_path) {
             Ok(()) => {}
@@ -701,35 +852,27 @@ impl FlowService {
     }
 
     pub async fn stop(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
-        let mut execution = self.store.get_flow_execution(id).await?;
-        if execution.revision != expected_revision {
-            return Err(rejected(FlowRejection::ExecutionChanged));
-        }
-        if matches!(
-            execution.state,
-            FlowExecutionState::Completed
-                | FlowExecutionState::Rejected
-                | FlowExecutionState::Stopped
-        ) {
-            return Err(rejected(FlowRejection::Checkpoint));
-        }
-        let (acknowledged, _lock) = if let Some(driver) = active_driver(&execution.id)? {
+        let (mut execution, acknowledged, _lock) = if let Some(driver) = active_driver(&id)? {
             let mut finished = driver.finished.subscribe();
             {
                 let _publication = driver.publication.lock().await;
-                execution = self.store.get_flow_execution(execution.id.clone()).await?;
-                if execution.revision != expected_revision {
+                let (revision, state) = driver
+                    .persisted
+                    .lock()
+                    .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?
+                    .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+                if revision != expected_revision {
                     return Err(rejected(FlowRejection::ExecutionChanged));
                 }
                 if matches!(
-                    execution.state,
+                    state,
                     FlowExecutionState::Completed
                         | FlowExecutionState::Rejected
                         | FlowExecutionState::Stopped
                 ) {
                     return Err(rejected(FlowRejection::Checkpoint));
                 }
-                if *driver.cancellation.subscribe().borrow() {
+                if *driver.cancellation.borrow() {
                     return Err(rejected(FlowRejection::ExecutionChanged));
                 }
                 driver.cancellation.send_replace(true);
@@ -750,14 +893,25 @@ impl FlowService {
                 .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?
                 .take()
                 .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
-            execution = self.store.get_flow_execution(execution.id.clone()).await?;
-            (acknowledged, lock)
+            (self.store.get_flow_execution(id).await?, acknowledged, lock)
         } else {
+            let execution = self.store.get_flow_execution(id).await?;
+            if execution.revision != expected_revision {
+                return Err(rejected(FlowRejection::ExecutionChanged));
+            }
+            if matches!(
+                execution.state,
+                FlowExecutionState::Completed
+                    | FlowExecutionState::Rejected
+                    | FlowExecutionState::Stopped
+            ) {
+                return Err(rejected(FlowRejection::Checkpoint));
+            }
             let lock = self
                 .store
                 .try_lock_flow_execution_driver(&execution.id)?
                 .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
-            (true, lock)
+            (execution, true, lock)
         };
         let current_revision = execution.revision;
         if !acknowledged || self.runner.cleanup_stopped(&execution).await.is_err() {
@@ -765,13 +919,13 @@ impl FlowService {
                 return Ok(execution);
             }
             flow_execution::unavailable(&mut execution, now_ms()?)?;
-            return self.store.update_flow_execution(execution, current_revision).await;
+            return persist_execution(&self.store, execution, current_revision).await;
         }
         if execution.state == FlowExecutionState::Unavailable {
             return Ok(execution);
         }
         flow_execution::stop(&mut execution, now_ms()?)?;
-        self.store.update_flow_execution(execution, current_revision).await
+        persist_execution(&self.store, execution, current_revision).await
     }
 
     pub async fn resume(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
@@ -784,6 +938,7 @@ impl FlowService {
         if execution.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
+        driver.driver.publish(&execution)?;
         if !matches!(
             execution.state,
             FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
@@ -800,6 +955,7 @@ impl FlowService {
             }
             Err(error) => return Err(error),
         }
+        crate::programme::require_resumable_flow_execution(self.store.as_ref(), &execution).await?;
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             expected_revision,
@@ -831,13 +987,74 @@ pub async fn reconcile_execution(store: &store::SqlStore, id: String) -> Result<
     };
     let expected_revision = execution.revision;
     flow_execution::interrupt(&mut execution, now_ms()?)?;
-    match store.update_flow_execution(execution, expected_revision).await {
+    match persist_execution(store, execution, expected_revision).await {
         Ok(updated) => Ok(updated),
         Err(Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
             store.get_flow_execution(id).await
         }
         Err(error) => Err(error),
     }
+}
+
+pub async fn reconcile_programme_builds(store: &store::SqlStore, programme_id: &str) -> Result<()> {
+    let snapshot = store::load_programme(store, programme_id)?
+        .ok_or(Error::Programme { reason: ProgrammeRejection::NotFound })?;
+    for pr in &snapshot.prs {
+        let executions =
+            store.list_programme_flow_executions(programme_id.to_owned(), pr.id.clone()).await?;
+        let Some(latest) = executions.into_iter().next() else {
+            continue;
+        };
+        let Some(_driver) = store.try_lock_flow_execution_driver(&latest.id)? else {
+            continue;
+        };
+        let mut execution = store.get_flow_execution(latest.id).await?;
+        if crate::programme::reconcile_merged_artifact(store, &execution).await? {
+            continue;
+        }
+        let snapshot = store::load_programme(store, programme_id)?
+            .ok_or(Error::Programme { reason: ProgrammeRejection::NotFound })?;
+        let pr = snapshot
+            .prs
+            .iter()
+            .find(|current| current.id == pr.id)
+            .ok_or(Error::Programme { reason: ProgrammeRejection::PullRequestNotFound })?;
+        let gate = execution
+            .package
+            .programme_approval
+            .as_ref()
+            .ok_or(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })?;
+        let stale = gate.approved_content_hash != pr.content_hash
+            || crate::programme::approval_state(&snapshot, &pr.id)?
+                != ProgrammeApprovalState::Approved;
+        if stale
+            && matches!(
+                execution.state,
+                FlowExecutionState::Running
+                    | FlowExecutionState::WaitingReview
+                    | FlowExecutionState::WaitingDelivery
+                    | FlowExecutionState::WaitingGateRetry
+            )
+        {
+            let revision = execution.revision;
+            flow_execution::unavailable(&mut execution, now_ms()?)?;
+            store
+                .retire_stale_programme_flow_execution(
+                    execution,
+                    revision,
+                    snapshot.programme.revision,
+                )
+                .await?;
+        } else if execution.state == FlowExecutionState::Running {
+            let revision = execution.revision;
+            flow_execution::interrupt(&mut execution, now_ms()?)?;
+            persist_execution(store, execution, revision).await?;
+        } else {
+            let status = programme_status(&execution);
+            store.reconcile_programme_flow_status(execution, status).await?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn reconcile_running(store: &store::SqlStore) -> Result<()> {

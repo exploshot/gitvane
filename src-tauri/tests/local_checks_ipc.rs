@@ -21,7 +21,7 @@ const PR_ID: &str = "local-pr";
 const CHECK_NAME: &str = "lint";
 const CHECK_PROGRAM: &str = "cargo";
 const DEFINITION_PROGRAM: &str = "sh";
-const UNSUPPORTED_PROGRAM_CASES: usize = 2;
+const UNSUPPORTED_DEFINITION_CASES: usize = 4;
 const GUEST_SHELL_PATH: &str = "/bin/sh";
 const CHECK_TIMEOUT_SECS: u64 = 60;
 const GUEST_WAIT_SECS: u64 = 15;
@@ -1065,26 +1065,29 @@ async fn local_check_definition_ipc_refuses_unsupported_guest_programs_without_o
     .await
     .expect("seed supported check");
     let mut rejected = 0;
-    for program in ["cargo", "other"] {
-        let error = ngg::local_check_commands::put_local_check_definition(
-            PutLocalCheckDefinitionRequest {
-                repository_path: path.clone(),
-                definition: LocalCheckDefinition {
-                    program: program.to_owned(),
-                    ..definition.clone()
+    for name in [CHECK_NAME, "new-check"] {
+        for program in ["cargo", "other"] {
+            let error = ngg::local_check_commands::put_local_check_definition(
+                PutLocalCheckDefinitionRequest {
+                    repository_path: path.clone(),
+                    definition: LocalCheckDefinition {
+                        name: name.to_owned(),
+                        program: program.to_owned(),
+                        ..definition.clone()
+                    },
                 },
-            },
-            app.state::<Arc<store::SqlStore>>(),
-        )
-        .await
-        .expect_err("unsupported guest program refused");
-        assert_eq!(error.code, ngg::error::IpcErrorCode::Validation);
-        assert!(error.message.contains(&format!("{CHECK_NAME:?}")));
-        assert!(error.message.contains(&format!("{program:?}")));
-        assert!(error.message.contains("use \"sh\" instead"));
-        rejected += 1;
+                app.state::<Arc<store::SqlStore>>(),
+            )
+            .await
+            .expect_err("unsupported guest program refused");
+            assert_eq!(error.code, ngg::error::IpcErrorCode::Validation);
+            assert!(error.message.contains(&format!("{name:?}")));
+            assert!(error.message.contains(&format!("{program:?}")));
+            assert!(error.message.contains("use \"sh\" instead"));
+            rejected += 1;
+        }
     }
-    assert!(rejected >= UNSUPPORTED_PROGRAM_CASES);
+    assert!(rejected >= UNSUPPORTED_DEFINITION_CASES);
     let listed = ngg::local_check_commands::list_local_check_definitions(
         ListLocalCheckDefinitionsRequest { repository_path: path },
         app.state::<Arc<store::SqlStore>>(),

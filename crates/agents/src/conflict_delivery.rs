@@ -22,6 +22,26 @@ const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
 pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = 65 * 1024 * 1024 * 1024;
+const SNAPSHOT_FILESYSTEM_HEADROOM_DIVISOR: u64 = 8;
+const SNAPSHOT_FILESYSTEM_BLOCK_BYTES: u64 = 4096;
+pub const BUNDLE_SNAPSHOT_BYTES_PER_SECOND: u64 = 1024 * 1024;
+
+pub fn conflict_bundle_scratch_bytes(scratch_bytes: u64, bundle_bytes: usize) -> Result<u64> {
+    checked_size(bundle_bytes, MAX_STAGED_CONFLICT_BUNDLE_BYTES)?;
+    let invalid = || Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::DiskLimit,
+    };
+    let bundle_bytes = u64::try_from(bundle_bytes).map_err(|_| invalid())?;
+    let payload = scratch_bytes.checked_add(bundle_bytes).ok_or_else(invalid)?;
+    let capacity = payload
+        .checked_add(payload.div_ceil(SNAPSHOT_FILESYSTEM_HEADROOM_DIVISOR))
+        .ok_or_else(invalid)?;
+    capacity
+        .div_ceil(SNAPSHOT_FILESYSTEM_BLOCK_BYTES)
+        .checked_mul(SNAPSHOT_FILESYSTEM_BLOCK_BYTES)
+        .ok_or_else(invalid)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

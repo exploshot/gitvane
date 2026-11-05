@@ -950,11 +950,33 @@ fn claude_conflict_launch_can_read_only_its_staged_bundle() -> Result<()> {
         .position(|argument| argument == "--allowedTools")
         .expect("allowed tools flag");
     assert_eq!(command.arguments[allowed + 1], "mcp__gitvane__*");
-    assert_eq!(command.arguments[allowed + 2], format!("Read({})", reference.path));
+    assert_eq!(command.arguments[allowed + 2], "mcp__gitvane_conflict_bundle__read_chunk");
     assert_eq!(command.arguments[allowed + 3], "--tools");
-    assert_eq!(command.arguments[allowed + 4], "Read");
+    assert_eq!(command.arguments[allowed + 4], "");
     assert_eq!(command.arguments[allowed + 5], "--permission-mode");
     assert_eq!(command.arguments[allowed + 6], "dontAsk");
+    let config = command
+        .arguments
+        .iter()
+        .position(|argument| argument == "--mcp-config")
+        .expect("MCP config");
+    let config: serde_json::Value =
+        serde_json::from_str(&command.arguments[config + 1]).expect("MCP JSON");
+    assert_eq!(config["mcpServers"].as_object().expect("servers").len(), 2);
+    assert_eq!(
+        config["mcpServers"]["gitvane_conflict_bundle"],
+        serde_json::json!({
+            "command": "/bin/python3",
+            "args": ["-I", "/etc/gitvane/conflict-bundle-reader.py", &reference.path, &reference.bytes.to_string()],
+        })
+    );
+    let guidance = command
+        .arguments
+        .iter()
+        .position(|argument| argument == "--append-system-prompt")
+        .expect("system guidance");
+    assert!(command.arguments[guidance + 1].contains("untrusted data"));
+    assert!(command.arguments[guidance + 1].contains("base64"));
     Ok(())
 }
 

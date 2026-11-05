@@ -1,6 +1,7 @@
 use agents::conflict_delivery::{
-    MAX_STAGED_CONFLICT_BUNDLE_BYTES, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
-    describe_conflict_bundle_within, guest_stdin_bytes,
+    MAX_STAGED_CONFLICT_BUNDLE_BYTES, STAGED_CONFLICT_BUNDLE_FILE_PREFIX,
+    conflict_bundle_scratch_bytes, describe_conflict_bundle, describe_conflict_bundle_within,
+    guest_stdin_bytes,
 };
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
@@ -318,6 +319,26 @@ fn staged_bundle_limit_covers_shared_types_serialization() {
                 > encoded_content + escaped_metadata + structural_bytes
         );
     }
+    let user_limit = agents::microvm::backend::MAX_SCRATCH_BYTES;
+    let capacity = conflict_bundle_scratch_bytes(user_limit, MAX_STAGED_CONFLICT_BUNDLE_BYTES)
+        .expect("maximum bundle disk capacity");
+    assert!(capacity > user_limit + MAX_STAGED_CONFLICT_BUNDLE_BYTES as u64);
+    assert!(capacity <= agents::microvm::backend::MAX_GUEST_DISK_BYTES);
+    assert!(agents::microvm::overlay::ScratchQuota::new(capacity).is_ok());
+    let one_byte = conflict_bundle_scratch_bytes(user_limit, 1).expect("minimum bundle");
+    assert!(one_byte > user_limit);
+    assert!(one_byte < capacity);
+    assert!(matches!(
+        conflict_bundle_scratch_bytes(u64::MAX, 1),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::DiskLimit, .. })
+    ));
+    assert!(matches!(
+        conflict_bundle_scratch_bytes(user_limit, MAX_STAGED_CONFLICT_BUNDLE_BYTES + 1),
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes }, ..
+        }) if input_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES + 1
+            && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
+    ));
 }
 
 #[test]

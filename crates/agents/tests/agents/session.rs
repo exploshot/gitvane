@@ -16,7 +16,7 @@ use tokio::sync::{Notify, mpsc};
 
 use agents::conflict_delivery::{
     ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, STAGED_CONFLICT_BUNDLE_PATH_ENV,
-    describe_conflict_bundle, guest_stdin_bytes,
+    conflict_bundle_scratch_bytes, describe_conflict_bundle, guest_stdin_bytes,
 };
 use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
@@ -38,9 +38,10 @@ use agents::microvm::session::{
     MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits,
     SelectedCliProfile, SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity,
     SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
-    await_guest_task_close_bounded, clear_idle_read_timeout, connect_session_stream,
-    forward_worker_events, guest_subscription_command, read_handshake_frame_bounded,
-    read_output_ready_bounded, validate_preview_snapshot_mount, validate_worker_mount,
+    await_guest_task_close_bounded, clear_idle_read_timeout, cli_ack_timeout,
+    connect_session_stream, forward_worker_events, guest_subscription_command,
+    read_handshake_frame_bounded, read_output_ready_bounded, validate_preview_snapshot_mount,
+    validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
@@ -4403,6 +4404,32 @@ fn session_handle_is_send_and_static() {
 
 #[test]
 fn resource_limits_refuse_zero_and_out_of_envelope_values() {
+    let ordinary_limit = agents::microvm::backend::MAX_SCRATCH_BYTES;
+    assert!(
+        ResourceLimits::new(VCPUS, MEMORY_BYTES, ordinary_limit, OUTPUT_BYTES, RUNTIME).is_ok()
+    );
+    assert!(matches!(
+        ResourceLimits::new(VCPUS, MEMORY_BYTES, ordinary_limit + 1, OUTPUT_BYTES, RUNTIME),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::DiskLimit, .. })
+    ));
+    let base_ack = cli_ack_timeout(None, RUNTIME).expect("ordinary deadline");
+    let reference = ConflictBundleFile {
+        path: String::new(),
+        sha256: String::new(),
+        bytes: agents::conflict_delivery::BUNDLE_SNAPSHOT_BYTES_PER_SECOND as usize + 1,
+    };
+    let runtime = Duration::from_secs(24 * 60 * 60);
+    let snapshot_ack = cli_ack_timeout(Some(&reference), runtime).expect("snapshot deadline");
+    assert_eq!(
+        snapshot_ack,
+        cli_ack_timeout(None, runtime).expect("ordinary") + Duration::from_secs(2)
+    );
+    assert_eq!(cli_ack_timeout(Some(&reference), base_ack).expect("runtime cap"), base_ack);
+    let maximum = ConflictBundleFile {
+        bytes: agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES,
+        ..reference
+    };
+    assert!(cli_ack_timeout(Some(&maximum), runtime).expect("maximum deadline") > snapshot_ack);
     let rejected = [
         ResourceLimits::new(0, MEMORY_BYTES, SCRATCH_BYTES, OUTPUT_BYTES, RUNTIME),
         ResourceLimits::new(VCPUS, MEMORY_BYTES - 1, SCRATCH_BYTES, OUTPUT_BYTES, RUNTIME),
@@ -6775,6 +6802,16 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     }));
     let handle = runner.start(context).await.expect("run start");
     let staged_name = Path::new(&launched_reference.path).file_name().expect("staged name");
+    let physical_capacity = conflict_bundle_scratch_bytes(SCRATCH_BYTES, bundle_reference.bytes)
+        .expect("snapshot capacity");
+    {
+        let records = fixture.records.lock().expect("session records");
+        assert_eq!(records.len(), 1);
+        let physical_bytes =
+            fs::metadata(&records[0].scratch_path).expect("physical scratch").len();
+        assert_eq!(physical_bytes, physical_capacity);
+        assert!(physical_bytes > SCRATCH_BYTES + bundle_reference.bytes as u64);
+    }
     assert!(staged_name.to_string_lossy().starts_with(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
     let staged_bundle = fixture.worktree.canonical_path.join(staged_name);
     let staged_bytes = fs::read(&staged_bundle).expect("staged bundle from launch");
@@ -6822,7 +6859,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
     )
     .expect("guest key")
-    .with_scratch_capacity(SCRATCH_BYTES)
+    .with_scratch_capacity(physical_capacity)
     .snapshot_key;
     assert!(cache.setup_recorded(&key).expect("setup key"));
     assert_eq!(cache.last_setup_skipped(&key).expect("setup decision"), Some(false));

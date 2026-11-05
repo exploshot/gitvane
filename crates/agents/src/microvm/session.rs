@@ -917,6 +917,30 @@ impl ResourceLimits {
     }
 }
 
+pub fn cli_ack_timeout(
+    bundle: Option<&crate::conflict_delivery::ConflictBundleFile>,
+    runtime: Duration,
+) -> Result<Duration> {
+    let transfer = match bundle {
+        Some(bundle) => {
+            if bundle.bytes > crate::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES {
+                return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
+            }
+            let bytes = u64::try_from(bundle.bytes).map_err(|_| {
+                refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol)
+            })?;
+            Duration::from_secs(
+                bytes.div_ceil(crate::conflict_delivery::BUNDLE_SNAPSHOT_BYTES_PER_SECOND),
+            )
+        }
+        None => Duration::ZERO,
+    };
+    let timeout = CLI_ACK_DEADLINE
+        .checked_add(transfer)
+        .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))?;
+    Ok(timeout.min(runtime))
+}
+
 #[derive(Clone)]
 pub struct SessionArtifacts {
     manifest: PathBuf,
@@ -1255,6 +1279,7 @@ pub struct SessionSpec {
     artifacts: SessionArtifacts,
     scratch_root: ScratchRoot,
     limits: ResourceLimits,
+    physical_scratch_bytes: u64,
     egress_revision: u64,
     egress_account_id: Option<shared_types::account_registry::AccountId>,
     network_policy: Option<(Vec<String>, Vec<String>)>,
@@ -1302,6 +1327,7 @@ impl SessionSpec {
             artifacts,
             scratch_root: capacity.scratch_root,
             limits: capacity.limits,
+            physical_scratch_bytes: capacity.limits.scratch_bytes,
             egress_revision,
             egress_account_id: None,
             network_policy: None,
@@ -1345,7 +1371,7 @@ impl SessionSpec {
             resources: GuestResources {
                 vcpus: self.limits.vcpus,
                 memory_bytes: self.limits.memory_bytes,
-                scratch_bytes: self.limits.scratch_bytes,
+                scratch_bytes: self.physical_scratch_bytes,
             },
             held_share: Some(share.directory()?),
             restored_source,
@@ -2185,7 +2211,7 @@ impl MicroVmSession {
         })
         .await
         .map_err(|_| failed(MicroVmStage::Preflight, &preflight_id))??;
-        let scratch = ScratchQuota::new(spec.limits.scratch_bytes).and_then(|quota| {
+        let scratch = ScratchQuota::new(spec.physical_scratch_bytes).and_then(|quota| {
             ScratchLayer::create(
                 &spec.description.session_id,
                 &spec.scratch_root,
@@ -3066,20 +3092,18 @@ impl MicroVmSession {
         bundle_descriptor: Option<crate::conflict_delivery::ConflictBundleFile>,
     ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
+        let acknowledgment_timeout = cli_ack_timeout(bundle_descriptor.as_ref(), runtime)?;
         let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
         let (mut stream, mut protocol) = tokio::time::timeout(
-            CLI_ACK_DEADLINE,
+            acknowledgment_timeout,
             tokio::task::spawn_blocking(move || {
                 let mut stream = backend.connect_vsock(RELAY_PORT)?;
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol =
                     GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
                         .with_bundle_descriptor(bundle_descriptor);
-                protocol.acknowledge_until(
-                    &mut stream,
-                    Instant::now() + runtime.min(CLI_ACK_DEADLINE),
-                )?;
+                protocol.acknowledge_until(&mut stream, Instant::now() + acknowledgment_timeout)?;
                 Ok::<_, Error>((stream, protocol))
             }),
         )
@@ -5975,6 +5999,18 @@ impl AgentRunner for MicroVmRunner {
                 }
                 guest_command = command;
             }
+            let bundle_descriptor = crate::conflict_delivery::launch_descriptor(
+                &guest_command.input,
+                &guest_command.stdin,
+            )?;
+            if let Some(bundle) = &bundle_descriptor {
+                spec.physical_scratch_bytes =
+                    crate::conflict_delivery::conflict_bundle_scratch_bytes(
+                        limits.scratch_bytes,
+                        bundle.bytes,
+                    )?;
+                ScratchQuota::new(spec.physical_scratch_bytes)?;
+            }
             if environment.is_none()
                 && !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer)
             {
@@ -6088,7 +6124,11 @@ impl AgentRunner for MicroVmRunner {
             if let Some(plan) = environment.as_ref() {
                 plan.ensure_setup_cache_capacity(limits.scratch_bytes)?;
             }
-            environment = environment.map(|plan| plan.with_scratch_capacity(limits.scratch_bytes));
+            let cache_environment = environment
+                .as_ref()
+                .is_some_and(|plan| spec.physical_scratch_bytes <= plan.cache.budget_bytes());
+            environment =
+                environment.map(|plan| plan.with_scratch_capacity(spec.physical_scratch_bytes));
             if let Some(path) = layer_path.as_ref() {
                 guest_command.environment.retain(|(name, _)| name.as_str() != ENVIRONMENT_PATH_KEY);
                 guest_command.environment.push((ENVIRONMENT_PATH_KEY.to_owned(), path.clone()));
@@ -6117,7 +6157,7 @@ impl AgentRunner for MicroVmRunner {
                 }
                 _ => Vec::new(),
             };
-            let restore_requested = environment.is_some() && !setup_required;
+            let restore_requested = cache_environment && !setup_required;
             if restore_requested
                 && let Some(environment) = environment.as_ref()
                 && !environment.setup.is_empty()
@@ -6168,6 +6208,7 @@ impl AgentRunner for MicroVmRunner {
                 }
                 if !setup_skipped
                     && !setup_tasks.is_empty()
+                    && cache_environment
                     && let Err(error) = session
                         .publish_environment(
                             Arc::clone(&environment.cache),

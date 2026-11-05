@@ -26,7 +26,6 @@
 #include <linux/vm_sockets.h>
 #include <linux/capability.h>
 #include <linux/securebits.h>
-#include <linux/memfd.h>
 #include <sys/syscall.h>
 
 #define TASK_PORT 1024
@@ -69,6 +68,7 @@
 #define MAX_RUNTIME_MS (24U * 60U * 60U * 1000U)
 #define POLL_INTERVAL_MS 100
 #define ACK_TIMEOUT_MS 10000
+#define BUNDLE_SNAPSHOT_BYTES_PER_SECOND (1024ULL * 1024ULL)
 #define REQUEST_READ_DEADLINE_MS 2000
 #define LAUNCH_RETRY_WINDOW_MS 2000
 #define OUTPUT_FRAME_DRAIN_MS 1000
@@ -108,6 +108,8 @@
 #define CONFLICT_BUNDLE_SUFFIX ".json"
 #define CONFLICT_BUNDLE_NONCE_HEX_BYTES (PROFILE_NONCE_BYTES * 2)
 #define STAGED_CONFLICT_BUNDLE_MODE 0444
+#define BUNDLE_SNAPSHOT_DIRECTORY "/scratch"
+#define BUNDLE_SNAPSHOT_MODE 0600
 #define STAGED_BUNDLE_MISSING -1
 #define STAGED_BUNDLE_OPEN_FAILED -2
 #define STAGED_BUNDLE_MISMATCH -3
@@ -1314,7 +1316,8 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
     if (metadata.st_size < 0) {
         close(file); return -1;
     }
-    int snapshot = memfd_create("gitvane-conflict-bundle", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int snapshot = open(BUNDLE_SNAPSHOT_DIRECTORY,
+        O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, BUNDLE_SNAPSHOT_MODE);
     if (snapshot < 0) { close(file); return -1; }
     struct mount_sha256_state hash;
     mount_sha256_init(&hash);
@@ -1348,18 +1351,26 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
             MOUNT_SHA256_BYTES) != 0) {
         close(snapshot); return STAGED_BUNDLE_MISMATCH;
     }
-    if (fcntl(snapshot, F_ADD_SEALS,
-            F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) != 0) {
-        close(snapshot); return -1;
-    }
+    if (fchmod(snapshot, STAGED_CONFLICT_BUNDLE_MODE) != 0
+        || fsync(snapshot) != 0) { close(snapshot); return -1; }
     char source[SETUP_STAGE_PATH_BYTES];
     int length = snprintf(source, sizeof(source), "/proc/self/fd/%d", snapshot);
+    if (length <= 0 || (size_t)length >= sizeof(source)) {
+        close(snapshot); return -1;
+    }
+    int readonly = open(source, O_RDONLY | O_CLOEXEC);
+    int writer_closed = close(snapshot);
+    if (readonly < 0 || writer_closed != 0) {
+        if (readonly >= 0) { close(readonly); }
+        return -1;
+    }
+    length = snprintf(source, sizeof(source), "/proc/self/fd/%d", readonly);
     int mounted = valid && length > 0 && (size_t)length < sizeof(source)
         && path != NULL
         && mount(source, path, NULL, MS_BIND, NULL) == 0
         && mount(NULL, path, NULL,
             MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0;
-    int closed = close(snapshot);
+    int closed = close(readonly);
     return mounted && closed == 0 ? 1 : -1;
 }
 
@@ -2397,6 +2408,17 @@ static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceili
     return 0;
 }
 
+static uint64_t ack_timeout_ms(const struct task *task)
+{
+    uint64_t timeout = ACK_TIMEOUT_MS;
+    if (task->bundle_present) {
+        uint64_t seconds = task->bundle_expected_bytes / BUNDLE_SNAPSHOT_BYTES_PER_SECOND
+            + (task->bundle_expected_bytes % BUNDLE_SNAPSHOT_BYTES_PER_SECOND != 0);
+        timeout += seconds * MILLISECONDS_PER_SECOND;
+    }
+    return task->runtime_ms < timeout ? task->runtime_ms : timeout;
+}
+
 static int execute(int channel, const struct task *task, int input_channel)
 {
     report_step("execute");
@@ -2449,8 +2471,7 @@ static int execute(int channel, const struct task *task, int input_channel)
     if (configure_input_nonblocking(channel) != 0
         || monotonic_ms(&ack_started_ms) != 0
         || (!task->agent_overlay && send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
-            ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                ? task->runtime_ms : ACK_TIMEOUT_MS)) != 0)) {
+            ack_started_ms + ack_timeout_ms(task)) != 0)) {
         close(input[0]); close(input[1]);
         close(standard[0]); close(standard[1]);
         close(error[0]); close(error[1]);
@@ -2479,8 +2500,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             && prepare_agent_workspace(task) != 0) {
             report_step_to(diagnostic, "agent workspace failed");
             send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
-                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+                ack_started_ms + ack_timeout_ms(task));
             close(channel);
             _exit(126);
         }
@@ -2498,8 +2518,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             memcpy(refusal + sizeof(BUNDLE_REFUSAL_FRAME) - 1 + BUNDLE_LENGTH_BYTES,
                 actual_bundle_sha256, MOUNT_SHA256_BYTES);
             send_frame(channel, refusal, sizeof(refusal),
-                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+                ack_started_ms + ack_timeout_ms(task));
             close(channel);
             _exit(126);
         }
@@ -2508,8 +2527,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             report_step_to(diagnostic, "agent mount isolation failed");
             if (task->agent_overlay) {
                 send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
-                    ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                        ? task->runtime_ms : ACK_TIMEOUT_MS));
+                    ack_started_ms + ack_timeout_ms(task));
                 close(channel);
             }
             _exit(126);
@@ -2604,8 +2622,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
         if (task->agent_overlay) {
             int acknowledged = send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
-                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+                ack_started_ms + ack_timeout_ms(task));
             close(channel);
             if (acknowledged != 0) { _exit(126); }
             report_step_to(diagnostic, "ack sent");

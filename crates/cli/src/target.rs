@@ -32,6 +32,7 @@ use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
+    flow_remote::{FlowOperation, FlowResult},
     graph_cache::GraphCacheService,
     history_index::HistoryIndexService,
     jobs::{
@@ -39,6 +40,7 @@ use workspace_runtime::{
         named_job_for_request, named_job_for_scope,
     },
     lease_gate::LeaseMutationAdmission,
+    local_check_remote::{LocalCheckOperation, LocalCheckResult},
     mutations::{
         MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
         execute_guarded_mutation,
@@ -83,6 +85,8 @@ const REMOTE_RECOVERY_CLOSE_WARNING: &str = "warning: remote recovery connection
 const SETTINGS_COMMAND: &str = "repo.settings";
 const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
+const FLOW_COMMAND: &str = "flow";
+const CHECKS_COMMAND: &str = "checks";
 const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
 const JOB_PROGRESS_COMMAND: &str = "job.progress";
 const JOB_NOT_FOUND_CODE: &str = "job_not_found";
@@ -314,21 +318,15 @@ impl Target {
     pub async fn preview_mapping(&self) -> Result<PreviewMappingOutcome, Failure> {
         match self {
             Self::Local(local) => {
-                let data_dir = match data_dir::app_data_dir() {
-                    Ok(data_dir) => data_dir,
-                    Err(_) => {
-                        return Ok(PreviewMappingOutcome::Unavailable(
-                            PreviewMappingUnavailable::Storage,
-                        ));
-                    }
+                let Ok(data_dir) = data_dir::app_data_dir() else {
+                    return Ok(PreviewMappingOutcome::Unavailable(
+                        PreviewMappingUnavailable::Storage,
+                    ));
                 };
-                let store = match store::open_peer_sql_store(&data_dir) {
-                    Ok(store) => store,
-                    Err(_) => {
-                        return Ok(PreviewMappingOutcome::Unavailable(
-                            PreviewMappingUnavailable::Storage,
-                        ));
-                    }
+                let Ok(store) = store::open_peer_sql_store(&data_dir) else {
+                    return Ok(PreviewMappingOutcome::Unavailable(
+                        PreviewMappingUnavailable::Storage,
+                    ));
                 };
                 Ok(workspace_runtime::preview_mapping::read_repository(&store, local.path()))
             }
@@ -658,6 +656,39 @@ impl Target {
                 match remote.request(RepositoryOperation::AgentRun(operation)).await? {
                     RepositoryResult::AgentRun(result) => Ok(result),
                     _ => Err(result_mismatch(AGENT_RUN_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn flow(&self, operation: FlowOperation) -> Result<FlowResult, Failure> {
+        match self {
+            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::Flow(operation.clone())).await? {
+                    RepositoryResult::Flow(result)
+                        if result.matches(&operation, &remote.repository_path) =>
+                    {
+                        Ok(result)
+                    }
+                    _ => Err(result_mismatch(FLOW_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn local_check(
+        &self,
+        operation: LocalCheckOperation,
+    ) -> Result<LocalCheckResult, Failure> {
+        match self {
+            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::LocalCheck(operation.clone())).await? {
+                    RepositoryResult::LocalCheck(result) if result.matches(&operation) => {
+                        Ok(result)
+                    }
+                    _ => Err(result_mismatch(CHECKS_COMMAND)),
                 }
             }
         }
@@ -1370,14 +1401,14 @@ impl Local {
                 return Ok(result);
             }
         }
-        let snapshot = match &operation {
-            ReadOperation::CommitRange { snapshot, .. }
-            | ReadOperation::CommitPosition { snapshot, .. }
-            | ReadOperation::FileHotspots { snapshot, .. }
-            | ReadOperation::GraphDateMap { snapshot }
-            | ReadOperation::GraphDateSelection { snapshot, .. }
-            | ReadOperation::GraphHeatRange { snapshot, .. } => snapshot,
-            _ => return Err(result_mismatch(READ_COMMAND)),
+        let (ReadOperation::CommitRange { snapshot, .. }
+        | ReadOperation::CommitPosition { snapshot, .. }
+        | ReadOperation::FileHotspots { snapshot, .. }
+        | ReadOperation::GraphDateMap { snapshot }
+        | ReadOperation::GraphDateSelection { snapshot, .. }
+        | ReadOperation::GraphHeatRange { snapshot, .. }) = &operation
+        else {
+            return Err(result_mismatch(READ_COMMAND));
         };
         let started = self
             .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
@@ -1866,12 +1897,8 @@ impl Remote {
             .iter()
             .filter(|entry| entry.label.as_str() == label)
             .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
-        let (grant, repository_path) = match (matches.next(), matches.next()) {
-            (Some(grant), None) => grant,
-            (None, _) => return Err(Error::RepositoryNotInSession { path: None }.into()),
-            (Some(_), Some(_)) => {
-                return Err(Error::RepositoryNotInSession { path: None }.into());
-            }
+        let (Some((grant, repository_path)), None) = (matches.next(), matches.next()) else {
+            return Err(Error::RepositoryNotInSession { path: None }.into());
         };
         Self::new(client, grant, repository_path)
     }

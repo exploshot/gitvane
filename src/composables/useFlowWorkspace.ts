@@ -10,6 +10,7 @@ import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { sandboxFallbackReason } from '@/constants/settings';
 import { useSettingsStore } from '@/stores/settings';
 import { useShellStore } from '@/stores/shell';
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents';
 import { commands } from '@/api/ipcCommands';
 import { ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError';
 import { storeToRefs } from 'pinia';
@@ -92,9 +93,10 @@ watch(() => props.repositoryPath, path => {
   repositoryOptInPath.value = null
   repositoryOptIn.value = 'loading'
   repositoryOptInPending.value = false
-  if (path) loadRepositoryOptIn(path)
+  if (path && !isRemoteRepository(path)) loadRepositoryOptIn(path)
 }, { immediate: true })
 const runIsolationUnavailable = computed(() => {
+  if (props.repositoryPath && isRemoteRepository(props.repositoryPath)) return false
   const backend = settings.agentStatus?.effectiveBackend
   return backend == null || (backend === 'osSandbox'
     && (repositoryOptInPath.value !== props.repositoryPath || repositoryOptIn.value !== 'enabled'))

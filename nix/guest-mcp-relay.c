@@ -127,10 +127,9 @@ int main(int argc, char **argv)
         close(doorbell);
         return 1;
     }
-    int input_open = 1;
     for (;;) {
         struct pollfd streams[3] = {
-            { .fd = input_open ? STDIN_FILENO : -1, .events = POLLIN },
+            { .fd = STDIN_FILENO, .events = POLLIN },
             { .fd = channel, .events = POLLIN },
             { .fd = doorbell, .events = POLLIN },
         };
@@ -148,16 +147,12 @@ int main(int argc, char **argv)
             close(doorbell);
             return 1;
         }
-        if (input_open && (streams[0].revents & (POLLIN | POLLHUP))) {
+        if (streams[0].revents & (POLLIN | POLLHUP)) {
             int result = copy_bytes(STDIN_FILENO, channel);
-            if (result < 0) {
+            if (result <= 0) {
                 close(channel);
                 close(doorbell);
-                return 1;
-            }
-            if (result == 0) {
-                input_open = 0;
-                shutdown(channel, SHUT_WR);
+                return result < 0;
             }
         }
         if (streams[1].revents & (POLLIN | POLLHUP)) {

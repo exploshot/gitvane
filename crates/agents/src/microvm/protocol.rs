@@ -30,6 +30,7 @@ pub const DEFAULT_MCP_QUEUE_FRAMES: usize = 8;
 pub const DEFAULT_EGRESS_QUEUE_FRAMES: usize = 8;
 pub const MAX_QUEUE_FRAMES_PER_CHANNEL: usize = 64;
 const MOUNT_ROOT_FIELD: &str = "mount_root";
+const VERSION_FIELD: &str = "version";
 
 const STDOUT_CHANNEL_ID: u8 = 1;
 const STDERR_CHANNEL_ID: u8 = 2;
@@ -198,17 +199,17 @@ impl GuestFrame {
 
     pub fn read_from(reader: &mut impl Read, limits: FrameLimits) -> Result<Self> {
         let mut prefix = [0; FRAME_LENGTH_PREFIX_BYTES];
-        reader.read_exact(&mut prefix).map_err(|_| invalid_frame())?;
+        reader.read_exact(&mut prefix).map_err(frame_read_error)?;
         let total_len = checked_frame_len(prefix, limits)?;
         let mut header = [0; FRAME_METADATA_BYTES];
-        reader.read_exact(&mut header).map_err(|_| invalid_frame())?;
+        reader.read_exact(&mut header).map_err(frame_read_error)?;
         let (channel, session_id, nonce, sequence) = parse_header(&header)?;
         let payload_len = total_len - FRAME_LENGTH_PREFIX_BYTES - FRAME_METADATA_BYTES;
         if channel != GuestChannel::Egress && payload_len > MAX_FRAME_PAYLOAD_BYTES {
             return Err(invalid_frame());
         }
         let mut payload = vec![0; payload_len];
-        reader.read_exact(&mut payload).map_err(|_| invalid_frame())?;
+        reader.read_exact(&mut payload).map_err(frame_read_error)?;
         Self::new(channel, session_id, nonce, sequence, payload, limits)
     }
 }
@@ -216,9 +217,7 @@ impl GuestFrame {
 fn parse_header(
     header: &[u8],
 ) -> Result<(GuestChannel, MicroVmSessionId, [u8; HOST_NONCE_BYTES], u64)> {
-    if header.first() != Some(&PROTOCOL_VERSION) {
-        return Err(invalid_frame());
-    }
+    verify_version(*header.first().ok_or_else(invalid_frame)?, MicroVmStage::Stream)?;
     let channel =
         GuestChannel::from_id(*header.get(FRAME_VERSION_BYTES).ok_or_else(invalid_frame)?)?;
     let session_start = FRAME_VERSION_BYTES + FRAME_CHANNEL_BYTES;
@@ -313,6 +312,15 @@ impl GuestHandshake {
                 stage: MicroVmStage::Handshake,
                 reason: MicroVmRefusal::InvalidGuestProtocol,
             })?;
+        let version = value
+            .get(VERSION_FIELD)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|version| u8::try_from(version).ok())
+            .ok_or(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            })?;
+        verify_version(version, MicroVmStage::Handshake)?;
         if let Some(root) = value.get(MOUNT_ROOT_FIELD) {
             serde_json::from_value::<Option<MountReport>>(root.clone()).map(drop).map_err(
                 |_| Error::MicroVmRefused {
@@ -345,8 +353,8 @@ impl GuestHandshake {
     }
 
     pub fn verify(&self, session: &MicroVmSessionId, nonce: &[u8], manifest: &str) -> Result<()> {
-        if self.version != PROTOCOL_VERSION
-            || nonce.len() != HOST_NONCE_BYTES
+        verify_version(self.version, MicroVmStage::Handshake)?;
+        if nonce.len() != HOST_NONCE_BYTES
             || self.nonce.len() != HOST_NONCE_BYTES
             || manifest.len() != MANIFEST_DIGEST_HEX_BYTES
             || !manifest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -454,6 +462,29 @@ impl ChannelQueues {
             GuestChannel::Egress => &mut self.egress,
         }
     }
+}
+
+fn verify_version(observed: u8, stage: MicroVmStage) -> Result<()> {
+    if observed != PROTOCOL_VERSION {
+        return Err(Error::MicroVmRefused {
+            stage,
+            reason: MicroVmRefusal::GuestProtocolVersionSkew {
+                expected: PROTOCOL_VERSION,
+                observed,
+            },
+        });
+    }
+    Ok(())
+}
+
+fn frame_read_error(error: std::io::Error) -> Error {
+    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+        return Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestStreamClosed,
+        };
+    }
+    invalid_frame()
 }
 
 fn invalid_frame() -> Error {

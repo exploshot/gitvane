@@ -1,5 +1,6 @@
 use agent_mcp::relay::{
-    RELAY_READ_TIMEOUT, RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer,
+    RELAY_READ_TIMEOUT, RelayAuthenticator, RelayChannel, RelayExitSignal, RelayReader,
+    RelayResponseBuffer,
 };
 use agent_mcp::server::{
     GitVaneToolServer, MAX_RAW_MESSAGE_DEPTH, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority,
@@ -11,13 +12,14 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::BusMcpTool;
+use shared_types::agent_runtime::RelayEndReason;
 use shared_types::agent_tooling::{
     GitVaneTool, MAX_TOOL_CALL_ELAPSED_MS, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput,
     ToolCallOutput, ToolCallRecord, ToolDecision, ToolDecisionSource, ToolPatch, ToolResult,
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
 
@@ -39,6 +41,8 @@ struct FakeChannel {
     nonce: [u8; 32],
     reads: Arc<Mutex<VecDeque<Vec<u8>>>>,
     writes: Arc<Mutex<Vec<Vec<u8>>>>,
+    write_failure: bool,
+    shutdowns: Arc<AtomicUsize>,
 }
 
 impl FakeChannel {
@@ -51,7 +55,14 @@ impl FakeChannel {
                 bytes.chunks(agent_mcp::relay::RELAY_READ_BYTES).map(<[u8]>::to_vec).collect(),
             )),
             writes: Arc::new(Mutex::new(Vec::new())),
+            write_failure: false,
+            shutdowns: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    fn with_write_failure(mut self) -> Self {
+        self.write_failure = true;
+        self
     }
 
     async fn replies(&self) -> Vec<Value> {
@@ -77,7 +88,15 @@ impl RelayChannel for FakeChannel {
     }
 
     async fn write(&self, bytes: &[u8]) -> Result<()> {
+        if self.write_failure {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected });
+        }
         self.writes.lock().await.push(bytes.to_vec());
+        Ok(())
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        self.shutdowns.fetch_add(1, Ordering::AcqRel);
         Ok(())
     }
 }
@@ -330,6 +349,10 @@ impl RelayChannel for WaitingChannel {
     async fn write(&self, bytes: &[u8]) -> Result<()> {
         self.base.write(bytes).await
     }
+
+    fn shutdown(&self) -> Result<()> {
+        self.base.shutdown()
+    }
 }
 
 #[test]
@@ -366,7 +389,7 @@ async fn relay_rejects_replayed_nonce() {
 #[tokio::test]
 async fn relay_eof_before_hello_signals_exit() {
     let authenticator = RelayAuthenticator::new();
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(RelayExitSignal::default());
     let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), Vec::new()))
         .with_exit_signal(Some(Arc::clone(&exited)));
     assert!(!reader.closed());
@@ -374,9 +397,9 @@ async fn relay_eof_before_hello_signals_exit() {
         authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
     );
     assert!(reader.closed());
-    assert!(exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
 
-    exited.store(false, Ordering::Release);
+    let exited = Arc::new(RelayExitSignal::default());
     let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), br#"{"runId":"#.to_vec()))
         .with_exit_signal(Some(Arc::clone(&exited)));
     assert!(!reader.closed());
@@ -384,12 +407,21 @@ async fn relay_eof_before_hello_signals_exit() {
         authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
     );
     assert!(reader.closed());
-    assert!(exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
+}
+
+#[tokio::test]
+async fn relay_write_error_records_a_distinct_cause() {
+    let exited = Arc::new(RelayExitSignal::default());
+    let reader = RelayReader::new(FakeChannel::new(run(), vm(), Vec::new()).with_write_failure())
+        .with_exit_signal(Some(Arc::clone(&exited)));
+    assert!(reader.sender().send(b"doorbell").await.is_err());
+    assert_eq!(exited.reason(), Some(RelayEndReason::WriteError));
 }
 
 #[tokio::test]
 async fn server_reports_relay_exit_on_empty_hello_eof() {
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(RelayExitSignal::default());
     let result = server(
         FakeAuthority::new(ToolDecision::Allowed),
         FakeExecutor::default(),
@@ -405,7 +437,66 @@ async fn server_reports_relay_exit_on_empty_hello_eof() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
-    assert!(exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
+}
+
+#[tokio::test]
+async fn served_session_shuts_the_relay_channel_down_after_guest_eof() {
+    let exited = Arc::new(RelayExitSignal::default());
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[hello(run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]),
+    );
+    let observed = channel.clone();
+    let result = tokio::time::timeout(
+        BRIDGE_TEST_TIMEOUT,
+        server(
+            FakeAuthority::new(ToolDecision::Allowed),
+            FakeExecutor::default(),
+            FakeAudit::default(),
+        )
+        .serve_with_relay_exit(
+            channel,
+            grant(vec![GitVaneTool::RepositoryStatus]),
+            Arc::clone(&exited),
+        ),
+    )
+    .await
+    .expect("served session ends on guest EOF");
+    assert!(result.is_ok());
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
+    assert_eq!(observed.replies().await.len(), INITIAL_RESPONSE_COUNT);
+    assert_eq!(observed.shutdowns.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn rejected_and_empty_hellos_still_shut_the_relay_channel_down() {
+    let rejected = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[hello(AgentRunId::from_bytes(OTHER_RUN_BYTES), FENCE, VM_ID, NONCE)]),
+    );
+    let empty = FakeChannel::new(run(), vm(), Vec::new());
+    let mut shut_down = 0;
+    for channel in [rejected, empty] {
+        let observed = channel.clone();
+        let result = server(
+            FakeAuthority::new(ToolDecision::Allowed),
+            FakeExecutor::default(),
+            FakeAudit::default(),
+        )
+        .serve_with_relay_exit(
+            channel,
+            grant(vec![GitVaneTool::RepositoryStatus]),
+            Arc::new(RelayExitSignal::default()),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(observed.shutdowns.load(Ordering::Acquire), 1);
+        shut_down += 1;
+    }
+    assert_eq!(shut_down, 2);
 }
 
 #[tokio::test]
@@ -1224,7 +1315,7 @@ async fn incomplete_inbound_line_is_audited_before_protocol_rejection() {
 
 #[tokio::test]
 async fn rejected_relay_hello_does_not_report_relay_exit() {
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(RelayExitSignal::default());
     let result = server(
         FakeAuthority::new(ToolDecision::Allowed),
         FakeExecutor::default(),
@@ -1244,12 +1335,12 @@ async fn rejected_relay_hello_does_not_report_relay_exit() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
-    assert!(!exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), None);
 }
 
 #[tokio::test]
 async fn channel_eof_after_partial_relay_hello_reports_relay_exit() {
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(RelayExitSignal::default());
     let result = server(
         FakeAuthority::new(ToolDecision::Allowed),
         FakeExecutor::default(),
@@ -1265,7 +1356,7 @@ async fn channel_eof_after_partial_relay_hello_reports_relay_exit() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
-    assert!(exited.load(Ordering::Acquire));
+    assert_eq!(exited.reason(), Some(RelayEndReason::Eof));
 }
 
 #[tokio::test]

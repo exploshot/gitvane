@@ -3,6 +3,11 @@ mod ipc_registration {
 }
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
+const LOCAL_CHECK_DEFINITION_SIGNATURES: [&str; 3] = [
+    "async putLocalCheckDefinition(request: PutLocalCheckDefinitionRequest) : Promise<Result<null, IpcError>> {",
+    "async listLocalCheckDefinitions(request: ListLocalCheckDefinitionsRequest) : Promise<Result<LocalCheckDefinition[], IpcError>> {",
+    "async removeLocalCheckDefinition(request: RemoveLocalCheckDefinitionRequest) : Promise<Result<boolean, IpcError>> {",
+];
 const REPOSITORY_SETTINGS_SIGNATURES: [&str; 3] = [
     "async getRepositorySettings(repoPath: string) : Promise<Result<RepositorySettings, IpcError>> {",
     "async setRepositorySettings(repoPath: string, structuralMergeEnabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {",
@@ -64,6 +69,24 @@ fn assert_registered_signature_counts(registered: &[String], fixture: &[&str], e
 fn assert_guest_layer_command_population(commands: &[String]) {
     assert!(commands.len() >= MINIMUM_GUEST_LAYER_COMMAND_POPULATION);
     assert_eq!(commands.len(), GUEST_LAYER_COMMAND_NAMES.len());
+}
+
+#[test]
+fn local_check_definition_commands_have_typed_registered_signatures() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
+    let exported = ngg::specta_builder()
+        .export_str(ngg::specta_typescript_config())
+        .expect("registered command export");
+    let commands: Vec<_> =
+        exported.lines().filter(|line| line.starts_with(COMMAND_SIGNATURE_PREFIX)).collect();
+    assert!(commands.len() >= MINIMUM_COMMAND_POPULATION);
+    let definitions: Vec<_> = commands
+        .into_iter()
+        .filter(|line| LOCAL_CHECK_DEFINITION_SIGNATURES.contains(line))
+        .collect();
+    assert!(definitions.len() >= 3);
+    assert_eq!(definitions, LOCAL_CHECK_DEFINITION_SIGNATURES);
 }
 
 #[test]

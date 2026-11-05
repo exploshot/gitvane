@@ -344,6 +344,33 @@ async fn completed_review_is_read_without_cancellation() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn idle_review_is_read_without_cancellation() {
+    let port =
+        ScriptedReviewPort::new(vec![Ok(run(RunState::Idle, 2))], Vec::new(), vec![Ok(output())]);
+    assert_eq!(
+        await_review_output(&port, run_id(), WAIT, POLL).await.expect("idle review"),
+        Some(REVIEW_OUTPUT.to_owned())
+    );
+    assert_eq!(port.cancellations(), 0);
+    assert_eq!(port.output_reads(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_review_uses_validated_running_output_once() {
+    let port = ScriptedReviewPort::new(
+        vec![Ok(run(RunState::Running, 1)), Ok(run(RunState::Idle, 2))],
+        Vec::new(),
+        vec![Ok(output())],
+    );
+    assert_eq!(
+        await_review_output(&port, run_id(), WAIT + POLL, POLL).await.expect("idle review"),
+        Some(REVIEW_OUTPUT.to_owned())
+    );
+    assert_eq!(port.cancellations(), 0);
+    assert_eq!(port.output_reads(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn failed_review_is_reported_without_cancellation() {
     let port = ScriptedReviewPort::new(vec![Ok(run(RunState::Failed, 2))], Vec::new(), Vec::new());
     assert!(await_review_output(&port, run_id(), WAIT, POLL).await.is_err());

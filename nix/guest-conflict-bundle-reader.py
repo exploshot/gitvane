@@ -1,5 +1,6 @@
 import base64
 import json
+import math
 import os
 import re
 import stat
@@ -30,6 +31,20 @@ def unique_object(pairs):
             raise ValueError('duplicate key')
         result[key] = value
     return result
+
+
+def method_params(params):
+    if type(params) is not dict:
+        raise ValueError('invalid params')
+    if '_meta' in params:
+        metadata = params['_meta']
+        if type(metadata) is not dict:
+            raise ValueError('invalid metadata')
+        if 'progressToken' in metadata:
+            token = metadata['progressToken']
+            if type(token) not in (str, int, float) or (type(token) is float and not math.isfinite(token)):
+                raise ValueError('invalid progress token')
+    return {key: value for key, value in params.items() if key != '_meta'}
 
 
 def open_bundle(path, size):
@@ -68,7 +83,7 @@ def read_chunk(descriptor, size, arguments):
 
 def dispatch(descriptor, size, request):
     method = request['method']
-    params = request.get('params', {})
+    params = method_params(request.get('params', {}))
     if method == 'initialize':
         exact_keys(params, ('protocolVersion', 'capabilities', 'clientInfo'))
         exact_keys(params['clientInfo'], ('name', 'version'), ('title',))
@@ -111,7 +126,7 @@ def serve(descriptor, size, source, destination):
                 raise ValueError('invalid request')
             if 'id' not in request:
                 if request['method'] == 'notifications/initialized':
-                    exact_keys(request.get('params', {}), ())
+                    exact_keys(method_params(request.get('params', {})), ())
                     continue
                 raise ValueError('invalid notification')
             if type(request['id']) not in (str, int):

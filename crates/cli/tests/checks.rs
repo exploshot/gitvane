@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::{Command as ProcessCommand, Output};
 
 const UNSUPPORTED_PROGRAM_CASES: usize = 2;
+const UNSUPPORTED_DEFINITION_CASES: usize = 4;
 
 fn invoke(repository: &Path, data: &Path, arguments: &[&str]) -> Output {
     ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
@@ -402,6 +403,49 @@ async fn checks_remote_routes_set_list_and_remove_to_the_selected_grant() {
     assert!(
         matches!(&operations[0], RepositoryOperation::LocalCheck(LocalCheckOperation::Remove { name }) if name == "lint")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn checks_remote_daemon_refuses_unsupported_programs_without_changing_definitions() {
+    use crate::remote_repository_settings::{call, fixture};
+
+    let fixture = fixture().await;
+    let saved =
+        call(&fixture, false, &["checks", "set", "lint", "--program", "sh", "--", "-c", "true"])
+            .await;
+    assert_eq!(saved["status"], "success", "{saved}");
+    let initial = call(&fixture, false, &["checks", "list"]).await;
+    assert_eq!(initial["status"], "success", "{initial}");
+    let definitions = initial["result"].as_array().expect("saved definitions");
+    assert!(!definitions.is_empty());
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0]["name"], "lint");
+    assert_eq!(definitions[0]["program"], "sh");
+    let mut rejected = 0;
+    for name in ["lint", "new-check"] {
+        for program in ["cargo", "other"] {
+            let reply =
+                call(&fixture, false, &["checks", "set", name, "--program", program, "--", "test"])
+                    .await;
+            assert_eq!(reply["status"], "failure", "{reply}");
+            assert_eq!(reply["code"], "validation", "{reply}");
+            let message = reply["message"].as_str().expect("validation message");
+            assert!(message.contains(&format!("{name:?}")));
+            assert!(message.contains(&format!("{program:?}")));
+            assert!(message.contains("use \"sh\" instead"));
+            rejected += 1;
+            let listed = call(&fixture, false, &["checks", "list"]).await;
+            assert_eq!(listed["status"], "success", "{listed}");
+            assert_eq!(listed["result"], initial["result"]);
+        }
+    }
+    assert!(rejected >= UNSUPPORTED_DEFINITION_CASES);
+    let removed = call(&fixture, false, &["checks", "remove", "lint"]).await;
+    assert_eq!(removed["status"], "success", "{removed}");
+    assert_eq!(removed["result"], true);
+    let listed = call(&fixture, false, &["checks", "list"]).await;
+    assert_eq!(listed["status"], "success", "{listed}");
+    assert!(listed["result"].as_array().expect("removed definitions").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

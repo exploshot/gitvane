@@ -24,6 +24,12 @@ async validateFlow(definition: FlowDefinition) : Promise<Result<null, IpcError>>
 async parseFlowYaml(yaml: string) : Promise<Result<FlowDefinition, IpcError>> {
 async renderFlowYaml(definition: FlowDefinition) : Promise<Result<string, IpcError>> {
 async simulateFlow(id: string, choices: { [key in string]: string }) : Promise<Result<FlowSimulation, IpcError>> {
+async programmeList() : Promise<Result<Programme[], IpcError>> {
+async programmeShow(programmeId: string, currentPrId: string | null) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeApprove(programmeId: string, prKey: string, expectedRevision: number, approvedContentHash: string) : Promise<Result<ProgrammeApprovalReceipt, IpcError>> {
+async programmeQueuedBuilds(programmeId: string) : Promise<Result<ProgrammeQueuedBuild[], IpcError>> {
+async programmeApprovalStates(programmeId: string) : Promise<Result<ProgrammePrApprovalState[], IpcError>> {
+async programmeStartReadyBuild(programmeId: string, prKey: string, repositoryPath: string, targetBranch: string, configuredFlowId: string | null) : Promise<Result<FlowExecution, IpcError>> {
 async programmeListQuestions(programmeId: string, prId: string | null) : Promise<Result<ProgrammeQuestionList, IpcError>> {
 async programmeAsk(request: ProgrammeAskRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
 async programmeAnswer(request: ProgrammeAnswerRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
@@ -152,7 +158,6 @@ async deleteSavedPrView(providerAccountId: string, viewId: string) : Promise<Res
 async reorderSavedPrViews(providerAccountId: string, orderedIds: string[]) : Promise<Result<null, IpcError>> {
 async previewSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewMatchPreview, IpcError>> {
 async listSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewResults, IpcError>> {
-async programmeShow(programmeId: string, currentPrId: string | null) : Promise<Result<ProgrammeAnalysis, IpcError>> {
 async saveReviewDraft(draft: SaveReviewDraftRequest) : Promise<Result<ReviewDraftDto, IpcError>> {
 async deleteDraftComment(commentId: string) : Promise<Result<boolean, IpcError>> {
 async discardReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {

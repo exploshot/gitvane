@@ -19,8 +19,6 @@ use agents::{
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock,
     apply_run_transition,
 };
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Text};
 use git_engine::{
@@ -3205,6 +3203,7 @@ async fn flow_author_uses_available_os_sandbox_runner() {
                 brief: "Plan the fixture task".to_owned(),
                 target_branch: FLOW_TARGET_BRANCH.to_owned(),
                 plan: Some(vec!["Implement the fixture task".to_owned()]),
+                programme_approval: None,
             },
         ),
     )
@@ -3259,6 +3258,7 @@ async fn flow_author_uses_author_cli_without_host_cli() {
                 brief: "Plan the fixture task".to_owned(),
                 target_branch: FLOW_TARGET_BRANCH.to_owned(),
                 plan: Some(vec!["Implement the fixture task".to_owned()]),
+                programme_approval: None,
             },
         ),
     )
@@ -4871,6 +4871,7 @@ async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
                     brief: "Plan the fixture task".to_owned(),
                     target_branch: FLOW_TARGET_BRANCH.to_owned(),
                     plan: None,
+                    programme_approval: None,
                 },
             ),
             async {
@@ -9596,102 +9597,38 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         }],
     )
     .expect("large conflict bundle");
-    let large_input = request(&fixture.path)
+    let mut large = request(&fixture.path);
+    large.kind = RunKind::Conflict;
+    large.required_isolation = IsolationClass::MicroVm;
+    large.input = large
         .input
         .with_conflict_bundle(large_bundle)
         .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
         .with_selected_cli(AgentCli::Codex);
-    agents::validate_guest_run_input(&large_input).expect("bundle above the old stdin limit");
-    let oversized_bundle = ConflictAgentBundle::seal(
-        ConflictAgentNodeIdentity {
-            stack_id: StackId::new("stack-2033".to_owned()),
-            operation_id: StackOperationId::new("operation-2033".to_owned()),
-            branch_name: "feature/conflict".to_owned(),
-        },
-        vec![ConflictAgentPath {
-            path: "src/lib.rs".to_owned(),
-            stages: ConflictAgentStages {
-                ancestor: Some(ConflictBlob {
-                    oid: "ancestor".to_owned(),
-                    mode: 0o100644,
-                    content: vec![
-                        b'x';
-                        agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES * 3
-                            / 4
-                    ],
-                }),
-                ours: None,
-                theirs: None,
-            },
-        }],
-    )
-    .expect("oversized conflict bundle");
-    let oversized_path = &oversized_bundle.paths()[0];
-    let oversized_blob = oversized_path.stages.ancestor.as_ref().expect("ancestor blob");
-    let expected_serialized_bytes = serde_json::to_vec(&serde_json::json!({
-        "node": oversized_bundle.node(),
-        "paths": [{
-            "path": oversized_path.path,
-            "stages": {
-                "ancestor": {
-                    "oid": oversized_blob.oid,
-                    "mode": oversized_blob.mode,
-                    "content": STANDARD.encode(&oversized_blob.content),
-                },
-                "ours": null,
-                "theirs": null,
-            },
-        }],
-    }))
-    .expect("reference guest bundle serialization")
-    .len();
-    assert!(
-        expected_serialized_bytes > agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES
-    );
-    let mut oversized = request(&fixture.path);
-    oversized.kind = RunKind::Conflict;
-    oversized.required_isolation = IsolationClass::MicroVm;
-    oversized.input = oversized
-        .input
-        .with_conflict_bundle(oversized_bundle)
-        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
-        .with_selected_cli(AgentCli::Codex);
-    let oversized_id = oversized.run_id;
-    let mut queued_oversized = oversized.clone();
-    queued_oversized.run_id = AgentRunId::generate().expect("queued run ID");
+    let large_id = large.run_id;
+    let mut queued_large = large.clone();
+    queued_large.run_id = AgentRunId::generate().expect("queued run ID");
+    agents::validate_guest_run_input(&large.input).expect("bundle above the old stdin limit");
     assert!(matches!(
-        fixture.services.submit(oversized).await,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        }) if input_bytes == expected_serialized_bytes
-            && limit_bytes == agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES
+        fixture.services.submit(large).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
     ));
-    let failed = fixture.services.get(oversized_id).await.expect("settled oversized run");
+    let failed = fixture.services.get(large_id).await.expect("settled large run");
     assert_eq!(failed.state, RunState::Failed);
-    assert_eq!(
-        failed.failure,
-        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge))
-    );
+    assert_eq!(failed.failure, Some(RunFailure::ModelUnavailable));
     assert_account_available(&subscription_pool);
     tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
-    assert_eq!(fixture.services.get(oversized_id).await.expect("terminal run"), failed);
-    let queued = fixture
-        .services
-        .admit_queued_for_test(queued_oversized)
-        .await
-        .expect("queued oversized run");
+    assert_eq!(fixture.services.get(large_id).await.expect("terminal run"), failed);
+    let queued =
+        fixture.services.admit_queued_for_test(queued_large).await.expect("queued large run");
     assert_eq!(
         fixture.services.get(queued.run_id).await.expect("queued run").state,
         RunState::Queued
     );
-    fixture.services.reconcile().await.expect("wake queued oversized run");
+    fixture.services.reconcile().await.expect("wake queued large run");
     let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(queued_failed.state, RunState::Failed);
-    assert_eq!(
-        queued_failed.failure,
-        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge))
-    );
+    assert_eq!(queued_failed.failure, Some(RunFailure::ModelUnavailable));
     assert_account_available(&subscription_pool);
     std::fs::remove_dir(&profile_directory).expect("remove subscription profile directory");
     std::os::unix::fs::symlink(fixture._scratch.path(), &profile_directory)
@@ -15260,6 +15197,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
                 brief: IDLE_FLOW_BRIEF.to_owned(),
                 target_branch: IDLE_FLOW_TARGET.to_owned(),
                 plan: Some(vec![IDLE_FLOW_TASK.to_owned()]),
+                programme_approval: None,
             },
         ),
     )

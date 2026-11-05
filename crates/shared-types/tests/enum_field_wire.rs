@@ -1,5 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use shared_types::programme::ProgrammeBuildState;
 use shared_types::repository_insights::CouplingReport;
 use shared_types::repository_insights::RepositoryActivity;
 use shared_types::{
@@ -15,6 +16,23 @@ use syn::{Attribute, Expr, ItemEnum, Lit, Meta, Token};
 fn round_trip<T: DeserializeOwned + Serialize>(value: Value) {
     let decoded: T = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+}
+
+#[test]
+fn programme_build_queue_uses_camel_case_waiting_details() {
+    round_trip::<ProgrammeBuildState>(json!({
+        "kind": "queued",
+        "waitingOnPrIds": ["pr-1"],
+        "waitingOnChecks": true
+    }));
+    assert!(
+        serde_json::from_value::<ProgrammeBuildState>(json!({
+            "kind": "queued",
+            "waiting_on_pr_ids": ["pr-1"],
+            "waiting_on_checks": true
+        }))
+        .is_err()
+    );
 }
 
 #[test]

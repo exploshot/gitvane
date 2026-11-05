@@ -143,7 +143,7 @@ const issueScopeIdentity = computed(() => JSON.stringify([workspace.activeTabId,
 watch([visibleItems, localSelected, issueScopeIdentity], () => {
   if (issueHover === null) return
   void issueScopes.ensure(localSelected.value ? [] : visibleItems.value,
-    localSelected.value ? issueLocalPath.value : null, issueRepositoryPaths.value, issueScopeIdentity.value)
+    localSelected.value ? issueLocalPath.value : null, issueRepositoryPaths.value, issueScopeIdentity.value, 'pullRequests')
 }, { immediate: true, flush: 'sync' })
 onScopeDispose(() => issueScopes.clear())
 

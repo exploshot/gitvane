@@ -5,7 +5,6 @@ import { useIssueHoverStore } from '@/stores/issueHover'
 import { useProvidersStore } from '@/stores/providers'
 import type { PrInboxRow } from '@/types/generated/bindings'
 
-const INBOX_VIEW = 'pullRequests'
 type ProviderSource = Pick<PrInboxRow, 'connectionId' | 'repositoryFullPath' | 'repositoryRemoteId'>
 type ScopeSource = { kind: 'provider'; row: ProviderSource } | { kind: 'local'; repoPath: string }
 function sourceKey(source: ScopeSource): string {
@@ -35,16 +34,17 @@ export const useIssueHoverScopesStore = defineStore('issueHoverScopes', () => {
     reload = null
   }
   async function ensure(rows: readonly ProviderSource[], localPath: string | null,
-    repositoryPaths: readonly string[], identity: string): Promise<void> {
-    if (identity !== epoch) { clear(); epoch = identity }
-    reload = async () => { epoch = null; await ensure(rows, localPath, repositoryPaths, identity) }
+    repositoryPaths: readonly string[], identity: string, view: string): Promise<void> {
+    const context = JSON.stringify([view, identity])
+    if (context !== epoch) { clear(); epoch = context }
+    reload = async () => { epoch = null; await ensure(rows, localPath, repositoryPaths, identity, view) }
     const owner = generation
     const current = () => owner === generation
     const retry = async () => { if (current()) await reload?.() }
     const resolveLink = (path: string) => {
       let result = links.get(path)
       if (result === undefined) {
-        result = hover.resolveLink(path, INBOX_VIEW, current, retry)
+        result = hover.resolveLink(path, view, current, retry)
         links.set(path, result)
       }
       return result
@@ -78,14 +78,14 @@ export const useIssueHoverScopesStore = defineStore('issueHoverScopes', () => {
         const fullPath = row?.repositoryFullPath ?? (localLink?.kind === 'connected' ? localLink.repository.fullPath : null)
         const remoteId = row?.repositoryRemoteId ?? (localLink?.kind === 'connected' ? localLink.linkedRemoteId ?? null : null)
         const repository = connectionId === null || fullPath === null ? null
-          : await hover.mapRepository(connectionId, fullPath, remoteId, repoPath, INBOX_VIEW, sourceCurrent, retry, sourceCurrent)
+          : await hover.mapRepository(connectionId, fullPath, remoteId, repoPath, view, sourceCurrent, retry, sourceCurrent)
         if (!current()) return
         if (row !== null && repository === null) repoPath = null
         let configured: IssueHoverScope['bindings'] = []
         if (repoPath !== null) {
           let loading = bindings.get(repoPath)
           if (loading === undefined) {
-            loading = hover.repositoryBindings(repoPath, INBOX_VIEW, current, retry)
+            loading = hover.repositoryBindings(repoPath, view, current, retry)
             bindings.set(repoPath, loading)
           }
           configured = await loading
@@ -93,7 +93,7 @@ export const useIssueHoverScopesStore = defineStore('issueHoverScopes', () => {
         if (!current() || !wanted.has(key)) return
         const account = useProvidersStore().accounts.find(item => item.connectionId === connectionId)
         scopes.value = new Map(scopes.value).set(key, {
-          identity: JSON.stringify([identity, owner, key]), repoPath, bindings: configured, repository,
+          identity: JSON.stringify([context, owner, key]), repoPath, bindings: configured, repository,
           provider: repository === null || account === undefined ? null
             : { connectionId: repository.connectionId, fullPath: repository.fullPath, kind: account.kind },
         })

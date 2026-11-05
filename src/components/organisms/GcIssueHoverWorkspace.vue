@@ -157,7 +157,7 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], ([value, rev
   return providerMapping
 }, { immediate: true })
 const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, mappingRetry.value,
-  props.view === 'pullRequests' ? [...issueScopes.scopes.values()].map(scope => scope.identity).sort() : null]))
+  [...issueScopes.scopes.values()].map(scope => scope.identity).sort()]))
 function referencePath(reference: IssueHoverReference): string | null {
   return reference.scope === undefined ? path.value : reference.scope.repoPath
 }

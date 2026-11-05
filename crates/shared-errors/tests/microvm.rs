@@ -1,10 +1,55 @@
 use shared_errors::microvm::{MicroVmSessionId, ResidueKind, TeardownResidue};
 use shared_errors::{
-    Error, ErrorClass, GuestBootEvent, GuestBootStage, GuestImageProbeFailure, MicroVmFailureCause,
-    MicroVmRefusal, MicroVmStage, VzErrorDomain, VzOperation,
+    Error, ErrorClass, GuestBootEvent, GuestBootStage, GuestImageProbeFailure, HostFailureCause,
+    HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal, MicroVmStage, VzErrorDomain,
+    VzOperation,
 };
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+
+#[test]
+fn task_protocol_field_survives_display_serialization_and_host_cause()
+-> Result<(), Box<dyn std::error::Error>> {
+    use shared_errors::microvm::GuestTaskProtocolViolation;
+
+    const INVALID_RESIDUE: u8 = 2;
+    let reason = MicroVmRefusal::GuestTaskProtocol(GuestTaskProtocolViolation::ExitResidue {
+        observed: INVALID_RESIDUE,
+    });
+    let serialized = serde_json::to_string(&reason)?;
+    assert_eq!(serde_json::from_str::<MicroVmRefusal>(&serialized)?, reason);
+    let error = Error::MicroVmRefused { stage: MicroVmStage::Stream, reason };
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "microVM refused at stream: invalid guest task protocol: ExitResidue {{ observed: {INVALID_RESIDUE} }}"
+        )
+    );
+    let cause = HostFailureCause::from_error(&error, MicroVmStage::Stream);
+    assert_eq!(cause.source, shared_errors::HostFailureSource::Refused(reason));
+    Ok(())
+}
+
+#[test]
+fn protocol_version_skew_is_named_and_retained_in_host_cause() {
+    const EXPECTED_VERSION: u8 = 1;
+    const OBSERVED_VERSION: u8 = EXPECTED_VERSION + 1;
+    let reason = MicroVmRefusal::GuestProtocolVersionSkew {
+        expected: EXPECTED_VERSION,
+        observed: OBSERVED_VERSION,
+    };
+    let error = Error::MicroVmRefused { stage: MicroVmStage::Handshake, reason };
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "microVM refused at handshake: guest protocol version skew: expected {EXPECTED_VERSION}, observed {OBSERVED_VERSION}"
+        )
+    );
+    let cause = HostFailureCause::from_error(&error, MicroVmStage::Stream);
+    assert_eq!(cause.phase, MicroVmStage::Handshake);
+    assert_eq!(cause.source, shared_errors::HostFailureSource::Refused(reason));
+}
 
 fn session_id() -> MicroVmSessionId {
     MicroVmSessionId::try_from(SESSION_ID.to_owned()).unwrap()
@@ -19,6 +64,17 @@ fn microvm_errors_have_stable_codes_and_classes() {
                 reason: MicroVmRefusal::InsufficientIsolation,
             },
             "microvm_refused",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::MicroVmHostRejected {
+                cause: Box::new(HostFailureCause::new(
+                    HostOperation::Scan,
+                    MicroVmStage::ShareRevalidation,
+                    HostPredicate::SameIdentity,
+                )),
+            },
+            "microvm_host_rejected",
             ErrorClass::Refused,
         ),
         (
@@ -43,15 +99,18 @@ fn microvm_errors_have_stable_codes_and_classes() {
         ),
     ];
     assert!(errors.iter().any(|(_, code, _)| *code == "microvm_refused"));
+    assert!(errors.iter().any(|(_, code, _)| *code == "microvm_host_rejected"));
     assert!(errors.iter().any(|(_, code, _)| *code == "microvm_teardown"));
     for (error, code, class) in errors {
         assert_eq!(error.code(), code);
         assert_eq!(error.class(), class);
+        assert_eq!(shared_errors::canonical_error_code(code), Some(code));
+        assert_eq!(shared_errors::error_class_for_code(code), Some(class));
     }
 }
 
 #[test]
-fn microvm_display_redacts_residue_and_invalid_input() {
+fn microvm_display_names_residue_kind_and_identifier() {
     let teardown = Error::MicroVmTeardown {
         session_id: session_id(),
         residue: vec![TeardownResidue {
@@ -59,7 +118,8 @@ fn microvm_display_redacts_residue_and_invalid_input() {
             identifier: "/private/secret/token".to_owned(),
         }],
     };
-    assert!(!teardown.to_string().contains("/private/secret"));
+    assert!(teardown.to_string().contains("Mount"));
+    assert!(teardown.to_string().contains("/private/secret/token"));
     assert!(MicroVmSessionId::try_from("/private/secret".to_owned()).is_err());
     let refusal = MicroVmSessionId::try_from("/private/secret".to_owned()).unwrap_err();
     assert!(!refusal.to_string().contains("/private/secret"));

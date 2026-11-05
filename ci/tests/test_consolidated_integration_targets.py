@@ -17,8 +17,8 @@ EXPECTED_MODULES = {
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 57),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 92),
-    'crates/cli': ('cli', 88),
+    'crates/workspace-runtime': ('workspace-runtime', 96),
+    'crates/cli': ('cli', 89),
 }
 EXPECTED_MIGRATION_DIRECTORIES = 127
 LATEST_MIGRATION_VERSION = 128
@@ -29,10 +29,9 @@ MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
 MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 24
-AGENTS_INTEGRATION_MODULE_FILES = 17
-EXPECTED_AGENT_ROOT_FILES = 17
+AGENTS_INTEGRATION_MODULE_FILES = 19
+EXPECTED_AGENT_ROOT_FILES = 18
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
-MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
 population = importlib.util.module_from_spec(POPULATION_SPEC)
@@ -157,10 +156,13 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 self.assertRegex(manifest, r'(?m)^autotests = false$')
                 self.assertIn(f'path = "tests/{directory}/main.rs"', manifest)
                 self.assertEqual(len(re.findall(r'(?m)^\[\[test\]\]$', manifest)), 1)
-                main = (tests / directory / 'main.rs').read_text()
-                modules = set(MODULE.findall(main))
+                visited = set()
+                names = repin.source_tests(tests / directory / 'main.rs', visited=visited)
+                self.assertGreater(len(names), 0)
+                modules = [path.stem for path, _ in visited if path.parent == tests.resolve()]
                 self.assertEqual(len(modules), expected)
-                self.assertEqual(modules, sources)
+                self.assertEqual(len(set(modules)), len(modules))
+                self.assertEqual(set(modules), sources)
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()

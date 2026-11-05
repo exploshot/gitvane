@@ -1,5 +1,5 @@
 use crate::agent_runs::RunServices;
-use crate::repository_scope::RepositoryScope;
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,7 @@ impl LocalReviewer for RunServices {
                 loop {
                     let current = self.get(run.run_id).await?;
                     match current.state {
-                        RunState::Completed => {
+                        RunState::Completed | RunState::Idle => {
                             return self.read_validated_output(run.run_id).await.map(Some);
                         }
                         RunState::Failed | RunState::RecoveryBlocked => {
@@ -303,11 +303,8 @@ fn pinned_pull_request(
         .map_err(|_| LocalAgentReviewAvailability::PullRequestUnavailable)?;
     let opened = git_engine::open_local_pull_request(repository_path, &id)
         .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?;
-    let record = match opened {
-        OpenLocalPullRequestOutcome::Found(record) => record,
-        OpenLocalPullRequestOutcome::Missing | OpenLocalPullRequestOutcome::Refused(_) => {
-            return Err(LocalAgentReviewAvailability::PullRequestUnavailable);
-        }
+    let OpenLocalPullRequestOutcome::Found(record) = opened else {
+        return Err(LocalAgentReviewAvailability::PullRequestUnavailable);
     };
     if record.revision_oid != expected_revision {
         return Err(LocalAgentReviewAvailability::RevisionChanged);
@@ -373,7 +370,7 @@ pub async fn complete_local_agent_review(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
 ) -> Result<LocalAgentReviewOutcome> {
-    complete_local_agent_review_inner(store, prepared, reviewed, None).await
+    complete_local_agent_review_inner(store, prepared, reviewed, None, None).await
 }
 
 pub async fn complete_local_agent_review_with_repository_scope(
@@ -381,8 +378,9 @@ pub async fn complete_local_agent_review_with_repository_scope(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
     scope: &RepositoryScope,
+    admission: Option<&RepositoryAdmission>,
 ) -> Result<LocalAgentReviewOutcome> {
-    complete_local_agent_review_inner(store, prepared, reviewed, Some(scope)).await
+    complete_local_agent_review_inner(store, prepared, reviewed, Some(scope), admission).await
 }
 
 async fn complete_local_agent_review_inner(
@@ -390,15 +388,13 @@ async fn complete_local_agent_review_inner(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
     scope: Option<&RepositoryScope>,
+    admission: Option<&RepositoryAdmission>,
 ) -> Result<LocalAgentReviewOutcome> {
     let PreparedLocalAgentReview { request, files, run_request } = prepared;
-    let raw = match reviewed {
-        Ok(Some(raw)) => raw,
-        Ok(None) | Err(_) => {
-            return Ok(LocalAgentReviewOutcome::Unavailable(
-                LocalAgentReviewAvailability::RuntimeUnavailable,
-            ));
-        }
+    let Ok(Some(raw)) = reviewed else {
+        return Ok(LocalAgentReviewOutcome::Unavailable(
+            LocalAgentReviewAvailability::RuntimeUnavailable,
+        ));
     };
     let report = match parse_review_output(
         &raw,
@@ -418,7 +414,14 @@ async fn complete_local_agent_review_inner(
     };
     let pinned = match scope {
         Some(scope) => {
-            let admission = scope.admit(Path::new(&request.repository_path))?;
+            let path = Path::new(&request.repository_path);
+            let admission = match admission {
+                Some(admission) if admission.canonical() == path => admission.clone(),
+                Some(_) => {
+                    return Err(Error::RepositoryNotInSession { path: Some(path.to_path_buf()) });
+                }
+                None => scope.admit(path)?,
+            };
             scope.with_valid_admission(&admission, || admission.with_binding(|| Ok(pinned())))?
         }
         None => pinned(),
@@ -462,13 +465,10 @@ pub async fn list_admitted_local_agent_reviews(
     repository_path: &str,
     local_pull_request_id: &str,
 ) -> Result<LocalAgentReviewListOutcome> {
-    let id = match git_engine::LocalPullRequestId::parse(local_pull_request_id) {
-        Ok(id) => id,
-        Err(_) => {
-            return Ok(LocalAgentReviewListOutcome::Unavailable(
-                LocalAgentReviewAvailability::PullRequestUnavailable,
-            ));
-        }
+    let Ok(id) = git_engine::LocalPullRequestId::parse(local_pull_request_id) else {
+        return Ok(LocalAgentReviewListOutcome::Unavailable(
+            LocalAgentReviewAvailability::PullRequestUnavailable,
+        ));
     };
     match git_engine::open_local_pull_request(repository_path, &id) {
         Ok(OpenLocalPullRequestOutcome::Found(_)) => {}
@@ -736,13 +736,10 @@ pub async fn settle_serialized_local_agent_suggestion(
         .await
         .map_err(settlement_lock_error)
         .and_then(|result| result);
-    let _lock = match lock {
-        Ok(lock) => lock,
-        Err(_) => {
-            return Ok(LocalAgentSuggestionOutcome::Unavailable(
-                LocalAgentReviewAvailability::StorageUnavailable,
-            ));
-        }
+    let Ok(_lock) = lock else {
+        return Ok(LocalAgentSuggestionOutcome::Unavailable(
+            LocalAgentReviewAvailability::StorageUnavailable,
+        ));
     };
     settle_admitted_local_agent_suggestion(store, repository_path, request).await
 }
@@ -753,9 +750,9 @@ pub async fn settle_admitted_local_agent_suggestion(
     request: &SettleLocalAgentSuggestionRequest,
 ) -> Result<LocalAgentSuggestionOutcome> {
     let unavailable = LocalAgentSuggestionOutcome::Unavailable;
-    let id = match git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str()) {
-        Ok(id) => id,
-        Err(_) => return Ok(unavailable(LocalAgentReviewAvailability::PullRequestUnavailable)),
+    let Ok(id) = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())
+    else {
+        return Ok(unavailable(LocalAgentReviewAvailability::PullRequestUnavailable));
     };
     let suggestion = match load_local_agent_suggestion(
         store,

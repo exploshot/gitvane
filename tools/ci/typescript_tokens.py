@@ -98,7 +98,7 @@ def tokenize(source):
                 end = quoted_end(source, index, character)
             elif character == '`':
                 end = template_end(source, index)
-            elif character == '/' and tokens and tokens[-1] == '=':
+            elif character == '/' and tokens and tokens[-1] in {'=', '[', ','}:
                 end = regex_end(source, index)
             elif character.isalpha() or character in '_$':
                 end = index + 1

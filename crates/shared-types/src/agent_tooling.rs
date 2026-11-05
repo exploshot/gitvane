@@ -372,7 +372,9 @@ fn credential_key_cut(key: &str) -> Option<usize> {
             unflagged.push_str(token);
         }
     }
-    is_tool_credential_key(&unflagged).then_some(key.len() - key.trim_start().len())
+    is_tool_credential_key(&unflagged)
+        .then_some(key.len() - key.trim_start().len())
+        .or_else(|| credential_flag_cut(key, false))
 }
 
 fn credential_assignment_cut(line: &str) -> Option<usize> {
@@ -392,17 +394,22 @@ fn credential_assignment_cut(line: &str) -> Option<usize> {
     None
 }
 
-fn credential_flag_start(previous: Option<char>, ch: char) -> bool {
-    ch == '-' && previous != Some('-')
+fn credential_flag_start(previous: Option<char>, ch: char, require_boundary: bool) -> bool {
+    ch == '-'
+        && previous != Some('-')
+        && (!require_boundary
+            || previous.is_none_or(|previous| {
+                !previous.is_alphanumeric() && !matches!(previous, '_' | '.' | '/' | '\\')
+            }))
 }
 
-fn credential_flag_cut(line: &str) -> Option<usize> {
+fn credential_flag_cut(line: &str, require_boundary: bool) -> Option<usize> {
     whitespace_tokens(line).find_map(|(offset, token)| {
         let mut previous = None;
         let starts: Vec<usize> = token
             .char_indices()
             .filter(|&(_, ch)| {
-                let start = credential_flag_start(previous, ch);
+                let start = credential_flag_start(previous, ch, require_boundary);
                 previous = Some(ch);
                 start
             })
@@ -418,7 +425,7 @@ fn credential_flag_cut(line: &str) -> Option<usize> {
 }
 
 fn credential_text_cut(line: &str) -> Option<usize> {
-    match (credential_assignment_cut(line), credential_flag_cut(line)) {
+    match (credential_assignment_cut(line), credential_flag_cut(line, true)) {
         (Some(assignment), Some(flag)) => Some(assignment.min(flag)),
         (assignment, flag) => assignment.or(flag),
     }
@@ -517,11 +524,16 @@ impl ToolTextCredentialPrefix {
                 self.pending.clear();
                 self.sensitive = false;
             } else if !self.sensitive && (byte.is_ascii_alphanumeric() || byte == b'-') {
+                if self.pending.len() == capacity
+                    && self.pending.bytes().all(|pending| pending == byte)
+                {
+                    continue;
+                }
                 self.pending.push(char::from(byte));
                 if self.pending.len() > capacity {
                     self.pending.remove(0);
                 }
-                self.sensitive = tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
+                self.sensitive = credential_key_cut(&self.pending).is_some();
             }
         }
     }

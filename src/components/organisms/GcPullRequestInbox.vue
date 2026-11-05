@@ -5,7 +5,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, onScopeDispose, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -19,6 +19,9 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { useIssueHoverScopesStore } from '@/stores/issueHoverScopes'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { relativeShort } from '@/composables/useRelativeTime'
@@ -127,6 +130,22 @@ const inboxRows = computed(() => rows.value)
 const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(
   inboxRows, PR_INBOX_ROW_HEIGHT_PX, PR_INBOX_OVERSCAN_ROWS,
 )
+const issueHover = inject(ISSUE_HOVER_CONTEXT, null)
+const issueScopes = useIssueHoverScopesStore()
+const issueTracker = useIssueTrackerStore()
+const issueRepositoryPaths = computed(() => [...new Set(workspace.tabs.flatMap(tab =>
+  tab.kind === 'repository' && tab.available && tab.repoPath !== null ? [tab.repoPath] : []))])
+const issueLocalPath = computed(() => repository.repoPath !== null && issueRepositoryPaths.value.includes(repository.repoPath)
+  ? repository.repoPath : null)
+const issueScopeIdentity = computed(() => JSON.stringify([workspace.activeTabId, issueRepositoryPaths.value,
+  repository.repoPath, repository.loadGeneration, issueTracker.revision,
+  accounts.value.map(account => [account.connectionId, account.providerAccountId]), providerStore.accountRestorationRevision]))
+watch([visibleItems, localSelected, issueScopeIdentity], () => {
+  if (issueHover === null) return
+  void issueScopes.ensure(localSelected.value ? [] : visibleItems.value,
+    localSelected.value ? issueLocalPath.value : null, issueRepositoryPaths.value, issueScopeIdentity.value, 'pullRequests')
+}, { immediate: true, flush: 'sync' })
+onScopeDispose(() => issueScopes.clear())
 
 const activeFilterChips = computed(() => {
   const fields = filterFields.value
@@ -259,9 +278,9 @@ async function saveFilter(): Promise<void> {
       <GcEmptyState v-else-if="localPullRequests.loaded && localPullRequests.records.length === 0" icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.empty">
         <GcButton :disabled="repository.localBranches.length < LOCAL_PULL_REQUEST_MIN_BRANCHES" :title="repository.localBranches.length < LOCAL_PULL_REQUEST_MIN_BRANCHES ? LOCAL_PULL_REQUEST_COPY.noBranches : undefined" @click="emit('create-local')">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
       </GcEmptyState>
-      <div v-else class="relative flex-1 overflow-y-auto" data-ui="pr-inbox.local-scroll">
+      <div v-else class="relative flex-1 overflow-y-auto" data-ui="pr-inbox.local-scroll" data-issue-prefetch-root>
         <ul><li v-for="record in localPullRequests.records" :key="record.id" :style="{ height: `${PR_INBOX_ROW_HEIGHT_PX}px` }">
-          <GcPullRequestRow :local="record" @open="openLocal(record.id, record.title)" />
+          <GcPullRequestRow :local="record" :issue-scope="issueScopes.local(repository.repoPath)" @open="openLocal(record.id, record.title)" />
         </li></ul>
       </div>
     </template>
@@ -289,7 +308,7 @@ async function saveFilter(): Promise<void> {
     <div v-else-if="rows.length === 0 && (loading || store.initialLoadPending)" />
     <div v-else-if="rows.length === 0 && error !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
-    <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
+    <div v-else ref="containerRef" data-ui="pr-inbox.scroll" data-issue-prefetch-root class="relative flex-1 overflow-y-auto" @scroll="onScroll">
       <ul class="relative" :style="{ height: `${totalHeightPx}px` }">
         <li
           v-for="(row, index) in visibleItems"
@@ -297,7 +316,7 @@ async function saveFilter(): Promise<void> {
           class="absolute inset-x-0"
           :style="{ top: `${(range.first + index) * PR_INBOX_ROW_HEIGHT_PX}px`, height: `${PR_INBOX_ROW_HEIGHT_PX}px` }"
         >
-          <GcPullRequestRow :provider="row" :updated-label="row.pullRequest.providerUpdatedAt === null ? undefined : updatedLabel(row.pullRequest.providerUpdatedAt)" @open="store.openRow(row)" />
+          <GcPullRequestRow :provider="row" :issue-scope="issueScopes.provider(row)" :updated-label="row.pullRequest.providerUpdatedAt === null ? undefined : updatedLabel(row.pullRequest.providerUpdatedAt)" @open="store.openRow(row)" />
         </li>
       </ul>
     </div>

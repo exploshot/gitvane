@@ -37,3 +37,12 @@ it('cancels a stale refresh after its preview request has resolved', async () =>
   expect(cancelled.length).toBeGreaterThan(0)
   expect(cancelled).toEqual([['cancel_issue_tracker_preview', { requestId }]])
 })
+
+it('marks an expired preview lookup as a refresh', async () => {
+  vi.stubGlobal('crypto', { randomUUID: () => 'refresh-preview' })
+  vi.mocked(invoke).mockResolvedValue({ kind: 'notFound', connectionId: 'tracker', issueId: 'NGG-1' })
+  await getIssueTrackerPreview('/repo', 'tracker', 'NGG-1', new AbortController().signal, true)
+  expect(invoke).toHaveBeenCalledWith('get_cancellable_issue_tracker_preview', {
+    repoPath: '/repo', connectionId: 'tracker', issueId: 'NGG-1', requestId: 'refresh-preview', refresh: true,
+  })
+})

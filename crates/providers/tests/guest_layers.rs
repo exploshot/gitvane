@@ -11,20 +11,26 @@ const TEST_HOST: &str = "127.0.0.1:0";
 const SERVER_WAIT: Duration = Duration::from_secs(3);
 const SERVER_POLL: Duration = Duration::from_millis(10);
 
-fn serve_blob(valid_retry: bool) -> (String, std::thread::JoinHandle<Vec<Option<String>>>) {
+fn serve_blob(
+    valid_retry: bool,
+) -> (String, std::sync::mpsc::Sender<()>, std::thread::JoinHandle<Vec<Option<String>>>) {
     let listener = std::net::TcpListener::bind(TEST_HOST).expect("bind");
     listener.set_nonblocking(true).expect("nonblocking");
     let address = listener.local_addr().expect("address");
+    let (finished, completion) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         let mut ranges = Vec::new();
-        let deadline = std::time::Instant::now() + SERVER_WAIT;
-        for attempt in 0..MAX_BLOB_ATTEMPTS {
+        'requests: for attempt in 0..MAX_BLOB_ATTEMPTS {
             let (mut stream, _) = loop {
                 match listener.accept() {
                     Ok(connection) => break connection,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(std::time::Instant::now() < deadline, "request timed out");
-                        std::thread::sleep(SERVER_POLL);
+                        match completion.recv_timeout(SERVER_POLL) {
+                            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                break 'requests;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        }
                     }
                     Err(error) => panic!("accept: {error}"),
                 }
@@ -68,7 +74,7 @@ fn serve_blob(valid_retry: bool) -> (String, std::thread::JoinHandle<Vec<Option<
         }
         ranges
     });
-    (format!("http://{address}/blob"), server)
+    (format!("http://{address}/blob"), finished, server)
 }
 
 fn serve_single_blob(
@@ -114,9 +120,11 @@ async fn resumed_wrong_prefix_retries_once_from_zero() {
         let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
         let staging = cache.staging(&digest).expect("staging");
         std::fs::write(staging.path().join("layer.part"), WRONG_PREFIX).expect("wrong prefix");
-        let (url, server) = serve_blob(valid_retry);
-        let fetcher =
-            GuestLayerFetcher::with_client_builder(Client::builder().no_proxy()).expect("client");
+        let (url, finished, server) = serve_blob(valid_retry);
+        let fetcher = GuestLayerFetcher::with_client_builder(
+            Client::builder().no_proxy().timeout(SERVER_WAIT),
+        )
+        .expect("client");
         let result = fetcher
             .download_blob(
                 &url,
@@ -127,6 +135,7 @@ async fn resumed_wrong_prefix_retries_once_from_zero() {
                 &staging,
             )
             .await;
+        drop(finished);
         let ranges = server.join().expect("server");
         assert!(!ranges.is_empty());
         assert_eq!(ranges.len(), MAX_BLOB_ATTEMPTS);
@@ -140,6 +149,10 @@ async fn resumed_wrong_prefix_retries_once_from_zero() {
                 TEST_BYTES
             );
         } else {
+            assert!(matches!(
+                result,
+                Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+            ));
             assert!(!staging.path().join("layer.squashfs").exists());
             assert!(!staging.path().join("layer.part").exists());
         }

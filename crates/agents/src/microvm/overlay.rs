@@ -21,6 +21,8 @@ use shared_errors::{
 use store::guest_layer_cache::{GUEST_DISK_FILE_MODE, guest_disk_is_read_only};
 use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
+use super::backend::MAX_SCRATCH_BYTES;
+
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const SCRATCH_ALLOCATION_BUFFER_BYTES: usize = 64 * 1024;

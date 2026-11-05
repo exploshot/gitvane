@@ -5,13 +5,17 @@ import GcRadio from '@/components/atoms/GcRadio.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { PROGRAMME_PRESENTATION_COPY as copy, PROGRAMME_QUESTION_STATE_LABELS } from '@/constants/programmePresentation'
-import type { ProgrammeDecision, ProgrammeQuestion } from '@/types/generated/bindings'
+import type { ProgrammeDecision, ProgrammeQuestion, ProgrammeSuggestionResolution } from '@/types/generated/bindings'
 
 const props = defineProps<{ question: ProgrammeQuestion; decision: ProgrammeDecision | null; disabled: boolean }>()
-const emit = defineEmits<{ answer: [questionId: string, optionId: string, note: string | null] }>()
+const emit = defineEmits<{
+  answer: [questionId: string, optionId: string, note: string | null];
+  'resolve-suggestion': [questionId: string, resolution: ProgrammeSuggestionResolution];
+}>()
 const optionId = ref<string | null>(null)
 const note = ref('')
 const editable = computed(() => !props.disabled && props.question.state === 'open')
+const suggested = computed(() => props.question.source === 'agent' && props.question.state === 'suggested')
 watch([
   () => props.question.id,
   () => props.question.contentHash,
@@ -28,10 +32,15 @@ function answer(): void {
   if (!props.question.options.some(option => option.id === optionId.value)) return
   emit('answer', props.question.id, optionId.value, note.value.trim() === '' ? null : note.value)
 }
+
+function resolveSuggestion(resolution: ProgrammeSuggestionResolution): void {
+  if (props.disabled || !suggested.value) return
+  emit('resolve-suggestion', props.question.id, resolution)
+}
 </script>
 
 <template>
-  <fieldset class="programme-question" :disabled="!editable" :data-question-id="question.id" data-ui="programme.question">
+  <fieldset class="programme-question" :disabled="disabled" :data-question-id="question.id" data-ui="programme.question">
     <legend class="text-gc-12 font-semibold text-tx">{{ question.prompt }}</legend>
     <div class="flex flex-wrap gap-gc-6">
       <GcStatusPill tone="neutral" :label="PROGRAMME_QUESTION_STATE_LABELS[question.state]" />
@@ -44,6 +53,10 @@ function answer(): void {
     </label>
     <GcTextarea v-model="note" :aria-label="copy.note" :placeholder="copy.note" :disabled="!editable" surface="sunken" class="programme-question-note" />
     <GcButton v-if="question.state === 'open'" size="sm" variant="primary" :disabled="!editable || optionId === null" data-ui="programme.question-answer" @click="answer">{{ copy.answer }}</GcButton>
+    <div v-if="suggested" class="flex flex-wrap gap-gc-8">
+      <GcButton size="sm" variant="primary" :disabled="disabled" data-ui="programme.suggestion-accept" @click="resolveSuggestion('accept')">{{ copy.acceptSuggestion }}</GcButton>
+      <GcButton size="sm" :disabled="disabled" data-ui="programme.suggestion-dismiss" @click="resolveSuggestion('dismiss')">{{ copy.dismissSuggestion }}</GcButton>
+    </div>
   </fieldset>
 </template>
 

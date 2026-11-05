@@ -1,8 +1,9 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { ProgrammeQuestionDraft } from '@/api/programme'
 import GcProgrammePrPanel from '@/components/organisms/GcProgrammePrPanel.vue'
 import { PROGRAMME_PRESENTATION_COPY as copy } from '@/constants/programmePresentation'
-import { programmeAnalysis } from '@/tests/support/programmeFixtures'
+import { programmeAnalysis, programmePr, programmeQuestion } from '@/tests/support/programmeFixtures'
 import type { ProgrammeSnapshot } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -63,6 +64,85 @@ describe('GcProgrammePrPanel', () => {
     expect(decisions[0]!.text()).toContain('Include migration')
     await wrapper.get('[data-ui="programme.approval.confirm"]').trigger('click')
     expect(wrapper.emitted('approve')).toHaveLength(1)
+  })
+
+  it('creates a manual question with explicit options and recommendation and retains refused drafts', async () => {
+    const wrapper = mountPanel()
+    await wrapper.get('[data-ui="programme.ask-question"]').trigger('click')
+    await wrapper.get('[data-ui="programme.question-prompt"]').setValue(' Which scope? ')
+    const options = wrapper.findAll('[data-ui="programme.question-option"]')
+    expect(options).toHaveLength(2)
+    await options[0]!.setValue(' Core ')
+    await options[1]!.setValue('All')
+    await wrapper.get('[data-ui="programme.question-recommendation"]').setValue('1')
+    await wrapper.get('[data-ui="programme.question-recommendation-note"]').setValue('Include the migration')
+    await wrapper.get('[data-ui="programme.question-required"]').setValue(false)
+    await wrapper.get('[data-ui="programme.question-form"]').trigger('submit')
+    const asks = wrapper.emitted<[ProgrammeQuestionDraft, (saved: boolean) => void]>('ask')!
+    expect(asks).toHaveLength(1)
+    expect(asks[0]![0]).toEqual({ prompt: 'Which scope?', options: ['Core', 'All'], recommendedOptionIndex: 1,
+      recommendationNote: 'Include the migration', required: false })
+    asks[0]![1](false)
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('[data-ui="programme.question-prompt"]').element.value).toBe(' Which scope? ')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="programme.question-form"]').trigger('submit')
+    expect(asks).toHaveLength(2)
+    asks[1]![1](true)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="programme.question-form"]').exists()).toBe(false)
+  })
+
+  it('discards an unsent question draft when navigating to another PR', async () => {
+    const snapshot = programmeAnalysis().snapshot
+    snapshot.prs.push(programmePr({ id: 'pr-2', key: 'CORE-2' }))
+    const wrapper = mountPanel(snapshot)
+    await wrapper.get('[data-ui="programme.ask-question"]').trigger('click')
+    await wrapper.get('[data-ui="programme.question-prompt"]').setValue('Draft for first PR')
+    expect(snapshot.prs).toHaveLength(2)
+    await wrapper.setProps({ pr: snapshot.prs[1]! })
+    expect(wrapper.find('[data-ui="programme.question-form"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="programme.ask-question"]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('[data-ui="programme.question-prompt"]').element.value).toBe('')
+    expect(wrapper.emitted('ask')).toBeUndefined()
+  })
+
+  it.each(['accept', 'dismiss'] as const)('offers an explicit %s action for a suggested agent question', async resolution => {
+    const snapshot = programmeAnalysis().snapshot
+    snapshot.questions = [programmeQuestion({ source: 'agent', ruleId: null, state: 'suggested' })]
+    const wrapper = mountPanel(snapshot)
+    const questions = wrapper.findAll('[data-ui="programme.question"]')
+    expect(questions).toHaveLength(1)
+    expect(questions[0]!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-ui="programme.question-answer"]').exists()).toBe(false)
+    expect(wrapper.get('input[type="radio"]').attributes('disabled')).toBeDefined()
+    await wrapper.get(`[data-ui="programme.suggestion-${resolution}"]`).trigger('click')
+    expect(wrapper.emitted('resolve-suggestion')).toEqual([['question-1', resolution]])
+    expect(wrapper.emitted('answer')).toBeUndefined()
+    const updated = structuredClone(snapshot)
+    updated.questions[0]!.state = resolution === 'accept' ? 'open' : 'withdrawn'
+    await wrapper.setProps({ snapshot: updated })
+    expect(wrapper.find('[data-ui="programme.suggestion-accept"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="programme.question-answer"]').exists()).toBe(resolution === 'accept')
+    expect(wrapper.findAll('[data-ui="programme.question"]')).toHaveLength(resolution === 'accept' ? 1 : 0)
+  })
+
+  it.each(['pending', 'unavailable'] as const)('disables question creation and suggestion decisions when %s', async state => {
+    const snapshot = programmeAnalysis().snapshot
+    snapshot.questions = [programmeQuestion({ source: 'agent', ruleId: null, state: 'suggested' })]
+    if (state === 'unavailable') snapshot.prs[0]!.repositoryState = { kind: 'unavailable', reason: 'missing' }
+    const wrapper = mountPanel(snapshot)
+    if (state === 'pending') await wrapper.setProps({ pending: true })
+    const controls = [wrapper.get('[data-ui="programme.ask-question"]'), wrapper.get('[data-ui="programme.suggestion-accept"]'),
+      wrapper.get('[data-ui="programme.suggestion-dismiss"]')]
+    expect(wrapper.findAll('[data-ui="programme.question"]')).toHaveLength(1)
+    for (const control of controls) {
+      expect(control.attributes('disabled')).toBeDefined()
+      await control.trigger('click')
+    }
+    expect(wrapper.find('[data-ui="programme.question-form"]').exists()).toBe(false)
+    expect(wrapper.emitted('ask')).toBeUndefined()
+    expect(wrapper.emitted('resolve-suggestion')).toBeUndefined()
   })
 
   it('retains an unanswered draft when a refresh keeps the same question', async () => {

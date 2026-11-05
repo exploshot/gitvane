@@ -50,6 +50,7 @@ const WINDOW_CLEAR_END_HELP: &str = "Remove the build window end time";
 const WINDOW_ENABLE_HELP: &str = "Enable the build window";
 const WINDOW_DISABLE_HELP: &str = "Disable the build window";
 const WINDOW_REVISION_HELP: &str = "Expected programme revision, required when updating the window";
+const REPOSITORY_NOT_REGISTERED: &str = "selected repository is not registered";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ProgrammeCommand {
@@ -262,12 +263,32 @@ pub async fn run(command: ProgrammeCommand, global: &crate::GlobalArgs) -> Resul
             Output::new(PROGRAMME_ADD, &analysis, text)
         }
         ProgrammeCommand::List => {
-            let repository_id = global
-                .repo
-                .as_ref()
-                .map(|path| path.to_str().ok_or_else(|| refused(ProgrammeRejection::InvalidState)))
-                .transpose()?;
-            let programmes = programme_actions::list(&store, repository_id)?;
+            let repository_id = match global.repo.as_ref() {
+                Some(path) => {
+                    let root = git_engine::discover_repository_root(path, false)?;
+                    let root =
+                        root.to_str().ok_or_else(|| refused(ProgrammeRejection::InvalidState))?;
+                    let identity = git_engine::repository_identity(root)?;
+                    let identity = identity
+                        .to_str()
+                        .ok_or_else(|| refused(ProgrammeRejection::InvalidState))?;
+                    let repository = store
+                        .find_repository_by_canonical_git_dir(store::LocalDirectoryPath::parse(
+                            identity,
+                        )?)
+                        .await?
+                        .ok_or_else(|| Error::RecordNotFound {
+                            table: store::REPOSITORY_TABLE,
+                            detail: REPOSITORY_NOT_REGISTERED.to_owned(),
+                        })?;
+                    Some(repository.id)
+                }
+                None => None,
+            };
+            let programmes = programme_actions::list(
+                &store,
+                repository_id.as_ref().map(store::RecordId::as_str),
+            )?;
             let text = programmes
                 .iter()
                 .map(|programme| format!("{}\t{}\n", programme.id, programme.title))

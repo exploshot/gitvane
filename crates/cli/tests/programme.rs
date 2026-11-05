@@ -1,6 +1,9 @@
+use crate::common;
+
 use clap::Parser;
 use gitvane_cli::commands::programme::ProgrammeCommand;
 use gitvane_cli::{Cli, Command};
+use store::{LocalDirectoryPath, RecordId, RepositoryRecord, SqlStore};
 
 #[test]
 fn programme_ask_parses_options_and_revision() {
@@ -122,6 +125,104 @@ fn programme_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json
     serde_json::from_slice(&output.stdout).expect("programme JSON")
 }
 
+fn save_repository_programme(store: &SqlStore, title: &str, repository_id: &RecordId) -> String {
+    let mut snapshot = workspace_runtime::programme_actions::create(store, title.to_owned(), 1)
+        .expect("create programme")
+        .snapshot;
+    let programme_id = snapshot.programme.id.clone();
+    snapshot.programme.repository_ids.push(repository_id.as_str().to_owned());
+    snapshot.programme.revision = 2;
+    store::refresh_programme_content_hashes(&mut snapshot).expect("programme hashes");
+    store::save_programme_at_revision(store, snapshot, 1).expect("save programme");
+    programme_id
+}
+
+#[tokio::test]
+async fn programme_list_repo_resolves_registered_repository_from_root_subdirectory_and_worktree() {
+    let owner = common::repository();
+    let unrelated = common::repository();
+    let directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let owner_id = RecordId::generate().expect("owner id");
+    let unrelated_id = RecordId::generate().expect("unrelated id");
+    for (fixture, id) in [(&owner, &owner_id), (&unrelated, &unrelated_id)] {
+        let identity = git_engine::repository_identity(fixture.path.to_str().expect("repo path"))
+            .expect("repository identity");
+        store
+            .upsert_repository(RepositoryRecord {
+                id: id.clone(),
+                canonical_git_dir: LocalDirectoryPath::parse(
+                    identity.to_str().expect("identity path"),
+                )
+                .expect("stored identity"),
+                display_name: "Repository".to_owned(),
+                last_opened_at: 1,
+                pinned_rank: None,
+            })
+            .await
+            .expect("register repository");
+    }
+    let matching_id = save_repository_programme(&store, "Matching", &owner_id);
+    let unrelated_programme_id = save_repository_programme(&store, "Unrelated", &unrelated_id);
+    let subdirectory = owner.path.join("nested");
+    std::fs::create_dir(&subdirectory).expect("nested directory");
+    let head = owner.repo.find_commit(owner.head).expect("head");
+    let branch = owner.repo.branch("programme-linked", &head, false).expect("worktree branch");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let linked = owner.temp.path().join("programme-linked");
+    owner.repo.worktree("programme-linked", &linked, Some(&options)).expect("linked worktree");
+
+    let unfiltered = programme_json(directory.path(), &["list"]);
+    assert_eq!(unfiltered["status"], "success", "{unfiltered}");
+    assert_eq!(unfiltered["result"].as_array().expect("all programmes").len(), 2);
+    for selected in [&owner.path, &subdirectory, &linked] {
+        let listed = programme_json(
+            directory.path(),
+            &["list", "--repo", selected.to_str().expect("selected path")],
+        );
+        assert_eq!(listed["status"], "success", "{listed}");
+        let programmes = listed["result"].as_array().expect("filtered programmes");
+        assert_eq!(programmes.len(), 1, "{listed}");
+        assert_eq!(programmes[0]["id"], matching_id);
+        assert_ne!(programmes[0]["id"], unrelated_programme_id);
+    }
+}
+
+#[test]
+fn programme_list_repo_refuses_unregistered_repository() {
+    let fixture = common::repository();
+    let directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let unrelated_id = RecordId::generate().expect("unrelated id");
+    save_repository_programme(&store, "Unrelated", &unrelated_id);
+    let unfiltered = programme_json(directory.path(), &["list"]);
+    assert_eq!(unfiltered["result"].as_array().expect("all programmes").len(), 1);
+
+    let listed = programme_json(
+        directory.path(),
+        &["list", "--repo", fixture.path.to_str().expect("repository path")],
+    );
+    assert_eq!(listed["status"], "failure", "{listed}");
+    assert_eq!(listed["code"], "record_not_found");
+}
+
+#[test]
+fn programme_list_repo_refuses_unavailable_repository() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let unrelated_id = RecordId::generate().expect("unrelated id");
+    save_repository_programme(&store, "Unrelated", &unrelated_id);
+    let unfiltered = programme_json(directory.path(), &["list"]);
+    assert_eq!(unfiltered["result"].as_array().expect("all programmes").len(), 1);
+    let missing = directory.path().join("missing");
+
+    let listed =
+        programme_json(directory.path(), &["list", "--repo", missing.to_str().expect("path")]);
+    assert_eq!(listed["status"], "failure", "{listed}");
+    assert_eq!(listed["code"], "repository_not_found");
+}
+
 #[test]
 fn programme_cli_json_routes_saved_unavailable_prs_and_rejects_stale_writes() {
     use shared_types::programme::*;
@@ -163,7 +264,7 @@ fn programme_cli_json_routes_saved_unavailable_prs_and_rejects_stale_writes() {
     store::refresh_programme_content_hashes(&mut snapshot).expect("hashes");
     let hash = snapshot.prs[0].content_hash.clone();
     store::save_programme_at_revision(&store, snapshot, 1).expect("save");
-    let listed = programme_json(directory.path(), &["list", "--repo", "missing"]);
+    let listed = programme_json(directory.path(), &["list"]);
     assert_eq!(listed["status"], "success", "{listed}");
     assert_eq!(listed["result"].as_array().expect("programmes").len(), 1);
     let shown = programme_json(directory.path(), &["show", &id]);

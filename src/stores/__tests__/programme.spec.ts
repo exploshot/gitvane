@@ -1,15 +1,16 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { programmeApi } from '@/api/programme'
+import type { ProgrammeQuestionDraft } from '@/api/programme'
 import { useProgrammeStore } from '@/stores/programme'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import { programmeAnalysis } from '@/tests/support/programmeFixtures'
+import { programmeAnalysis, programmeQuestion } from '@/tests/support/programmeFixtures'
 import type { ProgrammeAnalysis } from '@/types/generated/bindings'
 
 vi.mock('@/api/programme', () => ({ programmeApi: {
   list: vi.fn(), show: vi.fn(), answer: vi.fn(), approve: vi.fn(), markRead: vi.fn(), window: vi.fn(), create: vi.fn(),
-  nearby: vi.fn(), addProvider: vi.fn(), createFromStack: vi.fn(),
+  nearby: vi.fn(), addProvider: vi.fn(), createFromStack: vi.fn(), ask: vi.fn(), resolveSuggestion: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -20,6 +21,11 @@ function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(done => { resolve = done })
   return { promise, resolve }
+}
+
+function questionDraft(): ProgrammeQuestionDraft {
+  return { prompt: 'Which scope?', options: ['Core', 'All'], recommendedOptionIndex: 1,
+    recommendationNote: 'Include the migration', required: false }
 }
 
 beforeEach(() => {
@@ -115,6 +121,129 @@ describe('Programme store', () => {
     expect(await store.answer(saved!.snapshot.prs[0]!.id, 'missing', 'option', null)).toBe(false)
     expect(programmeApi.answer).not.toHaveBeenCalled()
     expect(store.analysis).toBe(saved)
+    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+  })
+
+  it('asks for the selected PR at the displayed revision and refreshes the backend question counts', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis!
+    expect(saved.snapshot.prs.length).toBeGreaterThan(0)
+    expect(saved.snapshot.questions).toHaveLength(1)
+    const pr = saved.snapshot.prs[0]!
+    const updated = programmeAnalysis()
+    updated.snapshot.programme.revision++
+    updated.snapshot.questions.push(programmeQuestion({ id: 'manual-question', source: 'manual', ruleId: null }))
+    vi.mocked(programmeApi.show).mockResolvedValueOnce(updated)
+    const saving = store.ask(pr.id, questionDraft())
+    expect(useBackgroundTasksStore().tasks.length).toBeGreaterThan(0)
+    expect(await saving).toBe(true)
+    expect(programmeApi.ask).toHaveBeenCalledOnce()
+    expect(programmeApi.ask).toHaveBeenCalledWith({ ...questionDraft(), programmeId: saved.snapshot.programme.id,
+      prId: pr.id, expectedRevision: saved.snapshot.programme.revision })
+    expect(store.analysis?.snapshot.questions).toHaveLength(2)
+    expect(store.analysis?.snapshot.programme.revision).toBe(updated.snapshot.programme.revision)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+
+  it('serializes question creation and reports a stale refusal only through Message centre', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis!
+    expect(saved.snapshot.prs.length).toBeGreaterThan(0)
+    let refuse!: (reason: unknown) => void
+    vi.mocked(programmeApi.ask).mockReturnValueOnce(new Promise((_, reject) => { refuse = reject }))
+    const saving = store.ask(saved.snapshot.prs[0]!.id, questionDraft())
+    expect(store.pending).toBe(true)
+    expect(useBackgroundTasksStore().tasks.length).toBeGreaterThan(0)
+    expect(await store.ask(saved.snapshot.prs[0]!.id, questionDraft())).toBe(false)
+    expect(programmeApi.ask).toHaveBeenCalledOnce()
+    refuse(new Error('stale question revision'))
+    expect(await saving).toBe(false)
+    expect(store.analysis).toBe(saved)
+    expect(store.pending).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]!.text).toBe('stale question revision')
+  })
+
+  it('refuses question creation for a PR outside the displayed snapshot', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    expect(store.analysis!.snapshot.prs.length).toBeGreaterThan(0)
+    expect(await store.ask('unknown-pr', questionDraft())).toBe(false)
+    expect(programmeApi.ask).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toHaveLength(1)
+  })
+
+  it.each(['accept', 'dismiss'] as const)('resolves a suggestion with %s using its exact revision and question hash', async resolution => {
+    const fixture = programmeAnalysis()
+    fixture.snapshot.programme.agentQuestionsEnabled = true
+    fixture.snapshot.questions = [programmeQuestion({ source: 'agent', ruleId: null, state: 'suggested' })]
+    vi.mocked(programmeApi.show).mockResolvedValueOnce(fixture)
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis!
+    expect(saved.snapshot.questions).toHaveLength(1)
+    const question = saved.snapshot.questions[0]!
+    const updated = structuredClone(fixture)
+    updated.snapshot.programme.revision++
+    updated.snapshot.questions[0]!.state = resolution === 'accept' ? 'open' : 'withdrawn'
+    vi.mocked(programmeApi.show).mockResolvedValueOnce(updated)
+    expect(await store.resolveSuggestion(question.prId!, question.id, resolution)).toBe(true)
+    expect(programmeApi.resolveSuggestion).toHaveBeenCalledOnce()
+    expect(programmeApi.resolveSuggestion).toHaveBeenCalledWith({ resolution, transition: {
+      programmeId: saved.snapshot.programme.id, prId: question.prId, questionId: question.id,
+      expectedRevision: saved.snapshot.programme.revision, expectedQuestionHash: question.contentHash,
+    } })
+    const questions = store.analysis!.snapshot.questions
+    expect(questions).toHaveLength(1)
+    expect(questions[0]!.state).toBe(resolution === 'accept' ? 'open' : 'withdrawn')
+    expect(questions.filter(item => item.state === 'open')).toHaveLength(resolution === 'accept' ? 1 : 0)
+    expect(store.analysis?.snapshot.programme.revision).toBe(updated.snapshot.programme.revision)
+  })
+
+  it('preserves a suggestion on refusal and prevents duplicate decisions while pending', async () => {
+    const fixture = programmeAnalysis()
+    fixture.snapshot.questions = [programmeQuestion({ source: 'agent', ruleId: null, state: 'suggested' })]
+    vi.mocked(programmeApi.show).mockResolvedValueOnce(fixture)
+    const store = useProgrammeStore()
+    await store.initialize()
+    const saved = store.analysis!
+    expect(saved.snapshot.questions).toHaveLength(1)
+    const question = saved.snapshot.questions[0]!
+    let refuse!: (reason: unknown) => void
+    vi.mocked(programmeApi.resolveSuggestion).mockReturnValueOnce(new Promise((_, reject) => { refuse = reject }))
+    const saving = store.resolveSuggestion(question.prId!, question.id, 'accept')
+    expect(store.pending).toBe(true)
+    expect(useBackgroundTasksStore().tasks.length).toBeGreaterThan(0)
+    expect(await store.resolveSuggestion(question.prId!, question.id, 'dismiss')).toBe(false)
+    expect(programmeApi.resolveSuggestion).toHaveBeenCalledOnce()
+    refuse(new Error('stale suggestion hash'))
+    expect(await saving).toBe(false)
+    expect(store.analysis).toBe(saved)
+    expect(saved.snapshot.questions[0]!.state).toBe('suggested')
+    expect(store.pending).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]!.text).toBe('stale suggestion hash')
+  })
+
+  it('refuses non-suggestions and questions owned by another PR without calling IPC', async () => {
+    const store = useProgrammeStore()
+    await store.initialize()
+    const snapshot = store.analysis!.snapshot
+    expect(snapshot.questions).toHaveLength(1)
+    expect(snapshot.prs.length).toBeGreaterThan(0)
+    const question = snapshot.questions[0]!
+    expect(await store.resolveSuggestion(question.prId!, question.id, 'accept')).toBe(false)
+    question.source = 'agent'
+    question.state = 'suggested'
+    question.prId = 'different-pr'
+    expect(await store.resolveSuggestion(snapshot.prs[0]!.id, question.id, 'accept')).toBe(false)
+    expect(programmeApi.resolveSuggestion).not.toHaveBeenCalled()
     expect(useMessagesStore().items.length).toBeGreaterThan(0)
   })
 

@@ -1,6 +1,8 @@
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
-import type { IpcError, ProgrammeAnswerRequest, ProgrammeBuildWindow, ProviderPrIdentity, Result } from '@/types/generated/bindings'
+import type { IpcError, ProgrammeAnswerRequest, ProgrammeAskRequest, ProgrammeBuildWindow, ProgrammeSuggestionResolutionRequest, ProviderPrIdentity, Result } from '@/types/generated/bindings'
+
+export type ProgrammeQuestionDraft = Omit<ProgrammeAskRequest, 'programmeId' | 'prId' | 'expectedRevision'>
 
 async function result<T>(request: Promise<Result<T, IpcError>>): Promise<T> {
   const response = await request
@@ -12,6 +14,8 @@ export const programmeApi = {
   list: () => result(commands.programmeList(null)),
   show: (id: string) => result(commands.programmeShow(id, null)),
   answer: (request: ProgrammeAnswerRequest) => result(commands.programmeAnswer(request)),
+  ask: (request: ProgrammeAskRequest) => result(commands.programmeAsk(request)),
+  resolveSuggestion: (request: ProgrammeSuggestionResolutionRequest) => result(commands.programmeResolveSuggestion(request)),
   approve: (id: string, prId: string, revision: number, hash: string) =>
     result(commands.programmeApprove(id, prId, revision, hash)),
   markRead: (id: string, prId: string, revision: number, hash: string) =>

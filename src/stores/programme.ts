@@ -1,11 +1,12 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { programmeApi } from '@/api/programme'
+import type { ProgrammeQuestionDraft } from '@/api/programme'
 import { PROGRAMME_COPY as copy } from '@/constants/programme'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { errorMessage } from '@/utils/ipcError'
-import type { Programme, ProgrammeAnalysis, ProgrammeBuildWindow, ProgrammePr, ProviderPrIdentity } from '@/types/generated/bindings'
+import type { Programme, ProgrammeAnalysis, ProgrammeBuildWindow, ProgrammePr, ProgrammeSuggestionResolution, ProviderPrIdentity } from '@/types/generated/bindings'
 
 export const useProgrammeStore = defineStore('programme', () => {
   const programmes = ref<Programme[]>([])
@@ -184,6 +185,28 @@ export const useProgrammeStore = defineStore('programme', () => {
     })
   }
 
+  function ask(prId: string, draft: ProgrammeQuestionDraft): Promise<boolean> {
+    return mutate(async value => {
+      requirePr(value, prId)
+      await programmeApi.ask({ ...draft, programmeId: value.snapshot.programme.id, prId,
+        expectedRevision: value.snapshot.programme.revision })
+      return programmeApi.show(value.snapshot.programme.id)
+    })
+  }
+
+  function resolveSuggestion(prId: string, questionId: string, resolution: ProgrammeSuggestionResolution): Promise<boolean> {
+    return mutate(async value => {
+      requirePr(value, prId)
+      const question = value.snapshot.questions.find(item => item.id === questionId && item.prId === prId)
+      if (question === undefined || question.source !== 'agent' || question.state !== 'suggested') throw new Error(copy.invalidQuestion)
+      await programmeApi.resolveSuggestion({ resolution, transition: {
+        programmeId: value.snapshot.programme.id, prId, questionId,
+        expectedRevision: value.snapshot.programme.revision, expectedQuestionHash: question.contentHash,
+      } })
+      return programmeApi.show(value.snapshot.programme.id)
+    })
+  }
+
   function approve(prId: string): Promise<boolean> {
     return mutate(value => programmeApi.approve(value.snapshot.programme.id, prId,
       value.snapshot.programme.revision, requirePr(value, prId).contentHash))
@@ -249,5 +272,6 @@ export const useProgrammeStore = defineStore('programme', () => {
   }
 
   return { programmes, analysis, selectedId, selectedPrId, selectedPr, previousKey, nextKey, loading, listing,
-    pending, loaded, nearby, nearbyLoading, nearbyLoaded, initialize, select, load, openPr, answer, approve, markRead, saveWindow, create, addProvider, report }
+    pending, loaded, nearby, nearbyLoading, nearbyLoaded, initialize, select, load, openPr, answer, ask, resolveSuggestion,
+    approve, markRead, saveWindow, create, addProvider, report }
 })

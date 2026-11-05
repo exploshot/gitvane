@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import type { ProgrammeQuestionDraft } from '@/api/programme'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcProgrammeReadMark from '@/components/atoms/GcProgrammeReadMark.vue'
@@ -7,6 +8,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcProgrammeQuestion from '@/components/molecules/GcProgrammeQuestion.vue'
+import GcProgrammeQuestionForm from '@/components/molecules/GcProgrammeQuestionForm.vue'
 import GcProgrammeVerifyCheck from '@/components/molecules/GcProgrammeVerifyCheck.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { useFocusTrap } from '@/composables/useFocusTrap'
@@ -15,7 +17,7 @@ import {
   PROGRAMME_PRESENTATION_COPY as copy, PROGRAMME_STATUS_PRESENTATION, programmeCurrentDecision,
   programmeGroupLabel, programmeOpenQuestionCount, programmeReadState,
 } from '@/constants/programmePresentation'
-import type { ProgrammePr, ProgrammeSnapshot } from '@/types/generated/bindings'
+import type { ProgrammePr, ProgrammeSnapshot, ProgrammeSuggestionResolution } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   pr: ProgrammePr; snapshot: ProgrammeSnapshot; previousKey: string | null; nextKey: string | null; pending: boolean;
@@ -25,6 +27,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   close: []; previous: []; next: []; 'mark-read': []; approve: [];
   answer: [questionId: string, optionId: string, note: string | null];
+  ask: [draft: ProgrammeQuestionDraft, complete: (saved: boolean) => void];
+  'resolve-suggestion': [questionId: string, resolution: ProgrammeSuggestionResolution];
 }>()
 const panel = ref<HTMLElement | null>(null)
 const active = ref(true)
@@ -113,7 +117,10 @@ async function requestApproval(): Promise<void> {
       <section class="programme-panel-section">
         <GcSectionHeader :title="copy.questions" variant="eyebrow" :count="programmeOpenQuestionCount(snapshot, pr.id)" />
         <GcEmptyState v-if="questions.length === 0" icon="messageSquare" :line="copy.noQuestions" />
-        <GcProgrammeQuestion v-for="item in questions" :key="item.question.id" :question="item.question" :decision="item.decision" :disabled="pending || unavailable" @answer="(questionId, optionId, note) => emit('answer', questionId, optionId, note)" />
+        <GcProgrammeQuestion v-for="item in questions" :key="item.question.id" :question="item.question" :decision="item.decision" :disabled="pending || unavailable"
+          @answer="(questionId, optionId, note) => emit('answer', questionId, optionId, note)"
+          @resolve-suggestion="(questionId, resolution) => emit('resolve-suggestion', questionId, resolution)" />
+        <GcProgrammeQuestionForm :key="pr.id" :disabled="pending || unavailable" @ask="(draft, complete) => emit('ask', draft, complete)" />
       </section>
       <section v-if="confirmingApproval" ref="approvalSummary" tabindex="-1" class="programme-panel-section programme-approval" data-ui="programme.approval-summary">
         <GcSectionHeader :title="copy.confirmApproval" variant="panel" />

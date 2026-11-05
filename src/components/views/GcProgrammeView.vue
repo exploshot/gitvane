@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import type { ProgrammeQuestionDraft } from '@/api/programme'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -16,6 +17,7 @@ import { useProgrammeStore } from '@/stores/programme'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import type { ProgrammeSuggestionResolution } from '@/types/generated/bindings'
 
 const store = useProgrammeStore()
 const repository = useRepositoryStore()
@@ -57,6 +59,12 @@ async function createFromStack(): Promise<void> {
 }
 function answer(questionId: string, optionId: string, note: string | null): void {
   if (store.selectedPrId !== null) void store.answer(store.selectedPrId, questionId, optionId, note)
+}
+async function ask(draft: ProgrammeQuestionDraft, complete: (saved: boolean) => void): Promise<void> {
+  complete(store.selectedPrId !== null && await store.ask(store.selectedPrId, draft))
+}
+function resolveSuggestion(questionId: string, resolution: ProgrammeSuggestionResolution): void {
+  if (store.selectedPrId !== null) void store.resolveSuggestion(store.selectedPrId, questionId, resolution)
 }
 function markRead(): void {
   if (store.selectedPrId !== null) void store.markRead(store.selectedPrId)
@@ -103,6 +111,7 @@ function approve(): void {
           :previous-key="store.previousKey" :next-key="store.nextKey" :pending="store.pending" :approval-eligible="approvalEligible"
           @close="store.selectedPrId = null" @previous="store.previousKey !== null && store.openPr(store.previousKey)"
           @next="store.nextKey !== null && store.openPr(store.nextKey)" @answer="answer"
+          @ask="ask" @resolve-suggestion="resolveSuggestion"
           @mark-read="markRead" @approve="approve" />
       </div>
     </template>

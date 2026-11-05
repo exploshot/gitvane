@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
-    BranchRemovalRejection, Error, HistoryIndexRetry, PreviewSourceUnavailableReason,
-    StashMutationRefusal, SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal,
-    SubtreeTrailerRejection,
+    AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
+    AgentStreamRejection, AgentToolingRejection, BranchRemovalRejection, Error, HistoryIndexRetry,
+    PreviewSourceUnavailableReason, StashMutationRefusal, SubmoduleRemovalRefusal,
+    SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
 
 #[test]
@@ -22,6 +22,27 @@ fn missing_builder_pin_maps_to_typed_ipc_unavailable() {
 }
 
 #[test]
+fn host_rejection_keeps_its_ipc_code_and_typed_cause() {
+    let cause = Box::new(shared_errors::HostFailureCause::new(
+        shared_errors::HostOperation::Scan,
+        shared_errors::MicroVmStage::ShareRevalidation,
+        shared_errors::HostPredicate::SameIdentity,
+    ));
+    let error = Error::MicroVmHostRejected { cause: cause.clone() };
+    let borrowed = IpcError::from(&error);
+    let owned = IpcError::from(error);
+    assert_eq!(borrowed, owned);
+    assert_eq!(owned.code, IpcErrorCode::MicroVmHostRejected);
+    let wire = serde_json::to_value(owned.code).unwrap();
+    assert_eq!(wire.as_str(), Some("microvm_host_rejected"));
+    assert_eq!(serde_json::from_value::<IpcErrorCode>(wire).unwrap(), owned.code);
+    assert!(matches!(
+        owned.into_shared_error(),
+        Error::MicroVmHostRejected { cause: restored } if restored == cause
+    ));
+}
+
+#[test]
 fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
     let failure = Error::MicroVmRefused {
         stage: shared_errors::MicroVmStage::Artifact,
@@ -33,10 +54,73 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
     assert_eq!(ipc.code, IpcErrorCode::MicroVmUserLayerBaseIncompatible);
 }
 
+#[test]
+fn stale_programme_revision_keeps_a_typed_conflict_code() {
+    let failure = Error::ProgrammeRevisionStale {
+        programme_id: "programme".to_owned(),
+        expected_revision: Some(1),
+        actual_revision: Some(2),
+    };
+    assert_eq!(failure.code(), "programme_revision_stale");
+    assert_eq!(failure.class(), shared_errors::ErrorClass::Conflict);
+    let ipc = IpcError::from(failure);
+    assert_eq!(ipc.code, IpcErrorCode::ProgrammeRevisionStale);
+}
+
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 31;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 32;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
+const MERGE_CLEANUP_PATH: &str = "/fixture/merge-cleanup-journal.json";
+const MERGE_CLEANUP_VALIDATION_CHECK: &str = "journal version";
+const MERGE_CLEANUP_RECOVERY_CHECK: &str = "read journal";
+const EXPECTED_MERGE_CLEANUP_ERROR_CODE_COUNT: usize = 2;
+
+#[test]
+fn merge_cleanup_errors_keep_distinct_ipc_codes_diagnostics_and_sources() {
+    let validation = Error::MergeCleanupValidation {
+        path: PathBuf::from(MERGE_CLEANUP_PATH),
+        check: MERGE_CLEANUP_VALIDATION_CHECK,
+    };
+    let recovery = Error::MergeCleanupRecovery {
+        path: PathBuf::from(MERGE_CLEANUP_PATH),
+        check: MERGE_CLEANUP_RECOVERY_CHECK,
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, validation.clone()).into(),
+    };
+    let cases = [
+        (validation, IpcErrorCode::MergeCleanupValidation),
+        (recovery, IpcErrorCode::MergeCleanupRecovery),
+    ];
+    let population =
+        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("merge_cleanup_")).count();
+    assert!(population >= EXPECTED_MERGE_CLEANUP_ERROR_CODE_COUNT);
+    assert_eq!(cases.len(), population);
+    for (error, expected) in cases {
+        let borrowed = IpcError::from(&error);
+        let owned = IpcError::from(error.clone());
+        assert_eq!(borrowed, owned);
+        assert_eq!(owned.code, expected);
+        assert_eq!(owned.message, error.to_string());
+        assert!(owned.message.contains(MERGE_CLEANUP_PATH));
+        assert!(owned.message.contains(MERGE_CLEANUP_VALIDATION_CHECK));
+        assert_eq!(error.class(), shared_errors::ErrorClass::Refused);
+        let wire = serde_json::to_value(owned.code).unwrap();
+        assert_eq!(wire.as_str(), Some(error.code()));
+        assert_eq!(serde_json::from_value::<IpcErrorCode>(wire).unwrap(), expected);
+        let restored = owned.into_shared_error();
+        assert_eq!(restored.code(), error.code());
+        assert_eq!(restored.to_string(), error.to_string());
+        if let Error::MergeCleanupRecovery { source, .. } = restored {
+            let cause = std::error::Error::source(&source).expect("typed validation cause");
+            assert!(matches!(
+                cause.downcast_ref::<Error>(),
+                Some(Error::MergeCleanupValidation { path, check })
+                    if path == &PathBuf::from(MERGE_CLEANUP_PATH)
+                        && *check == MERGE_CLEANUP_VALIDATION_CHECK
+            ));
+        }
+    }
+}
 
 #[test]
 fn live_remote_errors_map_to_typed_ipc_families() {
@@ -228,6 +312,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         ),
         (AgentRunError::RunnerLost { run_id: "run".into() }, IpcErrorCode::AgentRunRunnerLost),
         (
+            AgentRunError::RunFailed { run_id: "run".into(), failure: "runnerFailed".into() },
+            IpcErrorCode::AgentRunFailed,
+        ),
+        (
             AgentRunError::InputUnavailable { run_id: "run".into() },
             IpcErrorCode::AgentRunInputUnavailable,
         ),
@@ -241,7 +329,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         ),
         (AgentRunError::NoOutput { run_id: "run".into() }, IpcErrorCode::AgentRunNoOutput),
         (
-            AgentRunError::OutputInvalid { run_id: "run".into() },
+            AgentRunError::OutputInvalid {
+                run_id: "run".into(),
+                cause: Box::new(AgentRunOutputInvalidCause::TextBudget),
+            },
             IpcErrorCode::AgentRunOutputInvalid,
         ),
         (AgentRunError::OutputUnread { run_id: "run".into() }, IpcErrorCode::AgentRunOutputUnread),
@@ -320,7 +411,10 @@ fn agent_tooling_errors_keep_distinct_ipc_codes_and_refusals() {
         (AgentToolingRejection::ModelUnavailable, IpcErrorCode::AgentToolingModelUnavailable),
         (AgentToolingRejection::LimitExceeded, IpcErrorCode::AgentToolingLimitExceeded),
         (AgentToolingRejection::ProtocolRejected, IpcErrorCode::AgentToolingProtocolRejected),
-        (AgentToolingRejection::StreamRejected, IpcErrorCode::AgentToolingStreamRejected),
+        (
+            AgentToolingRejection::StreamRejected { cause: AgentStreamRejection::RecordNotJson },
+            IpcErrorCode::AgentToolingStreamRejected,
+        ),
         (
             AgentToolingRejection::ServerActivationRejected,
             IpcErrorCode::AgentToolingServerActivationRejected,
@@ -504,4 +598,34 @@ fn advisory_corpus_sync_busy_keeps_distinct_ipc_code() {
     assert_eq!(ipc.code, IpcErrorCode::AdvisoryCorpusSyncBusy);
     assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
     assert_eq!(error.class(), shared_errors::ErrorClass::Busy);
+}
+
+#[test]
+fn stale_hunk_selection_keeps_a_distinct_ipc_code_and_conflict_class() {
+    let error = Error::StaleHunkSelection;
+    let ipc = IpcError::from(&error);
+    assert_eq!(ipc.code, IpcErrorCode::StaleHunkSelection);
+    assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
+    assert_eq!(error.code(), "stale_hunk_selection");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Conflict);
+}
+
+#[test]
+fn daemon_database_incompatibility_keeps_migration_category_and_remedy() {
+    let error = Error::DaemonDatabaseNewer {
+        client_version: "gv-new".to_owned(),
+        daemon_version: "daemon-old".to_owned(),
+        version_found: 126,
+        version_expected: 125,
+    };
+    let message = error.to_string();
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::Migration);
+    assert_eq!(ipc.message, message);
+    assert!(ipc.message.contains("gv/client gv-new; daemon daemon-old"));
+    assert!(ipc.message.contains("database schema 126; supported schema 125"));
+    assert!(
+        ipc.message
+            .contains("Drain active work; deploy compatible gv + gitvane-daemon; restart daemon")
+    );
 }

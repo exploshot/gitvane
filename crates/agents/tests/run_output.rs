@@ -4,11 +4,13 @@ mod session_event_sequence;
 use agents::microvm::protocol::{
     FrameLimits, GuestChannel, GuestFrame, HOST_NONCE_BYTES, StdioChannel,
 };
+use agents::microvm::task_protocol::{GuestTaskProtocol, MAX_OUTPUT_BYTES};
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseResult, LeaseService,
-    MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunLaunch, RunStartFence,
-    RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    MAX_WORKER_OUTPUT_UPDATES, MIN_WORKER_OUTPUT_UPDATES, MicroVmBackendHandle,
+    RepositoryLeaseFence, RunContext, RunHandle, RunLaunch, RunStartFence, RunnerControlFrame,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport, SystemLeaseClock,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, process_identity_json_for_test,
 };
 use diesel::prelude::*;
@@ -26,7 +28,7 @@ use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MAX_SESSION_EVENT_BYTES, SessionEvent,
     TeardownReport,
 };
-use shared_types::remote_workers::WorkerOutcome;
+use shared_types::remote_workers::{MAX_WORKER_OUTPUT_CHUNK_BYTES, WorkerOutcome};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -821,7 +823,7 @@ async fn empty_frame_limit_evidence_reaches_run_output() {
         stream.recv().await,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol
+            reason: MicroVmRefusal::GuestStreamClosed
         })
     ));
 }
@@ -954,5 +956,112 @@ async fn denial_queued_after_empty_poll_precedes_terminal_status() {
         Some(RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
             GuestExit::Code { code: EXIT_CODE }
         ))))
+    );
+}
+
+const COALESCED_RUN_BYTE: u8 = 21;
+const TRUNCATED_RUN_BYTE: u8 = 22;
+const GUEST_OUTPUT_STREAMS: usize = 2;
+const GUEST_STDOUT_KIND: u8 = 1;
+const GUEST_STDERR_KIND: u8 = 2;
+const GUEST_TRUNCATED_KIND: u8 = 4;
+const GUEST_EXIT_FRAME: [u8; 6] = [3, 0, 0, 0, 0, 0];
+const SMALL_GUEST_FRAME_BYTES: usize = 1;
+const GUEST_OVERFLOW_BYTES: u64 = 1;
+
+#[derive(Default)]
+struct ObservedOutput {
+    frames: usize,
+    bytes: usize,
+    controls: Vec<RunnerControlFrame>,
+}
+
+fn guest_output_frame(kind: u8, length: usize) -> Vec<u8> {
+    let mut frame = vec![kind];
+    frame.resize(length + 1, b'x');
+    frame
+}
+
+fn coalesced_guest_frames() -> Vec<Vec<u8>> {
+    let chunks = MAX_OUTPUT_BYTES / MAX_WORKER_OUTPUT_CHUNK_BYTES;
+    let frame_limit = MAX_WORKER_OUTPUT_UPDATES - (MIN_WORKER_OUTPUT_UPDATES - 1);
+    let small = frame_limit - (chunks - 1) - GUEST_OUTPUT_STREAMS;
+    let tail =
+        MAX_WORKER_OUTPUT_CHUNK_BYTES - small * SMALL_GUEST_FRAME_BYTES - SMALL_GUEST_FRAME_BYTES;
+    let mut frames = Vec::new();
+    frames
+        .extend((0..small).map(|_| guest_output_frame(GUEST_STDOUT_KIND, SMALL_GUEST_FRAME_BYTES)));
+    frames.extend(
+        (1..chunks).map(|_| guest_output_frame(GUEST_STDOUT_KIND, MAX_WORKER_OUTPUT_CHUNK_BYTES)),
+    );
+    frames.push(guest_output_frame(GUEST_STDOUT_KIND, tail));
+    frames.push(guest_output_frame(GUEST_STDERR_KIND, SMALL_GUEST_FRAME_BYTES));
+    frames
+}
+
+fn decoded_guest_events(frames: &[Vec<u8>]) -> Vec<SessionEvent> {
+    let mut protocol =
+        GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES).expect("output updates");
+    frames.iter().map(|frame| protocol.decode_event(frame).expect("guest frame").0).collect()
+}
+
+async fn observe_guest_run(id: u8, events: Vec<SessionEvent>) -> ObservedOutput {
+    let (handle, sender) = fake_handle(id);
+    let feeder = tokio::spawn(async move {
+        for event in events {
+            sender.send(event).await.expect("send guest event");
+        }
+    });
+    let mut stream = handle.take_output().await.expect("take output");
+    let mut observed = ObservedOutput::default();
+    loop {
+        match stream.recv().await.expect("guest output") {
+            Some(RunnerOutputFrame::Stdout(bytes) | RunnerOutputFrame::Stderr(bytes)) => {
+                observed.frames += 1;
+                observed.bytes += bytes.as_slice().len();
+            }
+            Some(RunnerOutputFrame::Control(control)) => observed.controls.push(control),
+            Some(RunnerOutputFrame::Terminal(liveness)) => {
+                assert_eq!(
+                    liveness,
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                        code: EXIT_CODE
+                    }))
+                );
+                break;
+            }
+            None => panic!("guest output closed before its terminal frame"),
+        }
+    }
+    feeder.await.expect("guest feeder");
+    observed
+}
+
+#[tokio::test]
+async fn coalesced_guest_output_under_the_byte_cap_reaches_exit_without_truncation() {
+    let mut frames = coalesced_guest_frames();
+    let output_frames = frames.len();
+    assert!(output_frames > MAX_WORKER_OUTPUT_UPDATES - MIN_WORKER_OUTPUT_UPDATES);
+    frames.push(GUEST_EXIT_FRAME.to_vec());
+    let observed = observe_guest_run(COALESCED_RUN_BYTE, decoded_guest_events(&frames)).await;
+    assert_eq!(observed.frames, output_frames);
+    assert_eq!(observed.bytes, MAX_OUTPUT_BYTES);
+    assert!(observed.controls.is_empty());
+}
+
+#[tokio::test]
+async fn guest_output_over_the_byte_cap_reports_truncation_before_exit() {
+    let mut frames = coalesced_guest_frames();
+    let output_frames = frames.len();
+    let mut truncation = vec![GUEST_TRUNCATED_KIND];
+    truncation.extend_from_slice(&GUEST_OVERFLOW_BYTES.to_be_bytes());
+    frames.push(truncation);
+    frames.push(GUEST_EXIT_FRAME.to_vec());
+    let observed = observe_guest_run(TRUNCATED_RUN_BYTE, decoded_guest_events(&frames)).await;
+    assert_eq!(observed.frames, output_frames);
+    assert_eq!(observed.bytes, MAX_OUTPUT_BYTES);
+    assert_eq!(
+        observed.controls,
+        vec![RunnerControlFrame::OutputTruncated { dropped_bytes: GUEST_OVERFLOW_BYTES }]
     );
 }

@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    FlowRejection, HistoryIndexRetry, JobCancellationCause, PullRequestStartRejection,
-    RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
+    FlowRejection, HistoryIndexRetry, JobCancellationCause, ProgrammeRejection,
+    PullRequestStartRejection, RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
 };
 
 const EXPECTED_CLASS_COUNT: usize = 9;
@@ -169,6 +169,22 @@ fn stale_preview_proposal_has_a_distinct_conflict_code() {
     assert_eq!(error.class(), ErrorClass::Conflict);
 }
 
+const FLOW_AGENT_RUN_ID: &str = "091143ba42f83e15521072c6cd6f0f53";
+const FLOW_AGENT_RUN_FAILURE: &str = "sessionUnavailable";
+
+#[test]
+fn flow_agent_run_failure_names_the_run_and_its_failure_code() {
+    let error = Error::Flow {
+        reason: FlowRejection::AgentRunFailed {
+            run_id: FLOW_AGENT_RUN_ID.to_owned(),
+            failure: FLOW_AGENT_RUN_FAILURE.to_owned(),
+        },
+    };
+    let rendered = error.to_string();
+    assert!(rendered.contains(FLOW_AGENT_RUN_ID));
+    assert!(rendered.contains(FLOW_AGENT_RUN_FAILURE));
+}
+
 #[test]
 fn flow_execution_failures_have_typed_codes_and_classes() {
     let cases = [
@@ -181,6 +197,14 @@ fn flow_execution_failures_have_typed_codes_and_classes() {
             "flow_execution_unavailable",
             ErrorClass::Unavailable,
         ),
+        (
+            FlowRejection::AgentRunFailed {
+                run_id: FLOW_AGENT_RUN_ID.to_owned(),
+                failure: FLOW_AGENT_RUN_FAILURE.to_owned(),
+            },
+            "flow_agent_run_failed",
+            ErrorClass::Unavailable,
+        ),
     ];
     let flow_code_population = ERROR_CODES.iter().filter(|code| code.starts_with("flow_")).count();
     assert!(flow_code_population >= cases.len());
@@ -188,6 +212,143 @@ fn flow_execution_failures_have_typed_codes_and_classes() {
         let error = Error::Flow { reason };
         assert_eq!(error.code(), code);
         assert_eq!(error.class(), class);
+    }
+}
+
+#[test]
+fn programme_rejections_have_distinct_registered_codes_and_classes() {
+    let cases = [
+        (
+            ProgrammeRejection::InvalidDependency,
+            "programme_invalid_dependency",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::DependencyCycle,
+            "programme_dependency_cycle",
+            ErrorClass::InvalidInput,
+        ),
+        (ProgrammeRejection::NotFound, "programme_not_found", ErrorClass::NotFound),
+        (
+            ProgrammeRejection::DuplicatePr { pr_id: "pr".into() },
+            "programme_duplicate_pr",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::DuplicateGroup { group_id: "group".into() },
+            "programme_duplicate_group",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::UnknownGroup { pr_id: "pr".into(), group_id: "group".into() },
+            "programme_unknown_group",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::UnknownEndpoint { pr_id: "pr".into() },
+            "programme_unknown_endpoint",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::SelfEdge { pr_id: "pr".into() },
+            "programme_self_edge",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::DuplicateDependencyId { edge_id: "edge".into() },
+            "programme_duplicate_dependency_id",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::CrossRepositoryStack,
+            "programme_cross_repository_stack",
+            ErrorClass::Refused,
+        ),
+        (
+            ProgrammeRejection::InvalidStackRelation {
+                from_pr_id: "a".into(),
+                to_pr_id: "b".into(),
+            },
+            "programme_invalid_stack_relation",
+            ErrorClass::Refused,
+        ),
+        (
+            ProgrammeRejection::UnknownWorkContext { pr_id: "pr".into() },
+            "programme_unknown_work_context",
+            ErrorClass::NotFound,
+        ),
+        (
+            ProgrammeRejection::InvalidEstimatedMinutes { pr_id: "pr".into() },
+            "programme_invalid_estimated_minutes",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            ProgrammeRejection::CriticalPathOverflow,
+            "programme_critical_path_overflow",
+            ErrorClass::InvalidInput,
+        ),
+        (ProgrammeRejection::PullRequestNotFound, "programme_pr_not_found", ErrorClass::NotFound),
+        (
+            ProgrammeRejection::AmbiguousPullRequestKey,
+            "programme_pr_key_ambiguous",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::QuestionNotFound,
+            "programme_question_not_found",
+            ErrorClass::NotFound,
+        ),
+        (
+            ProgrammeRejection::StaleQuestionHash,
+            "programme_stale_question_hash",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::InvalidQuestion,
+            "programme_invalid_question",
+            ErrorClass::InvalidInput,
+        ),
+        (ProgrammeRejection::InvalidOption, "programme_invalid_option", ErrorClass::InvalidInput),
+        (ProgrammeRejection::InvalidState, "programme_invalid_state", ErrorClass::Conflict),
+        (
+            ProgrammeRejection::AgentSuggestionsDisabled,
+            "programme_agent_suggestions_disabled",
+            ErrorClass::Refused,
+        ),
+        (
+            ProgrammeRejection::DuplicateQuestion,
+            "programme_duplicate_question",
+            ErrorClass::Conflict,
+        ),
+        (
+            ProgrammeRejection::RandomUnavailable,
+            "programme_random_unavailable",
+            ErrorClass::Unavailable,
+        ),
+        (ProgrammeRejection::InvalidClock, "programme_invalid_clock", ErrorClass::InvalidInput),
+    ];
+    let cases: Vec<_> = cases
+        .into_iter()
+        .map(|(reason, code, class)| (Error::Programme { reason }, code, class))
+        .chain([(
+            Error::ProgrammeRevisionStale {
+                programme_id: "programme".to_owned(),
+                expected_revision: Some(1),
+                actual_revision: Some(2),
+            },
+            "programme_revision_stale",
+            ErrorClass::Conflict,
+        )])
+        .collect();
+    let registered_count = ERROR_CODES.iter().filter(|code| code.starts_with("programme_")).count();
+    assert!(registered_count > 0);
+    assert_eq!(registered_count, cases.len());
+    let distinct_codes: HashSet<_> = cases.iter().map(|(_, code, _)| *code).collect();
+    assert_eq!(distinct_codes.len(), cases.len());
+    for (error, code, class) in cases {
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+        assert_eq!(shared_errors::error_class_for_code(code), Some(class));
     }
 }
 
@@ -387,6 +548,20 @@ fn remote_call_reports_the_validated_origin_code_and_class() {
 }
 
 #[test]
+fn merge_recovery_refusal_preserves_its_registered_remote_code_and_class() {
+    let error = Error::MergeRecovery { reason: shared_errors::MergeRecoveryRejection::Stale };
+    assert_eq!(error.code(), "merge_recovery_refused");
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(ERROR_CODES.len() >= ErrorClass::ALL.len());
+    assert!(ERROR_CODES.contains(&error.code()));
+    let code = shared_errors::canonical_error_code(error.code()).expect("registered code");
+    let class = shared_errors::error_class_for_code(code).expect("registered class");
+    let remote = Error::RemoteCall { code, class, message: error.to_string() };
+    assert_eq!(remote.code(), error.code());
+    assert_eq!(remote.class(), ErrorClass::Refused);
+}
+
+#[test]
 fn repository_session_refusal_does_not_claim_the_directory_is_missing() {
     let error = Error::RepositoryNotInSession { path: None };
     assert_eq!(error.code(), "repository_not_in_session");
@@ -396,4 +571,24 @@ fn repository_session_refusal_does_not_claim_the_directory_is_missing() {
         "Repository access is unavailable in this session. Reopen the repository to grant access."
     );
     assert!(!error.to_string().contains("No such file or directory"));
+}
+
+#[test]
+fn stale_hunk_selection_has_a_distinct_code_and_conflict_class() {
+    let error = Error::StaleHunkSelection;
+    assert_eq!(error.code(), "stale_hunk_selection");
+    assert_eq!(error.class(), ErrorClass::Conflict);
+    assert!(ERROR_CODES.contains(&"stale_hunk_selection"));
+}
+
+#[test]
+fn programme_revision_stale_has_registered_conflict_code() {
+    let error = Error::ProgrammeRevisionStale {
+        programme_id: "programme".to_owned(),
+        expected_revision: Some(1),
+        actual_revision: Some(2),
+    };
+    assert_eq!(error.code(), "programme_revision_stale");
+    assert_eq!(error.class(), ErrorClass::Conflict);
+    assert!(ERROR_CODES.contains(&error.code()));
 }

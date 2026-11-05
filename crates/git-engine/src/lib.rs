@@ -11,6 +11,7 @@ mod branches;
 mod change_token;
 mod changelog;
 mod checkout;
+mod cherry_pick;
 #[cfg(unix)]
 mod clone_process;
 mod command_failure;
@@ -46,6 +47,7 @@ mod local_pull_request_merge;
 pub mod managed_review;
 mod merge;
 mod merge_cleanup;
+mod merge_recovery;
 mod native_rebase;
 pub mod network_timeouts;
 mod overlap;
@@ -99,7 +101,10 @@ pub use agent_snapshot::{
     reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
-    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection, agent_worktree_path,
+    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection,
+    GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE, GUEST_SETUP_MERGE_INSTALL,
+    GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD, GUEST_SETUP_MERGE_READY,
+    GUEST_SETUP_MERGE_SETTLED, GUEST_SETUP_MERGE_STAGE_PREFIX, agent_worktree_path,
     committed_agent_worktree_head, create_agent_worktree, create_private_builder_worktree,
     identify_agent_worktree, inspect_agent_worktree, inspect_agent_worktree_pinned,
     position_agent_worktree, recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
@@ -122,6 +127,10 @@ pub use change_token::get_repository_change_token;
 pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
+pub use cherry_pick::{
+    abort_cherry_pick, cherry_pick_commits, cherry_pick_in_progress, continue_cherry_pick,
+    skip_cherry_pick,
+};
 #[cfg(unix)]
 pub use clone_process::{
     CloneCancelHandle, CloneProcess, GIT_PROGRAM, STDERR_FAILURE_MARKERS, classify_clone_failure,
@@ -224,6 +233,7 @@ pub use merge_cleanup::{
     merge_cleanup_journal_path, move_merge_cleanup_recovery_with, recovery_checkout_with,
     remove_merge_cleanup_snapshot_with, stage_merge_cleanup_worktree_with,
 };
+pub use merge_recovery::{abort_merge_recovery, merge_recovery_state, resume_merge};
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,
@@ -275,7 +285,7 @@ pub use repository::{
 pub use repository_insights::{
     COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
 };
-pub use repository_unavailable::repository_unavailable_reason;
+pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
@@ -335,8 +345,8 @@ pub use working_file::{
 #[cfg(unix)]
 pub use worktrees::prune_worktrees_with_root_remove;
 pub use worktrees::{
-    MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathStatus, WorktreeBranch,
-    WorktreePlacement, WorktreePruneResult, add_detached_worktree, add_worktree,
+    INTEGRATION_BASE_CONFIG, MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathStatus,
+    WorktreeBranch, WorktreePlacement, WorktreePruneResult, add_detached_worktree, add_worktree,
     add_worktree_at_revision, add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states, list_worktrees,

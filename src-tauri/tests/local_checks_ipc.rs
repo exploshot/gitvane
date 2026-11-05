@@ -1,9 +1,10 @@
 use crate::common;
 use agents::ContainedWorkerBackend;
 use shared_types::{
-    LocalCheckDefinition, LocalCheckRunRefusal, LocalCheckVerdict, LocalCommitOid,
-    LocalPullRequestId, LocalRepositoryIdentity, PutLocalCheckDefinitionRequest,
-    RunLocalChecksOutcome, RunLocalChecksRequest,
+    ListLocalCheckDefinitionsRequest, LocalCheckDefinition, LocalCheckRunRefusal,
+    LocalCheckVerdict, LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity,
+    PutLocalCheckDefinitionRequest, RemoveLocalCheckDefinitionRequest, RunLocalChecksOutcome,
+    RunLocalChecksRequest,
 };
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,8 @@ const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PR_ID: &str = "local-pr";
 const CHECK_NAME: &str = "lint";
 const CHECK_PROGRAM: &str = "cargo";
+const DEFINITION_PROGRAM: &str = "sh";
+const UNSUPPORTED_PROGRAM_CASES: usize = 2;
 const GUEST_SHELL_PATH: &str = "/bin/sh";
 const CHECK_TIMEOUT_SECS: u64 = 60;
 const GUEST_WAIT_SECS: u64 = 15;
@@ -903,4 +906,222 @@ fn corrupt_local_pull_request_refusal_is_preserved_as_an_error() {
     assert!(
         matches!(result, Err(shared_errors::Error::Validation { reason }) if reason.contains("corrupt"))
     );
+}
+
+fn definition_fixture(granted: bool) -> (tempfile::TempDir, Arc<store::SqlStore>, String) {
+    common::initialize_desktop_workers();
+    let root = tempfile::tempdir().expect("definition root");
+    let repository_path = root.path().join("repository");
+    git2::Repository::init(&repository_path).expect("definition repository");
+    let repository_path = repository_path.canonicalize().expect("canonical definition path");
+    if granted {
+        ngg::ipc::dispatch::grant_repository_to_scope(
+            ngg::ipc::dispatch::repository_identity_from_directory(&repository_path)
+                .expect("definition identity"),
+            &repository_path,
+            ngg::ipc::dispatch::GrantSource::UserDialog,
+        )
+        .expect("definition repository grant");
+    }
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("state")).expect("store"));
+    let path = repository_path.to_str().expect("definition path UTF-8").to_owned();
+    (root, store, path)
+}
+
+fn check_definition() -> LocalCheckDefinition {
+    LocalCheckDefinition {
+        name: CHECK_NAME.to_owned(),
+        program: DEFINITION_PROGRAM.to_owned(),
+        args: vec!["test".to_owned()],
+        timeout_secs: CHECK_TIMEOUT_SECS,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_check_definition_ipc_upserts_lists_and_removes_in_repository_identity() {
+    let (_root, store, path) = definition_fixture(true);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&store)));
+    let mut definition = check_definition();
+    ngg::local_check_commands::put_local_check_definition(
+        PutLocalCheckDefinitionRequest {
+            repository_path: path.clone(),
+            definition: definition.clone(),
+        },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("set check definition");
+    definition.args = vec!["fmt".to_owned()];
+    ngg::local_check_commands::put_local_check_definition(
+        PutLocalCheckDefinitionRequest {
+            repository_path: path.clone(),
+            definition: definition.clone(),
+        },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("replace named check definition");
+    let listed = ngg::local_check_commands::list_local_check_definitions(
+        ListLocalCheckDefinitionsRequest { repository_path: path.clone() },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("list check definitions");
+    assert!(!listed.is_empty());
+    assert_eq!(listed, vec![definition]);
+    let persisted = store
+        .list_local_check_definitions(common_identity(Path::new(&path)))
+        .await
+        .expect("canonical definitions");
+    assert!(!persisted.is_empty());
+    assert_eq!(persisted, listed);
+    let remove = RemoveLocalCheckDefinitionRequest {
+        repository_path: path.clone(),
+        name: CHECK_NAME.to_owned(),
+    };
+    assert!(
+        ngg::local_check_commands::remove_local_check_definition(
+            remove.clone(),
+            app.state::<Arc<store::SqlStore>>(),
+        )
+        .await
+        .expect("remove check definition")
+    );
+    assert!(
+        !ngg::local_check_commands::remove_local_check_definition(
+            remove,
+            app.state::<Arc<store::SqlStore>>(),
+        )
+        .await
+        .expect("remove missing check definition")
+    );
+    let remaining = ngg::local_check_commands::list_local_check_definitions(
+        ListLocalCheckDefinitionsRequest { repository_path: path },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("remaining definitions");
+    assert!(!persisted.is_empty());
+    assert!(remaining.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_check_definition_ipc_rejects_invalid_input_without_overwriting() {
+    let (_root, store, path) = definition_fixture(true);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&store)));
+    let definition = check_definition();
+    ngg::local_check_commands::put_local_check_definition(
+        PutLocalCheckDefinitionRequest {
+            repository_path: path.clone(),
+            definition: definition.clone(),
+        },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("seed valid check");
+    let mut invalid_name = definition.clone();
+    invalid_name.name.clear();
+    let mut invalid_program = definition.clone();
+    invalid_program.program.clear();
+    let mut invalid_argument = definition.clone();
+    invalid_argument.args = vec![String::from(char::from(0))];
+    let mut rejected = Vec::new();
+    for definition in [invalid_name, invalid_program, invalid_argument] {
+        let error = ngg::local_check_commands::put_local_check_definition(
+            PutLocalCheckDefinitionRequest { repository_path: path.clone(), definition },
+            app.state::<Arc<store::SqlStore>>(),
+        )
+        .await
+        .expect_err("invalid definition refused");
+        rejected.push(error.code);
+    }
+    assert!(rejected.len() >= 3);
+    assert!(rejected.iter().all(|code| *code == ngg::error::IpcErrorCode::Validation));
+    let listed = ngg::local_check_commands::list_local_check_definitions(
+        ListLocalCheckDefinitionsRequest { repository_path: path },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("valid definitions preserved");
+    assert!(!listed.is_empty());
+    assert_eq!(listed, vec![definition]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_check_definition_ipc_refuses_unsupported_guest_programs_without_overwriting() {
+    let (_root, store, path) = definition_fixture(true);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&store)));
+    let definition = check_definition();
+    ngg::local_check_commands::put_local_check_definition(
+        PutLocalCheckDefinitionRequest {
+            repository_path: path.clone(),
+            definition: definition.clone(),
+        },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("seed supported check");
+    let mut rejected = 0;
+    for program in ["cargo", "other"] {
+        let error = ngg::local_check_commands::put_local_check_definition(
+            PutLocalCheckDefinitionRequest {
+                repository_path: path.clone(),
+                definition: LocalCheckDefinition {
+                    program: program.to_owned(),
+                    ..definition.clone()
+                },
+            },
+            app.state::<Arc<store::SqlStore>>(),
+        )
+        .await
+        .expect_err("unsupported guest program refused");
+        assert_eq!(error.code, ngg::error::IpcErrorCode::Validation);
+        assert!(error.message.contains(&format!("{CHECK_NAME:?}")));
+        assert!(error.message.contains(&format!("{program:?}")));
+        assert!(error.message.contains("use \"sh\" instead"));
+        rejected += 1;
+    }
+    assert!(rejected >= UNSUPPORTED_PROGRAM_CASES);
+    let listed = ngg::local_check_commands::list_local_check_definitions(
+        ListLocalCheckDefinitionsRequest { repository_path: path },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect("supported definition preserved");
+    assert!(!listed.is_empty());
+    assert_eq!(listed, vec![definition]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_check_definition_ipc_refuses_ungranted_repositories() {
+    let (_root, store, path) = definition_fixture(false);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&store)));
+    let put = ngg::local_check_commands::put_local_check_definition(
+        PutLocalCheckDefinitionRequest {
+            repository_path: path.clone(),
+            definition: check_definition(),
+        },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect_err("ungranted set refused");
+    let list = ngg::local_check_commands::list_local_check_definitions(
+        ListLocalCheckDefinitionsRequest { repository_path: path.clone() },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect_err("ungranted list refused");
+    let remove = ngg::local_check_commands::remove_local_check_definition(
+        RemoveLocalCheckDefinitionRequest { repository_path: path, name: CHECK_NAME.to_owned() },
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect_err("ungranted remove refused");
+    assert_eq!(put.code, ngg::error::IpcErrorCode::RepositoryNotInSession);
+    assert_eq!(list.code, ngg::error::IpcErrorCode::RepositoryNotInSession);
+    assert_eq!(remove.code, ngg::error::IpcErrorCode::RepositoryNotInSession);
 }

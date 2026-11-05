@@ -4,7 +4,7 @@ use shared_types::agent_runtime::{
     MAX_AGENT_CONTEXT_REF_BYTES, MAX_AGENT_CONTEXT_REFS, MAX_AGENT_PROPOSAL_DRAFT_REFS,
     MAX_AGENT_RUN_TEXT_BYTES,
 };
-use shared_types::agent_tooling::MAX_PROPOSAL_DRAFT_REF_BYTES;
+use shared_types::agent_tooling::{MAX_PROPOSAL_DRAFT_REF_BYTES, redact_tool_text_credentials};
 use shared_types::{
     AgentContextRef, AgentProposalDraftRef, AgentRunId, AgentRunInput, AgentRunOutput,
     AgentRunRequest, BoundedText, IsolationClass, RunKind, RunTerminal,
@@ -203,6 +203,9 @@ fn secret_bearing_run_text_is_rejected_on_both_wire_boundaries() {
         "X-Api-Key: secret-value",
         "--private-key=secret-value",
         "Authorization: Bearer secret-value",
+        "Authorization: Digest opaque123",
+        "Authorization: Unknown opaque123",
+        "Proxy-Authorization: Custom opaque123",
         "export service_PASSWD=secret-value",
         "user_PASSWORD=secret-value",
         "client_SECRET=secret-value",
@@ -223,6 +226,198 @@ fn secret_bearing_run_text_is_rejected_on_both_wire_boundaries() {
         output_wire["text"] = json!(secret);
         assert!(serde_json::from_value::<AgentRunOutput>(output_wire).is_err());
     }
+}
+
+fn redact_lines(value: &str) -> String {
+    value.split('\n').map(redact_tool_text_credentials).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn authorization_redaction_masks_all_schemes_through_line_end() {
+    let cases = [
+        ("fatal Authorization: Digest opaque123 extra", "fatal [redacted]"),
+        ("fatal Authorization: Unknown opaque123 extra", "fatal [redacted]"),
+        ("fatal Proxy-Authorization: Custom opaque123 extra", "fatal [redacted]"),
+        ("foo,Authorization: Digest opaque123", "foo,[redacted]"),
+        ("foo,--token opaque123", "foo,[redacted]"),
+        ("{\"a\":1,\"apiKey\":\"opaque123\"}", "{\"a\":1,[redacted]"),
+    ];
+    let rejected =
+        cases.iter().filter(|(value, _)| BoundedText::new((*value).to_owned()).is_err()).count();
+    assert!(rejected > 0);
+    assert_eq!(rejected, cases.len());
+    for (value, expected) in cases {
+        let redacted = redact_lines(value);
+        assert_eq!(redacted, expected, "{value}");
+        assert!(BoundedText::new(redacted).is_ok(), "{value}");
+    }
+}
+
+#[test]
+fn credential_redaction_leaves_no_rejected_line_and_no_secret() {
+    const SECRET: &str = "opaque123";
+    const PREFIXES: &[&str] = &[
+        "", "fatal ", "foo,", "foo, ", "{", "x=1,", "a-", "(", "\"", "note: ", "AUTH ", "--foo,",
+        "abc", "é", "💡", "\t", "a/", "x;", "x\\", "--foo",
+    ];
+    const KEYS: &[&str] = &[
+        "Authorization",
+        "aUtHoRiZaTiOn",
+        "Proxy-Authorization",
+        "API_KEY",
+        "token",
+        "AUTH ORIZATION",
+        "--token",
+        "-t",
+        "client_SECRET",
+        "\"apiKey\"",
+        "Set-Cookie",
+        "-x,--password",
+    ];
+    const SEPARATORS: &[&str] = &[": ", ":", " = ", "=", " : ", " "];
+    const SCHEMES: &[&str] = &["Bearer ", "Basic ", "Digest ", "Custom ", ""];
+    const SUFFIXES: &[&str] = &["", " extra", ",next=1"];
+    let mut population = 0_usize;
+    let mut rejected = 0_usize;
+    for prefix in PREFIXES {
+        for key in KEYS {
+            for separator in SEPARATORS {
+                for scheme in SCHEMES {
+                    for suffix in SUFFIXES {
+                        let line = format!("{prefix}{key}{separator}{scheme}{SECRET}{suffix}");
+                        let text = format!("ok line\n{line}\n{line}");
+                        population += 1;
+                        let redacted = redact_lines(&text);
+                        if separator.contains([':', '=']) {
+                            assert!(BoundedText::new(text.clone()).is_err(), "{text}");
+                            assert!(!redacted.contains(SECRET), "{text}");
+                        }
+                        assert!(BoundedText::new(redacted.clone()).is_ok(), "{text}");
+                        if BoundedText::new(text.clone()).is_err() {
+                            rejected += 1;
+                            assert!(!redacted.contains(SECRET), "{text}");
+                            assert!(redacted.starts_with("ok line\n"), "{text}");
+                        } else {
+                            assert_eq!(redacted, text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        population,
+        PREFIXES.len() * KEYS.len() * SEPARATORS.len() * SCHEMES.len() * SUFFIXES.len()
+    );
+    assert!(population > 0);
+    assert!(rejected * 2 > population);
+}
+
+#[test]
+fn thread_id_text_forms_share_credential_redaction() {
+    let cases = [
+        "warning thread_id=opaque-session",
+        "warning ThReAd_Id: opaque-session",
+        "warning \"thread_id\":\"opaque-session\"",
+        "warning \"thread_id\"=opaque-session",
+    ];
+    let mut checked = 0;
+    for line in cases {
+        assert!(BoundedText::new(line.to_owned()).is_err());
+        let redacted = redact_tool_text_credentials(line);
+        assert_eq!(redacted, "warning [redacted]");
+        assert!(BoundedText::new(redacted).is_ok());
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
+}
+
+#[test]
+fn escaped_free_text_credentials_map_redaction_to_original_bytes() {
+    let cases = [
+        (r#"warning {"thread\u005fid":"abc123"}"#, "warning {"),
+        (r#"warning {"Thread\u005FID":"abc123"}"#, "warning {"),
+        (r#"warning {"\"thread\u005fid\"":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\uD83D\uDCA1ead_id":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\"ead_id":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\\ead_id":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\/ead_id":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\bead_id":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\fead_id":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\nead_id":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\read_id":"abc123"}"#, "warning {"),
+        (r#"warning {"thr\tead_id":"abc123"}"#, "warning {"),
+        (r#"é 💡 \uD83D\uDCA1 {"\u0074hread_id":"abc123"}"#, r#"é 💡 \uD83D\uDCA1 {"#),
+        (r#"warning \"\u0074hread_id\":abc123"#, "warning "),
+        (r#"warning \u002d\u002dtoken abc123"#, "warning "),
+        (r#"warning {"thread_id"\u003a"abc123"}"#, "warning {"),
+    ];
+    let mut checked = 0;
+    for (line, prefix) in cases {
+        assert!(BoundedText::new(line.to_owned()).is_err(), "{line}");
+        let redacted = redact_tool_text_credentials(line);
+        assert_eq!(redacted, format!("{prefix}[redacted]"), "{line}");
+        assert!(BoundedText::new(redacted).is_ok(), "{line}");
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, cases.len());
+}
+
+#[test]
+fn escape_matching_view_preserves_non_credentials_and_literal_detection() {
+    let safe = [
+        r#"warning {"safe":"\uD83D\uDCA1"} trailing"#,
+        r#"warning \u12"#,
+        r#"warning \uZZZZ"#,
+        r#"warning \uD800\u0041"#,
+        r#"warning \uDC00"#,
+        r#"warning \q"#,
+        "warning \\",
+    ];
+    let mut checked = 0;
+    for line in safe {
+        assert_eq!(redact_tool_text_credentials(line), line);
+        assert!(BoundedText::new(line.to_owned()).is_ok());
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, safe.len());
+    let literal = r#"warning x\thread_id=abc123"#;
+    assert_eq!(redact_tool_text_credentials(literal), "warning [redacted]");
+}
+
+#[test]
+fn nested_escaped_json_credentials_require_masked_values() {
+    let secret = r#"[{"outer":{"ThReAd\u005FId":[{"value":"opaque-session"}]}}]"#;
+    assert!(BoundedText::new(secret.to_owned()).is_err());
+    let redacted = r#"[{"outer":{"ThReAd\u005FId":"[redacted]"}}]"#;
+    assert!(BoundedText::new(redacted.to_owned()).is_ok());
+    let forged = r#"[{"outer":{"ThReAd\u005FId":"[redacted] opaque-session"}}]"#;
+    assert!(BoundedText::new(forged.to_owned()).is_err());
+}
+
+#[test]
+fn credential_redaction_of_every_suffix_leaves_no_rejected_line() {
+    let lines = [
+        "fatal a-token: x --password=y, Authorization: Bearer z",
+        "x,-t secret {\"apiKey\":\"v\"} Proxy-Authorization: Digest w",
+        "run \"--access-token\"=secret-value and AUTH ORIZATION: v",
+    ];
+    let mut checked = 0_usize;
+    for line in lines {
+        for (start, _) in line.char_indices() {
+            let suffix = &line[start..];
+            let redacted = redact_lines(suffix);
+            assert!(
+                BoundedText::new(redacted.clone()).is_ok() || redacted.trim().is_empty(),
+                "{suffix}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, lines.iter().map(|line| line.chars().count()).sum::<usize>());
 }
 
 #[test]

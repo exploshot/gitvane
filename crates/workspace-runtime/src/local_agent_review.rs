@@ -1,12 +1,12 @@
 use crate::agent_runs::RunServices;
-use crate::repository_scope::RepositoryScope;
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, Result};
+use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunKind, RunState, RunTerminal,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
+    MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
@@ -60,6 +60,25 @@ pub fn admission_unavailability(
     }
 }
 
+pub fn agent_run_failed(run: &AgentRun) -> Result<Error> {
+    let recorded = run.failure.as_ref().ok_or_else(unrecorded_failure)?;
+    let failure = serde_json::to_value(recorded).map_err(|_| unrecorded_failure())?;
+    let failure = match failure {
+        serde_json::Value::String(code) => code,
+        serde_json::Value::Object(fields) if fields.len() == 1 => {
+            fields.into_iter().map(|(code, _)| code).next().ok_or_else(unrecorded_failure)?
+        }
+        _ => return Err(unrecorded_failure()),
+    };
+    Ok(Error::Flow {
+        reason: FlowRejection::AgentRunFailed { run_id: run.run_id.to_hex(), failure },
+    })
+}
+
+fn unrecorded_failure() -> Error {
+    Error::Flow { reason: FlowRejection::ExecutionUnavailable }
+}
+
 impl LocalReviewer for RunServices {
     fn review<'a>(
         &'a self,
@@ -69,24 +88,39 @@ impl LocalReviewer for RunServices {
             request.required_isolation = self.effective_isolation()?;
             let run = self.submit(request).await?;
             let waited = tokio::time::timeout(RUN_WAIT, async {
+                let mut settled = None;
                 loop {
                     let current = self.get(run.run_id).await?;
                     match current.state {
-                        RunState::Running | RunState::Completed => {
+                        RunState::Running if settled.is_none() => {
                             match self.read_validated_output(run.run_id).await {
-                                Ok(output) => return Ok(Some(output)),
                                 Err(shared_errors::Error::AgentRun {
                                     reason:
                                         shared_errors::AgentRunError::ArtifactReferenceRequired {
                                             ..
                                         },
-                                }) if current.state == RunState::Running => {}
-                                Err(error) => return Err(error),
+                                }) => {}
+                                read => settled = Some(read),
                             }
                         }
-                        RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked => {
-                            return Ok(None);
+                        RunState::Completed | RunState::Idle => {
+                            return match settled {
+                                Some(read) => read.map(Some),
+                                None => self.read_validated_output(run.run_id).await.map(Some),
+                            };
                         }
+                        RunState::Failed | RunState::RecoveryBlocked => {
+                            if let Some(RunFailure::OutputInvalid { cause }) = &current.failure {
+                                return Err(Error::AgentRun {
+                                    reason: AgentRunError::OutputInvalid {
+                                        run_id: run.run_id.to_hex(),
+                                        cause: cause.clone(),
+                                    },
+                                });
+                            }
+                            return Err(agent_run_failed(&current)?);
+                        }
+                        RunState::Cancelled => return Ok(None),
                         _ => {}
                     }
                     tokio::time::sleep(QUEUED_POLL).await;
@@ -98,7 +132,7 @@ impl LocalReviewer for RunServices {
             if output.terminal() != RunTerminal::Completed {
                 return Ok(None);
             }
-            Ok(Some(output.text().as_str().to_owned()))
+            Ok(Some(agents::final_agent_reply(output.text().as_str())?))
         })
     }
 }
@@ -284,11 +318,8 @@ fn pinned_pull_request(
         .map_err(|_| LocalAgentReviewAvailability::PullRequestUnavailable)?;
     let opened = git_engine::open_local_pull_request(repository_path, &id)
         .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?;
-    let record = match opened {
-        OpenLocalPullRequestOutcome::Found(record) => record,
-        OpenLocalPullRequestOutcome::Missing | OpenLocalPullRequestOutcome::Refused(_) => {
-            return Err(LocalAgentReviewAvailability::PullRequestUnavailable);
-        }
+    let OpenLocalPullRequestOutcome::Found(record) = opened else {
+        return Err(LocalAgentReviewAvailability::PullRequestUnavailable);
     };
     if record.revision_oid != expected_revision {
         return Err(LocalAgentReviewAvailability::RevisionChanged);
@@ -354,7 +385,7 @@ pub async fn complete_local_agent_review(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
 ) -> Result<LocalAgentReviewOutcome> {
-    complete_local_agent_review_inner(store, prepared, reviewed, None).await
+    complete_local_agent_review_inner(store, prepared, reviewed, None, None).await
 }
 
 pub async fn complete_local_agent_review_with_repository_scope(
@@ -362,8 +393,9 @@ pub async fn complete_local_agent_review_with_repository_scope(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
     scope: &RepositoryScope,
+    admission: Option<&RepositoryAdmission>,
 ) -> Result<LocalAgentReviewOutcome> {
-    complete_local_agent_review_inner(store, prepared, reviewed, Some(scope)).await
+    complete_local_agent_review_inner(store, prepared, reviewed, Some(scope), admission).await
 }
 
 async fn complete_local_agent_review_inner(
@@ -371,15 +403,13 @@ async fn complete_local_agent_review_inner(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
     scope: Option<&RepositoryScope>,
+    admission: Option<&RepositoryAdmission>,
 ) -> Result<LocalAgentReviewOutcome> {
     let PreparedLocalAgentReview { request, files, run_request } = prepared;
-    let raw = match reviewed {
-        Ok(Some(raw)) => raw,
-        Ok(None) | Err(_) => {
-            return Ok(LocalAgentReviewOutcome::Unavailable(
-                LocalAgentReviewAvailability::RuntimeUnavailable,
-            ));
-        }
+    let Ok(Some(raw)) = reviewed else {
+        return Ok(LocalAgentReviewOutcome::Unavailable(
+            LocalAgentReviewAvailability::RuntimeUnavailable,
+        ));
     };
     let report = match parse_review_output(
         &raw,
@@ -399,7 +429,14 @@ async fn complete_local_agent_review_inner(
     };
     let pinned = match scope {
         Some(scope) => {
-            let admission = scope.admit(Path::new(&request.repository_path))?;
+            let path = Path::new(&request.repository_path);
+            let admission = match admission {
+                Some(admission) if admission.canonical() == path => admission.clone(),
+                Some(_) => {
+                    return Err(Error::RepositoryNotInSession { path: Some(path.to_path_buf()) });
+                }
+                None => scope.admit(path)?,
+            };
             scope.with_valid_admission(&admission, || admission.with_binding(|| Ok(pinned())))?
         }
         None => pinned(),
@@ -443,13 +480,10 @@ pub async fn list_admitted_local_agent_reviews(
     repository_path: &str,
     local_pull_request_id: &str,
 ) -> Result<LocalAgentReviewListOutcome> {
-    let id = match git_engine::LocalPullRequestId::parse(local_pull_request_id) {
-        Ok(id) => id,
-        Err(_) => {
-            return Ok(LocalAgentReviewListOutcome::Unavailable(
-                LocalAgentReviewAvailability::PullRequestUnavailable,
-            ));
-        }
+    let Ok(id) = git_engine::LocalPullRequestId::parse(local_pull_request_id) else {
+        return Ok(LocalAgentReviewListOutcome::Unavailable(
+            LocalAgentReviewAvailability::PullRequestUnavailable,
+        ));
     };
     match git_engine::open_local_pull_request(repository_path, &id) {
         Ok(OpenLocalPullRequestOutcome::Found(_)) => {}
@@ -717,13 +751,10 @@ pub async fn settle_serialized_local_agent_suggestion(
         .await
         .map_err(settlement_lock_error)
         .and_then(|result| result);
-    let _lock = match lock {
-        Ok(lock) => lock,
-        Err(_) => {
-            return Ok(LocalAgentSuggestionOutcome::Unavailable(
-                LocalAgentReviewAvailability::StorageUnavailable,
-            ));
-        }
+    let Ok(_lock) = lock else {
+        return Ok(LocalAgentSuggestionOutcome::Unavailable(
+            LocalAgentReviewAvailability::StorageUnavailable,
+        ));
     };
     settle_admitted_local_agent_suggestion(store, repository_path, request).await
 }
@@ -734,9 +765,9 @@ pub async fn settle_admitted_local_agent_suggestion(
     request: &SettleLocalAgentSuggestionRequest,
 ) -> Result<LocalAgentSuggestionOutcome> {
     let unavailable = LocalAgentSuggestionOutcome::Unavailable;
-    let id = match git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str()) {
-        Ok(id) => id,
-        Err(_) => return Ok(unavailable(LocalAgentReviewAvailability::PullRequestUnavailable)),
+    let Ok(id) = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())
+    else {
+        return Ok(unavailable(LocalAgentReviewAvailability::PullRequestUnavailable));
     };
     let suggestion = match load_local_agent_suggestion(
         store,

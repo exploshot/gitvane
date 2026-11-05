@@ -5,6 +5,47 @@ use shared_types::RepositoryUnavailableReason;
 const GIT_DIRECTORY: &str = ".git";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
 const HEAD_FILE: &str = "HEAD";
+const COMMON_DIRECTORY_FILE: &str = "commondir";
+const MAX_COMMON_DIRECTORY_BYTES: u64 = 4_096;
+
+pub fn git_directory_unavailable_reason(path: &Path) -> Option<RepositoryUnavailableReason> {
+    match std::fs::metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(RepositoryUnavailableReason::Missing);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Some(RepositoryUnavailableReason::PermissionDenied);
+        }
+        Err(_) => return Some(RepositoryUnavailableReason::InvalidRepository),
+        Ok(metadata) if !metadata.is_dir() => {
+            return Some(RepositoryUnavailableReason::InvalidRepository);
+        }
+        Ok(_) => {}
+    }
+    match std::fs::File::open(path.join(HEAD_FILE)) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Some(RepositoryUnavailableReason::PermissionDenied);
+        }
+        Err(_) => return Some(RepositoryUnavailableReason::InvalidRepository),
+        Ok(_) => {}
+    }
+    match std::fs::metadata(path.join(COMMON_DIRECTORY_FILE)) {
+        Ok(metadata) if !metadata.is_file() || metadata.len() > MAX_COMMON_DIRECTORY_BYTES => {
+            return Some(RepositoryUnavailableReason::InvalidRepository);
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Some(RepositoryUnavailableReason::PermissionDenied);
+        }
+        Err(_) => return Some(RepositoryUnavailableReason::InvalidRepository),
+    }
+    if crate::repository::saved_git_directory_is_repository(path) {
+        None
+    } else {
+        Some(RepositoryUnavailableReason::InvalidRepository)
+    }
+}
 
 pub fn repository_unavailable_reason(path: &Path) -> RepositoryUnavailableReason {
     match std::fs::metadata(path) {

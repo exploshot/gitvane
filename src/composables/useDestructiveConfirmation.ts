@@ -2,6 +2,7 @@ import { shallowRef } from 'vue'
 import type { Ref } from 'vue'
 
 import { MAINLINE_PICKER_MINIMUM } from '@/constants/destructiveConfirmation'
+import { isMergeCleanupError } from '@/composables/useWorktrees'
 import type { DestructiveConfirmationState, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import { useDestructiveConfirmationStore } from '@/stores/destructiveConfirmation'
 import type { DestructiveOperation } from '@/types/generated/bindings'
@@ -75,7 +76,9 @@ export function useDestructiveConfirmation(repoPath: Ref<string>) {
       () => attempt === generation && state.value !== null)
     const live = state.value
     if (result === null || attempt !== generation || live === null) return
-    state.value = result.kind === 'success' ? null : { ...live, error: result.failure, pending: false }
+    state.value = result.kind === 'success' ? null : { ...live,
+      error: result.failure.alreadyPublished === true && isMergeCleanupError(result.failure) ? null : result.failure,
+      pending: false }
   }
 
   return { state, request, selectMainline, cancel, confirm, onConfirmed }

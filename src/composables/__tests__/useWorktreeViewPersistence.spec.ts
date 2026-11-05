@@ -6,7 +6,7 @@ import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersist
 import { clearGraphSeedFilters } from '@/composables/graphSeedFilter'
 import { clearGraphPins } from '@/composables/graphPin'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_KEYS } from '@/constants/explorer'
-import { VIEW_STATE_COPY, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_RESTORE_READY_TIMEOUT_MS, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_RESTORE_READY_TIMEOUT_MS, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 import { useMessagesStore } from '@/stores/messages'

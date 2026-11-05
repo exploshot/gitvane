@@ -17,7 +17,7 @@ pub(crate) const OUTCOME_FAILED: &str = "failed";
 const OUTCOME_RETRY: &str = "retry";
 const OUTCOME_EXHAUSTED: &str = "exhausted";
 const OUTCOME_RECEIVED: &str = "received";
-const OUTCOME_TASK_COMPLETED: &str = "task_completed";
+pub(crate) const OUTCOME_TASK_COMPLETED: &str = "task_completed";
 const OUTCOME_INTERRUPTED: &str = "interrupted";
 const OUTCOME_INTERRUPTED_BEFORE_START: &str = "interrupted_before_start";
 const OUTCOME_RESUMED: &str = "resumed";
@@ -39,6 +39,7 @@ pub struct FlowNodeResult {
     pub local_pull_request_ids: Vec<String>,
     pub review_verdict: Option<String>,
     pub gate_result: Option<String>,
+    pub failure: Option<Error>,
 }
 
 impl FlowNodeResult {
@@ -50,13 +51,26 @@ impl FlowNodeResult {
             local_pull_request_ids: Vec::new(),
             review_verdict: None,
             gate_result: None,
+            failure: None,
         }
+    }
+
+    pub fn failed(failure: Error) -> Self {
+        Self { failure: Some(failure), ..Self::new(OUTCOME_FAILED) }
     }
 }
 
 pub trait FlowNodeRunner: Send + Sync {
     fn admit_repository(&self, _repository_path: &str) -> Result<()> {
         Ok(())
+    }
+
+    fn cancel_requested(&self) -> bool {
+        false
+    }
+
+    fn revoked<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(std::future::pending())
     }
 
     fn execute<'a>(
@@ -262,6 +276,19 @@ fn fail_node(execution: &mut FlowExecution, error: &Error, now_ms: i64) -> Resul
     let event =
         execution.events.last_mut().ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
     event.refusal = shared_types::ipc_refusal::refusal(error);
+    Ok(())
+}
+
+fn record_failure(
+    execution: &mut FlowExecution,
+    failure: &Error,
+    attempt: u32,
+    now_ms: i64,
+) -> Result<()> {
+    append_event(execution, FlowNodeState::Failed, Some(&failure.to_string()), attempt, now_ms)?;
+    let event =
+        execution.events.last_mut().ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+    event.refusal = shared_types::ipc_refusal::refusal(failure);
     Ok(())
 }
 
@@ -507,6 +534,10 @@ pub async fn drive_with_progress(
                 if let Some(gate) = result.gate_result {
                     entry.gate_results.push(gate);
                 }
+                let attempt = entry.attempts;
+                if let Some(failure) = result.failure {
+                    record_failure(execution, &failure, attempt, now_ms)?;
+                }
                 if node.kind == FlowNodeType::AgentsReview && result.outcome == OUTCOME_ACCEPTED {
                     execution.state = FlowExecutionState::WaitingReview;
                     change_node(execution, FlowNodeState::Waiting, Some(OUTCOME_ACCEPTED), now_ms)?;
@@ -645,8 +676,27 @@ pub fn stop(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
 }
 
 pub fn unavailable(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
-    if execution.state == FlowExecutionState::Unavailable {
+    if !settles_unavailable(execution)? {
         return Ok(());
+    }
+    execution.state = FlowExecutionState::Unavailable;
+    change_node(execution, FlowNodeState::Failed, None, now_ms)
+}
+
+pub fn unavailable_because(
+    execution: &mut FlowExecution,
+    cause: &Error,
+    now_ms: i64,
+) -> Result<()> {
+    if !settles_unavailable(execution)? {
+        return Ok(());
+    }
+    fail_node(execution, cause, now_ms)
+}
+
+fn settles_unavailable(execution: &FlowExecution) -> Result<bool> {
+    if execution.state == FlowExecutionState::Unavailable {
+        return Ok(false);
     }
     if matches!(
         execution.state,
@@ -654,8 +704,7 @@ pub fn unavailable(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
     ) {
         return Err(rejected(FlowRejection::Checkpoint));
     }
-    execution.state = FlowExecutionState::Unavailable;
-    change_node(execution, FlowNodeState::Failed, None, now_ms)
+    Ok(true)
 }
 
 pub fn interrupt(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {

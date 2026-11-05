@@ -1,5 +1,6 @@
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use shared_errors::{Error, Result};
+use shared_types::cli_artifact::CLI_ARTIFACT_FILENAME as CLI_NAME;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::ErrorKind;
@@ -9,6 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 const RELEASE_UNAVAILABLE: &str = "release directory cannot be held";
 const LAUNCHER_LEASE_UNAVAILABLE: &str = "launcher release lease cannot be closed";
@@ -19,9 +21,38 @@ const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
-const CLI_NAME: &str = "gv";
+const LAUNCH_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCH_EXEC_POLL_INTERVAL: Duration = Duration::from_millis(10);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
 pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
+
+pub struct ReleaseLease(File);
+
+impl AsRawFd for ReleaseLease {
+    fn as_raw_fd(&self) -> i32 {
+        self.0.as_raw_fd()
+    }
+}
+
+impl From<File> for ReleaseLease {
+    fn from(file: File) -> Self {
+        Self(file)
+    }
+}
+
+impl Drop for ReleaseLease {
+    fn drop(&mut self) {
+        if let Err(error) = flock(&self.0, FlockOperation::Unlock) {
+            eprintln!(
+                "{}: {error}",
+                Error::StructuralHelperUnavailable {
+                    path: PathBuf::from(CLI_NAME),
+                    reason: RELEASE_UNAVAILABLE,
+                }
+            );
+        }
+    }
+}
 
 fn has_install_lock(path: &Path) -> bool {
     path.join(INSTALL_LOCK_NAME).is_file()
@@ -141,10 +172,18 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
     }
     let inherited = unsafe { OwnedFd::from_raw_fd(inherited) };
     let binary = release.join(CLI_NAME);
-    let error = Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .args(std::env::args_os().skip(1))
-        .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string())
-        .exec();
+        .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string());
+    let deadline = Instant::now() + LAUNCH_EXEC_TIMEOUT;
+    let error = loop {
+        let error = command.exec();
+        if error.kind() != ErrorKind::ExecutableFileBusy || Instant::now() >= deadline {
+            break error;
+        }
+        std::thread::sleep(LAUNCH_EXEC_POLL_INTERVAL);
+    };
     Err(Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: if error.kind() == ErrorKind::NotFound {
@@ -155,7 +194,7 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
     })
 }
 
-pub fn hold_release(executable: &Path) -> Result<Option<File>> {
+pub fn hold_release(executable: &Path) -> Result<Option<ReleaseLease>> {
     let unavailable = || Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: RELEASE_UNAVAILABLE,
@@ -179,11 +218,12 @@ pub fn hold_release(executable: &Path) -> Result<Option<File>> {
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
+    flock(&install_guard, FlockOperation::Unlock).map_err(|_| unavailable())?;
     drop(install_guard);
-    Ok(Some(File::from(directory)))
+    Ok(Some(ReleaseLease(File::from(directory))))
 }
 
-pub fn close_launcher_lease(executable: &Path, release: &Option<File>) -> Result<()> {
+pub fn close_launcher_lease(executable: &Path, release: &Option<ReleaseLease>) -> Result<()> {
     let Some(release) = release else {
         return Ok(());
     };
@@ -211,7 +251,7 @@ pub fn close_launcher_lease(executable: &Path, release: &Option<File>) -> Result
         }
         Err(_) => return Err(unavailable()),
     };
-    let held = release.metadata().map_err(|_| unavailable())?;
+    let held = release.0.metadata().map_err(|_| unavailable())?;
     if inherited_metadata.dev() != held.dev() || inherited_metadata.ino() != held.ino() {
         return Ok(());
     }

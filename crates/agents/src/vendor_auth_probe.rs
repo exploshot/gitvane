@@ -1,14 +1,15 @@
 use rustix::fs::{
-    AtFlags, FlockOperation, Mode, OFlags, RenameFlags, Stat, flock, mkdirat, open, openat,
-    renameat_with, statat, unlinkat,
+    AtFlags, Dir, FlockOperation, Mode, OFlags, RenameFlags, flock, mkdirat, open, openat,
+    renameat_with, unlinkat,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, CredentialSettlementCause, Error, Result};
 use shared_types::account_registry::AccountToolKind;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -25,16 +26,17 @@ const CREATE_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::EXCL)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
-const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
-const QUARANTINE_DIRECTORY_PREFIX: &str = ".gitvane-quarantine-";
-const QUARANTINED_CREDENTIAL_NAME: &str = "credential";
+const LEGACY_TEMPORARY_PREFIX: &str = ".credential-";
+const STAGING_DIRECTORY_PREFIX: &str = ".gitvane-staging-";
+const STAGED_CREDENTIAL_NAME: &str = "credential";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
 const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
 const MANAGED_CREDENTIAL_BYTE_CAP: u64 = CREDENTIAL_BYTE_CAP * 4 + 1_024;
 const SOURCE_DIGEST_BYTES: usize = 32;
 const TEMPORARY_NAME_BYTES: usize = 16;
+const TEMPORARY_NAME_HEX_DIGITS: usize = TEMPORARY_NAME_BYTES * 2;
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
-const PRIVATE_QUARANTINE_MODE: u32 = 0o700;
+const PRIVATE_STAGING_MODE: u32 = 0o700;
 const PRIVATE_FILE_LINKS: u64 = 1;
 const LOCK_FLAGS: OFlags = OFlags::RDWR
     .union(OFlags::CREATE)
@@ -159,14 +161,6 @@ impl FileIdentity {
     fn same_file(self, other: Self) -> bool {
         self.device == other.device && self.inode == other.inode
     }
-
-    fn same_stat(self, stat: &Stat) -> bool {
-        #[cfg(target_os = "linux")]
-        let device = stat.st_dev;
-        #[cfg(not(target_os = "linux"))]
-        let device = stat.st_dev as u64;
-        self.device == device && self.inode == stat.st_ino
-    }
 }
 
 struct ManagedSnapshot {
@@ -253,8 +247,6 @@ fn effective_credential(directory: &File, name: &OsStr) -> Result<Vec<u8>> {
     }
 }
 
-type MetadataReader = fn(&File) -> std::io::Result<std::fs::Metadata>;
-
 fn random_name(prefix: &str) -> Result<String> {
     let mut random = [0_u8; TEMPORARY_NAME_BYTES];
     getrandom::fill(&mut random).map_err(|_| unavailable())?;
@@ -265,337 +257,275 @@ fn preserved(path: PathBuf, cause: CredentialSettlementCause) -> Error {
     Error::CredentialPublicationPreserved { path, cause }
 }
 
-#[derive(Clone, Copy)]
-enum OnMismatch<'b> {
-    RemoveOwned,
-    RollBack(FileIdentity, &'b [u8]),
+fn verify_file(
+    mut entry: File,
+    expected: FileIdentity,
+    expected_bytes: &[u8],
+) -> std::result::Result<(), CredentialSettlementCause> {
+    let metadata = entry.metadata().map_err(|_| CredentialSettlementCause::Unverifiable)?;
+    if !metadata.is_file() || !FileIdentity::of(&metadata).same_file(expected) {
+        return Err(CredentialSettlementCause::Replaced);
+    }
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut entry)
+        .take(expected_bytes.len() as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| CredentialSettlementCause::Unverifiable)?;
+    if bytes != expected_bytes {
+        return Err(CredentialSettlementCause::Replaced);
+    }
+    Ok(())
 }
 
-struct Settlement<'a> {
+#[derive(Clone, Copy)]
+enum Leftover {
+    Staging,
+    Legacy,
+}
+
+fn is_random_suffix(suffix: &[u8]) -> bool {
+    suffix.len() == TEMPORARY_NAME_HEX_DIGITS
+        && suffix.iter().all(|byte| matches!(*byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn leftover(name: &[u8]) -> Option<Leftover> {
+    [(STAGING_DIRECTORY_PREFIX, Leftover::Staging), (LEGACY_TEMPORARY_PREFIX, Leftover::Legacy)]
+        .into_iter()
+        .find(|(prefix, _)| name.strip_prefix(prefix.as_bytes()).is_some_and(is_random_suffix))
+        .map(|(_, kind)| kind)
+}
+
+fn reconcile_leftovers(directory: &File, profile: &Path, before_removal: &dyn Fn()) -> Result<()> {
+    let mut leftovers = Vec::new();
+    for entry in Dir::read_from(directory).map_err(|_| unavailable())? {
+        let entry = entry.map_err(|_| unavailable())?;
+        let name = entry.file_name().to_bytes();
+        if let Some(kind) = leftover(name) {
+            leftovers.push((OsStr::from_bytes(name).to_os_string(), kind));
+        }
+    }
+    for (name, kind) in leftovers {
+        match kind {
+            Leftover::Staging => {
+                Staging::open(directory, profile, name, before_removal)?.retire_leftover()?
+            }
+            Leftover::Legacy => {
+                Staging::create(directory, profile, before_removal)?.retire_legacy(&name)?
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Staging<'a> {
     directory: &'a File,
     profile: &'a Path,
-    name: &'a str,
-    quarantine_name: String,
-    quarantine: File,
-    read_metadata: MetadataReader,
+    name: OsString,
+    handle: File,
     before_removal: &'a dyn Fn(),
 }
 
-impl Settlement<'_> {
-    fn new<'a>(
+impl<'a> Staging<'a> {
+    fn create(
         directory: &'a File,
         profile: &'a Path,
-        name: &'a str,
-        read_metadata: MetadataReader,
         before_removal: &'a dyn Fn(),
-    ) -> Result<Settlement<'a>> {
-        let quarantine_name = random_name(QUARANTINE_DIRECTORY_PREFIX)?;
-        mkdirat(directory, quarantine_name.as_str(), Mode::RWXU).map_err(|_| unavailable())?;
-        let quarantine = match Self::open_quarantine(directory, &quarantine_name) {
-            Ok(quarantine) => quarantine,
+    ) -> Result<Staging<'a>> {
+        let name = OsString::from(random_name(STAGING_DIRECTORY_PREFIX)?);
+        mkdirat(directory, name.as_os_str(), Mode::RWXU).map_err(|_| unavailable())?;
+        match Self::open(directory, profile, name.clone(), before_removal) {
+            Ok(staging) => Ok(staging),
             Err(error) => {
-                unlinkat(directory, quarantine_name.as_str(), AtFlags::REMOVEDIR)
+                unlinkat(directory, name.as_os_str(), AtFlags::REMOVEDIR)
                     .map_err(|_| unavailable())?;
-                return Err(error);
+                Err(error)
             }
-        };
-        Ok(Settlement {
-            directory,
-            profile,
-            name,
-            quarantine_name,
-            quarantine,
-            read_metadata,
-            before_removal,
-        })
-    }
-
-    fn retire_owned(&self, created: FileIdentity, created_bytes: &[u8]) -> Result<()> {
-        self.retire_inner(created, created_bytes, OnMismatch::RemoveOwned).map(|_| ())
-    }
-
-    fn retire_displaced(
-        &self,
-        expected: FileIdentity,
-        expected_bytes: &[u8],
-        published: FileIdentity,
-        published_bytes: &[u8],
-    ) -> Result<CredentialPublication> {
-        self.retire_inner(
-            expected,
-            expected_bytes,
-            OnMismatch::RollBack(published, published_bytes),
-        )
-    }
-
-    fn retire_inner(
-        &self,
-        expected: FileIdentity,
-        expected_bytes: &[u8],
-        mismatch: OnMismatch<'_>,
-    ) -> Result<CredentialPublication> {
-        match renameat_with(
-            self.directory,
-            self.name,
-            &self.quarantine,
-            QUARANTINED_CREDENTIAL_NAME,
-            RenameFlags::NOREPLACE,
-        ) {
-            Ok(()) => {}
-            Err(_) => return self.retire_unmoved(expected, expected_bytes, mismatch),
         }
-        match (self.verify(expected, expected_bytes, self.read_metadata), mismatch) {
-            (Ok(()), _) => self.remove_quarantined(),
-            (Err(cause), OnMismatch::RollBack(published, published_bytes)) => {
-                self.rollback_displaced(expected, expected_bytes, published, published_bytes, cause)
+    }
+
+    fn open(
+        directory: &'a File,
+        profile: &'a Path,
+        name: OsString,
+        before_removal: &'a dyn Fn(),
+    ) -> Result<Staging<'a>> {
+        let path = profile.join(&name);
+        let handle = File::from(
+            openat(directory, name.as_os_str(), DIRECTORY_FLAGS, Mode::empty())
+                .map_err(|_| preserved(path.clone(), CredentialSettlementCause::Replaced))?,
+        );
+        handle
+            .set_permissions(std::fs::Permissions::from_mode(PRIVATE_STAGING_MODE))
+            .map_err(|_| preserved(path, CredentialSettlementCause::Replaced))?;
+        Ok(Staging { directory, profile, name, handle, before_removal })
+    }
+
+    fn path(&self) -> PathBuf {
+        self.profile.join(&self.name)
+    }
+
+    fn staged_path(&self) -> PathBuf {
+        self.path().join(STAGED_CREDENTIAL_NAME)
+    }
+
+    fn stage(&self, bytes: &[u8]) -> Result<FileIdentity> {
+        match self.write_staged(bytes) {
+            Ok(identity) => Ok(identity),
+            Err(error) => {
+                self.discard()?;
+                Err(error)
             }
-            (Err(cause), OnMismatch::RemoveOwned) => self.remove_owned(expected, cause),
         }
     }
 
-    fn remove_quarantined(&self) -> Result<CredentialPublication> {
-        if unlinkat(&self.quarantine, QUARANTINED_CREDENTIAL_NAME, AtFlags::empty()).is_err() {
-            return self.restore(CredentialSettlementCause::Unremovable);
-        }
-        self.remove_quarantine().map(|()| CredentialPublication::Published)
+    fn write_staged(&self, bytes: &[u8]) -> Result<FileIdentity> {
+        let mode = Mode::RUSR.union(Mode::WUSR);
+        let mut staged = File::from(
+            openat(&self.handle, STAGED_CREDENTIAL_NAME, CREATE_FLAGS, mode)
+                .map_err(|_| unavailable())?,
+        );
+        staged
+            .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
+            .map_err(|_| unavailable())?;
+        staged.write_all(bytes).map_err(|_| unavailable())?;
+        staged.sync_all().map_err(|_| unavailable())?;
+        staged.metadata().map(|metadata| FileIdentity::of(&metadata)).map_err(|_| unavailable())
     }
 
-    fn remove_owned(
-        &self,
-        created: FileIdentity,
-        cause: CredentialSettlementCause,
-    ) -> Result<CredentialPublication> {
-        match statat(&self.quarantine, QUARANTINED_CREDENTIAL_NAME, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(current) if created.same_stat(&current) => self.remove_quarantined(),
-            Ok(_) => self.restore(CredentialSettlementCause::Replaced),
-            Err(_) => self.restore(cause),
-        }
-    }
-
-    fn retire_unmoved(
-        &self,
-        expected: FileIdentity,
-        expected_bytes: &[u8],
-        mismatch: OnMismatch<'_>,
-    ) -> Result<CredentialPublication> {
-        match statat(self.directory, self.name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(current) if expected.same_stat(&current) => {}
-            Ok(_) => return self.preserve_unmoved(CredentialSettlementCause::Replaced),
-            Err(rustix::io::Errno::NOENT) => {
-                self.remove_quarantine()?;
-                return Ok(CredentialPublication::Published);
-            }
-            Err(_) => return self.preserve_unmoved(CredentialSettlementCause::Unverifiable),
-        }
-        let verified = match openat(self.directory, self.name, CREDENTIAL_FLAGS, Mode::empty()) {
-            Ok(entry) => {
-                Self::verify_file(File::from(entry), expected, expected_bytes, File::metadata)
-            }
-            Err(_) => Err(CredentialSettlementCause::Unverifiable),
-        };
+    fn discard(&self) -> Result<()> {
         (self.before_removal)();
-        match statat(self.directory, self.name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(current) if expected.same_stat(&current) => {}
-            Ok(_) => return self.preserve_unmoved(CredentialSettlementCause::Replaced),
-            Err(rustix::io::Errno::NOENT) => {
-                self.remove_quarantine()?;
-                return Ok(CredentialPublication::Published);
+        match unlinkat(&self.handle, STAGED_CREDENTIAL_NAME, AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => self.remove(),
+            Err(_) => Err(preserved(self.staged_path(), CredentialSettlementCause::Unremovable)),
+        }
+    }
+
+    fn remove(&self) -> Result<()> {
+        match unlinkat(self.directory, self.name.as_os_str(), AtFlags::REMOVEDIR) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {
+                self.directory.sync_all().map_err(|_| unavailable())
             }
-            Err(_) => return self.preserve_unmoved(CredentialSettlementCause::Unverifiable),
-        }
-        if unlinkat(self.directory, self.name, AtFlags::empty()).is_err() {
-            return self.preserve_unmoved(CredentialSettlementCause::Unremovable);
-        }
-        self.remove_quarantine()?;
-        match (verified, mismatch) {
-            (Err(_), OnMismatch::RollBack(_, _)) => Err(unavailable()),
-            _ => Ok(CredentialPublication::Published),
+            Err(_) => Err(preserved(self.path(), CredentialSettlementCause::Unremovable)),
         }
     }
 
-    fn preserve_unmoved<T>(&self, cause: CredentialSettlementCause) -> Result<T> {
-        let cause = match self.remove_quarantine() {
-            Ok(()) => cause,
-            Err(_) => CredentialSettlementCause::Unremovable,
-        };
-        Err(preserved(self.profile.join(self.name), cause))
-    }
-
-    fn rollback_displaced(
+    fn holds(
         &self,
-        displaced: FileIdentity,
-        displaced_bytes: &[u8],
-        published: FileIdentity,
-        published_bytes: &[u8],
-        cause: CredentialSettlementCause,
-    ) -> Result<CredentialPublication> {
-        let current = match read_managed_bytes_snapshot(self.directory, MANAGED_CREDENTIAL_FILE) {
-            Ok(current) => current,
-            Err(_) => {
-                return self.discard_displaced(
-                    displaced,
-                    displaced_bytes,
-                    CredentialSettlementCause::Unverifiable,
-                );
-            }
-        };
-        if !current.is_some_and(|(identity, bytes)| {
-            published.same_file(identity) && bytes == published_bytes
-        }) {
-            return self.discard_displaced(
-                displaced,
-                displaced_bytes,
-                CredentialSettlementCause::Replaced,
-            );
+        identity: FileIdentity,
+        bytes: &[u8],
+    ) -> std::result::Result<(), CredentialSettlementCause> {
+        let staged = File::from(
+            openat(&self.handle, STAGED_CREDENTIAL_NAME, CREDENTIAL_FLAGS, Mode::empty())
+                .map_err(|_| CredentialSettlementCause::Unverifiable)?,
+        );
+        verify_file(staged, identity, bytes)
+    }
+
+    fn holds_record(&self) -> std::result::Result<(), CredentialSettlementCause> {
+        match read_managed_bytes_snapshot(&self.handle, STAGED_CREDENTIAL_NAME) {
+            Ok(None) => Ok(()),
+            Ok(Some((_, bytes))) => serde_json::from_slice::<ManagedCredential>(&bytes)
+                .map(|_| ())
+                .map_err(|_| CredentialSettlementCause::Replaced),
+            Err(_) => Err(CredentialSettlementCause::Unverifiable),
         }
-        if renameat_with(
-            &self.quarantine,
-            QUARANTINED_CREDENTIAL_NAME,
+    }
+
+    fn exchange(&self) -> rustix::io::Result<()> {
+        renameat_with(
+            &self.handle,
+            STAGED_CREDENTIAL_NAME,
             self.directory,
             MANAGED_CREDENTIAL_FILE,
             RenameFlags::EXCHANGE,
         )
-        .is_err()
-        {
-            return self.discard_displaced(
-                displaced,
-                displaced_bytes,
-                CredentialSettlementCause::Unverifiable,
-            );
+    }
+
+    fn publish_new(&self) -> rustix::io::Result<()> {
+        renameat_with(
+            &self.handle,
+            STAGED_CREDENTIAL_NAME,
+            self.directory,
+            MANAGED_CREDENTIAL_FILE,
+            RenameFlags::NOREPLACE,
+        )
+    }
+
+    fn settle_displaced(
+        &self,
+        previous: &ManagedSnapshot,
+        published: FileIdentity,
+        record: &[u8],
+    ) -> Result<CredentialPublication> {
+        match self.holds(previous.identity, &previous.bytes) {
+            Ok(()) => self.discard().map(|()| CredentialPublication::Published),
+            Err(cause) => self.roll_back(published, record, cause),
         }
-        if let Err(cause) = self.verify(published, published_bytes, File::metadata) {
-            if renameat_with(
-                &self.quarantine,
-                QUARANTINED_CREDENTIAL_NAME,
-                self.directory,
-                MANAGED_CREDENTIAL_FILE,
-                RenameFlags::EXCHANGE,
-            )
-            .is_err()
-            {
-                self.remove_owned(published, cause)?;
-                return Err(unavailable());
-            }
-            return self.discard_displaced(displaced, displaced_bytes, cause);
+    }
+
+    fn roll_back(
+        &self,
+        published: FileIdentity,
+        record: &[u8],
+        cause: CredentialSettlementCause,
+    ) -> Result<CredentialPublication> {
+        if self.exchange().is_err() {
+            self.remove()?;
+            return Err(preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause));
         }
-        if unlinkat(&self.quarantine, QUARANTINED_CREDENTIAL_NAME, AtFlags::empty()).is_err() {
-            return self.restore(CredentialSettlementCause::Unremovable);
-        }
-        self.remove_quarantine()
-            .map_err(|_| preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause))?;
+        self.holds(published, record).map_err(|failure| preserved(self.staged_path(), failure))?;
+        self.discard()?;
         match cause {
             CredentialSettlementCause::Replaced => {
                 Ok(CredentialPublication::ConcurrentWritesPreserved)
             }
-            _ => Err(preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause)),
+            CredentialSettlementCause::Unverifiable | CredentialSettlementCause::Unremovable => {
+                Err(preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause))
+            }
         }
     }
 
-    fn discard_displaced(
-        &self,
-        displaced: FileIdentity,
-        displaced_bytes: &[u8],
-        cause: CredentialSettlementCause,
-    ) -> Result<CredentialPublication> {
-        match self.verify(displaced, displaced_bytes, File::metadata) {
-            Ok(()) => self.remove_quarantined()?,
-            Err(failure) => self.remove_owned(displaced, failure)?,
-        };
-        Err(preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause))
+    fn retire_leftover(&self) -> Result<()> {
+        self.holds_record().map_err(|cause| preserved(self.staged_path(), cause))?;
+        self.discard()
     }
 
-    fn open_quarantine(directory: &File, quarantine_name: &str) -> Result<File> {
-        let quarantine = File::from(
-            openat(directory, quarantine_name, DIRECTORY_FLAGS, Mode::empty())
-                .map_err(|_| unavailable())?,
-        );
-        quarantine
-            .set_permissions(std::fs::Permissions::from_mode(PRIVATE_QUARANTINE_MODE))
-            .map_err(|_| unavailable())?;
-        Ok(quarantine)
-    }
-
-    fn verify(
-        &self,
-        expected: FileIdentity,
-        expected_bytes: &[u8],
-        read_metadata: MetadataReader,
-    ) -> std::result::Result<(), CredentialSettlementCause> {
-        let entry = File::from(
-            openat(&self.quarantine, QUARANTINED_CREDENTIAL_NAME, CREDENTIAL_FLAGS, Mode::empty())
-                .map_err(|_| CredentialSettlementCause::Unverifiable)?,
-        );
-        Self::verify_file(entry, expected, expected_bytes, read_metadata)
-    }
-
-    fn verify_file(
-        mut entry: File,
-        expected: FileIdentity,
-        expected_bytes: &[u8],
-        read_metadata: MetadataReader,
-    ) -> std::result::Result<(), CredentialSettlementCause> {
-        let metadata =
-            read_metadata(&entry).map_err(|_| CredentialSettlementCause::Unverifiable)?;
-        if !metadata.is_file() || !FileIdentity::of(&metadata).same_file(expected) {
-            return Err(CredentialSettlementCause::Replaced);
-        }
-        let mut bytes = Vec::new();
-        Read::by_ref(&mut entry)
-            .take(expected_bytes.len() as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| CredentialSettlementCause::Unverifiable)?;
-        if bytes != expected_bytes {
-            return Err(CredentialSettlementCause::Replaced);
-        }
-        Ok(())
-    }
-
-    fn restore<T>(&self, cause: CredentialSettlementCause) -> Result<T> {
+    fn retire_legacy(&self, name: &OsStr) -> Result<()> {
         match renameat_with(
-            &self.quarantine,
-            QUARANTINED_CREDENTIAL_NAME,
             self.directory,
-            self.name,
+            name,
+            &self.handle,
+            STAGED_CREDENTIAL_NAME,
             RenameFlags::NOREPLACE,
         ) {
-            Ok(()) => {
-                let path = self.profile.join(self.name);
-                self.remove_quarantine().map_err(|_| preserved(path.clone(), cause))?;
-                Err(preserved(path, cause))
+            Ok(()) => {}
+            Err(rustix::io::Errno::NOENT) => return self.remove(),
+            Err(_) => {
+                self.remove()?;
+                return Err(preserved(
+                    self.profile.join(name),
+                    CredentialSettlementCause::Unremovable,
+                ));
             }
-            Err(_) => Err(preserved(self.quarantined_path(), cause)),
+        }
+        match self.holds_record() {
+            Ok(()) => self.discard(),
+            Err(cause) => self.restore(name, cause),
         }
     }
 
-    fn quarantined_path(&self) -> PathBuf {
-        self.profile.join(&self.quarantine_name).join(QUARANTINED_CREDENTIAL_NAME)
+    fn restore(&self, name: &OsStr, cause: CredentialSettlementCause) -> Result<()> {
+        renameat_with(
+            &self.handle,
+            STAGED_CREDENTIAL_NAME,
+            self.directory,
+            name,
+            RenameFlags::NOREPLACE,
+        )
+        .map_err(|_| preserved(self.staged_path(), cause))?;
+        self.remove()?;
+        Err(preserved(self.profile.join(name), cause))
     }
-
-    fn remove_quarantine(&self) -> Result<()> {
-        match unlinkat(self.directory, self.quarantine_name.as_str(), AtFlags::REMOVEDIR) {
-            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
-            Err(_) => return Err(unavailable()),
-        }
-        self.directory.sync_all().map_err(|_| unavailable())
-    }
-}
-
-fn exchange_managed(directory: &File, pending: &str) -> Result<()> {
-    renameat_with(directory, pending, directory, MANAGED_CREDENTIAL_FILE, RenameFlags::EXCHANGE)
-        .map_err(|_| unavailable())
-}
-
-fn pending_matches(
-    directory: &File,
-    name: &str,
-    identity: FileIdentity,
-    digest: [u8; SOURCE_DIGEST_BYTES],
-) -> Result<bool> {
-    let current = read_managed_bytes_snapshot(directory, name)?;
-    Ok(current.is_some_and(|(found, current_bytes)| {
-        let current_digest: [u8; SOURCE_DIGEST_BYTES] = Sha256::digest(&current_bytes).into();
-        identity.same_file(found) && current_digest == digest
-    }))
 }
 
 fn lock_managed(directory: &File) -> Result<File> {
@@ -631,32 +561,26 @@ pub fn replace_selected_cli_credential_if_unchanged(
     expected: &[u8],
     bytes: &[u8],
 ) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_interleaving(
+    replace_selected_cli_credential_with_hooks(
         tool,
         profile_root,
         profile,
         expected,
         bytes,
-        PublicationHooks {
-            after_create: || {},
+        CredentialPublicationHooks {
             before_publish: || {},
-            after_exchange: || {},
+            before_exchange: || {},
             after_publish: || {},
-            created_metadata: File::metadata,
-            read_metadata: File::metadata,
             before_removal: || {},
         },
     )
 }
 
-struct PublicationHooks<AfterCreate, BeforePublish, AfterExchange, AfterPublish, BeforeRemoval> {
-    after_create: AfterCreate,
-    before_publish: BeforePublish,
-    after_exchange: AfterExchange,
-    after_publish: AfterPublish,
-    created_metadata: MetadataReader,
-    read_metadata: MetadataReader,
-    before_removal: BeforeRemoval,
+pub struct CredentialPublicationHooks<BeforePublish, BeforeExchange, AfterPublish, BeforeRemoval> {
+    pub before_publish: BeforePublish,
+    pub before_exchange: BeforeExchange,
+    pub after_publish: AfterPublish,
+    pub before_removal: BeforeRemoval,
 }
 
 #[cfg(feature = "test-support")]
@@ -669,142 +593,40 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
     before_publish: impl FnOnce(),
     after_publish: impl FnOnce(),
 ) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_interleaving(
+    replace_selected_cli_credential_with_hooks(
         tool,
         profile_root,
         profile,
         expected,
         bytes,
-        PublicationHooks {
-            after_create: || {},
+        CredentialPublicationHooks {
             before_publish,
-            after_exchange: || {},
+            before_exchange: || {},
             after_publish,
-            created_metadata: File::metadata,
-            read_metadata: File::metadata,
             before_removal: || {},
         },
     )
 }
 
 #[cfg(feature = "test-support")]
-pub fn replace_selected_cli_credential_with_exchange_interleaving_for_test(
+pub fn replace_selected_cli_credential_with_hooks_for_test(
     tool: AccountToolKind,
     profile_root: &Path,
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    after_exchange: impl FnOnce(),
+    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
 ) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_interleaving(
-        tool,
-        profile_root,
-        profile,
-        expected,
-        bytes,
-        PublicationHooks {
-            after_create: || {},
-            before_publish: || {},
-            after_exchange,
-            after_publish: || {},
-            created_metadata: File::metadata,
-            read_metadata: File::metadata,
-            before_removal: || {},
-        },
-    )
+    replace_selected_cli_credential_with_hooks(tool, profile_root, profile, expected, bytes, hooks)
 }
 
-#[cfg(feature = "test-support")]
-pub fn replace_selected_cli_credential_with_settlement_metadata_for_test(
+fn replace_selected_cli_credential_with_hooks(
     tool: AccountToolKind,
     profile_root: &Path,
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    read_metadata: MetadataReader,
-    after_publish: impl FnOnce(),
-) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_interleaving(
-        tool,
-        profile_root,
-        profile,
-        expected,
-        bytes,
-        PublicationHooks {
-            after_create: || {},
-            before_publish: || {},
-            after_exchange: || {},
-            after_publish,
-            created_metadata: File::metadata,
-            read_metadata,
-            before_removal: || {},
-        },
-    )
-}
-
-#[cfg(feature = "test-support")]
-pub fn replace_selected_cli_credential_with_created_metadata_for_test(
-    tool: AccountToolKind,
-    profile_root: &Path,
-    profile: &Path,
-    expected: &[u8],
-    bytes: &[u8],
-    created_metadata: MetadataReader,
-    after_create: impl FnOnce(),
-) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_interleaving(
-        tool,
-        profile_root,
-        profile,
-        expected,
-        bytes,
-        PublicationHooks {
-            after_create,
-            before_publish: || {},
-            after_exchange: || {},
-            after_publish: || {},
-            created_metadata,
-            read_metadata: File::metadata,
-            before_removal: || {},
-        },
-    )
-}
-
-#[cfg(feature = "test-support")]
-pub fn replace_selected_cli_credential_with_removal_interleaving_for_test(
-    tool: AccountToolKind,
-    profile_root: &Path,
-    profile: &Path,
-    expected: &[u8],
-    bytes: &[u8],
-    after_publish: impl FnOnce(),
-    before_removal: impl Fn(),
-) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_interleaving(
-        tool,
-        profile_root,
-        profile,
-        expected,
-        bytes,
-        PublicationHooks {
-            after_create: || {},
-            before_publish: || {},
-            after_exchange: || {},
-            after_publish,
-            created_metadata: File::metadata,
-            read_metadata: File::metadata,
-            before_removal,
-        },
-    )
-}
-
-fn replace_selected_cli_credential_with_interleaving(
-    tool: AccountToolKind,
-    profile_root: &Path,
-    profile: &Path,
-    expected: &[u8],
-    bytes: &[u8],
-    hooks: PublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
+    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
 ) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
         return Err(unavailable());
@@ -833,164 +655,45 @@ fn replace_selected_cli_credential_with_interleaving(
     if record_bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
         return Err(unavailable());
     }
-    let record_digest: [u8; SOURCE_DIGEST_BYTES] = Sha256::digest(&record_bytes).into();
-    let name = random_name(TEMPORARY_CREDENTIAL_PREFIX)?;
-    let settlement = Settlement::new(
-        &directory,
-        profile,
-        name.as_str(),
-        hooks.read_metadata,
-        &hooks.before_removal,
-    )?;
-    let mode = Mode::RUSR.union(Mode::WUSR);
-    let mut pending = match openat(&directory, name.as_str(), CREATE_FLAGS, mode) {
-        Ok(pending) => File::from(pending),
-        Err(_) => {
-            settlement.remove_quarantine()?;
-            return Err(unavailable());
-        }
-    };
-    (hooks.after_create)();
-    let published = match (hooks.created_metadata)(&pending) {
-        Ok(metadata) => FileIdentity::of(&metadata),
-        Err(_) => {
-            let metadata = match pending.metadata() {
-                Ok(metadata) => metadata,
-                Err(_) => {
-                    return settlement.preserve_unmoved(CredentialSettlementCause::Unverifiable);
-                }
-            };
-            settlement.retire_owned(FileIdentity::of(&metadata), &[])?;
-            return Err(unavailable());
-        }
-    };
-    let mut written_len = 0;
-    let written = pending
-        .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
-        .and_then(|()| {
-            while written_len < record_bytes.len() {
-                let count = pending.write(&record_bytes[written_len..])?;
-                if count == 0 {
-                    return Err(std::io::ErrorKind::WriteZero.into());
-                }
-                written_len += count;
-            }
-            Ok(())
-        })
-        .and_then(|()| pending.sync_all());
-    if written.is_err() {
-        settlement.retire_owned(published, &record_bytes[..written_len])?;
-        return Err(unavailable());
-    }
-    let unchanged = match read_credential_snapshot(&directory, credential) {
-        Ok(snapshot) => {
-            snapshot.is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
-        }
-        Err(error) => {
-            settlement.retire_owned(published, &record_bytes)?;
-            return Err(error);
-        }
-    };
-    if !unchanged {
-        settlement.retire_owned(published, &record_bytes)?;
-        return Ok(CredentialPublication::ConcurrentLoginRestored);
-    }
     (hooks.before_publish)();
-    let _lock = match lock_managed(&directory) {
-        Ok(lock) => lock,
-        Err(error) => {
-            settlement.retire_owned(published, &record_bytes)?;
-            return Err(error);
-        }
-    };
-    let current_managed = match read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            settlement.retire_owned(published, &record_bytes)?;
-            return Err(error);
-        }
-    };
-    let managed_unchanged = match (&previous, current_managed) {
-        (None, None) => true,
-        (Some(previous), Some((identity, bytes))) => previous.matches(identity, &bytes),
-        _ => false,
-    };
+    let _lock = lock_managed(&directory)?;
+    reconcile_leftovers(&directory, profile, &hooks.before_removal)?;
+    let managed_unchanged =
+        match (&previous, read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE)?) {
+            (None, None) => true,
+            (Some(previous), Some((identity, bytes))) => previous.matches(identity, &bytes),
+            _ => false,
+        };
     if !managed_unchanged {
-        settlement.retire_owned(published, &record_bytes)?;
         return Ok(CredentialPublication::ConcurrentWritesPreserved);
     }
-    let pending_unchanged = pending_matches(&directory, name.as_str(), published, record_digest);
-    if !pending_unchanged.is_ok_and(|unchanged| unchanged) {
-        settlement.retire_owned(published, &record_bytes)?;
-        return Err(unavailable());
-    }
-    match previous {
+    let staging = Staging::create(&directory, profile, &hooks.before_removal)?;
+    let published = staging.stage(&record_bytes)?;
+    (hooks.before_exchange)();
+    match &previous {
         Some(previous) => {
-            if exchange_managed(&directory, name.as_str()).is_err() {
-                settlement.retire_owned(published, &record_bytes)?;
-                return Err(unavailable());
-            }
-            (hooks.after_exchange)();
-            if !pending_matches(&directory, MANAGED_CREDENTIAL_FILE, published, record_digest)
-                .is_ok_and(|unchanged| unchanged)
-            {
-                if exchange_managed(&directory, name.as_str()).is_err() {
-                    settlement.retire_owned(previous.identity, &previous.bytes)?;
-                    return Err(unavailable());
-                }
-                settlement.retire_owned(published, &record_bytes)?;
+            if staging.exchange().is_err() {
+                staging.discard()?;
                 return Err(unavailable());
             }
             (hooks.after_publish)();
-            let disposition = settlement.retire_displaced(
-                previous.identity,
-                &previous.bytes,
-                published,
-                &record_bytes,
-            )?;
-            if disposition == CredentialPublication::ConcurrentWritesPreserved {
-                return Ok(disposition);
+            let settled = staging.settle_displaced(previous, published, &record_bytes)?;
+            if settled != CredentialPublication::Published {
+                return Ok(settled);
             }
         }
         None => {
-            match renameat_with(
-                &directory,
-                name.as_str(),
-                &directory,
-                MANAGED_CREDENTIAL_FILE,
-                RenameFlags::NOREPLACE,
-            ) {
-                Ok(()) => {}
+            match staging.publish_new() {
+                Ok(()) => staging.remove()?,
                 Err(rustix::io::Errno::EXIST) => {
-                    settlement.retire_owned(published, &record_bytes)?;
+                    staging.discard()?;
                     return Ok(CredentialPublication::ConcurrentWritesPreserved);
                 }
                 Err(_) => {
-                    settlement.retire_owned(published, &record_bytes)?;
+                    staging.discard()?;
                     return Err(unavailable());
                 }
             }
-            if !pending_matches(&directory, MANAGED_CREDENTIAL_FILE, published, record_digest)
-                .is_ok_and(|unchanged| unchanged)
-            {
-                if renameat_with(
-                    &directory,
-                    MANAGED_CREDENTIAL_FILE,
-                    &directory,
-                    name.as_str(),
-                    RenameFlags::NOREPLACE,
-                )
-                .is_err()
-                {
-                    return Err(preserved(
-                        profile.join(MANAGED_CREDENTIAL_FILE),
-                        CredentialSettlementCause::Unverifiable,
-                    ));
-                }
-                settlement.retire_owned(published, &record_bytes)?;
-                return Err(unavailable());
-            }
-            settlement.remove_quarantine()?;
             (hooks.after_publish)();
         }
     }

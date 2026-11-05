@@ -220,6 +220,43 @@ it.each(['network', 'invalidResponse'] as const)('preserves a %s refusal when re
   expect(await hover.retry(tokenized)).toEqual({ kind: 'unavailable', ...reference, reason })
   expect(fetchIssue).toHaveBeenCalledTimes(1)
 })
+it.each([
+  { kind: 'notFound', ...reference },
+  { kind: 'signInRequired', ...reference },
+] as const)('evicts the cached card when a retry answers $kind', async miss => {
+  const found: IssueHoverOutcome = { kind: 'found', issue: {
+    connectionId: reference.connectionId, issueId: reference.issueId, summary: 'Cached summary',
+    project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, stateCategory: 'open',
+    priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null,
+    reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null,
+    estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null } }
+  let finish!: (value: IssueHoverOutcome) => void
+  const fetchIssue = vi.fn()
+    .mockResolvedValueOnce(found)
+    .mockResolvedValueOnce(miss)
+    .mockImplementationOnce(() => new Promise<IssueHoverOutcome>(resolve => { finish = resolve }))
+  const { hover, anchor } = fixture(fetchIssue)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.outcome.value).toEqual(found)
+  expect(hover.visible.value).toBe(true)
+  expect(await hover.retry(reference)).toEqual(miss)
+  expect(hover.outcome.value).toEqual(miss)
+  expect(hover.visible.value).toBe(false)
+  hover.dismiss()
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(fetchIssue).toHaveBeenCalledTimes(3)
+  expect(fetchIssue).toHaveBeenLastCalledWith(expect.objectContaining(reference), expect.any(AbortSignal), false)
+  expect(hover.outcome.value).toBeNull()
+  expect(hover.visible.value).toBe(false)
+  expect(hover.loading.value).toBe(true)
+  finish(miss)
+  await flushPromises()
+  expect(hover.outcome.value).toEqual(miss)
+  expect(hover.visible.value).toBe(false)
+  expect(hover.loading.value).toBe(false)
+})
 it('aborts thirty two completed stale requests when the context changes', async () => {
   const staleRefreshCount = 32
   const signals: AbortSignal[] = []

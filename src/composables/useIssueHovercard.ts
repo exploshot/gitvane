@@ -40,6 +40,16 @@ function canCache(result: IssueHoverOutcome): boolean {
     || result.kind === 'sourcePicker'
 }
 
+function isDefinitiveMiss(result: IssueHoverOutcome): boolean {
+  return result.kind === 'notFound' || result.kind === 'signInRequired'
+}
+
+function belongsTo(reference: IssueHoverReference, result: IssueHoverOutcome): boolean {
+  const issue = result.kind === 'found' ? result.issue : result
+  return issue.issueId === reference.issueId
+    && (issue.connectionId === reference.connectionId || reference.connectionIds?.includes(issue.connectionId) === true)
+}
+
 export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference, signal: AbortSignal, refresh: boolean) => Promise<IssueHoverOutcome>, onFailure?: (reference: IssueHoverReference, reason: unknown) => void) {
   const id = `issue-hover-${useId()}`
   const target = shallowRef<IssueHoverTarget | null>(null)
@@ -64,9 +74,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     return cache.get(key(reference))?.outcome ?? null
   }
   function prime(reference: IssueHoverReference, result: IssueHoverOutcome, replace = false): void {
-    const issue = result.kind === 'found' ? result.issue : result
-    if (!canCache(result) || issue.issueId !== reference.issueId
-      || issue.connectionId !== reference.connectionId && !reference.connectionIds?.includes(issue.connectionId)) return
+    if (!canCache(result) || !belongsTo(reference, result)) return
     const identity = key(reference)
     if (!replace && (cache.get(identity)?.expires ?? 0) > Date.now()) return
     if (cache.size >= ISSUE_HOVER.cacheCapacity && !cache.has(identity)) {
@@ -89,11 +97,9 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       if (pending.get(identity)?.request === request) pending.delete(identity)
     }
     const request = fetchIssue(reference, controller.signal, refresh || entry !== undefined).then(result => {
-      const issue = result.kind === 'found' ? result.issue : result
-      if (!controller.signal.aborted && revision === cacheRevision && (issue.connectionId === reference.connectionId || reference.connectionIds?.includes(issue.connectionId))
-        && issue.issueId === reference.issueId && canCache(result)) {
-        prime(reference, result, true)
-      }
+      const current = !controller.signal.aborted && revision === cacheRevision && belongsTo(reference, result)
+      if (current && canCache(result)) prime(reference, result, true)
+      else if (current && isDefinitiveMiss(result)) cache.delete(identity)
       return result
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted && revision === cacheRevision) onFailure?.(reference, reason)
@@ -190,10 +196,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     try {
       const result = await load(reference, undefined, true)
       if (owner !== context.value) return null
-      const identity = result.kind === 'found' ? result.issue : result
-      const accepted: IssueHoverOutcome = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId))
-        && identity.issueId === reference.issueId ? result : { kind: 'unavailable', connectionId: reference.connectionId,
-          issueId: reference.issueId, reason: 'invalidResponse' }
+      const accepted: IssueHoverOutcome = belongsTo(reference, result) ? result : { kind: 'unavailable',
+        connectionId: reference.connectionId, issueId: reference.issueId, reason: 'invalidResponse' }
       if (stale !== null && (accepted.kind === 'unavailable' || accepted.kind === 'pending')) return stale
       if (selected && target.value?.reference === active) {
         outcome.value = accepted
@@ -270,8 +274,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
         const result = await preview
         if (!current()) return
         if (nested && card.value?.contains(document.activeElement)) card.value.focus()
-        const identity = result.kind === 'found' ? result.issue : result
-        const accepted = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId)) && identity.issueId === reference.issueId
+        const accepted = belongsTo(reference, result)
           ? result : { kind: 'unavailable' as const, ...request.reference, reason: 'invalidResponse' as const }
         if (ready !== null && (accepted.kind === 'unavailable' || accepted.kind === 'pending')) return
         outcome.value = accepted

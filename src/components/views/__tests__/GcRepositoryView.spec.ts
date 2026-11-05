@@ -67,6 +67,7 @@ import type { DependencyAnalysisScope, DiffFile, DiffTarget, WorktreeViewState }
 const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
 
 const commands = vi.hoisted(() => ({
+  cherryPickInProgress: vi.fn(),
   getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
   getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(),
   listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
@@ -110,6 +111,7 @@ enableAutoUnmount(afterEach)
 let jobSequence = 0
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.cherryPickInProgress.mockResolvedValue({ status: 'ok', data: false })
   watchInvalidations.clear()
   jobSequence = 0
   resetProviderAccountsBootstrap()

@@ -10,7 +10,12 @@ import {
   AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE, AGENT_HISTORY_INVALID_CURSOR,
   AGENT_HISTORY_INVALID_RESPONSE, AGENT_HISTORY_WORKTREE_AVAILABILITY,
   AGENT_EGRESS_DENIAL_COPY, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX,
+  AGENT_EGRESS_ALLOWED_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_STATUS_MIN,
+  AGENT_EGRESS_ALLOWED_STATUS_MAX, AGENT_EGRESS_HOST_MAX_BYTES,
   AGENT_EGRESS_HOST_PATTERN, AGENT_EGRESS_PORT_MAX,
+  AGENT_EGRESS_INVALID_HOST, AGENT_EGRESS_DOMAIN_PATTERN,
+  AGENT_EGRESS_IP_BRACKETS_PATTERN, AGENT_EGRESS_IPV4_PATTERN,
+  AGENT_EGRESS_IPV6_CHARACTERS_PATTERN, AGENT_EGRESS_HOST_URL_PREFIX,
 } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_ID_MAX_LENGTH, LOCAL_PULL_REQUEST_ID_PATTERN, LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
 import type { AgentArtifactChunk, AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot, AuthorArtifact, ModelPoolObservability, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
@@ -75,6 +80,22 @@ export async function getAgentRun(runId: AgentRunId): Promise<AgentRun> {
   return unwrapIpc(await retryTransientRead(() => commands.getAgentRun(runId)), AgentRunApiError)
 }
 
+function validAllowedEgressHost(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length > AGENT_EGRESS_HOST_MAX_BYTES) return false
+  if (value === AGENT_EGRESS_INVALID_HOST || AGENT_EGRESS_DOMAIN_PATTERN.exec(value)?.[0] === value) return true
+  const ip = value.replace(AGENT_EGRESS_IP_BRACKETS_PATTERN, '')
+  const ipv6 = ip.includes(':')
+  const pattern = ipv6 ? AGENT_EGRESS_IPV6_CHARACTERS_PATTERN : AGENT_EGRESS_IPV4_PATTERN
+  if (pattern.exec(ip)?.[0] !== ip) return false
+  try {
+    const address = new URL(`${AGENT_EGRESS_HOST_URL_PREFIX}${ipv6 ? `[${ip}]` : ip}`)
+    return ipv6 || address.hostname === ip
+  } catch (error) {
+    if (error instanceof TypeError) return false
+    throw error
+  }
+}
+
 export async function getAgentRunDetail(
   runId: AgentRunId,
   afterStepSequence: number | null = null,
@@ -100,6 +121,15 @@ export async function getAgentRunDetail(
       !Number.isSafeInteger(denial.firstSeenAtMs) ||
       !Number.isSafeInteger(denial.lastSeenAtMs) || denial.firstSeenAtMs > denial.lastSeenAtMs) ||
     !Number.isSafeInteger(detail.egressDenialOverflow) || detail.egressDenialOverflow < 0 ||
+    !Array.isArray(detail.egressAllowed) ||
+    detail.egressAllowed.length > AGENT_EGRESS_ALLOWED_PER_RUN_MAX ||
+    detail.egressAllowed.some(allowed => allowed === null || typeof allowed !== 'object' || Array.isArray(allowed) ||
+      !validAllowedEgressHost(allowed.host) ||
+      !Number.isSafeInteger(allowed.status) || allowed.status < AGENT_EGRESS_ALLOWED_STATUS_MIN ||
+      allowed.status > AGENT_EGRESS_ALLOWED_STATUS_MAX ||
+      !Number.isSafeInteger(allowed.elapsedMs) || allowed.elapsedMs < 0 ||
+      !Number.isSafeInteger(allowed.observedAtMs) || allowed.observedAtMs < 0) ||
+    !Number.isSafeInteger(detail.egressAllowedOverflow) || detail.egressAllowedOverflow < 0 ||
     detail.steps.some(step => step.runId !== runId || !Number.isSafeInteger(step.sequence)) ||
     detail.artifacts.some(artifact => artifact.runId !== runId || !/^[0-9a-f]{32}$/.test(artifact.id) ||
       !/^[0-9a-f]{64}$/.test(artifact.sha256Hex) || !Number.isSafeInteger(artifact.sizeBytes) || artifact.sizeBytes < 0)) {

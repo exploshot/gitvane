@@ -26,6 +26,34 @@ const LAUNCH_EXEC_POLL_INTERVAL: Duration = Duration::from_millis(10);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
 pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
 
+pub struct ReleaseLease(File);
+
+impl AsRawFd for ReleaseLease {
+    fn as_raw_fd(&self) -> i32 {
+        self.0.as_raw_fd()
+    }
+}
+
+impl From<File> for ReleaseLease {
+    fn from(file: File) -> Self {
+        Self(file)
+    }
+}
+
+impl Drop for ReleaseLease {
+    fn drop(&mut self) {
+        if let Err(error) = flock(&self.0, FlockOperation::Unlock) {
+            eprintln!(
+                "{}: {error}",
+                Error::StructuralHelperUnavailable {
+                    path: PathBuf::from(CLI_NAME),
+                    reason: RELEASE_UNAVAILABLE,
+                }
+            );
+        }
+    }
+}
+
 fn has_install_lock(path: &Path) -> bool {
     path.join(INSTALL_LOCK_NAME).is_file()
 }
@@ -166,7 +194,7 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
     })
 }
 
-pub fn hold_release(executable: &Path) -> Result<Option<File>> {
+pub fn hold_release(executable: &Path) -> Result<Option<ReleaseLease>> {
     let unavailable = || Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: RELEASE_UNAVAILABLE,
@@ -190,11 +218,12 @@ pub fn hold_release(executable: &Path) -> Result<Option<File>> {
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
+    flock(&install_guard, FlockOperation::Unlock).map_err(|_| unavailable())?;
     drop(install_guard);
-    Ok(Some(File::from(directory)))
+    Ok(Some(ReleaseLease(File::from(directory))))
 }
 
-pub fn close_launcher_lease(executable: &Path, release: &Option<File>) -> Result<()> {
+pub fn close_launcher_lease(executable: &Path, release: &Option<ReleaseLease>) -> Result<()> {
     let Some(release) = release else {
         return Ok(());
     };
@@ -222,7 +251,7 @@ pub fn close_launcher_lease(executable: &Path, release: &Option<File>) -> Result
         }
         Err(_) => return Err(unavailable()),
     };
-    let held = release.metadata().map_err(|_| unavailable())?;
+    let held = release.0.metadata().map_err(|_| unavailable())?;
     if inherited_metadata.dev() != held.dev() || inherited_metadata.ino() != held.ino() {
         return Ok(());
     }

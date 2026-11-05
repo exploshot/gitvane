@@ -409,6 +409,7 @@ impl FlowService {
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,
             Err(error) => return Err(error),
         };
+        self.store.ensure_schema_compatible().await?;
         let synchronize = definition.is_some();
         let definition = match definition {
             Some(definition) => *definition,

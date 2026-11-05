@@ -146,10 +146,10 @@ impl OnDemandSqlStore {
     }
 
     async fn get(&self) -> Result<Arc<SqlStore>> {
-        self.store
-            .get_or_try_init(|| open_retrying_store_busy(Arc::clone(&self.open)))
-            .await
-            .map(Arc::clone)
+        let store =
+            self.store.get_or_try_init(|| open_retrying_store_busy(Arc::clone(&self.open))).await?;
+        store.ensure_schema_compatible().await?;
+        Ok(Arc::clone(store))
     }
 }
 
@@ -176,6 +176,7 @@ pub struct AgentRunHost {
 
 enum AgentRunHostState {
     Unavailable(RunHostUnavailableReason),
+    DatabaseIncompatible { version_found: u32, version_expected: u32 },
     Ready(Arc<RunServices>, Arc<SqlStore>),
 }
 
@@ -215,14 +216,22 @@ impl AgentRunHost {
     }
 
     pub fn unavailable(&self, error: &Error) -> Result<()> {
-        let reason = match error {
-            Error::StoreBusy { .. } => RunHostUnavailableReason::StoreBusy,
-            _ => RunHostUnavailableReason::InitializationFailed,
+        let unavailable = match error {
+            Error::PeerDatabaseNewer { version_found, version_expected } => {
+                AgentRunHostState::DatabaseIncompatible {
+                    version_found: *version_found,
+                    version_expected: *version_expected,
+                }
+            }
+            Error::StoreBusy { .. } => {
+                AgentRunHostState::Unavailable(RunHostUnavailableReason::StoreBusy)
+            }
+            _ => AgentRunHostState::Unavailable(RunHostUnavailableReason::InitializationFailed),
         };
         let mut state = self.state.write().map_err(|_| Error::AgentRunHostUnavailable {
             reason: RunHostUnavailableReason::InitializationFailed,
         })?;
-        *state = AgentRunHostState::Unavailable(reason);
+        *state = unavailable;
         Ok(())
     }
 
@@ -234,6 +243,12 @@ impl AgentRunHost {
         Ok(())
     }
 
+    pub async fn compatible(&self) -> Result<(Arc<RunServices>, Arc<SqlStore>)> {
+        let (services, store) = self.current()?;
+        store.ensure_schema_compatible().await?;
+        Ok((services, store))
+    }
+
     pub fn current(&self) -> Result<(Arc<RunServices>, Arc<SqlStore>)> {
         let state = self.state.read().map_err(|_| Error::AgentRunHostUnavailable {
             reason: RunHostUnavailableReason::InitializationFailed,
@@ -241,6 +256,12 @@ impl AgentRunHost {
         match &*state {
             AgentRunHostState::Unavailable(reason) => {
                 Err(Error::AgentRunHostUnavailable { reason: *reason })
+            }
+            AgentRunHostState::DatabaseIncompatible { version_found, version_expected } => {
+                Err(Error::PeerDatabaseNewer {
+                    version_found: *version_found,
+                    version_expected: *version_expected,
+                })
             }
             AgentRunHostState::Ready(services, store) => {
                 Ok((Arc::clone(services), Arc::clone(store)))
@@ -1825,7 +1846,7 @@ impl DaemonReadBinding {
                         micro_vm_refusal: None,
                     },
                 })?;
-                let (runs, store) = host.current()?;
+                let (runs, store) = host.compatible().await?;
                 let guest =
                     self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
                         Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
@@ -3110,7 +3131,7 @@ impl ReadHandler for DaemonReadBinding {
             RepositoryOperation::AgentRun(operation) => {
                 stop.checkpoint()?;
                 let services = match &self.agent_run_host {
-                    Some(host) => host.current()?.0,
+                    Some(host) => host.compatible().await?.0,
                     None => {
                         Arc::clone(self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
                             reason: shared_errors::AgentRunError::IsolationUnavailable {
@@ -3132,7 +3153,7 @@ impl ReadHandler for DaemonReadBinding {
             } => {
                 stop.checkpoint()?;
                 let (services, store) = match &self.agent_run_host {
-                    Some(host) => host.current()?,
+                    Some(host) => host.compatible().await?,
                     None => {
                         let (services, store) =
                             self.conflict_host.as_ref().ok_or_else(|| Error::AgentRun {

@@ -609,3 +609,23 @@ fn stale_hunk_selection_keeps_a_distinct_ipc_code_and_conflict_class() {
     assert_eq!(error.code(), "stale_hunk_selection");
     assert_eq!(error.class(), shared_errors::ErrorClass::Conflict);
 }
+
+#[test]
+fn daemon_database_incompatibility_keeps_migration_category_and_remedy() {
+    let error = Error::DaemonDatabaseNewer {
+        client_version: "gv-new".to_owned(),
+        daemon_version: "daemon-old".to_owned(),
+        version_found: 126,
+        version_expected: 125,
+    };
+    let message = error.to_string();
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::Migration);
+    assert_eq!(ipc.message, message);
+    assert!(ipc.message.contains("gv/client gv-new; daemon daemon-old"));
+    assert!(ipc.message.contains("database schema 126; supported schema 125"));
+    assert!(
+        ipc.message
+            .contains("Drain active work; deploy compatible gv + gitvane-daemon; restart daemon")
+    );
+}

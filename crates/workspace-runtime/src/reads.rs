@@ -156,10 +156,12 @@ pub enum ReadOperation {
     ParseRebase {
         plan: RebasePlan,
     },
+    MergeRecovery {},
     MergeConflicts {},
     StructuralMergePaths {},
     RebaseRecoveries {},
     NativeRebaseInProgress {},
+    CherryPickInProgress {},
     PreviewBranchIntegration {
         source_ref: String,
         target_ref: Option<String>,
@@ -339,10 +341,12 @@ pub enum ReadResult {
     BuildRebase(RebasePlan),
     RebaseAvailability(shared_types::RebaseAvailability),
     ParseRebase(RebasePlan),
+    MergeRecovery(shared_types::MergeRecoveryState),
     MergeConflicts(Vec<MergeConflict>),
     StructuralMergePaths(Vec<String>),
     RebaseRecoveries(RebaseRecoveryListing),
     NativeRebaseInProgress(bool),
+    CherryPickInProgress(bool),
     PreviewBranchIntegration(BranchIntegrationPreview),
     PreviewBranchIntegrationUndo(()),
     BranchIntegrationSessions(Vec<BranchIntegrationSession>),
@@ -425,10 +429,12 @@ impl ReadOperation {
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::RebaseAvailability { .. } => "get_rebase_availability",
             Self::ParseRebase { .. } => "parse_rebase_plan",
+            Self::MergeRecovery {} => "merge_recovery_state",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
             Self::StructuralMergePaths { .. } => "structurally_resolved_merge_paths",
             Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
             Self::NativeRebaseInProgress { .. } => "native_rebase_in_progress",
+            Self::CherryPickInProgress { .. } => "cherry_pick_in_progress",
             Self::PreviewBranchIntegration { .. } => "preview_branch_integration",
             Self::PreviewBranchIntegrationUndo { .. } => "preview_branch_integration_undo",
             Self::BranchIntegrationSessions { .. } => "list_branch_integration_sessions",
@@ -505,10 +511,12 @@ impl ReadOperation {
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::RebaseAvailability { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
+            Self::MergeRecovery {} => GitOperationKind::Read,
             Self::MergeConflicts { .. } => GitOperationKind::Read,
             Self::StructuralMergePaths { .. } => GitOperationKind::Read,
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
             Self::NativeRebaseInProgress { .. } => GitOperationKind::Read,
+            Self::CherryPickInProgress { .. } => GitOperationKind::Read,
             Self::PreviewBranchIntegration { .. }
             | Self::PreviewBranchIntegrationUndo { .. }
             | Self::BranchIntegrationSessions { .. }
@@ -581,10 +589,12 @@ impl ReadResult {
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_rebase_availability => RebaseAvailability: shared_types::RebaseAvailability,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
+        into_merge_recovery => MergeRecovery: shared_types::MergeRecoveryState,
         into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
         into_structural_merge_paths => StructuralMergePaths: Vec<String>,
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
         into_native_rebase_in_progress => NativeRebaseInProgress: bool,
+        into_cherry_pick_in_progress => CherryPickInProgress: bool,
         into_preview_branch_integration => PreviewBranchIntegration: BranchIntegrationPreview,
         into_preview_branch_integration_undo => PreviewBranchIntegrationUndo: (),
         into_branch_integration_sessions => BranchIntegrationSessions: Vec<BranchIntegrationSession>,
@@ -673,10 +683,12 @@ impl ReadResult {
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::RebaseAvailability(_), ReadOperation::RebaseAvailability { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
+                | (Self::MergeRecovery(_), ReadOperation::MergeRecovery {})
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
                 | (Self::StructuralMergePaths(_), ReadOperation::StructuralMergePaths { .. })
                 | (Self::RebaseRecoveries(_), ReadOperation::RebaseRecoveries { .. })
                 | (Self::NativeRebaseInProgress(_), ReadOperation::NativeRebaseInProgress { .. })
+                | (Self::CherryPickInProgress(_), ReadOperation::CherryPickInProgress { .. })
                 | (
                     Self::PreviewBranchIntegration(_),
                     ReadOperation::PreviewBranchIntegration { .. }
@@ -1208,6 +1220,9 @@ fn dispatch_read(
         ReadOperation::ParseRebase { plan } => {
             git_engine::parse_rebase_plan(path, plan).map(ReadResult::ParseRebase)
         }
+        ReadOperation::MergeRecovery {} => {
+            git_engine::merge_recovery_state(path).map(ReadResult::MergeRecovery)
+        }
         ReadOperation::MergeConflicts {} => {
             git_engine::get_merge_conflicts(path).map(ReadResult::MergeConflicts)
         }
@@ -1220,6 +1235,9 @@ fn dispatch_read(
         }
         ReadOperation::NativeRebaseInProgress {} => {
             git_engine::native_rebase_in_progress(path).map(ReadResult::NativeRebaseInProgress)
+        }
+        ReadOperation::CherryPickInProgress {} => {
+            git_engine::cherry_pick_in_progress(path).map(ReadResult::CherryPickInProgress)
         }
         ReadOperation::PreviewBranchIntegration { source_ref, target_ref } => {
             crate::branch_integration::preview_branch_integration_scoped_impl(

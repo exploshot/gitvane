@@ -1,11 +1,13 @@
-use crate::microvm::protocol::SHARE_MOUNT_POINT;
+use crate::microvm::protocol::{HOST_NONCE_BYTES, SHARE_MOUNT_POINT};
 use crate::microvm::share::WorktreeShare;
 use base64::display::Base64Display;
 use base64::engine::general_purpose::STANDARD;
 use rustix::fs::RawMode;
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentToolingRejection, ConflictAgentRefusal, Error, Result};
+use shared_errors::{
+    AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -13,10 +15,31 @@ use shared_types::{
 };
 use std::io::{self, BufWriter, Write};
 
-pub const STAGED_CONFLICT_BUNDLE_FILE: &str = ".gitvane-conflict-bundle.json";
+pub const STAGED_CONFLICT_BUNDLE_FILE_PREFIX: &str = ".gitvane-conflict-bundle-";
+pub const STAGED_CONFLICT_BUNDLE_PATH_ENV: &str = "GITVANE_CONFLICT_BUNDLE_PATH";
+const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
+const SNAPSHOT_FILESYSTEM_HEADROOM_DIVISOR: u64 = 8;
+const SNAPSHOT_FILESYSTEM_BLOCK_BYTES: u64 = 4096;
+pub const BUNDLE_SNAPSHOT_BYTES_PER_SECOND: u64 = 1024 * 1024;
+
+pub fn conflict_bundle_scratch_bytes(scratch_bytes: u64, bundle_bytes: usize) -> Result<u64> {
+    let invalid = || Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::DiskLimit,
+    };
+    let bundle_bytes = u64::try_from(bundle_bytes).map_err(|_| invalid())?;
+    let payload = scratch_bytes.checked_add(bundle_bytes).ok_or_else(invalid)?;
+    let capacity = payload
+        .checked_add(payload.div_ceil(SNAPSHOT_FILESYSTEM_HEADROOM_DIVISOR))
+        .ok_or_else(invalid)?;
+    capacity
+        .div_ceil(SNAPSHOT_FILESYSTEM_BLOCK_BYTES)
+        .checked_mul(SNAPSHOT_FILESYSTEM_BLOCK_BYTES)
+        .ok_or_else(invalid)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,56 +185,45 @@ fn serialize_guest_bundle<W: Write>(bundle: &ConflictAgentBundle, writer: W) -> 
     serde_json::to_writer(writer, &GuestBundle::from(bundle)).map_err(io::Error::other)
 }
 
-fn guest_path() -> String {
-    format!("{SHARE_MOUNT_POINT}/{STAGED_CONFLICT_BUNDLE_FILE}")
+fn guest_path() -> Result<String> {
+    let mut nonce = [0_u8; HOST_NONCE_BYTES];
+    getrandom::fill(&mut nonce).map_err(|_| protocol_rejected())?;
+    let suffix: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!(
+        "{SHARE_MOUNT_POINT}/{STAGED_CONFLICT_BUNDLE_FILE_PREFIX}{suffix}{STAGED_CONFLICT_BUNDLE_FILE_SUFFIX}"
+    ))
+}
+
+fn staged_name(descriptor: &ConflictBundleFile) -> Result<&str> {
+    let name = descriptor
+        .path
+        .strip_prefix(SHARE_MOUNT_POINT)
+        .and_then(|path| path.strip_prefix('/'))
+        .ok_or_else(protocol_rejected)?;
+    name.strip_prefix(STAGED_CONFLICT_BUNDLE_FILE_PREFIX)
+        .and_then(|path| path.strip_suffix(STAGED_CONFLICT_BUNDLE_FILE_SUFFIX))
+        .filter(|nonce| {
+            nonce.len() == HOST_NONCE_BYTES * 2
+                && nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .map(|_| name)
+        .ok_or_else(protocol_rejected)
 }
 
 pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
+    let (sha256, bytes) = bundle_digest(bundle)?;
+    Ok(ConflictBundleFile { path: guest_path()?, sha256, bytes })
+}
+
+fn bundle_digest(bundle: &ConflictAgentBundle) -> Result<(String, usize)> {
     let mut digest = DigestWriter::new(io::sink());
     serialize_guest_bundle(bundle, &mut digest).map_err(|_| protocol_rejected())?;
-    let (sha256, bytes) = digest.finish().map_err(|_| protocol_rejected())?;
-    Ok(ConflictBundleFile { path: guest_path(), sha256, bytes })
+    digest.finish().map_err(|_| protocol_rejected())
 }
 
 pub fn guest_stdin_bytes(input: &AgentRunInput) -> Result<Vec<u8>> {
     let reference = input.conflict_bundle().map(describe_conflict_bundle).transpose()?;
     serde_json::to_vec(&input.guest_view(reference.as_ref())).map_err(|_| protocol_rejected())
-}
-
-pub fn stage_conflict_bundle(
-    share: &mut WorktreeShare,
-    bundle: &ConflictAgentBundle,
-    expected: &ConflictBundleFile,
-) -> Result<()> {
-    if expected.path != guest_path() {
-        return Err(protocol_rejected());
-    }
-    let mut produced = None;
-    share.stage_file(STAGED_CONFLICT_BUNDLE_FILE, STAGED_CONFLICT_BUNDLE_MODE, |file| {
-        let mut writer =
-            DigestWriter::new(BufWriter::with_capacity(STAGE_WRITE_BUFFER_BYTES, file));
-        serialize_guest_bundle(bundle, &mut writer)?;
-        produced = Some(writer.finish()?);
-        Ok(())
-    })?;
-    let verified = produced
-        .ok_or_else(protocol_rejected)
-        .and_then(|(sha256, bytes)| matches_descriptor(expected, sha256, bytes))
-        .and_then(|()| read_staged_conflict_bundle(share, expected));
-    discard_staged_on_error(share, verified)
-}
-
-pub fn read_staged_conflict_bundle(
-    share: &WorktreeShare,
-    descriptor: &ConflictBundleFile,
-) -> Result<()> {
-    if descriptor.path != guest_path() {
-        return Err(protocol_rejected());
-    }
-    let Some((sha256, bytes)) = share.staged_file_digest(STAGED_CONFLICT_BUNDLE_FILE)? else {
-        return Err(staged_bundle_mismatch(descriptor, format!("{:x}", Sha256::digest(b"")), 0));
-    };
-    matches_descriptor(descriptor, sha256, bytes)
 }
 
 pub fn launch_descriptor(
@@ -226,13 +238,41 @@ pub fn launch_descriptor(
         (Some(_), Some(descriptor)) => descriptor,
         _ => return Err(protocol_rejected()),
     };
-    if descriptor.path != guest_path()
-        || descriptor.sha256.len() != SHA256_HEX_BYTES
+    staged_name(&descriptor)?;
+    if descriptor.sha256.len() != SHA256_HEX_BYTES
         || !descriptor.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(protocol_rejected());
     }
     Ok(Some(descriptor))
+}
+
+pub fn stage_conflict_bundle(
+    share: &mut WorktreeShare,
+    bundle: &ConflictAgentBundle,
+    expected: &ConflictBundleFile,
+) -> Result<()> {
+    let name = staged_name(expected)?;
+    let (sha256, bytes) = bundle_digest(bundle)?;
+    matches_descriptor(expected, sha256, bytes)?;
+    if share.has_staged_file(name) {
+        return read_staged_conflict_bundle(share, expected);
+    }
+    share.stage_file(name, STAGED_CONFLICT_BUNDLE_MODE, &expected.sha256, expected.bytes, |file| {
+        let mut writer = BufWriter::with_capacity(STAGE_WRITE_BUFFER_BYTES, file);
+        serialize_guest_bundle(bundle, &mut writer)?;
+        writer.flush()
+    })
+}
+
+pub fn read_staged_conflict_bundle(
+    share: &WorktreeShare,
+    descriptor: &ConflictBundleFile,
+) -> Result<()> {
+    let Some((sha256, bytes)) = share.staged_file_digest(staged_name(descriptor)?)? else {
+        return Err(staged_bundle_mismatch(descriptor, format!("{:x}", Sha256::digest(b"")), 0));
+    };
+    matches_descriptor(descriptor, sha256, bytes)
 }
 
 pub fn stage_for_launch(
@@ -244,7 +284,8 @@ pub fn stage_for_launch(
         return Ok(());
     };
     let descriptor = launch_descriptor(input, stdin)?.ok_or_else(protocol_rejected)?;
-    stage_conflict_bundle(share, bundle, &descriptor)
+    let staged = stage_conflict_bundle(share, bundle, &descriptor);
+    discard_staged_on_error(share, staged)
 }
 
 pub fn verify_staged_for_launch(
@@ -253,9 +294,6 @@ pub fn verify_staged_for_launch(
     stdin: &[u8],
 ) -> Result<()> {
     let Some(descriptor) = launch_descriptor(input, stdin)? else {
-        if share.staged_file_present(STAGED_CONFLICT_BUNDLE_FILE)? {
-            return Err(protocol_rejected());
-        }
         return Ok(());
     };
     let verified = read_staged_conflict_bundle(share, &descriptor);

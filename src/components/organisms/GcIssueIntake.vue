@@ -10,10 +10,13 @@ import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.vue'
 import GcJiraIssueActions from '@/components/organisms/GcJiraIssueActions.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
+import type { VisibleIssue } from '@/composables/useIssueIntake'
+import type { IssueReference } from '@/composables/issueReferences'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
 import { computed, inject, ref } from 'vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
@@ -38,7 +41,8 @@ const avatarIssue = computed(() => {
   return entry?.kind === 'tracker' ? entry.issue : null
 })
 const avatarIdentity = computed(() => JSON.stringify([props.repoPath, avatarIssue.value?.connectionId, avatarIssue.value?.issueId]))
-const loadAvatar = inject(ISSUE_HOVER_CONTEXT, null)?.loadAsset ?? null
+const hoverContext = inject(ISSUE_HOVER_CONTEXT, null)
+const loadAvatar = hoverContext?.loadAsset ?? null
 const { urls: avatarUrls, imageFailed: avatarImageFailed } = useIssueAvatarAssets(avatarIssue, avatarIdentity, loadAvatar)
 useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 function commentAge(createdAtMillis: number): string {
@@ -47,6 +51,15 @@ function commentAge(createdAtMillis: number): string {
 function onJiraUpdated(): void {
   void loadTrackerDetail()
   refreshTrackerList()
+}
+function entryReference(entry: VisibleIssue): IssueReference | undefined {
+  const issueId = entryId(entry)
+  if (entry.kind === 'tracker') return { kind: 'tracker', connectionId: entry.issue.connectionId,
+    issueId, repository: null, start: 0, end: issueId.length }
+  const provider = hoverContext?.provider.value
+  if (provider === null || provider === undefined) return undefined
+  return { kind: 'provider', connectionId: provider.connectionId, issueId,
+    repository: provider.fullPath, start: 0, end: issueId.length }
 }
 </script>
 
@@ -60,7 +73,7 @@ function onJiraUpdated(): void {
     />
     <div class="issue-content">
       <GcSurface variant="island" class="issue-card">
-        <div class="issue-main">
+        <div class="issue-main" data-issue-prefetch-root>
           <template v-if="state.kind === 'credentialStoreUnavailable' || state.kind === 'unavailable' || state.kind === 'authorization'"></template>
           <GcEmptyState v-else-if="state.kind === 'noProvider'" icon="search" :line="copy.noRemote" />
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">
@@ -76,8 +89,8 @@ function onJiraUpdated(): void {
               class="issue-row group" :class="selectedKey === entry.key ? 'issue-row-selected' : ''"
               :style="{ height: `${ISSUE_ROW_HEIGHT_PX}px` }" @click="onRowClick($event, entry)" @keydown="onRowKeydown($event, entry, index)"
               @contextmenu.prevent="menuAnchor = $event.currentTarget as HTMLElement; selectEntry(entry); menuKey = entry.key">
-              <span class="issue-id">{{ entryId(entry) }}</span>
-              <span class="issue-title" :title="entryTitle(entry)">{{ entryTitle(entry) }}</span>
+              <span class="issue-id"><GcIssueText :text="entryId(entry)" :reference="entryReference(entry)" /></span>
+              <span class="issue-title" :title="entryTitle(entry)"><GcIssueText :text="entryTitle(entry)" /></span>
               <GcStatusPill :tone="entryState(entry) === 'inProgress' ? 'accent' : 'neutral'" :label="entryStateLabel(entry)" class="max-w-gc-100" />
               <span class="issue-priority" :title="entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority">{{ entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority }}</span>
               <span class="issue-assignee">

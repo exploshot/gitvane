@@ -64,7 +64,7 @@ onBeforeUnmount(() => { emit('element', null) })
 
 <template>
   <GcPopover v-if="!loading && (issue || providerIssue || pullRequest || outcome?.kind === 'providerLink' || outcome?.kind === 'sourcePicker')"
-      :label="copy.label" :aria-label="copy.label" :anchor="target.anchor" @element="panel = $event" @close="emit('close', $event)"
+      :label="copy.label" :aria-label="copy.label" :anchor="target.anchor" :restore-focus="false" @element="panel = $event" @close="emit('close', $event)"
       :id="id" data-issue-hovercard
       class="text-gc-12 text-tx focus-visible:outline focus-visible:outline-ac"
       :style="{ position: 'fixed', zIndex: ISSUE_HOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"

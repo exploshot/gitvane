@@ -67,6 +67,7 @@
 #define MAX_RUNTIME_MS (24U * 60U * 60U * 1000U)
 #define POLL_INTERVAL_MS 100
 #define ACK_TIMEOUT_MS 10000
+#define BUNDLE_SNAPSHOT_BYTES_PER_SECOND (1024ULL * 1024ULL)
 #define REQUEST_READ_DEADLINE_MS 2000
 #define LAUNCH_RETRY_WINDOW_MS 2000
 #define OUTPUT_FRAME_DRAIN_MS 1000
@@ -101,9 +102,13 @@
 #define OUTPUT_TIMEOUT 2
 #define FRAME_PARTIAL_TIMEOUT 3
 #define TASK_ROOT "/worktree"
-#define STAGED_CONFLICT_BUNDLE TASK_ROOT "/.gitvane-conflict-bundle.json"
+#define CONFLICT_BUNDLE_ENV "GITVANE_CONFLICT_BUNDLE_PATH"
+#define CONFLICT_BUNDLE_PREFIX TASK_ROOT "/.gitvane-conflict-bundle-"
+#define CONFLICT_BUNDLE_SUFFIX ".json"
+#define CONFLICT_BUNDLE_NONCE_HEX_BYTES (PROFILE_NONCE_BYTES * 2)
 #define STAGED_CONFLICT_BUNDLE_MODE 0444
-#define STAGED_CONFLICT_BUNDLE_SCRATCH "/scratch"
+#define BUNDLE_SNAPSHOT_DIRECTORY "/scratch"
+#define BUNDLE_SNAPSHOT_MODE 0600
 #define STAGED_BUNDLE_MISSING -1
 #define STAGED_BUNDLE_OPEN_FAILED -2
 #define STAGED_BUNDLE_MISMATCH -3
@@ -150,7 +155,6 @@
 #define WORKSPACE_AGENT_OVERLAY 3
 #define WORKSPACE_AGENT_GIT 4
 #define PREVIEW_ROOT "/scratch"
-#define GUEST_COMMAND_PATH "/bin:/run/gitvane/layers/user/bin"
 #define PREVIEW_MARKER "/run/gitvane/preview-initialized"
 #define PREVIEW_COPY_PROGRAM "/bin/cp"
 #define PREVIEW_CHOWN_PROGRAM "/bin/chown"
@@ -1252,15 +1256,43 @@ static int prepare_agent_workspace(const struct task *task)
     return 0;
 }
 
-static int staged_conflict_bundle_file(void)
+static int conflict_bundle_path(const struct task *task, const char **path)
 {
-    int file = open(STAGED_CONFLICT_BUNDLE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    const char *bundle = NULL;
+    for (size_t index = 0; task->environment[index] != NULL; index++) {
+        const char *entry = task->environment[index];
+        if (strncmp(entry, CONFLICT_BUNDLE_ENV "=", sizeof(CONFLICT_BUNDLE_ENV)) == 0) {
+            if (bundle != NULL) { return -1; }
+            bundle = entry + sizeof(CONFLICT_BUNDLE_ENV);
+        }
+    }
+    *path = bundle;
+    if (bundle == NULL) { return 0; }
+    const size_t prefix = sizeof(CONFLICT_BUNDLE_PREFIX) - 1;
+    const size_t suffix = sizeof(CONFLICT_BUNDLE_SUFFIX) - 1;
+    if (strncmp(bundle, CONFLICT_BUNDLE_PREFIX, prefix) != 0
+        || strlen(bundle) != prefix + CONFLICT_BUNDLE_NONCE_HEX_BYTES + suffix
+        || strcmp(bundle + prefix + CONFLICT_BUNDLE_NONCE_HEX_BYTES,
+            CONFLICT_BUNDLE_SUFFIX) != 0) { return -1; }
+    for (size_t index = 0; index < CONFLICT_BUNDLE_NONCE_HEX_BYTES; index++) {
+        char value = bundle[prefix + index];
+        if (!((value >= '0' && value <= '9')
+            || (value >= 'a' && value <= 'f')
+            || (value >= 'A' && value <= 'F'))) { return -1; }
+    }
+    return 0;
+}
+
+static int staged_conflict_bundle_file(const char *path)
+{
+    if (path == NULL) { return STAGED_BUNDLE_MISSING; }
+    int file = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     return file >= 0 ? file
         : errno == ENOENT ? STAGED_BUNDLE_MISSING : STAGED_BUNDLE_OPEN_FAILED;
 }
 
 static int protect_staged_conflict_bundle(const struct task *task, int file,
-    uint64_t *actual_bytes, uint8_t actual_sha256[MOUNT_SHA256_BYTES])
+    const char *path, uint64_t *actual_bytes, uint8_t actual_sha256[MOUNT_SHA256_BYTES])
 {
     *actual_bytes = 0;
     mount_sha256(NULL, 0, actual_sha256);
@@ -1281,8 +1313,8 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
     if (metadata.st_size < 0) {
         close(file); return -1;
     }
-    int snapshot = open(STAGED_CONFLICT_BUNDLE_SCRATCH,
-        O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, STAGED_CONFLICT_BUNDLE_MODE);
+    int snapshot = open(BUNDLE_SNAPSHOT_DIRECTORY,
+        O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, BUNDLE_SNAPSHOT_MODE);
     if (snapshot < 0) { close(file); return -1; }
     struct mount_sha256_state hash;
     mount_sha256_init(&hash);
@@ -1322,16 +1354,26 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
             MOUNT_SHA256_BYTES) != 0) {
         close(snapshot); return STAGED_BUNDLE_MISMATCH;
     }
-    if (fchmod(snapshot, STAGED_CONFLICT_BUNDLE_MODE) != 0) {
-        close(snapshot); return -1;
-    }
+    if (fchmod(snapshot, STAGED_CONFLICT_BUNDLE_MODE) != 0
+        || fsync(snapshot) != 0) { close(snapshot); return -1; }
     char source[SETUP_STAGE_PATH_BYTES];
     int length = snprintf(source, sizeof(source), "/proc/self/fd/%d", snapshot);
+    if (length <= 0 || (size_t)length >= sizeof(source)) {
+        close(snapshot); return -1;
+    }
+    int readonly = open(source, O_RDONLY | O_CLOEXEC);
+    int writer_closed = close(snapshot);
+    if (readonly < 0 || writer_closed != 0) {
+        if (readonly >= 0) { close(readonly); }
+        return -1;
+    }
+    length = snprintf(source, sizeof(source), "/proc/self/fd/%d", readonly);
     int mounted = valid && length > 0 && (size_t)length < sizeof(source)
-        && mount(source, STAGED_CONFLICT_BUNDLE, NULL, MS_BIND, NULL) == 0
-        && mount(NULL, STAGED_CONFLICT_BUNDLE, NULL,
+        && path != NULL
+        && mount(source, path, NULL, MS_BIND, NULL) == 0
+        && mount(NULL, path, NULL,
             MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0;
-    int closed = close(snapshot);
+    int closed = close(readonly);
     return mounted && closed == 0 ? 1 : -1;
 }
 
@@ -2369,6 +2411,21 @@ static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceili
     return 0;
 }
 
+static uint64_t ack_timeout_ms(const struct task *task)
+{
+    uint64_t timeout = ACK_TIMEOUT_MS;
+    if (task->bundle_present) {
+        uint64_t seconds = task->bundle_expected_bytes / BUNDLE_SNAPSHOT_BYTES_PER_SECOND
+            + (task->bundle_expected_bytes % BUNDLE_SNAPSHOT_BYTES_PER_SECOND != 0);
+        if (timeout >= task->runtime_ms
+            || seconds > (task->runtime_ms - timeout) / MILLISECONDS_PER_SECOND) {
+            return task->runtime_ms;
+        }
+        timeout += seconds * MILLISECONDS_PER_SECOND;
+    }
+    return task->runtime_ms < timeout ? task->runtime_ms : timeout;
+}
+
 static int execute(int channel, const struct task *task, int input_channel)
 {
     report_step("execute");
@@ -2418,12 +2475,10 @@ static int execute(int channel, const struct task *task, int input_channel)
         return -1;
     }
     uint64_t ack_started_ms;
-    uint32_t ack_timeout_ms = task->bundle_present ? task->runtime_ms
-        : task->runtime_ms < ACK_TIMEOUT_MS ? task->runtime_ms : ACK_TIMEOUT_MS;
     if (configure_input_nonblocking(channel) != 0
         || monotonic_ms(&ack_started_ms) != 0
         || (!task->agent_overlay && send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
-            ack_started_ms + ack_timeout_ms) != 0)) {
+            ack_started_ms + ack_timeout_ms(task)) != 0)) {
         close(input[0]); close(input[1]);
         close(standard[0]); close(standard[1]);
         close(error[0]); close(error[1]);
@@ -2463,20 +2518,22 @@ static int execute(int channel, const struct task *task, int input_channel)
             dprintf(diagnostic, "gitvane-service: task process setup errno %d\n", errno);
             _exit(126);
         }
-        int bundle_file = task->agent_overlay
-            ? staged_conflict_bundle_file() : STAGED_BUNDLE_MISSING;
+        const char *bundle_path = NULL;
+        int bundle_file = !task->agent_overlay ? STAGED_BUNDLE_MISSING
+            : conflict_bundle_path(task, &bundle_path) != 0 ? STAGED_BUNDLE_OPEN_FAILED
+            : staged_conflict_bundle_file(bundle_path);
         if (task->agent_overlay
             && prepare_agent_workspace(task) != 0) {
             report_step_to(diagnostic, "agent workspace failed");
             send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
-                ack_started_ms + ack_timeout_ms);
+                ack_started_ms + ack_timeout_ms(task));
             close(channel);
             _exit(126);
         }
         uint64_t actual_bundle_bytes = 0;
         uint8_t actual_bundle_sha256[MOUNT_SHA256_BYTES] = {0};
         int protected_bundle = task->agent_overlay
-            ? protect_staged_conflict_bundle(task, bundle_file,
+            ? protect_staged_conflict_bundle(task, bundle_file, bundle_path,
                 &actual_bundle_bytes, actual_bundle_sha256) : 0;
         if (protected_bundle == STAGED_BUNDLE_MISMATCH) {
             uint8_t refusal[BUNDLE_REFUSAL_BYTES];
@@ -2487,7 +2544,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             memcpy(refusal + sizeof(BUNDLE_REFUSAL_FRAME) - 1 + BUNDLE_LENGTH_BYTES,
                 actual_bundle_sha256, MOUNT_SHA256_BYTES);
             send_frame(channel, refusal, sizeof(refusal),
-                ack_started_ms + ack_timeout_ms);
+                ack_started_ms + ack_timeout_ms(task));
             close(channel);
             _exit(126);
         }
@@ -2496,7 +2553,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             report_step_to(diagnostic, "agent mount isolation failed");
             if (task->agent_overlay) {
                 send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
-                    ack_started_ms + ack_timeout_ms);
+                    ack_started_ms + ack_timeout_ms(task));
                 close(channel);
             }
             _exit(126);
@@ -2532,8 +2589,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             _exit(126);
         }
         close(input[0]); close(standard[1]); close(error[1]);
-        if (clearenv() != 0 || setenv("HOME", task->setup ? SETUP_OUTPUT_DIRECTORY : task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0
-            || setenv("PATH", "/bin", 1) != 0) {
+        if (clearenv() != 0 || setenv("HOME", task->setup ? SETUP_OUTPUT_DIRECTORY : task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0) {
             _exit(126);
         }
         for (size_t index = 0; task->environment[index] != NULL; index++) {
@@ -2572,7 +2628,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
         if (task->agent_overlay) {
             int acknowledged = send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
-                ack_started_ms + ack_timeout_ms);
+                ack_started_ms + ack_timeout_ms(task));
             close(channel);
             if (acknowledged != 0) { _exit(126); }
             report_step_to(diagnostic, "ack sent");

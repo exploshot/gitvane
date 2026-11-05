@@ -10,6 +10,7 @@ let
   };
   cc = pkgs.stdenv.cc;
   git = pkgs.gitMinimal;
+  guestCommandPath = "/bin:${lib.makeBinPath [ pkgs.coreutils busybox git ]}:/run/gitvane/layers/user/bin";
   nodejs = pkgs.nodejs-slim_22;
   python3 = pkgs.python3;
   nix = pkgs.nix;
@@ -58,6 +59,7 @@ let
     "static const char *const commands[] = { 0, "
     + lib.concatMapStringsSep ", " (command: builtins.toJSON command.path) guestCommands
     + " };\n#define INBOX_DOORBELL_PROGRAM ${builtins.toJSON doorbellCommand.path}\n#define INBOX_DOORBELL_COMMAND ${builtins.toJSON doorbellCommand.doorbell_prefix}\n#define PREVIEW_UID ${toString previewUid}\n#define PREVIEW_GID ${toString previewGid}\n#define PREVIEW_OWNER \"${toString previewUid}:${toString previewGid}\"\n"
+    + "#define GUEST_COMMAND_PATH ${builtins.toJSON guestCommandPath}\n"
   );
   mcpRelay = pkgs.pkgsStatic.stdenv.mkDerivation {
     pname = "gitvane-mcp-relay";
@@ -252,6 +254,7 @@ let
   sourceDateEpoch = "1";
   baseRuntimes = [
     { name = "busybox"; package = busybox; }
+    { name = "coreutils"; package = pkgs.coreutils; }
     { name = "e2fsprogs"; package = pkgs.e2fsprogs; }
     { name = "git"; package = git; }
     { name = "openssl"; package = pkgs.openssl; }
@@ -477,6 +480,8 @@ pkgs.stdenvNoCC.mkDerivation {
     test ! -e root${nix}
     test ! -e root${squashfsTools}
     cp ${./guest-egress.py} root/etc/gitvane/egress.py
+    cp ${./guest-conflict-bundle-reader.py} root/etc/gitvane/conflict-bundle-reader.py
+    chmod 0444 root/etc/gitvane/conflict-bundle-reader.py
     cp ${baseClosure}/registration root/etc/gitvane/store-registration
     cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
     cp ${init} root/init
@@ -583,7 +588,7 @@ PY
         cp -a "$layer" smoke-root/nix/store/
       fi
     done
-    ${busybox}/bin/sh ${./guest-lint-smoke.sh}
+    ${busybox}/bin/sh ${./guest-lint-smoke.sh} '${guestCommandPath}' ${./tests/guest-path.sh}
     python3 - root rootfs.squashfs <<'PY' > size-report.json
 import json
 import pathlib

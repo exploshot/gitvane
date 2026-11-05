@@ -16,8 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use git_engine::AgentWorktreeIdentity;
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde::{Deserialize, Serialize};
-use shared_errors::AgentRunError;
 use shared_errors::microvm::ResidueKind;
+use shared_errors::{AgentRunError, InvalidRequestSite};
 use shared_errors::{
     AgentToolingRejection, Error, HostFailureCause, HostFailureSource, HostOperation,
     HostPredicate, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
@@ -39,6 +39,7 @@ use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentLaunchRequest, CODEX_STDIN_ARGUMENT,
     ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GuestStdinMode,
 };
+use crate::conflict_delivery::{STAGED_CONFLICT_BUNDLE_PATH_ENV, launch_descriptor};
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 #[cfg(target_os = "macos")]
 use crate::process::{current_process_identity_json, process_identity_live_json};
@@ -916,6 +917,27 @@ impl ResourceLimits {
     }
 }
 
+pub fn cli_ack_timeout(
+    bundle: Option<&crate::conflict_delivery::ConflictBundleFile>,
+    runtime: Duration,
+) -> Result<Duration> {
+    let transfer = match bundle {
+        Some(bundle) => {
+            let bytes = u64::try_from(bundle.bytes).map_err(|_| {
+                refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol)
+            })?;
+            Duration::from_secs(
+                bytes.div_ceil(crate::conflict_delivery::BUNDLE_SNAPSHOT_BYTES_PER_SECOND),
+            )
+        }
+        None => Duration::ZERO,
+    };
+    let timeout = CLI_ACK_DEADLINE
+        .checked_add(transfer)
+        .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))?;
+    Ok(timeout.min(runtime))
+}
+
 #[derive(Clone)]
 pub struct SessionArtifacts {
     manifest: PathBuf,
@@ -1254,6 +1276,7 @@ pub struct SessionSpec {
     artifacts: SessionArtifacts,
     scratch_root: ScratchRoot,
     limits: ResourceLimits,
+    physical_scratch_bytes: u64,
     egress_revision: u64,
     egress_account_id: Option<shared_types::account_registry::AccountId>,
     network_policy: Option<(Vec<String>, Vec<String>)>,
@@ -1301,6 +1324,7 @@ impl SessionSpec {
             artifacts,
             scratch_root: capacity.scratch_root,
             limits: capacity.limits,
+            physical_scratch_bytes: capacity.limits.scratch_bytes,
             egress_revision,
             egress_account_id: None,
             network_policy: None,
@@ -1344,7 +1368,7 @@ impl SessionSpec {
             resources: GuestResources {
                 vcpus: self.limits.vcpus,
                 memory_bytes: self.limits.memory_bytes,
-                scratch_bytes: self.limits.scratch_bytes,
+                scratch_bytes: self.physical_scratch_bytes,
             },
             held_share: Some(share.directory()?),
             restored_source,
@@ -2184,7 +2208,7 @@ impl MicroVmSession {
         })
         .await
         .map_err(|_| failed(MicroVmStage::Preflight, &preflight_id))??;
-        let scratch = ScratchQuota::new(spec.limits.scratch_bytes).and_then(|quota| {
+        let scratch = ScratchQuota::new(spec.physical_scratch_bytes).and_then(|quota| {
             ScratchLayer::create(
                 &spec.description.session_id,
                 &spec.scratch_root,
@@ -2677,7 +2701,7 @@ impl MicroVmSession {
         &self,
         command: &GuestCommandSpec,
     ) -> Result<GuestTaskResult> {
-        let (request, descriptor) = self.prepare_cli_request(command, false).await?;
+        let (request, descriptor) = self.prepare_cli_request(command.clone(), false).await?;
         self.run_guest_task_request(
             request,
             self.inner.limits.runtime,
@@ -3049,53 +3073,58 @@ impl MicroVmSession {
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
     }
 
-    async fn launch_cli(
-        &self,
-        command: &GuestCommandSpec,
-        environment_overlay: bool,
-    ) -> Result<()> {
+    async fn launch_cli(&self, command: GuestCommandSpec, environment_overlay: bool) -> Result<()> {
+        let stdin_mode = command.stdin_mode;
         let (request, bundle_descriptor) =
             self.prepare_cli_request(command, environment_overlay).await?;
-        self.launch_guest_request(request, command.stdin_mode, bundle_descriptor).await
+        self.launch_guest_request(request, stdin_mode, bundle_descriptor).await
     }
 
     async fn prepare_cli_request(
         &self,
-        command: &GuestCommandSpec,
+        command: GuestCommandSpec,
         environment_overlay: bool,
     ) -> Result<(Vec<u8>, Option<crate::conflict_delivery::ConflictBundleFile>)> {
+        let runtime = self.inner.limits.runtime;
         let bundle_descriptor =
             crate::conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
-        let request = {
-            let _scan_guard = self.inner.worktree_scan_lock.write().await;
-            let mut held_share = lock(&self.inner.share, &self.inner.description.session_id)?;
-            let share = held_share.as_mut().ok_or_else(|| Error::MicroVmHostRejected {
-                cause: Box::new(HostFailureCause::new(
-                    HostOperation::Scan,
-                    MicroVmStage::ShareRevalidation,
-                    HostPredicate::SharePresent,
-                )),
-            })?;
-            let share = Arc::get_mut(share)
-                .ok_or_else(|| failed(MicroVmStage::Mount, &self.inner.description.session_id))?;
-            crate::conflict_delivery::stage_for_launch(
-                &mut *share,
-                &command.input,
-                &command.stdin,
-            )?;
-            let runtime = self.inner.limits.runtime;
-            let request = task_protocol::encode_cli_request(
-                command,
+        let request = if bundle_descriptor.is_some() {
+            let inner = Arc::clone(&self.inner);
+            tokio::task::spawn_blocking(move || {
+                let _scan_guard = inner.worktree_scan_lock.blocking_write();
+                let mut share = lock(&inner.share, &inner.description.session_id)?;
+                let share = share.as_mut().ok_or_else(|| Error::MicroVmHostRejected {
+                    cause: Box::new(HostFailureCause::new(
+                        HostOperation::Scan,
+                        MicroVmStage::ShareRevalidation,
+                        HostPredicate::SharePresent,
+                    )),
+                })?;
+                let share = Arc::get_mut(share)
+                    .ok_or_else(|| failed(MicroVmStage::Mount, &inner.description.session_id))?;
+                crate::conflict_delivery::stage_for_launch(share, &command.input, &command.stdin)?;
+                let request = task_protocol::encode_cli_request(
+                    &command,
+                    runtime,
+                    crate::MAX_WORKER_OUTPUT_UPDATES,
+                    environment_overlay,
+                )?;
+                crate::conflict_delivery::verify_staged_for_launch(
+                    share,
+                    &command.input,
+                    &command.stdin,
+                )?;
+                Ok::<_, Error>(request)
+            })
+            .await
+            .map_err(|_| failed(MicroVmStage::Mount, &self.inner.description.session_id))??
+        } else {
+            task_protocol::encode_cli_request(
+                &command,
                 runtime,
                 crate::MAX_WORKER_OUTPUT_UPDATES,
                 environment_overlay,
-            )?;
-            crate::conflict_delivery::verify_staged_for_launch(
-                &mut *share,
-                &command.input,
-                &command.stdin,
-            )?;
-            request
+            )?
         };
         Ok((request, bundle_descriptor))
     }
@@ -3107,19 +3136,18 @@ impl MicroVmSession {
         bundle_descriptor: Option<crate::conflict_delivery::ConflictBundleFile>,
     ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
-        let acknowledge_timeout =
-            if bundle_descriptor.is_some() { runtime } else { runtime.min(CLI_ACK_DEADLINE) };
+        let acknowledgment_timeout = cli_ack_timeout(bundle_descriptor.as_ref(), runtime)?;
         let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
         let (mut stream, mut protocol) = tokio::time::timeout(
-            acknowledge_timeout,
+            acknowledgment_timeout,
             tokio::task::spawn_blocking(move || {
                 let mut stream = backend.connect_vsock(RELAY_PORT)?;
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol =
                     GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
                         .with_bundle_descriptor(bundle_descriptor);
-                protocol.acknowledge_until(&mut stream, Instant::now() + acknowledge_timeout)?;
+                protocol.acknowledge_until(&mut stream, Instant::now() + acknowledgment_timeout)?;
                 Ok::<_, Error>((stream, protocol))
             }),
         )
@@ -4579,7 +4607,15 @@ async fn stop_inner_with_failure(
             },
             None => true,
         };
-        let mounts_released = lock(&inner.share, id)?.take().is_some();
+        let mounts_released = {
+            let mut held = lock(&inner.share, id)?;
+            let released =
+                held.as_mut().and_then(Arc::get_mut).is_some_and(|share| share.release().is_ok());
+            if released {
+                held.take();
+            }
+            released
+        };
         if !mounts_released {
             residue.push(residue_item(ResidueKind::Mount, id));
         }
@@ -4921,9 +4957,21 @@ pub fn guest_subscription_command(
             ));
         }
     };
+    let reference = launch_descriptor(&command.input, &command.stdin)?;
     let actual = command.environment.iter().map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
-    let expected = allowed.iter().copied().collect::<BTreeSet<_>>();
-    if command.environment.len() != allowed.len() || actual != expected {
+    let mut expected = allowed.iter().copied().collect::<BTreeSet<_>>();
+    if let Some(reference) = &reference {
+        expected.insert(STAGED_CONFLICT_BUNDLE_PATH_ENV);
+        if !command.environment.iter().any(|(name, value)| {
+            name == STAGED_CONFLICT_BUNDLE_PATH_ENV && value == &reference.path
+        }) {
+            return Err(refused(
+                MicroVmStage::Preflight,
+                MicroVmRefusal::InvalidGuestLaunchEnvironment,
+            ));
+        }
+    }
+    if command.environment.len() != expected.len() || actual != expected {
         return Err(refused(
             MicroVmStage::Preflight,
             MicroVmRefusal::InvalidGuestLaunchEnvironment,
@@ -5849,7 +5897,7 @@ impl AgentRunner for MicroVmRunner {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if context.account_lease.as_ref().is_some_and(|lease| lease.run_id != context.run_id) {
-                return Err(Error::AgentRun { reason: AgentRunError::InvalidRequest });
+                return Err(Error::invalid_agent_run(InvalidRequestSite::AccountLeaseRunMismatch));
             }
             if context.required_isolation != IsolationClass::MicroVm {
                 return Err(refused(
@@ -5995,6 +6043,18 @@ impl AgentRunner for MicroVmRunner {
                 }
                 guest_command = command;
             }
+            let bundle_descriptor = crate::conflict_delivery::launch_descriptor(
+                &guest_command.input,
+                &guest_command.stdin,
+            )?;
+            if let Some(bundle) = &bundle_descriptor {
+                spec.physical_scratch_bytes =
+                    crate::conflict_delivery::conflict_bundle_scratch_bytes(
+                        limits.scratch_bytes,
+                        bundle.bytes,
+                    )?;
+                ScratchQuota::new(spec.physical_scratch_bytes)?;
+            }
             if environment.is_none()
                 && !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer)
             {
@@ -6108,7 +6168,11 @@ impl AgentRunner for MicroVmRunner {
             if let Some(plan) = environment.as_ref() {
                 plan.ensure_setup_cache_capacity(limits.scratch_bytes)?;
             }
-            environment = environment.map(|plan| plan.with_scratch_capacity(limits.scratch_bytes));
+            let cache_environment = environment
+                .as_ref()
+                .is_some_and(|plan| spec.physical_scratch_bytes <= plan.cache.budget_bytes());
+            environment =
+                environment.map(|plan| plan.with_scratch_capacity(spec.physical_scratch_bytes));
             if let Some(path) = layer_path.as_ref() {
                 guest_command.environment.retain(|(name, _)| name.as_str() != ENVIRONMENT_PATH_KEY);
                 guest_command.environment.push((ENVIRONMENT_PATH_KEY.to_owned(), path.clone()));
@@ -6137,7 +6201,7 @@ impl AgentRunner for MicroVmRunner {
                 }
                 _ => Vec::new(),
             };
-            let restore_requested = environment.is_some() && !setup_required;
+            let restore_requested = cache_environment && !setup_required;
             if restore_requested
                 && let Some(environment) = environment.as_ref()
                 && !environment.setup.is_empty()
@@ -6188,6 +6252,7 @@ impl AgentRunner for MicroVmRunner {
                 }
                 if !setup_skipped
                     && !setup_tasks.is_empty()
+                    && cache_environment
                     && let Err(error) = session
                         .publish_environment(
                             Arc::clone(&environment.cache),
@@ -6254,7 +6319,7 @@ impl AgentRunner for MicroVmRunner {
             };
             let environment_overlay =
                 environment.as_ref().is_some_and(|plan| !plan.setup.is_empty());
-            if let Err(error) = session.launch_cli(&guest_command, environment_overlay).await {
+            if let Err(error) = session.launch_cli(guest_command, environment_overlay).await {
                 return Err(stop_after_launch_failure(&session, error).await);
             }
             let handle = session.into_run_handle_with_guest(events, attempt, guest_mcp)?;

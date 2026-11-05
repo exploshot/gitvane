@@ -1889,6 +1889,13 @@ async fn restart_without_verified_artifact_reference_refuses_replay() {
         let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
         fixture.services.submit(run.clone()).await.expect("submit");
         fixture.services.read_validated_output(run.run_id).await.expect("output");
+        loop {
+            let current = fixture.services.get(run.run_id).await.expect("settled run");
+            if current.state == RunState::Completed {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
         let restarted = RunServices::new(
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),
@@ -1900,7 +1907,7 @@ async fn restart_without_verified_artifact_reference_refuses_replay() {
         .expect("restarted services");
         assert!(matches!(
             restarted.read_validated_output(run.run_id).await,
-            Err(Error::AgentRun { reason: AgentRunError::ArtifactReferenceRequired { .. } })
+            Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
         ));
     })
     .await

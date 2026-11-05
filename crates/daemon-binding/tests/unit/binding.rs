@@ -732,6 +732,7 @@ async fn flow_start_and_unknown_flow_history_list_empty_on_the_daemon_store() {
                 brief: "Change code".to_owned(),
                 target_branch: "main".to_owned(),
                 plan: Some(vec!["Change code".to_owned()]),
+                programme_approval: None,
             },
             definition: Some(Box::new(saved.definition.clone())),
         }),
@@ -800,6 +801,7 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
         brief: "Read during host recovery".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Read history".to_owned()]),
+        programme_approval: None,
     };
     let mut execution = workspace_runtime::flow_execution::start(
         execution_id.clone(),
@@ -1003,6 +1005,7 @@ async fn flow_stop_rpc_returns_after_driver_cleanup_is_persisted() {
                 brief: "Change code".to_owned(),
                 target_branch: "main".to_owned(),
                 plan: Some(vec!["Change code".to_owned()]),
+                programme_approval: None,
             },
             None,
         )
@@ -1070,6 +1073,7 @@ async fn flow_dispatch_refuses_replaced_repository_admission() {
             brief: "Change code".to_owned(),
             target_branch: "main".to_owned(),
             plan: Some(vec!["Change code".to_owned()]),
+            programme_approval: None,
         },
         definition: Some(Box::new(workspace_runtime::flows::built_in_definition())),
     });
@@ -1113,6 +1117,7 @@ async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
                 brief: "Change code".to_owned(),
                 target_branch: "main".to_owned(),
                 plan: Some(vec!["Change code".to_owned()]),
+                programme_approval: None,
             },
             None,
         )
@@ -1171,6 +1176,7 @@ async fn closing_the_client_session_keeps_an_admitted_flow_running() {
                 brief: "Change code".to_owned(),
                 target_branch: "main".to_owned(),
                 plan: Some(vec!["Change code".to_owned()]),
+                programme_approval: None,
             },
             None,
         )
@@ -1247,6 +1253,7 @@ async fn assert_remote_flow_start_refusal(forge_builtin: bool) {
                 brief: "Change code".to_owned(),
                 target_branch: "main".to_owned(),
                 plan: Some(vec!["Change code".to_owned()]),
+                programme_approval: None,
             },
             definition: Some(Box::new(definition)),
         }),

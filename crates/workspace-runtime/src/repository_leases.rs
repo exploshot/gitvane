@@ -273,8 +273,10 @@ impl RepositoryLocalLeaseBackend {
         admission: Arc<RepositoryAdmission>,
         worktree_path: &Path,
     ) -> shared_errors::Result<Self> {
-        let invalid = || shared_errors::Error::AgentRun {
-            reason: shared_errors::AgentRunError::InvalidRequest,
+        let invalid = || {
+            shared_errors::Error::invalid_agent_run(
+                shared_errors::InvalidRequestSite::RunWorktreeInvalid,
+            )
         };
         if !worktree_path.is_absolute()
             || worktree_path.parent()

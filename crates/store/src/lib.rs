@@ -86,7 +86,12 @@ mod repository_configuration;
 mod schema;
 mod secure_fs;
 mod store_busy;
+mod tracker_preview_version;
 pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
+pub use tracker_preview_version::{
+    TrackerCredentialUpdate, TrackerPreviewVersion, begin_tracker_credential_update,
+    tracker_preview_version,
+};
 #[cfg(test)]
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
@@ -248,8 +253,10 @@ pub use sql::network_mount::{
     require_local_macos_filesystem,
 };
 pub use sql::programme::{
-    delete_programme, list_programmes, load_programme, refresh_programme_content_hashes,
-    save_programme_at_revision, validate_programme_build_window,
+    delete_programme, list_programmes, load_programme, pr_content_hash,
+    programme_prs_for_repository, question_content_hash, refresh_programme_content_hashes,
+    save_programme_at_revision, validate_programme_build_window, with_programme_merge_guard,
+    with_programme_revision_guard,
 };
 pub use sql::review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,

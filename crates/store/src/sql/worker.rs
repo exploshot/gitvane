@@ -1426,6 +1426,11 @@ impl GuiBusStore {
 }
 
 impl SqlStore {
+    #[cfg(unix)]
+    pub(crate) fn database_path(&self) -> &Path {
+        &self.path
+    }
+
     pub async fn ensure_schema_compatible(&self) -> Result<()> {
         self.call(crate::sql::migrate::ensure_peer_schema_compatible).await
     }

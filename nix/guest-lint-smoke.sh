@@ -1,5 +1,13 @@
 set -eu
 
+guestCommandPath="$1"
+guestPathSmoke="$2"
+for shellMode in -ec -elc; do
+  env -i PATH="$guestCommandPath" PROOT_NO_SECCOMP=1 PROOT_TMP_DIR="${TMPDIR:-/tmp}" "$(command -v proot)" -R root \
+    -b "$guestPathSmoke:/guest-path-smoke.sh" \
+    /bin/sh "$shellMode" '. /guest-path-smoke.sh'
+done
+
 mkdir -p smoke-worktree/src smoke-worktree/node_modules/fixture-helper
 mkdir -p smoke-user/bin
 touch smoke-user/bin/git smoke-user/bin/user-layer-tool
@@ -52,6 +60,6 @@ env -i PROOT_NO_SECCOMP=1 PROOT_TMP_DIR="${TMPDIR:-/tmp}" "$(command -v proot)" 
   -b "$PWD/layers/rust-toolchain/root:/run/gitvane/layers/rust-toolchain" \
   -b "$PWD/layers/nix-builder/root:/run/gitvane/layers/nix-builder" \
   -b "$PWD/smoke-user:/run/gitvane/layers/user" \
-  /bin/sh -ec 'export HOME=/run/gitvane PATH=/bin:/run/gitvane/layers/user/bin; test -x /bin/nix-store; test "$(command -v git)" = /bin/git; test "$(command -v user-layer-tool)" = /run/gitvane/layers/user/bin/user-layer-tool; cd "$1"; cargo clippy --locked --offline -- -D warnings; npm ls --offline --all; npm run lint' sh /worktree
+  /bin/sh -ec 'export HOME=/run/gitvane PATH="$2"; test -x /bin/nix-store; test "$(command -v git)" = /bin/git; test "$(command -v user-layer-tool)" = /run/gitvane/layers/user/bin/user-layer-tool; cd "$1"; cargo clippy --locked --offline -- -D warnings; npm ls --offline --all; npm run lint' sh /worktree "$guestCommandPath"
 test -d smoke-worktree/target/debug/deps
 test "$(cat smoke-worktree/npm-lint-ran)" = ok

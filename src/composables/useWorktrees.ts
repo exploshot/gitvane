@@ -7,8 +7,8 @@ import { visibleRecoveryText } from '@/utils/visibleRepositoryText'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, MergeCleanupRecoveryOutcome, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
-  'programme_not_found', 'programme_pr_not_found', 'programme_pr_key_ambiguous',
-  'programme_question_not_found', 'programme_stale_revision', 'programme_stale_question_hash',
+  'programme_rejected', 'programme_not_found', 'programme_pr_not_found', 'programme_pr_key_ambiguous',
+  'programme_question_not_found', 'programme_stale_question_hash',
   'programme_invalid_question', 'programme_invalid_option', 'programme_invalid_state',
   'programme_agent_suggestions_disabled', 'programme_duplicate_question',
   'programme_random_unavailable', 'programme_invalid_clock', 'programme_cross_repository_stack',
@@ -95,8 +95,7 @@ export const IPC_ERROR_CODES = [
   'model_provider_login_unavailable', 'review_analysis_stale', 'signing',
 ] as const satisfies readonly IpcErrorCode[]
 
-// NGG-221: fails typecheck the moment a Rust IpcErrorCode variant
-// (src-tauri/src/error.rs) has no matching entry above.
+// NGG-221
 type MissingIpcErrorCode = Exclude<IpcErrorCode, typeof IPC_ERROR_CODES[number]>
 const ipcErrorCodesAreExhaustive: MissingIpcErrorCode extends never ? true : never = true
 void ipcErrorCodesAreExhaustive
@@ -132,8 +131,7 @@ export type WorktreeConfirmation = {
 
 const AGENT_LEASE_STATUSES = ['active', 'expired', 'broken', 'ownerClosed', 'draining'] as const satisfies readonly AgentLeaseStatus[]
 
-// NGG-243: fails typecheck the moment a Rust AgentLeaseStatus variant
-// (crates/shared-types/src/agent_worktree_lease.rs) has no matching entry above.
+// NGG-243
 type MissingAgentLeaseStatus = Exclude<AgentLeaseStatus, typeof AGENT_LEASE_STATUSES[number]>
 const agentLeaseStatusesAreExhaustive: MissingAgentLeaseStatus extends never ? true : never = true
 void agentLeaseStatusesAreExhaustive

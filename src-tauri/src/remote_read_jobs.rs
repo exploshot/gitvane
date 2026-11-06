@@ -14,6 +14,7 @@ pub(super) const READ_JOB_CAPACITY: usize = 128;
 pub(super) const READ_SEQUENCE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
+const FIRST_STAGING_SEQUENCE: u32 = 1;
 const QUERY_KEY_BYTES: usize = 256;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -35,6 +36,7 @@ pub(super) struct ReadRegistration(u64);
 pub(super) enum JobKind {
     Read,
     Transport,
+    Staging,
 }
 
 pub(super) enum TransportSettlement {
@@ -109,7 +111,7 @@ impl ReadJobs {
                 }
                 return Err(cancelled(job, JobCancellationReason::SupersededByNewerRequest));
             }
-            let exclusive = kind == JobKind::Transport || entry.kind == JobKind::Transport;
+            let exclusive = kind != JobKind::Read || entry.kind != JobKind::Read;
             if exclusive && !terminal(&entry.progress.phase) {
                 return Err(invalid(TRANSPORT_RUNNING));
             }
@@ -189,6 +191,14 @@ impl ReadJobs {
         Ok((stop, registration))
     }
 
+    pub(super) fn next_staging_job(&self, query_key: &str) -> Result<JobId> {
+        let sequence = match self.sequences.get(query_key) {
+            Some(watermark) => watermark.checked_add(1).ok_or_else(|| invalid(EXHAUSTED))?,
+            None => FIRST_STAGING_SEQUENCE,
+        };
+        Ok(JobId { query_key: query_key.to_owned(), sequence })
+    }
+
     fn registered(&mut self, job: &JobId, registration: ReadRegistration) -> Result<&mut ReadJob> {
         self.jobs
             .get_mut(job)
@@ -262,7 +272,7 @@ impl ReadJobs {
         {
             let reason = *entry.cancellation.get_or_insert(JobCancellationReason::RequestedByUser);
             entry.progress.phase = match entry.kind {
-                JobKind::Read => {
+                JobKind::Read | JobKind::Staging => {
                     JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint }
                 }
                 JobKind::Transport => outcome_unknown(),

@@ -268,10 +268,16 @@ fn register_remote_transport(
     app: &tauri::App,
     sql_store: Arc<store::SqlStore>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let resource_dir = ngg::remote_resource_dir::resolve_remote_resource_dir(
-        || app.path().resource_dir(),
-        |error| eprintln!("{REMOTE_RESOURCE_DIR_UNAVAILABLE}: {error}"),
-    );
+    let resource_dir = match gitvane_core::agent_run_setup::resolve_gui_resource_directory(
+        app.path().resource_dir(),
+        gitvane_core::agent_run_setup::discover_daemon_resource_directory,
+    ) {
+        Ok(directory) => Some(directory),
+        Err(error) => {
+            eprintln!("{REMOTE_RESOURCE_DIR_UNAVAILABLE}: {error}");
+            None
+        }
+    };
     #[cfg(debug_assertions)]
     let daemon_artifact_base = Some(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -29,11 +29,12 @@ pub enum RemoteConnectError {
     AppArmorProfileUnavailable { profile: &'static str },
     #[error("remote packaged resource {path} is missing or untrusted")]
     ResourceDirectoryUnavailable { path: &'static str },
-    #[error(
-        "GitVane package is not installed on {host}: agent runs need the packaged resource {path}; \
-         install the GitVane .deb or .rpm package on {host}"
-    )]
-    PackageNotInstalled { host: String, path: &'static str },
+    #[error("resource staging on {host} failed in the {phase:?} phase: {source}")]
+    ResourceStagingFailed {
+        host: String,
+        phase: RemoteConnectPhase,
+        source: std::sync::Arc<RemoteConnectError>,
+    },
     #[error("remote host has no recorded deployment consent")]
     ConsentMissing,
     #[error("recorded deployment consent does not cover the offered artifacts and resources")]
@@ -130,6 +131,24 @@ impl RemoteConnectError {
             _ => false,
         }
     }
+    pub fn phase(&self) -> RemoteConnectPhase {
+        match self {
+            Self::ResourceStagingFailed { phase, .. }
+            | Self::Io { phase, .. }
+            | Self::Timeout { phase }
+            | Self::OutputTooLarge { phase }
+            | Self::Exited { phase, .. }
+            | Self::HostKeyChanged { phase }
+            | Self::HostKeyUnverified { phase }
+            | Self::AuthenticationRefused { phase }
+            | Self::HostUnreachable { phase } => *phase,
+            Self::StagingCleanup { source, .. } => source.phase(),
+            Self::CleanupFailed { primary, .. } => primary.phase(),
+            Self::Diagnosed { source, .. } => source.phase(),
+            _ => RemoteConnectPhase::Upload,
+        }
+    }
+
     pub fn typed_code_class(&self) -> (&'static str, crate::ErrorClass) {
         use crate::ErrorClass as Class;
         match self {
@@ -139,9 +158,10 @@ impl RemoteConnectError {
             Self::AppArmorProfileUnavailable { .. } => {
                 ("remote_connect_apparmor_profile_unavailable", Class::Refused)
             }
-            Self::ResourceDirectoryUnavailable { .. } | Self::PackageNotInstalled { .. } => {
+            Self::ResourceDirectoryUnavailable { .. } => {
                 ("remote_connect_resource_directory_unavailable", Class::Refused)
             }
+            Self::ResourceStagingFailed { source, .. } => source.typed_code_class(),
             Self::ConsentMissing => ("remote_connect_consent_missing", Class::Refused),
             Self::ConsentArtifactUnapproved => {
                 ("remote_connect_consent_artifact_unapproved", Class::Refused)

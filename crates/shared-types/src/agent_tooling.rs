@@ -312,6 +312,10 @@ pub fn is_tool_credential_key(value: &str) -> bool {
     CREDENTIAL_MARKERS.iter().any(|marker| normalized.contains(*marker))
 }
 
+pub fn is_cli_session_key(value: &str) -> bool {
+    matches!(normalized_credential_name(value).as_str(), "SESSIONID" | "THREADID")
+}
+
 pub(crate) fn is_credential_flag(value: &str) -> bool {
     credential_flag_matches(value, true)
 }

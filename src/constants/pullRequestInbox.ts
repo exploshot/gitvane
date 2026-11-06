@@ -83,6 +83,8 @@ export function providerFailureCopy(failure: PrInboxProviderFailure): string {
     : `sync failed (${failure.code}, HTTP ${failure.statusCode}): ${failure.message}`
 }
 
+export const PR_INBOX_CREDENTIAL_TASK_IDENTITY = 'pull-request-inbox'
+
 export type PrInboxEmptyKind = 'credentialPending' | 'credentialBusy' | 'noPullRequests'
 
 export const PR_INBOX_BUSY_FOLLOW_UP = `Follow the request in ${BACKGROUND_TASK_COPY.heading}.`

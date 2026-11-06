@@ -49,6 +49,7 @@ pub enum ProgrammePrSource {
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum ProgrammeRepositoryState {
     Available,
+    NotOpenedLocally,
     Unavailable { reason: RepositoryUnavailableReason },
 }
 

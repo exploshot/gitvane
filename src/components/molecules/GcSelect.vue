@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends string | number">
-import { computed, inject, nextTick, ref, useAttrs, useId, useSlots } from 'vue'
+import { computed, inject, nextTick, onBeforeUpdate, ref, useAttrs, useId, useSlots } from 'vue'
 import type { Ref } from 'vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcListbox from '@/components/atoms/GcListbox.vue'
@@ -9,7 +9,9 @@ import {
 } from '@/composables/listboxNavigation'
 import type { ListboxChoice, TypeaheadState } from '@/composables/listboxNavigation'
 import { FORM_FIELD_HINT_ID } from '@/constants/formField'
-import { SELECT_GEOMETRY, SELECT_KEYS, SELECT_NO_INDEX, SELECT_TIMING } from '@/constants/select'
+import {
+  SELECT_FRAME_ATTRS, SELECT_GEOMETRY, SELECT_KEYS, SELECT_LISTENER_ATTR, SELECT_NO_INDEX, SELECT_SHARED_NAME_ATTRS, SELECT_TIMING, SELECT_UI_SUFFIX,
+} from '@/constants/select'
 
 defineOptions({ inheritAttrs: false })
 const hintId = inject<Ref<string | undefined> | undefined>(FORM_FIELD_HINT_ID, undefined)
@@ -34,8 +36,16 @@ const required = computed(() => attrs.required !== undefined && attrs.required !
 const activeOptionId = computed(() => isOpen.value && activeIndex.value !== SELECT_NO_INDEX ? listboxOptionId(listboxId, activeIndex.value) : undefined)
 const listboxLabel = computed(() => typeof attrs['aria-label'] === 'string' ? attrs['aria-label'] : props.label)
 
+const dataUi = computed(() => typeof attrs['data-ui'] === 'string' ? attrs['data-ui'] : undefined)
+const triggerUi = computed(() => dataUi.value === undefined ? undefined : `${dataUi.value}${SELECT_UI_SUFFIX.trigger}`)
+const popupUi = computed(() => dataUi.value === undefined ? undefined : `${dataUi.value}${SELECT_UI_SUFFIX.popup}`)
+
+let renderedChoices: ListboxChoice[] | null = null
+onBeforeUpdate(() => { renderedChoices = null })
+
 function choices(): ListboxChoice[] {
-  return [...optionChoices.value, ...collectSlotChoices(slots.default?.() ?? [])]
+  renderedChoices ??= [...optionChoices.value, ...collectSlotChoices(slots.default?.() ?? [])]
+  return renderedChoices
 }
 
 function selectedIndex(): number {
@@ -46,18 +56,14 @@ function selectedLabel(): string {
   return choices()[selectedIndex()]?.label ?? ''
 }
 
-const TRIGGER_LISTENER = /^on(?!Change$)/
-const TRIGGER_FRAME_ATTRS = ['class', 'style']
-const SHARED_NAME_ATTRS = ['aria-label', 'aria-labelledby', 'aria-describedby']
-
 function attrsWhere(keep: (name: string) => boolean): Record<string, unknown> {
   return Object.fromEntries(Object.entries(attrs).filter(([name]) => keep(name)))
 }
 function triggerAttrs(): Record<string, unknown> {
-  return attrsWhere(name => TRIGGER_FRAME_ATTRS.includes(name) || SHARED_NAME_ATTRS.includes(name) || TRIGGER_LISTENER.test(name))
+  return attrsWhere(name => SELECT_FRAME_ATTRS.includes(name) || SELECT_SHARED_NAME_ATTRS.includes(name) || SELECT_LISTENER_ATTR.test(name))
 }
 function nativeAttrs(): Record<string, unknown> {
-  return attrsWhere(name => !TRIGGER_FRAME_ATTRS.includes(name) && !TRIGGER_LISTENER.test(name))
+  return attrsWhere(name => !SELECT_FRAME_ATTRS.includes(name) && !SELECT_LISTENER_ATTR.test(name))
 }
 
 function open(): void {
@@ -154,7 +160,7 @@ function focusTrigger(): void {
 
 <template>
   <div
-    ref="triggerElement" role="combobox" class="gc-select" :tabindex="disabled ? -1 : 0" aria-haspopup="listbox" :aria-expanded="isOpen"
+    ref="triggerElement" role="combobox" class="gc-select" :data-ui="triggerUi" :tabindex="disabled ? -1 : 0" aria-haspopup="listbox" :aria-expanded="isOpen"
     :aria-controls="isOpen ? listboxId : undefined" :aria-activedescendant="activeOptionId" :aria-label="label" :aria-describedby="hintId"
     :aria-disabled="disabled ? 'true' : undefined" :aria-required="required ? 'true' : undefined"
     :class="{ 'gc-select-compact': size === 'compact', 'gc-select-settings': variant === 'settings', 'gc-select-surface': surface, 'gc-select-sunken': surface === 'sunken', 'gc-select-disabled': disabled }"
@@ -166,8 +172,8 @@ function focusTrigger(): void {
       <option v-for="(choice, index) in choices()" :key="index" :value="choice.value" :disabled="choice.disabled">{{ choice.label }}</option>
     </select>
     <GcPopover
-      :open="isOpen" :anchor="triggerElement" :label="listboxLabel ?? ''" placement="belowStart" surface-variant="menu" role="group"
-      class="gc-select-popup" :layer="SELECT_GEOMETRY.layer" :style="{ minWidth: `${popupMinWidth}px` }" @close="onPopoverClose" @mousedown.prevent
+      :open="isOpen" :anchor="triggerElement" :label="listboxLabel" placement="belowStart" surface-variant="menu" role="group"
+      class="gc-select-popup" :data-ui="popupUi" :layer="SELECT_GEOMETRY.layer" :style="{ minWidth: `${popupMinWidth}px` }" @close="onPopoverClose" @mousedown.prevent
     >
       <GcListbox :id="listboxId" :label="listboxLabel" :options="choices()" :selected-index="selectedIndex()" :active-index="activeIndex" @choose="choose" @hover="activeIndex = $event" />
     </GcPopover>

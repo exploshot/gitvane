@@ -25,7 +25,7 @@ use shared_types::remote_clone::{
 use shared_types::remote_connect::{
     REMOTE_REPOSITORY_EVENT, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
     RemoteDirectoryListing, RemoteDirectoryRequest, RemoteDisconnectReason, RemoteLossCause,
-    RemoteLossLimit, RemoteRepositoryEvent, SshConfigHosts,
+    RemoteLossLimit, RemoteRepositoryEvent, SshConfigHosts, resource_staging_query_key,
 };
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_events::RepositoryInvalidation;
@@ -55,7 +55,6 @@ const MAX_RETAINED_CLEANUP_ERRORS: usize = MAX_CONNECTIONS;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
 const EXIT_SETTLE: Duration = Duration::from_millis(250);
 const EXIT_POLL: Duration = Duration::from_millis(20);
-const STAGING_QUERY_PREFIX: &str = "remote-resource-staging";
 const STATE_UNAVAILABLE: &str = "remote state unavailable";
 const OUTCOME_UNKNOWN: &str = "remote mutation outcome unknown; it was not retried";
 const REGISTRY_CLOSED: &str = "remote registry closed";
@@ -710,8 +709,10 @@ impl RemoteConnections {
             .filter(|session| Arc::ptr_eq(&session.owner.identity, &owner.identity))
             .map(Arc::downgrade)
             .ok_or_else(|| refused("remote session unavailable for staging"))?;
-        let job =
-            state.jobs.next_staging_job(&staging_query_key(key)).map_err(ConnectError::Protocol)?;
+        let job = state
+            .jobs
+            .next_staging_job(&resource_staging_query_key(&key.0, &key.1))
+            .map_err(ConnectError::Protocol)?;
         let local_known =
             crate::ipc::dispatch::local_job_known(&job).map_err(ConnectError::Protocol)?;
         let (stop, registration) = state
@@ -978,10 +979,6 @@ impl Drop for AbandonOnDrop {
             recover(&state).jobs.abandon(&self.job, self.registration);
         }
     }
-}
-
-pub(crate) fn staging_query_key(key: &(String, String)) -> String {
-    format!("{STAGING_QUERY_PREFIX}:{}:{}", key.0, key.1)
 }
 
 pub(crate) struct StagingJob {

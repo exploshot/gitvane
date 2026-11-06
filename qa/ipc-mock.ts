@@ -1524,6 +1524,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   register_window: (): null => null,
   connect: (): RemoteConnectionCatalog => ({
     schemaVersion: 0, sessionId: '', incarnation: '', daemonVersion: '', repositories: [], resourceBundleStatus: 'unknown',
+    resourceStagingJob: { queryKey: '', sequence: 0 },
   }),
   close_window: (): null => { resetWorkerFixture(); return null },
   list_remote_worker_profiles: () => workerProfiles(),

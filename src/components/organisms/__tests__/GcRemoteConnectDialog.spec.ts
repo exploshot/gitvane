@@ -24,6 +24,7 @@ const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), listSshConfigHosts: vi.fn(),
   listRemoteDirectory: vi.fn(), prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
   loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(),
+  getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
@@ -45,6 +46,7 @@ const useWorkspaceStore = (pinia: Pinia = testPinia) => createWorkspaceStore(pin
 beforeEach(() => {
   vi.resetAllMocks()
   navigation.openPath.mockResolvedValue(undefined)
+  commands.getJobProgress.mockResolvedValue({ status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } })
   commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
   // see NGG-273: a debounced directory-picker fetch can fire after a test's
   // assertions run - give it a safe default so a background timer never
@@ -92,7 +94,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: {
       schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
         repositoryPath: '/home/ada/project' }],
     } })
@@ -124,7 +126,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
     const catalog = (sessionId: string, endpoint: string) => ({ status: 'ok', data: {
       schemaVersion: 1, sessionId, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', repositories: [{ endpoint, grantId: 'grant_12345678901',
+      resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{ endpoint, grantId: 'grant_12345678901',
         label: 'Old repo', repositoryPath: '/home/ada/project' }],
     } })
     commands.connect.mockResolvedValueOnce(catalog(REMOTE_SESSION_ID, ENDPOINT))
@@ -174,7 +176,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValueOnce({ status: 'ok', data: {
       schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
         repositoryPath: '/home/ada/project' }],
     } }).mockResolvedValueOnce({ status: 'error', error: {
@@ -219,7 +221,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     const recoveryEndpoint = `remote://${recoverySession.length}-${recoverySession}-incarnation_12345/grant_12345678901`
     const catalog = (sessionId: string, endpoint: string, repositoryPath: string) => ({ status: 'ok', data: {
       schemaVersion: 1, sessionId, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', repositories: [{ endpoint, grantId: 'grant_12345678901',
+      resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{ endpoint, grantId: 'grant_12345678901',
         label: 'Old repo', repositoryPath }],
     } })
     commands.connect.mockResolvedValueOnce(catalog(REMOTE_SESSION_ID, ENDPOINT, '/home/ada/project'))
@@ -281,7 +283,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: {
       schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
         repositoryPath: '/home/ada/project' }],
     } })
@@ -326,7 +328,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: {
       schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
         repositoryPath: '/home/ada/project' }],
     } })
@@ -372,7 +374,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     const rejected = { status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } }
     commands.connect.mockResolvedValueOnce(rejected).mockResolvedValueOnce(rejected).mockResolvedValueOnce({ status: 'ok', data: {
       schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
         repositoryPath: '/home/ada/project' }],
     } })
@@ -451,7 +453,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
       remoteConnect: { schemaVersion: 2, code: 'consentMissing', phase: null, exitCode: null,
         cleanupCode: null, stagingPath: null } } }).mockResolvedValueOnce({ status: 'ok', data: {
       schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
         repositoryPath: '/home/ada/project' }],
     } })
@@ -497,7 +499,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: {
       schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'failedVerification',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'failedVerification', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
         repositoryPath: '/home/ada/project' }],
     } })
@@ -542,11 +544,11 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.connect.mockResolvedValueOnce({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
         repositories: [],
       },
     }).mockResolvedValueOnce({ status: 'ok', data: {
-      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
     } })
     const wrapper = mountDialog()
@@ -632,7 +634,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -761,7 +763,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     resolveConnect({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -949,7 +951,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -979,7 +981,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -1129,7 +1131,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
   const SUCCESS_CATALOG = {
     status: 'ok' as const,
     data: {
-      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'missing',
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'missing', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
     },
   }

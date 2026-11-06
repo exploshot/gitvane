@@ -54,7 +54,6 @@ const COLLISION_EXIT: i32 = 124;
 const POLICY_REFUSAL_EXIT: i32 = 125;
 pub const STAGING_UPLOAD_CONCURRENCY: usize = 3;
 const OUTCOME_MARKER: &str = "GITVANE_RESOURCE_OUTCOME";
-const STAGED_ROOT: &str = ".gitvane/bin";
 #[derive(Clone)]
 pub struct SshStagingConfig {
     pub ssh_binary: PathBuf,
@@ -141,7 +140,6 @@ impl StagedDaemon {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
         stage_resource_files(&lease.capabilities, lease.artifact.manifest().sha256(), bundle, stop)
             .await
-            .map(drop)
     }
     pub(crate) async fn discard_prepared(&self, runtime_directory: &str) -> Result<()> {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
@@ -176,7 +174,7 @@ pub async fn stage_remote_resources(
     artifact: Arc<VerifiedDaemonArtifact>,
     bundle: VerifiedResourceBundle,
     consent: &DeploymentConsentToken,
-) -> Result<String> {
+) -> Result<()> {
     if validate(&config)? != capabilities.trust {
         return Err(invalid("capability_destination"));
     }
@@ -225,19 +223,12 @@ async fn stage_resource_files(
     artifact_digest: &str,
     bundle: VerifiedResourceBundle,
     stop: Cancellation,
-) -> Result<String> {
-    let installed = stream::iter(bundle.into_files())
+) -> Result<()> {
+    stream::iter(bundle.into_files())
         .map(|resource| stage_resource_file(capabilities, artifact_digest, resource, &stop))
         .buffer_unordered(STAGING_UPLOAD_CONCURRENCY)
-        .try_fold(false, |installed, outcome| async move {
-            Ok(installed || outcome == ResourceOutcome::Installed)
-        })
-        .await?;
-    Ok(if installed {
-        LINUX_RESOURCE_DIRECTORY.to_owned()
-    } else {
-        format!("{}/{STAGED_ROOT}/{artifact_digest}", capabilities.home)
-    })
+        .try_for_each(|_outcome| async { Ok(()) })
+        .await
 }
 
 async fn stage_resource_file(

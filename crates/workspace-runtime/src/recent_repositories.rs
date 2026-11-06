@@ -88,7 +88,7 @@ fn is_session_endpoint(host: &str, path: &str) -> bool {
     };
     valid_identifier(session)
         && valid_identifier(incarnation)
-        && path.strip_prefix(PATH_SEPARATOR).is_some_and(is_session_identifier)
+        && path.strip_prefix(PATH_SEPARATOR).is_some_and(valid_identifier)
 }
 
 fn derived_label(path: &str) -> Result<String> {

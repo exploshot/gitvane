@@ -44,6 +44,8 @@ const REBASE_STDERR_READER_FAILED: &str = "rebase stderr reader failed";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
 const PULL_REBASE_REFLOG_ACTION: &str = "pull --rebase";
+const HEAD_REFERENCE: &str = "HEAD";
+const REBASE_START_REFLOG_MARKER: &str = " (start)";
 const NONINTERACTIVE_EDITOR: &str = "true";
 const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased branch";
 
@@ -59,6 +61,21 @@ impl RebaseOrigin {
             Self::Direct => None,
             Self::Pull => Some(PULL_REBASE_REFLOG_ACTION),
         }
+    }
+
+    fn recorded_in(repo: &Repository) -> Result<Self, Error> {
+        let reflog =
+            repo.reflog(HEAD_REFERENCE).map_err(|error| rebase_error(error.to_string()))?;
+        let start_action = reflog
+            .iter()
+            .filter_map(|entry| entry.message().map(str::to_owned))
+            .find_map(|message| {
+                message.split_once(REBASE_START_REFLOG_MARKER).map(|(action, _)| action.to_owned())
+            });
+        Ok(match start_action.as_deref() {
+            Some(PULL_REBASE_REFLOG_ACTION) => Self::Pull,
+            _ => Self::Direct,
+        })
     }
 }
 
@@ -289,7 +306,7 @@ pub fn continue_native_rebase(
         repo_path,
         &[CONTINUE_FLAG],
         false,
-        RebaseOrigin::Direct,
+        RebaseOrigin::recorded_in(&repo)?,
         environment,
         policy,
     )?;
@@ -308,7 +325,7 @@ pub fn skip_native_rebase(
         repo_path,
         &[SKIP_FLAG],
         false,
-        RebaseOrigin::Direct,
+        RebaseOrigin::recorded_in(&repo)?,
         environment,
         policy,
     )?;

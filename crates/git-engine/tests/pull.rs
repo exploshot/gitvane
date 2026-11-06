@@ -23,6 +23,7 @@ const CALLER_PULL_REMOTE_CONFIG: &str = "branch.main.remote";
 const PULL_CONFIG_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
 const FAST_FORWARD_REFLOG: &str = "pull: Fast-forward";
 const PULL_REBASE_FINISH_REFLOG_PREFIX: &str = "pull --rebase (finish)";
+const RESOLVED_CONTENT: &str = "resolved conflict\n";
 const TICKET_ID_MARKER: &str = "NGG-";
 const UNTRACKED_FILE: &str = "untracked-note.txt";
 const UNTRACKED_CONTENT: &str = "untracked\n";
@@ -1406,6 +1407,51 @@ fn rebase_pull_writes_git_style_pull_rebase_finish_reflog_message() {
     assert_eq!(pull(&fixture, PullPolicy::Rebase).status, PullStatus::Rebased);
     let messages = branch_reflog_messages(&fixture);
     assert!(messages.len() > entries_before);
+    assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
+    assert_no_ticket_ids(&messages);
+}
+
+fn pause_on_conflicting_pull_rebase(fixture: &BareRemoteFixture) {
+    configure_committer(&fixture.local);
+    fixture.diverge();
+    assert_eq!(pull(fixture, PullPolicy::Rebase).status, PullStatus::Paused);
+    assert_eq!(fixture.local.state(), git2::RepositoryState::RebaseInteractive);
+    assert!(!git_engine::get_merge_conflicts(path(fixture)).unwrap().is_empty());
+}
+
+#[test]
+fn continuing_a_conflicted_pull_rebase_keeps_the_pull_reflog_action() {
+    let fixture = BareRemoteFixture::new("pull-reflog-rebase-continue");
+    pause_on_conflicting_pull_rebase(&fixture);
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, RESOLVED_CONTENT);
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    git_engine::continue_native_rebase(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
+    assert_no_ticket_ids(&messages);
+}
+
+#[test]
+fn skipping_a_conflicted_pull_rebase_commit_keeps_the_pull_reflog_action() {
+    let fixture = BareRemoteFixture::new("pull-reflog-rebase-skip");
+    pause_on_conflicting_pull_rebase(&fixture);
+    git_engine::skip_native_rebase(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    let messages = branch_reflog_messages(&fixture);
     assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
     assert_no_ticket_ids(&messages);
 }

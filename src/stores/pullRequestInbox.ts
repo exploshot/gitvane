@@ -77,19 +77,29 @@ import type {
   SavedPrInboxFilterDto,
 } from '@/types/generated/bindings'
 
-function isRateLimitedStatus(status: PrInboxAccountStatus): boolean {
+export function isRateLimitedStatus(status: PrInboxAccountStatus): boolean {
   return status.state.kind === 'failed' && typeof status.state.reason === 'object'
     && 'rateLimited' in status.state.reason
 }
 
-function publishAccountFailures(pages: readonly PrInboxPage[]): void {
+type PrInboxPages = Record<PrInboxBucket, PrInboxPage | null>
+
+function knownBucketAccounts(sources: readonly PrInboxPages[]): PrInboxAccountStatus[] | null {
+  const known = PR_INBOX_BUCKETS.map(bucket => sources.map(source => source[bucket]).find(page => page !== null)?.accounts)
+  return known.every(accounts => accounts !== undefined) ? known.flat() : null
+}
+
+function publishAccountFailures(pages: readonly PrInboxPage[], knowledge: readonly PrInboxPages[]): void {
   const messages = useMessagesStore()
   const providers = useProvidersStore()
   const seenFailures = new Set<string>()
   const statuses = pages.flatMap(page => page.accounts)
-  const rateLimitedConnections = new Set(statuses.filter(isRateLimitedStatus).map(status => status.connectionId))
-  for (const connectionId of new Set(statuses.map(status => status.connectionId))) {
-    if (!rateLimitedConnections.has(connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(connectionId))
+  const knownAccounts = knownBucketAccounts(knowledge)
+  const rateLimitedConnections = new Set((knownAccounts ?? []).filter(isRateLimitedStatus).map(status => status.connectionId))
+  if (knownAccounts !== null) {
+    for (const connectionId of new Set(statuses.map(status => status.connectionId))) {
+      if (!rateLimitedConnections.has(connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(connectionId))
+    }
   }
   for (const status of statuses) {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
@@ -292,6 +302,12 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       rankedPositions.forEach((position, index) => { result[position.index] = ordered[index]!.row })
       return result
     },
+    dashboardRateLimited(state): Record<PrInboxBucket, boolean> {
+      const limited = (bucket: PrInboxBucket) => (state.dashboardPages[bucket]?.accounts ?? [])
+        .filter(account => account.bucket === null || account.bucket === bucket)
+        .some(isRateLimitedStatus)
+      return { authored: limited('authored'), reviewRequested: limited('reviewRequested') }
+    },
     accountStatuses(): PrInboxAccountStatus[] {
       const memberships = new Map<string, PrInboxAccountStatus['teamMembership']>(
         this.lastSyncSummary?.accounts.map((status) => [status.connectionId, status.teamMembership] as const) ?? [],
@@ -406,7 +422,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         for (const page of pages) this.dashboardPages[page.bucket] = page
         this.dashboardError = null
         useMessagesStore().dismissIdentity({ kind: 'pr-inbox-load', subject: DASHBOARD_PR_MESSAGE_SUBJECT })
-        publishAccountFailures(pages)
+        publishAccountFailures(pages, [this.dashboardPages, this.pages])
       } catch (reason: unknown) {
         if (generation !== this.dashboardGeneration) return
         this.dashboardError = DASHBOARD_PR_COPY.unavailable
@@ -515,7 +531,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (generation !== this.generation) return
         for (const page of pages) this.pages[page.bucket] = page
         this.rememberRepositories(pages)
-        publishAccountFailures(pages)
+        publishAccountFailures(pages, [this.pages, this.dashboardPages])
         for (const page of pages) {
           if (page.truncated) useMessagesStore().add({
             key: `pr-inbox-truncated:${page.bucket}`,
@@ -691,6 +707,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const activeFailureSubjects = new Set(activeAccounts.filter(status => status.state.kind === 'failed')
         .map(status => prInboxAccountFailureMessageKey(status.connectionId, status.bucket)))
       const activeStatusScopes = new Set(activeAccounts.map(status => statusRefreshMessageKey(accountStatusScope(status))))
+      const activeConnections = new Set(activeAccounts.map(status => status.connectionId))
       for (const status of PR_INBOX_BUCKETS.flatMap(selected => previousPages[selected]?.accounts ?? [])) {
         const statusKey = statusRefreshMessageKey(accountStatusScope(status))
         if (!activeStatusScopes.has(statusKey) && !failedScopes.has(statusKey)) messages.dismissKey(statusKey)
@@ -702,8 +719,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         }
         const failureSubject = prInboxAccountFailureMessageKey(status.connectionId, status.bucket)
         if (!activeFailureSubjects.has(failureSubject)) messages.dismissKey(failureSubject)
+        if (!activeConnections.has(status.connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(status.connectionId))
       }
-      if (publishAccountStates) publishAccountFailures(succeeded)
+      if (publishAccountStates) publishAccountFailures(succeeded, [this.pages, this.dashboardPages])
       const currentFailureKeys = new Set([statusRefreshMessageKey({ providerAccountId: null, connectionId: null }),
         ...activeStatusScopes, ...failedScopes.keys()])
       this.statusRefreshError = messages.items.find(item => item.identity.kind === 'pr-inbox-status-refresh'

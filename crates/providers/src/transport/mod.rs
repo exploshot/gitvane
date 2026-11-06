@@ -60,7 +60,7 @@ use pagination::{
 use rate_limit::{
     GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
     GITHUB_SEARCH_RESOURCE, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
-    RateLimitVerdict, RetryAdvice, reset_at, resource_header, retry_advice,
+    RateLimitVerdict, RetryAdvice, bounded_reset, reset_at, resource_header, retry_advice,
 };
 use resource::{repository_noun, resource_noun};
 
@@ -188,7 +188,7 @@ const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
 const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
-const REST_OPERATION: &str = "rest_request";
+const GRAPHQL_RESET_AT_MALFORMED: &str = "; resetAt malformed";
 const TRANSPORT_OPERATION: &str = "transport";
 const GRAPHQL_ERROR_INVALID: &str = "invalid";
 const GRAPHQL_ERROR_INSUFFICIENT_SCOPES: &str = "insufficient_scopes";
@@ -1518,6 +1518,7 @@ impl ApiClient {
                     &value,
                     operation,
                     self.scope().instance().kind(),
+                    &self.clock.now()?,
                     || self.response_reset_at(&attempted.response.headers),
                 )?;
                 Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
@@ -1805,8 +1806,14 @@ impl ApiClient {
             self.credential_source,
             url,
             response,
+            || self.endpoint_operation(url),
             || self.response_reset_at(&response.headers),
         )
+    }
+
+    fn endpoint_operation(&self, url: &Url) -> Result<String> {
+        let route = ApiRoute::parse(self.credential.origin(), self.scope().instance().kind(), url)?;
+        Ok(route.endpoint_template())
     }
 
     fn response_reset_at(&self, headers: &HeaderMap) -> Result<Option<i64>> {
@@ -1825,6 +1832,7 @@ impl ApiClient {
             url,
             response.status.as_u16(),
             failure,
+            || self.endpoint_operation(url),
             || self.response_reset_at(&response.headers),
         )
     }
@@ -1835,6 +1843,7 @@ fn status_error(
     source: CredentialSource,
     url: &Url,
     response: &HttpResponse,
+    operation: impl FnOnce() -> Result<String>,
     reset_at: impl FnOnce() -> Result<Option<i64>>,
 ) -> Result<()> {
     if provider == ProviderKind::GitHub.label()
@@ -1851,9 +1860,15 @@ fn status_error(
         });
     }
     match classify_response(response.status, &response.headers, &response.body) {
-        Some(failure) => {
-            Err(failure_error(provider, source, url, response.status.as_u16(), failure, reset_at))
-        }
+        Some(failure) => Err(failure_error(
+            provider,
+            source,
+            url,
+            response.status.as_u16(),
+            failure,
+            operation,
+            reset_at,
+        )),
         None => Ok(()),
     }
 }
@@ -1883,18 +1898,25 @@ fn failure_error(
     url: &Url,
     status_code: u16,
     failure: ConnectionFailure,
+    operation: impl FnOnce() -> Result<String>,
     reset_at: impl FnOnce() -> Result<Option<i64>>,
 ) -> Error {
     match failure {
-        ConnectionFailure::RateLimited => match reset_at() {
-            Ok(reset_at) => rate_limited_refusal(
-                provider,
-                REST_OPERATION,
-                ConnectionFailure::RateLimited.detail().to_string(),
-                reset_at,
-            ),
-            Err(error) => error,
-        },
+        ConnectionFailure::RateLimited => {
+            let operation = match operation() {
+                Ok(operation) => operation,
+                Err(error) => return error,
+            };
+            match reset_at() {
+                Ok(reset_at) => rate_limited_refusal(
+                    provider,
+                    &operation,
+                    ConnectionFailure::RateLimited.detail().to_string(),
+                    reset_at,
+                ),
+                Err(error) => error,
+            }
+        }
         failure => {
             let resource = match failure {
                 ConnectionFailure::Moved => repository_noun(url),
@@ -2116,6 +2138,7 @@ fn validate_graphql_envelope(
     value: &Value,
     operation: &'static str,
     provider: ProviderKind,
+    now: &Timestamp,
     header_reset: impl FnOnce() -> Result<Option<i64>>,
 ) -> Result<()> {
     if !value.is_object() {
@@ -2128,16 +2151,16 @@ fn validate_graphql_envelope(
                 .iter()
                 .any(|error| graphql_error_category(error) == GRAPHQL_ERROR_RATE_LIMITED)
             {
-                let reset_at = match graphql_reset_at(value)? {
-                    Some(reset) => Some(reset),
-                    None => header_reset()?,
+                let mut detail = graphql_error_detail(operation, errors_array);
+                let reset_at = match graphql_reset_at(value, now)? {
+                    GraphQlReset::Bounded(reset) => Some(reset),
+                    GraphQlReset::Absent => header_reset()?,
+                    GraphQlReset::Malformed => {
+                        detail.push_str(GRAPHQL_RESET_AT_MALFORMED);
+                        header_reset()?
+                    }
                 };
-                return Err(rate_limited_refusal(
-                    provider.label(),
-                    operation,
-                    graphql_error_detail(operation, errors_array),
-                    reset_at,
-                ));
+                return Err(rate_limited_refusal(provider.label(), operation, detail, reset_at));
             }
             return Err(Error::Provider {
                 provider: provider.label().to_string(),
@@ -2152,13 +2175,26 @@ fn validate_graphql_envelope(
     Ok(())
 }
 
-fn graphql_reset_at(value: &Value) -> Result<Option<i64>> {
+enum GraphQlReset {
+    Absent,
+    Malformed,
+    Bounded(i64),
+}
+
+fn graphql_reset_at(value: &Value, now: &Timestamp) -> Result<GraphQlReset> {
     let Some(rate_limit) = value.get("data").and_then(|data| data.get(GRAPHQL_RATE_LIMIT_FIELD))
     else {
-        return Ok(None);
+        return Ok(GraphQlReset::Absent);
     };
-    Ok(Timestamp::optional_from_field(rate_limit, GRAPHQL_RESET_AT_FIELD)?
-        .map(|reset| reset.epoch_seconds()))
+    match rate_limit.get(GRAPHQL_RESET_AT_FIELD) {
+        None | Some(Value::Null) => Ok(GraphQlReset::Absent),
+        Some(Value::String(raw)) => match Timestamp::parse(raw, GRAPHQL_RESET_AT_FIELD) {
+            Ok(reset) => bounded_reset(reset.seconds_since_epoch(), now).map(GraphQlReset::Bounded),
+            Err(Error::Validation { .. }) => Ok(GraphQlReset::Malformed),
+            Err(error) => Err(error),
+        },
+        Some(_) => Ok(GraphQlReset::Malformed),
+    }
 }
 
 fn graphql_error_detail(operation: &'static str, errors: &[Value]) -> String {

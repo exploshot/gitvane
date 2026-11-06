@@ -28,6 +28,17 @@ pub struct RecentRepositoryEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub availability: Option<RecentRepositoryAvailability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub remote: Option<RecentRemoteRepository>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRemoteRepository {
+    pub host: String,
+    pub remote_path: String,
+    pub label: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Type, PartialEq, Eq)]
@@ -38,4 +49,5 @@ pub enum RecentRepositoryAvailability {
     InvalidRepository,
     PermissionDenied,
     IdentityChanged,
+    RemoteSessionExpired,
 }

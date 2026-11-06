@@ -538,6 +538,11 @@ impl ToolTextCredentialPrefix {
             } else if byte == b'\\' {
                 self.sensitive = true;
             } else if !self.sensitive && (byte.is_ascii_alphanumeric() || byte == b'-') {
+                if self.pending.len() == capacity
+                    && self.pending.bytes().all(|pending| pending == byte)
+                {
+                    continue;
+                }
                 self.pending.push(char::from(byte));
                 if self.pending.len() > capacity {
                     self.pending.remove(0);

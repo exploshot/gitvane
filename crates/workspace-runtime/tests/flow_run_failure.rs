@@ -26,13 +26,17 @@ fn idle_author_without_result_has_a_typed_refusal_and_keeps_its_run_identity() {
             failure: IDLE_WITHOUT_RESULT.to_owned(),
         }
     );
+    let typed_refusal = shared_types::ipc_refusal::refusal(&error);
     assert_eq!(
-        shared_types::ipc_refusal::refusal(&error),
+        typed_refusal,
         Some(IpcRefusal::AgentRun {
             reason: IpcAgentRunRefusal::RunFailed,
             micro_vm_refusal: None,
         })
     );
+    assert!(typed_refusal.is_some_and(|refusal| refusal.matches_code(error.code())));
+    assert!(error.to_string().contains(RUN_HEX));
+    assert!(error.to_string().contains(IDLE_WITHOUT_RESULT));
 }
 
 fn failed_run(failure: Option<RunFailure>) -> AgentRun {

@@ -154,6 +154,7 @@ pub enum TransportCause {
 pub enum CredentialStoreUnavailableReason {
     Locked,
     PromptPending,
+    Slow,
     Denied,
     ServiceMissing,
     Unrecognised,
@@ -164,6 +165,7 @@ impl std::fmt::Display for CredentialStoreUnavailableReason {
         formatter.write_str(match self {
             Self::Locked => "locked",
             Self::PromptPending => "waiting for approval",
+            Self::Slow => "slow",
             Self::Denied => "denied",
             Self::ServiceMissing => "service missing",
             Self::Unrecognised => "unrecognised failure",

@@ -543,6 +543,34 @@ fn credential_redaction_of_every_suffix_leaves_no_rejected_line() {
 }
 
 #[test]
+fn source_hyphens_preserve_review_input_without_admitting_credential_flags() {
+    let check = |text: &str, accepted: bool| {
+        let mut input_wire = serde_json::to_value(input()).unwrap();
+        input_wire["instructions"] = json!(text);
+        assert_eq!(serde_json::from_value::<AgentRunInput>(input_wire).is_ok(), accepted, "{text}");
+        let mut output_wire = serde_json::to_value(output()).unwrap();
+        output_wire["text"] = json!(text);
+        assert_eq!(
+            serde_json::from_value::<AgentRunOutput>(output_wire).is_ok(),
+            accepted,
+            "{text}"
+        );
+    };
+    check("base-tail\nhead-tail", true);
+    check("src/-tail.rs file_-tail .-tail", true);
+    check("変更-tail\nüber-tail", true);
+    check(r#"[{"content":"base-tail\n"},{"content":"head-tail\n"}]"#, true);
+    check("run -tx", false);
+    check("run '-tx'", false);
+    check("run \"-tx\"", false);
+    check("run `-tx`", false);
+    check("run;--access-token=secret-value", false);
+    check("run|-tx", false);
+    check("run --access-token secret-value", false);
+    check(r"run \u002d\u002daccess-token secret-value", false);
+}
+
+#[test]
 fn bare_and_assignment_credential_flags_are_rejected_on_run_wires() {
     let cases = [
         ("--token secret-value", "--token=secret-value"),

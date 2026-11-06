@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use shared_types::recent_repositories::{RecentRepositoryAvailability, RecentRepositoryEntry};
 
@@ -33,6 +33,7 @@ fn recent_repository_availability_survives_missing_and_unopenable_paths() {
     ngg::recent_repository_commands::classify_recent_repository_availability(
         &mut entries,
         &HashMap::new(),
+        &HashSet::new(),
     )
     .expect("classify recent repositories");
 
@@ -65,6 +66,7 @@ fn malformed_recent_repository_endpoint_does_not_hide_a_valid_entry() {
     ngg::recent_repository_commands::classify_recent_repository_availability(
         &mut entries,
         &HashMap::new(),
+        &HashSet::new(),
     )
     .expect("classify recent repositories");
     assert_eq!(entries.len(), 2);
@@ -89,6 +91,7 @@ fn recorded_identity_change_is_distinct_from_missing_and_unreadable() {
     ngg::recent_repository_commands::classify_recent_repository_availability(
         &mut entries,
         &recorded,
+        &HashSet::new(),
     )
     .unwrap();
 

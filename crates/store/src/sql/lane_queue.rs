@@ -47,15 +47,43 @@ impl<T, const LANES: usize> LaneQueue<T, LANES> {
     }
 
     pub(crate) fn pop(&self) -> Option<T> {
+        self.pop_with_lane().map(|(_, item)| item)
+    }
+
+    pub(crate) fn pop_with_lane(&self) -> Option<(usize, T)> {
         let mut state = self.state.lock().ok()?;
         loop {
-            if let Some(item) = state.lanes.iter_mut().find_map(VecDeque::pop_front) {
-                return Some(item);
+            let popped = state
+                .lanes
+                .iter_mut()
+                .enumerate()
+                .find_map(|(lane, queued)| queued.pop_front().map(|item| (lane, item)));
+            if popped.is_some() {
+                return popped;
             }
             if state.closed {
                 return None;
             }
             state = self.ready.wait(state).ok()?;
+        }
+    }
+
+    pub(crate) fn pop_unpreempted<U>(
+        &self,
+        lane: usize,
+        accept: impl FnOnce(T) -> Result<U, T>,
+    ) -> Option<U> {
+        let mut state = self.state.lock().ok()?;
+        if state.lanes[..lane].iter().any(|queued| !queued.is_empty()) {
+            return None;
+        }
+        let item = state.lanes[lane].pop_front()?;
+        match accept(item) {
+            Ok(accepted) => Some(accepted),
+            Err(declined) => {
+                state.lanes[lane].push_front(declined);
+                None
+            }
         }
     }
 

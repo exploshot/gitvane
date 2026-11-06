@@ -12,7 +12,8 @@ use crate::sql::db_models::{
     failure_from_columns,
 };
 use crate::sql::error::{
-    SqlTransactionError, bounded_value, map_backend_error, unwrap_transaction,
+    SqlTransactionError, bounded_value, immediate_transaction, map_backend_error,
+    unwrap_transaction,
 };
 use crate::sql::limits::{MAX_PR_INBOX_ACCOUNTS, MAX_PULL_REQUEST_PAGE_SIZE};
 use crate::sql::pull_request_cache::register_account_repository;
@@ -239,7 +240,8 @@ pub fn apply_pull_request_inbox_page(
     unwrap_transaction(
         APPLY_INBOX_PAGE_OPERATION,
         PULL_REQUEST_INBOX_ENTRY_TABLE,
-        connection.immediate_transaction::<PullRequestInboxPageOutcome, SqlTransactionError, _>(
+        immediate_transaction::<PullRequestInboxPageOutcome, SqlTransactionError, _>(
+            connection,
             |conn| {
                 fence(conn, APPLY_INBOX_PAGE_OPERATION, sweep)?;
                 let mut outcome = PullRequestInboxPageOutcome {

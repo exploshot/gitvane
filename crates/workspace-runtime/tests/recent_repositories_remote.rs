@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use shared_types::recent_repositories::{
     RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
@@ -13,10 +13,17 @@ fn entry(path: String) -> RecentRepositoryEntry {
     RecentRepositoryEntry { path, opened_at: 1, availability: None, remote: None }
 }
 
-fn classified(paths: Vec<String>) -> Vec<RecentRepositoryEntry> {
+fn classified_with_live(
+    paths: Vec<String>,
+    live_endpoints: &HashSet<String>,
+) -> Vec<RecentRepositoryEntry> {
     let mut entries = paths.into_iter().map(entry).collect::<Vec<_>>();
-    classify(&mut entries, &HashMap::new()).expect("classify recent repositories");
+    classify(&mut entries, &HashMap::new(), live_endpoints).expect("classify recent repositories");
     entries
+}
+
+fn classified(paths: Vec<String>) -> Vec<RecentRepositoryEntry> {
+    classified_with_live(paths, &HashSet::new())
 }
 
 fn session_endpoint() -> String {
@@ -39,6 +46,7 @@ fn recorded_remote_entry_carries_host_label_and_remote_path() {
         entries[0].remote,
         Some(RecentRemoteRepository {
             host: HOST.to_owned(),
+            port: None,
             remote_path: REMOTE_PATH.to_owned(),
             label: "everest workspace".to_owned(),
         })
@@ -92,4 +100,59 @@ fn mixed_list_resolves_each_remote_entry_exactly_once() {
         })
         .count();
     assert_eq!((entries.len(), described, expired), (3, 1, 2));
+}
+
+#[test]
+fn live_session_endpoint_is_not_marked_expired_while_its_sibling_grant_is() {
+    let live = session_endpoint();
+    let entries = classified_with_live(
+        vec![live.clone(), format!("{live}x")],
+        &HashSet::from([live.clone()]),
+    );
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].availability, None);
+    assert_eq!(entries[0].remote, None);
+    assert_eq!(entries[1].availability, Some(RecentRepositoryAvailability::RemoteSessionExpired));
+}
+
+#[test]
+fn session_endpoint_absent_from_the_live_set_is_expired() {
+    let other = format!("remote://{HOST}/repository");
+    let entries = classified_with_live(vec![session_endpoint()], &HashSet::from([other]));
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::RemoteSessionExpired));
+}
+
+#[test]
+fn recorded_port_is_retained_and_shown_by_describe() {
+    let entries = classified(vec![
+        format!("remote://{HOST}{REMOTE_PATH}?user=&port=2222&label=sample"),
+        format!("remote://{HOST}:2200{REMOTE_PATH}"),
+        labelled_uri(),
+    ]);
+    let ports = entries
+        .iter()
+        .map(|entry| entry.remote.as_ref().and_then(|remote| remote.port))
+        .collect::<Vec<_>>();
+    assert_eq!(ports, vec![Some(2222), Some(2200), None]);
+    assert_eq!(describe(&entries[0]), format!("{HOST}:2222:{REMOTE_PATH}"));
+    assert_eq!(describe(&entries[1]), format!("{HOST}:2200:{REMOTE_PATH}"));
+    assert_eq!(describe(&entries[2]), format!("{HOST}:{REMOTE_PATH}"));
+}
+
+#[test]
+fn malformed_recorded_port_marks_only_that_entry_invalid() {
+    let entries = classified(vec![
+        format!("remote://{HOST}{REMOTE_PATH}?user=&port=99999&label=sample"),
+        labelled_uri(),
+    ]);
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::InvalidRepository));
+    assert_eq!(entries[0].remote, None);
+    assert!(entries[1].remote.is_some());
+}
+
+#[test]
+fn remote_path_without_a_repository_name_is_invalid_rather_than_labelled_by_host() {
+    let entries = classified(vec![format!("remote://{HOST}/.git")]);
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::InvalidRepository));
+    assert_eq!(entries[0].remote, None);
 }

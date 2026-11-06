@@ -293,13 +293,291 @@ async fn connected_service_provisions_missing_resources_only_for_its_live_sessio
         service.provision_worker_resources(&registered, endpoint).await.unwrap(),
         ResourceBundleStatus::Missing
     );
-    assert!(registered.0.provisioned.lock().await.is_empty());
+    {
+        let jobs = registered.0.staging.lock().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs.values().all(|job| !job.reusable()));
+    }
     service.shutdown().await.unwrap();
     assert!(matches!(
         service.provision_worker_resources(&registered, endpoint).await,
         Err(RemoteConnectError::InvalidCatalog)
     ));
     foreign.shutdown().await.unwrap();
+    fixture.joined().await;
+}
+fn destination() -> shared_types::remote_consent::RemoteDeploymentTarget {
+    shared_types::remote_consent::RemoteDeploymentTarget::new(
+        intent().host().to_owned(),
+        Some(FIXTURE_USER.to_owned()),
+        intent().port(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn connect_returns_before_staging_completes_and_a_run_waits_for_it() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination()).await;
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let stager_started = Arc::clone(&started);
+    let stager_release = Arc::clone(&release);
+    let stager: Stager = Arc::new(move |_, _, _| {
+        let started = Arc::clone(&stager_started);
+        let release = Arc::clone(&stager_release);
+        Box::pin(async move {
+            started.notify_one();
+            release.notified().await;
+            Ok(ResourceBundleStatus::Available)
+        })
+    });
+    let service = RemoteConnectionService::with_stager(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+        stager,
+    );
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+
+    let catalog =
+        tokio::time::timeout(WAIT, service.connect(&registered, intent())).await.unwrap().unwrap();
+    tokio::time::timeout(WAIT, started.notified()).await.unwrap();
+    {
+        let jobs = registered.0.staging.lock().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs.values().all(|job| job.staged().is_none() && job.reusable()));
+    }
+
+    let endpoint = catalog.repositories()[0].endpoint();
+    let run = service.provision_worker_resources(&registered, endpoint);
+    tokio::pin!(run);
+    assert!(tokio::time::timeout(STILL_PENDING, &mut run).await.is_err());
+    release.notify_one();
+    let staged = tokio::time::timeout(WAIT, run).await.unwrap().unwrap();
+    assert_eq!(staged, ResourceBundleStatus::Available);
+
+    service.shutdown().await.unwrap();
+    fixture.joined().await;
+}
+
+fn staging_job(catalog: &shared_types::remote_connect::RemoteConnectionCatalog) -> JobId {
+    let key = (catalog.session_id().as_str().to_owned(), catalog.incarnation().as_str().to_owned());
+    JobId { query_key: crate::remote_connections::staging_query_key(&key), sequence: 1 }
+}
+
+fn staging_phase(
+    service: &RemoteConnectionService,
+    window: &RegisteredRemoteWindow,
+    job: &JobId,
+) -> shared_types::JobPhase {
+    service.0.registry.poll_job(Some(&window.0.owner), job).unwrap().unwrap().phase
+}
+
+async fn settled_staging_phase(
+    service: &RemoteConnectionService,
+    window: &RegisteredRemoteWindow,
+    job: &JobId,
+) -> shared_types::JobPhase {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let phase = staging_phase(service, window, job);
+            if !matches!(phase, shared_types::JobPhase::Running) {
+                return phase;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn staging_is_a_background_job_visible_from_connect_to_completion() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination()).await;
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let stager_started = Arc::clone(&started);
+    let stager_release = Arc::clone(&release);
+    let stager: Stager = Arc::new(move |_, _, _| {
+        let started = Arc::clone(&stager_started);
+        let release = Arc::clone(&stager_release);
+        Box::pin(async move {
+            started.notify_one();
+            release.notified().await;
+            Ok(ResourceBundleStatus::Available)
+        })
+    });
+    let service = RemoteConnectionService::with_stager(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+        stager,
+    );
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    let job = staging_job(&catalog);
+    tokio::time::timeout(WAIT, started.notified()).await.unwrap();
+    assert!(matches!(staging_phase(&service, &registered, &job), shared_types::JobPhase::Running));
+
+    release.notify_one();
+    assert!(matches!(
+        settled_staging_phase(&service, &registered, &job).await,
+        shared_types::JobPhase::Succeeded
+    ));
+    service.shutdown().await.unwrap();
+    fixture.joined().await;
+}
+
+#[tokio::test]
+async fn staging_failure_with_no_awaiting_run_fails_the_job_and_not_the_connect() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination()).await;
+    let stager: Stager =
+        Arc::new(|_, _, _| Box::pin(async { Err(RemoteConnectError::ConsentMissing) }));
+    let service = RemoteConnectionService::with_stager(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+        stager,
+    );
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+
+    assert_eq!(catalog.repositories().len(), 1);
+    let job = staging_job(&catalog);
+    match settled_staging_phase(&service, &registered, &job).await {
+        shared_types::JobPhase::Failed { detail, code } => {
+            assert_eq!(detail, RemoteConnectError::ConsentMissing.to_string());
+            assert_eq!(code.as_deref(), Some("remoteConnect"));
+        }
+        other => panic!("unexpected phase {other:?}"),
+    }
+    service.shutdown().await.unwrap();
+    fixture.joined().await;
+}
+
+#[tokio::test]
+async fn a_bundle_that_cannot_be_staged_fails_the_job() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination()).await;
+    let stager: Stager = Arc::new(|_, _, _| Box::pin(async { Ok(ResourceBundleStatus::Missing) }));
+    let service = RemoteConnectionService::with_stager(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+        stager,
+    );
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+
+    let job = staging_job(&catalog);
+    assert!(matches!(
+        settled_staging_phase(&service, &registered, &job).await,
+        shared_types::JobPhase::Failed { .. }
+    ));
+    service.shutdown().await.unwrap();
+    fixture.joined().await;
+}
+
+#[tokio::test]
+async fn cancelling_the_staging_job_stops_the_stager_and_fails_the_waiting_run() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination()).await;
+    let started = Arc::new(Notify::new());
+    let stager_started = Arc::clone(&started);
+    let stager: Stager = Arc::new(move |_, _, _| {
+        let started = Arc::clone(&stager_started);
+        Box::pin(async move {
+            started.notify_one();
+            std::future::pending().await
+        })
+    });
+    let service = RemoteConnectionService::with_stager(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+        stager,
+    );
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    tokio::time::timeout(WAIT, started.notified()).await.unwrap();
+    let job = staging_job(&catalog);
+    let endpoint = catalog.repositories()[0].endpoint();
+    let run = service.provision_worker_resources(&registered, endpoint);
+    tokio::pin!(run);
+    assert!(tokio::time::timeout(STILL_PENDING, &mut run).await.is_err());
+
+    service
+        .0
+        .registry
+        .cancel_job(
+            Some(&registered.0.owner),
+            &shared_types::JobCancelRequest {
+                job: job.clone(),
+                reason: shared_types::JobCancellationReason::RequestedByUser,
+            },
+        )
+        .unwrap();
+
+    assert!(matches!(
+        settled_staging_phase(&service, &registered, &job).await,
+        shared_types::JobPhase::Cancelled { .. }
+    ));
+    let error = tokio::time::timeout(WAIT, run).await.unwrap().unwrap_err();
+    assert!(matches!(
+        error,
+        RemoteConnectError::ResourceStagingFailed { ref source, .. }
+            if matches!(**source, RemoteConnectError::Cancelled)
+    ));
+    service.shutdown().await.unwrap();
+    fixture.joined().await;
+}
+
+#[tokio::test]
+async fn staging_failure_fails_the_run_naming_host_and_phase() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination()).await;
+    let stager: Stager =
+        Arc::new(|_, _, _| Box::pin(async { Err(RemoteConnectError::ConsentMissing) }));
+    let service = RemoteConnectionService::with_stager(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+        stager,
+    );
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    let endpoint = catalog.repositories()[0].endpoint();
+
+    let error = service.provision_worker_resources(&registered, endpoint).await.unwrap_err();
+
+    match &error {
+        RemoteConnectError::ResourceStagingFailed { host, phase, source } => {
+            assert_eq!(host, intent().host());
+            assert_eq!(*phase, shared_errors::RemoteConnectPhase::Upload);
+            assert!(matches!(**source, RemoteConnectError::ConsentMissing));
+        }
+        other => panic!("unexpected error {other:?}"),
+    }
+    assert!(error.to_string().contains(intent().host()));
+    service.shutdown().await.unwrap();
     fixture.joined().await;
 }
 async fn read(service: &RemoteConnectionService, window: &RegisteredRemoteWindow, endpoint: &str) {
@@ -580,7 +858,7 @@ async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_publ
         stop: Cancellation::default(),
         attempts: Mutex::new(Vec::new()),
         intents: Arc::new(Mutex::new(HashMap::new())),
-        provisioned: AsyncMutex::new(HashSet::new()),
+        staging: Mutex::new(HashMap::new()),
         closing: AtomicBool::new(false),
         observer: AsyncMutex::new(None),
     });
@@ -934,4 +1212,35 @@ async fn reload_release_retires_only_the_previous_window_identity() {
     assert!(!current.0.stop.requested());
     assert!(registry.get("main").is_ok());
     service.shutdown().await.unwrap();
+}
+
+const DIAGNOSED_HOST: &str = "diagnosed.example";
+
+fn diagnosed(error: RemoteConnectError) -> RemoteConnectError {
+    error.diagnosed(shared_errors::RemoteConnectDiagnostics {
+        host: DIAGNOSED_HOST.to_owned(),
+        elapsed: Duration::ZERO,
+        budget: None,
+    })
+}
+
+async fn reap_worker_result(result: ConnectResult<()>) -> ConnectResult<()> {
+    let attempt = Attempt { worker: AsyncMutex::new(Some(tokio::spawn(async move { result }))) };
+    let reaped = attempt.reap().await;
+    assert!(attempt.worker.lock().await.is_none());
+    reaped
+}
+
+#[tokio::test]
+async fn reaping_a_diagnosed_cancelled_worker_is_a_clean_cancellation() {
+    assert!(reap_worker_result(Err(diagnosed(RemoteConnectError::Cancelled))).await.is_ok());
+    assert!(reap_worker_result(Err(RemoteConnectError::Cancelled)).await.is_ok());
+    assert!(reap_worker_result(Ok(())).await.is_ok());
+}
+
+#[tokio::test]
+async fn reaping_a_diagnosed_non_cancellation_failure_is_reported() {
+    let error =
+        reap_worker_result(Err(diagnosed(RemoteConnectError::UnsupportedHost))).await.unwrap_err();
+    assert!(matches!(error.without_diagnostics(), RemoteConnectError::UnsupportedHost));
 }

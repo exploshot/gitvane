@@ -31,6 +31,7 @@ pub mod remote_consent;
 pub mod remote_loss;
 pub mod remote_workers;
 pub mod repository_provider_links;
+pub mod resource_staging;
 pub mod review_analysis;
 pub mod review_analysis_start;
 pub mod review_drafts;

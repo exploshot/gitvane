@@ -44,7 +44,7 @@ const FIRST_INVALIDATION_SEQUENCE: &str = "1";
 const TUNNEL_PENDING_SOCKET_BASENAME: &str = "p";
 const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
 const MIN_CONNECT_ERROR_VARIANTS: usize = 32;
-const PACKAGE_ABSENT_HOST: &str = "fixture.example.test";
+const STAGING_HOST: &str = "fixture.example.test";
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
 
 #[tokio::test]
@@ -1920,7 +1920,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::UnsupportedHost => "UnsupportedHost",
         ConnectError::AppArmorProfileUnavailable { .. } => "AppArmorProfileUnavailable",
         ConnectError::ResourceDirectoryUnavailable { .. } => "ResourceDirectoryUnavailable",
-        ConnectError::PackageNotInstalled { .. } => "PackageNotInstalled",
+        ConnectError::ResourceStagingFailed { .. } => "ResourceStagingFailed",
         ConnectError::ConsentMissing => "ConsentMissing",
         ConnectError::ConsentArtifactUnapproved => "ConsentArtifactUnapproved",
         ConnectError::ConsentUnreadable => "ConsentUnreadable",
@@ -1948,6 +1948,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::CleanupRetentionLimitReached => "CleanupRetentionLimitReached",
         ConnectError::CleanupFailed { .. } => "CleanupFailed",
         ConnectError::StagingCleanup { .. } => "StagingCleanup",
+        ConnectError::Diagnosed { .. } => "Diagnosed",
     }
 }
 
@@ -1974,14 +1975,24 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             FailureCode::ResourceDirectoryUnavailable,
         ),
         (
-            ConnectError::PackageNotInstalled {
-                host: PACKAGE_ABSENT_HOST.to_owned(),
-                path: PACKAGED_RESOURCE_DIRECTORY,
+            ConnectError::ResourceStagingFailed {
+                host: STAGING_HOST.to_owned(),
+                phase: shared_errors::RemoteConnectPhase::Upload,
+                source: std::sync::Arc::new(ConnectError::ResourceBundleUnavailable),
             },
             IpcErrorCode::RemoteConnect,
-            FailureCode::ResourceDirectoryUnavailable,
+            FailureCode::ResourceBundleUnavailable,
         ),
         (ConnectError::ConsentMissing, IpcErrorCode::RemoteConnect, FailureCode::ConsentMissing),
+        (
+            ConnectError::ConsentMissing.diagnosed(shared_errors::RemoteConnectDiagnostics {
+                host: OUT_OF_SCOPE_HOST.to_owned(),
+                elapsed: WAIT,
+                budget: None,
+            }),
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ConsentMissing,
+        ),
         (
             ConnectError::ConsentArtifactUnapproved,
             IpcErrorCode::RemoteConnect,
@@ -2145,14 +2156,19 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         assert_eq!(mapped.code, expected_code, "{variant}");
         if expected_failure == FailureCode::ResourceDirectoryUnavailable {
             let failure = mapped.remote_connect.as_ref().expect("structured resource refusal");
-            let expected_phase = if variant == "PackageNotInstalled" {
-                assert!(mapped.message.contains(PACKAGE_ABSENT_HOST));
-                shared_types::remote_connect::RemoteConnectFailurePhase::Upload
-            } else {
-                shared_types::remote_connect::RemoteConnectFailurePhase::Launch
-            };
-            assert_eq!(failure.phase(), Some(expected_phase));
+            assert_eq!(
+                failure.phase(),
+                Some(shared_types::remote_connect::RemoteConnectFailurePhase::Launch)
+            );
             assert!(mapped.message.contains(PACKAGED_RESOURCE_DIRECTORY));
+        }
+        if variant == "ResourceStagingFailed" {
+            let failure = mapped.remote_connect.as_ref().expect("structured staging failure");
+            assert!(mapped.message.contains(STAGING_HOST));
+            assert_eq!(
+                failure.phase(),
+                Some(shared_types::remote_connect::RemoteConnectFailurePhase::Upload)
+            );
         }
         if expected_failure == FailureCode::ProtocolVersionMismatch {
             let failure = mapped.remote_connect.as_ref().expect("structured version refusal");

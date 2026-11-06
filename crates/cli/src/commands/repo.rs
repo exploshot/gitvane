@@ -886,7 +886,11 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                     &store,
                     store::DurableGrantee::Cli,
                 )?;
-                workspace_runtime::recent_repositories::classify(&mut entries, &recorded)?;
+                workspace_runtime::recent_repositories::classify(
+                    &mut entries,
+                    &recorded,
+                    &std::collections::HashSet::new(),
+                )?;
                 let text = entries
                     .iter()
                     .map(|entry| {

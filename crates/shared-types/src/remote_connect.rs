@@ -13,7 +13,7 @@ use shared_errors::SshDirectoryError;
 use specta::Type;
 
 pub const REMOTE_CONNECT_SCHEMA_VERSION: u16 = 1;
-pub const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION: u16 = 2;
+pub const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION: u16 = 3;
 pub const REMOTE_REPOSITORY_EVENT: &str = "remote-repository-event";
 pub const MAX_REMOTE_CONNECT_BYTES: usize = 8192;
 pub const HOST_BYTES: usize = 253;
@@ -431,6 +431,7 @@ pub enum RemoteConnectFailurePhase {
     Upload,
     Preparation,
     Launch,
+    Tunnel,
     Authentication,
     Catalog,
     Shutdown,
@@ -443,11 +444,19 @@ impl From<shared_errors::RemoteConnectPhase> for RemoteConnectFailurePhase {
             Phase::Upload => Self::Upload,
             Phase::Preparation => Self::Preparation,
             Phase::Launch => Self::Launch,
+            Phase::Tunnel => Self::Tunnel,
             Phase::Authentication => Self::Authentication,
             Phase::Catalog => Self::Catalog,
             Phase::Shutdown => Self::Shutdown,
         }
     }
+}
+pub const MILLIS_PER_SECOND: u64 = 1000;
+fn duration_ms(value: std::time::Duration) -> u64 {
+    value
+        .as_secs()
+        .saturating_mul(MILLIS_PER_SECOND)
+        .saturating_add(u64::from(value.subsec_millis()))
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -458,6 +467,9 @@ pub struct RemoteConnectFailure {
     exit_code: Option<i32>,
     cleanup_code: Option<RemoteConnectFailureCode>,
     staging_path: Option<String>,
+    host: Option<String>,
+    elapsed_ms: Option<u64>,
+    budget_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     server_version: Option<u16>,
@@ -482,9 +494,6 @@ impl RemoteConnectFailure {
             Error::ResourceDirectoryUnavailable { .. } => {
                 (Code::ResourceDirectoryUnavailable, Some(Phase::Launch))
             }
-            Error::PackageNotInstalled { .. } => {
-                (Code::ResourceDirectoryUnavailable, Some(Phase::Upload))
-            }
             Error::ConsentMissing => (Code::ConsentMissing, None),
             Error::ConsentArtifactUnapproved => (Code::ConsentArtifactUnapproved, None),
             Error::ConsentUnreadable => (Code::ConsentUnreadable, None),
@@ -497,7 +506,10 @@ impl RemoteConnectFailure {
             Error::InvalidSshPort { .. } => (Code::InvalidSshPort, Some(Phase::Capability)),
             Error::Artifact(_) => (Code::ArtifactRejected, None),
             Error::Preparation(_) => (Code::PreparationFailed, Some(Phase::Preparation)),
-            Error::Tunnel(_) => (Code::TunnelFailed, Some(Phase::Launch)),
+            Error::Tunnel(shared_errors::SshTunnelError::StartTimeout) => {
+                (Code::TimedOut, Some(Phase::Tunnel))
+            }
+            Error::Tunnel(_) => (Code::TunnelFailed, Some(Phase::Tunnel)),
             // see NGG-269
             Error::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {
                 (Code::ArtifactUnavailable, None)
@@ -534,9 +546,21 @@ impl RemoteConnectFailure {
                 failure.staging_path = secondary.staging_path.or(failure.staging_path);
                 return failure;
             }
+            Error::ResourceStagingFailed { phase, source, .. } => {
+                let mut failure = Self::from_error(source);
+                failure.phase = Some((*phase).into());
+                return failure;
+            }
             Error::StagingCleanup { path, source } => {
                 let mut failure = Self::from_error(source);
                 failure.staging_path = Some(path.clone());
+                return failure;
+            }
+            Error::Diagnosed { diagnostics, source } => {
+                let mut failure = Self::from_error(source);
+                failure.host = Some(diagnostics.host.clone());
+                failure.elapsed_ms = Some(duration_ms(diagnostics.elapsed));
+                failure.budget_ms = diagnostics.budget.map(duration_ms);
                 return failure;
             }
         };
@@ -569,6 +593,9 @@ impl RemoteConnectFailure {
             exit_code,
             cleanup_code: None,
             staging_path: None,
+            host: None,
+            elapsed_ms: None,
+            budget_ms: None,
             server_version,
             client_version,
             artifact_target,
@@ -588,6 +615,15 @@ impl RemoteConnectFailure {
     }
     pub fn staging_path(&self) -> Option<&str> {
         self.staging_path.as_deref()
+    }
+    pub fn host(&self) -> Option<&str> {
+        self.host.as_deref()
+    }
+    pub fn elapsed_ms(&self) -> Option<u64> {
+        self.elapsed_ms
+    }
+    pub fn budget_ms(&self) -> Option<u64> {
+        self.budget_ms
     }
     pub fn server_version(&self) -> Option<u16> {
         self.server_version

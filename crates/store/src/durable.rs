@@ -113,7 +113,9 @@ fn write_record<T: Serialize>(
 ) -> Result<(), Error> {
     let encoded = encode_record(table, record)?;
     let key = key.to_owned();
-    store.write_blocking(move |connection| durable_records::put(connection, table, &key, &encoded))
+    store.sized_write_blocking(encoded.len(), move |connection| {
+        durable_records::put(connection, table, &key, &encoded)
+    })
 }
 
 fn encode_record<T: Serialize>(table: &'static str, record: &T) -> Result<Vec<u8>, Error> {

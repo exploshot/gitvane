@@ -51,9 +51,9 @@ pub use ssh_launcher::{
 
 mod ssh_staging;
 pub use ssh_staging::{
-    SshHostCapabilities, SshStagingConfig, StagedDaemon, append_error, decode_host_capabilities,
-    decode_stage, deliver_staged, discover_ssh_host, discover_ssh_host_for_consent, stage_daemon,
-    stage_remote_resources,
+    STAGING_UPLOAD_CONCURRENCY, SshHostCapabilities, SshStagingConfig, StagedDaemon, append_error,
+    decode_host_capabilities, decode_stage, deliver_staged, discover_ssh_host,
+    discover_ssh_host_for_consent, stage_daemon, stage_remote_resources,
 };
 
 mod ssh_bootstrap;
@@ -68,6 +68,7 @@ pub use remote_consent::{
 };
 
 mod ssh_connect;
+mod ssh_connect_trace;
 pub use ssh_connect::{
     OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig, bounded_shutdown_retry,
     connect_owned_remote, connect_owned_remote_with_resources,

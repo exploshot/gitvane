@@ -38,7 +38,7 @@ fn refusal(reason: RemoteProtocolRefusal) -> Error {
     Error::RemoteProtocol { reason }
 }
 
-fn valid_identifier(value: &str) -> bool {
+pub fn valid_identifier(value: &str) -> bool {
     (MIN_IDENTIFIER_BYTES..=MAX_IDENTIFIER_BYTES).contains(&value.len())
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }

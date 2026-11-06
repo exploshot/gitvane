@@ -300,7 +300,8 @@ pub use types::{
 };
 pub use worker::{
     CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
-    READER_SLOT_POISONED, ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SqlStore,
-    contain_job_panic, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
-    try_open_cli_bus_sql_store, try_open_peer_sql_store,
+    READER_SLOT_POISONED, ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY,
+    SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, contain_job_panic,
+    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store, try_open_cli_bus_sql_store,
+    try_open_peer_sql_store,
 };

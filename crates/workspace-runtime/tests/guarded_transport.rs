@@ -242,6 +242,50 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 0);
 }
 
+#[tokio::test]
+async fn worker_held_and_broken_lease_refuse_a_fast_forwardable_push_at_pre_upload() {
+    let fixture = Fixture::new();
+    fixture.local.find_remote("origin").unwrap().fetch(&[REMOTE_MAIN_REFSPEC], None, None).unwrap();
+    assert!(fixture.local.find_commit(fixture.advanced).is_ok());
+    let local = commit(&fixture.local, Some(fixture.advanced), "local push\n");
+    assert!(fixture.local.graph_descendant_of(local, fixture.advanced).unwrap());
+    let worktree =
+        fixture.gate.admit_worktree(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
+    let owner = fixture.leases.open_session("worker").unwrap();
+    let worker = fixture.leases.acquire(&owner, &worktree, "task", TTL).unwrap();
+    let permit = worker.begin_mutation().unwrap();
+    let mut failures = Vec::new();
+    for broken in [false, true] {
+        if broken {
+            fixture.leases.break_lease(worker.id()).unwrap();
+        }
+        failures.push(
+            execute_guarded_transport(
+                fixture.scope.clone(),
+                &fixture.scheduler,
+                fixture.credentials.clone(),
+                fixture.gate.clone(),
+                workspace_runtime::transport::TransportRequest {
+                    path: fixture.path.clone(),
+                    operation: Fixture::push(),
+                    job: None,
+                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                },
+            )
+            .await
+            .unwrap_err(),
+        );
+        assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), fixture.advanced);
+    }
+    assert_eq!(failures.len(), 2);
+    for error in failures {
+        assert!(matches!(error, Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id }
+            if worktree_path == fixture.path.to_str().unwrap() && owner == "worker" && task_id == "task"));
+    }
+    assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 0);
+    drop(permit);
+}
+
 #[derive(Clone, Copy)]
 enum Action {
     Continue,
@@ -751,18 +795,27 @@ async fn blocked_credential_phase_does_not_hold_the_lease_against_an_independent
         .await
     });
     tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
-    let independent = Arc::new(LeaseMutationAdmission::new(
-        fixture.scope.clone(),
+    let independent_scope = Arc::new(RepositoryScope::default());
+    independent_scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&fixture.path).unwrap(),
+            &fixture.path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let independent_scheduler = GitScheduler::new(Default::default()).unwrap();
+    let independent_gate = Arc::new(LeaseMutationAdmission::new(
+        independent_scope.clone(),
         Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
     ));
     let began = std::time::Instant::now();
     execute_guarded_mutation(
-        fixture.scope.clone(),
-        &fixture.scheduler,
+        independent_scope,
+        &independent_scheduler,
         fixture.path.clone(),
         MutationOperation::IgnoreFile { file: IGNORED_WHILE_BLOCKED.to_owned() },
         None,
-        independent,
+        independent_gate,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await

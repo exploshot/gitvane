@@ -140,15 +140,27 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     return state !== undefined && state.repoPath === endpoint ? state : null
   }
 
+  function closedRemoteSnapshot(path: string, state: ReturnType<typeof openState>): DashboardRepositorySnapshot | null {
+    if (connections.lostRecordForRecent(path) !== null) {
+      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
+    }
+    const health = connections.recordFor(connections.endpointForRecent(path))?.health
+    const live = health?.status === 'connected'
+    if (!live && recent.repositories.find((entry) => entry.path === path)?.availability === 'remoteSessionExpired') {
+      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
+    }
+    const ready = state !== null && state.loadState === 'ready' && state.error === null
+      && state.stagingError === null && state.refreshError === null
+    return live && ready ? null : remoteClosed()
+  }
+
   function snapshotFor(path: string): DashboardRepositorySnapshot {
     const state = openState(path)
     const remote = isRemoteRepository(path)
-    if (remote && recent.repositories.find((entry) => entry.path === path)?.availability === 'remoteSessionExpired') {
-      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
+    if (remote) {
+      const closed = closedRemoteSnapshot(path, state)
+      if (closed !== null) return closed
     }
-    if (remote && (state === null || state.loadState !== 'ready' || state.error !== null
-      || state.stagingError !== null || state.refreshError !== null
-      || connections.recordFor(connections.endpointForRecent(path))?.health.status !== 'connected')) return remoteClosed()
     const activeIssue = state?.error ?? state?.stagingError ?? state?.refreshError ?? null
     if (!remote && activeIssue !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(activeIssue.code)) {
       return unavailable(WORKSPACE_COPY.unavailable, activeIssue.message)

@@ -37,6 +37,9 @@ pub struct RecentRepositoryEntry {
 #[serde(rename_all = "camelCase")]
 pub struct RecentRemoteRepository {
     pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub port: Option<u16>,
     pub remote_path: String,
     pub label: String,
 }

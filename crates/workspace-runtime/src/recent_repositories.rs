@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use shared_errors::{Error, Result};
 use shared_types::endpoint::percent_decode_component;
@@ -6,17 +6,22 @@ use shared_types::recent_repositories::{
     RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
     RecentRepositoryProfile,
 };
+use shared_types::remote_protocol::valid_identifier;
 use shared_types::{RepositoryEndpoint, RepositoryUnavailableReason, parse_repository_endpoint};
 
 const QUERY_SEPARATOR: char = '?';
 const PARAMETER_SEPARATOR: char = '&';
 const KEY_VALUE_SEPARATOR: char = '=';
 const LABEL_PARAMETER: &str = "label";
+const PORT_PARAMETER: &str = "port";
+const SSH_CONFIG_PORT: u16 = 0;
+const REMOTE_PATH_WITHOUT_STEM: &str = "remote path names no repository";
+const REMOTE_PORT_INVALID: &str = "remote port is not a valid port number";
 const SESSION_AUTHORITY_SEPARATOR: char = '-';
 const PATH_SEPARATOR: char = '/';
 const BARE_REPOSITORY_SUFFIX: &str = ".git";
-const SESSION_IDENTIFIER_BYTES: std::ops::RangeInclusive<usize> = 16..=128;
-pub const REMOTE_SESSION_EXPIRED_TEXT: &str = "Remote session ended; reconnect to identify it";
+pub const REMOTE_SESSION_EXPIRED_TEXT: &str =
+    "The remote session ended. Reconnect to identify this repository.";
 
 pub async fn load(
     store: &store::SqlStore,
@@ -63,11 +68,6 @@ fn local_availability(
     }
 }
 
-fn is_session_identifier(value: &str) -> bool {
-    SESSION_IDENTIFIER_BYTES.contains(&value.len())
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-}
-
 fn is_session_endpoint(host: &str, path: &str) -> bool {
     let Some((digits, rest)) = host.split_once(SESSION_AUTHORITY_SEPARATOR) else {
         return false;
@@ -86,52 +86,86 @@ fn is_session_endpoint(host: &str, path: &str) -> bool {
     else {
         return false;
     };
-    is_session_identifier(session)
-        && is_session_identifier(incarnation)
-        && path.strip_prefix(PATH_SEPARATOR).is_some_and(is_session_identifier)
+    valid_identifier(session)
+        && valid_identifier(incarnation)
+        && path.strip_prefix(PATH_SEPARATOR).is_some_and(valid_identifier)
 }
 
-fn derived_label(path: &str, host: &str) -> String {
-    let stem = path
-        .rsplit(PATH_SEPARATOR)
+fn derived_label(path: &str) -> Result<String> {
+    path.rsplit(PATH_SEPARATOR)
         .find(|segment| !segment.is_empty())
-        .map(|segment| segment.trim_end_matches(BARE_REPOSITORY_SUFFIX));
-    match stem {
-        Some(stem) if !stem.is_empty() => stem.to_owned(),
-        _ => host.to_owned(),
-    }
+        .map(|segment| segment.trim_end_matches(BARE_REPOSITORY_SUFFIX))
+        .filter(|stem| !stem.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| Error::RepositoryUriInvalid {
+            input: path.to_owned(),
+            reason: REMOTE_PATH_WITHOUT_STEM,
+        })
+}
+
+fn query_value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query.split(PARAMETER_SEPARATOR).find_map(|parameter| {
+        parameter
+            .split_once(KEY_VALUE_SEPARATOR)
+            .filter(|(key, _)| *key == name)
+            .map(|(_, value)| value)
+    })
 }
 
 fn recorded_label(query: &str) -> Result<Option<String>> {
-    let encoded = query.split(PARAMETER_SEPARATOR).find_map(|parameter| {
-        parameter
-            .split_once(KEY_VALUE_SEPARATOR)
-            .filter(|(key, _)| *key == LABEL_PARAMETER)
-            .map(|(_, value)| value)
-    });
-    let Some(encoded) = encoded else {
+    let Some(encoded) = query_value(query, LABEL_PARAMETER) else {
         return Ok(None);
     };
     let label = percent_decode_component(&percent_decode_component(encoded)?)?;
     Ok((!label.trim().is_empty()).then_some(label))
 }
 
-fn remote_label(query: Option<&str>, path: &str, host: &str) -> Result<String> {
+fn recorded_port(query: &str, input: &str) -> Result<Option<u16>> {
+    let Some(raw) = query_value(query, PORT_PARAMETER) else {
+        return Ok(None);
+    };
+    let port = raw.parse::<u16>().map_err(|_| Error::RepositoryUriInvalid {
+        input: input.to_owned(),
+        reason: REMOTE_PORT_INVALID,
+    })?;
+    Ok((port != SSH_CONFIG_PORT).then_some(port))
+}
+
+fn remote_label(query: Option<&str>, path: &str) -> Result<String> {
     if let Some(query) = query
         && let Some(label) = recorded_label(query)?
     {
         return Ok(label);
     }
-    Ok(derived_label(path, host))
+    derived_label(path)
 }
 
-fn classify_remote(entry: &mut RecentRepositoryEntry) -> Result<()> {
+fn remote_descriptor(
+    query: Option<&str>,
+    host: String,
+    authority_port: Option<u16>,
+    remote_path: String,
+    input: &str,
+) -> Result<RecentRemoteRepository> {
+    let port = match (authority_port, query) {
+        (Some(port), _) => Some(port),
+        (None, Some(query)) => recorded_port(query, input)?,
+        (None, None) => None,
+    };
+    let label = remote_label(query, &remote_path)?;
+    Ok(RecentRemoteRepository { host, port, remote_path, label })
+}
+
+fn classify_remote(
+    entry: &mut RecentRepositoryEntry,
+    live_endpoints: &HashSet<String>,
+) -> Result<()> {
     let (location, query) = match entry.path.split_once(QUERY_SEPARATOR) {
         Some((location, query)) => (location, Some(query)),
         None => (entry.path.as_str(), None),
     };
-    let (host, remote_path) = match parse_repository_endpoint(location) {
-        Ok(RepositoryEndpoint::Remote { host, path, .. }) => (host, path),
+    let (host, port, remote_path) = match parse_repository_endpoint(location) {
+        Ok(RepositoryEndpoint::Remote { host, port, path }) => (host, port, path),
         Ok(RepositoryEndpoint::Local { .. }) => {
             entry.availability = Some(RecentRepositoryAvailability::InvalidRepository);
             return Ok(());
@@ -143,26 +177,33 @@ fn classify_remote(entry: &mut RecentRepositoryEntry) -> Result<()> {
         Err(error) => return Err(error),
     };
     if query.is_none() && is_session_endpoint(&host, &remote_path) {
-        entry.availability = Some(RecentRepositoryAvailability::RemoteSessionExpired);
+        entry.availability = (!live_endpoints.contains(&entry.path))
+            .then_some(RecentRepositoryAvailability::RemoteSessionExpired);
         entry.remote = None;
         return Ok(());
     }
-    let label = match remote_label(query, &remote_path, &host) {
-        Ok(label) => label,
+    match remote_descriptor(query, host, port, remote_path, &entry.path) {
+        Ok(descriptor) => {
+            entry.availability = None;
+            entry.remote = Some(descriptor);
+        }
         Err(Error::RepositoryUriInvalid { .. }) => {
             entry.availability = Some(RecentRepositoryAvailability::InvalidRepository);
-            return Ok(());
+            entry.remote = None;
         }
         Err(error) => return Err(error),
-    };
-    entry.availability = None;
-    entry.remote = Some(RecentRemoteRepository { host, remote_path, label });
+    }
     Ok(())
 }
 
 pub fn describe(entry: &RecentRepositoryEntry) -> String {
     match (&entry.remote, entry.availability) {
-        (Some(remote), _) => format!("{}:{}", remote.host, remote.remote_path),
+        (Some(RecentRemoteRepository { host, port: Some(port), remote_path, .. }), _) => {
+            format!("{host}:{port}:{remote_path}")
+        }
+        (Some(RecentRemoteRepository { host, port: None, remote_path, .. }), _) => {
+            format!("{host}:{remote_path}")
+        }
         (None, Some(RecentRepositoryAvailability::RemoteSessionExpired)) => {
             REMOTE_SESSION_EXPIRED_TEXT.to_owned()
         }
@@ -173,11 +214,12 @@ pub fn describe(entry: &RecentRepositoryEntry) -> String {
 pub fn classify(
     entries: &mut [RecentRepositoryEntry],
     recorded: &HashMap<String, Vec<String>>,
+    live_endpoints: &HashSet<String>,
 ) -> Result<()> {
     for entry in entries.iter_mut() {
         entry.availability = match parse_repository_endpoint(&entry.path) {
             Ok(RepositoryEndpoint::Remote { .. }) => {
-                classify_remote(entry)?;
+                classify_remote(entry, live_endpoints)?;
                 continue;
             }
             Ok(RepositoryEndpoint::Local { .. }) => {

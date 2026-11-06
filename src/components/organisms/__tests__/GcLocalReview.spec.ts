@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
 
+import { IpcApiError } from '@/api/ipcResult'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
@@ -14,6 +15,7 @@ import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmati
 import { LOCAL_AGENT_REVIEW_COPY } from '@/constants/localAgentReview'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { LocalReviewState } from '@/stores/localPullRequests'
 import type { LocalReviewThread } from '@/types/generated/bindings'
 
@@ -348,6 +350,41 @@ describe('GcLocalReview', () => {
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="local-review.check-status"]').exists()).toBe(false)
+  })
+
+  it.each([false, true])('preserves an unconfirmed review stop in the message centre without retry, stale view: %s', async (stale) => {
+    const activeReview = reactive(review('agent'))
+    vi.spyOn(useLocalPullRequestsStore(), 'runChecks').mockResolvedValue(false)
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [] } })
+    let rejectReview!: (reason: unknown) => void
+    agentApi.startLocalAgentReview.mockReturnValueOnce(new Promise<never>((_, reject) => { rejectReview = reject }))
+    const runId = '20500000000000000000000000000001'
+    const error = new IpcApiError({ code: 'agent_run_stop_unconfirmed', message: `agent run ${runId} runner stop is unconfirmed` })
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.agent-start"]').trigger('click')
+    await flushPromises()
+    expect(agentApi.startLocalAgentReview).toHaveBeenCalledOnce()
+    if (stale) {
+      activeReview.record!.revision_oid = 'd'.repeat(40)
+      await flushPromises()
+    }
+    rejectReview(error)
+    await flushPromises()
+    const messages = useMessagesStore().items
+    expect(messages.length).toBeGreaterThanOrEqual(1)
+    const published = messages.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.action).toBeUndefined()
+    const failures = useBackgroundTasksStore().failures
+    expect(failures.length).toBeGreaterThanOrEqual(1)
+    const recorded = failures.filter(item => item.message === error.message)
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0]?.retry).toBeNull()
+    expect(wrapper.find('[data-ui="local-review.agent-unavailable"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(error.message)
+    expect(wrapper.text()).not.toContain(runId)
+    wrapper.unmount()
   })
 
   it('clears cached agent reports when a later agent run becomes unavailable', async () => {

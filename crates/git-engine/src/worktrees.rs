@@ -648,6 +648,7 @@ pub fn add_detached_worktree(
     name: &str,
     worktree_path: &str,
     commit_oid: &str,
+    placement: WorktreePlacement,
     environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     let oid = validated_oid(commit_oid)?;
@@ -659,7 +660,7 @@ pub fn add_detached_worktree(
         worktree_path,
         oid,
         DetachedAddPolicy {
-            placement: AddPlacement::Public(WorktreePlacement::ContainedInRepository),
+            placement: AddPlacement::Public(placement),
             environment,
             post_checkout: PostCheckoutHook::Run,
             verify_run: None,

@@ -12,8 +12,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use workspace_runtime::local_agent_review::LocalReviewer;
 
@@ -176,6 +176,39 @@ impl workspace_runtime::local_checks::LocalCheckGuest for AdmittedCheckGuest {
 struct ReplacingReviewer {
     path: PathBuf,
     parked: PathBuf,
+}
+
+#[cfg(unix)]
+struct CancellationFailureReviewer {
+    replacement: Option<ReplacingReviewer>,
+    run_id: Mutex<Option<shared_types::agent_runtime::AgentRunId>>,
+    cleanup_failure: bool,
+}
+
+#[cfg(unix)]
+impl LocalReviewer for CancellationFailureReviewer {
+    fn review<'a>(
+        &'a self,
+        request: shared_types::agent_runtime::AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async move {
+            *self.run_id.lock().expect("run ID") = Some(request.run_id);
+            let run_id = request.run_id.to_hex();
+            if let Some(replacement) = &self.replacement {
+                replacement.review(request).await?;
+            }
+            let error = shared_errors::Error::AgentRun {
+                reason: shared_errors::AgentRunError::StopUnconfirmed { run_id },
+            };
+            Err(if self.cleanup_failure {
+                error.with_cleanup(shared_errors::Error::AgentRun {
+                    reason: shared_errors::AgentRunError::Persistence,
+                })
+            } else {
+                error
+            })
+        })
+    }
 }
 
 impl LocalReviewer for FakeReviewer {
@@ -870,6 +903,65 @@ async fn local_agent_review_rejects_replaced_repository_before_completion() {
     .await
     .expect("saved reports");
     assert!(saved.is_empty());
+}
+
+#[cfg(unix)]
+async fn assert_review_cancellation_error_preserved(
+    replace_repository: bool,
+    cleanup_failure: bool,
+) {
+    let fixture = common::repository();
+    let request = admitted_review_request(&fixture);
+    let local = local_target(&fixture);
+    let store = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
+    );
+    let reviewer = CancellationFailureReviewer {
+        replacement: replace_repository.then(|| ReplacingReviewer {
+            path: fixture.path.clone(),
+            parked: fixture.temp.path().join("parked-repository"),
+        }),
+        run_id: Mutex::new(None),
+        cleanup_failure,
+    };
+    let error = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+        &local, &reviewer, store, request,
+    )
+    .await
+    .expect_err("cancellation failure must survive admission checks");
+    let submitted = reviewer.run_id.lock().expect("run ID").expect("submitted review");
+    let gitvane_cli::reply::Failure::Local(source) = &error else {
+        panic!("expected retained local cancellation error")
+    };
+    assert!(matches!(
+        source.root_cause(),
+        shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::StopUnconfirmed { run_id },
+        } if run_id == &submitted.to_hex()
+    ));
+    assert_eq!(source.cleanup().is_some(), cleanup_failure);
+    if let Some(cleanup) = source.cleanup() {
+        assert!(matches!(
+            cleanup,
+            shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::Persistence }
+        ));
+    }
+    assert_eq!(error.code(), source.root_cause().code());
+    assert_eq!(error.message(), source.to_string());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_agent_review_preserves_cancellation_failure_with_run_id() {
+    assert_review_cancellation_error_preserved(false, false).await;
+    assert_review_cancellation_error_preserved(false, true).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_agent_review_preserves_cancellation_failure_after_repository_replacement() {
+    assert_review_cancellation_error_preserved(true, false).await;
+    assert_review_cancellation_error_preserved(true, true).await;
 }
 
 fn command(repo: &Path, data: &Path, args: &[&str], json_output: bool) -> Output {

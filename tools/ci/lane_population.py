@@ -206,18 +206,18 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 88),
     'git-engine': ('git_engine_integration', 2417),
-    'agents': ('agents_integration', 569),
+    'agents': ('agents_integration', 578),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1173),
-    'ngg': ('ngg_integration', 708),
+    'ngg': ('ngg_integration', 710),
     'providers': ('providers_integration', 1015),
     'shared-errors': ('shared_errors_integration', 52),
-    'shared-types': ('shared_types_integration', 495),
-    'workspace-runtime': ('workspace_runtime_integration', 1632),
-    'gitvane-cli': ('gitvane_cli_integration', 1471),
+    'shared-types': ('shared_types_integration', 496),
+    'workspace-runtime': ('workspace_runtime_integration', 1656),
+    'gitvane-cli': ('gitvane_cli_integration', 1474),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 574, 'git-engine': 2413, 'ngg': 693, 'shared-types': 496, 'workspace-runtime': 1639, 'gitvane-cli': 1471}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1661}
+MACOS_CONSOLIDATED_TESTS = {'agents': 583, 'git-engine': 2413, 'ngg': 695, 'shared-types': 497, 'workspace-runtime': 1663, 'gitvane-cli': 1474}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1685}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
     ('gitvane-core', 'stack_land', 27),
@@ -253,12 +253,12 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1654)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1678)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '13a99fe23e691bd6d3804be542e5afe9bf3182cd90d034cfffd4184bf3b5db94',
     'git-engine': '83cdb348c4fd1930323ea3b136881f1a09d13f65642b45e9a9101a5c276e7b2e',
-    'agents': '63ffbbc24da83ce220d114e975b3859a2ad58fcfca5d3a60f06fc15052ce0e62',
-    'ngg': 'caea6c7bfc8b426213759b3c8e65161d1ece4e4fda6f6bbd3e6e7ecd289f3068',
+    'agents': 'f2f3ee59f678ca78d3370a1e6e292abf1abb243a133c39e6f94513c0f94da09f',
+    'ngg': '3a3908235cfcfd0aefcd5fbf06242a673c10101a8f81a670e975eaf044cf7d95',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
@@ -275,21 +275,21 @@ EXPECTED_NAME_DIGESTS = {
     'store': 'bc09736f4c39a2eb02367ff837c6fde41a65c3c1cb04b127f46dc5c9f30d27e8',
     'providers': '6afa61b3b069dc70c3d23f309a8d2920f0ecdabf837426e6b36aadd2011f669d',
     'shared-errors': '69ec2c536ab7d4fe6cc5186a8879cf868bb87b802b5e19faa208edf3c31ff555',
-    'shared-types': 'fad3beb2d31dd421434ccd71b9884dd8337b07e9d2a60d3f6a631483a220fcea',
-    'gitvane-cli': '008330fb381ba5d662261f82aa5043c40ff1e4c365f131a8363ab8b6051774e2',
-    'workspace-runtime': '4e2070ab2c1952a0f5119e40eb5ed3e2ac7c0b78c2cec5116f8c4dda185607d1',
-    'workspace-runtime+lease-test-support': '1be58528acc33e177292834b8c59cb1ce0f019fb4bfaf23b97335baf3f17e812',
+    'shared-types': '963db19338e3afb0f2396850aed400b3111723fcad7f08ebca34602cd92c3ce0',
+    'gitvane-cli': '990115204c451e54d02fd4327d21728d462bb0fe633825a5bd6471a157b033fc',
+    'workspace-runtime': 'c3198d7b2de1d1bb6b5a7e8719ed81306f6359f90d828c916b7278608ac0d3d8',
+    'workspace-runtime+lease-test-support': '0b0ed27da2c15aa4332ef6a589975f80d06646e268701bb82e317bb460d9bb73',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
     'agents/conflict_delivery': 'ec2431abd03365ea2791076fcc5842ce4472bd0a0b48ab9ce0c28fb7fbb96b98',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '320def01727aaccac08ea3fbed56ffb4beb8aafaedc3894bd12f0f9151b499af',
-    'agents': '071fdc8937aa90fa60b55833b6c06e6f8f5ee0fcbff8dec9b7a28b949165590a',
-    'ngg': '0fe238a9613d31f72f4e55fe5001d8c13eec14c216c5b81c78494de7a7d404f8',
-    'shared-types': 'e84acebd494b8fb81165f6dd459dea0b40b8835f00f73a42db893778bd5a456e',
-    'gitvane-cli': 'ce0998065f3bc3f42589b963f861f81bc636c114bea916b7d4051200e3edca3e',
-    'workspace-runtime': '431c591bacc8fc967ad0e6a1fad527412e53182bbb8c3ddc2857dd7bb8ccd914',
-    'workspace-runtime+lease-test-support': '2c802ea8cd0f28d614fe43b40ece74a23b5b3bdce9cb7f416d2e8a6aae7fd519',
+    'agents': 'd728a9789eb7714608a314f070968aed28f1b60a31a152f3bf786f8ffc6a824b',
+    'ngg': 'b70b964ba6dc681fcb6dd0a9898fa41daa7a8df69801fc0a7d1b4010af234efc',
+    'shared-types': 'c8e9a1638e884ab84ebc234d4c21786abdfe8325e450bd80240b13a028cac5ef',
+    'gitvane-cli': 'ff78dc5f7313d6b90a12fb0c436eb7c3fb4a24f6f2acfcf0e68991f24df66b1c',
+    'workspace-runtime': 'a22088b8f3ca3b205b898bff58f716aaef9cf59f3bc2e0da113a4a95dd7bff6a',
+    'workspace-runtime+lease-test-support': 'f3d91a41b46c8bd3e91b27d4c2e7622f8b3cdd8be8ae6248a981a2bccaf7463c',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2416),

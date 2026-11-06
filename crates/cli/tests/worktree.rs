@@ -303,18 +303,58 @@ fn worktree_add_detached_refuses_revisions_that_are_not_full_commit_oids() {
 }
 
 #[test]
-fn worktree_add_detached_refuses_paths_outside_the_gui_policy() {
+fn worktree_add_detached_accepts_an_absolute_path_outside_the_repository() {
     let fixture = common::repository();
     let oid = fixture.head.to_string();
-    let outside = fixture.temp.path().join("outside");
-    for path in [outside.to_str().unwrap(), "../outside", ".git/metadata-target"] {
+    let outside = fixture.temp.path().canonicalize().unwrap().join("outside-detached");
+    assert!(outside.is_absolute());
+    assert!(!outside.starts_with(&fixture.path));
+    assert!(!outside.exists());
+
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add-detached", outside.to_str().unwrap(), &oid, "--name", "outside-admin"],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add-detached", "addDetachedWorktree");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["path"], outside.to_str().unwrap());
+    assert_eq!(data["worktree"]["headOid"], oid);
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["isCurrent"], false);
+    let linked = git2::Repository::open(&outside).unwrap();
+    assert!(linked.head_detached().unwrap());
+    assert_eq!(linked.head().unwrap().target(), Some(fixture.head));
+    assert_eq!(
+        std::fs::read(outside.join(common::TRACKED)).unwrap(),
+        std::fs::read(fixture.path.join(common::TRACKED)).unwrap()
+    );
+    assert_eq!(fixture.repo.find_worktree("outside-admin").unwrap().path(), outside);
+}
+
+#[test]
+fn worktree_add_detached_refuses_paths_inside_repository_metadata() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let gitdir_target = fixture.repo.path().join("metadata-target");
+    let refs = fixture.repo.path().join("refs");
+    let before = file_states(&refs);
+    assert!(!before.is_empty());
+    for path in [
+        gitdir_target.to_str().unwrap(),
+        "../repository/.git/metadata-target",
+        ".git/metadata-target",
+    ] {
         let (exit, reply) =
             json_in(&fixture.path, ["worktree", "add-detached", path, &oid, "--name", "refused"]);
         assert_eq!(exit, 1, "{reply}");
         assert_failure(&reply, "worktree", "internal");
-        assert!(!outside.exists());
+        assert!(reply["message"].as_str().unwrap().contains("repository metadata"), "{reply}");
+        assert!(!gitdir_target.exists());
+        assert_eq!(file_states(&refs), before);
+        assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+        assert!(!fixture.repo.path().join("worktrees").join("refused").exists());
     }
-    assert!(!fixture.repo.path().join("metadata-target").exists());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
 }
 
@@ -322,12 +362,12 @@ fn worktree_add_detached_refuses_paths_outside_the_gui_policy() {
 fn worktree_add_detached_refuses_an_occupied_path_and_duplicate_name() {
     let fixture = common::repository();
     let oid = fixture.head.to_string();
-    let occupied = fixture.path.join("occupied");
+    let occupied = fixture.temp.path().canonicalize().unwrap().join("occupied");
     std::fs::create_dir(&occupied).unwrap();
     std::fs::write(occupied.join("existing"), "keep").unwrap();
     let (exit, reply) = json_in(
         &fixture.path,
-        ["worktree", "add-detached", "occupied", &oid, "--name", "detached-admin"],
+        ["worktree", "add-detached", occupied.to_str().unwrap(), &oid, "--name", "detached-admin"],
     );
     assert_eq!(exit, 1, "{reply}");
     assert_failure(&reply, "worktree", "internal");

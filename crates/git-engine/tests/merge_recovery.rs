@@ -181,7 +181,7 @@ fn lane_merge_resume_with_a_message_sets_the_subject_and_keeps_both_parents() {
     .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Merged));
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(head.summary(), Some(CUSTOM_MESSAGE));
+    assert_eq!(head.summary(), Ok(Some(CUSTOM_MESSAGE)));
     let parent_population = head.parent_count();
     assert!(parent_population >= 2);
     assert_eq!(parent_population, 2);
@@ -201,7 +201,7 @@ fn lane_merge_resume_without_a_message_keeps_the_default_subject() {
     assert_ne!(default_subject, CUSTOM_MESSAGE);
     git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY).unwrap();
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(head.summary(), Some(default_subject.as_str()));
+    assert_eq!(head.summary(), Ok(Some(default_subject.as_str())));
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn lane_merge_resume_keeps_a_multiline_message_verbatim() {
     )
     .unwrap();
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(head.message(), Some(MULTILINE_MESSAGE));
+    assert_eq!(head.message(), Ok(MULTILINE_MESSAGE));
 }
 
 #[test]

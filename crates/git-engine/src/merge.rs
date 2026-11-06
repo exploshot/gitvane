@@ -98,6 +98,7 @@ pub fn start_merge(
         head_oid: oid,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
+        discard_backup: None,
     })
 }
 
@@ -150,6 +151,7 @@ pub fn continue_merge(
         head_oid: head_oid(&after)?,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
+        discard_backup: None,
     })
 }
 
@@ -174,6 +176,7 @@ pub fn abort_merge(
         head_oid: head_oid(&after)?,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
+        discard_backup: None,
     })
 }
 
@@ -216,6 +219,7 @@ fn paused_merge_or_error(
         head_oid,
         structurally_resolved_paths,
         cleanup: MergeCleanup::default(),
+        discard_backup: None,
     })
 }
 
@@ -255,19 +259,23 @@ pub fn structurally_resolved_merge_paths(repo_path: &str) -> Result<Vec<String>,
         .collect())
 }
 
+pub(crate) fn remove_structural_merge_record(repo: &Repository) -> Result<(), Error> {
+    match std::fs::remove_file(repo.path().join(STRUCTURAL_MERGE_RECORD)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(process_error(error.to_string())),
+    }
+}
+
 fn write_structural_merge_record(
     repo: &Repository,
     head_oid: &str,
     paths: &[String],
 ) -> Result<(), Error> {
-    let record_path = repo.path().join(STRUCTURAL_MERGE_RECORD);
     if paths.is_empty() {
-        return match std::fs::remove_file(record_path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(process_error(error.to_string())),
-        };
+        return remove_structural_merge_record(repo);
     }
+    let record_path = repo.path().join(STRUCTURAL_MERGE_RECORD);
     let index = repo.index().map_err(|error| git_err(MERGE, error))?;
     let resolved_paths = paths
         .iter()
@@ -308,16 +316,16 @@ fn merge_head_oid(repo: &Repository) -> Result<String, Error> {
     Ok(value.trim().to_owned())
 }
 
-fn head_oid(repo: &Repository) -> Result<String, Error> {
+pub(crate) fn head_oid(repo: &Repository) -> Result<String, Error> {
     let head = repo.head().map_err(|error| git_err(HEAD, error))?;
     let commit = head.peel_to_commit().map_err(|error| git_err(HEAD, error))?;
     Ok(commit.id().to_string())
 }
 
-fn process_error(detail: String) -> Error {
+pub(crate) fn process_error(detail: String) -> Error {
     Error::Git { operation: MERGE, detail }
 }
 
-fn output_error(output: &Output) -> Error {
+pub(crate) fn output_error(output: &Output) -> Error {
     process_error(bounded_failure_detail(&output.stdout, &output.stderr))
 }

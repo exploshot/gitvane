@@ -506,3 +506,64 @@ fn lane_merge_abort_preserves_changes_present_before_merge_start() {
     assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), USER_EDIT);
     assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED)).unwrap(), USER_EDIT);
 }
+
+const DISCARD_BACKUP_DIRECTORY: &str = "gitvane-merge-discard";
+const DISCARD_INDEX_FILE: &str = "index";
+const DISCARD_HEAD_FILE: &str = "HEAD";
+const DISCARD_MERGE_HEAD_FILE: &str = "MERGE_HEAD";
+const DISCARD_MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
+const NOT_UPTODATE_EDIT: &str = "edited after staging\n";
+
+#[test]
+fn lane_merge_discard_ends_an_unreconcilable_merge_and_keeps_a_restoring_backup() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    fixture.stage(KEEP);
+    std::fs::write(fixture.path.join(KEEP), NOT_UPTODATE_EDIT).unwrap();
+    std::fs::write(fixture.path.join(UNTRACKED), USER_EDIT).unwrap();
+    let refused = git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT);
+    assert!(matches!(
+        refused,
+        Err(Error::MergeRecovery { reason: MergeRecoveryRejection::UnrelatedStagedChanges { .. } })
+    ));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    let outcome =
+        git_engine::discard_merge_recovery(fixture.path(), &session, ENVIRONMENT).unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Aborted));
+    let backup = PathBuf::from(outcome.discard_backup.unwrap());
+    assert!(backup.starts_with(fixture.repo.commondir().join(DISCARD_BACKUP_DIRECTORY)));
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.ours));
+    assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), "original keep\n");
+    assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), ORIGINAL);
+    let entries: Vec<String> = std::fs::read_dir(&backup)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    let expected_files = [
+        DISCARD_MERGE_HEAD_FILE,
+        DISCARD_MERGE_MESSAGE_FILE,
+        DISCARD_HEAD_FILE,
+        DISCARD_INDEX_FILE,
+        git_engine::MERGE_DISCARD_WORKING_PATCH,
+    ];
+    assert!(entries.len() >= expected_files.len());
+    for file in expected_files {
+        assert!(entries.iter().any(|name| name == file), "{file} missing from {entries:?}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(backup.join(DISCARD_MERGE_HEAD_FILE)).unwrap().trim(),
+        fixture.theirs.to_string()
+    );
+    let patch = backup.join(git_engine::MERGE_DISCARD_WORKING_PATCH);
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["apply", "--whitespace=nowarn"])
+        .arg(&patch)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), NOT_UPTODATE_EDIT);
+}

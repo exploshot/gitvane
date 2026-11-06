@@ -176,6 +176,8 @@ SERIAL_BUDGET_TESTS = {
         'interactive_reads::interactive_status_and_diff_reads_meet_budget_with_saturated_background_lane',
         'jobs::interactive_admission_is_prompt_and_background_admission_is_bounded',
         'jobs::queued_interactive_read_precedes_background_stream_with_one_permit',
+        'guarded_transport::blocked_credential_phase_does_not_hold_the_lease_against_an_independent_gate',
+        'lease_gate::idle_runtime_admission_does_not_block_a_second_runtime_mutation',
     ),
     'ngg/ngg_integration': (
         'ipc_dispatch::warm_registered_ipc_reads_serialize_under_budget_while_background_analysis_runs',

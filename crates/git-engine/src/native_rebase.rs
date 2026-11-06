@@ -106,25 +106,6 @@ pub fn run_native_rebase_onto(
     )
 }
 
-pub(crate) fn run_native_rebase_autostash(
-    repo_path: &str,
-    upstream_oid: &str,
-    expected_head_oid: &str,
-    environment: GitEnvironmentPolicy,
-    policy: StructuralPolicy,
-) -> Result<RebaseExecution, Error> {
-    run_native_rebase_with_autostash(
-        repo_path,
-        upstream_oid,
-        None,
-        expected_head_oid,
-        true,
-        RebaseOrigin::Direct,
-        environment,
-        policy,
-    )
-}
-
 pub(crate) fn run_native_pull_rebase(
     repo_path: &str,
     upstream_oid: &str,

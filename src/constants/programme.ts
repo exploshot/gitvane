@@ -12,7 +12,6 @@ export const PROGRAMME_SECTIONS = ['programme', 'dependencies'] as const
 export const PROGRAMME_COPY = {
   control: 'Programme approval',
   selectPr: 'Select a PR',
-  listAction: 'Load programmes',
   loadAction: 'Load programme approval',
   decisionSummary: 'Decision summary',
   noDecisions: 'No decisions recorded',

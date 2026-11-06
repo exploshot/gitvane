@@ -1,14 +1,14 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 
-import { ProgrammeApiError, approveProgrammePr, listProgrammes, programmeApprovalStates,
+import { ProgrammeApiError, approveProgrammePr, programmeApprovalStates,
   queuedProgrammeBuilds, showProgramme, startProgrammeBuild } from '@/api/programme'
 import { FLOW_FAILURE_STATES } from '@/constants/flows'
 import { PROGRAMME_COPY } from '@/constants/programme'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import type { BackgroundTaskId, BackgroundTaskStart } from '@/stores/backgroundTasks'
-import type { FlowExecution, Programme, ProgrammeApprovalReceipt, ProgrammePrApprovalState,
+import type { FlowExecution, ProgrammeApprovalReceipt, ProgrammePrApprovalState,
   ProgrammeQueuedBuild, ProgrammeSnapshot } from '@/types/generated/bindings'
 
 interface ProgrammeBuildRequest {
@@ -22,18 +22,12 @@ interface ProgrammeBuildRequest {
 
 export const useProgrammeOperationsStore = defineStore('programmeOperations', () => {
   const tasks = useBackgroundTasksStore()
-  const programmes = ref<Programme[]>([])
   const snapshot = shallowRef<ProgrammeSnapshot | null>(null)
   const approvalStates = ref<ProgrammePrApprovalState[]>([])
   const pending = new Map<string, { id: BackgroundTaskId; source: BackgroundTaskStart }>()
   const requests = new Map<string, ProgrammeBuildRequest>()
   const starting = new Map<string, Promise<FlowExecution>>()
   let snapshotGeneration = 0
-
-  async function loadProgrammes(): Promise<void> {
-    programmes.value = await tasks.track({ phase: 'running', kind: 'flows',
-      subject: PROGRAMME_COPY.listAction }, listProgrammes)
-  }
 
   async function loadSnapshot(programmeId: string): Promise<void> {
     const generation = ++snapshotGeneration
@@ -157,5 +151,5 @@ export const useProgrammeOperationsStore = defineStore('programmeOperations', ()
     return builds
   }
 
-  return { programmes, snapshot, approvalStates, loadProgrammes, loadSnapshot, approve, start, refresh }
+  return { snapshot, approvalStates, loadSnapshot, approve, start, refresh }
 })

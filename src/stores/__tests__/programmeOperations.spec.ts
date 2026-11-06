@@ -11,7 +11,7 @@ import type { FlowExecution } from '@/types/generated/bindings'
 
 const api = vi.hoisted(() => ({
   approveProgrammePr: vi.fn(), queuedProgrammeBuilds: vi.fn(), startProgrammeBuild: vi.fn(),
-  listProgrammes: vi.fn(), showProgramme: vi.fn(), programmeApprovalStates: vi.fn(),
+  showProgramme: vi.fn(), programmeApprovalStates: vi.fn(),
 }))
 
 vi.mock('@/api/ipcCommands', () => ({ commands: {} }))

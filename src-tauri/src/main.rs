@@ -288,14 +288,20 @@ fn register_remote_transport(
     let daemon_artifact_targets = &providers_remote::DAEMON_ARTIFACT_TARGETS;
     #[cfg(not(debug_assertions))]
     let daemon_artifact_targets = DAEMON_ARTIFACT_PACKAGED_TARGETS;
-    let daemon_artifacts = match daemon_artifact_base.as_deref() {
+    let daemon_catalog = match daemon_artifact_base.as_deref() {
         Some(base) => providers_remote::load_daemon_artifact_catalog_for_targets(
             base,
             env!("CARGO_PKG_VERSION"),
             daemon_artifact_targets,
         ),
-        None => Vec::new(),
+        None => {
+            providers_remote::DaemonArtifactCatalog { artifacts: Vec::new(), rejected: Vec::new() }
+        }
     };
+    let providers_remote::DaemonArtifactCatalog {
+        artifacts: daemon_artifacts,
+        rejected: rejected_daemon_artifacts,
+    } = daemon_catalog;
     let daemon_artifact_base_label = match daemon_artifact_base.as_deref() {
         Some(base) => base.display().to_string(),
         None => DAEMON_ARTIFACT_BASE_UNAVAILABLE.to_owned(),
@@ -305,17 +311,21 @@ fn register_remote_transport(
         daemon_artifacts.len(),
         daemon_artifact_base_label
     );
-    let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
-        sql_store,
-        daemon_artifacts.clone(),
-        resource_dir.clone(),
-        store::DurableGrantee::Gui,
-    ));
+    let deployment_consent = Arc::new(
+        ngg::remote_consent::DeploymentConsentService::new(
+            sql_store,
+            daemon_artifacts.clone(),
+            resource_dir.clone(),
+            store::DurableGrantee::Gui,
+        )
+        .with_rejected_artifacts(rejected_daemon_artifacts.clone()),
+    );
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     // see NGG-273
     let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()?,
         artifacts: daemon_artifacts,
+        rejected_artifacts: rejected_daemon_artifacts,
         resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),

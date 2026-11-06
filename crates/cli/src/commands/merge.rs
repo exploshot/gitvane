@@ -41,6 +41,8 @@ pub enum MergeCommand {
         session_json: Option<String>,
         #[arg(long = "include-resolution", value_name = "PATH", help = RESOLUTION_HELP, value_parser = crate::parse_text)]
         resolution_paths: Vec<String>,
+        #[arg(short = 'm', help = "Use this merge commit message", value_parser = crate::parse_text)]
+        message: Option<String>,
         #[arg(long, help = "Remove the merged local branch and its clean worktree")]
         cleanup: bool,
     },
@@ -63,10 +65,10 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
         MergeCommand::Start { revision, no_ff, message, cleanup } => {
             (MutationOperation::StartMerge { revision, no_ff, message, cleanup }, START_COMMAND)
         }
-        MergeCommand::Continue { cleanup, session_json, resolution_paths } => {
+        MergeCommand::Continue { cleanup, session_json, resolution_paths, message } => {
             let expected = expected_session(target, session_json).await?;
             (
-                MutationOperation::ContinueMerge { expected, resolution_paths, cleanup },
+                MutationOperation::ContinueMerge { expected, resolution_paths, message, cleanup },
                 CONTINUE_COMMAND,
             )
         }

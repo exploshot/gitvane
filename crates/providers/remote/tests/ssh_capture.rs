@@ -225,6 +225,16 @@ fn session_failure_classification_preserves_priority() {
             SessionFailure::HostUnreachable,
         ),
         (b"Connection closed by 49.12.32.17 port 22".as_slice(), SessionFailure::HostUnreachable),
+        (
+            b"ssh: connect to host fixture.example.test port 22: Operation timed out".as_slice(),
+            SessionFailure::HostUnreachable,
+        ),
+        (
+            b"ssh: connect to host fixture.example.test port 22: Connection timed out".as_slice(),
+            SessionFailure::HostUnreachable,
+        ),
+        (b"Connection timed out during banner exchange".as_slice(), SessionFailure::HostUnreachable),
+        (b"Connection to 49.12.32.17 port 22 timed out".as_slice(), SessionFailure::HostUnreachable),
         (b"unrecognized ssh failure".as_slice(), SessionFailure::SessionFailed),
     ];
     let population = cases.len();

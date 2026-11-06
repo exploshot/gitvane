@@ -586,24 +586,27 @@ async fn connect(
     connection: LiveConnection,
     database: Arc<store::SqlStore>,
 ) -> Result<HeadlessRemoteConnection> {
-    let artifacts = providers_remote::load_daemon_artifact_catalog(
+    let catalog = providers_remote::load_daemon_artifact_catalog(
         &connection.artifact_dir,
         env!("CARGO_PKG_VERSION"),
     );
-    if artifacts.is_empty() {
-        return Err(Error::RemoteDaemonArtifactUnavailable);
-    }
-    let consent = Arc::new(DeploymentConsentService::new(
-        database,
-        artifacts.clone(),
-        connection.resource_dir.clone(),
-        store::DurableGrantee::Cli,
-    ));
+    let rejected_artifacts = catalog.rejected.clone();
+    let artifacts = catalog.require_artifacts()?;
+    let consent = Arc::new(
+        DeploymentConsentService::new(
+            database,
+            artifacts.clone(),
+            connection.resource_dir.clone(),
+            store::DurableGrantee::Cli,
+        )
+        .with_rejected_artifacts(rejected_artifacts.clone()),
+    );
     let config = SshConnectConfig {
         ssh_binary: remote_connections::discover_ssh_binary()?,
         known_hosts: providers_remote::user_known_hosts()
             .map_err(|error| Error::RemoteConnection { message: error.to_string() })?,
         artifacts,
+        rejected_artifacts,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent,

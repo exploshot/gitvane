@@ -35,6 +35,11 @@ const PREPARED_FILE_MODE: u32 = 0o600;
 const PREPARED_DIRECTORY_MODE: u32 = 0o700;
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
 const SYSTEM_SIDECARS: &str = "trusted-resources/sidecars";
+const PACKAGE_ROOT: &str = "trusted-resources";
+const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
+const RESOURCE_CHECK_MARKERS: [&str; 3] =
+    ["GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE", "GITVANE_PACKAGE_NOT_INSTALLED", "aa-exec"];
+const OWNED_LAUNCH: &str = "--serve-owned";
 
 fn installed_resources(fixture: &Fixture) -> PathBuf {
     let manifest: serde_json::Value = serde_json::from_slice(
@@ -485,12 +490,9 @@ async fn missing_packaged_files_refuse_launch_with_and_without_resource_bundle()
             assert!(error.to_string().contains(&expected_path));
             let failure = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
             assert_eq!(failure.code(), shared_types::remote_connect::RemoteConnectFailureCode::ResourceDirectoryUnavailable);
-            let mut primary = &error;
-            while let RemoteConnectError::CleanupFailed { primary: nested, .. } = primary {
-                primary = nested;
-            }
             assert!(
-                matches!(primary, RemoteConnectError::ResourceDirectoryUnavailable { path } if *path == expected_path)
+                matches!(&error, RemoteConnectError::ResourceDirectoryUnavailable { path } if *path == expected_path),
+                "cleanup must not report the launch refusal again: {error:?}"
             );
             assert!(!fixture.root.path().join("serving").exists());
             assert!(!installed_resources(&fixture).join("sidecars").exists());
@@ -501,6 +503,66 @@ async fn missing_packaged_files_refuse_launch_with_and_without_resource_bundle()
         }
     }
     assert_eq!(checked, 6);
+}
+
+#[tokio::test]
+async fn absent_package_refuses_agent_resources_with_install_cause() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
+    let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let consent = resource_token(&fixture, &bundle);
+    let result = prepare_and_launch_with_resources(
+        fixture.staged().await,
+        fixture.config.intent.clone(),
+        bundle,
+        &consent,
+    )
+    .await;
+    let error = match result {
+        Err(error) => error,
+        Ok(_) => panic!("agent resources staged without the packaged resource directory"),
+    };
+    let host = fixture.config.intent.host();
+    assert!(matches!(
+        &error,
+        RemoteConnectError::PackageNotInstalled { host: reported, path: PACKAGED_RESOURCE_DIRECTORY }
+            if reported == host
+    ));
+    let message = error.to_string();
+    for expected in [host, PACKAGED_RESOURCE_DIRECTORY, ".deb", ".rpm"] {
+        assert!(message.contains(expected), "{message} lacks {expected}");
+    }
+    let failure = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+    assert_eq!(
+        failure.code(),
+        shared_types::remote_connect::RemoteConnectFailureCode::ResourceDirectoryUnavailable
+    );
+    assert!(!fixture.root.path().join("serving").exists());
+    assert!(!fixture.runtime().exists());
+    assert!(!fixture.root.path().join(PACKAGE_ROOT).exists());
+}
+
+#[tokio::test]
+async fn absent_package_launches_repository_daemon_and_cleans_up_without_resource_check() {
+    let fixture = Fixture::new("normal", HELPER);
+    fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
+    fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
+    let owner =
+        prepare_and_launch(fixture.staged().await, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("serving").await;
+    owner.shutdown().await.unwrap();
+    assert!(!fixture.root.path().join(PACKAGE_ROOT).exists());
+    let commands = fs::read_to_string(fixture.root.path().join("commands")).unwrap();
+    let (launches, others): (Vec<_>, Vec<_>) =
+        commands.lines().partition(|command| command.contains(OWNED_LAUNCH));
+    assert_eq!(launches.len(), 1);
+    assert!(!others.is_empty());
+    let checked: Vec<_> = others
+        .iter()
+        .filter(|command| RESOURCE_CHECK_MARKERS.iter().any(|marker| command.contains(marker)))
+        .collect();
+    assert!(checked.is_empty(), "cleanup ran a resource check: {checked:?}");
 }
 
 #[tokio::test]

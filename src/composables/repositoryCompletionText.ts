@@ -1,4 +1,5 @@
 import { REPOSITORY_COMPLETION_COPY as copy } from '@/constants/repositoryCommands'
+import { shortOid } from '@/constants/oid'
 import type { BranchRef, FetchOutcome, PushOutcome } from '@/types/generated/bindings'
 
 type TrackedBranch = Pick<BranchRef, 'name' | 'ahead' | 'behind'>
@@ -20,4 +21,9 @@ export function fetchCompletionText(outcome: FetchOutcome, branch: TrackedBranch
 
 export function pushCompletionText(outcome: PushOutcome, branch: TrackedBranch | undefined): string {
   return copy.pushed(outcome.branchName, outcome.remoteName, deltaText(branch))
+}
+
+export function commitCompletionText(commitOid: string, amend: boolean, branch: TrackedBranch | undefined): string {
+  const render = amend ? copy.amended : copy.committed
+  return render(shortOid(commitOid), branch?.name ?? null)
 }

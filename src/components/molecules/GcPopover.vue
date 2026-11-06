@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
+import { useNestedLayers } from '@/composables/useNestedLayers'
 import { CONTEXT_MENU_GEOMETRY } from '@/constants/contextMenu'
 
 defineOptions({ inheritAttrs: false })
@@ -19,6 +20,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ close: [restoreFocus: boolean]; element: [element: HTMLElement | null] }>()
 const panel = ref<InstanceType<typeof GcSurface> | null>(null)
 const panelElement = computed(() => panel.value?.getElement() ?? null)
+const layers = useNestedLayers(() => panelElement.value)
 const headingId = `gc-popover-heading-${useId()}`
 const position = ref<Record<string, string>>({})
 
@@ -43,11 +45,11 @@ function dismiss(restore: boolean): void {
   })
 }
 function onPointerDown(event: PointerEvent): void {
-  if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
+  if (!(event.target instanceof Node) || layers.contains(event.target) || props.anchor?.contains(event.target)) return
   dismiss(false)
 }
 function onFocusIn(event: FocusEvent): void {
-  if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
+  if (!(event.target instanceof Node) || layers.contains(event.target) || props.anchor?.contains(event.target)) return
   if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return
   dismiss(false)
 }

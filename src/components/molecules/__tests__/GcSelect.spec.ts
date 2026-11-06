@@ -1,9 +1,12 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcModal from '@/components/atoms/GcModal.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcSelect from '@/components/molecules/GcSelect.vue'
+import { menuItem } from '@/constants/contextMenu'
 import { LAYER } from '@/constants/layers'
 import { MODAL_LAYER } from '@/constants/modal'
 import { SELECT_GEOMETRY } from '@/constants/select'
@@ -190,5 +193,129 @@ describe('GcSelect listbox', () => {
     expect(SELECT_GEOMETRY.layer).toBeGreaterThan(MODAL_LAYER)
     expect(document.body.querySelector('[role="dialog"]')?.contains(popup)).toBe(false)
     wrapper.unmount()
+  })
+})
+
+const HOST_MENU_SELECTOR = '[data-ui="context-menu"]'
+const HOST_POPOVER_SELECTOR = 'section[role="dialog"]'
+const PICKED_VALUE = 'cedar'
+
+function pressPointer(target: Element): void {
+  target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
+}
+
+function optionWithValue(value: string): HTMLElement {
+  const option = selectOptions().find(candidate => candidate.dataset.value === value)
+  if (option === undefined) throw new Error(`no select option with value ${value}`)
+  return option
+}
+
+function hostedSelect(chosen: string[]) {
+  return h(GcSelect, { modelValue: 'alpha', label: 'Pick', options, 'onUpdate:modelValue': (value: string) => { chosen.push(value) } })
+}
+
+async function openHostedSelect(): Promise<void> {
+  document.body.querySelector<HTMLElement>('[role="combobox"]')?.click()
+  await flushPromises()
+  expect(selectOptions()).toHaveLength(options.length)
+}
+
+describe('GcSelect inside dismissable hosts', () => {
+  it('keeps an enclosing popover open when an option is pressed and emits the selection', async () => {
+    const chosen: string[] = []
+    const closes: boolean[] = []
+    const Host = defineComponent({
+      render: () => h(GcPopover, { label: 'Filters', onClose: (restore: boolean) => { closes.push(restore) } }, { default: () => hostedSelect(chosen) }),
+    })
+    mount(Host, { attachTo: document.body })
+    await nextTick()
+    await openHostedSelect()
+    const option = optionWithValue(PICKED_VALUE)
+    pressPointer(option)
+    await nextTick()
+    expect(closes).toEqual([])
+    expect(document.body.querySelector(HOST_POPOVER_SELECTOR)).not.toBeNull()
+    expect(selectPopup()).not.toBeNull()
+    option.click()
+    await nextTick()
+    expect(chosen).toEqual([PICKED_VALUE])
+    expect(closes).toEqual([])
+    expect(document.body.querySelector(HOST_POPOVER_SELECTOR)).not.toBeNull()
+    expect(selectPopup()).toBeNull()
+  })
+
+  it('still closes an enclosing popover on a press outside every owned layer', async () => {
+    const closes: boolean[] = []
+    const Host = defineComponent({
+      render: () => h(GcPopover, { label: 'Filters', onClose: (restore: boolean) => { closes.push(restore) } }, { default: () => hostedSelect([]) }),
+    })
+    mount(Host, { attachTo: document.body })
+    await nextTick()
+    await openHostedSelect()
+    pressPointer(document.body)
+    await nextTick()
+    expect(closes).toEqual([false])
+  })
+
+  it('keeps an enclosing context menu open when an option is pressed and emits the selection', async () => {
+    const chosen: string[] = []
+    const closes: string[] = []
+    const Host = defineComponent({
+      render: () => h(GcContextMenu, { actions: [menuItem('inspect', 'Inspect')], onClose: () => { closes.push('close') } }, { default: () => hostedSelect(chosen) }),
+    })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await wrapper.get('[role="combobox"]').trigger('contextmenu', { clientX: 10, clientY: 10 })
+    await nextTick()
+    expect(document.body.querySelector(HOST_MENU_SELECTOR)).not.toBeNull()
+    await openHostedSelect()
+    const option = optionWithValue(PICKED_VALUE)
+    pressPointer(option)
+    await nextTick()
+    expect(closes).toEqual([])
+    expect(document.body.querySelector(HOST_MENU_SELECTOR)).not.toBeNull()
+    expect(selectPopup()).not.toBeNull()
+    option.click()
+    await nextTick()
+    expect(chosen).toEqual([PICKED_VALUE])
+    expect(closes).toEqual([])
+    expect(document.body.querySelector(HOST_MENU_SELECTOR)).not.toBeNull()
+  })
+
+  it('still closes an enclosing context menu on a press outside every owned layer', async () => {
+    const closes: string[] = []
+    const Host = defineComponent({
+      render: () => h(GcContextMenu, { actions: [menuItem('inspect', 'Inspect')], onClose: () => { closes.push('close') } }, { default: () => hostedSelect([]) }),
+    })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await wrapper.get('[role="combobox"]').trigger('contextmenu', { clientX: 10, clientY: 10 })
+    await nextTick()
+    await openHostedSelect()
+    pressPointer(document.body)
+    await nextTick()
+    expect(closes).toEqual(['close'])
+    expect(document.body.querySelector(HOST_MENU_SELECTOR)).toBeNull()
+  })
+})
+
+describe('GcListbox scrolling', () => {
+  it('scrolls the active option into view for keyboard navigation but not for hover', async () => {
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+    try {
+      const wrapper = mountSelect()
+      await wrapper.get('[role="combobox"]').trigger('click')
+      await flushPromises()
+      expect(selectOptions()).toHaveLength(options.length)
+      scrollIntoView.mockClear()
+      optionWithValue(PICKED_VALUE).dispatchEvent(new MouseEvent('mouseenter'))
+      await flushPromises()
+      expect(wrapper.get('[role="combobox"]').attributes('aria-activedescendant')).toBe(optionWithValue(PICKED_VALUE).id)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+      await press(wrapper, 'ArrowUp')
+      await flushPromises()
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
   })
 })

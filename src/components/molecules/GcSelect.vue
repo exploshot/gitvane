@@ -25,19 +25,26 @@ const activeIndex = ref(SELECT_NO_INDEX)
 const popupMinWidth = ref(0)
 let typed: TypeaheadState = { query: '', at: 0 }
 
-const choices = computed<ListboxChoice[]>(() => [
-  ...(props.options ?? []).map(option => ({ value: String(option.value), label: option.label, disabled: option.disabled === true })),
-  ...collectSlotChoices(slots.default?.() ?? []),
-])
+const optionChoices = computed<ListboxChoice[]>(() => (props.options ?? []).map(option => ({ value: String(option.value), label: option.label, disabled: option.disabled === true })))
 const currentValue = computed(() => {
   const value = props.modelValue ?? props.value
   return value === undefined || value === null ? '' : String(value)
 })
-const selectedIndex = computed(() => props.modelValue === undefined && props.value === undefined ? SELECT_NO_INDEX : choices.value.findIndex(choice => choice.value === currentValue.value))
-const selectedLabel = computed(() => choices.value[selectedIndex.value]?.label ?? '')
 const required = computed(() => attrs.required !== undefined && attrs.required !== false)
 const activeOptionId = computed(() => isOpen.value && activeIndex.value !== SELECT_NO_INDEX ? listboxOptionId(listboxId, activeIndex.value) : undefined)
 const listboxLabel = computed(() => typeof attrs['aria-label'] === 'string' ? attrs['aria-label'] : props.label)
+
+function choices(): ListboxChoice[] {
+  return [...optionChoices.value, ...collectSlotChoices(slots.default?.() ?? [])]
+}
+
+function selectedIndex(): number {
+  return props.modelValue === undefined && props.value === undefined ? SELECT_NO_INDEX : choices().findIndex(choice => choice.value === currentValue.value)
+}
+
+function selectedLabel(): string {
+  return choices()[selectedIndex()]?.label ?? ''
+}
 
 const TRIGGER_LISTENER = /^on(?!Change$)/
 const TRIGGER_FRAME_ATTRS = ['class', 'style']
@@ -56,8 +63,9 @@ function nativeAttrs(): Record<string, unknown> {
 function open(): void {
   if (props.disabled || isOpen.value) return
   popupMinWidth.value = triggerElement.value?.offsetWidth ?? 0
-  const selected = choices.value[selectedIndex.value]
-  activeIndex.value = selected !== undefined && !selected.disabled ? selectedIndex.value : firstEnabledIndex(choices.value)
+  const available = choices()
+  const selected = available[selectedIndex()]
+  activeIndex.value = selected !== undefined && !selected.disabled ? selectedIndex() : firstEnabledIndex(available)
   isOpen.value = true
 }
 
@@ -67,7 +75,7 @@ function close(): void {
 }
 
 function choose(index: number): void {
-  const choice = choices.value[index]
+  const choice = choices()[index]
   const native = nativeSelect.value
   close()
   if (choice === undefined || choice.disabled || native === null || choice.value === currentValue.value) return
@@ -92,7 +100,7 @@ function isTypeahead(event: KeyboardEvent): boolean {
 
 function typeahead(key: string): void {
   typed = advanceTypeahead(typed, key, Date.now(), SELECT_TIMING.typeaheadResetMs)
-  const index = typeaheadIndex(choices.value, activeIndex.value, typed.query)
+  const index = typeaheadIndex(choices(), activeIndex.value, typed.query)
   if (index !== SELECT_NO_INDEX) activeIndex.value = index
 }
 
@@ -125,13 +133,13 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === SELECT_KEYS.next || event.key === SELECT_KEYS.previous) {
     event.preventDefault()
     open()
-    if (wasOpen) activeIndex.value = stepEnabledIndex(choices.value, activeIndex.value, event.key === SELECT_KEYS.next ? 1 : -1)
+    if (wasOpen) activeIndex.value = stepEnabledIndex(choices(), activeIndex.value, event.key === SELECT_KEYS.next ? 1 : -1)
     return
   }
   if (event.key === SELECT_KEYS.first || event.key === SELECT_KEYS.last) {
     event.preventDefault()
     open()
-    activeIndex.value = event.key === SELECT_KEYS.first ? firstEnabledIndex(choices.value) : lastEnabledIndex(choices.value)
+    activeIndex.value = event.key === SELECT_KEYS.first ? firstEnabledIndex(choices()) : lastEnabledIndex(choices())
   }
 }
 
@@ -152,16 +160,16 @@ function focusTrigger(): void {
     :class="{ 'gc-select-compact': size === 'compact', 'gc-select-settings': variant === 'settings', 'gc-select-surface': surface, 'gc-select-sunken': surface === 'sunken', 'gc-select-disabled': disabled }"
     v-bind="triggerAttrs()" @click="onTriggerClick" @keydown="onKeydown" @blur="close"
   >
-    <span class="gc-select-value">{{ selectedLabel }}</span>
+    <span class="gc-select-value">{{ selectedLabel() }}</span>
     <GcIcon name="chevronDown" size="tiny" class="gc-select-chevron" />
     <select ref="nativeSelect" class="gc-select-native" aria-hidden="true" tabindex="-1" :value="currentValue" :aria-label="label" :aria-describedby="hintId" :disabled="disabled" v-bind="nativeAttrs()" @change="onNativeChange" @focus="focusTrigger">
-      <option v-for="(choice, index) in choices" :key="index" :value="choice.value" :disabled="choice.disabled">{{ choice.label }}</option>
+      <option v-for="(choice, index) in choices()" :key="index" :value="choice.value" :disabled="choice.disabled">{{ choice.label }}</option>
     </select>
     <GcPopover
       :open="isOpen" :anchor="triggerElement" :label="listboxLabel ?? ''" placement="belowStart" surface-variant="menu" role="group"
       class="gc-select-popup" :layer="SELECT_GEOMETRY.layer" :style="{ minWidth: `${popupMinWidth}px` }" @close="onPopoverClose" @mousedown.prevent
     >
-      <GcListbox :id="listboxId" :label="listboxLabel" :options="choices" :selected-index="selectedIndex" :active-index="activeIndex" @choose="choose" @hover="activeIndex = $event" />
+      <GcListbox :id="listboxId" :label="listboxLabel" :options="choices()" :selected-index="selectedIndex()" :active-index="activeIndex" @choose="choose" @hover="activeIndex = $event" />
     </GcPopover>
   </div>
 </template>

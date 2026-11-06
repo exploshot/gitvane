@@ -14,8 +14,17 @@ const props = withDefaults(defineProps<{
 }>(), { label: undefined, selectedIndex: SELECT_NO_INDEX, activeIndex: SELECT_NO_INDEX })
 const emit = defineEmits<{ choose: [index: number]; hover: [index: number] }>()
 const root = ref<HTMLElement | null>(null)
+let hoveredIndex: number | null = null
+
+function hover(index: number): void {
+  hoveredIndex = index === props.activeIndex ? null : index
+  emit('hover', index)
+}
 
 watch(() => props.activeIndex, async index => {
+  const fromPointer = index === hoveredIndex
+  hoveredIndex = null
+  if (fromPointer) return
   await nextTick()
   const element = root.value?.querySelector<HTMLElement>(`#${CSS.escape(listboxOptionId(props.id, index))}`)
   if (element !== null && element !== undefined && typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'nearest' })
@@ -28,7 +37,7 @@ watch(() => props.activeIndex, async index => {
       v-for="(option, index) in options" :id="listboxOptionId(id, index)" :key="index" role="option" class="gc-listbox-option"
       :aria-selected="index === selectedIndex" :aria-disabled="option.disabled ? 'true' : undefined" :data-value="option.value"
       :data-active="index === activeIndex ? '' : undefined"
-      @click="option.disabled || emit('choose', index)" @mouseenter="option.disabled || emit('hover', index)"
+      @click="option.disabled || emit('choose', index)" @mouseenter="option.disabled || hover(index)"
     >{{ option.label }}</li>
   </ul>
 </template>

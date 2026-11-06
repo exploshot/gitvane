@@ -235,13 +235,16 @@ fn os_sandbox_symlinked_worktree_is_typed_unavailable() {
     ));
 }
 
-const DATABASE_FILE_NAME: &str = "state.sqlite3";
 const EXPECTED_SIDECAR_COUNT: usize = 2;
+#[cfg(target_os = "linux")]
+const LINUX_READ_ROOTS: &[&str] = &["/usr", "/bin", "/lib", "/lib64", "/etc", "/nix/store"];
+#[cfg(target_os = "linux")]
+const MINIMUM_PRESENT_READ_ROOTS: usize = 1;
 #[cfg(target_os = "macos")]
 const SANDBOX_PROFILE_FLAG: &str = "-p";
 
 fn database_in(directory: &Path) -> PathBuf {
-    directory.join(DATABASE_FILE_NAME)
+    directory.join(store::SQL_DATABASE_FILE_NAME)
 }
 
 #[test]
@@ -285,14 +288,11 @@ fn macos_profile_denies_both_profile_lock_sidecars() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn linux_sandbox_refuses_profile_lock_sidecars_inside_the_worktree() {
-    let (_root, worktree, _outside, _ssh) = fixture();
-    let sidecars = os_sandbox::profile_lock_sidecars(&database_in(&worktree));
+fn assert_sidecars_refused(worktree: &Path, sidecars: &[PathBuf]) {
     let executable = std::env::current_exe().expect("test executable");
     assert_eq!(sidecars.len(), EXPECTED_SIDECAR_COUNT);
     assert!(matches!(
-        os_sandbox::command(&worktree, &executable, &[], &sidecars),
+        os_sandbox::command(worktree, &executable, &[], sidecars),
         Err(Error::AgentRun {
             reason: AgentRunError::IsolationUnavailable { required, micro_vm_refusal: None },
         })
@@ -300,11 +300,55 @@ fn linux_sandbox_refuses_profile_lock_sidecars_inside_the_worktree() {
     ));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "native OS sandbox escape acceptance"]
+fn linux_sandbox_refuses_profile_lock_sidecars_inside_the_worktree() {
+    assert!(os_sandbox::available(), "OS sandbox unavailable");
+    let (_root, worktree, _outside, _ssh) = fixture();
+    let sidecars = os_sandbox::profile_lock_sidecars(&database_in(&worktree));
+    assert_sidecars_refused(&worktree, &sidecars);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "native OS sandbox escape acceptance"]
+fn linux_sandbox_refuses_profile_lock_sidecars_under_every_read_root() {
+    assert!(os_sandbox::available(), "OS sandbox unavailable");
+    let (_root, worktree, _outside, _ssh) = fixture();
+    let roots: Vec<PathBuf> =
+        LINUX_READ_ROOTS.iter().map(PathBuf::from).filter(|root| root.is_dir()).collect();
+    assert!(roots.len() >= MINIMUM_PRESENT_READ_ROOTS, "read roots present: {}", roots.len());
+    for root in roots {
+        let sidecars = os_sandbox::profile_lock_sidecars(&database_in(&root));
+        assert_sidecars_refused(&worktree, &sidecars);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "native OS sandbox escape acceptance"]
+fn linux_sandbox_launches_with_profile_lock_sidecars_outside_worktree_and_read_roots() {
+    assert!(os_sandbox::available(), "OS sandbox unavailable");
+    let (root, worktree, _outside, _ssh) = fixture();
+    let data_directory = root.path().canonicalize().expect("canonical data directory");
+    let sidecars = os_sandbox::profile_lock_sidecars(&database_in(&data_directory));
+    assert_eq!(sidecars.len(), EXPECTED_SIDECAR_COUNT);
+    assert!(!sidecars.iter().any(|sidecar| sidecar.starts_with(&worktree)));
+    assert!(
+        !sidecars
+            .iter()
+            .any(|sidecar| LINUX_READ_ROOTS.iter().any(|root| sidecar.starts_with(root)))
+    );
+    let executable = std::env::current_exe().expect("test executable");
+    os_sandbox::command(&worktree, &executable, &[], &sidecars).expect("sandbox command");
+}
+
 #[test]
 fn sandbox_refuses_relative_profile_lock_sidecars() {
     let (_root, worktree, _outside, _ssh) = fixture();
     let executable = std::env::current_exe().expect("test executable");
-    let relative = vec![PathBuf::from(DATABASE_FILE_NAME)];
+    let relative = vec![PathBuf::from(store::SQL_DATABASE_FILE_NAME)];
     assert!(matches!(
         os_sandbox::command(&worktree, &executable, &[], &relative),
         Err(Error::AgentRun {

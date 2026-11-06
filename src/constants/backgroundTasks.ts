@@ -1,4 +1,5 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { UI_LOCALE } from '@/constants/locale'
 
 export type BackgroundTaskKind =
@@ -18,6 +19,7 @@ export type BackgroundTaskKind =
   | 'user-layer'
   | 'guest-layer'
   | 'credential-approval'
+  | 'credential-busy'
   | 'issue-tracker-mutation'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
@@ -54,6 +56,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'push': return subject === null ? 'Pushing' : `Pushing to ${subject}`
     case 'indexing': return 'Indexing history'
     case 'credential-approval': return 'Waiting for keychain approval'
+    case 'credential-busy': return subject ?? CREDENTIAL_STORE_COPY.busy
     case 'issue-tracker-mutation': return subject === null ? 'Waiting to update issue tracker' : `Waiting to update issue tracker ${subject}`
     case 'history-search': return 'Searching code history'
     case 'worktree-prune': return 'Pruning stale worktrees'

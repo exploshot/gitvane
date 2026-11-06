@@ -12,6 +12,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { CLASS_SEPARATOR, WORKSPACE_TABS_LAYOUT_CLASSES } from '@/constants/workspace'
+import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useMessagesStore } from '@/stores/messages'
 import { setTestHostPlatform } from '@/tests/support/hostPlatform'
@@ -367,6 +368,14 @@ describe('repository source control', () => {
     await teleported(REPO_SOURCE_CLONE_SELECTOR).trigger('click')
     await nextTick()
     expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).not.toBeNull()
+  })
+
+  it('opens the clone modal when a clone is requested through the shell store', async () => {
+    setup()
+    expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).toBeNull()
+    useShellStore().requestClone()
+    await nextTick()
     expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).not.toBeNull()
   })
 

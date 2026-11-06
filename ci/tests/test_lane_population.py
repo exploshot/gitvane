@@ -772,7 +772,10 @@ class LaneWiring(unittest.TestCase):
         )
         self.assertIn('const workspaceRust = (): Container => tests', body)
         self.assertIn("run: () => workspaceRust().withExec([...CARGO_SNAPSHOT, 'test'", body)
-        self.assertEqual(runners.get('rust'), 'runRust()')
+        self.assertEqual(runners.get('rust'),
+                         'verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true })')
+        self.assertIn('const ciToolTests = (): Promise<string> => this.withLaneRunId(', body)
+        self.assertIn("{ name: 'cargo', run: runRust }", body)
         self.assertIn('return verifyLanes([', body)
         self.assertIn("{ name: 'workspace', run: () => workspaceRust().stdout() }", body)
         self.assertIn("{ name: 'mcp', run: () => workspaceRust().withExec", body)

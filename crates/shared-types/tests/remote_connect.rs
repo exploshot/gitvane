@@ -461,11 +461,12 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             Code::ResourceDirectoryUnavailable,
         ),
         (
-            RemoteConnectError::PackageNotInstalled {
+            RemoteConnectError::ResourceStagingFailed {
                 host: SENTINEL.to_owned(),
-                path: "/usr/lib/GitVane",
+                phase: shared_errors::RemoteConnectPhase::Upload,
+                source: std::sync::Arc::new(RemoteConnectError::ResourceBundleUnavailable),
             },
-            Code::ResourceDirectoryUnavailable,
+            Code::ResourceBundleUnavailable,
         ),
         (RemoteConnectError::ConsentMissing, Code::ConsentMissing),
         (RemoteConnectError::ConsentArtifactUnapproved, Code::ConsentArtifactUnapproved),

@@ -4,13 +4,14 @@ use super::{
 };
 pub use gitvane_core::remote_connections::RemoteTransportConfig;
 pub(crate) use gitvane_core::remote_connections::discover_ssh_binary;
+use gitvane_core::resource_staging::{ResourceStagingJob, StagedResources};
 use providers_remote::Cancellation;
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
     RemoteRepositoryEventKind,
 };
-use shared_types::remote_consent::ResourceBundleStatus;
+use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::{JobCancelRequest, JobId, JobProgress};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -127,6 +128,12 @@ impl<T> ReconnectQueue<T> {
 type PublicationFuture = Pin<Box<dyn Future<Output = ConnectResult<RemotePublication>> + Send>>;
 pub(super) type Connector =
     Arc<dyn Fn(RemoteWindow, RemoteConnectIntent) -> PublicationFuture + Send + Sync>;
+type StagingFuture = Pin<Box<dyn Future<Output = ConnectResult<StagedResources>> + Send>>;
+pub(super) type Stager = Arc<
+    dyn Fn(Arc<RemoteTransportConfig>, RemoteConnectIntent, RemoteDeploymentTarget) -> StagingFuture
+        + Send
+        + Sync,
+>;
 type Cleanup = JoinHandle<ConnectResult<()>>;
 
 #[derive(Clone)]
@@ -136,6 +143,7 @@ struct Service {
     registry: Arc<RemoteConnections>,
     runtime: Handle,
     connector: Connector,
+    stager: Stager,
     config: Option<Arc<RemoteTransportConfig>>,
     windows: Mutex<Vec<Arc<WindowScope>>>,
     closed: AtomicBool,
@@ -160,7 +168,7 @@ struct WindowScope {
     stop: Cancellation,
     attempts: Mutex<Vec<Arc<Attempt>>>,
     intents: Arc<Mutex<HashMap<(String, String), RemoteConnectIntent>>>,
-    provisioned: AsyncMutex<HashSet<SessionKey>>,
+    staging: Mutex<HashMap<SessionKey, ResourceStagingJob>>,
     closing: AtomicBool,
     observer: AsyncMutex<Option<Cleanup>>,
 }
@@ -170,6 +178,7 @@ impl WindowScope {
         self.owner.close_outputs();
         self.stop.request();
         recover(&self.intents).clear();
+        recover(&self.staging).clear();
     }
 }
 impl Drop for WindowScope {
@@ -276,11 +285,32 @@ impl RemoteConnectionService {
         connector: Connector,
         config: Option<Arc<RemoteTransportConfig>>,
     ) -> Self {
+        let stager: Stager = Arc::new(|config, intent, destination| {
+            Box::pin(async move {
+                gitvane_core::remote_connections::provision_remote_resources(
+                    &config,
+                    &intent,
+                    &destination,
+                )
+                .await
+            })
+        });
+        Self::with_stager(runtime, registry, connector, config, stager)
+    }
+
+    pub(super) fn with_stager(
+        runtime: Handle,
+        registry: Arc<RemoteConnections>,
+        connector: Connector,
+        config: Option<Arc<RemoteTransportConfig>>,
+        stager: Stager,
+    ) -> Self {
         Self(Arc::new(Service {
             identity: Arc::new(()),
             registry,
             runtime,
             connector,
+            stager,
             config,
             windows: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
@@ -384,7 +414,7 @@ impl RemoteConnectionService {
             stop,
             attempts: Mutex::new(Vec::new()),
             intents,
-            provisioned: AsyncMutex::new(HashSet::new()),
+            staging: Mutex::new(HashMap::new()),
             closing: AtomicBool::new(false),
             observer: AsyncMutex::new(None),
         }));
@@ -575,10 +605,18 @@ impl RemoteConnectionService {
             if intents.contains_key(&key) {
                 return Err(refused("remote session identity already registered"));
             }
-            intents.insert(key.clone(), retained_intent);
+            intents.insert(key.clone(), retained_intent.clone());
         }
+        let connected_destination = publication.connected_destination();
         match publication.commit() {
-            Ok(catalog) => Ok(catalog),
+            Ok(catalog) => {
+                if let Some(destination) = connected_destination
+                    && self.0.config.is_some()
+                {
+                    self.stage_resources(window, &key, retained_intent, destination)?;
+                }
+                Ok(catalog)
+            }
             Err(error) => {
                 lock(&window.0.intents)?.remove(&key);
                 Err(error)
@@ -613,25 +651,47 @@ impl RemoteConnectionService {
         self.0.registry.request(&window.0.owner, endpoint, operation).await
     }
 
+    fn stage_resources(
+        &self,
+        window: &RegisteredRemoteWindow,
+        key: &SessionKey,
+        intent: RemoteConnectIntent,
+        connected_destination: RemoteDeploymentTarget,
+    ) -> ConnectResult<ResourceStagingJob> {
+        let config = Arc::clone(
+            self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?,
+        );
+        let mut jobs = lock(&window.0.staging)?;
+        if let Some(job) = jobs.get(key)
+            && job.reusable()
+        {
+            return Ok(job.clone());
+        }
+        let host = intent.host().to_owned();
+        let job = ResourceStagingJob::spawn(
+            &self.0.runtime,
+            host,
+            (self.0.stager)(config, intent, connected_destination),
+        );
+        jobs.insert(key.clone(), job.clone());
+        Ok(job)
+    }
+
     pub async fn provision_worker_resources(
         &self,
         window: &RegisteredRemoteWindow,
         endpoint: &str,
-    ) -> ConnectResult<ResourceBundleStatus> {
+    ) -> ConnectResult<StagedResources> {
         self.authority(window)?;
         let key = self
             .0
             .registry
             .session_key_for_endpoint(&window.0.owner, endpoint)
             .map_err(|_| RemoteConnectError::InvalidCatalog)?;
-        let config = self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?;
-        let mut provisioned = window.0.provisioned.lock().await;
+        self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?;
         let intent = {
             let intents = lock(&window.0.intents)?;
-            provisioned.retain(|session| intents.contains_key(session));
-            if provisioned.contains(&key) {
-                return Ok(ResourceBundleStatus::Available);
-            }
+            lock(&window.0.staging)?.retain(|session, _| intents.contains_key(session));
             intents.get(&key).cloned().ok_or(RemoteConnectError::InvalidCatalog)?
         };
         let connected_destination = self
@@ -639,24 +699,17 @@ impl RemoteConnectionService {
             .registry
             .connected_destination_for_endpoint(&window.0.owner, endpoint)
             .map_err(|_| RemoteConnectError::InvalidCatalog)?;
-        let status = gitvane_core::remote_connections::provision_remote_resources(
-            config,
-            &intent,
-            &connected_destination,
-        )
-        .await?;
-        if status == ResourceBundleStatus::Available {
-            let current = self
-                .0
-                .registry
-                .session_key_for_endpoint(&window.0.owner, endpoint)
-                .map_err(|_| RemoteConnectError::InvalidCatalog)?;
-            if current != key {
-                return Err(RemoteConnectError::InvalidCatalog);
-            }
-            provisioned.insert(key);
+        let job = self.stage_resources(window, &key, intent, connected_destination)?;
+        let staged = job.wait().await?;
+        let current = self
+            .0
+            .registry
+            .session_key_for_endpoint(&window.0.owner, endpoint)
+            .map_err(|_| RemoteConnectError::InvalidCatalog)?;
+        if current != key {
+            return Err(RemoteConnectError::InvalidCatalog);
         }
-        Ok(status)
+        Ok(staged)
     }
 
     #[cfg(test)]
@@ -672,7 +725,10 @@ impl RemoteConnectionService {
             .registry
             .session_key_for_endpoint(&window.0.owner, endpoint)
             .map_err(|_| RemoteConnectError::InvalidCatalog)?;
-        window.0.provisioned.lock().await.insert(key);
+        let job = ResourceStagingJob::spawn(&self.0.runtime, endpoint.to_owned(), async {
+            Ok(StagedResources::unstaged(ResourceBundleStatus::Available))
+        });
+        lock(&window.0.staging)?.insert(key, job);
         Ok(())
     }
 

@@ -280,7 +280,7 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
          platform=$(uname -s) || gitvane_resource_refusal; \
          case \"$platform\" in \
            Linux) if [ ! -e '{PACKAGED_RESOURCES}' ] && [ ! -L '{PACKAGED_RESOURCES}' ]; then \
-               unset GITVANE_RESOURCE_DIR; exec '{executable}' --serve-owned '{runtime}'; \
+               exec '{executable}' --serve-owned '{runtime}'; \
              fi; \
              GITVANE_RESOURCE_DIR='{PACKAGED_RESOURCES}'; \
              root_uid=0; non_root_write_mode=18; single_link=1; \
@@ -557,7 +557,7 @@ async fn missing_packaged_sidecars_return_typed_refusal() {
 }
 
 #[tokio::test]
-async fn absent_package_launches_without_resource_directory_or_apparmor() {
+async fn absent_package_launches_with_the_per_user_resource_directory_and_without_apparmor() {
     let mut checked = 0;
     for mode in ["apparmor-absent", "apparmor-unloaded"] {
         let fixture = Fixture::shell(mode);
@@ -579,7 +579,10 @@ async fn absent_package_launches_without_resource_directory_or_apparmor() {
         wait_file(&record).await;
         let lines: Vec<_> =
             fs::read_to_string(&record).unwrap().lines().map(str::to_owned).collect();
-        assert_eq!(lines, ["unset", "unset", "--serve-owned"]);
+        assert_eq!(
+            lines,
+            [directory.display().to_string(), "unset".to_owned(), "--serve-owned".to_owned()]
+        );
         assert!(!fixture.trusted_resources().exists());
         assert_eq!(launcher.shutdown().await.unwrap().code, Some(0));
         checked += 1;

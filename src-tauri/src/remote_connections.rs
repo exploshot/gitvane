@@ -305,6 +305,9 @@ impl RemotePublication {
     pub fn catalog(&self) -> &RemoteConnectionCatalog {
         &self.session.catalog
     }
+    pub fn connected_destination(&self) -> Option<RemoteDeploymentTarget> {
+        self.session.connected_destination.clone()
+    }
     pub fn commit(mut self) -> ConnectResult<RemoteConnectionCatalog> {
         let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
         let state = lock(&state)?;

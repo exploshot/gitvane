@@ -31,7 +31,6 @@ pub(crate) const LINUX_RESOURCE_PATHS: [(&str, &str); 5] = [
 ];
 pub(crate) const RESOURCE_REFUSAL_MARKER: &str = "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE";
 pub(crate) const RESOURCE_REFUSAL_EXIT: i32 = 94;
-pub(crate) const PACKAGE_ABSENT_MARKER: &str = "GITVANE_PACKAGE_NOT_INSTALLED";
 const ROOT_UID: u32 = 0;
 const NON_ROOT_WRITE_MODE: u32 = 0o022;
 const SINGLE_LINK: u32 = 1;
@@ -517,7 +516,7 @@ fn command(
          platform=$(uname -s) || gitvane_resource_refusal; \
          case \"$platform\" in \
            Linux) if [ ! -e '{LINUX_RESOURCE_DIRECTORY}' ] && [ ! -L '{LINUX_RESOURCE_DIRECTORY}' ]; then \
-               unset {RESOURCE_DIRECTORY_ENV}; exec '{executable}' --serve-owned '{runtime}'; \
+               exec '{executable}' --serve-owned '{runtime}'; \
              fi; \
              {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; \
              root_uid={ROOT_UID}; non_root_write_mode={NON_ROOT_WRITE_MODE}; single_link={SINGLE_LINK}; \

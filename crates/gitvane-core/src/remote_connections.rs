@@ -32,6 +32,7 @@ use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 use crate::remote_workers::{RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile};
+use crate::resource_staging::StagedResources;
 
 const RESOLVE_KNOWN_HOSTS: &str = "resolve_known_hosts";
 const REMOTE_CLONE_RESULT_MISMATCH: &str = "remote clone result mismatch";
@@ -72,10 +73,10 @@ pub async fn provision_remote_resources(
     config: &RemoteTransportConfig,
     intent: &RemoteConnectIntent,
     connected_destination: &RemoteDeploymentTarget,
-) -> Result<ResourceBundleStatus, RemoteConnectError> {
+) -> Result<StagedResources, RemoteConnectError> {
     let resource_dir = match &config.resource_dir {
         Some(directory) => directory.clone(),
-        None => return Ok(ResourceBundleStatus::Missing),
+        None => return Ok(StagedResources::unstaged(ResourceBundleStatus::Missing)),
     };
     let ssh = config.resolve()?;
     let target = RemoteDeploymentTarget::new(
@@ -120,7 +121,7 @@ pub async fn provision_remote_resources(
     .map_err(|_| RemoteConnectError::SupervisorStopped)?;
     let bundle = match bundle {
         Ok(bundle) => bundle,
-        Err(status) => return Ok(status),
+        Err(status) => return Ok(StagedResources::unstaged(status)),
     };
     let request = daemon_deployment_consent_request(connected_destination.clone(), &ssh.artifacts)?
         .for_discovered_host(
@@ -144,8 +145,9 @@ pub async fn provision_remote_resources(
         pinned_proxy_command: connected_destination.proxy_command().map(str::to_owned),
         pinned_proxy_jump: connected_destination.proxy_jump().map(str::to_owned),
     };
-    stage_remote_resources(staging, capabilities, artifact, bundle, &consent).await?;
-    Ok(ResourceBundleStatus::Available)
+    let directory =
+        stage_remote_resources(staging, capabilities, artifact, bundle, &consent).await?;
+    Ok(StagedResources { status: ResourceBundleStatus::Available, directory: Some(directory) })
 }
 
 pub struct HeadlessRemoteConnection {

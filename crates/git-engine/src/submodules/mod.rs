@@ -25,7 +25,10 @@ use shared_types::{
 };
 
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
-use crate::remotes::{RemoteEndpoint, RemoteSession, classify_remote_url, filesystem_remote_path};
+use crate::remotes::{
+    RemoteEndpoint, RemoteSession, TransportCheckpointPhase, classify_remote_url,
+    filesystem_remote_path,
+};
 use crate::repository::{git_err, open_repository, repository_directory_error};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, with_deadline};
 use crate::submodules::dirty::scan_child_dirty;
@@ -297,7 +300,7 @@ where
         path,
         bound_source,
         &MissingCredentialSource,
-        checkpoint,
+        |_| checkpoint(),
     )
 }
 
@@ -306,12 +309,13 @@ pub fn update_submodule_with_credentials<F>(
     path: &str,
     bound_source: Option<&str>,
     credentials: &dyn CredentialSource,
-    checkpoint: F,
+    phase_checkpoint: F,
 ) -> Result<(), Error>
 where
-    F: Fn() -> Result<(), Error>,
+    F: Fn(TransportCheckpointPhase) -> Result<(), Error>,
 {
-    checkpoint()?;
+    phase_checkpoint(TransportCheckpointPhase::BeforeDispatch)?;
+    let checkpoint = || phase_checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate);
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
     let Some(exact) = normalized_path(path) else {
@@ -383,10 +387,20 @@ where
                 return Err(source_rewritten());
             }
             match submodule.open() {
-                Ok(child) => require_no_source_rewrite(&child, &url)?,
+                Ok(child) => {
+                    require_no_source_rewrite(&child, &url)?;
+                    download_missing_recorded_objects(&child, &submodule, &url, credentials)?;
+                    checkpoint()?;
+                    let mut options = SubmoduleUpdateOptions::new();
+                    options.allow_fetch(false);
+                    return submodule
+                        .update(false, Some(&mut options))
+                        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error));
+                }
                 Err(error) if error.code() == ErrorCode::NotFound => {}
                 Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
             }
+            checkpoint()?;
             let anonymous = submodule.update(false, None);
             match anonymous {
                 Ok(()) => return Ok(()),
@@ -561,6 +575,45 @@ fn update_submodule_from_bound_source(
     submodule
         .update(false, Some(&mut options))
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+}
+
+fn download_missing_recorded_objects(
+    child: &Repository,
+    submodule: &Submodule<'_>,
+    url: &str,
+    credentials: &dyn CredentialSource,
+) -> Result<(), Error> {
+    let recorded = submodule
+        .index_id()
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
+    match child.find_commit(recorded) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
+    let mut anonymous =
+        child.remote_anonymous(url).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    let Err(error) = anonymous.download(&SUBMODULE_FETCH_REFS, None) else {
+        return Ok(());
+    };
+    let classified = RemoteSession::open(url, &MissingCredentialSource)?
+        .error(SUBMODULE_UPDATE_OPERATION, error);
+    if !matches!(classified, Error::Authentication { .. }) {
+        return Err(classified);
+    }
+    let session = RemoteSession::open(url, credentials)?;
+    let mut fetch = FetchOptions::new();
+    fetch.remote_callbacks(session.callbacks(RemoteIntent::Fetch));
+    let mut authenticated =
+        child.remote_anonymous(url).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    authenticated.download(&SUBMODULE_FETCH_REFS, Some(&mut fetch)).map_err(|error| {
+        match session.error(SUBMODULE_UPDATE_OPERATION, error) {
+            Error::Authentication { host, username } if !session.credential_attempted() => {
+                Error::MissingCredential { host, username }
+            }
+            error => error,
+        }
+    })
 }
 
 fn download_bound_source(

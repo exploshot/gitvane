@@ -14,6 +14,13 @@ const OVERSIZED_HOOK_STDOUT_CHARS: usize = 4097;
 const OVERSIZED_CLEANUP_RECORD_BYTES: u64 = 64 * 1024 + 1;
 const MERGE_CLEANUP_RECORD: &str = "gitvane-merge-cleanup.json";
 const CLEANUP_RECORD_TOO_LARGE: &str = "merge cleanup record exceeds its bound";
+const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
+const MERGE_MESSAGE_LINK: &str = "MERGE_MSG.link";
+const MERGE_MESSAGE_SEEN: &str = "merge-message-seen";
+const REPLACEMENT_MESSAGE: &str = "replacement merge message\n";
+const HOOK_FAILURE: &str = "pre-merge-commit hook refused";
+const RESTORE_FAILURE: &str = "MERGE_MSG restore failed: ";
+const RESOLVED_CONTENT: &str = "fn resolved() {}\n";
 
 #[test]
 fn oversized_sparse_merge_cleanup_record_is_rejected_before_json_parsing() {
@@ -395,4 +402,98 @@ fn unparsable_file_remains_conflicted() {
     .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert!(refreshed_index(&repo).has_conflicts());
+}
+
+struct ResolvedMerge {
+    directory: tempfile::TempDir,
+    repo: Repository,
+}
+
+impl ResolvedMerge {
+    fn path(&self) -> &str {
+        self.directory.path().to_str().unwrap()
+    }
+
+    fn install_hook(&self, body: &str) {
+        let hook = self.repo.path().join("hooks/pre-merge-commit");
+        std::fs::write(&hook, format!("#!/bin/sh\n{body}\nexit 1\n")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn continue_with_replacement(&self) -> Result<git_engine::MergeOutcome, shared_errors::Error> {
+        continue_merge(
+            self.path(),
+            Some(REPLACEMENT_MESSAGE),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Disabled,
+        )
+    }
+
+    fn git_directory_entries(&self) -> std::collections::BTreeSet<std::ffi::OsString> {
+        std::fs::read_dir(self.repo.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect()
+    }
+}
+
+fn resolved_merge() -> ResolvedMerge {
+    let (directory, repo) = scenario("rs_adjacent_functions");
+    repo.config().unwrap().set_str("user.name", "Merge Fixture").unwrap();
+    repo.config().unwrap().set_str("user.email", "merge@example.invalid").unwrap();
+    let started = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    )
+    .unwrap();
+    assert!(matches!(started.status, MergeStatus::Conflicted));
+    std::fs::write(directory.path().join(PATH), RESOLVED_CONTENT).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(PATH)).unwrap();
+    index.write().unwrap();
+    assert!(!refreshed_index(&repo).has_conflicts());
+    ResolvedMerge { directory, repo }
+}
+
+#[test]
+fn continue_merge_reports_both_merge_and_restore_failures() {
+    let merge = resolved_merge();
+    merge.install_hook(&format!(
+        "rm -f \"$GIT_DIR/{MERGE_MESSAGE_FILE}\"\nmkdir \"$GIT_DIR/{MERGE_MESSAGE_FILE}\"\necho {HOOK_FAILURE} >&2"
+    ));
+
+    let error = merge.continue_with_replacement().expect_err("hook refuses merge commit");
+
+    match error {
+        shared_errors::Error::Git { detail, .. } => {
+            assert!(detail.contains(HOOK_FAILURE), "{detail}");
+            assert!(detail.contains(RESTORE_FAILURE), "{detail}");
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[test]
+fn continue_merge_replaces_merge_message_atomically_and_restores_it_on_failure() {
+    let merge = resolved_merge();
+    let message_path = merge.repo.path().join(MERGE_MESSAGE_FILE);
+    let original = std::fs::read(&message_path).unwrap();
+    std::fs::hard_link(&message_path, merge.repo.path().join(MERGE_MESSAGE_LINK)).unwrap();
+    merge.install_hook(&format!(
+        "cat \"$GIT_DIR/{MERGE_MESSAGE_LINK}\" > \"$GIT_DIR/{MERGE_MESSAGE_SEEN}\"\necho {HOOK_FAILURE} >&2"
+    ));
+    let entries_before = merge.git_directory_entries();
+
+    let error = merge.continue_with_replacement().expect_err("hook refuses merge commit");
+
+    assert!(matches!(error, shared_errors::Error::Git { .. }));
+    assert_eq!(std::fs::read(merge.repo.path().join(MERGE_MESSAGE_SEEN)).unwrap(), original);
+    assert_eq!(std::fs::read(&message_path).unwrap(), original);
+    let mut entries_after = merge.git_directory_entries();
+    assert!(entries_after.remove(std::ffi::OsStr::new(MERGE_MESSAGE_SEEN)));
+    assert_eq!(entries_after, entries_before);
 }

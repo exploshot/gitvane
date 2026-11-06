@@ -43,6 +43,7 @@ const P99_REGRESSION_ALLOWANCE: Duration = Duration::from_millis(250);
 const STREAM_PRODUCERS: usize = 4;
 const STREAM_FRAME_BYTES: usize = 64 * 1024;
 const STREAM_POLL: Duration = Duration::from_millis(5);
+const STREAM_WARMUP_BOUND: Duration = Duration::from_secs(30);
 const _: () = assert!(OUTPUT_FRAMES < SQL_WRITER_BATCH_JOB_LIMIT);
 const _: () = assert!(GROUP_START_SETTLE.as_millis() < PREEMPTED_JOB_HOLD.as_millis());
 
@@ -352,9 +353,13 @@ async fn interactive_p99_does_not_regress_under_a_concurrent_output_frame_stream
             Ok::<(), shared_errors::Error>(())
         });
     }
-    while streamed.load(Ordering::SeqCst) < STREAM_PRODUCERS {
-        tokio::time::sleep(STREAM_POLL).await;
-    }
+    tokio::time::timeout(STREAM_WARMUP_BOUND, async {
+        while streamed.load(Ordering::SeqCst) < STREAM_PRODUCERS {
+            tokio::time::sleep(STREAM_POLL).await;
+        }
+    })
+    .await
+    .expect("output frame stream warmed up");
     let streamed_before = streamed.load(Ordering::SeqCst);
     let loaded = interactive_latencies(&store, LATENCY_INDEX_BASE + LATENCY_SAMPLES).await;
     let streamed_during = streamed.load(Ordering::SeqCst) - streamed_before;

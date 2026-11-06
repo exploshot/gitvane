@@ -980,6 +980,63 @@ fn ssh_push_checkpoint_runs_before_the_user_pre_push_hook() {
 }
 
 #[test]
+fn ssh_push_to_an_up_to_date_remote_still_takes_the_publication_checkpoint() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_push_to_an_up_to_date_remote_still_takes_the_publication_checkpoint",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-push-up-to-date");
+    local_transport(&fixture);
+    let new = advance_local(&fixture);
+    let request = PushRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "main".to_owned(),
+        force: false,
+    };
+    push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    let publication_checkpoints = std::cell::Cell::new(0_usize);
+    push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                publication_checkpoints.set(publication_checkpoints.get() + 1);
+            }
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(publication_checkpoints.get() >= 1);
+    let refused = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::Validation { reason: "checkpoint refused".to_owned() });
+            }
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+}
+
+#[test]
 fn user_hook_stderr_cannot_report_an_authentication_failure() {
     if isolated_ssh_test("ssh_transport::user_hook_stderr_cannot_report_an_authentication_failure")
     {

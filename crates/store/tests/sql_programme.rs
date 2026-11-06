@@ -10,7 +10,7 @@ use shared_types::programme::{
     ProgrammeCiStatus, ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind,
     ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion,
     ProgrammeQuestionOption, ProgrammeQuestionSource, ProgrammeQuestionState, ProgrammeReadMark,
-    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
+    ProgrammeRepository, ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
     ProgrammeVerifyCheck, ProgrammeVerifyLocation, ProgrammeVerifyOutcome, ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
@@ -51,6 +51,10 @@ fn hash(character: char) -> String {
     character.to_string().repeat(HASH_LENGTH)
 }
 
+fn invalid_repository() -> ProgrammeRepositoryState {
+    ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::InvalidRepository }
+}
+
 fn not_opened_locally() -> ProgrammeRepositoryState {
     ProgrammeRepositoryState::NotOpenedLocally
 }
@@ -72,6 +76,7 @@ fn fixture() -> ProgrammeSnapshot {
             },
         },
         repository_id: "missing-repository".to_owned(),
+        repository: ProgrammeRepository::unresolved("missing-repository"),
         repository_state: not_opened_locally(),
         group_id: "group-1".to_owned(),
         title: "First change".to_owned(),
@@ -253,6 +258,197 @@ fn programme_pr_round_trip_with_missing_repository_state() {
     assert_eq!(loaded.prs.len(), 2);
     assert_eq!(loaded.prs, expected.prs);
     assert!(loaded.prs.iter().all(|pr| pr.repository_state == not_opened_locally()));
+}
+
+const PROVIDER_ACCOUNT_ID: &str = "provider-account";
+const PROVIDER_REPOSITORY_ID: &str = "provider-repository";
+const LOCAL_REPOSITORY_ID: &str = "local-repository";
+const PROVIDER_FULL_PATH: &str = "acme-org/widgets";
+
+fn insert_local_repository(connection: &mut diesel::sqlite::SqliteConnection, git_directory: &str) {
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq(LOCAL_REPOSITORY_ID),
+            sql_schema::repository::canonical_git_dir.eq(git_directory),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(connection)
+        .expect("repository row");
+}
+
+fn insert_provider_repository(connection: &mut diesel::sqlite::SqliteConnection) {
+    connection
+        .batch_execute(
+            "INSERT INTO provider_account \
+             (id, provider_kind, deployment, host, origin, remote_account_id, credential_reference, login) \
+             VALUES ('provider-account', 'github', 'cloud', 'github.com', 'https://api.github.com:443', 'account', \
+             'keychain://provider-account', 'octocat')",
+        )
+        .expect("provider account");
+    diesel::insert_into(sql_schema::provider_repository::table)
+        .values((
+            sql_schema::provider_repository::id.eq(PROVIDER_REPOSITORY_ID),
+            sql_schema::provider_repository::provider_account_id.eq(PROVIDER_ACCOUNT_ID),
+            sql_schema::provider_repository::remote_repository_id.eq("remote-repo-1"),
+            sql_schema::provider_repository::display_name.eq("widgets"),
+            sql_schema::provider_repository::full_path.eq(PROVIDER_FULL_PATH),
+            sql_schema::provider_repository::superseded.eq(false),
+        ))
+        .execute(connection)
+        .expect("provider repository row");
+}
+
+fn saved_with_repository(repository_id: &str) -> ProgrammeSnapshot {
+    let mut snapshot = fixture();
+    snapshot.programme.repository_ids = vec![repository_id.to_owned()];
+    for pr in &mut snapshot.prs {
+        pr.repository_id = repository_id.to_owned();
+    }
+    refresh_programme_content_hashes(&mut snapshot).expect("fixture hashes");
+    snapshot.decisions[0].question_content_hash = snapshot.questions[1].content_hash.clone();
+    refresh_programme_content_hashes(&mut snapshot).expect("fixture decision hash");
+    snapshot.approvals[0].approved_content_hash = snapshot.prs[0].content_hash.clone();
+    snapshot.approvals[0].decisions[0].question_content_hash =
+        snapshot.questions[1].content_hash.clone();
+    snapshot.read_marks[0].read_content_hash = snapshot.prs[0].content_hash.clone();
+    snapshot
+}
+
+#[test]
+fn programme_pr_carries_owner_name_and_checkout_path_of_a_local_repository() {
+    let directory = scratch();
+    let checkout = directory.path().join("acme").join("widgets");
+    let git_directory = checkout.join(".git");
+    std::fs::create_dir_all(&git_directory).expect("git directory");
+    let mut connection = open_in(directory.path());
+    insert_local_repository(&mut connection, git_directory.to_str().expect("git directory path"));
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
+        .expect("save");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    let expected_prs = 2;
+    assert_eq!(loaded.prs.len(), expected_prs);
+    for pr in &loaded.prs {
+        assert_eq!(pr.repository.owner, "acme");
+        assert_eq!(pr.repository.name, "widgets");
+        assert_eq!(pr.repository.local_path.as_deref(), checkout.to_str());
+    }
+}
+
+#[test]
+fn programme_pr_of_a_provider_repository_carries_owner_and_name_without_a_path() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    insert_provider_repository(&mut connection);
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme_at_revision(&store, saved_with_repository(PROVIDER_REPOSITORY_ID), None)
+        .expect("save");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    let expected_prs = 2;
+    assert_eq!(loaded.prs.len(), expected_prs);
+    for pr in &loaded.prs {
+        assert_eq!(pr.repository.owner, "acme-org");
+        assert_eq!(pr.repository.name, "widgets");
+        assert_eq!(pr.repository.local_path, None);
+        assert_eq!(pr.repository_state, not_opened_locally());
+    }
+}
+
+#[test]
+fn programme_pr_of_a_linked_repository_prefers_the_provider_owner_and_keeps_the_path() {
+    let directory = scratch();
+    let checkout = directory.path().join("checkouts").join("renamed-directory");
+    let git_directory = checkout.join(".git");
+    std::fs::create_dir_all(&git_directory).expect("git directory");
+    let mut connection = open_in(directory.path());
+    insert_provider_repository(&mut connection);
+    insert_local_repository(&mut connection, git_directory.to_str().expect("git directory path"));
+    diesel::insert_into(sql_schema::repository_provider_link::table)
+        .values((
+            sql_schema::repository_provider_link::id.eq("link-1"),
+            sql_schema::repository_provider_link::local_repository_id.eq(LOCAL_REPOSITORY_ID),
+            sql_schema::repository_provider_link::provider_repository_id.eq(PROVIDER_REPOSITORY_ID),
+            sql_schema::repository_provider_link::updated_at.eq(1_i64),
+        ))
+        .execute(&mut connection)
+        .expect("link row");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
+        .expect("save");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    let expected_prs = 2;
+    assert_eq!(loaded.prs.len(), expected_prs);
+    for pr in &loaded.prs {
+        assert_eq!(pr.repository.owner, "acme-org");
+        assert_eq!(pr.repository.name, "widgets");
+        assert_eq!(pr.repository.local_path.as_deref(), checkout.to_str());
+    }
+}
+
+fn load_with_git_directory(git_directory: &str) -> ProgrammeSnapshot {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    insert_local_repository(&mut connection, git_directory);
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
+        .expect("save");
+    load_programme(&store, PROGRAMME_ID).expect("load").expect("programme")
+}
+
+#[test]
+fn from_git_directory_resolves_top_level_checkouts_and_refuses_nameless_paths() {
+    let resolvable = [("/work/.git", "work", "/work"), ("repo/.git", "repo", "repo")];
+    let nameless = ["/.git", ".git"];
+    let mut resolved = 0;
+    for (git_directory, name, path) in resolvable {
+        let repository = ProgrammeRepository::from_git_directory(git_directory).expect("resolves");
+        assert_eq!(repository.owner, "");
+        assert_eq!(repository.name, name);
+        assert_eq!(repository.local_path.as_deref(), Some(path));
+        resolved += 1;
+    }
+    let mut refused = 0;
+    for git_directory in nameless {
+        assert!(matches!(
+            ProgrammeRepository::from_git_directory(git_directory),
+            Err(Error::Validation { .. })
+        ));
+        refused += 1;
+    }
+    assert_eq!(resolved, resolvable.len());
+    assert_eq!(refused, nameless.len());
+}
+
+#[test]
+fn programme_load_survives_top_level_and_nameless_git_directories() {
+    let expected_prs = 2;
+    let top_level = load_with_git_directory("/work/.git");
+    let relative = load_with_git_directory("repo/.git");
+    let nameless = load_with_git_directory("/.git");
+    let loaded = [&top_level, &relative, &nameless];
+    let population: usize = loaded.iter().map(|snapshot| snapshot.prs.len()).sum();
+    assert_eq!(population, expected_prs * loaded.len());
+    for pr in &top_level.prs {
+        assert_eq!(pr.repository.name, "work");
+        assert_eq!(pr.repository.local_path.as_deref(), Some("/work"));
+        assert!(matches!(pr.repository_state, ProgrammeRepositoryState::Unavailable { .. }));
+    }
+    for pr in &relative.prs {
+        assert_eq!(pr.repository.name, "repo");
+        assert_eq!(pr.repository.local_path.as_deref(), Some("repo"));
+        assert_eq!(pr.repository_state, invalid_repository());
+    }
+    for pr in &nameless.prs {
+        assert_eq!(pr.repository.name, LOCAL_REPOSITORY_ID);
+        assert_eq!(pr.repository.local_path.as_deref(), Some("/"));
+        assert_eq!(pr.repository_state, invalid_repository());
+    }
 }
 
 #[test]

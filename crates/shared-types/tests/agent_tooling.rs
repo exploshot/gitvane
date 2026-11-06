@@ -572,6 +572,7 @@ fn hyphenated_text_preserves_run_and_tool_wire_content() {
     }
     assert!(checked > 0);
 }
+
 #[test]
 fn delimited_credential_flags_remain_rejected_on_run_and_tool_wires() {
     let cases = [
@@ -597,6 +598,7 @@ fn delimited_credential_flags_remain_rejected_on_run_and_tool_wires() {
     }
     assert!(checked > 0);
 }
+
 #[test]
 fn escaped_patch_wire_payload_is_bounded() {
     const JSON_NEWLINE_BYTES: usize = 2;

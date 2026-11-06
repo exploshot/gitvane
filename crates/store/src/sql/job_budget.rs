@@ -68,16 +68,19 @@ impl JobBudgetLog {
             kind.budget()
         );
         #[cfg(feature = "test-support")]
-        if let Ok(mut records) = self.records.lock() {
-            records.push(OverBudgetJob { kind, operation: operation.to_owned() });
+        self.records_guard().push(OverBudgetJob { kind, operation: operation.to_owned() });
+    }
+
+    #[cfg(feature = "test-support")]
+    fn records_guard(&self) -> std::sync::MutexGuard<'_, Vec<OverBudgetJob>> {
+        match self.records.lock() {
+            Ok(records) => records,
+            Err(poisoned) => poisoned.into_inner(),
         }
     }
 
     #[cfg(feature = "test-support")]
     pub(crate) fn snapshot(&self) -> Vec<OverBudgetJob> {
-        match self.records.lock() {
-            Ok(records) => records.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+        self.records_guard().clone()
     }
 }

@@ -12,8 +12,8 @@ use shared_types::programme::{
     ProgrammeBucket, ProgrammeBuildState, ProgrammeBuildWindow, ProgrammeCiStatus,
     ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr,
     ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion, ProgrammeQuestionOption,
-    ProgrammeQuestionSource, ProgrammeQuestionState, ProgrammeRepositoryState, ProgrammeSize,
-    ProgrammeSnapshot, ProviderPrIdentity,
+    ProgrammeQuestionSource, ProgrammeQuestionState, ProgrammeRepository, ProgrammeRepositoryState,
+    ProgrammeSize, ProgrammeSnapshot, ProgrammeUnavailableReason, ProviderPrIdentity,
 };
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::programme::{
@@ -37,6 +37,7 @@ fn approval_pr(id: &str, key: &str, repository_id: &str, content_hash: &str) -> 
         key: key.to_owned(),
         source: ProgrammePrSource::Local { branch_ref: format!("refs/heads/{key}") },
         repository_id: repository_id.to_owned(),
+        repository: ProgrammeRepository::unresolved(&repository_id),
         repository_state: ProgrammeRepositoryState::Available,
         group_id: "group-1".to_owned(),
         title: key.to_owned(),
@@ -1163,6 +1164,7 @@ fn pr(id: &str, status: ProgrammePrStatus) -> ProgrammePr {
             },
         },
         repository_id: "repository".to_owned(),
+        repository: ProgrammeRepository::unresolved("repository"),
         repository_state: ProgrammeRepositoryState::Available,
         group_id: "group".to_owned(),
         title: id.to_owned(),
@@ -1550,10 +1552,30 @@ fn missing_repository_remains_typed_and_preserves_prs() {
     assert_eq!(bucket_ids(&data, ProgrammeBucket::Waiting), vec!["a"]);
     assert!(bucket_ids(&data, ProgrammeBucket::ReadyToBuild).is_empty());
     assert_eq!(analysis.unavailable_repositories[0].repository_id, "repository");
-    assert_eq!(
-        analysis.unavailable_repositories[0].reason,
-        shared_types::repository_unavailable::RepositoryUnavailableReason::Missing
-    );
+    assert_eq!(analysis.unavailable_repositories[0].reason, ProgrammeUnavailableReason::Missing);
+}
+
+#[test]
+fn not_opened_repository_stays_distinct_from_missing_in_the_analysis() {
+    let mut data = snapshot(vec![
+        pr("a", ProgrammePrStatus::NotStarted),
+        pr("b", ProgrammePrStatus::NotStarted),
+    ]);
+    data.prs[0].repository_state = ProgrammeRepositoryState::NotOpenedLocally;
+    data.prs[1].repository_id = "repository-two".to_owned();
+    data.prs[1].repository_state = ProgrammeRepositoryState::Unavailable {
+        reason: shared_types::repository_unavailable::RepositoryUnavailableReason::Missing,
+    };
+    let analysis = analyse_programme(&data, None).expect("analysis");
+    let expected_unavailable = 2;
+    assert_eq!(analysis.unavailable_repositories.len(), expected_unavailable);
+    let reasons = analysis
+        .unavailable_repositories
+        .iter()
+        .map(|unavailable| (unavailable.repository_id.as_str(), unavailable.reason))
+        .collect::<Vec<_>>();
+    assert!(reasons.contains(&("repository", ProgrammeUnavailableReason::NotOpenedLocally)));
+    assert!(reasons.contains(&("repository-two", ProgrammeUnavailableReason::Missing)));
 }
 
 #[test]

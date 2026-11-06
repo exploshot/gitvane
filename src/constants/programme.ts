@@ -6,6 +6,7 @@ export const PROGRAMME_REPOSITORY_UNAVAILABLE = {
   missing: 'path',
   invalidRepository: 'repository',
   permissionDenied: 'path',
+  remoteHostUnreachable: 'repository',
 } as const satisfies Record<ProgrammeUnavailableKind, RepositoryUnavailableView>
 
 export const PROGRAMME_TAB = 'programme'

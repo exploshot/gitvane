@@ -5,7 +5,8 @@ use gitvane_cli::Cli;
 use gitvane_cli::commands::{Command, programme::ProgrammeCommand};
 use shared_types::programme::{
     Programme, ProgrammeCiStatus, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot,
+    ProgrammePrStatus, ProgrammeRepository, ProgrammeRepositoryState, ProgrammeSize,
+    ProgrammeSnapshot,
 };
 use std::process::Command as ProcessCommand;
 use store::{LocalDirectoryPath, RecordId, RepositoryRecord, SqlStore};
@@ -80,6 +81,7 @@ async fn programme_approve_cli_persists_a_per_pr_receipt() {
             key: "GV-1".to_owned(),
             source: ProgrammePrSource::Local { branch_ref: "refs/heads/gv-1".to_owned() },
             repository_id: REPOSITORY_ID.to_owned(),
+            repository: ProgrammeRepository::unresolved(REPOSITORY_ID),
             repository_state: ProgrammeRepositoryState::Available,
             group_id: "group-1".to_owned(),
             title: "Build".to_owned(),
@@ -377,6 +379,7 @@ fn programme_cli_json_routes_saved_unavailable_prs_and_rejects_stale_writes() {
         key: "GV-1".to_owned(),
         source: ProgrammePrSource::Local { branch_ref: "refs/heads/feature".to_owned() },
         repository_id: "missing".to_owned(),
+        repository: ProgrammeRepository::unresolved("missing"),
         repository_state: ProgrammeRepositoryState::Available,
         group_id: "group".to_owned(),
         title: "Feature".to_owned(),
@@ -467,6 +470,7 @@ fn programme_cli_next_ranks_same_group_before_same_repository_for_current_work()
             key: key.to_owned(),
             source: ProgrammePrSource::Local { branch_ref: format!("refs/heads/{key}") },
             repository_id: repository.to_owned(),
+            repository: ProgrammeRepository::unresolved(&repository),
             repository_state: ProgrammeRepositoryState::Available,
             group_id: group.to_owned(),
             title: key.to_owned(),

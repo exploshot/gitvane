@@ -12,7 +12,7 @@ use shared_types::programme::{
     ProgrammeCiStatus, ProgrammeDecision, ProgrammeDependency, ProgrammeDependencyKind,
     ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion,
     ProgrammeQuestionOption, ProgrammeQuestionSource, ProgrammeQuestionState, ProgrammeReadMark,
-    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
+    ProgrammeRepository, ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeStep,
     ProgrammeVerifyCheck, ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
@@ -22,12 +22,13 @@ use crate::sql::error::{map_backend_error, transaction, write_transaction};
 use crate::sql::schema::{
     programme, programme_approval, programme_build_window, programme_decision,
     programme_dependency, programme_group, programme_pr, programme_question, programme_read_mark,
-    repository,
+    provider_repository, repository, repository_provider_link,
 };
 use crate::sql::tables::{
     PROGRAMME_APPROVAL_TABLE, PROGRAMME_BUILD_WINDOW_TABLE, PROGRAMME_DECISION_TABLE,
     PROGRAMME_DEPENDENCY_TABLE, PROGRAMME_GROUP_TABLE, PROGRAMME_PR_TABLE,
-    PROGRAMME_QUESTION_TABLE, PROGRAMME_READ_MARK_TABLE, PROGRAMME_TABLE, REPOSITORY_TABLE,
+    PROGRAMME_QUESTION_TABLE, PROGRAMME_READ_MARK_TABLE, PROGRAMME_TABLE,
+    PROVIDER_REPOSITORY_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE,
 };
 use crate::sql::worker::SqlStore;
 
@@ -182,6 +183,41 @@ fn repository_state(path: Option<&str>) -> ProgrammeRepositoryState {
             Some(reason) => ProgrammeRepositoryState::Unavailable { reason },
         },
     }
+}
+
+fn programme_repository(
+    connection: &mut diesel::sqlite::SqliteConnection,
+    repository_id: &str,
+) -> Result<(ProgrammeRepository, ProgrammeRepositoryState)> {
+    let git_directory: Option<String> = repository::table
+        .find(repository_id)
+        .select(repository::canonical_git_dir)
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(LOAD, REPOSITORY_TABLE, error))?;
+    let full_path: Option<String> = match git_directory {
+        Some(_) => repository_provider_link::table
+            .inner_join(provider_repository::table)
+            .filter(repository_provider_link::local_repository_id.eq(repository_id))
+            .select(provider_repository::full_path)
+            .first(connection)
+            .optional()
+            .map_err(|error| map_backend_error(LOAD, REPOSITORY_PROVIDER_LINK_TABLE, error))?,
+        None => provider_repository::table
+            .find(repository_id)
+            .select(provider_repository::full_path)
+            .first(connection)
+            .optional()
+            .map_err(|error| map_backend_error(LOAD, PROVIDER_REPOSITORY_TABLE, error))?,
+    };
+    let repository = match (full_path.as_deref(), git_directory.as_deref()) {
+        (Some(full_path), git_directory) => {
+            ProgrammeRepository::from_full_path(full_path, git_directory)?
+        }
+        (None, Some(git_directory)) => ProgrammeRepository::from_git_directory(git_directory)?,
+        (None, None) => ProgrammeRepository::unresolved(repository_id),
+    };
+    Ok((repository, repository_state(git_directory.as_deref())))
 }
 
 fn invalid_dependency() -> Error {
@@ -941,7 +977,11 @@ impl PrRow {
         })
     }
 
-    fn into_pr(self, repository_state: ProgrammeRepositoryState) -> Result<ProgrammePr> {
+    fn into_pr(
+        self,
+        repository: ProgrammeRepository,
+        repository_state: ProgrammeRepositoryState,
+    ) -> Result<ProgrammePr> {
         let source = match (
             self.provider_account_id,
             self.repository_remote_id,
@@ -969,6 +1009,7 @@ impl PrRow {
             key: self.key,
             source,
             repository_id: self.repository_id,
+            repository,
             repository_state,
             group_id: self.group_id,
             title: self.title,
@@ -1429,13 +1470,8 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
                 .map_err(|error| map_backend_error(LOAD, PROGRAMME_PR_TABLE, error))?;
             let mut prs = Vec::with_capacity(pr_rows.len());
             for pr in pr_rows {
-                let repository_path: Option<String> = repository::table
-                    .find(&pr.repository_id)
-                    .select(repository::canonical_git_dir)
-                    .first(connection)
-                    .optional()
-                    .map_err(|error| map_backend_error(LOAD, REPOSITORY_TABLE, error))?;
-                prs.push(pr.into_pr(repository_state(repository_path.as_deref()))?);
+                let (repository, state) = programme_repository(connection, &pr.repository_id)?;
+                prs.push(pr.into_pr(repository, state)?);
             }
             let dependencies = programme_dependency::table
                 .filter(programme_dependency::programme_id.eq(&id))

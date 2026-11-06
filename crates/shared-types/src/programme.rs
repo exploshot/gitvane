@@ -1,7 +1,14 @@
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
+use shared_errors::{Error, Result};
 use specta::Type;
 
 use crate::repository_unavailable::RepositoryUnavailableReason;
+
+const FULL_PATH_SEPARATOR: char = '/';
+const GIT_DIRECTORY_NAME: &str = ".git";
+const INVALID_REPOSITORY_NAME: &str = "programme repository has no owner and name";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -51,6 +58,60 @@ pub enum ProgrammeRepositoryState {
     Available,
     NotOpenedLocally,
     Unavailable { reason: RepositoryUnavailableReason },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeRepository {
+    pub owner: String,
+    pub name: String,
+    pub local_path: Option<String>,
+}
+
+fn invalid_repository() -> Error {
+    Error::Validation { reason: INVALID_REPOSITORY_NAME.to_owned() }
+}
+
+fn checkout_path(git_directory: &str) -> &str {
+    let path = Path::new(git_directory);
+    let is_git_directory = path.file_name().is_some_and(|name| name == GIT_DIRECTORY_NAME);
+    match path.parent().and_then(Path::to_str) {
+        Some(parent) if is_git_directory && !parent.is_empty() => parent,
+        _ => git_directory,
+    }
+}
+
+impl ProgrammeRepository {
+    pub fn unresolved(repository_id: &str) -> Self {
+        Self { owner: String::new(), name: repository_id.to_owned(), local_path: None }
+    }
+
+    pub fn from_full_path(full_path: &str, git_directory: Option<&str>) -> Result<Self> {
+        let (owner, name) =
+            full_path.rsplit_once(FULL_PATH_SEPARATOR).ok_or_else(invalid_repository)?;
+        if owner.is_empty() || name.is_empty() {
+            return Err(invalid_repository());
+        }
+        Ok(Self {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            local_path: git_directory.map(|directory| checkout_path(directory).to_owned()),
+        })
+    }
+
+    pub fn from_git_directory(git_directory: &str) -> Result<Self> {
+        let checkout = Path::new(checkout_path(git_directory));
+        let name = checkout.file_name().and_then(|name| name.to_str());
+        let owner = checkout.parent().and_then(Path::file_name).and_then(|name| name.to_str());
+        match (owner, name) {
+            (Some(owner), Some(name)) => Ok(Self {
+                owner: owner.to_owned(),
+                name: name.to_owned(),
+                local_path: Some(checkout_path(git_directory).to_owned()),
+            }),
+            _ => Err(invalid_repository()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -135,6 +196,7 @@ pub struct ProgrammePr {
     pub key: String,
     pub source: ProgrammePrSource,
     pub repository_id: String,
+    pub repository: ProgrammeRepository,
     pub repository_state: ProgrammeRepositoryState,
     pub group_id: String,
     pub title: String,
@@ -335,11 +397,30 @@ pub struct ProgrammeGraphSnapshot {
     pub blocking_cycle: Option<ProgrammeBlockingCycle>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgrammeUnavailableReason {
+    NotOpenedLocally,
+    Missing,
+    InvalidRepository,
+    PermissionDenied,
+}
+
+impl From<RepositoryUnavailableReason> for ProgrammeUnavailableReason {
+    fn from(reason: RepositoryUnavailableReason) -> Self {
+        match reason {
+            RepositoryUnavailableReason::Missing => Self::Missing,
+            RepositoryUnavailableReason::InvalidRepository => Self::InvalidRepository,
+            RepositoryUnavailableReason::PermissionDenied => Self::PermissionDenied,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProgrammeUnavailableRepository {
     pub repository_id: String,
-    pub reason: RepositoryUnavailableReason,
+    pub reason: ProgrammeUnavailableReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

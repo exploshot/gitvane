@@ -85,7 +85,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{AccountRegistryMutation, AgentRunRepository, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
-use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
+use workspace_runtime::agent_author::{
+    AuthorArtifact, NEW_AUTHOR_PREFIX, PROGRAMME_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX,
+};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_environment::{AGENT_CONFIG_PATH, agent_environment_at_revision};
 use workspace_runtime::agent_history::AgentHistoryService;
@@ -185,6 +187,9 @@ const UNBORN_LAUNCH_REF: &str = "refs/heads/unborn-launch";
 const GUEST_PROGRAM: &str = "codex";
 const CLAUDE_GUEST_PROGRAM: &str = "claude";
 const AUTHOR_TITLE: &str = "Agent change";
+const AUTHOR_SHORT_BASE_OID: &str = "57de10aaa";
+const AUTHOR_NON_HEX_BASE_OID: &str = "gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PROGRAMME_AUTHOR_ID: &str = "local-programme-author";
 const AUTHOR_CHANGE_FILE: &str = "author-change.txt";
 const REPOSITORY_STATUS_TOOL: &str = "repository_status";
 const DEFINITION_REPOSITORY_IDENTITY: &str = "directory:1:2";
@@ -216,6 +221,9 @@ const CONCURRENT_CRASH_RESTART_TEST: &str =
 const CRASH_RESTART_PATH_ENV: &str = "NGG_CRASH_RESTART_PATH";
 const CRASH_RESTART_MARKER_ENV: &str = "NGG_CRASH_RESTART_MARKER";
 const QUEUED_RETRY_WAIT: Duration = Duration::from_millis(30);
+const FLOW_SETTLEMENT_READ_WINDOW: Duration = Duration::from_secs(2);
+const FLOW_PLAN_OUTPUT: &str = "Implement the fixture task\n";
+const FLOW_OUTPUT_ARTIFACT_KIND: &str = "run-output-1";
 const NON_TRANSIENT_RETRY_WINDOW: Duration = Duration::from_millis(300);
 const EGRESS_TEST_HOST: &str = "api.example.test";
 const EGRESS_DENIAL_SEQUENCE: u64 = 1;
@@ -785,6 +793,7 @@ enum DoorbellFailure {
     PermanentStopOnce(Arc<AtomicUsize>, Arc<AtomicUsize>),
     Malformed(Arc<AtomicUsize>),
     OversizedSerialTail,
+    StopHeld(Arc<RunGate>, Arc<AtomicBool>),
 }
 
 struct DelayedMcpHelloStream {
@@ -931,6 +940,12 @@ impl MicroVmBackendHandle for DoorbellGuest {
             Some(DoorbellFailure::PermanentStopOnce(_, failures)) => Some(Arc::clone(failures)),
             _ => None,
         };
+        let stop_gate = match &self.send_failure {
+            Some(DoorbellFailure::StopHeld(gate, held)) => {
+                Some((Arc::clone(gate), Arc::clone(held)))
+            }
+            _ => None,
+        };
         let overlay_residue = match self.send_failure.as_ref() {
             Some(DoorbellFailure::PermanentWithOverlayResidue(_, residue, exit_on_stop)) => {
                 Some((Arc::clone(residue), *exit_on_stop))
@@ -938,6 +953,12 @@ impl MicroVmBackendHandle for DoorbellGuest {
             _ => None,
         };
         Box::pin(async move {
+            if let Some((gate, held)) = stop_gate
+                && !held.swap(true, Ordering::AcqRel)
+            {
+                gate.reached.notify_one();
+                gate.release.notified().await;
+            }
             if let Some(failures) = stop_failures
                 && failures
                     .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_sub(1))
@@ -1563,6 +1584,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 }
                 None
                 | Some(DoorbellFailure::OversizedSerialTail)
+                | Some(DoorbellFailure::StopHeld(_, _))
                 | Some(DoorbellFailure::RecordedExitThenTeardown(_)) => {}
             }
             revisions.send(revision).await.map_err(|_| Error::AgentTooling {
@@ -3266,6 +3288,231 @@ async fn flow_author_uses_author_cli_without_host_cli() {
     assert_eq!(runs.rows()[0].required_isolation, IsolationClass::MicroVm);
     let record = fixture.store.get_agent_run(runs.rows()[0].run_id).await.expect("flow run");
     assert_eq!(record.input.expect("flow input").selected_cli(), Some(AgentCli::Codex));
+}
+
+struct UnpersistedFlowProgress;
+
+impl FlowProgress for UnpersistedFlowProgress {
+    fn persist<'a>(
+        &'a self,
+        _execution: &'a shared_types::flow::FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn live_flow_plan_reads_valid_output_only_after_run_completed() {
+    let fixture = microvm_fixture().await;
+    let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let stop_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let read_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let services = Arc::new(
+        fixture
+            .services
+            .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+            .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
+            .with_runner_for_test(Arc::new(PlanDoorbellRunner(DoorbellRunner {
+                revisions,
+                send_failure: Some(DoorbellFailure::StopHeld(
+                    Arc::clone(&stop_gate),
+                    Arc::new(AtomicBool::new(false)),
+                )),
+                control: Some(control),
+            })))
+            .with_output_gates_for_test(None, Some(Arc::clone(&read_gate))),
+    );
+    let definition = workspace_runtime::flows::built_in_definition();
+    let plan_node = definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == FlowNodeType::AgentsPlan)
+        .cloned()
+        .expect("plan node");
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let mut execution = workspace_runtime::flow_execution::start(
+        "settlement-plan".to_owned(),
+        1,
+        definition,
+        FlowPackage {
+            repository_path: repository_path.clone(),
+            title: AUTHOR_TITLE.to_owned(),
+            brief: "Plan the fixture task".to_owned(),
+            target_branch: FLOW_TARGET_BRANCH.to_owned(),
+            plan: None,
+            programme_approval: None,
+        },
+        1,
+    )
+    .expect("flow execution");
+    let flow = LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&fixture.store), None);
+    let planned = tokio::spawn(async move {
+        flow.execute(&plan_node, &mut execution, &UnpersistedFlowProgress).await
+    });
+    let (sender, status) = tokio::time::timeout(TEST_OPERATION_DEADLINE, controls.recv())
+        .await
+        .expect("control deadline")
+        .expect("guest control");
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: EGRESS_DENIAL_SEQUENCE,
+            bytes: FLOW_PLAN_OUTPUT.as_bytes().to_vec().try_into().expect("plan bytes"),
+        })
+        .await
+        .expect("plan output");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: EGRESS_EXIT_SEQUENCE,
+            outcome: GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
+        })
+        .await
+        .expect("guest exit");
+    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+        code: SUCCESS_GUEST_EXIT_CODE,
+    })));
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, stop_gate.reached.notified())
+        .await
+        .expect("stop gate deadline");
+    let runs = services.list(repository_path, None, PAGE_LIMIT).await.expect("plan runs");
+    assert_eq!(runs.rows().len(), 1);
+    let run_id = runs.rows()[0].run_id;
+    assert_eq!(services.get(run_id).await.expect("held run").state, RunState::Running);
+    assert!(
+        tokio::time::timeout(FLOW_SETTLEMENT_READ_WINDOW, read_gate.reached.notified())
+            .await
+            .is_err()
+    );
+    stop_gate.release.notify_one();
+    let completed = wait_for_state(&services, run_id, RunState::Completed).await;
+    assert_eq!(completed.failure, None);
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, read_gate.reached.notified())
+        .await
+        .expect("settled read deadline");
+    read_gate.release.notify_one();
+    let result = tokio::time::timeout(TEST_OPERATION_DEADLINE, planned)
+        .await
+        .expect("plan deadline")
+        .expect("plan task")
+        .expect("plan result");
+    assert!(!result.plan.as_ref().expect("plan").is_empty());
+    assert!(!result.agent_run_ids.is_empty());
+    assert_eq!(result.plan, Some(vec![FLOW_PLAN_OUTPUT.trim().to_owned()]));
+    assert_eq!(result.agent_run_ids, vec![run_id.to_hex()]);
+}
+
+#[tokio::test]
+async fn live_flow_plan_records_only_failed_event_for_oversized_serial_tail() {
+    let fixture = microvm_fixture().await;
+    let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let services = Arc::new(
+        fixture
+            .services
+            .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+            .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
+            .with_runner_for_test(Arc::new(PlanDoorbellRunner(DoorbellRunner {
+                revisions,
+                send_failure: Some(DoorbellFailure::OversizedSerialTail),
+                control: Some(control),
+            })))
+            .with_history_root(fixture._scratch.path().to_path_buf()),
+    );
+    let flow = FlowService::new(
+        Arc::clone(&fixture.store),
+        Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&fixture.store), None)),
+    );
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let flow_path = repository_path.clone();
+    let started = tokio::spawn(async move {
+        flow.start(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: flow_path,
+                title: AUTHOR_TITLE.to_owned(),
+                brief: "Plan the fixture task".to_owned(),
+                target_branch: FLOW_TARGET_BRANCH.to_owned(),
+                plan: None,
+                programme_approval: None,
+            },
+        )
+        .await
+    });
+    let (sender, status) = tokio::time::timeout(TEST_OPERATION_DEADLINE, controls.recv())
+        .await
+        .expect("control deadline")
+        .expect("guest control");
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: EGRESS_DENIAL_SEQUENCE,
+            bytes: FLOW_PLAN_OUTPUT.as_bytes().to_vec().try_into().expect("plan bytes"),
+        })
+        .await
+        .expect("plan output");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: EGRESS_EXIT_SEQUENCE,
+            outcome: GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
+        })
+        .await
+        .expect("guest exit");
+    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+        code: DOORBELL_FAILURE_EXIT_CODE,
+    })));
+    let execution = tokio::time::timeout(TEST_OPERATION_DEADLINE, started)
+        .await
+        .expect("flow deadline")
+        .expect("flow task")
+        .expect("flow execution");
+    assert_eq!(execution.state, FlowExecutionState::Unavailable);
+    assert_eq!(execution.current_node_id, "plan");
+    let plan_events: Vec<_> =
+        execution.events.iter().filter(|event| event.node_id == "plan").collect();
+    assert!(plan_events.len() >= 2);
+    assert_eq!(plan_events.iter().filter(|event| event.state == FlowNodeState::Failed).count(), 1);
+    assert_eq!(
+        plan_events.iter().filter(|event| event.state == FlowNodeState::Completed).count(),
+        0
+    );
+    let failure_event =
+        plan_events.iter().find(|event| event.state == FlowNodeState::Failed).expect("failed plan");
+    let failure_outcome = failure_event.outcome.as_deref().expect("plan failure outcome");
+    assert_eq!(failure_event.refusal, None);
+    assert!(failure_outcome.contains("outputInvalid"));
+    assert!(failure_outcome.contains("guestSerialTailTooLarge"));
+    let durable =
+        fixture.store.get_flow_execution(execution.id.clone()).await.expect("durable flow");
+    assert_eq!(durable.events, execution.events);
+    let runs = services.list(repository_path, None, PAGE_LIMIT).await.expect("plan runs");
+    assert_eq!(runs.rows().len(), 1);
+    let failed = services.get(runs.rows()[0].run_id).await.expect("failed plan run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert!(failure_outcome.contains(&failed.run_id.to_hex()));
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::OutputInvalid {
+            cause: Box::new(AgentRunOutputInvalidCause::GuestSerialTailTooLarge),
+        })
+    );
+    let history =
+        AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
+    let detail = history
+        .detail(failed.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failed plan detail");
+    assert!(!detail.artifacts.is_empty());
+    let outputs: Vec<_> = detail
+        .artifacts
+        .iter()
+        .filter(|artifact| artifact.kind == FLOW_OUTPUT_ARTIFACT_KIND)
+        .collect();
+    assert_eq!(outputs.len(), 1);
+    let chunk = history
+        .artifact_chunk(outputs[0].id.clone(), 0, FLOW_PLAN_OUTPUT.len() as u32 + 1)
+        .await
+        .expect("plan output artifact");
+    assert_eq!(chunk.bytes, FLOW_PLAN_OUTPUT.as_bytes());
 }
 
 async fn direct_runner_fixture(argument: &str) -> (Fixture, Arc<DirectProcessRunner>) {
@@ -11671,6 +11918,139 @@ async fn lost_handle_with_dead_runner_settles_after_fence() {
         .expect("recovery fence")
         .expect("recorded recovery fence");
     assert!(new_fence > old_fence);
+}
+
+#[tokio::test]
+async fn author_admission_rejects_short_base_oid_before_persistence() {
+    assert_author_admission_rejects_task_ref(format!(
+        "{NEW_AUTHOR_PREFIX}{AUTHOR_SHORT_BASE_OID}:{AUTHOR_TITLE}"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn author_admission_rejects_non_hex_base_oid_before_persistence() {
+    assert_author_admission_rejects_task_ref(format!(
+        "{NEW_AUTHOR_PREFIX}{AUTHOR_NON_HEX_BASE_OID}:{AUTHOR_TITLE}"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_rejects_short_base_oid_before_persistence() {
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{AUTHOR_SHORT_BASE_OID}:{AUTHOR_TITLE}"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_rejects_non_hex_base_oid_before_persistence() {
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{AUTHOR_NON_HEX_BASE_OID}:{AUTHOR_TITLE}"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_rejects_invalid_id_before_persistence() {
+    const INVALID_ID: &str = "../outside";
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{INVALID_ID}:{}:{AUTHOR_TITLE}",
+        git2::Oid::ZERO_SHA1
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_rejects_missing_fields_before_persistence() {
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}"
+    ))
+    .await;
+    assert_author_admission_rejects_task_ref(format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{}",
+        git2::Oid::ZERO_SHA1
+    ))
+    .await;
+}
+
+async fn assert_author_admission_rejects_task_ref(task_ref: String) {
+    let fixture = fixture().await;
+    let mut requested = author_request(&fixture.path);
+    requested.task_ref = task_ref;
+    let run_id = requested.run_id;
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(requested.clone()).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    assert!(matches!(
+        fixture.services.submit_external(requested.clone()).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    assert!(matches!(
+        fixture.services.submit_external_admitted(requested.clone()).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    assert!(matches!(
+        fixture.services.submit_external_author(requested.clone()).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    assert!(matches!(
+        execute(&fixture.services, &admission, AgentRunOperation::Start(Box::new(requested))).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
+    ));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { run_id: missing } })
+            if missing == run_id.to_hex()
+    ));
+    assert!(!agent_root(&fixture.path).try_exists().expect("agent worktree root lookup"));
+}
+
+#[tokio::test]
+async fn author_admission_accepts_full_base_oid() {
+    assert_author_admission_accepts_task_prefix(NEW_AUTHOR_PREFIX).await;
+}
+
+#[tokio::test]
+async fn programme_author_admission_accepts_full_base_oid() {
+    assert_author_admission_accepts_task_prefix(&format!(
+        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:"
+    ))
+    .await;
+}
+
+async fn assert_author_admission_accepts_task_prefix(prefix: &str) {
+    let fixture = fixture().await;
+    let mut requested = author_request(&fixture.path);
+    let task = requested.task_ref.strip_prefix(NEW_AUTHOR_PREFIX).expect("new Author task");
+    requested.task_ref = format!("{prefix}{task}");
+    let queued = fixture
+        .services
+        .admit_queued_for_test(requested.clone())
+        .await
+        .expect("full OID admission");
+    assert_eq!(queued.run_id, requested.run_id);
+    assert_eq!(queued.kind, RunKind::Author);
+    assert_eq!(queued.state, RunState::Queued);
+    assert!(queued.worktree_id.is_none());
+    assert!(queued.worktree_path.is_none());
+    let stored = fixture.store.get_agent_run(queued.run_id).await.expect("persisted Author run");
+    assert_eq!(stored.run, queued);
+    assert_eq!(stored.task_ref, requested.task_ref);
+    assert!(!agent_root(&fixture.path).try_exists().expect("agent worktree root lookup"));
 }
 
 #[tokio::test]

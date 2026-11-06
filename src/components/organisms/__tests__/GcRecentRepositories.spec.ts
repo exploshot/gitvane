@@ -11,6 +11,7 @@ import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useProvidersStore } from '@/stores/providers'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
   RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
@@ -332,6 +333,43 @@ describe('GcRecentRepositories', () => {
     expect(card.text()).not.toContain('Retained remote error')
     expect(card.text()).not.toContain(WORKSPACE_COPY.stale)
     expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+  })
+
+  it('shows the host label and remote path from the typed descriptor of a remote recent', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1,
+      remote: { host: REMOTE_DRAFT.host, remotePath: REMOTE_DRAFT.path, label: REMOTE_DRAFT.label } }]
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.displayName).toBe(REMOTE_DRAFT.label)
+    expect(rows[0]?.displayPath).toBe(`${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`)
+    expect(rows[0]?.phase).toBe('remoteClosed')
+    const card = wrapper.getComponent(GcRepoCard)
+    expect(card.text()).toContain(REMOTE_DRAFT.label)
+    expect(card.text()).toContain(`${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`)
+    expect(card.text()).not.toContain('remote://')
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+  })
+
+  it('shows a typed unavailable state for a remote recent whose session ended', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1, availability: 'remoteSessionExpired' }]
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.phase).toBe('unavailable')
+    expect(rows[0]?.displayPath).toBe(WORKSPACE_COPY.remoteSessionExpiredPath)
+    const card = wrapper.getComponent(GcRepoCard)
+    expect(card.text()).not.toContain(REMOTE_SESSION_ID)
+    expect(card.text()).toContain(WORKSPACE_COPY.remoteSessionExpiredName)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-unavailable-reason"]').text())
+      .toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
   })
 
   it('keeps a failed bundle verification under the recent URI alone', async () => {

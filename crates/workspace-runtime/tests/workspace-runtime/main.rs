@@ -152,6 +152,8 @@ mod pull_request_inbox_gate;
 mod read_lane_isolation;
 #[path = "../reads.rs"]
 mod reads;
+#[path = "../recent_repositories_remote.rs"]
+mod recent_repositories_remote;
 #[path = "../remote_codec.rs"]
 mod remote_codec;
 #[path = "../remote_control_wrapper.rs"]

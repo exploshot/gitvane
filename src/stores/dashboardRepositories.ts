@@ -143,6 +143,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   function snapshotFor(path: string): DashboardRepositorySnapshot {
     const state = openState(path)
     const remote = isRemoteRepository(path)
+    if (remote && recent.repositories.find((entry) => entry.path === path)?.availability === 'remoteSessionExpired') {
+      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
+    }
     if (remote && (state === null || state.loadState !== 'ready' || state.error !== null
       || state.stagingError !== null || state.refreshError !== null
       || connections.recordFor(connections.endpointForRecent(path))?.health.status !== 'connected')) return remoteClosed()
@@ -410,7 +413,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (draft === null) {
       if (!isOpaqueRemoteRepositoryUri(path)) { recent.reportInvalidEntry(path); return null }
       const entry = recent.displayRepositories.find((candidate) => candidate.path === path)
-      remoteConnectRequest.value = { path, label: workspace.repositoryTabFor(path)?.label ?? entry?.displayName ?? '' }
+      remoteConnectRequest.value = { path, label: workspace.repositoryTabFor(path)?.label ?? entry?.remote?.label ?? '' }
       return null
     }
     const claim = connections.claimReopenFailure(existing ?? path, draft)

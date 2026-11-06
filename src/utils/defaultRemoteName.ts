@@ -7,3 +7,8 @@ export function defaultRemoteName(remotes: readonly RemoteEntry[], remembered: s
   const [only] = remotes
   return remotes.length === 1 && only !== undefined ? only.name : null
 }
+
+export function defaultRemoteTargets(remotes: readonly RemoteEntry[], remembered: string | null): string[] {
+  const single = defaultRemoteName(remotes, remembered)
+  return single === null ? remotes.map(remote => remote.name) : [single]
+}

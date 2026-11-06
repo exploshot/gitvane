@@ -90,8 +90,41 @@ describe('main click', () => {
       { remoteName: 'origin', branchName: 'main', force: false }, expect.anything())
   })
 
-  it('opens the options when no remote can be chosen', async () => {
-    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'a', sanitizedUrl: '/a.git' }, { name: 'b', sanitizedUrl: '/b.git' }] })
+  it('fetches every remote when several exist and none is origin or remembered', async () => {
+    const remoteNames = ['a', 'b']
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: remoteNames.map(name => ({ name, sanitizedUrl: `/${name}.git` })) })
+    mockRepositoryCommandOptions(commands)
+    const { wrapper } = setup()
+    await wrapper.get('[data-ui="repo.command.fetch"]').trigger('click')
+    await flushPromises()
+    expect(commands.fetchRemote.mock.calls.map(call => call[1].remoteName)).toEqual(remoteNames)
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+  })
+
+  it('pushes to every remote when several exist and none is origin or remembered', async () => {
+    const remoteNames = ['a', 'b']
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: remoteNames.map(name => ({ name, sanitizedUrl: `/${name}.git` })) })
+    mockRepositoryCommandOptions(commands)
+    const { wrapper } = setup()
+    await wrapper.get('[data-ui="repo.command.push"]').trigger('click')
+    await flushPromises()
+    expect(commands.pushBranch.mock.calls.map(call => call[1].remoteName)).toEqual(remoteNames)
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+  })
+
+  it('stops at the first failing remote', async () => {
+    const remoteNames = ['a', 'b']
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: remoteNames.map(name => ({ name, sanitizedUrl: `/${name}.git` })) })
+    commands.fetchRemote.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'unreachable' } })
+    mockRepositoryCommandOptions(commands)
+    const { wrapper } = setup()
+    await wrapper.get('[data-ui="repo.command.fetch"]').trigger('click')
+    await flushPromises()
+    expect(commands.fetchRemote).toHaveBeenCalledOnce()
+  })
+
+  it('opens the options when the repository has no remote', async () => {
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
     mockRepositoryCommandOptions(commands)
     const { wrapper } = setup()
     await wrapper.get('[data-ui="repo.command.fetch"]').trigger('click')

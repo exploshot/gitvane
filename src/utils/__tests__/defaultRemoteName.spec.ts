@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 
 import { REPOSITORY_DEFAULT_REMOTE } from '@/constants/repositoryCommands'
-import { defaultRemoteName } from '@/utils/defaultRemoteName'
+import { defaultRemoteName, defaultRemoteTargets } from '@/utils/defaultRemoteName'
 
 const remote = (name: string) => ({ name, sanitizedUrl: `/${name}.git` })
 
@@ -23,4 +23,16 @@ it('returns null when several remotes exist and none is origin or remembered', (
 
 it('returns null without remotes', () => {
   expect(defaultRemoteName([], 'origin')).toBeNull()
+})
+
+it('targets every remote when several exist and none is origin or remembered', () => {
+  expect(defaultRemoteTargets([remote('a'), remote('b')], null)).toEqual(['a', 'b'])
+})
+
+it('targets only the chosen remote when one can be chosen', () => {
+  expect(defaultRemoteTargets([remote(REPOSITORY_DEFAULT_REMOTE), remote('b')], null)).toEqual([REPOSITORY_DEFAULT_REMOTE])
+})
+
+it('targets nothing without remotes', () => {
+  expect(defaultRemoteTargets([], null)).toEqual([])
 })

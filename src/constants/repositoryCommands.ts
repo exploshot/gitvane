@@ -9,6 +9,7 @@ export const REPOSITORY_COMMAND_MESSAGE_IDENTITY = {
   pull: (path: string, status: PullStatus) => `repository-command:${path}:pull:${status}`,
   invalid: (path: string) => `repository-command:${path}:invalid`,
   refreshFailed: (path: string) => `repository-command:${path}:refresh-failed`,
+  remotesUnavailable: (path: string) => `repository-command:${path}:remotes-unavailable`,
   completed: (path: string) => `repository-command:${path}:completed`,
   branch: (path: string, operation: 'create' | 'delete') => `repository-command:${path}:branch:${operation}`,
 } as const
@@ -36,6 +37,7 @@ export const REPOSITORY_SPLIT_COMMAND_ICONS = {
 export const REMEMBERED_RUN = { ran: 'ran', failed: 'failed', needsOptions: 'needsOptions' } as const
 export type RememberedRun = typeof REMEMBERED_RUN[keyof typeof REMEMBERED_RUN]
 export const REPOSITORY_DEFAULT_REMOTE = 'origin'
+export const REPOSITORY_REMOTES_FAILURE_KIND = 'repository-remotes'
 export const REPOSITORY_COMMAND_OPTIONS_TASK_IDENTITY = {
   read: 'repository-command-options-read',
   write: 'repository-command-options-write',

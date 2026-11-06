@@ -3,7 +3,7 @@ import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, retryTransientRead } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
-import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMPLETION_COPY as completionCopy, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMPLETION_COPY as completionCopy, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_REMOTES_FAILURE_KIND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { isPushOutcome, pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
@@ -21,7 +21,7 @@ import { commitCompletionText, fetchCompletionText, pushCompletionText } from '@
 import { FULL_OID_PATTERN } from '@/constants/oid'
 import { REMEMBERED_RUN } from '@/constants/repositoryCommands'
 import type { RememberedCommandKind, RememberedRun } from '@/constants/repositoryCommands'
-import { defaultRemoteName } from '@/utils/defaultRemoteName'
+import { defaultRemoteTargets } from '@/utils/defaultRemoteName'
 
 const FETCH_JOB_PREFIX = 'fetch:'
 const PUSH_JOB_PREFIX = 'push:'
@@ -156,13 +156,13 @@ export function useRepositoryCommands() {
     if (path === null) return
     const requestEpoch = epoch
     const request = ++remoteRequest
-    remotesCancelled.value = false; remotesLoading.value = true; remotesLoaded.value = false; error.value = null
+    remotesCancelled.value = false; remotesLoading.value = true; remotesLoaded.value = false; error.value = null; errorCode.value = null
     try {
       const result = await retryTransientRead(() => commands.listRemotes(path))
       if (requestEpoch !== epoch || request !== remoteRequest) return
       if (result.status === 'error') {
         if (isJobSuperseded(result.error)) { remotesCancelled.value = true; return }
-        error.value = result.error.message; return
+        error.value = result.error.message; errorCode.value = result.error.code; return
       }
       if (!Array.isArray(result.data) || !result.data.every(item => record(item) && typeof item.name === 'string' && typeof item.sanitizedUrl === 'string')) {
         error.value = copy.invalid; return
@@ -172,7 +172,7 @@ export function useRepositoryCommands() {
     } catch (reason: unknown) {
       if (requestEpoch === epoch && request === remoteRequest) {
         if (isJobSuperseded(reason)) remotesCancelled.value = true
-        else error.value = errorMessage(reason, copy.error)
+        else { error.value = errorMessage(reason, copy.error); errorCode.value = ipcErrorCode(reason) ?? null }
       }
     } finally { if (requestEpoch === epoch && request === remoteRequest) remotesLoading.value = false }
   }
@@ -310,13 +310,29 @@ export function useRepositoryCommands() {
       if (repository.currentBranch === undefined) return REMEMBERED_RUN.needsOptions
       return await pull(saved.pullPolicy) ? REMEMBERED_RUN.ran : REMEMBERED_RUN.failed
     }
+    const path = repository.repoPath
+    if (path === null) return REMEMBERED_RUN.failed
     if (!remotesLoaded.value) await loadRemotes()
-    if (requestEpoch !== epoch || !remotesLoaded.value) return REMEMBERED_RUN.failed
-    const remote = defaultRemoteName(remotes.value, kind === 'fetch' ? saved.fetchRemote : saved.pushRemote)
-    if (remote === null) return REMEMBERED_RUN.needsOptions
-    if (kind === 'fetch') return await fetch(remote, saved.fetchPrune, saved.fetchTags) ? REMEMBERED_RUN.ran : REMEMBERED_RUN.failed
-    if (repository.currentBranch === undefined) return REMEMBERED_RUN.needsOptions
-    return await push(remote) ? REMEMBERED_RUN.ran : REMEMBERED_RUN.failed
+    if (requestEpoch !== epoch) return REMEMBERED_RUN.failed
+    if (!remotesLoaded.value) {
+      if (!remotesCancelled.value && error.value !== null) reportRemotesUnavailable(path)
+      return REMEMBERED_RUN.failed
+    }
+    messages.dismissKey(REPOSITORY_COMMAND_MESSAGE_IDENTITY.remotesUnavailable(path))
+    const targets = defaultRemoteTargets(remotes.value, kind === 'fetch' ? saved.fetchRemote : saved.pushRemote)
+    if (targets.length === 0) return REMEMBERED_RUN.needsOptions
+    if (kind === 'push' && repository.currentBranch === undefined) return REMEMBERED_RUN.needsOptions
+    for (const remote of targets) {
+      const succeeded = kind === 'fetch' ? await fetch(remote, saved.fetchPrune, saved.fetchTags) : await push(remote)
+      if (!succeeded) return REMEMBERED_RUN.failed
+    }
+    return REMEMBERED_RUN.ran
+  }
+  function reportRemotesUnavailable(path: string): void {
+    messages.add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.remotesUnavailable(path), severity: 'error',
+      source: copy.error, text: error.value ?? copy.error,
+      failure: { kind: REPOSITORY_REMOTES_FAILURE_KIND, code: errorCode.value ?? undefined, repository: path } })
+    error.value = null; errorCode.value = null
   }
   return { loadOptions, rememberOptions, runRemembered, pending, busy, error, errorCode, notice, remotes, remotesLoading, remotesLoaded, remotesCancelled, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, canCommitStaged, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

@@ -98,6 +98,7 @@ mod secure_fs_tests;
 mod sql;
 #[cfg(feature = "test-support")]
 pub use sql::OverBudgetJob;
+pub use sql::READER_SLOT_POISONED;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
 };

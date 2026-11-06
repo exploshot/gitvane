@@ -356,6 +356,7 @@ describe('GcPullRequestsView', () => {
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
     expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length + 2)
     expect(wrapper.get('[data-ui="pr-inbox.saved-filters"]').element.tagName).toBe('SELECT')
+    expect(wrapper.get('[data-ui="pr-inbox.saved-filters"]').element.parentElement?.getAttribute('role')).toBe('combobox')
     expect(wrapper.find('[data-ui="programme.approval"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="pr-inbox.filters-toggle"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Repository path')

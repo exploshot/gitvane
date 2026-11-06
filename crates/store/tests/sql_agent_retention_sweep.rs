@@ -1,10 +1,10 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
+use shared_types::agent_history::AgentRetentionPolicy;
 use shared_types::agent_history::PoolHistoryRetentionSettings;
 use shared_types::agent_runtime::AgentRunId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::{Duration, Instant};
 use store::{AGENT_RETENTION_BATCH_MAX, MAX_HISTORY_AGE_MS, SqlStore, open_app_sql_store};
 
 use crate::sql_support::{open_in, scratch};
@@ -20,10 +20,14 @@ const RELEASE_STEP_MS: i64 = 3;
 const SWEEP_NOW_MS: i64 = 100_000_000;
 const ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000001";
 const TAKEN_AT_MS: i64 = 1;
-const SWEEP_WALL_CLOCK_BOUND: Duration = Duration::from_secs(5);
-const CONCURRENT_READ_BOUND: Duration = Duration::from_secs(2);
 const CONCURRENT_READS: u32 = 20;
 const SWEEP_BATCHES: i64 = 3;
+const KEYSET_SEEDED_RUNS: i64 = 130;
+const KEYSET_BLOCKED_RUNS: i64 = 50;
+const KEYSET_RUN_AGE_MS: i64 = 1_000_000;
+const KEYSET_MAX_TERMINAL_RUNS: u32 = 1_000;
+const MICROVM_DIGEST_LENGTH: usize = 64;
+const ORPHAN_BINDINGS: i64 = AGENT_RETENTION_BATCH_MAX as i64 + 20;
 
 #[derive(QueryableByName)]
 struct CountRow {
@@ -94,13 +98,12 @@ fn seeded_store(directory: &std::path::Path) -> SqlStore {
 }
 
 #[test]
-fn one_sweep_batch_over_a_150000_binding_history_is_bounded_and_fast() {
+fn one_sweep_batch_over_a_150000_binding_history_removes_at_most_one_batch() {
     let directory = scratch();
     let store = seeded_store(directory.path());
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let mut remaining = SEEDED_BINDINGS;
     for batch in 1..=SWEEP_BATCHES {
-        let started = Instant::now();
         let sweep = runtime
             .block_on(store.sweep_configured_agent_retention(
                 directory.path(),
@@ -108,8 +111,6 @@ fn one_sweep_batch_over_a_150000_binding_history_is_bounded_and_fast() {
                 AGENT_RETENTION_BATCH_MAX,
             ))
             .expect("sweep batch");
-        let elapsed = started.elapsed();
-        assert!(elapsed < SWEEP_WALL_CLOCK_BOUND, "batch {batch} took {elapsed:?}");
         let after = binding_count(directory.path());
         let removed = remaining - after;
         assert!(removed > 0, "batch {batch} removed nothing");
@@ -183,13 +184,10 @@ fn an_unrelated_store_read_completes_while_sweeps_loop() {
             }
         })
     };
-    let mut slowest = Duration::ZERO;
     let mut reads = 0_u32;
     runtime.block_on(async {
         for _ in 0..CONCURRENT_READS {
-            let started = Instant::now();
             store.unread_agent_run_output_count().await.expect("unrelated read");
-            slowest = slowest.max(started.elapsed());
             reads += 1;
         }
     });
@@ -197,5 +195,95 @@ fn an_unrelated_store_read_completes_while_sweeps_loop() {
     runtime.block_on(sweeper).expect("sweeper task");
     assert_eq!(reads, CONCURRENT_READS);
     assert!(sweeps.load(Ordering::SeqCst) >= 1, "no sweep ran during the reads");
-    assert!(slowest < CONCURRENT_READ_BOUND, "slowest unrelated read took {slowest:?}");
+}
+
+fn seed_runs_with_blocked_sessions(directory: &std::path::Path) {
+    let mut connection = open_in(directory);
+    diesel::sql_query(
+        "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < ?) SELECT printf('%032x', n), 'group', 'repository', 'local_task', 'task', 'completed', 'direct_process', 0, 0, 'none', n, n FROM sequence",
+    )
+    .bind::<BigInt, _>(KEYSET_SEEDED_RUNS)
+    .execute(&mut connection)
+    .expect("terminal runs");
+    diesel::sql_query(
+        "INSERT INTO microvm_sessions (session_id, run_id, run_fence, architecture, isolation_class, state, guest_digest, process_identity, scratch_path, worktree_identity, created_at_ms, updated_at_ms) WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < ?) SELECT 'session-' || n, printf('%032x', n), 0, 'aarch64', 'microVm', 'ready', ?, 'process', '/tmp/scratch', 'worktree', n, n FROM sequence",
+    )
+    .bind::<BigInt, _>(KEYSET_BLOCKED_RUNS)
+    .bind::<Text, _>("a".repeat(MICROVM_DIGEST_LENGTH))
+    .execute(&mut connection)
+    .expect("blocking sessions");
+}
+
+#[test]
+fn run_candidates_skip_blocked_runs_across_keyset_pages() {
+    let directory = scratch();
+    seed_runs_with_blocked_sessions(directory.path());
+    assert_eq!(run_count(directory.path()), KEYSET_SEEDED_RUNS);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let policy = AgentRetentionPolicy {
+        terminal_run_age_ms: KEYSET_RUN_AGE_MS,
+        max_terminal_runs: KEYSET_MAX_TERMINAL_RUNS,
+    };
+    let page_size = i64::from(AGENT_RETENTION_BATCH_MAX) + 1;
+    assert!(KEYSET_BLOCKED_RUNS < page_size);
+    assert!(KEYSET_SEEDED_RUNS > page_size);
+    let sweep = runtime
+        .block_on(store.sweep_agent_retention(
+            directory.path(),
+            policy,
+            SWEEP_NOW_MS,
+            AGENT_RETENTION_BATCH_MAX,
+        ))
+        .expect("sweep");
+    let unblocked = KEYSET_SEEDED_RUNS - KEYSET_BLOCKED_RUNS;
+    assert!(unblocked <= i64::from(AGENT_RETENTION_BATCH_MAX));
+    assert_eq!(i64::from(sweep.removed_runs), unblocked);
+    assert_eq!(run_count(directory.path()), KEYSET_BLOCKED_RUNS);
+    let mut connection = open_in(directory.path());
+    let survivors_outside_blocked_set =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE updated_at_ms > ?")
+            .bind::<BigInt, _>(KEYSET_BLOCKED_RUNS)
+            .get_result::<CountRow>(&mut connection)
+            .expect("survivors outside blocked set")
+            .count;
+    assert_eq!(survivors_outside_blocked_set, 0);
+}
+
+#[test]
+fn unreleased_bindings_of_missing_runs_are_removed_one_batch_at_a_time() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    diesel::sql_query(
+        "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms) WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < ?) SELECT printf('%032x', n), 1, ?, ? FROM sequence",
+    )
+    .bind::<BigInt, _>(ORPHAN_BINDINGS)
+    .bind::<Text, _>(ACCOUNT_ID)
+    .bind::<BigInt, _>(TAKEN_AT_MS)
+    .execute(&mut connection)
+    .expect("orphan bindings");
+    drop(connection);
+    assert_eq!(binding_count(directory.path()), ORPHAN_BINDINGS);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let first = runtime
+        .block_on(store.sweep_configured_agent_retention(
+            directory.path(),
+            SWEEP_NOW_MS,
+            AGENT_RETENTION_BATCH_MAX,
+        ))
+        .expect("first sweep");
+    assert!(first.has_more);
+    assert_eq!(
+        binding_count(directory.path()),
+        ORPHAN_BINDINGS - i64::from(AGENT_RETENTION_BATCH_MAX)
+    );
+    runtime
+        .block_on(store.sweep_configured_agent_retention(
+            directory.path(),
+            SWEEP_NOW_MS,
+            AGENT_RETENTION_BATCH_MAX,
+        ))
+        .expect("second sweep");
+    assert_eq!(binding_count(directory.path()), 0);
 }

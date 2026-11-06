@@ -31,21 +31,34 @@ fn second_repository() -> RepositoryRecord {
     }
 }
 
-async fn read_until_stopped(
-    sql_store: Arc<SqlStore>,
-    stop: Arc<AtomicBool>,
-    completed: Arc<AtomicUsize>,
-) -> Vec<Result<usize>> {
+struct ReaderProbe {
+    stop: AtomicBool,
+    restored: AtomicBool,
+    completed: AtomicUsize,
+    completed_after_restore: AtomicUsize,
+}
+
+struct ReadOutcome {
+    started_after_restore: bool,
+    rows: Result<usize>,
+}
+
+async fn read_until_stopped(sql_store: Arc<SqlStore>, probe: Arc<ReaderProbe>) -> Vec<ReadOutcome> {
     let mut outcomes = Vec::new();
-    while !stop.load(Ordering::SeqCst) {
-        outcomes.push(sql_store.list_repositories().await.map(|rows| rows.len()));
-        completed.fetch_add(1, Ordering::SeqCst);
+    while !probe.stop.load(Ordering::SeqCst) {
+        let started_after_restore = probe.restored.load(Ordering::SeqCst);
+        let rows = sql_store.list_repositories().await.map(|rows| rows.len());
+        if started_after_restore {
+            probe.completed_after_restore.fetch_add(1, Ordering::SeqCst);
+        }
+        probe.completed.fetch_add(1, Ordering::SeqCst);
+        outcomes.push(ReadOutcome { started_after_restore, rows });
     }
     outcomes
 }
 
-async fn wait_for_completed_reads(completed: &AtomicUsize, target: usize) {
-    while completed.load(Ordering::SeqCst) < target {
+async fn wait_for_count(counter: &AtomicUsize, target: usize) {
+    while counter.load(Ordering::SeqCst) < target {
         tokio::task::yield_now().await;
     }
 }
@@ -82,35 +95,41 @@ async fn a_restore_under_concurrent_reads_serves_the_restored_rows_without_reade
     sql_store.backup_to(backup_path.clone()).await.expect("backup taken");
     sql_store.upsert_repository(second_repository()).await.expect("second repository written");
 
-    let stop = Arc::new(AtomicBool::new(false));
-    let completed = Arc::new(AtomicUsize::new(0));
+    let probe = Arc::new(ReaderProbe {
+        stop: AtomicBool::new(false),
+        restored: AtomicBool::new(false),
+        completed: AtomicUsize::new(0),
+        completed_after_restore: AtomicUsize::new(0),
+    });
     let readers: Vec<_> = (0..CONCURRENT_READERS)
-        .map(|_| {
-            tokio::spawn(read_until_stopped(
-                Arc::clone(&sql_store),
-                Arc::clone(&stop),
-                Arc::clone(&completed),
-            ))
-        })
+        .map(|_| tokio::spawn(read_until_stopped(Arc::clone(&sql_store), Arc::clone(&probe))))
         .collect();
-    wait_for_completed_reads(&completed, CONCURRENT_READERS).await;
+    wait_for_count(&probe.completed, CONCURRENT_READERS).await;
 
     sql_store.restore_from(backup_path).await.expect("backup restored");
-    let completed_at_restore = completed.load(Ordering::SeqCst);
-    wait_for_completed_reads(&completed, completed_at_restore + CONCURRENT_READERS).await;
-    stop.store(true, Ordering::SeqCst);
+    probe.restored.store(true, Ordering::SeqCst);
+    wait_for_count(&probe.completed_after_restore, CONCURRENT_READERS).await;
+    probe.stop.store(true, Ordering::SeqCst);
 
     let mut outcomes = Vec::new();
     for reader in readers {
         outcomes.extend(reader.await.expect("reader task joined"));
     }
-    assert_eq!(outcomes.len(), completed.load(Ordering::SeqCst));
-    assert!(outcomes.len() >= completed_at_restore + CONCURRENT_READERS);
-    let failures: Vec<_> = outcomes.iter().filter_map(|outcome| outcome.as_ref().err()).collect();
+    assert_eq!(outcomes.len(), probe.completed.load(Ordering::SeqCst));
+    let failures: Vec<_> =
+        outcomes.iter().filter_map(|outcome| outcome.rows.as_ref().err()).collect();
     assert!(failures.is_empty(), "readers failed during the restore: {failures:?}");
-    for outcome in &outcomes {
-        let row_count = outcome.as_ref().copied().expect("reader outcome");
-        assert!(row_count == ROWS_BEFORE_BACKUP || row_count == ROWS_AFTER_MUTATION);
+    let after_restore: Vec<usize> = outcomes
+        .iter()
+        .filter(|outcome| outcome.started_after_restore)
+        .map(|outcome| outcome.rows.as_ref().copied().expect("reader outcome"))
+        .collect();
+    assert_eq!(after_restore.len(), probe.completed_after_restore.load(Ordering::SeqCst));
+    assert!(after_restore.len() >= CONCURRENT_READERS);
+    assert!(after_restore.iter().all(|rows| *rows == ROWS_BEFORE_BACKUP), "{after_restore:?}");
+    for outcome in outcomes.iter().filter(|outcome| !outcome.started_after_restore) {
+        let rows = outcome.rows.as_ref().copied().expect("reader outcome");
+        assert!(rows == ROWS_BEFORE_BACKUP || rows == ROWS_AFTER_MUTATION);
     }
 
     let survivors = sql_store.list_repositories().await.expect("repository listing");

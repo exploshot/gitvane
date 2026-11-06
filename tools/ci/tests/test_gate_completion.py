@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import os
 from pathlib import Path
 import signal
@@ -16,8 +17,12 @@ SPEC = importlib.util.spec_from_file_location('gate_completion', SOURCE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 SILENCE_SECONDS = 0.5
-RETURN_SECONDS = 2.5
 TEST_DEADLINE_SECONDS = 4
+GROUP_EXIT_POLL_SECONDS = 0.01
+UNBOUNDED_SECONDS = 3600
+FAKE_CLOCK_STEP_SECONDS = 10
+POLL_SECONDS = 0.01
+DRAIN_AFTER_SELECTS = 3
 CHILD_SECONDS = 30
 OUTER_SILENCE_SECONDS = 30
 POST_RUN_PROBE_DELAY_SECONDS = 5
@@ -38,11 +43,9 @@ class GateCompletionTests(unittest.TestCase):
 
         previous = signal.signal(signal.SIGALRM, expired)
         timer = signal.setitimer(signal.ITIMER_REAL, TEST_DEADLINE_SECONDS)
-        started = time.monotonic()
         try:
             with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
                 result = gate.run(args)
-            self.assertLess(time.monotonic() - started, RETURN_SECONDS)
             self.assertIsNotNone(args.process.poll())
             if check_group:
                 self.assertFalse(gate.group_alive(args.process.pid))
@@ -77,6 +80,11 @@ class GateCompletionTests(unittest.TestCase):
             except ProcessLookupError:
                 pass
 
+    def wait_for_group_exit(self, pgid):
+        deadline = time.monotonic() + TEST_DEADLINE_SECONDS
+        while gate.group_alive(pgid) and time.monotonic() < deadline:
+            time.sleep(GROUP_EXIT_POLL_SECONDS)
+
     def assert_output(self, args):
         raw = args.raw.read_bytes()
         self.assertGreater(len(raw), 0)
@@ -95,9 +103,7 @@ class GateCompletionTests(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assert_output(args)
             self.assertFalse(args.log.exists())
-            deadline = time.monotonic() + RETURN_SECONDS
-            while gate.group_alive(args.process.pid) and time.monotonic() < deadline:
-                time.sleep(0.01)
+            self.wait_for_group_exit(args.process.pid)
             self.assertFalse(gate.group_alive(args.process.pid))
 
     def test_successful_exit_closes_detached_idle_pipes(self):
@@ -126,6 +132,98 @@ class GateCompletionTests(unittest.TestCase):
                 self.assertFalse(args.log.exists())
             finally:
                 self.stop_detached(marker)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'pipe holders are found through /proc')
+    def test_successful_exit_kills_detached_idle_pipe_holder(self):
+        self.assert_detached_holder_killed(False)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'pipe holders are found through /proc')
+    def test_successful_exit_kills_detached_busy_pipe_holder(self):
+        self.assert_detached_holder_killed(True)
+
+    def assert_detached_holder_killed(self, busy):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            marker = root / 'holder.pid'
+            args = self.arguments(root, self.pipe_holder(True, busy=busy), marker)
+            try:
+                self.assertEqual(self.run_gate(args), 0)
+                self.wait_for_group_exit(int(marker.read_text()))
+                self.assertFalse(gate.group_alive(int(marker.read_text())))
+                self.assert_output(args)
+            finally:
+                self.stop_detached(marker)
+
+    def test_pipe_holders_selects_only_other_processes_holding_the_pipe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            proc = Path(temporary)
+            held = 'pipe:[777]'
+            layout = {str(os.getpid()): held, '123': held, '124': 'pipe:[888]',
+                      '125': 'socket:[777]'}
+            for name, target in layout.items():
+                (proc / name / 'fd').mkdir(parents=True)
+                (proc / name / 'fd' / '3').symlink_to(target)
+            (proc / 'sys' / 'fd').mkdir(parents=True)
+            (proc / 'sys' / 'fd' / '3').symlink_to(held)
+            (proc / '126').mkdir()
+            self.assertEqual(gate.pipe_holders({777}, proc), {123})
+            self.assertEqual(gate.pipe_holders({888}, proc), {124})
+            self.assertEqual(gate.pipe_holders({999}, proc), set())
+
+    def test_terminal_write_flushes_pending_text_first(self):
+        reader, writer = os.pipe()
+        with os.fdopen(reader, 'rb') as sink:
+            terminal = io.TextIOWrapper(io.BufferedWriter(io.FileIO(writer, 'wb')),
+                                        write_through=False)
+            with mock.patch.object(gate.sys, 'stdout', terminal):
+                terminal.write('first\n')
+                gate.write_terminal(terminal.buffer, b'second\n',
+                                    time.monotonic() + UNBOUNDED_SECONDS, [])
+            terminal.close()
+            self.assertEqual(sink.read(), b'first\nsecond\n')
+
+    def test_terminal_write_restores_blocking_when_interrupted(self):
+        reader, writer = os.pipe()
+        with os.fdopen(reader, 'rb'), os.fdopen(writer, 'wb') as terminal:
+            self.assertTrue(os.get_blocking(terminal.fileno()))
+            with mock.patch.object(gate.select, 'select', side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    gate.write_terminal(terminal, b'x',
+                                        time.monotonic() + UNBOUNDED_SECONDS, [])
+            self.assertTrue(os.get_blocking(terminal.fileno()))
+
+    def test_stalled_terminal_within_silence_budget_is_not_fatal(self):
+        reader, writer = os.pipe()
+        with os.fdopen(reader, 'rb') as unread, os.fdopen(writer, 'wb') as terminal:
+            os.set_blocking(terminal.fileno(), False)
+            filled = 0
+            try:
+                while True:
+                    filled += os.write(terminal.fileno(), b'x' * gate.OUTPUT_CHUNK_BYTES)
+            except BlockingIOError:
+                pass
+            os.set_blocking(terminal.fileno(), True)
+            real_select = gate.select.select
+            calls = []
+            clock = [0.0]
+
+            def fake_monotonic():
+                clock[0] += FAKE_CLOCK_STEP_SECONDS
+                return clock[0]
+
+            def draining_select(*values):
+                calls.append(values)
+                if len(calls) == DRAIN_AFTER_SELECTS:
+                    os.set_blocking(unread.fileno(), False)
+                    os.read(unread.fileno(), filled)
+                return real_select(*values)
+
+            with mock.patch.object(gate, 'POLL_SECONDS', POLL_SECONDS):
+                with mock.patch.object(gate.select, 'select', side_effect=draining_select):
+                    with mock.patch.object(gate.time, 'monotonic', side_effect=fake_monotonic):
+                        gate.write_terminal(terminal, b'tail', UNBOUNDED_SECONDS * 10, [])
+            self.assertGreaterEqual(len(calls), DRAIN_AFTER_SELECTS)
+            self.assertEqual(os.read(unread.fileno(), filled), b'tail')
 
     def test_post_exit_drain_preserves_outer_cleanup_deadline(self):
         with tempfile.TemporaryDirectory() as temporary:

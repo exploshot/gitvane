@@ -3,7 +3,7 @@ import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcFlowYamlEditor from '@/components/molecules/GcFlowYamlEditor.vue'
@@ -70,6 +70,7 @@ const editorOptions = [
 <style scoped>
 .flow-yaml-main { display: flex; flex: 1; flex-direction: column; gap: var(--gc-size-8); min-height: 0; padding: var(--gc-size-12); }
 label { display: grid; gap: var(--gc-size-4); margin: var(--gc-size-12) 0; color: var(--gc-tx2); font-size: var(--gc-size-12); }
-label :is(input, select) { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
+label input { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
+label [role="combobox"] { width: 100%; background: var(--gc-panel); }
 .flow-limits { margin-top: var(--gc-size-24); border-top: var(--gc-size-1) solid var(--gc-bd); }
 </style>

@@ -19,6 +19,7 @@ const FEATURE: &str = "refs/heads/feature";
 const ALTERNATE: &str = "refs/heads/alternate";
 const FILE: &str = "file.txt";
 const INTEGRATION_REFLOG: &str = "gitvane: branch integration";
+const LEGACY_INTEGRATION_REFLOG: &str = "GitVane branch integration [NGG-366]";
 const PULL_REBASE_REFLOG: &str = "pull --rebase (finish): refs/heads/feature onto main";
 const TICKET_ID_MARKER: &str = "NGG-";
 const OTHER: &str = "other.txt";
@@ -1358,6 +1359,31 @@ fn undo_requires_latest_integration_reflog_entry() {
         stale,
         Err(Error::BranchIntegration { reason: BranchIntegrationRejection::Stale { .. } })
     ));
+}
+
+#[test]
+fn undo_recognises_integration_recorded_with_the_legacy_reflog_message() {
+    let fixture = Fixture::new();
+    fixture
+        .repository
+        .reference_matching(MAIN, fixture.feature, true, fixture.base, LEGACY_INTEGRATION_REFLOG)
+        .expect("legacy integration entry");
+    checkout(&fixture.repository);
+    assert_eq!(
+        reflog_messages(&fixture.repository, MAIN)[0],
+        LEGACY_INTEGRATION_REFLOG,
+        "legacy entry is the latest reflog entry"
+    );
+    let undone = git_engine::undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    )
+    .expect("undo legacy integration");
+    assert!(matches!(undone, BranchIntegrationOutcome::Undone { .. }));
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.base);
+    assert_eq!(fs::read_to_string(fixture.path.join(FILE)).expect("restored file"), BASE_CONTENT);
 }
 
 #[test]

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcRadio from '@/components/atoms/GcRadio.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcToggle from '@/components/atoms/GcToggle.vue'
@@ -54,11 +54,13 @@ describe('Settings control atoms', () => {
     const wrapper = mount(GcSelect, { props: { modelValue: 'day', label: 'Reclaim worktree', options, variant: 'settings' } })
     expect(wrapper.findAll('option')).toHaveLength(options.length)
     expect(wrapper.findAll('option').length).toBeGreaterThan(0)
+    expect(wrapper.attributes('role')).toBe('combobox')
     expect(wrapper.attributes('aria-label')).toBe('Reclaim worktree')
-    await wrapper.setValue('week')
+    await wrapper.get('select').setValue('week')
     expect(wrapper.emitted('update:modelValue')).toEqual([['week']])
     await wrapper.setProps({ disabled: true })
-    expect((wrapper.element as HTMLSelectElement).disabled).toBe(true)
+    expect(wrapper.attributes('aria-disabled')).toBe('true')
+    expect((wrapper.get('select').element as HTMLSelectElement).disabled).toBe(true)
   })
 
   it('owns the raised and sunken control frames', () => {

@@ -10,7 +10,7 @@ import { BRANCH_HEALTH_COPY as copy, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_D
 import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'

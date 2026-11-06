@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcProgrammeApprovalSummary from '@/components/molecules/GcProgrammeApprovalSummary.vue'

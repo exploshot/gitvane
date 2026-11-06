@@ -1,6 +1,6 @@
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import type { FlowExecution, IpcError, Programme, ProgrammeAnswerRequest, ProgrammeApprovalReceipt, ProgrammeAskRequest, ProgrammeBuildWindow, ProgrammePrApprovalState, ProgrammeQueuedBuild, ProgrammeSnapshot, ProgrammeSuggestionResolutionRequest, ProviderPrIdentity, Result } from '@/types/generated/bindings'
+import type { FlowExecution, IpcError, ProgrammeAnswerRequest, ProgrammeApprovalReceipt, ProgrammeAskRequest, ProgrammeBuildWindow, ProgrammePrApprovalState, ProgrammeQueuedBuild, ProgrammeSnapshot, ProgrammeSuggestionResolutionRequest, ProviderPrIdentity, Result } from '@/types/generated/bindings'
 
 export class ProgrammeApiError extends IpcApiError {}
 
@@ -17,10 +17,6 @@ export async function startProgrammeBuild(programmeId: string, prKey: string, re
   targetBranch: string, flowId: string | null): Promise<FlowExecution> {
   return unwrapIpc(await commands.programmeStartReadyBuild(programmeId, prKey, repositoryPath,
     targetBranch, flowId), ProgrammeApiError)
-}
-
-export async function listProgrammes(): Promise<Programme[]> {
-  return unwrapIpc(await commands.programmeList(), ProgrammeApiError)
 }
 
 export async function showProgramme(programmeId: string): Promise<ProgrammeSnapshot> {

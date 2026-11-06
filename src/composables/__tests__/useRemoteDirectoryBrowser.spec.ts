@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
+import { useMessagesStore } from '@/stores/messages'
 import { REMOTE_DIRECTORY_CACHE_LIMIT, useRemoteDirectoryBrowser } from '@/composables/useRemoteDirectoryBrowser'
 
 const mockCommands = vi.hoisted(() => ({ listRemoteDirectory: vi.fn() }))
@@ -164,5 +165,32 @@ describe('useRemoteDirectoryBrowser', () => {
     expect(browser.state.value).toBe('error')
     expect(browser.errorMessage.value).toBe('new host unavailable')
     expect(browser.errorCode.value).toBe('ipc')
+  })
+
+  it('withdraws a settled failure message when the browser resets for a changed path', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_directory', message: '/home/ada/project does not exist' },
+    })
+    const browser = useRemoteDirectoryBrowser()
+    await browser.list(COORDS, '/home/ada/project')
+    const messages = useMessagesStore()
+    expect(messages.items.filter(item => item.severity === 'error')).toHaveLength(1)
+
+    browser.reset()
+
+    expect(messages.items.filter(item => item.severity === 'error')).toHaveLength(0)
+  })
+
+  it('names the requested path in the failure it publishes and drops it when a newer path is listed', async () => {
+    mockCommands.listRemoteDirectory.mockImplementation(async (request: { path: string }) => ({
+      status: 'error', error: { code: 'remote_directory', message: `${request.path} does not exist` },
+    }))
+    const browser = useRemoteDirectoryBrowser()
+    const messages = useMessagesStore()
+    await browser.list(COORDS, '/home/ada/project')
+    await browser.list(COORDS, '/home/ada/projects')
+
+    expect(messages.items.filter(item => item.severity === 'error').map(item => item.text))
+      .toEqual(['/home/ada/projects does not exist'])
   })
 })

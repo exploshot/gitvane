@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { emitRepositoryPalette } from '@/composables/repositoryPaletteEvents'
-import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMPLETION_COPY } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
@@ -121,7 +121,7 @@ describe('repository command panels', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    const published = useMessagesStore().items.filter(item => item.text === copy.completed)
+    const published = useMessagesStore().items.filter(item => item.text === REPOSITORY_COMPLETION_COPY.createdBranch('topic'))
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
   })

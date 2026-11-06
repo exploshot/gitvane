@@ -6,6 +6,7 @@ export const CREDENTIAL_WARNING_KEY = 'git-credential-warning'
 export const CREDENTIAL_WARNING_LISTENER_KEY = 'git-credential-warning:listener'
 export const CREDENTIAL_WARNING_MAX_LENGTH = 2_000
 export const CREDENTIAL_FOCUS_RETRY_FAILURE_KEY = 'credential-store:focus-retry'
+export const CREDENTIAL_BUSY_RETRY_MAX_ATTEMPTS = 12
 
 export const CREDENTIAL_STORE_UNAVAILABLE_CODE = 'credential_store_unavailable'
 export const CREDENTIAL_STORE_PENDING_CODE = TRANSIENT_ERROR_CODE.credentialStorePending
@@ -22,6 +23,7 @@ export const CREDENTIAL_STORE_COPY = {
   warningUnavailable: 'Git credential helper warnings are unavailable.',
   unavailable: 'Keychain access is waiting for approval.',
   busy: 'The keychain is responding slowly. Retrying automatically.',
+  busyExhausted: 'The keychain is still responding slowly. Automatic retries stopped. Retry saved accounts.',
   locked: 'Keychain access is locked. Unlock the keychain and retry.',
   denied: 'Keychain access was denied. Allow access and retry.',
   serviceMissing: 'No credential service is running. Start a Secret Service provider such as GNOME Keyring or KWallet, then reconnect.',

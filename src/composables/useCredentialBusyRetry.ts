@@ -1,11 +1,12 @@
 import { onScopeDispose, watch } from 'vue'
 
-import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
+import { CREDENTIAL_BUSY_RETRY_MAX_ATTEMPTS, CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import {
   REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
   REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER,
 } from '@/constants/savedPrViews'
 import { useBackgroundTasksStore, type BackgroundTaskId } from '@/stores/backgroundTasks'
+import { errorMessage, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 
 export function credentialBusyRetryDelayMs(attempt: number): number {
   return Math.min(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
@@ -19,23 +20,48 @@ export function useCredentialBusyRetry(busy: () => boolean, reload: () => void |
   let task: BackgroundTaskId | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let attempt = 0
+  let inFlight = false
+  let disposed = false
 
-  function stop(): void {
+  function clearTimer(): void {
     if (timer !== null) clearTimeout(timer)
     timer = null
+  }
+  function stop(): void {
+    clearTimer()
     if (task !== null) tasks.abandon(task)
     task = null
     attempt = 0
   }
+  function giveUp(message: string): void {
+    clearTimer()
+    const current = task
+    task = null
+    attempt = 0
+    if (current !== null) tasks.fail(current, message, null, true, undefined, true)
+  }
   function schedule(): void {
-    timer = setTimeout(() => {
-      timer = null
-      void Promise.resolve(reload()).finally(() => {
-        if (!busy()) return
-        attempt += 1
-        schedule()
-      })
-    }, credentialBusyRetryDelayMs(attempt))
+    if (disposed || inFlight || timer !== null) return
+    timer = setTimeout(() => { void run() }, credentialBusyRetryDelayMs(attempt))
+  }
+  async function run(): Promise<void> {
+    timer = null
+    inFlight = true
+    let failure: string | null = null
+    try {
+      await reload()
+    } catch (reason: unknown) {
+      if (!isNonFailureOperation(reason) && !isTransientBusy(reason)) {
+        failure = errorMessage(reason, CREDENTIAL_STORE_COPY.busyExhausted)
+      }
+    } finally {
+      inFlight = false
+    }
+    if (disposed || task === null || !busy()) return
+    if (failure !== null) { giveUp(failure); return }
+    attempt += 1
+    if (attempt >= CREDENTIAL_BUSY_RETRY_MAX_ATTEMPTS) { giveUp(CREDENTIAL_STORE_COPY.busyExhausted); return }
+    schedule()
   }
   const unwatch = watch(busy, active => {
     stop()
@@ -45,5 +71,5 @@ export function useCredentialBusyRetry(busy: () => boolean, reload: () => void |
     tasks.reveal(task)
     schedule()
   }, { immediate: true })
-  onScopeDispose(() => { unwatch(); stop() })
+  onScopeDispose(() => { disposed = true; unwatch(); stop() })
 }

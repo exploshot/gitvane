@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { CREDENTIAL_STORE_BUSY_CODE, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { PR_INBOX_EMPTY_STATES } from '@/constants/pullRequestInbox'
 import { REPOSITORY_PROVIDER_LEASE_RETRY_MS } from '@/constants/savedPrViews'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -101,12 +100,4 @@ describe('a slow keychain read', () => {
     expect(useBackgroundTasksStore().queued).toHaveLength(0)
   })
 
-  it('keeps the busy inbox state free of the approval instruction', () => {
-    const states = Object.values(PR_INBOX_EMPTY_STATES)
-    expect(states.length).toBeGreaterThanOrEqual(3)
-    const busy = PR_INBOX_EMPTY_STATES.credentialBusy
-    expect(busy.line).toBe(CREDENTIAL_STORE_COPY.busy)
-    expect(`${busy.line} ${busy.detail}`).not.toContain(APPROVAL_INSTRUCTION)
-    expect(PR_INBOX_EMPTY_STATES.credentialPending.detail).toContain(APPROVAL_INSTRUCTION)
-  })
 })

@@ -9,6 +9,7 @@ import { isRemoteRepositoryEvent, REMOTE_REFRESH_COPY } from '@/composables/remo
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const commands = vi.hoisted(() => ({
   getRepositoryChangeToken: vi.fn(), getCommitIndexStatus: vi.fn(), getRepositoryStatus: vi.fn(),
@@ -65,7 +66,7 @@ function setup() {
     connections: {
       [ENDPOINT]: {
         endpoint: ENDPOINT, host: 'box-96core', user: null, port: 22, path: '/home/ada/project', label: 'gitvane',
-        sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+        sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
       },
     },
   })

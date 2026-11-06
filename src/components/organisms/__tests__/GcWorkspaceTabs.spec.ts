@@ -28,6 +28,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
@@ -260,7 +261,7 @@ describe('GcWorkspaceTabs', () => {
     connections.connections[REMOTE_ENDPOINT] = {
       endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: null, port: 22, path: '/home/ada/project',
       label: REMOTE_LABEL, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     const localTab = workspace.tabs[0]
     if (localTab === undefined) throw new Error('Missing local tab fixture')

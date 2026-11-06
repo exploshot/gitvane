@@ -16,6 +16,7 @@ import { PRIMARY_POINTER_BUTTON } from '@/constants/windowChrome'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectionHealth, RemoteConnectionRecord } from '@/stores/remoteConnections'
 import type { RepositoryWorkspaceTab, ReviewWorkspaceTab } from '@/stores/workspace'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
 const HOST = 'box-96core'
@@ -31,7 +32,7 @@ const REVIEW_TAB: ReviewWorkspaceTab = {
 function record(health: RemoteConnectionHealth): RemoteConnectionRecord {
   return {
     endpoint: ENDPOINT, host: HOST, user: null, port: 22, path: '/home/ada/project', label: 'gitvane',
-    sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, health,
+    sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health,
   }
 }
 

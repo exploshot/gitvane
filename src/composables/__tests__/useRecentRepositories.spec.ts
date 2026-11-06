@@ -9,6 +9,7 @@ import { useToastStore } from '@/stores/toasts'
 import { remoteRecentRepositoryUri, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { transientRetryDelayMs } from '@/utils/ipcError'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
@@ -49,7 +50,7 @@ describe('useRecentRepositories', () => {
     const draft = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'project' }
     useRemoteConnectionsStore().connections[endpoint] = {
       ...draft, endpoint, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     const recent = useRecentRepositories()
     recent.recordRepository(endpoint, 1)
@@ -83,7 +84,7 @@ describe('useRecentRepositories', () => {
     loadRecentRepositories.mockResolvedValue({ status: 'ok', data: before })
     useRemoteConnectionsStore().connections[endpoint] = {
       ...draft, endpoint, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     const recent = useRecentRepositories()
     await recent.load()
@@ -107,7 +108,7 @@ describe('useRecentRepositories', () => {
     loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path: endpoint, openedAt: 1 }] })
     useRemoteConnectionsStore().connections[endpoint] = {
       ...draft, endpoint, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     const recent = useRecentRepositories()
     await recent.load()
@@ -136,7 +137,7 @@ describe('useRecentRepositories', () => {
     expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.any(String), [{ path: shorthand, openedAt: 20 }])
     useRemoteConnectionsStore().connections[endpoint] = {
       ...draft, endpoint, sessionId, incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
 
     recent.recordRepository(endpoint, 30)

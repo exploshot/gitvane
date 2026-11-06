@@ -34,6 +34,7 @@ import { READ_LANE } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, StashEntry, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), removeWorktree: vi.fn(),
@@ -2079,7 +2080,7 @@ describe('GcWorkspaceSidebar remote host section', () => {
   function remoteRecord(endpoint: string, sessionId: string, label: string): RemoteConnectionRecord {
     return {
       endpoint, host: 'box-96core', user: 'marc', port: 22, path: `/srv/${label}`, label,
-      sessionId, incarnation: 'inc-1', daemonVersion: '0.9.3', resourceBundleStatus: 'available', stagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, health: { status: 'connected' as const },
+      sessionId, incarnation: 'inc-1', daemonVersion: '0.9.3', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' as const },
     }
   }
 
@@ -2192,7 +2193,7 @@ describe('GcWorkspaceSidebar header label presentation', () => {
         [ENDPOINT]: {
           endpoint: ENDPOINT, host: 'box-96core', user: 'marc', port: 22, path: '/srv/repo',
           label: 'Worker QA', sessionId: 'session-1', incarnation: 'inc-1', daemonVersion: '0.9.3', resourceBundleStatus: 'available',
-          stagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, health: { status: 'connected' },
+          stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })

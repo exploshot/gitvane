@@ -316,8 +316,8 @@ fn staging_job_registrations(events: &crate::remote_connections::tests::Collecte
         .collect()
 }
 
-#[tokio::test]
-async fn retried_staging_of_a_published_session_emits_only_the_retry_job() {
+#[tokio::test(flavor = "current_thread")]
+async fn first_provision_reuses_the_pending_connect_job_and_only_the_retry_registers_a_new_job() {
     let (_app_data, registry) = isolated_arc_registry();
     let (connector, fixture) =
         service_connector_with_destination(Arc::clone(&registry), destination()).await;

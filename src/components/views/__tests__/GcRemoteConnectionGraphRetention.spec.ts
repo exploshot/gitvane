@@ -10,6 +10,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useMessagesStore } from '@/stores/messages'
 import type { RemoteConnectionRecord } from '@/stores/remoteConnections'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const commands = vi.hoisted(() => ({
   cherryPickInProgress: vi.fn(),
@@ -38,7 +39,7 @@ function connectedRecord(): RemoteConnectionRecord {
   return {
     endpoint: ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
     sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
-    stagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, health: { status: 'connected' },
+    stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
   }
 }
 

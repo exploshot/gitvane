@@ -7,6 +7,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useMessagesStore } from '@/stores/messages'
 import { WORKER_COPY, WORKER_LIMITS, workerOutcomeLabel } from '@/constants/remoteWorkers'
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import type { RemoteWorkerOutcome, RemoteWorkerOutputEvent } from '@/types/generated/bindings'
 
 const fixture = vi.hoisted(() => ({
@@ -431,4 +432,19 @@ it('reports a staging cancel the backend no longer knows to the message centre',
   await flushPromises()
   tasks.cancel(tasks.tasks.find(task => task.subject === WORKER_COPY.provisioning)!.id)
   await vi.waitFor(() => expect(useMessagesStore().items.map(item => item.text)).toContain('Job is not registered'))
+})
+
+it('reports a staging cancel with no connection record to the message centre', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.provision.mockImplementation(() => new Promise(() => undefined))
+  const tasks = useBackgroundTasksStore()
+
+  void store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')
+  await flushPromises()
+  fixture.connection = null
+  tasks.cancel(tasks.tasks.find(task => task.subject === WORKER_COPY.provisioning)!.id)
+  await vi.waitFor(() => expect(useMessagesStore().items.map(item => item.text)).toContain(REMOTE_CONNECT_COPY.stagingJobMissing))
+  expect(fixture.cancel).not.toHaveBeenCalled()
 })

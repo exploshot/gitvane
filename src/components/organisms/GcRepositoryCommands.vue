@@ -9,8 +9,8 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
+import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
+import GcSplitButton from '@/components/molecules/GcSplitButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
@@ -20,11 +20,12 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_HEADER_COPY as headerCopy } from '@/constants/repositoryHeader'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_COMPACT_GROUPS, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_NETWORK_MENU_KINDS, REPOSITORY_COMMAND_PANEL, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
-import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
+import { REMEMBERED_RUN, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_COMPACT_GROUPS, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_NETWORK_MENU_KINDS, REPOSITORY_COMMAND_PANEL, REPOSITORY_COMMAND_SHORTCUTS, REPOSITORY_REMEMBERED_COMMAND_KINDS, REPOSITORY_SPLIT_COMMAND_ICONS as icons } from '@/constants/repositoryCommands'
+import type { RememberedCommandKind, RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { defaultRemoteName } from '@/utils/defaultRemoteName'
 
 const props = withDefaults(defineProps<{ inlineCommit?: boolean; compact?: boolean; locked?: boolean }>(), { inlineCommit: false, compact: false, locked: false })
 const emit = defineEmits<{ focusCommit: []; rebaseInteractive: []; compareWithCurrent: [] }>()
@@ -102,8 +103,8 @@ async function focusPanel(): Promise<void> {
   target?.focus()
 }
 function anchorButton(kind: RepositoryCommandKind): HTMLButtonElement | null {
-  const selector = props.compact && (kind === 'pull' || kind === 'push')
-    ? '[data-ui="repo.command.overflow"] button' : `[data-ui="repo.command.${kind}"]`
+  const selector = kind === 'commit' || kind === 'branch' ? `[data-ui="repo.command.${kind}"]`
+    : props.compact ? '[data-ui="repo.command.overflow"] button' : `[data-ui="repo.options.${kind}"]`
   return root.value?.querySelector<HTMLButtonElement>(selector) ?? null
 }
 async function openBranch(start: string): Promise<void> {
@@ -113,6 +114,12 @@ async function openBranch(start: string): Promise<void> {
   active.value = 'branch'
   startPoint.value = start
   await focusPanel()
+}
+async function runCommand(kind: RememberedCommandKind): Promise<void> {
+  if (props.locked || busy.value) return
+  close(false)
+  actions.clearFeedback()
+  if (await actions.runRemembered(kind) === REMEMBERED_RUN.needsOptions) await toggle(kind, anchorButton(kind))
 }
 function onCommandClick(kind: RepositoryCommandKind, event: MouseEvent): void {
   void toggle(kind, event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null)
@@ -154,11 +161,30 @@ async function toggle(kind: RepositoryCommandKind, anchor: HTMLButtonElement | n
   if (kind === 'branch') startPoint.value = repository.selectedSha ?? repository.currentBranch?.targetSha ?? ''
   await focusPanel()
   if (active.value !== kind) return
-  if (kind === 'fetch' || kind === 'push') {
-    await actions.loadRemotes()
-    if (active.value !== kind) return
-    remote.value = remotes.value.length === 1 ? remotes.value[0]!.name : ''
+  if (kind === 'fetch' || kind === 'pull' || kind === 'push') await prefillOptions(kind)
+}
+async function prefillOptions(kind: RememberedCommandKind): Promise<void> {
+  const saved = await actions.loadOptions()
+  if (active.value !== kind) return
+  if (kind === 'pull') { pullPolicy.value = saved?.pullPolicy ?? ''; return }
+  await actions.loadRemotes()
+  if (active.value !== kind) return
+  remote.value = defaultRemoteName(remotes.value, (kind === 'fetch' ? saved?.fetchRemote : saved?.pushRemote) ?? null) ?? ''
+  if (kind === 'fetch') { prune.value = saved?.fetchPrune ?? false; tags.value = saved?.fetchTags ?? true }
+}
+async function submitPull(): Promise<void> {
+  if (pullPolicy.value === '') return
+  void actions.rememberOptions({ pullPolicy: pullPolicy.value })
+  await actions.pull(pullPolicy.value)
+}
+async function submitRemote(): Promise<void> {
+  if (active.value === 'fetch') {
+    void actions.rememberOptions({ fetchRemote: remote.value, fetchPrune: prune.value, fetchTags: tags.value })
+    await actions.fetch(remote.value, prune.value, tags.value)
+    return
   }
+  void actions.rememberOptions({ pushRemote: remote.value })
+  await actions.push(remote.value)
 }
 async function createBranch(): Promise<void> { if (await actions.createBranch(branchName.value, startPoint.value)) branchName.value = '' }
 async function deleteBranch(): Promise<void> {
@@ -220,28 +246,37 @@ onBeforeUnmount(() => {
     <div v-for="group in compact ? REPOSITORY_COMMAND_COMPACT_GROUPS : REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
       <template v-for="kind in group.commands" :key="kind">
         <GcTooltip v-slot="{ describedBy }" :text="copy[kind]">
-          <GcButton size="control" variant="quiet" type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
+          <GcButton v-if="kind === 'commit'" size="control" variant="quiet" type="button" data-ui="repo.command.commit" :aria-describedby="describedBy" :aria-expanded="active === kind"
             :aria-controls="active === kind ? panelId : undefined"
             :disabled="commandDisabled(kind)" @click="onCommandClick(kind, $event)">{{ copy[kind] }}</GcButton>
+          <GcSplitButton v-else-if="kind === 'branch'" :label="copy.branch" :icon="icons.branch" :chevron-label="headerCopy.branchMenu"
+            primary-ui="repo.command.branch" chevron-ui="repo.command.branch-menu" :described-by="describedBy"
+            :disabled="commandDisabled('branch')" :chevron-disabled="locked" :primary-expanded="active === 'branch'" :controls="panelId"
+            @primary="onCommandClick('branch', $event)">
+            <template #menu>
+              <GcMenuItem data-ui="repo.branch-menu.new" :disabled="commandDisabled('branch')" @click="openBranchSection('create')">{{ headerCopy.newBranch }}</GcMenuItem>
+              <GcMenuItem data-ui="repo.branch-menu.rebase" @click="emit('rebaseInteractive')">{{ headerCopy.rebaseInteractive }}</GcMenuItem>
+              <GcMenuItem data-ui="repo.branch-menu.compare" @click="emit('compareWithCurrent')">{{ headerCopy.compareWithCurrent }}</GcMenuItem>
+              <div role="separator" />
+              <GcMenuItem data-ui="repo.branch-menu.delete" data-destructive :disabled="commandDisabled('branch')" @click="openBranchSection('delete')">{{ headerCopy.deleteBranch }}</GcMenuItem>
+            </template>
+          </GcSplitButton>
+          <GcSplitButton v-else :label="copy[kind]" :icon="icons[kind]" :chevron-label="copy.optionsOf(copy[kind])"
+            :primary-ui="`repo.command.${kind}`" :chevron-ui="`repo.options.${kind}`" :described-by="describedBy"
+            :disabled="commandDisabled(kind)" :chevron-disabled="commandDisabled(kind)" :chevron-expanded="active === kind" :controls="panelId"
+            @primary="runCommand(kind)" @chevron="onCommandClick(kind, $event)" />
         </GcTooltip>
-        <GcMenuButton v-if="kind === 'branch'" :label="headerCopy.branchMenu" data-ui="repo.command.branch-menu" :disabled="locked" trigger-class="branch-menu-trigger" appearance="command">
-          <GcIcon name="chevronDown" size="tiny" />
-          <template #panel>
-            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.new" :disabled="commandDisabled('branch')" @click="openBranchSection('create')">{{ headerCopy.newBranch }}</GcButton>
-            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.rebase" @click="emit('rebaseInteractive')">{{ headerCopy.rebaseInteractive }}</GcButton>
-            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.compare" @click="emit('compareWithCurrent')">{{ headerCopy.compareWithCurrent }}</GcButton>
-            <div role="separator" />
-            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.delete" data-destructive :disabled="commandDisabled('branch')" @click="openBranchSection('delete')">{{ headerCopy.deleteBranch }}</GcButton>
-          </template>
-        </GcMenuButton>
       </template>
     </div>
-    <div v-if="compact" class="command-group network-split" role="group" :aria-label="copy.networkCommands">
-      <GcButton size="control" variant="quiet" type="button" data-ui="repo.command.fetch" :disabled="commandDisabled('fetch')" @click="onCommandClick('fetch', $event)">{{ copy.fetch }}</GcButton>
-      <GcMenuButton :label="copy.networkCommands" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" appearance="command">
-        <GcIcon name="chevronDown" size="tiny" />
-        <template #panel><GcButton unstyled v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</GcButton></template>
-      </GcMenuButton>
+    <div v-if="compact" class="command-group" role="group" :aria-label="copy.networkCommands">
+      <GcSplitButton :label="copy.fetch" :icon="icons.fetch" :chevron-label="copy.networkCommands" primary-ui="repo.command.fetch"
+        chevron-ui="repo.command.overflow" :disabled="commandDisabled('fetch')" :chevron-disabled="locked" @primary="runCommand('fetch')">
+        <template #menu>
+          <GcMenuItem v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="runCommand(kind)">{{ copy[kind] }}</GcMenuItem>
+          <div role="separator" />
+          <GcMenuItem v-for="kind in REPOSITORY_REMEMBERED_COMMAND_KINDS" :key="kind" :data-ui="`repo.overflow.options.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy.optionsOf(copy[kind]) }}</GcMenuItem>
+        </template>
+      </GcSplitButton>
     </div>
     <GcPopover v-if="active" inline :id="panelId" :anchor="trigger" :label="copy[active]" :aria-label="copy[active]" class="command-panel" :style="panelStyle" @element="panel = $event" @close="close(false)">
       <header><GcSectionHeader variant="panel" :title="copy[active]"><template #actions><GcButton size="control" variant="quiet" type="button" @click="close()">{{ copy.close }}</GcButton></template></GcSectionHeader></header>
@@ -260,7 +295,7 @@ onBeforeUnmount(() => {
           <GcButton size="sm" class="self-end" type="submit" :disabled="busy || !deleteTarget || !deleteConfirmed">{{ copy.deleteBranch }}</GcButton>
         </form>
       </template>
-      <form v-else-if="active === 'pull'" @submit.prevent="pullPolicy && actions.pull(pullPolicy)">
+      <form v-else-if="active === 'pull'" @submit.prevent="submitPull">
         <p>{{ copy.pullHint }}</p>
         <p>{{ copy.pullCurrent }}: {{ branchUnavailable ? '' : !repository.branchesLoaded ? '' : repository.currentBranch?.name ?? copy.pullDetached }}</p>
         <GcFormField required :label="copy.pullPolicy"><GcSelect v-model="pullPolicy" required :disabled="pending" data-ui="repo.pull.policy">
@@ -278,7 +313,7 @@ onBeforeUnmount(() => {
         <GcButton v-if="pullJob" data-ui="repo.pull.cancel" @click="actions.cancelPull">{{ copy.cancelPull }}</GcButton>
         <GcButton size="sm" class="self-end" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</GcButton>
       </form>
-      <form v-else @submit.prevent="active === 'fetch' ? actions.fetch(remote, prune, tags) : actions.push(remote)">
+      <form v-else @submit.prevent="submitRemote">
         <GcFormField required :label="copy.remote"><GcSelect v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></GcSelect></GcFormField>
         <GcEmptyState v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length" icon="remote" :line="copy.noRemotes"><GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></GcEmptyState>
         <template v-if="active === 'fetch'">

@@ -1,5 +1,6 @@
 import { FETCH_SHORTCUT, PULL_SHORTCUT, PUSH_SHORTCUT } from '@/constants/keyboardShortcuts'
 import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
+import type { IconName } from '@/constants/shell'
 import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
@@ -24,8 +25,21 @@ export const REPOSITORY_COMMAND_GROUPS = [
 ] as const
 export const REPOSITORY_COMMAND_KINDS = REPOSITORY_COMMAND_GROUPS.flatMap(group => group.commands)
 export const REPOSITORY_COMMAND_COMPACT_GROUPS = [REPOSITORY_COMMAND_GROUPS[0]] as const
-export const REPOSITORY_COMMAND_NETWORK_MENU_KINDS = ['pull', 'push'] as const
 export type RepositoryCommandKind = typeof REPOSITORY_COMMAND_GROUPS[number]['commands'][number]
+export const REPOSITORY_COMMAND_NETWORK_MENU_KINDS = ['pull', 'push'] as const
+export type RememberedCommandKind = Extract<RepositoryCommandKind, 'fetch' | 'pull' | 'push'>
+export const REPOSITORY_REMEMBERED_COMMAND_KINDS: readonly RememberedCommandKind[] = ['fetch', 'pull', 'push']
+export type SplitCommandKind = Exclude<RepositoryCommandKind, 'commit'>
+export const REPOSITORY_SPLIT_COMMAND_ICONS = {
+  branch: 'branch', fetch: 'refresh', pull: 'download', push: 'upload',
+} as const satisfies Record<SplitCommandKind, IconName>
+export const REMEMBERED_RUN = { ran: 'ran', failed: 'failed', needsOptions: 'needsOptions' } as const
+export type RememberedRun = typeof REMEMBERED_RUN[keyof typeof REMEMBERED_RUN]
+export const REPOSITORY_DEFAULT_REMOTE = 'origin'
+export const REPOSITORY_COMMAND_OPTIONS_TASK_IDENTITY = {
+  read: 'repository-command-options-read',
+  write: 'repository-command-options-write',
+} as const
 
 export const REPOSITORY_COMMAND_SHORTCUTS: readonly { readonly shortcut: KeyboardShortcut, readonly kind: RepositoryCommandKind }[] = [
   { shortcut: FETCH_SHORTCUT, kind: 'fetch' },
@@ -76,6 +90,10 @@ export const REPOSITORY_COMMAND_COPY = {
   pullHint: 'Fetch and integrate the current branch’s configured upstream.',
   rebaseHint: 'Replay local commits on the upstream. A conflict restores your original branch.',
   pullCurrent: 'Current branch', pullUpstream: 'Upstream reference', pullPrevious: 'Previous commit', pullTarget: 'Fetched commit',
+  optionsOf: (action: string) => `${action} options`,
+  loadingOptions: 'Loading command options…',
+  optionsLoadFailed: 'Could not load the remembered command options.',
+  optionsSaveFailed: 'Could not remember the command options.',
   cancelPull: 'Cancel pull', cancellingPull: 'Cancellation requested. Integration already started may finish.',
 } as const
 

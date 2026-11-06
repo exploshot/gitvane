@@ -12,12 +12,16 @@ import { useCommitOperationsStore } from '@/stores/commitOperations'
 import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useMessagesStore } from '@/stores/messages'
+import { useRepositoryCommandOptionsStore } from '@/stores/repositoryCommandOptions'
 import { commands } from '@/api/ipcCommands'
-import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
+import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, RepositoryCommandOptions, Result } from '@/types/generated/bindings'
 import { ephemeralJobId, issueJobId } from '@/utils/jobId'
 import { isFetchOutcome } from '@/composables/fetchOutcome'
 import { commitCompletionText, fetchCompletionText, pushCompletionText } from '@/composables/repositoryCompletionText'
 import { FULL_OID_PATTERN } from '@/constants/oid'
+import { REMEMBERED_RUN } from '@/constants/repositoryCommands'
+import type { RememberedCommandKind, RememberedRun } from '@/constants/repositoryCommands'
+import { defaultRemoteName } from '@/utils/defaultRemoteName'
 
 const FETCH_JOB_PREFIX = 'fetch:'
 const PUSH_JOB_PREFIX = 'push:'
@@ -28,6 +32,7 @@ export function useRepositoryCommands() {
   const repository = useRepositoryStore()
   const commitOperations = useCommitOperationsStore()
   const messages = useMessagesStore()
+  const optionsStore = useRepositoryCommandOptionsStore()
   const pending = ref(false)
   const error = ref<string | null>(null)
   const errorCode = ref<string | null>(null)
@@ -281,5 +286,37 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch && !isJobSuperseded(reason)) error.value = errorMessage(reason, copy.error)
     }
   }
-  return { pending, busy, error, errorCode, notice, remotes, remotesLoading, remotesLoaded, remotesCancelled, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, canCommitStaged, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
+  function loadOptions(): Promise<RepositoryCommandOptions | null> {
+    const path = repository.repoPath
+    if (path === null) return Promise.resolve(null)
+    const requestEpoch = epoch
+    return optionsStore.load(path, () => requestEpoch === epoch)
+  }
+  async function rememberOptions(patch: Partial<RepositoryCommandOptions>): Promise<boolean> {
+    const path = repository.repoPath
+    if (path === null) return false
+    const requestEpoch = epoch
+    const current = () => requestEpoch === epoch
+    const base = await optionsStore.load(path, current)
+    if (base === null || !current()) return false
+    return optionsStore.save(path, { ...base, ...patch }, current, () => { void rememberOptions(patch) })
+  }
+  async function runRemembered(kind: RememberedCommandKind): Promise<RememberedRun> {
+    if (busy.value) return REMEMBERED_RUN.failed
+    const requestEpoch = epoch
+    const saved = await loadOptions()
+    if (saved === null || requestEpoch !== epoch) return REMEMBERED_RUN.failed
+    if (kind === 'pull') {
+      if (repository.currentBranch === undefined) return REMEMBERED_RUN.needsOptions
+      return await pull(saved.pullPolicy) ? REMEMBERED_RUN.ran : REMEMBERED_RUN.failed
+    }
+    if (!remotesLoaded.value) await loadRemotes()
+    if (requestEpoch !== epoch || !remotesLoaded.value) return REMEMBERED_RUN.failed
+    const remote = defaultRemoteName(remotes.value, kind === 'fetch' ? saved.fetchRemote : saved.pushRemote)
+    if (remote === null) return REMEMBERED_RUN.needsOptions
+    if (kind === 'fetch') return await fetch(remote, saved.fetchPrune, saved.fetchTags) ? REMEMBERED_RUN.ran : REMEMBERED_RUN.failed
+    if (repository.currentBranch === undefined) return REMEMBERED_RUN.needsOptions
+    return await push(remote) ? REMEMBERED_RUN.ran : REMEMBERED_RUN.failed
+  }
+  return { loadOptions, rememberOptions, runRemembered, pending, busy, error, errorCode, notice, remotes, remotesLoading, remotesLoaded, remotesCancelled, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, canCommitStaged, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

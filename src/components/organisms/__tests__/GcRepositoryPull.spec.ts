@@ -7,12 +7,13 @@ import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vu
 import { useRepositoryStore } from '@/stores/repository'
 import { PULL_STATUS_COPY, REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 
-const mocks = vi.hoisted(() => ({ pullBranch: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
+import { mockRepositoryCommandOptions } from '@/tests/support/repositoryCommandOptions'
+const mocks = vi.hoisted(() => ({ pullBranch: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn(), getRepositoryCommandOptions: vi.fn(), setRepositoryCommandOptions: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { vi.resetAllMocks(); mocks.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 }) })
+beforeEach(() => { vi.resetAllMocks(); mockRepositoryCommandOptions(mocks); mocks.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 }) })
 
-it('requires an explicit policy and presents a completed rebase pull', async () => {
+it('prefills the remembered policy and presents a completed rebase pull', async () => {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
   const sha = 'a'.repeat(40)
@@ -25,10 +26,11 @@ it('requires an explicit policy and presents a completed rebase pull', async () 
     rebase: { sequencerHeadOid: 'c'.repeat(40), appliedStepCount: 1, pause: null },
   } })
   const wrapper = mount(GcRepositoryCommands, { global: { plugins: [pinia] } })
-  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get('[data-ui="repo.options.pull"]').trigger('click')
+  await flushPromises()
   const selector = wrapper.get<HTMLSelectElement>('[data-ui="repo.pull.policy"]')
-  expect(selector.element.value).toBe('')
-  expect(wrapper.get<HTMLButtonElement>('[data-ui="repo.pull.submit"]').element.disabled).toBe(true)
+  expect(selector.element.value).toBe('fastForwardOnly')
+  expect(wrapper.get<HTMLButtonElement>('[data-ui="repo.pull.submit"]').element.disabled).toBe(false)
   expect(selector.findAll('option').map(option => option.attributes('value'))).toEqual(['', 'fastForwardOnly', 'merge', 'rebase'])
   await selector.setValue('rebase')
   await wrapper.get('form').trigger('submit')
@@ -52,7 +54,8 @@ it('shows a rebase conflict error after the GUI pull aborts', async () => {
   mocks.pullBranch.mockResolvedValue({ status: 'error', error: { code: 'rebaseConflict', message } })
   const wrapper = mount(GcRepositoryCommands, { global: { plugins: [pinia] } })
 
-  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get('[data-ui="repo.options.pull"]').trigger('click')
+  await flushPromises()
   await wrapper.get<HTMLSelectElement>('[data-ui="repo.pull.policy"]').setValue('rebase')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
@@ -79,7 +82,8 @@ it('opens a different command without the previous pull status', async () => {
     targetOid: sha, headOid: sha, status: 'upToDate', refusalReason: null, rebase: null,
   } })
   const wrapper = mount(GcRepositoryCommands, { global: { plugins: [pinia] } })
-  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get('[data-ui="repo.options.pull"]').trigger('click')
+  await flushPromises()
   await wrapper.get<HTMLSelectElement>('[data-ui="repo.pull.policy"]').setValue('fastForwardOnly')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
@@ -102,7 +106,8 @@ it('clears the previous pull notice when inline commit receives focus', async ()
     targetOid: sha, headOid: sha, status: 'upToDate', refusalReason: null, rebase: null,
   } })
   const wrapper = mount(GcRepositoryCommands, { props: { inlineCommit: true }, global: { plugins: [pinia] } })
-  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get('[data-ui="repo.options.pull"]').trigger('click')
+  await flushPromises()
   await wrapper.get<HTMLSelectElement>('[data-ui="repo.pull.policy"]').setValue('fastForwardOnly')
   await wrapper.get('form').trigger('submit')
   await flushPromises()

@@ -32,6 +32,7 @@ pub const AGENT_RUN_USER_LAYERS_TABLE: &str = "agent_run_user_layers";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
 pub const REPOSITORY_SETTINGS_TABLE: &str = "repository_settings";
+pub const REPOSITORY_COMMAND_OPTIONS_TABLE: &str = "repository_command_options";
 pub const RECENT_REPOSITORY_TABLE: &str = "recent_repository";
 pub const RECENT_REPOSITORY_IMPORT_TABLE: &str = "recent_repository_import";
 pub const WORKTREE_TABLE: &str = "worktree";
@@ -122,7 +123,7 @@ pub const PROGRAMME_APPROVAL_TABLE: &str = "programme_approval";
 pub const PROGRAMME_READ_MARK_TABLE: &str = "programme_read_mark";
 pub const PROGRAMME_BUILD_WINDOW_TABLE: &str = "programme_build_window";
 
-pub const SQL_TABLE_NAMES: [&str; 120] = [
+pub const SQL_TABLE_NAMES: [&str; 121] = [
     PROGRAMME_TABLE,
     PROGRAMME_GROUP_TABLE,
     PROGRAMME_PR_TABLE,
@@ -193,6 +194,7 @@ pub const SQL_TABLE_NAMES: [&str; 120] = [
     DURABLE_IMPORT_COMPLETION_TABLE,
     REPOSITORY_TABLE,
     REPOSITORY_SETTINGS_TABLE,
+    REPOSITORY_COMMAND_OPTIONS_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,
     PROVIDER_REPOSITORY_TABLE,

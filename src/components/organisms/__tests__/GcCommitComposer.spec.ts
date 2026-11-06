@@ -18,7 +18,8 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitIdentity, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), getMessageInsights: vi.fn(), getRepositoryCoupling: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn() }))
+import { mockRepositoryCommandOptions } from '@/tests/support/repositoryCommandOptions'
+const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), getMessageInsights: vi.fn(), getRepositoryCoupling: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn(), getRepositoryCommandOptions: vi.fn(), setRepositoryCommandOptions: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 const MINIMUM_REMOTE_SHORTCUTS = 3
@@ -84,6 +85,7 @@ function suggestedInsights(type: string | null, scope: string | null) {
 beforeEach(() => {
   localStorage.clear()
   vi.resetAllMocks()
+  mockRepositoryCommandOptions(commands)
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: configured })
   commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
     availability: 'noHistory', unavailableReason: null, historyComplete: true, sampledCommits: 0, conventionalPercent: 0,
@@ -1054,7 +1056,7 @@ describe('commit and remote shortcuts', () => {
         shiftKey: entry.shortcut.modifiers.includes('Shift'), altKey: entry.shortcut.modifiers.includes('Alt'), cancelable: true,
       }))
       await flushPromises()
-      expect(wrapper.get(`[data-ui="repo.command.${entry.kind}"]`).attributes('aria-expanded')).toBe('true')
+      expect(wrapper.get(`[data-ui="repo.options.${entry.kind}"]`).attributes('aria-expanded')).toBe('true')
       wrapper.get('section.command-panel header button').element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       await flushPromises()
     }

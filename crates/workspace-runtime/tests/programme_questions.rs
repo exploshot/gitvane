@@ -4,8 +4,8 @@ use shared_types::programme::{
     Programme, ProgrammeAgentQuestionsRequest, ProgrammeAnswerRequest, ProgrammeApprovalState,
     ProgrammeAskRequest, ProgrammeCiStatus, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
     ProgrammePrStatus, ProgrammeQuestionState, ProgrammeQuestionTransitionRequest,
-    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProgrammeSuggestionResolution,
-    ProgrammeSuggestionResolutionRequest,
+    ProgrammeRepository, ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot,
+    ProgrammeSuggestionResolution, ProgrammeSuggestionResolutionRequest,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
@@ -35,6 +35,7 @@ fn fixture(agent_questions_enabled: bool) -> ProgrammeSnapshot {
         key: "GV-1".to_owned(),
         source: ProgrammePrSource::Local { branch_ref: "refs/heads/a".to_owned() },
         repository_id: "missing-repository".to_owned(),
+        repository: ProgrammeRepository::unresolved("missing-repository"),
         repository_state: ProgrammeRepositoryState::Unavailable {
             reason: RepositoryUnavailableReason::Missing,
         },

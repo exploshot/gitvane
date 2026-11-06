@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use providers_remote::{
     ClientCloneProgress, ClientWorkerOutput, DaemonDeploymentConsent, OwnedRemoteConnection,
-    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, SshConnectConfig,
-    SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_deployment_consent_request,
-    discover_ssh_host_for_consent, resolve_ssh_deployment_target, stage_remote_resources,
+    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact,
+    SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_artifact_unavailability,
+    daemon_deployment_consent_request, discover_ssh_host_for_consent,
+    resolve_ssh_deployment_target, select_daemon_artifact, stage_remote_resources,
 };
 use shared_errors::{
     Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
@@ -46,6 +47,7 @@ const REMOTE_RESULT_MISMATCH: &str = "remote result mismatch";
 pub struct RemoteTransportConfig {
     pub known_hosts: PathBuf,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
     pub resource_dir: Option<PathBuf>,
     pub client_version: ProtocolText,
     pub limits: TransportLimits,
@@ -55,12 +57,13 @@ pub struct RemoteTransportConfig {
 impl RemoteTransportConfig {
     pub fn resolve(&self) -> Result<SshConnectConfig, RemoteConnectError> {
         if self.artifacts.is_empty() {
-            return Err(Error::RemoteDaemonArtifactUnavailable.into());
+            return Err(daemon_artifact_unavailability(&self.rejected_artifacts).into());
         }
         Ok(SshConnectConfig {
             ssh_binary: discover_ssh_binary()?,
             known_hosts: self.known_hosts.clone(),
             artifacts: self.artifacts.clone(),
+            rejected_artifacts: self.rejected_artifacts.clone(),
             client_version: self.client_version.clone(),
             limits: self.limits.clone(),
             consent: Arc::clone(&self.consent),
@@ -100,12 +103,8 @@ pub async fn provision_remote_resources(
         ssh.known_hosts.clone(),
     )
     .await?;
-    let artifact = ssh
-        .artifacts
-        .iter()
-        .find(|artifact| artifact.manifest().target() == capabilities.target())
-        .cloned()
-        .ok_or(RemoteConnectError::UnsupportedHost)?;
+    let artifact =
+        select_daemon_artifact(&ssh.artifacts, &ssh.rejected_artifacts, capabilities.target())?;
     let bundle_target = capabilities.target();
     let bundle = tokio::task::spawn_blocking(move || {
         match VerifiedResourceBundle::status(&resource_dir, bundle_target) {

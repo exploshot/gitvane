@@ -381,6 +381,7 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
     let config = RemoteTransportConfig {
         known_hosts: fixture.known_hosts.clone(),
         artifacts: vec![Arc::clone(&fixture.first_artifact)],
+        rejected_artifacts: Vec::new(),
         resource_dir: Some(resources),
         client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
         limits: TransportLimits::default(),

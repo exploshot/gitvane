@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-import type { commands, IpcError } from '@/types/generated/bindings'
+import type { commands, IpcError, RepositoryCommandOptions } from '@/types/generated/bindings'
 
 // NGG-62
 type Commands = typeof commands
@@ -372,6 +372,22 @@ const DEFAULT_FIXTURES: CommandFixtures = {
     status: 'ok' as const,
     data: { structuralMergeEnabled: true, osSandboxAgentsEnabled: enabled },
   })),
+  getRepositoryCommandOptions: vi.fn(async () => ({
+    status: 'ok' as const,
+    data: {
+      fetchRemote: null,
+      fetchPrune: false,
+      fetchTags: true,
+      pullPolicy: 'fastForwardOnly' as const,
+      pushRemote: null,
+    },
+  })),
+  setRepositoryCommandOptions: vi.fn(
+    async (_repoPath: string, options: RepositoryCommandOptions) => ({
+      status: 'ok' as const,
+      data: options,
+    }),
+  ),
   watchRepository: notFixtured('watchRepository'),
   unwatchRepository: notFixtured('unwatchRepository'),
   listSubmodules: notFixtured('listSubmodules'),

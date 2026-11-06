@@ -1,3 +1,9 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DaemonArtifactProtocolMismatch {
+    pub found: u16,
+    pub expected: u16,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonArtifactError {
     #[error("daemon artifact directory is absent: {path:?}")]
@@ -24,8 +30,11 @@ pub enum DaemonArtifactError {
     UnsupportedSchema,
     #[error("daemon artifact manifest product is unexpected")]
     UnexpectedProduct,
-    #[error("daemon artifact protocol is unsupported")]
-    UnsupportedProtocol,
+    #[error(
+        "daemon artifact protocol is unsupported: found {}, expected {}",
+        .0.found, .0.expected
+    )]
+    UnsupportedProtocol(DaemonArtifactProtocolMismatch),
     #[error("daemon artifact version does not match the expected version")]
     VersionMismatch,
     #[error("daemon artifact length is invalid")]

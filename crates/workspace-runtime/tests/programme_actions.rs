@@ -26,6 +26,7 @@ fn fixture(available: bool) -> (tempfile::TempDir, SqlStore, ProgrammeSnapshot) 
         key: "GV-1".to_owned(),
         source: ProgrammePrSource::Local { branch_ref: "refs/heads/feature".to_owned() },
         repository_id: "repository".to_owned(),
+        repository: ProgrammeRepository::unresolved("repository"),
         repository_state: ProgrammeRepositoryState::Available,
         group_id: "group".to_owned(),
         title: "Feature".to_owned(),

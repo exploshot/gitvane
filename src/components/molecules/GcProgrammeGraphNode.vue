@@ -4,7 +4,8 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { PROGRAMME_GRAPH_CI, PROGRAMME_GRAPH_COPY, PROGRAMME_GRAPH_STATUS } from '@/constants/programmeGraph'
-import { PROGRAMME_UNAVAILABLE_PRESENTATION, programmeRepositoryLabel, programmeUnavailableKind } from '@/constants/programmeRepository'
+import { useProgrammeRepositoryKind } from '@/composables/useProgrammeRepositoryKind'
+import { PROGRAMME_UNAVAILABLE_PRESENTATION, programmeRepositoryLabel } from '@/constants/programmeRepository'
 import type { ProgrammePr } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -16,7 +17,8 @@ const props = defineProps<{
   tabindex: number
 }>()
 
-const unavailableKind = computed(() => programmeUnavailableKind(props.pr.repositoryState))
+const { kindFor } = useProgrammeRepositoryKind()
+const unavailableKind = computed(() => kindFor(props.pr))
 const unavailableLabel = computed(() => unavailableKind.value === null ? null
   : PROGRAMME_GRAPH_COPY.unavailable(programmeRepositoryLabel(props.pr), PROGRAMME_UNAVAILABLE_PRESENTATION[unavailableKind.value].label))
 

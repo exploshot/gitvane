@@ -9,12 +9,12 @@ import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vu
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcProgrammeRepositoryLabel from '@/components/molecules/GcProgrammeRepositoryLabel.vue'
 import GcProgrammeRepositoryUnavailable from '@/components/molecules/GcProgrammeRepositoryUnavailable.vue'
-import { useProgrammeRepositoryKind } from '@/composables/useProgrammeRepositoryKind'
 import GcProgrammeQuestion from '@/components/molecules/GcProgrammeQuestion.vue'
 import GcProgrammeQuestionForm from '@/components/molecules/GcProgrammeQuestionForm.vue'
 import GcProgrammeVerifyCheck from '@/components/molecules/GcProgrammeVerifyCheck.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { useFocusTrap } from '@/composables/useFocusTrap'
+import { useProgrammeRepositoryKind } from '@/composables/useProgrammeRepositoryKind'
 import {
   PROGRAMME_CI_PRESENTATION, PROGRAMME_EDITABLE_SELECTOR, PROGRAMME_PANEL_WIDTH_PX,
   PROGRAMME_PRESENTATION_COPY as copy, PROGRAMME_STATUS_PRESENTATION, programmeCurrentDecision,

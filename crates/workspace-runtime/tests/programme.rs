@@ -37,7 +37,7 @@ fn approval_pr(id: &str, key: &str, repository_id: &str, content_hash: &str) -> 
         key: key.to_owned(),
         source: ProgrammePrSource::Local { branch_ref: format!("refs/heads/{key}") },
         repository_id: repository_id.to_owned(),
-        repository: ProgrammeRepository::unresolved(&repository_id),
+        repository: ProgrammeRepository::unresolved(repository_id),
         repository_state: ProgrammeRepositoryState::Available,
         group_id: "group-1".to_owned(),
         title: key.to_owned(),

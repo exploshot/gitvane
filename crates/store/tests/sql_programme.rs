@@ -51,6 +51,10 @@ fn hash(character: char) -> String {
     character.to_string().repeat(HASH_LENGTH)
 }
 
+fn invalid_repository() -> ProgrammeRepositoryState {
+    ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::InvalidRepository }
+}
+
 fn not_opened_locally() -> ProgrammeRepositoryState {
     ProgrammeRepositoryState::NotOpenedLocally
 }
@@ -383,6 +387,67 @@ fn programme_pr_of_a_linked_repository_prefers_the_provider_owner_and_keeps_the_
         assert_eq!(pr.repository.owner, "acme-org");
         assert_eq!(pr.repository.name, "widgets");
         assert_eq!(pr.repository.local_path.as_deref(), checkout.to_str());
+    }
+}
+
+fn load_with_git_directory(git_directory: &str) -> ProgrammeSnapshot {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    insert_local_repository(&mut connection, git_directory);
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
+        .expect("save");
+    load_programme(&store, PROGRAMME_ID).expect("load").expect("programme")
+}
+
+#[test]
+fn from_git_directory_resolves_top_level_checkouts_and_refuses_nameless_paths() {
+    let resolvable = [("/work/.git", "work", "/work"), ("repo/.git", "repo", "repo")];
+    let nameless = ["/.git", ".git"];
+    let mut resolved = 0;
+    for (git_directory, name, path) in resolvable {
+        let repository = ProgrammeRepository::from_git_directory(git_directory).expect("resolves");
+        assert_eq!(repository.owner, "");
+        assert_eq!(repository.name, name);
+        assert_eq!(repository.local_path.as_deref(), Some(path));
+        resolved += 1;
+    }
+    let mut refused = 0;
+    for git_directory in nameless {
+        assert!(matches!(
+            ProgrammeRepository::from_git_directory(git_directory),
+            Err(Error::Validation { .. })
+        ));
+        refused += 1;
+    }
+    assert_eq!(resolved, resolvable.len());
+    assert_eq!(refused, nameless.len());
+}
+
+#[test]
+fn programme_load_survives_top_level_and_nameless_git_directories() {
+    let expected_prs = 2;
+    let top_level = load_with_git_directory("/work/.git");
+    let relative = load_with_git_directory("repo/.git");
+    let nameless = load_with_git_directory("/.git");
+    let loaded = [&top_level, &relative, &nameless];
+    let population: usize = loaded.iter().map(|snapshot| snapshot.prs.len()).sum();
+    assert_eq!(population, expected_prs * loaded.len());
+    for pr in &top_level.prs {
+        assert_eq!(pr.repository.name, "work");
+        assert_eq!(pr.repository.local_path.as_deref(), Some("/work"));
+        assert!(matches!(pr.repository_state, ProgrammeRepositoryState::Unavailable { .. }));
+    }
+    for pr in &relative.prs {
+        assert_eq!(pr.repository.name, "repo");
+        assert_eq!(pr.repository.local_path.as_deref(), Some("repo"));
+        assert_eq!(pr.repository_state, invalid_repository());
+    }
+    for pr in &nameless.prs {
+        assert_eq!(pr.repository.name, LOCAL_REPOSITORY_ID);
+        assert_eq!(pr.repository.local_path.as_deref(), Some("/"));
+        assert_eq!(pr.repository_state, invalid_repository());
     }
 }
 

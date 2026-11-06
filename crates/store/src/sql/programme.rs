@@ -214,7 +214,20 @@ fn programme_repository(
         (Some(full_path), git_directory) => {
             ProgrammeRepository::from_full_path(full_path, git_directory)?
         }
-        (None, Some(git_directory)) => ProgrammeRepository::from_git_directory(git_directory)?,
+        (None, Some(git_directory)) => {
+            match ProgrammeRepository::from_git_directory(git_directory) {
+                Ok(repository) => repository,
+                Err(Error::Validation { .. }) => {
+                    return Ok((
+                        ProgrammeRepository::nameless(repository_id, git_directory),
+                        ProgrammeRepositoryState::Unavailable {
+                            reason: RepositoryUnavailableReason::InvalidRepository,
+                        },
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        }
         (None, None) => ProgrammeRepository::unresolved(repository_id),
     };
     Ok((repository, repository_state(git_directory.as_deref())))

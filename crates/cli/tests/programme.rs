@@ -470,7 +470,7 @@ fn programme_cli_next_ranks_same_group_before_same_repository_for_current_work()
             key: key.to_owned(),
             source: ProgrammePrSource::Local { branch_ref: format!("refs/heads/{key}") },
             repository_id: repository.to_owned(),
-            repository: ProgrammeRepository::unresolved(&repository),
+            repository: ProgrammeRepository::unresolved(repository),
             repository_state: ProgrammeRepositoryState::Available,
             group_id: group.to_owned(),
             title: key.to_owned(),

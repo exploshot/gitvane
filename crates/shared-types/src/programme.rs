@@ -99,18 +99,27 @@ impl ProgrammeRepository {
         })
     }
 
-    pub fn from_git_directory(git_directory: &str) -> Result<Self> {
-        let checkout = Path::new(checkout_path(git_directory));
-        let name = checkout.file_name().and_then(|name| name.to_str());
-        let owner = checkout.parent().and_then(Path::file_name).and_then(|name| name.to_str());
-        match (owner, name) {
-            (Some(owner), Some(name)) => Ok(Self {
-                owner: owner.to_owned(),
-                name: name.to_owned(),
-                local_path: Some(checkout_path(git_directory).to_owned()),
-            }),
-            _ => Err(invalid_repository()),
+    pub fn nameless(repository_id: &str, git_directory: &str) -> Self {
+        Self {
+            owner: String::new(),
+            name: repository_id.to_owned(),
+            local_path: Some(checkout_path(git_directory).to_owned()),
         }
+    }
+
+    pub fn from_git_directory(git_directory: &str) -> Result<Self> {
+        let checkout_directory = checkout_path(git_directory);
+        let checkout = Path::new(checkout_directory);
+        let name = checkout
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| *name != GIT_DIRECTORY_NAME)
+            .ok_or_else(invalid_repository)?;
+        let owner = match checkout.parent().and_then(Path::file_name) {
+            Some(owner) => owner.to_str().ok_or_else(invalid_repository)?.to_owned(),
+            None => String::new(),
+        };
+        Ok(Self { owner, name: name.to_owned(), local_path: Some(checkout_directory.to_owned()) })
     }
 }
 

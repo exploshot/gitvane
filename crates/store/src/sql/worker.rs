@@ -887,15 +887,16 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
 fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()> {
     let candidate = RestoreCandidate::stage(&state.path, source)?;
     let lifecycle = Arc::clone(&state.lifecycle);
-    let quiesced = match lifecycle.quiesce_readers() {
-        Ok(quiesced) => quiesced,
-        Err(error) => return candidate.discard().and(Err(error)),
-    };
+    let ReaderQuiescence { guards, poisoned } = lifecycle.quiesce_readers();
+    if let Some(error) = poisoned {
+        drop(guards);
+        return candidate.discard().and(Err(error));
+    }
     state.connection = None;
     let applied = candidate.apply(&state.path);
     let discarded = candidate.discard();
     let reopened = state.reopen();
-    drop(quiesced);
+    drop(guards);
     match reopened {
         Ok(()) => applied.and(discarded),
         Err(error) => Err(sql_failure(
@@ -1885,8 +1886,15 @@ impl SqlStore {
                 })
                 .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))?
                 .join()
+                .err()
                 .map(drop)
-                .or_else(|_| Ok(()))
+                .ok_or_else(|| {
+                    sql_failure(
+                        DISPATCH_OPERATION,
+                        SQL_DATABASE_SUBJECT,
+                        READER_SLOT_POISONED.to_string(),
+                    )
+                })
         })
     }
 

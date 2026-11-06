@@ -22,6 +22,7 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio::task::JoinHandle;
+use workspace_runtime::recent_repositories::RemoteRecentLocation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::TransportOperation;
 
@@ -663,6 +664,14 @@ impl RemoteConnectionService {
     ) -> shared_errors::Result<HashSet<String>> {
         self.authorize(window)?;
         self.0.registry.live_endpoints(&window.0.owner)
+    }
+
+    pub fn unreachable_locations(
+        &self,
+        window: &RegisteredRemoteWindow,
+    ) -> shared_errors::Result<HashSet<RemoteRecentLocation>> {
+        self.authorize(window)?;
+        self.0.registry.unreachable_locations(&window.0.owner)
     }
 
     pub async fn request(

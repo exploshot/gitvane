@@ -12,6 +12,10 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 const OURS: &str = "ours";
 const THEIRS: &str = "theirs";
 const CUSTOM_MESSAGE: &str = "x";
+const MERGE_SUBJECT: &str = "merge: theirs into ours [NGG-2246]";
+const CONFLICTS_HEADING: &str = "Conflicts:";
+const CUSTOM_COMMENT_CHAR: &str = ";";
+const DEFAULT_COMMENT_CHAR: &str = "#";
 
 #[test]
 fn merge_start_rejects_a_successful_abort_response() {
@@ -482,6 +486,75 @@ fn gv_merge_continue_message_sets_the_merge_commit_subject_and_keeps_both_parent
     assert_eq!(commit.parent_id(0).unwrap(), ours);
     assert_eq!(commit.parent_id(1).unwrap(), theirs);
     assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+}
+
+fn merge_message_path(fixture: &common::Fixture) -> std::path::PathBuf {
+    fixture.repo.path().join("MERGE_MSG")
+}
+
+fn paused_on_resolved_conflict(fixture: &common::Fixture) {
+    let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 5, "{started}");
+    let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
+    assert_eq!(exit, 0, "{resolved}");
+}
+
+fn continued_message(fixture: &common::Fixture, arguments: &[&str]) -> String {
+    let mut command = vec!["merge", "continue"];
+    command.extend_from_slice(arguments);
+    let (exit, continued) = json_in(&fixture.path, command);
+    assert_eq!(exit, 0, "{continued}");
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+    fixture.repo.head().unwrap().peel_to_commit().unwrap().message().unwrap().to_owned()
+}
+
+fn assert_without_comment_lines(message: &str, comment_char: &str) {
+    assert!(message.starts_with("Merge branch"), "{message}");
+    assert!(!message.contains(CONFLICTS_HEADING), "{message}");
+    assert!(message.lines().all(|line| !line.starts_with(comment_char)), "{message}");
+    assert!(!message.contains("\n\n\n"), "{message}");
+    assert!(!message.ends_with("\n\n"), "{message}");
+}
+
+#[test]
+fn gv_merge_continue_message_replaces_merge_msg_comment_lines_entirely() {
+    let (fixture, _, _) = conflicting();
+    paused_on_resolved_conflict(&fixture);
+    let pending = std::fs::read_to_string(merge_message_path(&fixture)).unwrap();
+    assert!(pending.lines().any(|line| line.starts_with(DEFAULT_COMMENT_CHAR)), "{pending}");
+    let message = continued_message(&fixture, &["-m", MERGE_SUBJECT]);
+    assert_eq!(message.trim_end(), MERGE_SUBJECT);
+    assert_eq!(message.lines().count(), 1, "{message}");
+}
+
+#[test]
+fn gv_merge_continue_without_message_strips_comment_lines() {
+    let (fixture, _, _) = conflicting();
+    paused_on_resolved_conflict(&fixture);
+    let pending = std::fs::read_to_string(merge_message_path(&fixture)).unwrap();
+    assert!(pending.contains(CONFLICTS_HEADING), "{pending}");
+    let message = continued_message(&fixture, &[]);
+    assert_without_comment_lines(&message, DEFAULT_COMMENT_CHAR);
+}
+
+#[test]
+fn gv_merge_continue_honours_a_custom_comment_char() {
+    let (fixture, _, _) = conflicting();
+    fixture.repo.config().unwrap().set_str("core.commentChar", CUSTOM_COMMENT_CHAR).unwrap();
+    paused_on_resolved_conflict(&fixture);
+    let pending = std::fs::read_to_string(merge_message_path(&fixture)).unwrap();
+    assert!(pending.lines().any(|line| line.starts_with(CUSTOM_COMMENT_CHAR)), "{pending}");
+    let message = continued_message(&fixture, &[]);
+    assert_without_comment_lines(&message, CUSTOM_COMMENT_CHAR);
+}
+
+#[test]
+fn gv_merge_continue_message_with_a_custom_comment_char_is_exactly_the_subject() {
+    let (fixture, _, _) = conflicting();
+    fixture.repo.config().unwrap().set_str("core.commentChar", CUSTOM_COMMENT_CHAR).unwrap();
+    paused_on_resolved_conflict(&fixture);
+    let message = continued_message(&fixture, &["-m", MERGE_SUBJECT]);
+    assert_eq!(message.trim_end(), MERGE_SUBJECT);
 }
 
 fn compare_merge_message_with_stock_git(cleanup: Option<&str>) {

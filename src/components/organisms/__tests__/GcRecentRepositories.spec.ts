@@ -51,6 +51,7 @@ vi.mock('@/types/generated/bindings', async (importOriginal) => {
 
 const REMOTE_DRAFT = { host: 'remote-host', user: 'ada', port: 22, path: '/home/ada/repo', label: 'Remote repo' }
 const REMOTE_RECENT_URI = remoteRecentRepositoryUri(REMOTE_DRAFT)
+const LIVE_DISPLAY_PATH = `${REMOTE_DRAFT.host}:${REMOTE_DRAFT.port}:${REMOTE_DRAFT.path}`
 const REMOTE_SESSION_ID = 'session_a_1234567'
 const REMOTE_ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 const RECONNECTED_SESSION_ID = 'session_b_1234567'
@@ -423,6 +424,63 @@ describe('GcRecentRepositories', () => {
     expect(rows).toHaveLength(expectedRows)
     expect(rows[0]?.phase).not.toBe('unavailable')
     expect(rows[0]?.message).not.toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
+    expect(rows[0]?.displayPath).toBe(LIVE_DISPLAY_PATH)
+    expect(rows[0]?.displayName).toBe(REMOTE_DRAFT.label)
+  })
+
+  it('shows the host and path of a live legacy session endpoint instead of its session id', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
+      status: { head: 'main', headSha: null, detached: false, entries: [] } })
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.displayPath).toBe(LIVE_DISPLAY_PATH)
+    expect(rows[0]?.displayName).toBe(REMOTE_DRAFT.label)
+    expect(wrapper.getComponent(GcRepoCard).text()).not.toContain(REMOTE_SESSION_ID)
+  })
+
+  it('shows the typed unreachable state the backend reports for a named host', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1, availability: 'remoteHostUnreachable',
+      remote: { host: REMOTE_DRAFT.host, remotePath: REMOTE_DRAFT.path, label: REMOTE_DRAFT.label } }]
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.phase).toBe('unavailable')
+    expect(rows[0]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
+    expect(rows[0]?.displayName).toBe(REMOTE_DRAFT.label)
+    expect(rows[0]?.displayPath).toBe(`${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(true)
+  })
+
+  it('prefers a live session over backend unreachable availability', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1, availability: 'remoteHostUnreachable' }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
+      status: { head: 'main', headSha: null, detached: false, entries: [] } })
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    expect(rows[0]?.phase).not.toBe('unavailable')
+    expect(rows[0]?.message).not.toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
   })
 
   it('keeps a failed bundle verification under the recent URI alone', async () => {

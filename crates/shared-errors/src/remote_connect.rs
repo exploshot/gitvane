@@ -21,6 +21,11 @@ pub enum RemoteConnectError {
     AppArmorProfileUnavailable { profile: &'static str },
     #[error("remote packaged resource {path} is missing or untrusted")]
     ResourceDirectoryUnavailable { path: &'static str },
+    #[error(
+        "GitVane package is not installed on {host}: agent runs need the packaged resource {path}; \
+         install the GitVane .deb or .rpm package on {host}"
+    )]
+    PackageNotInstalled { host: String, path: &'static str },
     #[error("remote host has no recorded deployment consent")]
     ConsentMissing,
     #[error("recorded deployment consent does not cover the offered artifacts and resources")]
@@ -94,7 +99,7 @@ impl RemoteConnectError {
             Self::AppArmorProfileUnavailable { .. } => {
                 ("remote_connect_apparmor_profile_unavailable", Class::Refused)
             }
-            Self::ResourceDirectoryUnavailable { .. } => {
+            Self::ResourceDirectoryUnavailable { .. } | Self::PackageNotInstalled { .. } => {
                 ("remote_connect_resource_directory_unavailable", Class::Refused)
             }
             Self::ConsentMissing => ("remote_connect_consent_missing", Class::Refused),

@@ -6,6 +6,10 @@ import { useMessagesStore } from '@/stores/messages'
 import type { RemoteDirectoryRequest } from '@/types/generated/bindings'
 import { isNonFailureOperation, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
 
+function directoryMessageKey(request: RemoteDirectoryRequest): string {
+  return JSON.stringify([REMOTE_CONNECT_MESSAGE_PREFIX, request.host, request.user, request.port, request.path])
+}
+
 export const useRemoteDiscoveryOperationsStore = defineStore('remoteDiscoveryOperations', () => {
   const messages = useMessagesStore()
 
@@ -39,7 +43,7 @@ export const useRemoteDiscoveryOperationsStore = defineStore('remoteDiscoveryOpe
       result = { status: 'error', error: toIpcError(reason, REMOTE_CONNECT_COPY.pickerFailureFallback) }
     }
     if (!current()) return result
-    const identity = JSON.stringify([REMOTE_CONNECT_MESSAGE_PREFIX, request.host, request.user, request.port, request.path])
+    const identity = directoryMessageKey(request)
     if (result.status === 'error') {
       if (!isNonFailureOperation(result.error) && !isTransientBusy(result.error)) messages.add({ key: identity,
         identity: { kind: 'remote-connect', subject: identity },
@@ -53,5 +57,9 @@ export const useRemoteDiscoveryOperationsStore = defineStore('remoteDiscoveryOpe
     return result
   }
 
-  return { listHosts, listDirectory }
+  function dismissDirectoryMessage(request: RemoteDirectoryRequest): void {
+    messages.dismissKey(directoryMessageKey(request))
+  }
+
+  return { listHosts, listDirectory, dismissDirectoryMessage }
 })

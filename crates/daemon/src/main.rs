@@ -81,10 +81,11 @@ fn worker_bundle(
     config_directory: &Path,
     owned: bool,
 ) -> shared_errors::Result<workspace_runtime::agent_run_microvm::MicroVmBundle> {
-    let resources = packaged_resource_directory()?.ok_or(shared_errors::Error::MicroVmRefused {
-        stage: shared_errors::MicroVmStage::Artifact,
-        reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
-    })?;
+    let resources =
+        packaged_resource_directory(owned)?.ok_or(shared_errors::Error::MicroVmRefused {
+            stage: shared_errors::MicroVmStage::Artifact,
+            reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+        })?;
     let data = daemon_data_directory(config_directory, owned)?;
     workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resources, &data)
 }
@@ -126,7 +127,10 @@ fn runtime_data_directory(config_directory: &Path) -> Result<PathBuf> {
     Ok(data)
 }
 
-fn packaged_resource_directory() -> Result<Option<PathBuf>> {
+fn packaged_resource_directory(owned: bool) -> Result<Option<PathBuf>> {
+    if owned {
+        return Ok(gitvane_core::agent_run_setup::owned_daemon_resource_directory());
+    }
     gitvane_core::agent_run_setup::discover_daemon_resource_directory()
 }
 
@@ -452,7 +456,7 @@ async fn initialize_agent_runs(
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         Arc::clone(&store),
         &app_data_dir,
-        packaged_resource_directory(),
+        packaged_resource_directory(owned),
         scope,
         scheduler,
         leases,

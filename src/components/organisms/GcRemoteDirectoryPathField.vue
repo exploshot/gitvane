@@ -37,6 +37,7 @@ const listboxId = `remote-directory-listbox-${useId()}`
 const currentPathId = `remote-directory-current-path-${useId()}`
 
 let lastRequestedParent: string | null = null
+let queuedParent: string | null = null
 let requestSequence = 0
 
 const browsable = computed(() => props.coordinates !== null && props.coordinates.host.trim().length > 0)
@@ -63,6 +64,7 @@ async function runList(path: string, forceRefresh = false): Promise<void> {
   if (props.coordinates === null) return
   const sequence = ++requestSequence
   lastRequestedParent = path
+  queuedParent = null
   await browser.list(props.coordinates, path, { forceRefresh })
   if (sequence !== requestSequence) return
   highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
@@ -70,12 +72,22 @@ async function runList(path: string, forceRefresh = false): Promise<void> {
 
 const debouncedFetch = useDebouncedFn((path: string) => { void runList(path) }, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
 
-watch(() => [props.coordinates?.host, props.coordinates?.user, props.coordinates?.port], () => {
+function invalidatePendingListing(): void {
   requestSequence += 1
   debouncedFetch.cancel()
   lastRequestedParent = null
+  queuedParent = null
   highlightedIndex.value = -1
   browser.reset()
+}
+
+watch(() => props.modelValue, (value) => {
+  const parent = splitRemoteDirectoryPath(value)?.parent ?? null
+  if (parent === null || (parent !== lastRequestedParent && parent !== queuedParent)) invalidatePendingListing()
+}, { flush: 'sync' })
+
+watch(() => [props.coordinates?.host, props.coordinates?.user, props.coordinates?.port], () => {
+  invalidatePendingListing()
   if (!panelOpen.value) return
   const split = splitRemoteDirectoryPath(props.modelValue)
   if (!browsable.value || split === null) {
@@ -120,7 +132,11 @@ function onInput(event: Event): void {
   const value = (event.target as HTMLInputElement).value
   emit('update:modelValue', value)
   const split = splitRemoteDirectoryPath(value)
-  if (split === null || !browsable.value) { panelOpen.value = false; return }
+  if (split === null || !browsable.value) {
+    invalidatePendingListing()
+    panelOpen.value = false
+    return
+  }
   panelOpen.value = true
   if (split.parent === lastRequestedParent) {
     debouncedFetch.cancel()
@@ -134,6 +150,7 @@ function onInput(event: Event): void {
   requestSequence += 1
   highlightedIndex.value = -1
   browser.reset()
+  queuedParent = split.parent
   debouncedFetch.run(split.parent)
 }
 

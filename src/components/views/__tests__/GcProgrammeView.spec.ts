@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PROGRAMME_GUIDE } from '@/constants/programme'
 import GcProgrammeView from '@/components/views/GcProgrammeView.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { useProgrammeStore } from '@/stores/programme'
@@ -125,5 +126,32 @@ describe('GcProgrammeView question controls', () => {
     expect(wrapper.find('[data-ui="programme.suggestion-accept"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="programme.question-answer"]').exists()).toBe(resolution === 'accept')
     expect(wrapper.findAll('[data-ui="programme.question"]')).toHaveLength(resolution === 'accept' ? 1 : 0)
+  })
+})
+
+describe('GcProgrammeView guidance', () => {
+  it('explains adding PRs, dependencies, approval and the build window when no programme exists', async () => {
+    mockCommands.programmeListForRepository.mockResolvedValue(ok([]))
+    const wrapper = mount(GcProgrammeView)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="empty-state"]').exists()).toBe(true)
+    const guide = wrapper.get('[data-ui="programme.guide"]')
+    const steps = guide.findAll('[data-guide-step]')
+    expect(steps).toHaveLength(PROGRAMME_GUIDE.steps.length)
+    expect(PROGRAMME_GUIDE.steps.length).toBeGreaterThan(0)
+    for (const step of PROGRAMME_GUIDE.steps) {
+      expect(guide.get(`[data-guide-step="${step.id}"]`).text()).toContain(step.detail)
+    }
+    expect(wrapper.find('[data-ui="programme.approval"]').exists()).toBe(false)
+  })
+
+  it('toggles the guidance from the help affordance once a programme has PRs', async () => {
+    const wrapper = mount(GcProgrammeView)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="programme.guide"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="programme.help"]').trigger('click')
+    expect(wrapper.find('[data-ui="programme.guide"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="programme.help"]').trigger('click')
+    expect(wrapper.find('[data-ui="programme.guide"]').exists()).toBe(false)
   })
 })

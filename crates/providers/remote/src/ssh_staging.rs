@@ -3,8 +3,8 @@ use crate::resource_bundle::VerifiedResourceBundle;
 use crate::ssh_capture;
 use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port, quote};
 use crate::ssh_launcher::{
-    LINUX_RESOURCE_DIRECTORY, LINUX_RESOURCE_PATHS, LaunchRefusal, RESOURCE_REFUSAL_EXIT,
-    RESOURCE_REFUSAL_MARKER, classify_launch_error,
+    LINUX_RESOURCE_DIRECTORY, LINUX_RESOURCE_PATHS, LaunchRefusal, PACKAGE_ABSENT_MARKER,
+    RESOURCE_REFUSAL_EXIT, RESOURCE_REFUSAL_MARKER, classify_launch_error,
 };
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -201,9 +201,11 @@ async fn stage_resource_files(
         getrandom::fill(&mut random).map_err(|_| Error::ResourceBundleUnavailable)?;
         let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         let refusal_marker = format!("{RESOURCE_REFUSAL_MARKER} {nonce}");
+        let absent_marker = format!("{PACKAGE_ABSENT_MARKER} {nonce}");
         let script = format!(
             "system_sidecar_root='{LINUX_RESOURCE_DIRECTORY}'\n\
              resource_refusal_marker='{refusal_marker}'\n\
+             package_absent_marker='{absent_marker}'\n\
              resource_refusal_exit={RESOURCE_REFUSAL_EXIT}\n{RESOURCE}"
         );
         let mut arguments = capabilities.arguments();
@@ -223,7 +225,16 @@ async fn stage_resource_files(
             Phase::Upload,
         )
         .await?;
+        let package_absent = capture.stdout == format!("{absent_marker}\n").as_bytes();
         let status = capture.status.map_err(|error| {
+            if package_absent
+                && matches!(error, Error::Exited { code: Some(RESOURCE_REFUSAL_EXIT), .. })
+            {
+                return Error::PackageNotInstalled {
+                    host: capabilities.trust.host.clone(),
+                    path: LINUX_RESOURCE_DIRECTORY,
+                };
+            }
             let refusal = LINUX_RESOURCE_PATHS.into_iter().find_map(|(name, path)| {
                 let refusal = LaunchRefusal::Resources { name, path };
                 (capture.stdout == format!("{}\n", refusal.marker(&nonce)).as_bytes())

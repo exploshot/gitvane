@@ -2,6 +2,7 @@
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcToast from '@/components/organisms/GcToast.vue'
 import { computed, onBeforeUnmount, watch } from 'vue'
+import { LAYER } from '@/constants/layers'
 import { TOAST_VISIBLE_LIMIT } from '@/constants/toasts'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -25,7 +26,7 @@ onBeforeUnmount(() => { for (const scheduled of hiddenTimers.values()) clearTime
 function openMessages(): void { document.querySelector<HTMLButtonElement>('[data-ui="messages.trigger"]')?.click() }
 </script>
 <template>
-  <div class="pointer-events-none fixed bottom-[calc(var(--gc-shell-statusbar-height)+var(--gc-size-16))] right-gc-16 z-[1000] flex max-h-[30vh] w-96 max-w-[calc(100vw-2rem)] flex-col gap-gc-8 overflow-y-auto" data-ui="toast-host" aria-live="assertive" aria-relevant="additions text">
+  <div class="pointer-events-none fixed bottom-[calc(var(--gc-shell-statusbar-height)+var(--gc-size-16))] right-gc-16 flex max-h-[30vh] w-96 max-w-[calc(100vw-2rem)] flex-col gap-gc-8 overflow-y-auto" data-ui="toast-host" :style="{ zIndex: LAYER.toast }" aria-live="assertive" aria-relevant="additions text">
     <GcToast v-for="toast in visible" :key="toast.id" :toast="toast" />
     <GcButton size="sm" variant="surface" v-if="overflow > 0" type="button" class="pointer-events-auto self-stretch text-right text-ac2 shadow-lg" @click="openMessages">{{ MESSAGE_COPY.more(overflow) }}</GcButton>
   </div>

@@ -49,7 +49,7 @@ pnpm dev
 pnpm dev:mcp
 ```
 
-Build the desktop app and refresh `src/types/generated` with one locked Make target:
+Build the desktop app, refresh `src/types/generated` and build the remote daemon bundle with one locked Make target:
 
 ```sh
 make build
@@ -59,6 +59,9 @@ The target selects macOS arm64 or the host Linux architecture (`x86_64` or `aarc
 Set `TAURI_TARGET` to select another supported target; `TAURI_QA_MCP` defaults to `false`.
 Linux output goes to `dist/tauri/<target>/release/`, and the experimental macOS
 executable goes to `dist/tauri-experimental/aarch64-apple-darwin/release/`.
+The daemon bundle for the same host (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`
+or `aarch64-apple-darwin`) goes to `dist/daemon-bundles/<target>/`, where `pnpm dev` and
+`pnpm dev:mcp` look it up; `DAEMON_TARGET` overrides it, and the macOS target needs `MACOS_SDK` or `xcrun`.
 
 Build the standalone `gv` executable and its structural merge helper with the Make target, which runs the build through Dagger and exports both to `dist/cli/<target>/`:
 

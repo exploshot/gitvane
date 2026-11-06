@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy};
@@ -19,6 +20,12 @@ const ORIGINAL: &str = "ours\n";
 const USER_EDIT: &str = "user changes\n";
 const CUSTOM_MESSAGE: &str = "x";
 const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
+const BLANK_MESSAGE: &str = " \t\n ";
+const MULTILINE_MESSAGE: &str = "subject line\n\n# kept heading\nsecond body line\n";
+const REJECTING_HOOK: &str = "#!/bin/sh\nexit 1\n";
+const COMMIT_MSG_HOOK: &str = "commit-msg";
+const HOOKS_DIRECTORY: &str = "hooks";
+const HOOK_MODE: u32 = 0o755;
 const UNSTAGED_EDIT: &str = "later unstaged changes\n";
 const ENVIRONMENT: GitEnvironmentPolicy = GitEnvironmentPolicy::ScrubInherited;
 const POLICY: StructuralPolicy = StructuralPolicy::Disabled;
@@ -206,6 +213,71 @@ fn lane_merge_resume_rejects_a_message_containing_nul() {
         git_engine::resume_merge(fixture.path(), &session, &[], Some("a\0b"), ENVIRONMENT, POLICY);
     assert!(matches!(result, Err(Error::Validation { .. })));
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+}
+
+#[test]
+fn lane_merge_resume_rejects_a_blank_message_and_keeps_the_merge_message() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    let message_path = fixture.repo.path().join(MERGE_MESSAGE_FILE);
+    let before = std::fs::read(&message_path).unwrap();
+    assert!(!before.is_empty());
+    let result = git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[],
+        Some(BLANK_MESSAGE),
+        ENVIRONMENT,
+        POLICY,
+    );
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    assert_eq!(std::fs::read(&message_path).unwrap(), before);
+}
+
+#[test]
+fn lane_merge_resume_restores_the_merge_message_when_a_commit_hook_rejects() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    let hooks = fixture.repo.commondir().join(HOOKS_DIRECTORY);
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join(COMMIT_MSG_HOOK);
+    std::fs::write(&hook, REJECTING_HOOK).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_MODE)).unwrap();
+    let message_path = fixture.repo.path().join(MERGE_MESSAGE_FILE);
+    let before = std::fs::read(&message_path).unwrap();
+    assert!(!before.is_empty());
+    let result = git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[],
+        Some(CUSTOM_MESSAGE),
+        ENVIRONMENT,
+        POLICY,
+    );
+    assert!(matches!(result, Err(Error::Git { .. })));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    assert_eq!(std::fs::read(&message_path).unwrap(), before);
+}
+
+#[test]
+fn lane_merge_resume_keeps_a_multiline_message_verbatim() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[],
+        Some(MULTILINE_MESSAGE),
+        ENVIRONMENT,
+        POLICY,
+    )
+    .unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.message(), Some(MULTILINE_MESSAGE));
 }
 
 #[test]

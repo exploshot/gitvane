@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use crate::StructuralPolicy;
@@ -29,6 +30,7 @@ const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
 const HEAD: &str = "HEAD";
 const INVALID_MESSAGE: &str = "merge message contains NUL";
+const BLANK_MESSAGE: &str = "merge message is blank";
 const INVALID_STATE: &str = "repository is not in a merge";
 const MERGE_ALREADY_ACTIVE: &str = "repository already has an operation in progress";
 const GIT_EDITOR: &str = "GIT_EDITOR";
@@ -141,19 +143,30 @@ pub fn continue_merge(
     if message.is_some_and(|value| value.contains('\0')) {
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
+    if message.is_some_and(|value| value.trim().is_empty()) {
+        return Err(Error::Validation { reason: BLANK_MESSAGE.to_owned() });
+    }
     let repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
     let mut command = command(&repo, environment)?;
+    let mut backup = None;
     if let Some(message) = message {
-        std::fs::write(repo.path().join(MERGE_MESSAGE_FILE), message)
+        let message_backup = MergeMessageBackup::capture(repo.path().join(MERGE_MESSAGE_FILE))?;
+        std::fs::write(&message_backup.path, message)
             .map_err(|error| process_error(error.to_string()))?;
+        backup = Some(message_backup);
         command.arg(CONFIG_FLAG).arg(PRESERVE_MESSAGE_CONFIG);
     }
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR).arg(MERGE).arg(CONTINUE);
-    let output =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
+    let captured =
+        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES);
+    let succeeded = captured.as_ref().is_ok_and(|output| output.status.success());
+    if !succeeded && let Some(backup) = &backup {
+        backup.restore()?;
+    }
+    let output = captured?;
     let after = open_repository(repo_path)?;
     if !output.status.success() {
         return paused_merge_or_error(&after, &output, policy);
@@ -165,6 +178,33 @@ pub fn continue_merge(
         cleanup: MergeCleanup::default(),
         discard_backup: None,
     })
+}
+
+struct MergeMessageBackup {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+}
+
+impl MergeMessageBackup {
+    fn capture(path: PathBuf) -> Result<Self, Error> {
+        let original = match std::fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(process_error(error.to_string())),
+        };
+        Ok(Self { path, original })
+    }
+
+    fn restore(&self) -> Result<(), Error> {
+        match &self.original {
+            Some(bytes) => std::fs::write(&self.path, bytes),
+            None => match std::fs::remove_file(&self.path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+        }
+        .map_err(|error| process_error(error.to_string()))
+    }
 }
 
 pub fn abort_merge(

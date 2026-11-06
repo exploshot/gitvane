@@ -1355,6 +1355,8 @@ pub struct MergeOutcome {
     pub head_oid: String,
     pub structurally_resolved_paths: Vec<String>,
     pub cleanup: MergeCleanup,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard_backup: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

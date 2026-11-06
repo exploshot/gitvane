@@ -68,10 +68,13 @@ impl RebaseOrigin {
             repo.reflog(HEAD_REFERENCE).map_err(|error| rebase_error(error.to_string()))?;
         let start_action = reflog
             .iter()
-            .filter_map(|entry| entry.message().map(str::to_owned))
-            .find_map(|message| {
-                message.split_once(REBASE_START_REFLOG_MARKER).map(|(action, _)| action.to_owned())
-            });
+            .find_map(|entry| match entry.message() {
+                Ok(message) => message
+                    .and_then(|message| message.split_once(REBASE_START_REFLOG_MARKER))
+                    .map(|(action, _)| Ok(action.to_owned())),
+                Err(error) => Some(Err(rebase_error(error.to_string()))),
+            })
+            .transpose()?;
         Ok(match start_action.as_deref() {
             Some(PULL_REBASE_REFLOG_ACTION) => Self::Pull,
             _ => Self::Direct,

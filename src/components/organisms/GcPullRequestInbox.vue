@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isCredentialPending } from '@/utils/transientErrors'
+import { isCredentialBusy, isCredentialPending } from '@/utils/transientErrors'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
@@ -18,6 +18,7 @@ import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
+import { useCredentialBusyRetry } from '@/composables/useCredentialBusyRetry'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { useIssueHoverScopesStore } from '@/stores/issueHoverScopes'
@@ -25,10 +26,12 @@ import { useIssueTrackerStore } from '@/stores/issueTracker'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { relativeShort } from '@/composables/useRelativeTime'
+import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
 import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
+  PR_INBOX_BUSY_FOLLOW_UP,
   PR_INBOX_COPY as copy,
   PR_INBOX_EMPTY_STATES,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
@@ -37,6 +40,7 @@ import {
   PR_INBOX_ROW_HEIGHT_PX,
   type PrInboxEmptyKind,
 } from '@/constants/pullRequestInbox'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
@@ -63,11 +67,18 @@ const providerStore = useProvidersStore()
 const { accounts, accountsLoading } = storeToRefs(providerStore)
 const providerCredentialUnavailable = computed(() => providerStore.accountStates.some(state => state.kind === 'credentialPending'))
 const inboxCredentialPending = computed(() => accountStatuses.value.some(status => status.state.kind === 'credentialPending'))
-const credentialStoreWaiting = computed(() => (
+const providerCredentialBusy = computed(() => providerStore.accountStates.some(state => state.kind === 'credentialBusy'))
+const credentialStoreBusy = computed(() => rows.value.length === 0 && !providerCredentialUnavailable.value
+  && !isCredentialPending(store.errorCode)
+  && (providerCredentialBusy.value || isCredentialBusy(store.errorCode) || isCredentialBusy(providerStore.accountLoadCode)))
+const credentialStoreWaiting = computed(() => !credentialStoreBusy.value && (
   (accounts.value.length === 0 && providerCredentialUnavailable.value)
   || (rows.value.length === 0 && inboxCredentialPending.value)
   || isCredentialPending(store.errorCode)
 ))
+useCredentialBusyRetry(() => credentialStoreBusy.value && !accountsLoading.value, () => store.retryLoad(), 'pull-request-inbox')
+const backgroundTasks = useBackgroundTasksStore()
+const credentialBusyJobExists = computed(() => backgroundTasks.queued.some(task => task.subject === CREDENTIAL_STORE_COPY.busy))
 useCredentialApprovalTask(() => credentialStoreWaiting.value && !accountsLoading.value && !providerCredentialUnavailable.value
   && !isCredentialPending(providerStore.accountLoadCode), () => null,
   () => 'pull-request-inbox')
@@ -161,11 +172,18 @@ const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const inboxEmptyKind = computed<PrInboxEmptyKind | null>(() => {
   if (rows.value.length > 0) return null
+  if (credentialStoreBusy.value) return 'credentialBusy'
   if (credentialStoreWaiting.value) return 'credentialPending'
   if (loading.value || store.initialLoadPending || error.value !== null || hasUnavailableResults.value) return null
   return 'noPullRequests'
 })
-const inboxEmptyState = computed(() => inboxEmptyKind.value === null ? null : PR_INBOX_EMPTY_STATES[inboxEmptyKind.value])
+const inboxEmptyState = computed(() => {
+  if (inboxEmptyKind.value === null) return null
+  const state = PR_INBOX_EMPTY_STATES[inboxEmptyKind.value]
+  return inboxEmptyKind.value === 'credentialBusy' && credentialBusyJobExists.value
+    ? { ...state, detail: `${state.detail} ${PR_INBOX_BUSY_FOLLOW_UP}` }
+    : state
+})
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
   (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
 

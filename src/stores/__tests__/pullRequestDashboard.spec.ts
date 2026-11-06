@@ -7,7 +7,7 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { PR_DASHBOARD_COPY, PR_PAGE_SIZE } from '@/constants/pullRequestDashboard'
+import { PR_DASHBOARD_COPY, PR_PAGE_SIZE, PR_STALE_REASON_COPY } from '@/constants/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -96,6 +96,26 @@ describe('pull request dashboard store', () => {
     expect(api.syncPullRequests).not.toHaveBeenCalled()
     store.setAutomaticSyncEnabled(true)
     expect(store.automaticSyncEnabled).toBe(true)
+  })
+  it('keeps a running sync out of the message centre', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'refreshInProgress' } }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    expect(useMessagesStore().items.filter(item => item.severity === 'warning')).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+  it('warns once, naming the repository, for a stalled sync', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'refreshStalled' } }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    const warnings = useMessagesStore().items.filter(item => item.severity === 'warning')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.text).toBe(PR_DASHBOARD_COPY.staleUnknown(repository.fullPath, PR_STALE_REASON_COPY.refreshStalled))
+    expect(warnings[0]?.text).toContain(repository.fullPath)
   })
   it('loads an account-wide saved view before a repository mounts', async () => {
     savedViewApi.listSavedPrViewMatches.mockResolvedValue({

@@ -11,7 +11,6 @@ import { REMOTE_CONSENT_COPY, REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY, REMOTE_CON
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { commands } from '@/api/ipcCommands'
 import { cancelResourceStaging } from '@/composables/remoteResourceStaging'
-import { remoteResourceStagingJob } from '@/constants/remoteConnect'
 import { worktreeError } from '@/composables/useWorktrees'
 import { isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import type { IpcError, RemoteDeploymentTarget, RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
@@ -52,6 +51,10 @@ function connected(endpoint: string) {
   const connection = useRemoteConnectionsStore().recordFor(endpoint)
   return connection !== null && (connection.health.status === 'connected' || connection.health.status === 'invalidated')
     ? connection : null
+}
+function cancelLiveStaging(endpoint: string): void {
+  const job = useRemoteConnectionsStore().recordFor(endpoint)?.stagingJob
+  if (job !== undefined) cancelResourceStaging(job)
 }
 export const useRemoteWorkersStore = defineStore('remoteWorkers', {
   state: () => ({
@@ -275,10 +278,9 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         }
         const taskId = crypto.randomUUID()
         const tasks = useBackgroundTasksStore()
-        const stagingJob = remoteResourceStagingJob(pending.sessionId, pending.incarnation)
         provisioning = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
           kind: 'component-progress', repoPath: worktreePath, subject: WORKER_COPY.provisioning, identityKey: endpoint,
-          cancel: () => cancelResourceStaging(stagingJob) })
+          cancel: () => cancelLiveStaging(endpoint) })
         const provisioned = await commands.provisionRemoteWorkerResources(endpoint)
         if (!current()) {
           tasks.abandon(provisioning)

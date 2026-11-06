@@ -286,6 +286,25 @@ describe('useRemoteConnectionsStore connect', () => {
       expect(useMessagesStore().items[0]?.text).toBe('cancel refused')
     })
 
+    it('keeps the live staging job announced by the backend for later cancels', async () => {
+      const store = await connectWith(runningProgress)
+      const live = { ...STAGING_JOB, sequence: STAGING_JOB.sequence + 1 }
+      expect(store.recordFor(ENDPOINT)?.stagingJob).toEqual(STAGING_JOB)
+      store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+        incarnation: 'incarnation_12345', event: { type: 'stagingJobRegistered', job: live } })
+      expect(store.recordFor(ENDPOINT)?.stagingJob).toEqual(live)
+    })
+
+    it('reports a staging cancel the backend no longer knows to the message centre', async () => {
+      commands.cancelJob.mockResolvedValue(JOB_NOT_REGISTERED)
+      await connectWith(runningProgress)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      expect(row).toHaveLength(1)
+      useBackgroundTasksStore().cancel(row[0]!.id)
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('Job is not registered')
+    })
+
     it('adds no row when the staging job is not registered', async () => {
       await connectWith(JOB_NOT_REGISTERED)
       expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)).toHaveLength(0)

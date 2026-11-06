@@ -1,15 +1,10 @@
 import type { StatusTone } from '@/constants/shell'
-import type { JobId, RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, RemoteLossSide, SshConfigHost } from '@/types/generated/bindings'
+import type { RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, RemoteLossSide, SshConfigHost } from '@/types/generated/bindings'
 
 // see NGG-244
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
 export const REMOTE_REPOSITORY_LISTENER_TASK_KEY = 'remote-repository-listener'
 export const REMOTE_RESOURCE_STAGING_CANCEL_REASON = 'requestedByUser' as const
-const REMOTE_RESOURCE_STAGING_QUERY_PREFIX = 'remote-resource-staging'
-const REMOTE_RESOURCE_STAGING_FIRST_SEQUENCE = 1
-export function remoteResourceStagingJob(sessionId: string, incarnation: string): JobId {
-  return { queryKey: `${REMOTE_RESOURCE_STAGING_QUERY_PREFIX}:${sessionId}:${incarnation}`, sequence: REMOTE_RESOURCE_STAGING_FIRST_SEQUENCE }
-}
 export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 3
 // see NGG-244
 export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1

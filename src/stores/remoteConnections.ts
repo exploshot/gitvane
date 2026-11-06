@@ -24,7 +24,7 @@ import type { RepositoryTabState } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
 import type {
-  InvalidationKind, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
+  InvalidationKind, JobId, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
   RemoteDisconnectReason, RemoteHostSpecs, RemoteLossCause, RemoteRepositoryEvent,
   ResourceBundleStatus,
 } from '@/types/generated/bindings'
@@ -75,6 +75,7 @@ export interface RemoteConnectionRecord {
   incarnation: string
   daemonVersion: string
   resourceBundleStatus: ResourceBundleStatus
+  stagingJob?: JobId
   health: RemoteConnectionHealth
 }
 
@@ -460,6 +461,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             incarnation: result.data.incarnation,
             daemonVersion: result.data.daemonVersion,
             resourceBundleStatus: connectedResourceBundleStatus,
+            stagingJob: result.data.resourceStagingJob,
             health: { status: 'connected' },
           }
         }
@@ -632,6 +634,10 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         record.health = { status: 'reconnecting' }
         return
       }
+      if (event.event.type === 'stagingJobRegistered') {
+        record.stagingJob = event.event.job
+        return
+      }
       if (event.event.type === 'reconnected') {
         const binding = event.event.catalog.repositories[0]
         const resourceBundleStatus = catalogResourceBundleStatus(event.event.catalog)
@@ -660,6 +666,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           ...record, endpoint: binding.endpoint, sessionId: event.event.catalog.sessionId,
           incarnation: event.event.catalog.incarnation, daemonVersion: event.event.catalog.daemonVersion,
           resourceBundleStatus,
+          stagingJob: event.event.catalog.resourceStagingJob,
           health: { status: 'connected' },
         }
         if (resourceBundleStatus === 'failedVerification'
@@ -676,7 +683,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         record.health = { status: 'disconnected', reason: event.event.reason, cause: event.event.cause }
           const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
         if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
-      } else if (remoteInvalidationAllowed(record.health.status)) {
+      } else if (event.event.type === 'invalidated' && remoteInvalidationAllowed(record.health.status)) {
         record.health = { status: 'invalidated', kind: event.event.kind }
       }
     },

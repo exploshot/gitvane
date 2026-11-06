@@ -1,4 +1,3 @@
-import { BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
 import { REMOTE_CONNECT_COPY, REMOTE_RESOURCE_STAGING_CANCEL_REASON } from '@/constants/remoteConnect'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
@@ -12,7 +11,7 @@ export function publishStagingFailure(job: JobId, text: string): void {
 
 export function cancelResourceStaging(job: JobId): void {
   void commands.cancelJob({ job, reason: REMOTE_RESOURCE_STAGING_CANCEL_REASON }).then(result => {
-    if (result.status === 'error' && result.error.code !== BACKGROUND_TASK_JOB_NOT_FOUND_CODE) {
+    if (result.status === 'error') {
       publishStagingFailure(job, errorMessage(result.error, REMOTE_CONNECT_COPY.stagingCancelFailed))
     }
   }, (reason: unknown) => publishStagingFailure(job, errorMessage(reason, REMOTE_CONNECT_COPY.stagingCancelFailed)))

@@ -201,7 +201,7 @@ function createTabController(
       store.cancelRepositoryRefresh(tabId)
       return
     }
-    if (value.event.type === 'reconnected') return
+    if (value.event.type === 'reconnected' || value.event.type === 'stagingJobRegistered') return
     if (value.event.type === 'disconnected') {
       closedEndpoint = path
       closedSession = { sessionId: value.sessionId, incarnation: value.incarnation }

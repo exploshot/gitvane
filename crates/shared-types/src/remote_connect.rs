@@ -269,6 +269,10 @@ impl RemoteConnectionCatalog {
             },
         ))
     }
+    pub fn staging_job_registered(&self, job: JobId) -> Result<RemoteRepositoryEvent> {
+        let repository = self.repositories.first().ok_or(Error::InvalidCatalog)?;
+        Ok(self.event(repository, RemoteRepositoryEventKind::StagingJobRegistered { job }))
+    }
     pub fn disconnected(
         &self,
         reason: RemoteDisconnectReason,
@@ -352,6 +356,9 @@ pub enum RemoteRepositoryEventKind {
         #[specta(type = String)]
         generation: RequestId,
         kind: InvalidationKind,
+    },
+    StagingJobRegistered {
+        job: JobId,
     },
     Disconnected {
         reason: RemoteDisconnectReason,

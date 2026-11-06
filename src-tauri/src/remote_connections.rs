@@ -756,7 +756,7 @@ impl RemoteConnections {
             .sessions
             .get(key)
             .filter(|session| Arc::ptr_eq(&session.owner.identity, &owner.identity))
-            .map(Arc::downgrade)
+            .cloned()
             .ok_or_else(|| refused("remote session unavailable for staging"))?;
         let job = state
             .jobs
@@ -766,9 +766,21 @@ impl RemoteConnections {
             crate::ipc::dispatch::local_job_known(&job).map_err(ConnectError::Protocol)?;
         let (stop, registration) = state
             .jobs
-            .register(&job, &owner.identity, session, local_known, read_jobs::JobKind::Staging)
+            .register(
+                &job,
+                &owner.identity,
+                Arc::downgrade(&session),
+                local_known,
+                read_jobs::JobKind::Staging,
+            )
             .map_err(ConnectError::Protocol)?;
-        Ok(StagingJob { state: Arc::downgrade(&self.state), job, registration, stop })
+        drop(state);
+        let staging = StagingJob { state: Arc::downgrade(&self.state), job, registration, stop };
+        if session.published.load(Ordering::Acquire) {
+            let event = session.catalog.staging_job_registered(staging.job.clone())?;
+            (session.owner.emit)(event)?;
+        }
+        Ok(staging)
     }
 
     pub fn poll_job(

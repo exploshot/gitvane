@@ -10,7 +10,7 @@ import { WORKER_COPY, WORKER_LIMITS, workerOutcomeLabel } from '@/constants/remo
 import type { RemoteWorkerOutcome, RemoteWorkerOutputEvent } from '@/types/generated/bindings'
 
 const fixture = vi.hoisted(() => ({
-  connection: { host: 'fixture-host', user: null, port: 22, sessionId: 'session-123456789', incarnation: 'incarnation-123456', resourceBundleStatus: 'available', health: { status: 'connected' } } as { host: string; user: string | null; port: number; sessionId: string; incarnation: string; resourceBundleStatus: string; health: { status: string } } | null,
+  connection: { host: 'fixture-host', user: null, port: 22, sessionId: 'session-123456789', incarnation: 'incarnation-123456', resourceBundleStatus: 'available', health: { status: 'connected' } } as { host: string; user: string | null; port: number; sessionId: string; incarnation: string; resourceBundleStatus: string; health: { status: string }; stagingJob?: { queryKey: string; sequence: number } } | null,
   state: { repoPath: 'remote://repo', agentWorktreeLeasesUnavailable: false, agentWorktreeLeases: [] as { worktreePath: string; status: string }[], worktreeRows: [{ worktree: { path: '/host/repo' }, state: { isCurrent: true } }] },
   profiles: vi.fn(), provision: vi.fn(), launch: vi.fn(), leases: vi.fn(), cancel: vi.fn(),
 }))
@@ -20,12 +20,13 @@ vi.mock('@/types/generated/bindings', () => ({ commands: {
 vi.mock('@/stores/remoteConnections', () => ({ useRemoteConnectionsStore: () => ({ recordFor: () => fixture.connection }) }))
 vi.mock('@/stores/repository', () => ({ useRepositoryStore: () => ({ activeTabId: 'tab', tabStates: { tab: fixture.state }, resolveTab: () => ({ state: fixture.state }), loadAgentWorktreeLeases: fixture.leases }) }))
 const origin = { endpoint: 'remote://repo', sessionId: 'session-123456789', incarnation: 'incarnation-123456', grantId: 'grant-12345678901' }
+const stagingJobAt = (sequence: number) => ({ queryKey: `remote-resource-staging:${origin.sessionId}:${origin.incarnation}`, sequence })
 const leaseId = '0123456789abcdef0123456789abcdef'
 const chunk = (sequence: number, text = 'hello'): RemoteWorkerOutputEvent => ({ origin, leaseId, sequence, update: { kind: 'chunk', stream: 'stdout', text } })
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
-  fixture.connection = { host: 'fixture-host', user: null, port: 22, sessionId: origin.sessionId, incarnation: origin.incarnation, resourceBundleStatus: 'available', health: { status: 'connected' } }
+  fixture.connection = { host: 'fixture-host', user: null, port: 22, sessionId: origin.sessionId, incarnation: origin.incarnation, resourceBundleStatus: 'available', health: { status: 'connected' }, stagingJob: stagingJobAt(1) }
   fixture.state.agentWorktreeLeases = []
   fixture.state.agentWorktreeLeasesUnavailable = false
   fixture.leases.mockResolvedValue(undefined)
@@ -360,7 +361,6 @@ it('denies launch during active and broken transitions and permits only after au
   expect(fixture.launch).toHaveBeenCalledTimes(1)
 })
 
-const provisioningJob = { queryKey: `remote-resource-staging:${origin.sessionId}:${origin.incarnation}`, sequence: 1 }
 
 it('cancels the staging job from the provisioning Background jobs row and abandons it on a cancelled result', async () => {
   const store = useRemoteWorkersStore()
@@ -375,7 +375,7 @@ it('cancels the staging job from the provisioning Background jobs row and abando
   const row = tasks.tasks.find(task => task.subject === WORKER_COPY.provisioning)
   expect(row?.cancel).not.toBeNull()
   tasks.cancel(row!.id)
-  await vi.waitFor(() => expect(fixture.cancel).toHaveBeenCalledWith({ job: provisioningJob, reason: 'requestedByUser' }))
+  await vi.waitFor(() => expect(fixture.cancel).toHaveBeenCalledWith({ job: stagingJobAt(1), reason: 'requestedByUser' }))
   settle({ status: 'error', error: { code: 'remote_connect', message: 'cancelled', remoteConnect: { code: 'cancelled' } } })
   expect(await launching).toBe(false)
   expect(tasks.tasks.some(task => task.subject === WORKER_COPY.provisioning)).toBe(false)
@@ -396,4 +396,39 @@ it('reports a refused staging cancel to the message centre', async () => {
   await flushPromises()
   tasks.cancel(tasks.tasks.find(task => task.subject === WORKER_COPY.provisioning)!.id)
   await vi.waitFor(() => expect(useMessagesStore().items.map(item => item.text)).toContain('cancel refused'))
+})
+
+it.each(['missing', 'failedVerification'] as const)('cancels the second staging job after a first provision ended %s', async outcome => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.provision.mockResolvedValueOnce({ status: 'ok', data: outcome })
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(fixture.provision).toHaveBeenCalledTimes(1)
+  fixture.connection!.stagingJob = stagingJobAt(2)
+  fixture.provision.mockImplementation(() => new Promise(() => undefined))
+  const tasks = useBackgroundTasksStore()
+
+  void store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')
+  await flushPromises()
+  const rows = tasks.tasks.filter(task => task.subject === WORKER_COPY.provisioning)
+  expect(rows).toHaveLength(1)
+  tasks.cancel(rows[0]!.id)
+  await vi.waitFor(() => expect(fixture.cancel).toHaveBeenCalledWith({ job: stagingJobAt(2), reason: 'requestedByUser' }))
+  expect(fixture.cancel).toHaveBeenCalledTimes(1)
+  expect(fixture.cancel).not.toHaveBeenCalledWith({ job: stagingJobAt(1), reason: 'requestedByUser' })
+})
+
+it('reports a staging cancel the backend no longer knows to the message centre', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.provision.mockImplementation(() => new Promise(() => undefined))
+  fixture.cancel.mockResolvedValue({ status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } })
+  const tasks = useBackgroundTasksStore()
+
+  void store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')
+  await flushPromises()
+  tasks.cancel(tasks.tasks.find(task => task.subject === WORKER_COPY.provisioning)!.id)
+  await vi.waitFor(() => expect(useMessagesStore().items.map(item => item.text)).toContain('Job is not registered'))
 })

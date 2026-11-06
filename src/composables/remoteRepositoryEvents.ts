@@ -74,6 +74,7 @@ export function isRemoteRepositoryEvent(value: unknown): value is RemoteReposito
       && (event.cause === null || lossCause(event.cause))
   }
   if (event.type === 'reconnecting') return keys(event, ['type'])
+  if (event.type === 'stagingJobRegistered') return keys(event, ['type', 'job']) && stagingJob(event.job)
   if (event.type === 'reconnected') return keys(event, ['type', 'catalog']) && catalog(event.catalog)
   return event.type === 'invalidated' && keys(event, ['type', 'epoch', 'sequence', 'generation', 'kind'])
     && counter(event.epoch) && counter(event.sequence) && counter(event.generation)

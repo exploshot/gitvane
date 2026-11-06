@@ -4,7 +4,7 @@ import type { RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, R
 // see NGG-244
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
 export const REMOTE_REPOSITORY_LISTENER_TASK_KEY = 'remote-repository-listener'
-export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 2
+export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 3
 // see NGG-244
 export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1
 export const REMOTE_CONNECT_LIMITS = {
@@ -362,19 +362,64 @@ export function remoteConnectFailureMessage(code: string): string {
   return known ?? REMOTE_CONNECT_FAILURE_FALLBACK_COPY(code)
 }
 
-export function remoteConnectFailureDetails(failure: RemoteConnectFailure): string {
-  const primary = failure.code === 'protocolVersionMismatch'
+const MILLIS_PER_SECOND = 1000
+
+type RemoteConnectFailurePhaseKey = NonNullable<RemoteConnectFailure['phase']>
+
+// see NGG-2227
+export const REMOTE_CONNECT_PHASE_COPY: Record<RemoteConnectFailurePhaseKey, string> = {
+  capability: 'probe',
+  upload: 'staging',
+  preparation: 'bootstrap',
+  launch: 'launch',
+  tunnel: 'tunnel',
+  authentication: 'handshake',
+  catalog: 'catalog',
+  shutdown: 'shutdown',
+}
+
+export const REMOTE_CONNECT_DURATION_COPY = (milliseconds: number): string =>
+  milliseconds < MILLIS_PER_SECOND
+    ? `${milliseconds} ms`
+    : `${Math.round(milliseconds / MILLIS_PER_SECOND)} s`
+
+export const REMOTE_CONNECT_DIAGNOSTIC_COPY = {
+  timedOut: (host: string, phase: string, elapsed: string): string =>
+    `Connecting to ${host} timed out during the ${phase} phase after ${elapsed}.`,
+  failedAt: (message: string, host: string, phase: string, elapsed: string): string =>
+    `${message} (${host}, ${phase} phase, after ${elapsed})`,
+  failedOn: (message: string, host: string): string => `${message} (${host})`,
+  cleanupPath: (path: string): string => `Leftover staging path: ${path}`,
+} as const
+
+function primaryFailureMessage(failure: RemoteConnectFailure): string {
+  return failure.code === 'protocolVersionMismatch'
     && failure.serverVersion != null && failure.clientVersion != null
     ? REMOTE_CONNECT_VERSION_MISMATCH_COPY(failure.serverVersion, failure.clientVersion)
     : remoteConnectFailureMessage(failure.code)
-  if (failure.cleanupCode === null && failure.stagingPath === null) return primary
+}
+
+export function remoteConnectFailureDetails(failure: RemoteConnectFailure): string {
+  const message = primaryFailureMessage(failure)
+  if (failure.host == null) return message
+  if (failure.phase == null || failure.elapsedMs == null) {
+    return REMOTE_CONNECT_DIAGNOSTIC_COPY.failedOn(message, failure.host)
+  }
+  const phase = REMOTE_CONNECT_PHASE_COPY[failure.phase]
+  const elapsed = REMOTE_CONNECT_DURATION_COPY(failure.elapsedMs)
+  return failure.code === 'timedOut'
+    ? REMOTE_CONNECT_DIAGNOSTIC_COPY.timedOut(failure.host, phase, elapsed)
+    : REMOTE_CONNECT_DIAGNOSTIC_COPY.failedAt(message, failure.host, phase, elapsed)
+}
+
+export function remoteConnectFailureCleanupDetail(failure: RemoteConnectFailure): string | null {
+  if (failure.cleanupCode === null && failure.stagingPath === null) return null
   const cleanup = failure.cleanupCode === null
     ? REMOTE_CONNECT_FAILURE_COPY.cleanupFailed
     : `${REMOTE_CONNECT_FAILURE_COPY.cleanupFailed} ${remoteConnectFailureMessage(failure.cleanupCode)}`
-  const path = failure.stagingPath === null
-    ? ''
-    : ` Leftover staging path: ${failure.stagingPath}`
-  return `${primary} ${cleanup}${path}`
+  return failure.stagingPath === null
+    ? cleanup
+    : `${cleanup} ${REMOTE_CONNECT_DIAGNOSTIC_COPY.cleanupPath(failure.stagingPath)}`
 }
 
 export const REMOTE_CONNECT_VERSION_MISMATCH_COPY = (serverVersion: number, clientVersion: number): string =>

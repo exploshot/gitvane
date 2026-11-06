@@ -57,7 +57,7 @@ type Supervisor = JoinHandle<Result<SshTunnelExit, SshTunnelError>>;
 fn classify_tunnel_failure(primary: SshTunnelError, stderr: &[u8]) -> RemoteConnectError {
     match primary {
         SshTunnelError::Exited { code: Some(ssh_capture::SSH_FAILURE_EXIT) } => {
-            match ssh_capture::session_connect_error(stderr, RemoteConnectPhase::Launch) {
+            match ssh_capture::session_connect_error(stderr, RemoteConnectPhase::Tunnel) {
                 Some(classified) => classified,
                 None => SshTunnelError::Exited { code: Some(ssh_capture::SSH_FAILURE_EXIT) }.into(),
             }

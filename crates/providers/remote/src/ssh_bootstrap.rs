@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 
 const SESSION_BYTES: usize = 16;
 const OBSERVER_LIMIT: Duration = Duration::from_secs(1800);
-const READY_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const READY_LIMIT: Duration = Duration::from_secs(30);
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct OwnedRemoteDaemon {

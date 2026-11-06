@@ -30,8 +30,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 type Result<T> = std::result::Result<T, Error>;
-const OPERATION_LIMIT: Duration = Duration::from_secs(30);
-const PREPARATION_LIMIT: Duration = Duration::from_secs(90);
+pub(crate) const OPERATION_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const PREPARATION_LIMIT: Duration = Duration::from_secs(90);
 const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OBSERVER_LIMIT: Duration = Duration::from_secs(80);
 const OUTPUT_LIMIT: usize = 8192;

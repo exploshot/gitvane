@@ -6,7 +6,7 @@ import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_MESSAGE_PREFIX, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
-  remoteConnectFailureDetails, remoteDisconnectMessageKey, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
+  remoteConnectFailureCleanupDetail, remoteConnectFailureDetails, remoteDisconnectMessageKey, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
@@ -67,13 +67,14 @@ export function hasFailedBundleVerification(catalog: RemoteConnectionCatalog): b
 }
 
 function publishConnectFailure(messages: ReturnType<typeof useMessagesStore>, draft: RemoteConnectDraft, message: string,
-  reviewApproval: (() => void) | null = null, code = REMOTE_SESSION_UNAVAILABLE_ERROR_CODE): void {
+  reviewApproval: (() => void) | null = null, code = REMOTE_SESSION_UNAVAILABLE_ERROR_CODE,
+  detail: string | null = null): void {
   if (isNonFailureOperation({ code }) || isTransientBusy({ code })) return
   const subject = connectSubject(draft)
   messages.add({ key: remoteConnectMessageKey(draft),
     identity: { kind: 'remote-connect', subject }, severity: 'error',
     failure: { kind: 'remote-connect', code, repository: draft.path },
-    source: REMOTE_CONNECT_COPY.connectFailed, text: message,
+    source: REMOTE_CONNECT_COPY.connectFailed, text: message, detail: detail ?? undefined,
     action: reviewApproval === null ? undefined
       : { label: REMOTE_CONNECT_COPY.reviewApproval, identity: remoteConnectMessageKey(draft),
         run: async () => { reviewApproval() } } })
@@ -172,6 +173,7 @@ export interface RemoteFailureClaim {
   boundEndpoints: Set<string>
   message: string | null
   code: string | null
+  detail: string | null
 }
 
 function draftFailureKey(draft: RemoteConnectDraft): string {
@@ -194,12 +196,13 @@ function claimForDraft(store: object, draft: RemoteConnectDraft): RemoteFailureC
 }
 
 function captureDraftFailure(store: object, draft: RemoteConnectDraft, message: string,
-  code = REMOTE_SESSION_UNAVAILABLE_ERROR_CODE): boolean {
+  code = REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, detail: string | null = null): boolean {
   const claim = claimForDraft(store, draft)
   if (claim === undefined) return false
   if (claim.message === null) {
     claim.message = message
     claim.code = code
+    claim.detail = detail
   }
   return true
 }
@@ -236,6 +239,7 @@ interface RemoteConnectionsState {
   validationFailure: RemoteConnectValidationFailure | null
   connectFailure: RemoteConnectFailure | null
   failureMessage: string | null
+  failureDetail: string | null
 }
 
 export const useRemoteConnectionsStore = defineStore('remoteConnections', {
@@ -248,6 +252,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     validationFailure: null,
     connectFailure: null,
     failureMessage: null,
+    failureDetail: null,
   }),
   getters: {
     recordFor(state) {
@@ -292,7 +297,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const claims = claimsFor(this)
       const draftKey = draftFailureKey(draft)
       if (claims.has(endpoint) || [...claims.values()].some(claim => claim.draftKey === draftKey)) return null
-      const claim: RemoteFailureClaim = { endpoint, draftKey, boundEndpoints: new Set(), message: null, code: null }
+      const claim: RemoteFailureClaim = { endpoint, draftKey, boundEndpoints: new Set(), message: null, code: null, detail: null }
       claims.set(endpoint, claim)
       return claim
     },
@@ -354,6 +359,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       this.validationFailure = null
       this.connectFailure = null
       this.failureMessage = null
+      this.failureDetail = null
       const failure = validateDraft(draft)
       if (failure !== null) {
         this.validationFailure = failure
@@ -382,13 +388,16 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           const message = this.connectFailure === null || this.connectFailure.code === 'resourceDirectoryUnavailable'
             ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
           this.failureMessage = message
-          if (!captureDraftFailure(this, draft, message, this.connectFailure?.code ?? result.error.code)) {
+          const detail = this.connectFailure === null || this.connectFailure.code === 'resourceDirectoryUnavailable'
+            ? null : remoteConnectFailureCleanupDetail(this.connectFailure)
+          this.failureDetail = detail
+          if (!captureDraftFailure(this, draft, message, this.connectFailure?.code ?? result.error.code, detail)) {
             const code = this.connectFailure?.code
             const reviewApproval = options.reviewApproval
             const review = reviewApproval !== undefined
               && (code === 'consentMissing' || code === 'consentArtifactUnapproved')
               ? () => reviewApproval(code) : null
-            publishConnectFailure(messages, draft, message, review, result.error.code)
+            publishConnectFailure(messages, draft, message, review, result.error.code, detail)
           }
           return null
         }
@@ -484,13 +493,13 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       }
       const task = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: endpoint,
         subject: REMOTE_CONNECT_COPY.connecting, identityKey: endpoint })
-      const fail = (message: string, code?: string): void => {
+      const fail = (message: string, code?: string, detail: string | null = null): void => {
         restoreTab()
         tasks.fail(task, message, retryAlways(() => { void this.reconnectAndOpen(endpoint) }), false, code)
         messages.add({ key: remoteDisconnectMessageKey(endpoint),
           identity: { kind: 'remote-disconnect', subject: endpoint },
           failure: { kind: 'remote-disconnect', code, repository: endpoint }, severity: 'error',
-          source: record.host, text: message,
+          source: record.host, text: message, detail: detail ?? undefined,
           action: { label: REMOTE_DISCONNECT_COPY.connectAgain, identity: remoteDisconnectMessageKey(endpoint),
             run: async () => { await this.reconnectAndOpen(endpoint) } } }, { replace: true })
       }
@@ -498,7 +507,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         const catalog = await this.connectAgain(endpoint)
         const binding = catalog?.repositories[0]
         if (binding === undefined || claim.message !== null) {
-          fail(claim.message ?? this.failureMessage ?? REMOTE_CONNECT_COPY.connectFailed, this.connectFailure?.code)
+          fail(claim.message ?? this.failureMessage ?? REMOTE_CONNECT_COPY.connectFailed, this.connectFailure?.code,
+            claim.message === null ? this.failureDetail : claim.detail)
           return
         }
         const connected = this.recordFor(binding.endpoint)

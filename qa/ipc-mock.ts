@@ -462,6 +462,9 @@ export const remoteConnectFailureFixture: RemoteConnectFailure = {
   exitCode: null,
   cleanupCode: 'timedOut',
   stagingPath: '/home/fixture/.gitvane-stage-abc',
+  host: 'build-host',
+  elapsedMs: 10_021,
+  budgetMs: 30_000,
 }
 const CREDENTIAL_COMMANDS = new Set(['connect_provider', 'connect_issue_tracker', 'connect_jira_issue_tracker'])
 const signature = {

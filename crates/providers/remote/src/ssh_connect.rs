@@ -1,4 +1,5 @@
 use crate::remote_consent::DaemonDeploymentConsent;
+use crate::ssh_connect_trace::ConnectTrace;
 use crate::{
     Cancellation, OwnedRemoteDaemon, RemoteClient, SshStagingConfig, SshTunnel, SshTunnelConfig,
     TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle, discover_ssh_host_for_consent,
@@ -20,11 +21,11 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 const NONCE_BYTES: usize = 16;
-const ATTEMPT_LIMIT: Duration = Duration::from_secs(1800);
-const TUNNEL_START: Duration = Duration::from_secs(30);
-const AUTH_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const ATTEMPT_LIMIT: Duration = Duration::from_secs(1800);
+pub(crate) const TUNNEL_START: Duration = Duration::from_secs(30);
+pub(crate) const AUTH_LIMIT: Duration = Duration::from_secs(30);
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
-const CLEANUP_OBSERVATION: Duration = Duration::from_secs(45);
+pub(crate) const CLEANUP_OBSERVATION: Duration = Duration::from_secs(45);
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct SshConnectConfig {
@@ -138,6 +139,7 @@ where
     let stop = Cancellation::default();
     let _guard = StopOnDrop(stop.clone());
     let (sender, receiver) = oneshot::channel();
+    let trace = ConnectTrace::new(intent.host());
     runtime.spawn(async move {
         let result = connect::<P, R>(config, intent, resource_dir, stop).await;
         match sender.send(result) {
@@ -148,7 +150,7 @@ where
     });
     tokio::time::timeout(ATTEMPT_LIMIT, receiver)
         .await
-        .map_err(|_| Error::Timeout { phase: Phase::Launch })?
+        .map_err(|_| trace.attempt_timeout(Phase::Launch, ATTEMPT_LIMIT))?
         .map_err(|_| Error::SupervisorStopped)?
 }
 async fn connect<P, R>(
@@ -168,13 +170,18 @@ where
         intent.user().map(str::to_owned),
         intent.port(),
     )?;
+    let trace = ConnectTrace::new(intent.host());
     let ssh_binary = config.ssh_binary.clone();
     let resolution_target = target.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        resolve_ssh_deployment_target(&ssh_binary, &resolution_target)
-    })
-    .await
-    .map_err(|_| Error::ConsentUnreadable)??;
+    let resolved = trace
+        .step(Phase::Capability, async {
+            tokio::task::spawn_blocking(move || {
+                resolve_ssh_deployment_target(&ssh_binary, &resolution_target)
+            })
+            .await
+            .map_err(|_| Error::ConsentUnreadable)?
+        })
+        .await?;
     let deployment_intent = intent.with_destination(
         intent.host().to_owned(),
         resolved.user().ok_or(Error::ConsentUnreadable)?.to_owned(),
@@ -188,13 +195,17 @@ where
         pinned_proxy_command: resolved.proxy_command().map(str::to_owned),
         pinned_proxy_jump: resolved.proxy_jump().map(str::to_owned),
     };
-    let capabilities = discover_ssh_host_for_consent(
-        &target,
-        &resolved,
-        config.ssh_binary.clone(),
-        config.known_hosts.clone(),
-    )
-    .await?;
+    let capabilities = trace
+        .step(
+            Phase::Capability,
+            discover_ssh_host_for_consent(
+                &target,
+                &resolved,
+                config.ssh_binary.clone(),
+                config.known_hosts.clone(),
+            ),
+        )
+        .await?;
     cancelled(&stop)?;
     let artifact = config
         .artifacts
@@ -219,14 +230,18 @@ where
         )?
         .with_resource_bundle_status(resource_bundle_status);
     let consent_token = config.consent.authorize(&request)?;
-    let staged = stage_daemon(staging, capabilities, artifact, &consent_token).await?;
+    let staged = trace
+        .step(Phase::Upload, stage_daemon(staging, capabilities, artifact, &consent_token))
+        .await?;
     if stop.requested() {
         return match staged.cleanup().await {
             Ok(()) => Err(Error::Cancelled),
             Err(cleanup) => Err(combine(Error::Cancelled, cleanup)),
         };
     }
-    let daemon = prepare_and_launch(staged, deployment_intent.clone()).await?;
+    let daemon = trace
+        .step(Phase::Preparation, prepare_and_launch(staged, deployment_intent.clone()))
+        .await?;
     if stop.requested() {
         return Err(stop_daemon(daemon, Error::Cancelled).await);
     }
@@ -242,9 +257,13 @@ where
         remote_socket: PathBuf::from(daemon.socket_path()),
         startup_timeout: TUNNEL_START,
     };
+    let tunnel_span = trace.begin(Phase::Tunnel);
     let (tunnel, stream) = match SshTunnel::open_owned(tunnel_config).await {
-        Ok(pair) => pair,
-        Err(primary) => return Err(stop_daemon(daemon, primary).await),
+        Ok(pair) => {
+            tunnel_span.succeed();
+            pair
+        }
+        Err(primary) => return Err(stop_daemon(daemon, tunnel_span.fail(primary)).await),
     };
     let hello = match hello(config.client_version) {
         Ok(hello) => hello,
@@ -257,25 +276,27 @@ where
         drop(stream);
         return Err(cleanup_without_client(tunnel, daemon, Error::Cancelled).await);
     }
+    let handshake_span = trace.begin(Phase::Authentication);
     let result = tokio::time::timeout(
         AUTH_LIMIT,
         RemoteClient::connect_private_stream(stream, daemon.secret(), hello, config.limits),
     )
     .await;
     let client: RemoteClient<P, R> = match result {
-        Ok(Ok(client)) => client,
+        Ok(Ok(client)) => {
+            handshake_span.succeed();
+            client
+        }
         Ok(Err(primary)) => {
-            return Err(cleanup_without_client(tunnel, daemon, primary.into()).await);
+            let primary = handshake_span.fail(primary.into());
+            return Err(cleanup_without_client(tunnel, daemon, primary).await);
         }
         Err(_) => {
-            return Err(cleanup_without_client(
-                tunnel,
-                daemon,
-                Error::Timeout { phase: Phase::Authentication },
-            )
-            .await);
+            let primary = handshake_span.fail(Error::Timeout { phase: Phase::Authentication });
+            return Err(cleanup_without_client(tunnel, daemon, primary).await);
         }
     };
+    let catalog_span = trace.begin(Phase::Catalog);
     let catalog = ProtocolText::try_from(daemon.expected_version().to_owned())
         .map_err(Error::Protocol)
         .and_then(|version| {
@@ -296,8 +317,12 @@ where
         });
     let parts = RemoteConnectionParts { client, tunnel, daemon };
     let catalog = match catalog {
-        Ok(catalog) => catalog,
+        Ok(catalog) => {
+            catalog_span.succeed();
+            catalog
+        }
         Err(primary) => {
+            let primary = catalog_span.fail(primary);
             return cleanup(parts, Err(primary)).await.and_then(|()| Err(Error::InvalidCatalog));
         }
     };

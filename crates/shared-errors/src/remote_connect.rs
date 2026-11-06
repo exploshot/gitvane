@@ -4,9 +4,17 @@ pub enum RemoteConnectPhase {
     Upload,
     Preparation,
     Launch,
+    Tunnel,
     Authentication,
     Catalog,
     Shutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteConnectDiagnostics {
+    pub host: String,
+    pub elapsed: std::time::Duration,
+    pub budget: Option<std::time::Duration>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -87,9 +95,39 @@ pub enum RemoteConnectError {
     },
     #[error("remote staging cleanup at {path} failed: {source}")]
     StagingCleanup { path: String, source: Box<RemoteConnectError> },
+    #[error("{source} (host {}, elapsed {} ms)", .diagnostics.host, .diagnostics.elapsed.as_millis())]
+    Diagnosed { diagnostics: RemoteConnectDiagnostics, source: Box<RemoteConnectError> },
 }
 
 impl RemoteConnectError {
+    pub fn diagnosed(self, diagnostics: RemoteConnectDiagnostics) -> Self {
+        match self {
+            Self::Diagnosed { .. } => self,
+            source => Self::Diagnosed { diagnostics, source: Box::new(source) },
+        }
+    }
+    pub fn without_diagnostics(&self) -> &Self {
+        match self {
+            Self::Diagnosed { source, .. } => source.without_diagnostics(),
+            other => other,
+        }
+    }
+    pub fn into_undiagnosed(self) -> Self {
+        match self {
+            Self::Diagnosed { source, .. } => source.into_undiagnosed(),
+            other => other,
+        }
+    }
+    pub fn is_timeout(&self) -> bool {
+        match self {
+            Self::Timeout { .. } | Self::Tunnel(crate::SshTunnelError::StartTimeout) => true,
+            Self::CleanupFailed { primary, .. } => primary.is_timeout(),
+            Self::StagingCleanup { source, .. } | Self::Diagnosed { source, .. } => {
+                source.is_timeout()
+            }
+            _ => false,
+        }
+    }
     pub fn typed_code_class(&self) -> (&'static str, crate::ErrorClass) {
         use crate::ErrorClass as Class;
         match self {
@@ -140,7 +178,9 @@ impl RemoteConnectError {
                 ("remote_connect_cleanup_retention_limit_reached", Class::Unavailable)
             }
             Self::CleanupFailed { primary, .. } => primary.typed_code_class(),
-            Self::StagingCleanup { source, .. } => source.typed_code_class(),
+            Self::StagingCleanup { source, .. } | Self::Diagnosed { source, .. } => {
+                source.typed_code_class()
+            }
         }
     }
 }

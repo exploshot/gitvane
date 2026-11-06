@@ -1055,7 +1055,7 @@ mod daemon_bootstrap;
 pub use daemon_bootstrap::DaemonBootstrapError;
 
 mod remote_connect;
-pub use remote_connect::{RemoteConnectError, RemoteConnectPhase};
+pub use remote_connect::{RemoteConnectDiagnostics, RemoteConnectError, RemoteConnectPhase};
 
 mod ssh_config;
 pub use ssh_config::SshConfigError;

@@ -19,7 +19,7 @@ EXPECTED_MODULES = {
     'crates/providers': ('providers', 57),
     'crates/shared-types': ('shared-types', 64),
     'crates/workspace-runtime': ('workspace-runtime', 102),
-    'crates/cli': ('cli', 90),
+    'crates/cli': ('cli', 91),
 }
 EXPECTED_MIGRATION_DIRECTORIES = 128
 LATEST_MIGRATION_VERSION = 129

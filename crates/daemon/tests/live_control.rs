@@ -51,10 +51,7 @@ impl Fixture {
         fs::create_dir(&runtime).unwrap();
         fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
         let source = root.join("source");
-        let repository = git2::Repository::init(&source).unwrap();
-        let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
-        let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-        repository.commit(Some("HEAD"), &signature, &signature, "Fixture", &tree, &[]).unwrap();
+        init_repository(&source);
         let config =
             serde_json::json!({"version":1,"repositories":[{"label":"Fixture","path":source}]});
         fs::write(runtime.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
@@ -115,6 +112,13 @@ impl Fixture {
         .await
         .unwrap()
     }
+}
+
+fn init_repository(path: &Path) {
+    let repository = git2::Repository::init(path).unwrap();
+    let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "Fixture", &tree, &[]).unwrap();
 }
 
 async fn request(client: &Client, operation: LiveOperation) -> LiveResult {
@@ -316,4 +320,88 @@ async fn expired_clone_cursor_returns_retained_updates_and_terminal_outcome() {
     assert!(resumed.updates.is_empty());
     assert!(resumed.complete);
     client.shutdown().await.unwrap();
+}
+
+fn registration(label: &str, path: &str) -> LiveOperation {
+    LiveOperation::RegisterRepository {
+        label: ProtocolText::try_from(label.to_owned()).unwrap(),
+        repository_path: path.to_owned(),
+    }
+}
+
+async fn assert_refused(client: &Client, operation: LiveOperation) {
+    let response = client
+        .request(client.host_grant().clone(), RepositoryOperation::LiveControl(operation))
+        .await
+        .unwrap();
+    assert!(matches!(response, RpcResponse::Failure(_)));
+}
+
+#[tokio::test]
+async fn registered_repository_is_granted_to_later_sessions_without_a_restart() {
+    let fixture = Fixture::new();
+    let extra = fixture.root.join("extra");
+    init_repository(&extra);
+    let extra_path = extra.to_str().unwrap();
+    let _daemon = fixture.spawn().await;
+    let client = fixture.client().await;
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    let LiveResult::RepositoryRegistered(registered) =
+        request(&client, registration("Smoke", extra_path)).await
+    else {
+        panic!("registration was not returned");
+    };
+    assert!(registered.created);
+    assert_eq!(registered.label.as_str(), "Smoke");
+    assert_eq!(registered.repository_path, extra_path);
+    let LiveResult::RepositoryRegistered(repeated) =
+        request(&client, registration("Smoke", extra_path)).await
+    else {
+        panic!("repeat registration was not returned");
+    };
+    assert!(!repeated.created);
+    client.shutdown().await.unwrap();
+    let later = fixture.client().await;
+    let granted: Vec<_> = later
+        .repository_grants()
+        .repositories
+        .iter()
+        .map(|grant| (grant.label.as_str().to_owned(), grant.repository_path.clone()))
+        .collect();
+    assert_eq!(granted.len(), 2);
+    assert!(granted.contains(&("Smoke".to_owned(), extra_path.to_owned())));
+    later.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn registration_refuses_conflicts_relative_paths_and_non_repositories() {
+    let fixture = Fixture::new();
+    let extra = fixture.root.join("extra");
+    init_repository(&extra);
+    let plain = fixture.root.join("plain");
+    fs::create_dir(&plain).unwrap();
+    let source = fixture.source.to_str().unwrap().to_owned();
+    let extra_path = extra.to_str().unwrap().to_owned();
+    let traversal = format!("{}/../extra", fixture.source.display());
+    let _daemon = fixture.spawn().await;
+    let client = fixture.client().await;
+    let refusals = [
+        registration("Fixture", &extra_path),
+        registration("Another", &source),
+        registration("Relative", "extra"),
+        registration("Traversal", &traversal),
+        registration("Plain", plain.to_str().unwrap()),
+        registration("Missing", fixture.root.join("missing").to_str().unwrap()),
+    ];
+    for operation in refusals {
+        assert_refused(&client, operation).await;
+    }
+    assert!(matches!(
+        request(&client, registration("Fixture", &source)).await,
+        LiveResult::RepositoryRegistered(registered) if !registered.created
+    ));
+    client.shutdown().await.unwrap();
+    let later = fixture.client().await;
+    assert_eq!(later.repository_grants().repositories.len(), 1);
+    later.shutdown().await.unwrap();
 }

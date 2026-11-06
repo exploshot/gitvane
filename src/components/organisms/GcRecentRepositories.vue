@@ -147,8 +147,9 @@ defineExpose({ showAllRepositories })
         @remove="removeRepository(recent.path)"
       >
         <template #status>
-          <GcStatusPill v-if="!isRemoteRepository(recent.path) && recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
+          <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
           <span v-else-if="!isRemoteRepository(recent.path) && recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
+          <span v-if="isRemoteRepository(recent.path) && recent.phase === 'unavailable'" data-ui="remote-unavailable-reason" class="text-tx2">{{ recent.message }}</span>
         </template>
         <template #branch>
           <template v-if="recent.summary">

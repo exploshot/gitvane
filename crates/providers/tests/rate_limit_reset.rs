@@ -41,10 +41,6 @@ impl ScriptedTransport {
         Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
     }
 
-    fn request_count(&self) -> usize {
-        self.requests.lock().unwrap().len()
-    }
-
     fn assert_exhausted(&self, expected_requests: usize) {
         let population = self.requests.lock().unwrap().len();
         assert!(population >= 1);
@@ -157,6 +153,12 @@ const HEADER_RESET_OFFSET_SECONDS: i64 = 1_200;
 const RETRY_AFTER_SECONDS: i64 = 120;
 const MALFORMED_RETRY_AFTER: &str = "not-a-retry-after";
 const VIEWER_LOGIN: &str = "octocat";
+const MALFORMED_RESET_AT: &str = "not-a-timestamp";
+const MALFORMED_RESET_AT_NUMBER: u64 = 1_700_001_800;
+const RESET_AT_MALFORMED_DIAGNOSTIC: &str = "resetAt malformed";
+const FAR_FUTURE_RESET_AT: &str = "2099-01-01T00:00:00Z";
+const PAST_RESET_AT: &str = "2001-01-01T00:00:00Z";
+const RESET_HORIZON_SECONDS: i64 = 3_600;
 
 fn graphql_rate_limited_reply(
     rate_limit: Option<Value>,
@@ -282,11 +284,75 @@ async fn forbidden_with_exhausted_remaining_carries_the_header_reset() {
 
     let reset = expect_reset_at(fetch_first(&adapter, PrInboxBucket::Authored).await);
 
-    assert!(
-        reset.is_some_and(|value| value >= NOW_SECONDS + HEADER_RESET_OFFSET_SECONDS),
-        "{reset:?}"
-    );
-    assert!(transport.request_count() >= 1);
+    assert_eq!(reset, Some(NOW_SECONDS + HEADER_RESET_OFFSET_SECONDS));
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn graphql_malformed_reset_at_stays_rate_limited_without_a_reset() {
+    let malformed = [json!(MALFORMED_RESET_AT), json!(MALFORMED_RESET_AT_NUMBER)];
+    assert!(malformed.len() >= 2);
+    for value in malformed {
+        let transport = ScriptedTransport::new(vec![graphql_rate_limited_reply(
+            Some(json!({ "resetAt": value })),
+            &[],
+        )]);
+        let adapter = adapter(&cloud_scope(), transport.clone());
+
+        let result = fetch_first(&adapter, PrInboxBucket::Authored).await;
+
+        match result {
+            Err(Error::RateLimited { reset_at, detail, .. }) => {
+                assert_eq!(reset_at, None);
+                assert!(detail.contains(RESET_AT_MALFORMED_DIAGNOSTIC), "{detail}");
+            }
+            other => panic!("expected RateLimited: {other:?}"),
+        }
+        transport.assert_exhausted(1);
+    }
+}
+
+#[tokio::test]
+async fn graphql_malformed_reset_at_falls_back_to_the_reset_header() {
+    let header_reset = (NOW_SECONDS + HEADER_RESET_OFFSET_SECONDS).to_string();
+    let transport = ScriptedTransport::new(vec![graphql_rate_limited_reply(
+        Some(json!({ "resetAt": MALFORMED_RESET_AT })),
+        &[("x-ratelimit-reset", header_reset.as_str())],
+    )]);
+    let adapter = adapter(&cloud_scope(), transport.clone());
+
+    let reset = expect_reset_at(fetch_first(&adapter, PrInboxBucket::Authored).await);
+
+    assert_eq!(reset, Some(NOW_SECONDS + HEADER_RESET_OFFSET_SECONDS));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn graphql_far_future_reset_at_is_bounded_to_the_horizon() {
+    let transport = ScriptedTransport::new(vec![graphql_rate_limited_reply(
+        Some(json!({ "resetAt": FAR_FUTURE_RESET_AT })),
+        &[],
+    )]);
+    let adapter = adapter(&cloud_scope(), transport.clone());
+
+    let reset = expect_reset_at(fetch_first(&adapter, PrInboxBucket::Authored).await);
+
+    assert_eq!(reset, Some(NOW_SECONDS + RESET_HORIZON_SECONDS));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn graphql_past_reset_at_is_bounded_to_now() {
+    let transport = ScriptedTransport::new(vec![graphql_rate_limited_reply(
+        Some(json!({ "resetAt": PAST_RESET_AT })),
+        &[],
+    )]);
+    let adapter = adapter(&cloud_scope(), transport.clone());
+
+    let reset = expect_reset_at(fetch_first(&adapter, PrInboxBucket::Authored).await);
+
+    assert_eq!(reset, Some(NOW_SECONDS));
+    transport.assert_exhausted(1);
 }
 
 #[test]
@@ -312,10 +378,9 @@ fn reset_at_clamps_a_reset_header_in_the_past_to_now() {
 
 #[test]
 fn reset_at_clamps_a_far_future_reset_header_to_the_horizon() {
-    const HORIZON_SECONDS: i64 = 3_600;
     let headers = header_map(&[("x-ratelimit-reset", "9999999999")]);
 
-    assert_eq!(reset_at(&headers, &now()).unwrap(), Some(NOW_SECONDS + HORIZON_SECONDS));
+    assert_eq!(reset_at(&headers, &now()).unwrap(), Some(NOW_SECONDS + RESET_HORIZON_SECONDS));
 }
 
 #[test]

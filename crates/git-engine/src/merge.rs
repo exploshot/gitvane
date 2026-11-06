@@ -25,6 +25,9 @@ const MESSAGE: &str = "-m";
 const CONFIG_FLAG: &str = "-c";
 const PRESERVE_MESSAGE_CONFIG: &str = "commit.cleanup=whitespace";
 const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
+const MERGE_MESSAGE_PARENT: &str = "merge message path has no parent directory";
+const MERGE_FAILURE_SEPARATOR: &str = "; ";
+const MERGE_MESSAGE_RESTORE_FAILED: &str = "MERGE_MSG restore failed: ";
 const ARGUMENT_TERMINATOR: &str = "--";
 const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
@@ -34,6 +37,8 @@ const BLANK_MESSAGE: &str = "merge message is blank";
 const INVALID_STATE: &str = "repository is not in a merge";
 const MERGE_ALREADY_ACTIVE: &str = "repository already has an operation in progress";
 const GIT_EDITOR: &str = "GIT_EDITOR";
+const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
+const PULL_REFLOG_ACTION: &str = "pull";
 const NONINTERACTIVE_EDITOR: &str = ":";
 const STRUCTURAL_MERGE_RECORD: &str = "gitvane-structural-merge.json";
 const MERGE_HEAD: &str = "MERGE_HEAD";
@@ -122,7 +127,12 @@ pub(crate) fn fast_forward_merge(
         return Ok(false);
     }
     let mut command = command(&repo, environment)?;
-    command.arg(MERGE).arg(FF_ONLY).arg(ARGUMENT_TERMINATOR).arg(target.to_string());
+    command
+        .env(GIT_REFLOG_ACTION, PULL_REFLOG_ACTION)
+        .arg(MERGE)
+        .arg(FF_ONLY)
+        .arg(ARGUMENT_TERMINATOR)
+        .arg(target.to_string());
     let output =
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     if !output.status.success() {
@@ -154,8 +164,7 @@ pub fn continue_merge(
     let mut backup = None;
     if let Some(message) = message {
         let message_backup = MergeMessageBackup::capture(repo.path().join(MERGE_MESSAGE_FILE))?;
-        std::fs::write(&message_backup.path, message)
-            .map_err(|error| process_error(error.to_string()))?;
+        write_file_atomically(&message_backup.path, message.as_bytes())?;
         backup = Some(message_backup);
         command.arg(CONFIG_FLAG).arg(PRESERVE_MESSAGE_CONFIG);
     }
@@ -163,21 +172,50 @@ pub fn continue_merge(
     let captured =
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES);
     let succeeded = captured.as_ref().is_ok_and(|output| output.status.success());
-    if !succeeded && let Some(backup) = &backup {
-        backup.restore()?;
+    let restored = match &backup {
+        Some(backup) if !succeeded => backup.restore(),
+        _ => Ok(()),
+    };
+    let continued = captured.and_then(|output| {
+        let after = open_repository(repo_path)?;
+        if !output.status.success() {
+            return paused_merge_or_error(&after, &output, policy);
+        }
+        Ok(MergeOutcome {
+            status: MergeStatus::Merged,
+            head_oid: head_oid(&after)?,
+            structurally_resolved_paths: Vec::new(),
+            cleanup: MergeCleanup::default(),
+            discard_backup: None,
+        })
+    });
+    match (continued, restored) {
+        (Ok(outcome), Ok(())) => Ok(outcome),
+        (Ok(_), Err(restore_failure)) => Err(restore_failure),
+        (Err(failure), Ok(())) => Err(failure),
+        (Err(failure), Err(restore_failure)) => Err(process_error(format!(
+            "{}{MERGE_FAILURE_SEPARATOR}{MERGE_MESSAGE_RESTORE_FAILED}{}",
+            failure_detail(&failure),
+            failure_detail(&restore_failure)
+        ))),
     }
-    let output = captured?;
-    let after = open_repository(repo_path)?;
-    if !output.status.success() {
-        return paused_merge_or_error(&after, &output, policy);
+}
+
+fn failure_detail(error: &Error) -> String {
+    match error {
+        Error::Git { detail, .. } => detail.clone(),
+        other => other.to_string(),
     }
-    Ok(MergeOutcome {
-        status: MergeStatus::Merged,
-        head_oid: head_oid(&after)?,
-        structurally_resolved_paths: Vec::new(),
-        cleanup: MergeCleanup::default(),
-        discard_backup: None,
-    })
+}
+
+fn write_file_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<(), Error> {
+    let directory = path.parent().ok_or_else(|| process_error(MERGE_MESSAGE_PARENT.to_owned()))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|error| process_error(error.to_string()))?;
+    temporary.write_all(bytes).map_err(|error| process_error(error.to_string()))?;
+    temporary.as_file().sync_all().map_err(|error| process_error(error.to_string()))?;
+    temporary.persist(path).map_err(|error| process_error(error.error.to_string()))?;
+    Ok(())
 }
 
 struct MergeMessageBackup {
@@ -197,13 +235,14 @@ impl MergeMessageBackup {
 
     fn restore(&self) -> Result<(), Error> {
         match &self.original {
-            Some(bytes) => std::fs::write(&self.path, bytes),
+            Some(bytes) => write_file_atomically(&self.path, bytes),
             None => match std::fs::remove_file(&self.path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(process_error(error.to_string()))
+                }
                 _ => Ok(()),
             },
         }
-        .map_err(|error| process_error(error.to_string()))
     }
 }
 

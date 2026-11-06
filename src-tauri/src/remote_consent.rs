@@ -12,7 +12,7 @@ use crate::error::IpcError;
 
 const CONSENT_TASK_FAILED: &str = "remote deployment consent task failed";
 
-fn preview_error(error: ConsentPreviewFailure) -> IpcError {
+pub fn preview_error(error: ConsentPreviewFailure) -> IpcError {
     match error {
         ConsentPreviewFailure::Operation(
             error @ (shared_errors::Error::RemoteDaemonArtifactUnavailable

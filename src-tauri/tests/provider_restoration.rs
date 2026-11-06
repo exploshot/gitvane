@@ -253,6 +253,7 @@ async fn stalled_keychain_does_not_queue_recent_repository_workspace_or_history_
                 .into_owned(),
             opened_at: index,
             availability: None,
+            remote: None,
         })
         .collect::<Vec<_>>();
     workspace_runtime::recent_repositories::replace(&database, recent_profile, entries)

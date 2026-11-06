@@ -9,9 +9,10 @@ use std::sync::Arc;
 use gitvane_core::remote_connections::{RemoteTransportConfig, provision_remote_resources};
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use providers_remote::{
-    DaemonDeploymentConsent, TransportLimits, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
+    DAEMON_ARTIFACT_TARGETS, DaemonDeploymentConsent, RejectedDaemonArtifact, TransportLimits,
+    VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
-use shared_errors::{Error, RemoteConnectError};
+use shared_errors::{DaemonArtifactProtocolMismatch, Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::{REMOTE_CONNECT_SCHEMA_VERSION, decode_remote_connect_intent};
 use shared_types::remote_consent::{
@@ -27,6 +28,8 @@ const USER: &str = "operator";
 const PORT: u16 = 2222;
 const FIRST_BODY: &str = "first daemon build";
 const SECOND_BODY: &str = "second daemon build";
+const OTHER_TARGET_BODY: &str = "other target daemon build";
+const STALE_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
 const PREVIEW_EXPIRATION: std::time::Duration = std::time::Duration::from_secs(300);
 const KERNEL_BYTES: &[u8] = b"fixture kernel";
 const ROOTFS_BYTES: &[u8] = b"fixture rootfs";
@@ -93,7 +96,20 @@ fn host_target() -> DaemonArtifactTarget {
     }
 }
 
+fn other_target() -> DaemonArtifactTarget {
+    DAEMON_ARTIFACT_TARGETS.iter().copied().find(|target| *target != host_target()).unwrap()
+}
+
 fn artifact(root: &Path, name: &str, body: &str) -> Arc<VerifiedDaemonArtifact> {
+    artifact_for_target(root, name, body, host_target())
+}
+
+fn artifact_for_target(
+    root: &Path,
+    name: &str,
+    body: &str,
+    target: DaemonArtifactTarget,
+) -> Arc<VerifiedDaemonArtifact> {
     let directory = root.join(name);
     fs::create_dir(&directory).unwrap();
     let image = format!("#!/bin/sh\nexit 0\n{body}\n");
@@ -107,14 +123,21 @@ fn artifact(root: &Path, name: &str, body: &str) -> Arc<VerifiedDaemonArtifact> 
         "product": "gitvane-daemon",
         "binaryVersion": env!("CARGO_PKG_VERSION"),
         "protocolVersion": REMOTE_PROTOCOL_VERSION,
-        "target": host_target(),
+        "target": target,
         "byteLength": image.len(),
         "sha256": digest,
     });
     fs::write(directory.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
-    Arc::new(
-        verify_daemon_artifact_bundle(&directory, host_target(), env!("CARGO_PKG_VERSION"))
-            .unwrap(),
+    Arc::new(verify_daemon_artifact_bundle(&directory, target, env!("CARGO_PKG_VERSION")).unwrap())
+}
+
+fn stale_rejection(target: DaemonArtifactTarget) -> RejectedDaemonArtifact {
+    RejectedDaemonArtifact::new(
+        target,
+        Some(DaemonArtifactProtocolMismatch {
+            found: STALE_PROTOCOL_VERSION,
+            expected: REMOTE_PROTOCOL_VERSION,
+        }),
     )
 }
 
@@ -177,6 +200,24 @@ impl Fixture {
             resource_dir,
             grantee,
         )
+    }
+
+    fn rejecting_service(
+        &self,
+        artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+        rejected: Vec<RejectedDaemonArtifact>,
+    ) -> DeploymentConsentService {
+        DeploymentConsentService::new(
+            Arc::clone(&self.database),
+            artifacts,
+            None,
+            DurableGrantee::Gui,
+        )
+        .with_rejected_artifacts(rejected)
+    }
+
+    fn other_target_artifact(&self) -> Arc<VerifiedDaemonArtifact> {
+        artifact_for_target(self._root.path(), "other", OTHER_TARGET_BODY, other_target())
     }
 
     async fn preview(&self, service: &DeploymentConsentService) -> RemoteDeploymentConsentRequest {
@@ -529,4 +570,89 @@ async fn revalidated_grant_preserves_alias_proxy_settings() {
         .await
         .unwrap();
     assert!(grant.authorizes(&approved));
+}
+
+#[tokio::test]
+async fn preview_refuses_a_discovered_host_whose_artifact_was_rejected() {
+    let fixture = Fixture::new();
+    let service = fixture.rejecting_service(
+        vec![fixture.other_target_artifact()],
+        vec![stale_rejection(host_target())],
+    );
+    let result =
+        service.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
+    assert!(matches!(
+        result,
+        Err(ConsentPreviewFailure::Discovery(RemoteConnectError::Protocol(
+            Error::RemoteDaemonArtifactIncompatible { target, protocol_mismatch },
+        ))) if target == host_target().as_str()
+            && protocol_mismatch.map(|mismatch| mismatch.found) == Some(STALE_PROTOCOL_VERSION)
+    ));
+    assert_eq!(service.list().unwrap().grants.len(), 0);
+}
+
+#[tokio::test]
+async fn preview_keeps_an_unloaded_unrejected_host_unsupported() {
+    let fixture = Fixture::new();
+    let service = fixture.rejecting_service(
+        vec![fixture.other_target_artifact()],
+        vec![stale_rejection(other_target())],
+    );
+    let result =
+        service.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
+    assert!(matches!(
+        result,
+        Err(ConsentPreviewFailure::Discovery(RemoteConnectError::UnsupportedHost))
+    ));
+}
+
+#[tokio::test]
+async fn preview_without_loaded_artifacts_names_every_rejected_target() {
+    let fixture = Fixture::new();
+    let service = fixture.rejecting_service(
+        Vec::new(),
+        vec![stale_rejection(host_target()), stale_rejection(other_target())],
+    );
+    let result =
+        service.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
+    assert!(matches!(
+        result,
+        Err(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactIncompatible {
+            target,
+            ..
+        })) if target == format!("{}, {}", host_target().as_str(), other_target().as_str())
+    ));
+    let unrejected = fixture.rejecting_service(Vec::new(), Vec::new());
+    let result =
+        unrejected.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
+    assert!(matches!(
+        result,
+        Err(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactUnavailable))
+    ));
+}
+
+#[tokio::test]
+async fn transport_config_without_loaded_artifacts_reports_rejections() {
+    let fixture = Fixture::new();
+    let consent = Arc::new(fixture.rejecting_service(Vec::new(), Vec::new()));
+    let config = |rejected| RemoteTransportConfig {
+        known_hosts: fixture.known_hosts.clone(),
+        artifacts: Vec::new(),
+        rejected_artifacts: rejected,
+        resource_dir: None,
+        client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
+        limits: TransportLimits::default(),
+        consent: consent.clone(),
+    };
+    assert!(matches!(
+        config(vec![stale_rejection(host_target()), stale_rejection(other_target())]).resolve(),
+        Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactIncompatible {
+            target,
+            ..
+        })) if target == format!("{}, {}", host_target().as_str(), other_target().as_str())
+    ));
+    assert!(matches!(
+        config(Vec::new()).resolve(),
+        Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactUnavailable))
+    ));
 }

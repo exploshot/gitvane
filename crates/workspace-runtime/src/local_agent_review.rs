@@ -73,26 +73,11 @@ impl LocalReviewer for RunServices {
             request.required_isolation = self.effective_isolation()?;
             let run = self.submit(request).await?;
             let waited = tokio::time::timeout(RUN_WAIT, async {
-                let mut settled = None;
                 loop {
                     let current = self.get(run.run_id).await?;
                     match current.state {
-                        RunState::Running if settled.is_none() => {
-                            match self.read_validated_output(run.run_id).await {
-                                Err(shared_errors::Error::AgentRun {
-                                    reason:
-                                        shared_errors::AgentRunError::ArtifactReferenceRequired {
-                                            ..
-                                        },
-                                }) => {}
-                                read => settled = Some(read),
-                            }
-                        }
                         RunState::Completed | RunState::Idle => {
-                            return match settled {
-                                Some(read) => read.map(Some),
-                                None => self.read_validated_output(run.run_id).await.map(Some),
-                            };
+                            return self.read_validated_output(run.run_id).await.map(Some);
                         }
                         RunState::Failed | RunState::RecoveryBlocked => {
                             if let Some(RunFailure::OutputInvalid { cause }) = &current.failure {
@@ -346,7 +331,9 @@ pub fn prepare_local_agent_review(
         Err(reason) => return Ok(Err(reason)),
     };
     let diff = serde_json::to_string(&prompt_diff(&files)).map_err(|_| {
-        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest }
+        shared_errors::Error::invalid_agent_run(
+            shared_errors::InvalidRequestSite::ReviewDiffSerialization,
+        )
     })?;
     if REVIEW_INSTRUCTIONS.len() + diff.len() > MAX_AGENT_RUN_TEXT_BYTES {
         return Ok(Err(LocalAgentReviewAvailability::DiffUnavailable));

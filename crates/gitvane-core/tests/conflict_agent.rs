@@ -1,6 +1,7 @@
+use agents::conflict_delivery::guest_stdin_bytes;
+use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use gitvane_core::conflict_agent::{
-    eligible_conflict_lane, reconcile_dispatched_draft, submit_checked,
-    validate_dispatch_bundle_size,
+    dispatch_input, eligible_conflict_lane, reconcile_dispatched_draft, submit_checked,
 };
 use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
@@ -14,7 +15,8 @@ use shared_types::{
     ConflictBlob, StackId, StackOperationId,
 };
 
-const OVERSIZED_CONTENT_BYTES: usize = 13 * 1024;
+const LARGE_CONTENT_BYTES: usize = MAX_INPUT_BYTES * 4;
+const ACCOUNT_ID: &str = "00000000-0000-4000-8000-000000000001";
 const GUEST_FAMILY: &str = "claude";
 const OTHER_FAMILY: &str = "codex";
 const REPOSITORY_ID: &str = "repository-a";
@@ -119,7 +121,7 @@ fn conflict_lane_skips_ready_accounts_with_the_wrong_guest_family() {
 }
 
 #[test]
-fn dispatch_refuses_conflict_input_larger_than_guest_prompt_budget() {
+fn dispatch_input_keeps_a_large_bundle_out_of_guest_stdin() {
     let bundle = ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new("stack-a".to_owned()),
@@ -133,17 +135,35 @@ fn dispatch_refuses_conflict_input_larger_than_guest_prompt_budget() {
                 ours: Some(ConflictBlob {
                     oid: "a".repeat(SHA1_OID_HEX_BYTES),
                     mode: 0o100644,
-                    content: vec![b'a'; OVERSIZED_CONTENT_BYTES],
+                    content: vec![b'a'; LARGE_CONTENT_BYTES],
                 }),
                 theirs: None,
             },
         }],
     )
     .expect("sealed bundle");
-    assert!(matches!(
-        validate_dispatch_bundle_size(&bundle),
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::InvalidBundle })
-    ));
+    let input = dispatch_input(bundle, ACCOUNT_ID.to_owned(), GUEST_FAMILY.to_owned())
+        .expect("dispatch input");
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    let parsed: serde_json::Value = serde_json::from_slice(&stdin).expect("guest json");
+    assert!(
+        input.conflict_bundle().expect("sealed bundle").paths()[0]
+            .stages
+            .ours
+            .as_ref()
+            .expect("ours")
+            .content
+            .len()
+            > MAX_INPUT_BYTES
+    );
+    assert!(stdin.len() < MAX_INPUT_BYTES);
+    assert!(parsed.get("conflictBundle").is_none());
+    assert!(parsed["conflictBundleFile"]["path"].as_str().is_some());
+    assert!(parsed["conflictBundleFile"]["bytes"].as_u64().is_some());
+    assert!(parsed["conflictBundleFile"]["sha256"].as_str().is_some());
+    assert_eq!(parsed["instructions"].as_str(), Some(input.instructions().as_str()));
+    assert!(input.instructions().as_str().contains("conflictBundleFile"));
+    assert!(!input.instructions().as_str().contains(&"a".repeat(SHA1_OID_HEX_BYTES)));
 }
 
 #[tokio::test]

@@ -103,9 +103,13 @@ pub fn discover_packaged_resource_directory() -> Result<Option<PathBuf>> {
     packaged_cli_resource_directory(&executable)
 }
 
+pub fn owned_daemon_resource_directory() -> Option<PathBuf> {
+    std::env::var_os(RESOURCE_DIRECTORY_ENV).filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
 pub fn discover_daemon_resource_directory() -> Result<Option<PathBuf>> {
-    match std::env::var_os(RESOURCE_DIRECTORY_ENV).filter(|value| !value.is_empty()) {
-        Some(directory) => Ok(Some(PathBuf::from(directory))),
+    match owned_daemon_resource_directory() {
+        Some(directory) => Ok(Some(directory)),
         None => discover_packaged_resource_directory(),
     }
 }

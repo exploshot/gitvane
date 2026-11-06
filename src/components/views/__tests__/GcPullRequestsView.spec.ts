@@ -70,6 +70,22 @@ beforeEach(() => {
 })
 
 describe('GcPullRequestsView', () => {
+  it('shows programme approval only in the Programme tab', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    const otherTabs = wrapper.findAll('[role="tab"]').filter(tab => tab.attributes('data-ui') !== 'pr-inbox.programme')
+    expect(otherTabs.length).toBeGreaterThan(PR_INBOX_BUCKETS.length)
+    for (const tab of otherTabs) {
+      await tab.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-ui="programme.approval"]').exists()).toBe(false)
+    }
+    await wrapper.get('[data-ui="pr-inbox.programme"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="programme.approval"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="programme.switcher"]').element.tagName).toBe('SELECT')
+  })
+
   it('opens Programme from the compact inbox tabs and refreshes providers before rereading its analysis', async () => {
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
@@ -340,9 +356,8 @@ describe('GcPullRequestsView', () => {
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
     expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length + 2)
     expect(wrapper.get('[data-ui="pr-inbox.saved-filters"]').element.tagName).toBe('SELECT')
-    expect(wrapper.get('[data-ui="programme.select"]').element.tagName).toBe('SELECT')
-    expect(wrapper.get('[data-ui="programme.select"]').element.parentElement?.getAttribute('role')).toBe('combobox')
     expect(wrapper.get('[data-ui="pr-inbox.saved-filters"]').element.parentElement?.getAttribute('role')).toBe('combobox')
+    expect(wrapper.find('[data-ui="programme.approval"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="pr-inbox.filters-toggle"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Repository path')
     expect(wrapper.find('[data-ui="pr-inbox.filter-repository"]').exists()).toBe(false)

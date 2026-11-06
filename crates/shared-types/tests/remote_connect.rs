@@ -460,6 +460,13 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             RemoteConnectError::ResourceDirectoryUnavailable { path: "/usr/lib/GitVane" },
             Code::ResourceDirectoryUnavailable,
         ),
+        (
+            RemoteConnectError::PackageNotInstalled {
+                host: SENTINEL.to_owned(),
+                path: "/usr/lib/GitVane",
+            },
+            Code::ResourceDirectoryUnavailable,
+        ),
         (RemoteConnectError::ConsentMissing, Code::ConsentMissing),
         (RemoteConnectError::ConsentArtifactUnapproved, Code::ConsentArtifactUnapproved),
         (RemoteConnectError::ConsentUnreadable, Code::ConsentUnreadable),
@@ -563,7 +570,7 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             Code::ProtocolFailed,
         ),
     ];
-    assert_eq!(cases.iter().filter(|(error, _)| error.to_string().contains(SENTINEL)).count(), 7);
+    assert_eq!(cases.iter().filter(|(error, _)| error.to_string().contains(SENTINEL)).count(), 8);
     let mut public_values = Vec::new();
     let mut process_exited_count = 0;
     for (internal, expected) in cases {

@@ -450,7 +450,7 @@ impl From<shared_errors::RemoteConnectPhase> for RemoteConnectFailurePhase {
         }
     }
 }
-const MILLIS_PER_SECOND: u64 = 1000;
+pub const MILLIS_PER_SECOND: u64 = 1000;
 fn duration_ms(value: std::time::Duration) -> u64 {
     value
         .as_secs()

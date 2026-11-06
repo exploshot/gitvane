@@ -199,7 +199,10 @@ impl Attempt {
         let result = worker.await;
         *retained = None;
         match result.map_err(|_| RemoteConnectError::SupervisorStopped)? {
-            Ok(()) | Err(RemoteConnectError::Cancelled) => Ok(()),
+            Ok(()) => Ok(()),
+            Err(error) if matches!(error.without_diagnostics(), RemoteConnectError::Cancelled) => {
+                Ok(())
+            }
             Err(error) => Err(error),
         }
     }

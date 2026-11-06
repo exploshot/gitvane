@@ -140,8 +140,9 @@ where
     let _guard = StopOnDrop(stop.clone());
     let (sender, receiver) = oneshot::channel();
     let trace = ConnectTrace::new(intent.host());
+    let worker_trace = trace.clone();
     runtime.spawn(async move {
-        let result = connect::<P, R>(config, intent, resource_dir, stop).await;
+        let result = connect::<P, R>(config, intent, resource_dir, stop, worker_trace).await;
         match sender.send(result) {
             Ok(()) => Ok(()),
             Err(Ok(owned)) => owned.shutdown().await,
@@ -150,7 +151,7 @@ where
     });
     tokio::time::timeout(ATTEMPT_LIMIT, receiver)
         .await
-        .map_err(|_| trace.attempt_timeout(Phase::Launch, ATTEMPT_LIMIT))?
+        .map_err(|_| trace.attempt_timeout(ATTEMPT_LIMIT))?
         .map_err(|_| Error::SupervisorStopped)?
 }
 async fn connect<P, R>(
@@ -158,6 +159,7 @@ async fn connect<P, R>(
     intent: RemoteConnectIntent,
     resource_dir: Option<PathBuf>,
     stop: Cancellation,
+    trace: ConnectTrace,
 ) -> Result<OwnedRemoteConnection<P, R>>
 where
     P: RpcOperation + Clone + Serialize + Send + 'static,
@@ -170,7 +172,6 @@ where
         intent.user().map(str::to_owned),
         intent.port(),
     )?;
-    let trace = ConnectTrace::new(intent.host());
     let ssh_binary = config.ssh_binary.clone();
     let resolution_target = target.clone();
     let resolved = trace

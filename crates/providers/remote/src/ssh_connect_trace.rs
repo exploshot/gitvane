@@ -5,11 +5,18 @@ use shared_errors::{
     RemoteConnectDiagnostics, RemoteConnectError as Error, RemoteConnectPhase as Phase,
     SshTunnelError,
 };
+use shared_types::remote_connect::MILLIS_PER_SECOND;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
+const FIRST_PHASE: Phase = Phase::Capability;
+
+#[derive(Clone)]
 pub(crate) struct ConnectTrace {
     host: String,
+    current: Arc<watch::Sender<Phase>>,
 }
 
 pub(crate) struct PhaseSpan<'a> {
@@ -20,10 +27,11 @@ pub(crate) struct PhaseSpan<'a> {
 
 impl ConnectTrace {
     pub(crate) fn new(host: &str) -> Self {
-        Self { host: host.to_owned() }
+        Self { host: host.to_owned(), current: Arc::new(watch::Sender::new(FIRST_PHASE)) }
     }
 
     pub(crate) fn begin(&self, phase: Phase) -> PhaseSpan<'_> {
+        self.current.send_replace(phase);
         tracing::info!(host = %self.host, phase = ?phase, "remote connect phase started");
         PhaseSpan { trace: self, phase, started: Instant::now() }
     }
@@ -43,7 +51,8 @@ impl ConnectTrace {
         }
     }
 
-    pub(crate) fn attempt_timeout(&self, phase: Phase, budget: Duration) -> Error {
+    pub(crate) fn attempt_timeout(&self, budget: Duration) -> Error {
+        let phase = *self.current.borrow();
         let error = Error::Timeout { phase };
         tracing::warn!(
             host = %self.host,
@@ -99,7 +108,10 @@ impl PhaseSpan<'_> {
 }
 
 fn millis(duration: Duration) -> u64 {
-    duration.as_secs().saturating_mul(1000).saturating_add(u64::from(duration.subsec_millis()))
+    duration
+        .as_secs()
+        .saturating_mul(MILLIS_PER_SECOND)
+        .saturating_add(u64::from(duration.subsec_millis()))
 }
 
 fn budget_of(error: &Error) -> Option<Duration> {

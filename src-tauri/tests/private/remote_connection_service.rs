@@ -934,3 +934,34 @@ async fn reload_release_retires_only_the_previous_window_identity() {
     assert!(registry.get("main").is_ok());
     service.shutdown().await.unwrap();
 }
+
+const DIAGNOSED_HOST: &str = "diagnosed.example";
+
+fn diagnosed(error: RemoteConnectError) -> RemoteConnectError {
+    error.diagnosed(shared_errors::RemoteConnectDiagnostics {
+        host: DIAGNOSED_HOST.to_owned(),
+        elapsed: Duration::ZERO,
+        budget: None,
+    })
+}
+
+async fn reap_worker_result(result: ConnectResult<()>) -> ConnectResult<()> {
+    let attempt = Attempt { worker: AsyncMutex::new(Some(tokio::spawn(async move { result }))) };
+    let reaped = attempt.reap().await;
+    assert!(attempt.worker.lock().await.is_none());
+    reaped
+}
+
+#[tokio::test]
+async fn reaping_a_diagnosed_cancelled_worker_is_a_clean_cancellation() {
+    assert!(reap_worker_result(Err(diagnosed(RemoteConnectError::Cancelled))).await.is_ok());
+    assert!(reap_worker_result(Err(RemoteConnectError::Cancelled)).await.is_ok());
+    assert!(reap_worker_result(Ok(())).await.is_ok());
+}
+
+#[tokio::test]
+async fn reaping_a_diagnosed_non_cancellation_failure_is_reported() {
+    let error =
+        reap_worker_result(Err(diagnosed(RemoteConnectError::UnsupportedHost))).await.unwrap_err();
+    assert!(matches!(error.without_diagnostics(), RemoteConnectError::UnsupportedHost));
+}

@@ -171,6 +171,8 @@ SERIAL_BUDGET_TESTS = {
         'measures_reconciliation_scale_budgets',
     ),
     'store/store_integration': (
+        'sql_writer_actor::a_read_is_served_while_a_maintenance_job_runs',
+        'sql_writer_actor::a_read_is_served_while_the_interactive_lane_is_held',
         'worktree_view_state::large_ref_filter_recovers_within_a_bounded_time',
         'sql_agent_retention_sweep::one_sweep_batch_over_a_150000_binding_history_is_bounded_and_fast',
         'sql_agent_retention_sweep::an_unrelated_store_read_completes_while_sweeps_loop',

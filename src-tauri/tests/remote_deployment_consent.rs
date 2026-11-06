@@ -1,7 +1,7 @@
 #![cfg(unix)]
+use gitvane_core::agent_run_setup::resolve_gui_resource_directory;
 use gitvane_core::remote_connections::{RemoteTransportConfig, provision_remote_resources};
 use ngg::remote_consent::DeploymentConsentService;
-use ngg::remote_resource_dir::resolve_remote_resource_dir;
 use providers_remote::{
     DaemonDeploymentConsent, TransportLimits, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
@@ -264,25 +264,28 @@ async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
     let registration: String =
         registration.chars().filter(|character| !character.is_whitespace()).collect();
     assert_eq!(registration.matches("app.path().resource_dir()").count(), 1);
-    assert!(registration.contains("resolve_remote_resource_dir(||app.path().resource_dir(),"));
-    assert!(
-        registration.contains("|error|eprintln!(\"{REMOTE_RESOURCE_DIR_UNAVAILABLE}:{error}\")")
-    );
+    assert!(registration.contains(
+        "gitvane_core::agent_run_setup::resolve_gui_resource_directory(app.path().resource_dir(),gitvane_core::agent_run_setup::discover_daemon_resource_directory,)"
+    ));
+    assert!(registration.contains("eprintln!(\"{REMOTE_RESOURCE_DIR_UNAVAILABLE}:{error}\")"));
     assert!(
         registration
             .contains("daemon_artifacts.clone(),resource_dir.clone(),store::DurableGrantee::Gui")
     );
     assert!(registration.contains("resource_dir,client_version:"));
 
-    let mut diagnostic = None;
-    let resource_dir = resolve_remote_resource_dir(
-        || Err(std::io::Error::new(std::io::ErrorKind::NotFound, "unknown path")),
-        |error| diagnostic = Some(error),
+    let resolution = resolve_gui_resource_directory(
+        Err::<std::path::PathBuf, _>(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "unknown path",
+        )),
+        || Ok(None),
     );
-    assert!(resource_dir.is_none());
     assert!(
-        matches!(diagnostic, Some(error) if error.kind() == std::io::ErrorKind::NotFound && error.to_string() == "unknown path")
+        matches!(&resolution, Err(shared_errors::Error::Ipc { detail }) if detail == "unknown path")
     );
+    let resource_dir = resolution.ok();
+    assert!(resource_dir.is_none());
 
     let harness = harness();
     let known_hosts = harness._root.path().join("known_hosts");
@@ -321,4 +324,32 @@ async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
     };
     let status = provision_remote_resources(&config, &intent, &target(HOST)).await.unwrap();
     assert_eq!(status, ResourceBundleStatus::Missing);
+}
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[test]
+fn debug_remote_resource_directory_uses_explicit_discovery_after_bundle_lookup_fails() {
+    let directory = tempfile::tempdir().unwrap();
+    let resources = directory.path().join("resources");
+    fs::create_dir(&resources).unwrap();
+    let resolved =
+        resolve_gui_resource_directory(Err::<std::path::PathBuf, _>("unknown path"), || {
+            Ok(Some(resources.clone()))
+        })
+        .unwrap();
+    assert_eq!(resolved, resources);
+}
+
+#[cfg(not(all(target_os = "macos", debug_assertions)))]
+#[test]
+fn release_remote_resource_directory_never_discovers_debug_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let discovered = std::cell::Cell::new(false);
+    let resolution =
+        resolve_gui_resource_directory(Err::<std::path::PathBuf, _>("unknown path"), || {
+            discovered.set(true);
+            Ok(Some(directory.path().to_path_buf()))
+        });
+    assert!(matches!(resolution, Err(shared_errors::Error::Ipc { .. })));
+    assert!(!discovered.get());
 }

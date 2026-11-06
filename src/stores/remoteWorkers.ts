@@ -10,6 +10,8 @@ import { useMessagesStore } from '@/stores/messages'
 import { REMOTE_CONSENT_COPY, REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY, REMOTE_CONSENT_MESSAGE_IDENTITY, REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { commands } from '@/api/ipcCommands'
+import { cancelResourceStaging } from '@/composables/remoteResourceStaging'
+import { remoteResourceStagingJob } from '@/constants/remoteConnect'
 import { worktreeError } from '@/composables/useWorktrees'
 import { isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import type { IpcError, RemoteDeploymentTarget, RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
@@ -273,8 +275,10 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         }
         const taskId = crypto.randomUUID()
         const tasks = useBackgroundTasksStore()
+        const stagingJob = remoteResourceStagingJob(pending.sessionId, pending.incarnation)
         provisioning = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
-          kind: 'component-progress', repoPath: worktreePath, subject: WORKER_COPY.provisioning, identityKey: endpoint })
+          kind: 'component-progress', repoPath: worktreePath, subject: WORKER_COPY.provisioning, identityKey: endpoint,
+          cancel: () => cancelResourceStaging(stagingJob) })
         const provisioned = await commands.provisionRemoteWorkerResources(endpoint)
         if (!current()) {
           tasks.abandon(provisioning)
@@ -283,6 +287,11 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         }
         if (provisioned.status === 'error') {
           const code = provisioned.error.remoteConnect?.code
+          if (code === 'cancelled') {
+            tasks.abandon(provisioning)
+            provisioning = null
+            return false
+          }
           if (code === 'consentMissing' || code === 'consentArtifactUnapproved') {
             tasks.abandon(provisioning)
             provisioning = null

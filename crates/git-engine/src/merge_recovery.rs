@@ -97,6 +97,21 @@ pub fn abort_merge_recovery(
     Ok(outcome)
 }
 
+pub fn discard_merge_recovery(
+    repo_path: &str,
+    expected: &MergeRecoveryToken,
+    environment: GitEnvironmentPolicy,
+) -> Result<MergeOutcome, Error> {
+    require_session(repo_path, expected)?;
+    let outcome = crate::merge_discard::discard_merge(repo_path, environment)?;
+    let after = open_repository(repo_path)?;
+    require_completed(&after, expected)?;
+    if outcome.head_oid != expected.head_oid {
+        return Err(refusal(MergeRecoveryRejection::UnsupportedState));
+    }
+    Ok(outcome)
+}
+
 fn require_completed(repo: &Repository, expected: &MergeRecoveryToken) -> Result<(), Error> {
     if repo.state() != RepositoryState::Clean
         || head_ref(repo)? != expected.head_ref

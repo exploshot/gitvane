@@ -49,6 +49,11 @@ const MULTIPLE_WORKTREES: &str = "the branch is checked out in multiple worktree
 const MULTIPLE_BRANCHES: &str = "multiple local branches match MERGE_HEAD";
 const NO_BRANCH: &str = "no local branch matches MERGE_HEAD";
 const OPERATION_ACTIVE: &str = "another worktree has an operation in progress";
+const REBASE_DIRECTORIES: [&str; 2] = ["rebase-merge", "rebase-apply"];
+const REBASE_HEAD_NAME: &str = "head-name";
+const BISECT_START: &str = "BISECT_START";
+const MAX_OPERATION_FILE_BYTES: u64 = 4096;
+const OPERATION_FILE_TOO_LARGE: &str = "operation state file exceeds its bound";
 const UPDATE_REF: &str = "update-ref";
 const NO_DEREF: &str = "--no-deref";
 const DELETE_REF: &str = "-d";
@@ -618,6 +623,63 @@ pub enum BranchCleanupCondition {
         verdict: Box<BranchHygieneVerdict>,
         include_ignored: bool,
     },
+}
+
+fn operation_holds_branch(
+    repo: &Repository,
+    candidate: &MergeCleanupCandidate,
+) -> Result<bool, Error> {
+    match repo.state() {
+        RepositoryState::Merge => {
+            let mut merge_heads = Vec::new();
+            repo.mergehead_foreach(|oid| {
+                merge_heads.push(*oid);
+                true
+            })
+            .map_err(|error| git_err(OPERATION, error))?;
+            let tip =
+                Oid::from_str(&candidate.tip_oid).map_err(|error| git_err(OPERATION, error))?;
+            Ok(merge_heads.contains(&tip))
+        }
+        RepositoryState::Rebase
+        | RepositoryState::RebaseInteractive
+        | RepositoryState::RebaseMerge => {
+            let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
+            for directory in REBASE_DIRECTORIES {
+                let head_name = repo.path().join(directory).join(REBASE_HEAD_NAME);
+                if read_operation_file(&head_name)?
+                    .is_some_and(|name| name.trim_end() == branch_ref)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        RepositoryState::Bisect => Ok(read_operation_file(&repo.path().join(BISECT_START))?
+            .is_some_and(|name| name.trim_end() == candidate.branch_name)),
+        _ => Ok(false),
+    }
+}
+
+fn read_operation_file(path: &std::path::Path) -> Result<Option<String>, Error> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_OPERATION_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    if bytes.len() as u64 > MAX_OPERATION_FILE_BYTES {
+        return Err(Error::Git {
+            operation: OPERATION,
+            detail: OPERATION_FILE_TOO_LARGE.to_owned(),
+        });
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {
@@ -2863,7 +2925,10 @@ fn cleanup_branch_inner(
     if let Err(error) = recovery.check_target(&repo, None, Some(&candidate.branch_name)) {
         return Ok(recovery.skipped(error));
     }
-    if repo.state() != RepositoryState::Clean {
+    if repo.state() != RepositoryState::Clean
+        && (matches!(condition, BranchCleanupCondition::Head)
+            || operation_holds_branch(&repo, candidate)?)
+    {
         return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
     }
     let current = validate_merge_cleanup_branch(repo_path, &candidate.branch_name)?;
@@ -2968,6 +3033,9 @@ fn cleanup_branch_inner(
             if state.worktree.locked {
                 return Err(Error::WorktreeRemoveLocked { worktree_path: worktree.path.clone() });
             }
+            if linked.state() != RepositoryState::Clean {
+                return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
+            }
             check_cleanup_worktree(&linked, &worktree.path, environment, allow_ignored)?;
             if bound.is_some() {
                 return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
@@ -2975,7 +3043,8 @@ fn cleanup_branch_inner(
             bound = Some((worktree.path.clone(), false));
         } else if worktree.path != repo_path && !missing {
             let other = open_repository(&worktree.path)?;
-            if other.state() != RepositoryState::Clean {
+            if other.state() != RepositoryState::Clean && operation_holds_branch(&other, candidate)?
+            {
                 return Err(Error::BranchMutationRefused {
                     branch_name: candidate.branch_name.clone(),
                     detail: format!("{OPERATION_ACTIVE}: {}", worktree.path),

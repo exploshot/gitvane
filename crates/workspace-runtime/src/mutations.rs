@@ -101,6 +101,8 @@ pub enum MutationOperation {
     },
     AbortMerge {
         expected: shared_types::MergeRecoveryToken,
+        #[serde(default)]
+        discard: bool,
     },
     IntegrateBranches {
         request: BranchIntegrationRequest,
@@ -1000,8 +1002,12 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::ContinueMerge(outcome))
         }
-        MutationOperation::AbortMerge { expected } => {
-            let outcome = git_engine::abort_merge_recovery(path, &expected, environment)?;
+        MutationOperation::AbortMerge { expected, discard } => {
+            let outcome = if discard {
+                git_engine::discard_merge_recovery(path, &expected, environment)?
+            } else {
+                git_engine::abort_merge_recovery(path, &expected, environment)?
+            };
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
         }

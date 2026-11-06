@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import shlex
+import selectors
 import shutil
 import signal
 import subprocess
@@ -25,6 +26,8 @@ BUSY_STATUS = 17
 WAIT_SECONDS = 1
 HOLDER_SECONDS = 10
 READY_SECONDS = 5
+HOLDER_START_LIMIT_SECONDS = 60
+HOLDER_READY_SIGNAL = 'holder-ready'
 POLL_SECONDS = 0.02
 EXPECTED_WORKTREES = 3
 EXPECTED_LOCK_FILES = 2
@@ -52,7 +55,7 @@ class GateLockTests(unittest.TestCase):
             root = Path(temporary)
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
-            holder = self.holder(lock, evidence, root / 'ready')
+            holder = self.holder(lock, evidence)
             try:
                 result = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                         capture_output=True, text=True,
@@ -230,20 +233,41 @@ class GateLockTests(unittest.TestCase):
                     process.kill()
                     process.wait(timeout=READY_SECONDS)
 
-    def holder(self, lock, evidence, marker, cwd=None):
-        script = f'printf ready > "{marker}"; sleep {HOLDER_SECONDS}'
+    def holder(self, lock, evidence, cwd=None):
+        script = f'echo {HOLDER_READY_SIGNAL}; sleep {HOLDER_SECONDS}'
         process = subprocess.Popen(self.command(lock, evidence, 0, script), cwd=cwd,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + READY_SECONDS
-        while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
-            time.sleep(POLL_SECONDS)
-        self.assertTrue(marker.exists())
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            signalled = bool(selector.select(timeout=HOLDER_START_LIMIT_SECONDS))
+        line = process.stdout.readline().strip() if signalled else ''
+        if line != HOLDER_READY_SIGNAL:
+            still_running = process.poll() is None
+            if still_running:
+                process.kill()
+            returncode = process.wait(timeout=READY_SECONDS)
+            try:
+                stderr = self.available(process.stderr)
+            finally:
+                self.close(process)
+            self.fail(f'holder never signalled readiness: returncode={returncode} '
+                      f'still_running={still_running} stdout={line!r} stderr={stderr!r}')
         return process
+
+    def available(self, stream):
+        os.set_blocking(stream.fileno(), False)
+        return stream.read() or ''
+
+    def close(self, process):
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
 
     def finish(self, process):
         if process.poll() is None:
             process.kill()
         process.wait(timeout=READY_SECONDS)
+        self.close(process)
 
     def test_two_processes_wait_then_refuse_within_deadline(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -251,7 +275,7 @@ class GateLockTests(unittest.TestCase):
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
             log = root / 'gate.log'
-            holder = self.holder(lock, evidence, root / 'ready', cwd=root)
+            holder = self.holder(lock, evidence, cwd=root)
             try:
                 selected = list(root.glob('*.lock'))
                 self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
@@ -474,7 +498,7 @@ class GateLockTests(unittest.TestCase):
                 evidence_paths.append(Path(result.stdout.strip()).resolve())
             self.assertEqual(len(evidence_paths), 2)
             self.assertEqual(len(set(evidence_paths)), 2)
-            holder = self.holder(shared, evidence_paths[0], root / 'ready', cwd=first)
+            holder = self.holder(shared, evidence_paths[0], cwd=first)
             try:
                 blocked = subprocess.run(self.command(shared, evidence_paths[1], WAIT_SECONDS,
                                                       'true'), cwd=second, capture_output=True,

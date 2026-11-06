@@ -16,6 +16,8 @@ const LABEL_PARAMETER: &str = "label";
 const PORT_PARAMETER: &str = "port";
 const USER_PARAMETER: &str = "user";
 const SSH_CONFIG_PORT: u16 = 0;
+const FORM_SPACE: char = '+';
+const DECODED_SPACE: &str = " ";
 const REMOTE_PATH_WITHOUT_STEM: &str = "remote path names no repository";
 const REMOTE_PORT_INVALID: &str = "remote port is not a valid port number";
 const SESSION_AUTHORITY_SEPARATOR: char = '-';
@@ -162,11 +164,12 @@ fn recorded_port(query: &str, input: &str) -> Result<Option<u16>> {
     Ok((port != SSH_CONFIG_PORT).then_some(port))
 }
 
-fn recorded_user(query: Option<&str>) -> Option<String> {
-    query
-        .and_then(|query| query_value(query, USER_PARAMETER))
-        .filter(|user| !user.is_empty())
-        .map(str::to_owned)
+fn recorded_user(query: Option<&str>) -> Result<Option<String>> {
+    let Some(encoded) = query.and_then(|query| query_value(query, USER_PARAMETER)) else {
+        return Ok(None);
+    };
+    let user = percent_decode_component(&encoded.replace(FORM_SPACE, DECODED_SPACE))?;
+    Ok((!user.is_empty()).then_some(user))
 }
 
 fn remote_label(query: Option<&str>, path: &str) -> Result<String> {
@@ -217,11 +220,13 @@ fn classify_remote(entry: &mut RecentRepositoryEntry, sessions: &RemoteSessions)
         entry.remote = None;
         return Ok(());
     }
-    match remote_descriptor(query, host, port, remote_path, &entry.path) {
-        Ok(descriptor) => {
+    let described = remote_descriptor(query, host, port, remote_path, &entry.path)
+        .and_then(|descriptor| recorded_user(query).map(|user| (descriptor, user)));
+    match described {
+        Ok((descriptor, user)) => {
             let location = RemoteRecentLocation {
                 host: descriptor.host.clone(),
-                user: recorded_user(query),
+                user,
                 port: descriptor.port,
                 remote_path: descriptor.remote_path.clone(),
             };

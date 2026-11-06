@@ -219,3 +219,40 @@ fn shorthand_remote_entry_matches_a_lost_session_without_a_user() {
     );
     assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::RemoteHostUnreachable));
 }
+
+fn user_uri(encoded_user: &str) -> String {
+    format!("remote://{HOST}{REMOTE_PATH}?user={encoded_user}&port=0&label=sample")
+}
+
+#[test]
+fn lost_session_matches_a_user_recorded_with_form_encoded_space_and_at_sign() {
+    let user = "ada lovelace@example.test";
+    let sessions =
+        unreachable_sessions(RemoteRecentLocation::new(HOST, Some(user), 0, REMOTE_PATH));
+    let entries = classified_with_sessions(
+        vec![user_uri("ada+lovelace%40example.test"), user_uri("ada%20lovelace%40example.test")],
+        &sessions,
+    );
+    let expected_population = 2;
+    assert_eq!(entries.len(), expected_population);
+    assert!(entries.iter().all(|entry| {
+        entry.availability == Some(RecentRepositoryAvailability::RemoteHostUnreachable)
+    }));
+}
+
+#[test]
+fn literal_plus_in_a_user_is_percent_encoded_and_stays_a_plus() {
+    let sessions =
+        unreachable_sessions(RemoteRecentLocation::new(HOST, Some("a+b"), 0, REMOTE_PATH));
+    let entries = classified_with_sessions(vec![user_uri("a%2Bb"), user_uri("a+b")], &sessions);
+    let availability = entries.iter().map(|entry| entry.availability).collect::<Vec<_>>();
+    assert_eq!(availability, vec![Some(RecentRepositoryAvailability::RemoteHostUnreachable), None]);
+}
+
+#[test]
+fn malformed_user_escape_marks_only_that_entry_invalid() {
+    let entries = classified(vec![user_uri("%zz"), labelled_uri()]);
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::InvalidRepository));
+    assert_eq!(entries[0].remote, None);
+    assert!(entries[1].remote.is_some());
+}

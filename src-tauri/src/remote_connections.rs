@@ -50,6 +50,7 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::error::{IpcError, IpcErrorCode};
+use crate::unreachable_recents::UnreachableRecents;
 
 const MAX_CONNECTIONS: usize = 16;
 const MAX_RETAINED_CLEANUP_ERRORS: usize = MAX_CONNECTIONS;
@@ -194,7 +195,7 @@ struct Connections {
     retired_sessions: HashMap<(String, String), Vec<Weak<()>>>,
     endpoints: HashMap<String, Binding>,
     retired_endpoints: HashMap<String, Vec<Weak<()>>>,
-    unreachable: Vec<(Weak<()>, RemoteRecentLocation)>,
+    unreachable: UnreachableRecents,
     jobs: read_jobs::ReadJobs,
     closed: bool,
 }
@@ -239,28 +240,25 @@ impl Connections {
             .collect()
     }
     fn unreachable_locations(&self, owner: &RemoteWindow) -> HashSet<RemoteRecentLocation> {
-        self.unreachable
-            .iter()
-            .filter(|(known_owner, _)| {
-                known_owner
-                    .upgrade()
-                    .is_some_and(|identity| Arc::ptr_eq(&identity, &owner.identity))
+        self.unreachable.locations(&owner.identity)
+    }
+    fn live_locations(&self, owner: &Arc<()>) -> HashSet<RemoteRecentLocation> {
+        self.sessions
+            .values()
+            .filter(|session| {
+                Arc::ptr_eq(&session.owner.identity, owner)
+                    && session.published.load(Ordering::Acquire)
+                    && session.alive.load(Ordering::Acquire)
             })
-            .map(|(_, location)| location.clone())
+            .filter_map(|session| session.recent_location())
             .collect()
     }
     fn remember_unreachable(&mut self, session: &Session) {
         let Some(location) = session.recent_location() else {
             return;
         };
-        let owner = Arc::downgrade(&session.owner.identity);
-        self.forget_unreachable(&owner, &location);
-        self.unreachable.push((owner, location));
-    }
-    fn forget_unreachable(&mut self, owner: &Weak<()>, location: &RemoteRecentLocation) {
-        self.unreachable.retain(|(known_owner, known)| {
-            known_owner.strong_count() > 0 && (!known_owner.ptr_eq(owner) || known != location)
-        });
+        let live = self.live_locations(&session.owner.identity);
+        self.unreachable.remember(&session.owner.identity, location, &live);
     }
     fn read_binding(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
         if let EndpointGrant::Current(binding) = self.grant(owner, endpoint)
@@ -368,7 +366,7 @@ impl RemotePublication {
         self.session.published.store(true, Ordering::Release);
         self.session.active.store(true, Ordering::Release);
         if let Some(location) = self.session.recent_location() {
-            state.forget_unreachable(&Arc::downgrade(&self.session.owner.identity), &location);
+            state.unreachable.forget(&self.session.owner.identity, &location);
         }
         self.session.activation.notify_one();
         self.committed = true;

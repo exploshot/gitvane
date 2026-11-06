@@ -27,10 +27,8 @@ fn live_connect_forwards_its_resource_directory() {
         .next()
         .unwrap();
     let compact = connect.split_whitespace().collect::<String>();
-    assert!(compact.contains("connection.resource_dir.clone()"));
-    assert!(compact.contains(
-        "connect_headless_with_resources(config,connection.intent,connection.resource_dir,)"
-    ));
+    assert!(compact.contains("resource_dir:connection.resource_dir,"));
+    assert!(compact.contains("connect_headless_staged(&config,connection.intent)"));
 }
 
 const REMOTE_MESSAGE: &str = "remote destination refused the clone";

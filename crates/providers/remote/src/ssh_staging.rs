@@ -3,8 +3,8 @@ use crate::resource_bundle::{VerifiedResourceBundle, VerifiedResourceFile};
 use crate::ssh_capture;
 use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port, quote};
 use crate::ssh_launcher::{
-    LINUX_RESOURCE_DIRECTORY, LINUX_RESOURCE_PATHS, LaunchRefusal, RESOURCE_REFUSAL_MARKER,
-    classify_launch_error,
+    LINUX_RESOURCE_DIRECTORY, LINUX_RESOURCE_PATHS, LaunchRefusal, RESOURCE_REFUSAL_EXIT,
+    RESOURCE_REFUSAL_MARKER, classify_launch_error,
 };
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use futures_util::stream::{self, StreamExt, TryStreamExt};

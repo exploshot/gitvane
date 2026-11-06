@@ -51,6 +51,10 @@ fn hash(character: char) -> String {
     character.to_string().repeat(HASH_LENGTH)
 }
 
+fn not_opened_locally() -> ProgrammeRepositoryState {
+    ProgrammeRepositoryState::NotOpenedLocally
+}
+
 fn missing_repository() -> ProgrammeRepositoryState {
     ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing }
 }
@@ -68,7 +72,7 @@ fn fixture() -> ProgrammeSnapshot {
             },
         },
         repository_id: "missing-repository".to_owned(),
-        repository_state: missing_repository(),
+        repository_state: not_opened_locally(),
         group_id: "group-1".to_owned(),
         title: "First change".to_owned(),
         stack_id: Some("stack-1".to_owned()),
@@ -248,7 +252,7 @@ fn programme_pr_round_trip_with_missing_repository_state() {
     let (expected, loaded) = round_trip();
     assert_eq!(loaded.prs.len(), 2);
     assert_eq!(loaded.prs, expected.prs);
-    assert!(loaded.prs.iter().all(|pr| pr.repository_state == missing_repository()));
+    assert!(loaded.prs.iter().all(|pr| pr.repository_state == not_opened_locally()));
 }
 
 #[test]

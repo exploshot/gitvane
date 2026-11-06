@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import GcProgrammeGraph from '@/components/organisms/GcProgrammeGraph.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { PROGRAMME_GRAPH, PROGRAMME_GRAPH_COPY } from '@/constants/programmeGraph'
+import { PROGRAMME_REPOSITORY_COPY } from '@/constants/programmeRepository'
 import { programmeGraph, programmeGraphEdge } from '@/tests/support/programmeGraphFixtures'
 import { programmePr, programmeQuestion } from '@/tests/support/programmeFixtures'
 import { pointerEvent } from '@/tests/support/pointerEvents'
@@ -89,7 +90,7 @@ describe('GcProgrammeGraph', () => {
     const node = wrapper.get('[data-programme-pr="a"]')
     expect(node.get('[data-count-badge]').text()).toBe('1')
     expect(node.find('[aria-label="1 open questions"]').exists()).toBe(true)
-    expect(node.find(`[aria-label="${PROGRAMME_GRAPH_COPY.unavailable(graph.nodes[0]!.repositoryId)}"]`).exists()).toBe(true)
+    expect(node.find(`[aria-label="${PROGRAMME_GRAPH_COPY.unavailable(null, PROGRAMME_REPOSITORY_COPY.missing)}"]`).exists()).toBe(true)
     expect(wrapper.emitted('invalid-graph')).toBeUndefined()
   })
 

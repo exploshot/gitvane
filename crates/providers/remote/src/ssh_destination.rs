@@ -8,7 +8,7 @@ use shared_errors::RemoteConnectError as Error;
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 
-use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
+use crate::ssh_invocation::add_hardened_arguments;
 use crate::ssh_spawn::spawn_with_retry;
 
 #[path = "ssh_destination_capture.rs"]
@@ -26,7 +26,8 @@ pub fn resolve_ssh_deployment_target(
     target: &RemoteDeploymentTarget,
 ) -> Result<RemoteDeploymentTarget> {
     let mut command = Command::new(ssh_binary);
-    command.arg("-G").args(HARDENED_SSH_ARGUMENTS);
+    command.arg("-G");
+    add_hardened_arguments(&mut command);
     if target.port() != SSH_CONFIG_PORT {
         command.arg("-p").arg(target.port().to_string());
     }

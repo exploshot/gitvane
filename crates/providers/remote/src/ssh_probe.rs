@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::Cancellation;
-use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_port};
+use crate::ssh_invocation::{add_hardened_arguments, add_port};
 use crate::ssh_spawn::spawn_with_retry_async;
 
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
@@ -98,7 +98,7 @@ fn command(config: &SshProbeConfig) -> ProbeResult<Command> {
         .and_then(Path::to_str)
         .ok_or_else(|| invalid("remote_binary"))?;
     let mut command = Command::new(&config.ssh_binary);
-    command.args(HARDENED_SSH_ARGUMENTS);
+    add_hardened_arguments(&mut command);
     add_port(&mut command, config.port);
     if let Some(user) = &config.user {
         command.arg("-l").arg(user);

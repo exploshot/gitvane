@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shared_errors::Result;
 
@@ -15,8 +15,6 @@ const WRITER_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const WRITER_LOCK_OPERATION: &str = "sql_writer_lock";
 #[cfg(unix)]
 const PEER_PRESENCE_OPERATION: &str = "sql_peer_presence_lock";
-#[cfg(unix)]
-const INVALID_LOCK_FILE: &str = "invalid profile lock file";
 
 #[cfg(unix)]
 pub(crate) struct ProfileLock {
@@ -44,41 +42,21 @@ fn open_sidecar(
     suffix: &str,
     operation: &'static str,
 ) -> Result<std::os::fd::OwnedFd> {
-    use std::fs::File;
-    use std::os::unix::fs::MetadataExt;
-
-    use rustix::fs::{Mode, OFlags, fchmod, open};
-
-    use crate::sql::error::{sql_err, sql_failure};
-
-    let permissions = Mode::RUSR | Mode::WUSR;
-    let path = sidecar_path(database_path, suffix);
-    let file = File::from(
-        open(
-            &path,
-            OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            permissions,
-        )
-        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?,
-    );
-    let metadata = file.metadata().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    if !metadata.is_file()
-        || metadata.uid() != rustix::process::geteuid().as_raw()
-        || metadata.nlink() != 1
-    {
-        return Err(sql_failure(operation, SQL_DATABASE_SUBJECT, INVALID_LOCK_FILE.to_owned()));
-    }
-    fchmod(&file, permissions).map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    Ok(file.into())
+    crate::sidecar_lock::open_private_file(
+        &sidecar_path(database_path, suffix),
+        rustix::fs::OFlags::empty(),
+        operation,
+        SQL_DATABASE_SUBJECT,
+    )
 }
 
 #[cfg(unix)]
-fn lock_within(
+fn lock_until(
     database_path: &Path,
     suffix: &str,
     operation: &'static str,
     kind: rustix::fs::FlockOperation,
-    wait: Duration,
+    deadline: Instant,
 ) -> Result<ProfileLock> {
     use rustix::io::Errno;
     use shared_errors::Error;
@@ -86,12 +64,11 @@ fn lock_within(
     use crate::sql::error::sql_err;
 
     let descriptor = open_sidecar(database_path, suffix, operation)?;
-    let deadline = std::time::Instant::now() + wait;
     loop {
         match rustix::fs::flock(&descriptor, kind) {
             Ok(()) => return Ok(ProfileLock { descriptor, process_id: std::process::id() }),
             Err(Errno::WOULDBLOCK | Errno::INTR) => {
-                if std::time::Instant::now() >= deadline {
+                if Instant::now() >= deadline {
                     return Err(Error::StoreBusy {
                         operation,
                         table: SQL_DATABASE_SUBJECT.to_owned(),
@@ -104,44 +81,43 @@ fn lock_within(
     }
 }
 
-#[cfg(unix)]
-pub(crate) fn acquire_writer_lock(database_path: &Path) -> Result<ProfileLock> {
-    acquire_writer_lock_within(database_path, WRITER_LOCK_WAIT)
+pub(crate) fn writer_lock_deadline(dispatched_at: Instant) -> Instant {
+    dispatched_at + WRITER_LOCK_WAIT
 }
 
 #[cfg(unix)]
-pub(crate) fn acquire_writer_lock_within(
+pub(crate) fn acquire_writer_lock_until(
     database_path: &Path,
-    wait: Duration,
+    deadline: Instant,
 ) -> Result<ProfileLock> {
-    lock_within(
+    lock_until(
         database_path,
         WRITER_LOCK_SUFFIX,
         WRITER_LOCK_OPERATION,
         rustix::fs::FlockOperation::NonBlockingLockExclusive,
-        wait,
+        deadline,
     )
 }
 
 #[cfg(unix)]
 pub(crate) fn register_peer_presence(database_path: &Path) -> Result<ProfileLock> {
-    lock_within(
+    lock_until(
         database_path,
         PEER_PRESENCE_LOCK_SUFFIX,
         PEER_PRESENCE_OPERATION,
         rustix::fs::FlockOperation::NonBlockingLockShared,
-        WRITER_LOCK_WAIT,
+        writer_lock_deadline(Instant::now()),
     )
 }
 
 #[cfg(unix)]
 pub(crate) fn require_no_live_peers(database_path: &Path) -> Result<ProfileLock> {
-    lock_within(
+    lock_until(
         database_path,
         PEER_PRESENCE_LOCK_SUFFIX,
         PEER_PRESENCE_OPERATION,
         rustix::fs::FlockOperation::NonBlockingLockExclusive,
-        Duration::ZERO,
+        Instant::now(),
     )
 }
 
@@ -151,7 +127,7 @@ fn unsupported() -> shared_errors::Error {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn acquire_writer_lock(_: &Path) -> Result<ProfileLock> {
+pub(crate) fn acquire_writer_lock_until(_: &Path, _: Instant) -> Result<ProfileLock> {
     Err(unsupported())
 }
 
@@ -172,5 +148,6 @@ pub struct HeldWriterLock {
 
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub fn hold_writer_lock_for_test(database_path: &Path, wait: Duration) -> Result<HeldWriterLock> {
-    acquire_writer_lock_within(database_path, wait).map(|lock| HeldWriterLock { _lock: lock })
+    acquire_writer_lock_until(database_path, Instant::now() + wait)
+        .map(|lock| HeldWriterLock { _lock: lock })
 }

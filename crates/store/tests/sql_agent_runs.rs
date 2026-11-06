@@ -27,7 +27,6 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000130";
 const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
@@ -747,7 +746,11 @@ fn agent_session_inbox_migration_88_backfills_without_resetting_modes() {
         .expect("pre-migration run principal");
     let applied = connection.run_pending_migrations(MIGRATIONS).expect("session inbox migrations");
     assert!(applied.iter().any(|migration| migration.to_string() == SESSION_INBOX_VERSION));
-    assert!(applied.iter().any(|migration| migration.to_string() == LATEST_VERSION));
+    assert!(
+        applied.iter().any(
+            |migration| migration.to_string() == crate::sql_support::latest_migration_version()
+        )
+    );
     let active: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.session_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'accept'")
         .bind::<Text, _>(&run_id)
         .bind::<Text, _>(RESUME_SESSION_ID)
@@ -769,7 +772,11 @@ fn agent_session_inbox_migration_88_backfills_without_resetting_modes() {
     let reapplied =
         connection.run_pending_migrations(MIGRATIONS).expect("reapply session migration");
     assert!(reapplied.iter().any(|migration| migration.to_string() == SESSION_INBOX_VERSION));
-    assert!(reapplied.iter().any(|migration| migration.to_string() == LATEST_VERSION));
+    assert!(
+        reapplied.iter().any(
+            |migration| migration.to_string() == crate::sql_support::latest_migration_version()
+        )
+    );
     let persisted: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'refuse'")
         .bind::<Text, _>(&run_id)
         .get_result::<RowCount>(&mut connection)
@@ -2478,7 +2485,10 @@ fn agent_run_migration_up_down_preserves_rows() {
         embedded.iter().map(|entry| entry.name().version().to_string()).collect();
     let expected_versions: Vec<String> = crate::sql_support::expected_migration_versions();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions.last().map(String::as_str), Some(LATEST_VERSION));
+    assert_eq!(
+        versions.last().map(String::as_str),
+        Some(crate::sql_support::latest_migration_version().as_str())
+    );
 
     let directory = scratch();
     let mut connection = open_in(directory.path());

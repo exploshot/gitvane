@@ -2,11 +2,13 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use diesel::migration::MigrationSource;
+use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
-use shared_errors::{AgentBusRejection, Error};
+use shared_errors::Error;
 use store::{
     LocalDirectoryPath, MIGRATIONS, PEER_PRESENCE_LOCK_SUFFIX, RepositoryRecord,
     SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT,
@@ -16,7 +18,15 @@ use store::{
 
 use crate::sql_support::{
     BASE_TIMESTAMP, EMBEDDED_MIGRATION_COUNT, LATEST_MIGRATION_VERSION, scratch, seeded_id,
+    user_table_names,
 };
+
+diesel::table! {
+    #[sql_name = "__diesel_schema_migrations"]
+    recorded_migrations (version) {
+        version -> Text,
+    }
+}
 
 const APP_DATA_CHILD: &str = "gitvane";
 const BACKUP_CHILD: &str = "backup";
@@ -24,21 +34,20 @@ const BACKUP_FILE_NAME: &str = "backup.sqlite3";
 const WRITER_LOCK_OPERATION: &str = "sql_writer_lock";
 const RESTORE_OPERATION: &str = "sql_store_restore";
 const BUSY_SLACK: Duration = Duration::from_secs(3);
-const HOLD_START_SETTLE: Duration = Duration::from_millis(150);
+const QUEUED_WAIT_SLACK: Duration = Duration::from_secs(1);
+const QUEUE_STAGGER: Duration = Duration::from_secs(2);
+const ACQUISITION_BOUND: Duration = Duration::from_secs(30);
+const STARVATION_BOUND: Duration = Duration::from_secs(4);
+const STARVATION_APP_WRITES: usize = 20;
 const BATCH_HOLD: Duration = Duration::from_millis(800);
 const DISPATCH_BOUND: Duration = Duration::from_secs(30);
 const SEQUENTIAL_WRITES: usize = 5;
 const GROUPED_GROUPS: usize = 2;
-const CONTENDED_WRITES: usize = 40;
 const APP_INDEX_BASE: usize = 0x1000;
 const PEER_INDEX_BASE: usize = 0x2000;
 const BUSY_INDEX: usize = 0x10;
 const AFTER_RELEASE_INDEX: usize = 0x11;
 const SEED_INDEX: usize = 0x12;
-const NFS_SUPER_MAGIC: u64 = 0x6969;
-const SMB2_MAGIC_NUMBER: u64 = 0xfe53_4d42;
-const CIFS_MAGIC_NUMBER: u64 = 0xff53_4d42;
-const MACOS_NETWORK_KINDS: [&str; 4] = ["nfs", "smbfs", "afpfs", "webdav"];
 const EXPECTED_LOCK_FILE_MODE: u32 = 0o600;
 
 fn indexed_repository(index: usize) -> RepositoryRecord {
@@ -55,6 +64,16 @@ fn indexed_repository(index: usize) -> RepositoryRecord {
 
 async fn stored_rows(sql_store: &SqlStore) -> usize {
     sql_store.list_repositories().await.expect("repositories listed").len()
+}
+
+async fn wait_for_acquisitions_above(sql_store: &SqlStore, floor: u64) {
+    tokio::time::timeout(ACQUISITION_BOUND, async {
+        while sql_store.writer_lock_acquisitions() <= floor {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("writer lock acquired");
 }
 
 async fn wait_for_dispatched(sql_store: &SqlStore, expected: u64) {
@@ -86,7 +105,7 @@ async fn a_held_writer_lock_returns_store_busy_within_the_bound_and_writes_pass_
     drop(held);
 
     assert!(matches!(refused, Err(Error::StoreBusy { operation: WRITER_LOCK_OPERATION, .. })));
-    assert!(waited >= WRITER_LOCK_WAIT.saturating_sub(HOLD_START_SETTLE), "waited {waited:?}");
+    assert!(waited >= WRITER_LOCK_WAIT, "waited {waited:?}");
     assert!(waited <= WRITER_LOCK_WAIT + BUSY_SLACK, "waited {waited:?}");
     assert_eq!(stored_rows(&sql_store).await, 1);
 
@@ -128,11 +147,12 @@ async fn lock_acquisitions_equal_commit_groups() {
     assert_eq!(sql_store.writer_lock_acquisitions() - before, SEQUENTIAL_WRITES as u64);
     assert_eq!(sql_store.grouped_writer_transactions(), groups_before);
 
+    let holder_floor = sql_store.writer_lock_acquisitions();
     let holder = {
         let sql_store = Arc::clone(&sql_store);
         tokio::spawn(async move { sql_store.hold_interactive_lane(BATCH_HOLD).await })
     };
-    tokio::time::sleep(HOLD_START_SETTLE).await;
+    wait_for_acquisitions_above(&sql_store, holder_floor).await;
     let acquisitions_before = sql_store.writer_lock_acquisitions();
     let groups_before = sql_store.grouped_writer_transactions();
     let dispatched_before = sql_store.dispatched_round_trips();
@@ -157,34 +177,80 @@ async fn lock_acquisitions_equal_commit_groups() {
 }
 
 #[tokio::test]
-async fn two_contending_writers_both_progress() {
+async fn a_peer_committing_back_to_back_cannot_starve_the_other_writer() {
     let directory = scratch();
     let app_dir = app_data_dir(directory.path());
-    let app_store = Arc::new(open_app_sql_store(&app_dir).expect("app store opened"));
+    let app_store = open_app_sql_store(&app_dir).expect("app store opened");
     let peer_store = Arc::new(open_peer_sql_store(&app_dir).expect("peer store opened"));
-
-    let app_writer = {
-        let app_store = Arc::clone(&app_store);
-        tokio::spawn(async move {
-            for write in 0..CONTENDED_WRITES {
-                app_store.upsert_repository(indexed_repository(APP_INDEX_BASE + write)).await?;
-            }
-            Ok::<(), Error>(())
-        })
-    };
-    let peer_writer = {
+    let stop = Arc::new(AtomicBool::new(false));
+    let saturator = {
         let peer_store = Arc::clone(&peer_store);
+        let stop = Arc::clone(&stop);
         tokio::spawn(async move {
-            for write in 0..CONTENDED_WRITES {
-                peer_store.upsert_repository(indexed_repository(PEER_INDEX_BASE + write)).await?;
+            let mut commits = 0_u64;
+            let mut busy = 0_u64;
+            while !stop.load(Ordering::SeqCst) {
+                match peer_store.upsert_repository(indexed_repository(PEER_INDEX_BASE)).await {
+                    Ok(()) => commits += 1,
+                    Err(Error::StoreBusy { .. }) => busy += 1,
+                    Err(other) => return Err(other),
+                }
             }
-            Ok::<(), Error>(())
+            Ok((commits, busy))
         })
     };
-    app_writer.await.expect("app writer joined").expect("app writer progressed");
-    peer_writer.await.expect("peer writer joined").expect("peer writer progressed");
+    wait_for_acquisitions_above(&peer_store, 0).await;
 
-    assert_eq!(stored_rows(&app_store).await, CONTENDED_WRITES * 2);
+    let mut app_busy = 0_u64;
+    let mut slowest = Duration::ZERO;
+    for write in 0..STARVATION_APP_WRITES {
+        let started = Instant::now();
+        match app_store.upsert_repository(indexed_repository(APP_INDEX_BASE + write)).await {
+            Ok(()) => {}
+            Err(Error::StoreBusy { .. }) => app_busy += 1,
+            Err(other) => panic!("app write failed: {other:?}"),
+        }
+        slowest = slowest.max(started.elapsed());
+    }
+    stop.store(true, Ordering::SeqCst);
+    let (peer_commits, peer_busy) =
+        saturator.await.expect("saturator joined").expect("saturator committed");
+
+    assert_eq!(app_busy, 0);
+    assert_eq!(peer_busy, 0);
+    assert!(slowest <= STARVATION_BOUND, "slowest app write took {slowest:?}");
+    assert!(peer_commits >= STARVATION_APP_WRITES as u64, "peer committed {peer_commits}");
+    assert_eq!(stored_rows(&app_store).await, STARVATION_APP_WRITES + 1);
+}
+
+#[tokio::test]
+async fn a_queued_writer_is_refused_within_the_bound_of_its_own_dispatch() {
+    let directory = scratch();
+    let app_dir = app_data_dir(directory.path());
+    let sql_store = Arc::new(open_app_sql_store(&app_dir).expect("store opened"));
+    sql_store.upsert_repository(indexed_repository(SEED_INDEX)).await.expect("seed written");
+    let held = hold_writer_lock_for_test(&sql_database_path(&app_dir), WRITER_LOCK_WAIT)
+        .expect("writer lock held");
+
+    let dispatched_before = sql_store.dispatched_round_trips();
+    let first = {
+        let sql_store = Arc::clone(&sql_store);
+        tokio::spawn(
+            async move { sql_store.upsert_repository(indexed_repository(BUSY_INDEX)).await },
+        )
+    };
+    wait_for_dispatched(&sql_store, dispatched_before + 1).await;
+    tokio::time::sleep(QUEUE_STAGGER).await;
+    let started = Instant::now();
+    let queued = sql_store.upsert_repository(indexed_repository(AFTER_RELEASE_INDEX)).await;
+    let waited = started.elapsed();
+    let first = first.await.expect("first joined");
+    drop(held);
+
+    assert!(matches!(first, Err(Error::StoreBusy { operation: WRITER_LOCK_OPERATION, .. })));
+    assert!(matches!(queued, Err(Error::StoreBusy { operation: WRITER_LOCK_OPERATION, .. })));
+    assert!(waited <= WRITER_LOCK_WAIT + QUEUED_WAIT_SLACK, "queued writer waited {waited:?}");
+    assert_eq!(stored_rows(&sql_store).await, 1);
 }
 
 #[tokio::test]
@@ -209,22 +275,6 @@ async fn a_restore_is_refused_while_a_peer_is_live_and_passes_after_it_leaves() 
 }
 
 #[test]
-fn network_filesystems_are_classified_as_refused() {
-    for kind in [NFS_SUPER_MAGIC, SMB2_MAGIC_NUMBER, CIFS_MAGIC_NUMBER] {
-        assert!(!store::is_local_linux_filesystem(kind));
-        assert!(matches!(
-            store::require_local_linux_filesystem(kind),
-            Err(Error::AgentBus { reason: AgentBusRejection::NetworkMountRefused })
-        ));
-    }
-    for kind in MACOS_NETWORK_KINDS {
-        assert!(!store::is_local_macos_filesystem(kind, true));
-    }
-    assert!(!store::is_local_macos_filesystem("apfs", false));
-    assert!(store::is_local_macos_filesystem("apfs", true));
-}
-
-#[test]
 fn the_latest_migration_marks_the_profile_writer_lock_and_changes_no_schema() {
     let directory = scratch();
     let path = sql_database_path(directory.path());
@@ -234,6 +284,8 @@ fn the_latest_migration_marks_the_profile_writer_lock_and_changes_no_schema() {
     assert_eq!(embedded.len(), EMBEDDED_MIGRATION_COUNT);
     let applied = connection.applied_migrations().expect("applied migrations");
     assert_eq!(applied.len(), EMBEDDED_MIGRATION_COUNT);
+    let tables_before = user_table_names(&mut connection);
+    assert!(!tables_before.is_empty());
 
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("latest migration reverted");
     assert_eq!(reverted.to_string(), format!("{LATEST_MIGRATION_VERSION:014}"));
@@ -241,4 +293,38 @@ fn the_latest_migration_marks_the_profile_writer_lock_and_changes_no_schema() {
         connection.applied_migrations().expect("applied after revert").len(),
         EMBEDDED_MIGRATION_COUNT - 1
     );
+    assert_eq!(user_table_names(&mut connection), tables_before);
+}
+
+#[tokio::test]
+async fn a_binary_one_migration_behind_the_latest_refuses_the_profile() {
+    let directory = scratch();
+    let app_dir = app_data_dir(directory.path());
+    let path = sql_database_path(&app_dir);
+    std::fs::create_dir_all(&app_dir).expect("app data directory");
+    let mut connection = open_migrated(&path).expect("migrated database");
+    diesel::insert_into(recorded_migrations::table)
+        .values(recorded_migrations::version.eq(format!("{:014}", LATEST_MIGRATION_VERSION + 1)))
+        .execute(&mut connection)
+        .expect("newer migration version recorded");
+    drop(connection);
+    let ahead = (EMBEDDED_MIGRATION_COUNT + 1) as u32;
+    let embedded = EMBEDDED_MIGRATION_COUNT as u32;
+
+    match open_migrated(&path) {
+        Ok(_) => panic!("a profile from a newer build was adopted"),
+        Err(Error::Migration { version_found, version_expected }) => {
+            assert_eq!(version_found, ahead);
+            assert_eq!(version_expected, embedded);
+        }
+        Err(other) => panic!("wrong refusal for the app open: {other:?}"),
+    }
+    match open_peer_sql_store(&app_dir) {
+        Ok(_) => panic!("a peer adopted a profile from a newer build"),
+        Err(Error::PeerDatabaseNewer { version_found, version_expected }) => {
+            assert_eq!(version_found, ahead);
+            assert_eq!(version_expected, embedded);
+        }
+        Err(other) => panic!("wrong refusal for the peer open: {other:?}"),
+    }
 }

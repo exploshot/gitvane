@@ -24,6 +24,10 @@ pub const EMBEDDED_MIGRATION_COUNT: usize = 130;
 pub const RESERVED_MIGRATION_VERSIONS: [usize; 1] = [90];
 pub const LATEST_MIGRATION_VERSION: usize = 131;
 
+pub fn latest_migration_version() -> String {
+    format!("{LATEST_MIGRATION_VERSION:014}")
+}
+
 pub fn expected_migration_versions() -> Vec<String> {
     (1..=LATEST_MIGRATION_VERSION)
         .filter(|version| !RESERVED_MIGRATION_VERSIONS.contains(version))

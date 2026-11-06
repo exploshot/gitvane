@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "test-support")]
 use diesel::connection::InstrumentationEvent;
@@ -103,7 +103,8 @@ use crate::sql::types::{
     StoredProviderKind, StoredStackStepState,
 };
 use crate::sql::writer_lock::{
-    ProfileLock, acquire_writer_lock, register_peer_presence, require_no_live_peers,
+    ProfileLock, acquire_writer_lock_until, register_peer_presence, require_no_live_peers,
+    writer_lock_deadline,
 };
 use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
 use writer_batch::{WriterJob, WriterQueue, batched_job};
@@ -327,11 +328,16 @@ struct WorkerState {
     path: PathBuf,
     closed: bool,
     lifecycle: Arc<PoolLifecycle>,
+    writer_lock_deadline: Instant,
 }
 
 impl WorkerState {
+    fn begin_job(&mut self, dispatched_at: Instant) {
+        self.writer_lock_deadline = writer_lock_deadline(dispatched_at);
+    }
+
     fn acquire_writer_lock(&self) -> Result<ProfileLock> {
-        let lock = acquire_writer_lock(&self.path)?;
+        let lock = acquire_writer_lock_until(&self.path, self.writer_lock_deadline)?;
         self.lifecycle.record_writer_lock_acquisition();
         Ok(lock)
     }
@@ -1035,7 +1041,7 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                             drop(lock);
                         });
                         match writer_lanes
-                            .push(WriterLane::Interactive as usize, WriterJob::Exclusive(job))
+                            .push(WriterLane::Interactive as usize, WriterJob::exclusive(job))
                         {
                             Ok(()) => {}
                             Err(LaneRefusal::Saturated { .. }) => {
@@ -1205,6 +1211,7 @@ fn start_store(
             path: path.clone(),
             closed: false,
             lifecycle: Arc::clone(&lifecycle),
+            writer_lock_deadline: writer_lock_deadline(Instant::now()),
         },
     )?;
     let readers = spawn_readers(&read_lane, &path, peer, &lifecycle)?;
@@ -1336,7 +1343,9 @@ impl GuiBusStore {
 
     pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
         self.store
-            .with_writer_state(move |state| bus::mailbox_mode(state.connection()?, &human_id))
+            .with_unlocked_writer_state(move |state| {
+                bus::mailbox_mode(state.connection()?, &human_id)
+            })
             .await
     }
 
@@ -1346,7 +1355,7 @@ impl GuiBusStore {
         run_id: String,
     ) -> Result<Vec<StoredBusMailbox>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::run_mailboxes(state.connection()?, &human_id, &run_id)
             })
             .await
@@ -1357,7 +1366,7 @@ impl GuiBusStore {
         run_id: String,
     ) -> Result<Vec<StoredBusMailboxRevision>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::run_mailbox_revisions(state.connection()?, &run_id)
             })
             .await
@@ -1389,7 +1398,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<(StoredBusDelivery, Option<String>)> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::read_bus_delivery(state.connection()?, &recipient_id, &delivery_id)
             })
             .await
@@ -1401,7 +1410,7 @@ impl GuiBusStore {
         message_id: String,
     ) -> Result<shared_types::agent_bus::BusMessage> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::sent_bus_message(state.connection()?, &sender_id, &message_id)
             })
             .await
@@ -1413,7 +1422,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<usize> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::bus_delivery_body_bytes(state.connection()?, &recipient_id, &delivery_id)
             })
             .await
@@ -1440,7 +1449,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::run_bus_page(
                     state.connection()?,
                     &run_id,
@@ -1461,7 +1470,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<String> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::run_inbox_delivery_recipient(
                     state.connection()?,
                     &run_id,
@@ -1475,7 +1484,7 @@ impl GuiBusStore {
 
     pub async fn current_session_run_id(&self, recipient_id: String) -> Result<Option<String>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::current_session_run_id(state.connection()?, &recipient_id)
             })
             .await
@@ -1553,7 +1562,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
             })
             .await
@@ -1566,7 +1575,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::gui_conversation_page(state.connection()?, &human_id, after_seq, limit)
             })
             .await
@@ -1578,7 +1587,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::gui_recent_conversation_page(state.connection()?, &human_id, limit)
             })
             .await
@@ -1586,7 +1595,7 @@ impl GuiBusStore {
 
     pub async fn pending_bus_delivery_sequences(&self, recipient_id: String) -> Result<Vec<i64>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::pending_bus_delivery_sequences(state.connection()?, &recipient_id)
             })
             .await
@@ -1600,7 +1609,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::held_bus_page(state.connection()?, &human_id, &recipient_id, after_seq, limit)
             })
             .await
@@ -3942,7 +3951,7 @@ impl SqlStore {
         let lane = WriterLane::Interactive;
         self.dispatch_write(
             lane,
-            WriterJob::Exclusive(Box::new(move |state| {
+            WriterJob::exclusive(Box::new(move |state| {
                 let outcome =
                     budget_log.measure(lane.job_kind(), std::any::type_name::<F>(), || {
                         contain_job_panic(|| state.locked(|state| work(state.connection()?)))
@@ -4052,7 +4061,7 @@ impl SqlStore {
         let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_write(
             lane,
-            WriterJob::Exclusive(Box::new(move |state| {
+            WriterJob::exclusive(Box::new(move |state| {
                 let outcome = budget_log
                     .measure(lane.job_kind(), operation, || contain_job_panic(|| work(state)));
                 drop(responder.send(outcome));

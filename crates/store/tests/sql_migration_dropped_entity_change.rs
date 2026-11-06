@@ -7,7 +7,6 @@ use crate::sql_support::{
 };
 
 const VERSION: &str = "00000000000039";
-const LATEST_VERSION: &str = "00000000000130";
 const PREVIOUS_VERSION: &str = "00000000000038";
 const PREVIOUS_COUNT: usize = 38;
 const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
@@ -22,7 +21,10 @@ fn dropped_entity_change_migration_is_versioned_and_reversible() {
         migrations.iter().map(|migration| migration.name().version().to_string()).collect();
     let expected: Vec<String> = crate::sql_support::expected_migration_versions();
     assert_eq!(versions, expected);
-    assert_eq!(versions.last().map(String::as_str), Some(LATEST_VERSION));
+    assert_eq!(
+        versions.last().map(String::as_str),
+        Some(crate::sql_support::latest_migration_version().as_str())
+    );
 
     let directory = scratch();
     let mut connection = open_in(directory.path());

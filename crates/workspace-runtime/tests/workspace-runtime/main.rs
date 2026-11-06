@@ -136,6 +136,8 @@ mod pr_flow_insights;
 mod preview;
 #[path = "../preview_configuration.rs"]
 mod preview_configuration;
+#[path = "../profile_writer.rs"]
+mod profile_writer;
 #[path = "../programme.rs"]
 mod programme;
 #[path = "../programme_actions.rs"]

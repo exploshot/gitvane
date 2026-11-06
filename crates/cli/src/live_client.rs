@@ -4,10 +4,10 @@ use crate::target::{Client, open_host_client};
 use shared_errors::Error;
 use shared_types::remote_protocol::RpcResponse;
 use std::path::PathBuf;
+use workspace_runtime::daemon_runtime::RUNTIME_DIRECTORY_ENV;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
-const DAEMON_RUNTIME_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
 const DAEMON_STATE: &str = "live job controller";
 const DAEMON_OWNER: &str = "the running gitvane-daemon process";
 const LIVE_OPERATION: &str = "live controller";
@@ -90,7 +90,7 @@ fn runtime_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
 
 fn controller_runtime(global: &GlobalArgs) -> Option<PathBuf> {
     global.daemon.clone().or_else(|| global.remote.clone()).or_else(|| {
-        std::env::var_os(DAEMON_RUNTIME_ENV).filter(|value| !value.is_empty()).map(PathBuf::from)
+        std::env::var_os(RUNTIME_DIRECTORY_ENV).filter(|value| !value.is_empty()).map(PathBuf::from)
     })
 }
 

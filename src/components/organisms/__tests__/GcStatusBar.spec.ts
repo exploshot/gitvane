@@ -16,9 +16,11 @@ import { SHELL_COPY } from '@/constants/copy'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { PROFILE_WRITER_COPY } from '@/constants/profileWriter'
 import { SETTINGS_COPY } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useProfileWriterStore } from '@/stores/profileWriter'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -193,4 +195,18 @@ it('shows indexing progress for any repository through the footer background-tas
   await nextTick()
   expect(document.body.querySelector('[data-ui="background-tasks.progress"]')).toBeNull()
   vi.useRealTimers()
+})
+
+it('shows the profile writer badge in the footer once the state is known', async () => {
+  const pinia = createPinia()
+  const profileWriter = useProfileWriterStore(pinia)
+  useShellStore(pinia).activeView = 'repository'
+  const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+  expect(wrapper.find('[data-ui="profile-writer.badge"]').exists()).toBe(false)
+  profileWriter.state = { kind: 'daemonPeer' }
+  await nextTick()
+  const badges = wrapper.findAll('[data-ui="profile-writer.badge"]')
+  expect(badges).toHaveLength(1)
+  expect(badges[0].text()).toBe(PROFILE_WRITER_COPY.badgeLabel({ kind: 'daemonPeer' }))
+  expect(badges[0].attributes('data-state')).toBe('daemonPeer')
 })

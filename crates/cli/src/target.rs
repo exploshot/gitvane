@@ -22,7 +22,6 @@ use shared_types::{
     AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
 };
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,6 +31,11 @@ use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
+    daemon_runtime::{
+        self, DISCOVERY_TIMEOUT, RUNTIME_INSPECTION_OPERATION, RuntimeBase,
+        SOCKET_CONNECT_OPERATION, SOCKET_NAME, SocketProbe, explicit_runtime, probe_socket,
+        runtime_base, runtime_candidates, socket_absent,
+    },
     flow_remote::{FlowOperation, FlowResult},
     graph_cache::GraphCacheService,
     history_index::HistoryIndexService,
@@ -58,7 +62,6 @@ use workspace_runtime::{
 };
 
 const LEASE_CAPACITY: usize = 1;
-const SOCKET_NAME: &str = "gitvane.sock";
 const TOKEN_NAME: &str = "token";
 const TOKEN_BYTES: usize = 32;
 const NONCE_BYTES: usize = 16;
@@ -68,10 +71,6 @@ const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const TOKEN_UNREADABLE: &str = "daemon token could not be read";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
-const DAEMON_RUNTIME_INSPECTION: &str = "daemon_runtime_inspection";
-const DAEMON_RUNTIME_DISCOVERY: &str = "daemon_runtime_discovery";
-const DAEMON_SOCKET_INSPECTION: &str = "daemon_socket_inspection";
-const DAEMON_SOCKET_CONNECT: &str = "daemon_socket_connect";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
@@ -96,19 +95,6 @@ const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
 const PATH_CONTAINS_NUL: &str = "path must not contain NUL";
-const DAEMON_RUNTIME_DIRECTORY_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
-const DAEMON_RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
-const DAEMON_RUNTIME_BASE_PREFIX: &str = "gv-";
-#[cfg(target_os = "macos")]
-const DAEMON_RUNTIME_PARENT: &str = "/private/tmp";
-#[cfg(not(target_os = "macos"))]
-const DAEMON_RUNTIME_PARENT: &str = "/tmp";
-const MAX_DISCOVERY_CANDIDATES: usize = 64;
-const DAEMON_DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-const DAEMON_RUNTIME_OVERFLOW: &str = "too many daemon runtime directories to discover";
-const DAEMON_RUNTIME_UNTRUSTED: &str = "daemon runtime directory is not private";
-const DAEMON_PRIVATE_DIRECTORY_MODE: u32 = 0o700;
-const DAEMON_PRIVATE_MODE_BITS: u32 = 0o7777;
 const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
 const CURRENT_DIRECTORY_PREFIX: &str = "./";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
@@ -639,6 +625,13 @@ impl Target {
                     _ => Err(result_mismatch(SETTINGS_COMMAND)),
                 }
             }
+        }
+    }
+
+    pub fn daemon_runtime(&self) -> Option<&Path> {
+        match self {
+            Self::Local(local) => local.owner_runtime.as_deref(),
+            Self::Remote(_) => None,
         }
     }
 
@@ -1720,55 +1713,17 @@ impl Remote {
         runtime: Option<&Path>,
         guard_lease_state: bool,
     ) -> Result<Option<Self>, Failure> {
-        let explicit = runtime
-            .map(|path| path.as_os_str().to_owned())
-            .or_else(|| std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV));
+        let explicit = explicit_runtime(runtime);
         let candidates = match explicit.as_ref() {
-            Some(runtime) => vec![PathBuf::from(runtime)],
-            None => {
-                let base = match std::env::var_os(DAEMON_RUNTIME_BASE_ENV) {
-                    Some(base) => PathBuf::from(base),
-                    None => Path::new(DAEMON_RUNTIME_PARENT)
-                        .join(format!("{DAEMON_RUNTIME_BASE_PREFIX}{}", unsafe {
-                            libc::geteuid()
-                        })),
-                };
-                match std::fs::read_dir(&base) {
-                    Ok(entries) => {
-                        if !private_runtime_directory(&base)? {
-                            if guard_lease_state {
-                                return Err(Error::AgentLeaseOwnerStale.into());
-                            }
-                            return Ok(None);
-                        }
-                        let mut candidates = Vec::new();
-                        for entry in entries {
-                            let entry = entry.map_err(|error| {
-                                daemon_io(DAEMON_RUNTIME_DISCOVERY, &base, error)
-                            })?;
-                            if entry
-                                .file_name()
-                                .to_string_lossy()
-                                .starts_with(DAEMON_RUNTIME_BASE_PREFIX)
-                            {
-                                candidates.push(entry.path());
-                                if candidates.len() > MAX_DISCOVERY_CANDIDATES {
-                                    return Err(Error::Validation {
-                                        reason: DAEMON_RUNTIME_OVERFLOW.to_owned(),
-                                    }
-                                    .into());
-                                }
-                            }
-                        }
-                        candidates.sort();
-                        candidates
-                    }
-                    Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-                    Err(error) => {
-                        return Err(daemon_io(DAEMON_RUNTIME_DISCOVERY, &base, error));
-                    }
+            Some(runtime) => vec![runtime.clone()],
+            None => match runtime_candidates(&runtime_base()).map_err(Error::from)? {
+                RuntimeBase::Absent => Vec::new(),
+                RuntimeBase::NotPrivate if guard_lease_state => {
+                    return Err(Error::AgentLeaseOwnerStale.into());
                 }
-            }
+                RuntimeBase::NotPrivate => return Ok(None),
+                RuntimeBase::Candidates(candidates) => candidates,
+            },
         };
         let mut selected = None;
         let mut stale_owner = false;
@@ -1795,32 +1750,26 @@ impl Remote {
                 continue;
             }
             let socket = runtime.join(SOCKET_NAME);
-            let stream =
-                match tokio::time::timeout(DAEMON_DISCOVERY_TIMEOUT, UnixStream::connect(&socket))
-                    .await
-                {
-                    Ok(Ok(stream)) => stream,
-                    Ok(Err(error)) => {
-                        if daemon_socket_absent(&socket, &error)? {
-                            if guard_lease_state {
-                                if explicit.is_some() {
-                                    return Err(Error::AgentLeaseOwnerStale.into());
-                                }
-                                stale_owner = true;
-                            }
-                            continue;
+            let stream = match probe_socket(&socket).await.map_err(Error::from)? {
+                SocketProbe::Live(stream) => stream,
+                SocketProbe::Absent => {
+                    if guard_lease_state {
+                        if explicit.is_some() {
+                            return Err(Error::AgentLeaseOwnerStale.into());
                         }
-                        return Err(daemon_io(DAEMON_SOCKET_CONNECT, &socket, error));
+                        stale_owner = true;
                     }
-                    Err(_) if guard_lease_state => {
-                        return Err(Error::ProcessStateUnavailable {
-                            state: AGENT_LEASE_REGISTRY,
-                            owner: UNREADABLE_DAEMON,
-                        }
-                        .into());
+                    continue;
+                }
+                SocketProbe::TimedOut if guard_lease_state => {
+                    return Err(Error::ProcessStateUnavailable {
+                        state: AGENT_LEASE_REGISTRY,
+                        owner: UNREADABLE_DAEMON,
                     }
-                    Err(_) => continue,
-                };
+                    .into());
+                }
+                SocketProbe::TimedOut => continue,
+            };
             let token_path = runtime.join(TOKEN_NAME);
             let token = match read_token(&token_path) {
                 Ok(token) => token,
@@ -1838,7 +1787,7 @@ impl Remote {
             };
             let secret = AuthSecret::from_bytes(token);
             let client = match tokio::time::timeout(
-                DAEMON_DISCOVERY_TIMEOUT,
+                DISCOVERY_TIMEOUT,
                 Client::connect_private_stream(
                     stream,
                     &secret,
@@ -2009,29 +1958,14 @@ impl Remote {
 }
 
 fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
-    if !path.is_absolute() {
-        return Err(Error::Validation { reason: DAEMON_RUNTIME_UNTRUSTED.to_owned() }.into());
-    }
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(daemon_io(DAEMON_RUNTIME_INSPECTION, path, error)),
-    };
-    if !metadata.is_dir()
-        || metadata.file_type().is_symlink()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & DAEMON_PRIVATE_MODE_BITS != DAEMON_PRIVATE_DIRECTORY_MODE
-    {
-        return Err(Error::Validation { reason: DAEMON_RUNTIME_UNTRUSTED.to_owned() }.into());
-    }
-    Ok(true)
+    Ok(daemon_runtime::private_runtime_directory(path).map_err(Error::from)?)
 }
 
 pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
     match std::fs::symlink_metadata(runtime) {
         Ok(_) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => return Err(daemon_error()),
-        Err(error) => return Err(daemon_io(DAEMON_RUNTIME_INSPECTION, runtime, error)),
+        Err(error) => return Err(daemon_io(RUNTIME_INSPECTION_OPERATION, runtime, error)),
     }
     let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
     let socket = runtime.join(SOCKET_NAME);
@@ -2041,7 +1975,7 @@ pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> 
             if daemon_socket_absent(&socket, &error)? {
                 return Err(daemon_error());
             }
-            return Err(daemon_io(DAEMON_SOCKET_CONNECT, &socket, error));
+            return Err(daemon_io(SOCKET_CONNECT_OPERATION, &socket, error));
         }
     };
     Ok(Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
@@ -2049,23 +1983,14 @@ pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> 
 }
 
 fn daemon_socket_absent(socket: &Path, error: &std::io::Error) -> Result<bool, Failure> {
-    if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
-        return Ok(false);
-    }
-    match std::fs::symlink_metadata(socket) {
-        Ok(metadata) => {
-            Ok(error.kind() == ErrorKind::ConnectionRefused && metadata.file_type().is_socket())
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(daemon_io(DAEMON_SOCKET_INSPECTION, socket, error)),
-    }
+    Ok(socket_absent(socket, error).map_err(Error::from)?)
 }
 
 fn absent_token(path: &Path) -> Result<bool, Failure> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(false),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(daemon_io(DAEMON_RUNTIME_INSPECTION, path, error)),
+        Err(error) => Err(daemon_io(RUNTIME_INSPECTION_OPERATION, path, error)),
     }
 }
 

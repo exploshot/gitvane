@@ -3,6 +3,8 @@
 mod installed_guest_image;
 #[path = "process/merge_recovery.rs"]
 mod merge_recovery;
+#[path = "process/profile_writers.rs"]
+mod profile_writers;
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use diesel::connection::SimpleConnection;

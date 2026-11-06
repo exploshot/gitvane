@@ -1733,8 +1733,7 @@ impl GuiBusStore {
 }
 
 impl SqlStore {
-    #[cfg(unix)]
-    pub(crate) fn database_path(&self) -> &Path {
+    pub fn database_path(&self) -> &Path {
         &self.path
     }
 

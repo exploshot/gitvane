@@ -62,6 +62,12 @@ impl RebaseOrigin {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RebaseMode {
+    autostash: bool,
+    origin: RebaseOrigin,
+}
+
 struct StagedChanges {
     head: Oid,
     tree: Oid,
@@ -79,8 +85,7 @@ pub fn run_native_rebase(
         upstream_oid,
         None,
         expected_head_oid,
-        false,
-        RebaseOrigin::Direct,
+        RebaseMode { autostash: false, origin: RebaseOrigin::Direct },
         environment,
         policy,
     )
@@ -99,8 +104,7 @@ pub fn run_native_rebase_onto(
         upstream_oid,
         Some(newbase_oid),
         expected_head_oid,
-        false,
-        RebaseOrigin::Direct,
+        RebaseMode { autostash: false, origin: RebaseOrigin::Direct },
         environment,
         policy,
     )
@@ -119,8 +123,7 @@ pub(crate) fn run_native_pull_rebase(
         upstream_oid,
         None,
         expected_head_oid,
-        autostash,
-        RebaseOrigin::Pull,
+        RebaseMode { autostash: autostash, origin: RebaseOrigin::Pull },
         environment,
         policy,
     )
@@ -131,11 +134,11 @@ fn run_native_rebase_with_autostash(
     upstream_oid: &str,
     newbase_oid: Option<&str>,
     expected_head_oid: &str,
-    autostash: bool,
-    origin: RebaseOrigin,
+    mode: RebaseMode,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
+    let RebaseMode { autostash, origin } = mode;
     let upstream = validated_oid(upstream_oid)?;
     let newbase = newbase_oid.map(validated_oid).transpose()?;
     let expected_head = validated_oid(expected_head_oid)?;

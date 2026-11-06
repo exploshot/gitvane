@@ -588,6 +588,9 @@ fn initialize(
 }
 
 pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+    if file.metadata().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?.len() != 0 {
+        return Err(refused(stage, MicroVmRefusal::DiskLimit));
+    }
     #[cfg(target_os = "macos")]
     {
         let length =

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, StagedDaemon,
-    VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
+    DaemonDeploymentConsent, DeploymentConsentToken, STAGING_UPLOAD_CONCURRENCY, SshStagingConfig,
+    StagedDaemon, VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
     daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
     prepare_and_launch_with_resources, stage_daemon, stage_remote_resources,
     verify_daemon_artifact_bundle,
@@ -36,10 +36,13 @@ const PREPARED_DIRECTORY_MODE: u32 = 0o700;
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
 const SYSTEM_SIDECARS: &str = "trusted-resources/sidecars";
 const PACKAGE_ROOT: &str = "trusted-resources";
-const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
-const RESOURCE_CHECK_MARKERS: [&str; 3] =
-    ["GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE", "GITVANE_PACKAGE_NOT_INSTALLED", "aa-exec"];
+const RESOURCE_CHECK_MARKERS: [&str; 2] = ["GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE", "aa-exec"];
 const OWNED_LAUNCH: &str = "--serve-owned";
+const PACKAGE_DIRECTORY: &str = "/usr/lib/GitVane";
+const UPLOAD_SCRIPT_HEADER: &str = "probe_only=0";
+const PROBE_SCRIPT_HEADER: &str = "probe_only=1";
+const BUNDLE_FILE_COUNT: usize = 6;
+const GUEST_IMAGE_FILE_COUNT: usize = 3;
 
 fn installed_resources(fixture: &Fixture) -> PathBuf {
     let manifest: serde_json::Value = serde_json::from_slice(
@@ -506,41 +509,26 @@ async fn missing_packaged_files_refuse_launch_with_and_without_resource_bundle()
 }
 
 #[tokio::test]
-async fn absent_package_refuses_agent_resources_with_install_cause() {
+async fn absent_package_stages_resources_into_the_per_user_directory() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let consent = resource_token(&fixture, &bundle);
-    let result = prepare_and_launch_with_resources(
+    let owner = prepare_and_launch_with_resources(
         fixture.staged().await,
         fixture.config.intent.clone(),
         bundle,
         &consent,
     )
-    .await;
-    let error = match result {
-        Err(error) => error,
-        Ok(_) => panic!("agent resources staged without the packaged resource directory"),
-    };
-    let host = fixture.config.intent.host();
-    assert!(matches!(
-        &error,
-        RemoteConnectError::PackageNotInstalled { host: reported, path: PACKAGED_RESOURCE_DIRECTORY }
-            if reported == host
-    ));
-    let message = error.to_string();
-    for expected in [host, PACKAGED_RESOURCE_DIRECTORY, ".deb", ".rpm"] {
-        assert!(message.contains(expected), "{message} lacks {expected}");
-    }
-    let failure = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
-    assert_eq!(
-        failure.code(),
-        shared_types::remote_connect::RemoteConnectFailureCode::ResourceDirectoryUnavailable
-    );
-    assert!(!fixture.root.path().join("serving").exists());
-    assert!(!fixture.runtime().exists());
+    .await
+    .unwrap();
+    fixture.marker("serving").await;
+    let installed = installed_resources(&fixture);
+    assert_eq!(fs::read(installed.join("sidecars/virtiofsd")).unwrap(), SIDECAR_BYTES);
+    assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
     assert!(!fixture.root.path().join(PACKAGE_ROOT).exists());
+    owner.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -902,4 +890,94 @@ async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete()
     fixture.no_stage().await;
     assert!(!fixture.root.path().join("serving").exists());
     assert!(fixture.runtime().join("token").exists());
+}
+
+async fn stage_directly(fixture: &Fixture, resources: &Path) -> Result<String, RemoteConnectError> {
+    let bundle = VerifiedResourceBundle::open(resources, resource_target()).unwrap();
+    let consent = resource_token(fixture, &bundle);
+    let capabilities = discover_ssh_host(&fixture.config, &consent).await.unwrap();
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            resource_target(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent).await
+}
+
+fn script_count(fixture: &Fixture, header: &str) -> usize {
+    fs::read_to_string(fixture.root.path().join("commands"))
+        .unwrap()
+        .lines()
+        .filter(|line| *line == header)
+        .count()
+}
+
+#[tokio::test]
+async fn second_staging_with_matching_digests_uploads_nothing() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
+    let first = stage_directly(&fixture, &resources).await.unwrap();
+    assert_eq!(script_count(&fixture, UPLOAD_SCRIPT_HEADER), BUNDLE_FILE_COUNT);
+    assert_eq!(script_count(&fixture, PROBE_SCRIPT_HEADER), BUNDLE_FILE_COUNT);
+    let second = stage_directly(&fixture, &resources).await.unwrap();
+    assert_eq!(second, first);
+    assert_eq!(script_count(&fixture, UPLOAD_SCRIPT_HEADER), BUNDLE_FILE_COUNT);
+    assert_eq!(script_count(&fixture, PROBE_SCRIPT_HEADER), 2 * BUNDLE_FILE_COUNT);
+    assert_eq!(Path::new(&second), installed_resources(&fixture));
+    assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
+}
+
+#[tokio::test]
+async fn installed_package_wins_over_the_staged_directory() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    provision_system_sidecars(&fixture, &resources);
+    let directory = stage_directly(&fixture, &resources).await.unwrap();
+    assert_eq!(directory, PACKAGE_DIRECTORY);
+    assert_eq!(script_count(&fixture, UPLOAD_SCRIPT_HEADER), GUEST_IMAGE_FILE_COUNT);
+    assert!(!installed_resources(&fixture).join("sidecars").exists());
+    assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
+}
+
+#[tokio::test]
+async fn staging_uploads_stay_within_the_concurrency_limit() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
+    let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let consent = resource_token(&fixture, &bundle);
+    let capabilities = discover_ssh_host(&fixture.config, &consent).await.unwrap();
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            resource_target(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    fs::write(fixture.root.path().join("shim-concurrency-log"), b"").unwrap();
+    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent)
+        .await
+        .unwrap();
+    let events = fs::read_to_string(fixture.root.path().join("concurrency")).unwrap();
+    let (mut running, mut peak, mut starts) = (0_usize, 0_usize, 0_usize);
+    for event in events.lines() {
+        match event {
+            "start" => {
+                running += 1;
+                starts += 1;
+                peak = peak.max(running);
+            }
+            "end" => running -= 1,
+            other => panic!("unexpected concurrency event {other}"),
+        }
+    }
+    assert_eq!(starts, 2 * BUNDLE_FILE_COUNT);
+    assert_eq!(running, 0);
+    assert!(peak > 1, "uploads never overlapped");
+    assert!(peak <= STAGING_UPLOAD_CONCURRENCY, "peak {peak} exceeds the limit");
 }

@@ -30,6 +30,7 @@ use crate::{
 
 const OPERATION: &str = "branch_integration";
 const REFLOG_MESSAGE: &str = "gitvane: branch integration";
+const LEGACY_REFLOG_MESSAGE: &str = "GitVane branch integration [NGG-366]";
 const MAX_TARGETS: usize = 1024;
 const MAX_BRANCH_REF_BYTES: usize = 1024;
 const MAX_WORKTREES: usize = 1024;
@@ -1481,7 +1482,7 @@ fn require_undo_branch_integration(
         .get(0)
         .ok_or_else(|| Error::Validation { reason: INTEGRATION_REFLOG_MISSING.to_owned() })?;
     let message = entry.message().map_err(|error| git_err(OPERATION, error))?;
-    let authorized = message == Some(REFLOG_MESSAGE);
+    let authorized = matches!(message, Some(REFLOG_MESSAGE | LEGACY_REFLOG_MESSAGE));
     if !authorized || entry.id_new() != current || entry.id_old() != previous {
         return Err(Error::Validation { reason: INTEGRATION_REFLOG_MISMATCH.to_owned() });
     }

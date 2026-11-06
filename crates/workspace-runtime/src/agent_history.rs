@@ -128,31 +128,11 @@ impl AgentHistoryService {
     }
 
     pub async fn run_output_text(&self, run_id: AgentRunId) -> Result<Option<String>> {
-        let mut detail = self.detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT).await?;
-        let kind = format!("{RUN_OUTPUT_ARTIFACT_PREFIX}{}", detail.run.attempt.value());
+        let run = self.store.get_agent_run(run_id).await?.run;
+        let kind = format!("{RUN_OUTPUT_ARTIFACT_PREFIX}{}", run.attempt.value());
         let final_kind = format!("{kind}{FINAL_OUTPUT_ARTIFACT_SUFFIX}");
-        let mut artifact = None;
-        let mut final_artifact = None;
-        loop {
-            for candidate in detail.artifacts {
-                let previous = if candidate.kind == kind {
-                    artifact.replace(candidate)
-                } else if candidate.kind == final_kind {
-                    final_artifact.replace(candidate)
-                } else {
-                    continue;
-                };
-                if previous.is_some() {
-                    return Err(Error::AgentHistory {
-                        reason: AgentHistoryRejection::StorageUnavailable,
-                    });
-                }
-            }
-            let Some(cursor) = detail.next_artifact_id else {
-                break;
-            };
-            detail = self.detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT).await?;
-        }
+        let artifact = self.run_output_artifact(run_id, &kind).await?;
+        let final_artifact = self.run_output_artifact(run_id, &final_kind).await?;
         let Some(artifact) = final_artifact.or(artifact) else {
             return Ok(None);
         };
@@ -166,6 +146,29 @@ impl AgentHistoryService {
         String::from_utf8(chunk.bytes)
             .map(Some)
             .map_err(|_| Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
+    }
+
+    async fn run_output_artifact(
+        &self,
+        run_id: AgentRunId,
+        kind: &str,
+    ) -> Result<Option<AgentArtifact>> {
+        let mut detail = self.detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT).await?;
+        let mut artifact = None;
+        loop {
+            for candidate in detail.artifacts {
+                if candidate.kind == kind && artifact.replace(candidate).is_some() {
+                    return Err(Error::AgentHistory {
+                        reason: AgentHistoryRejection::StorageUnavailable,
+                    });
+                }
+            }
+            let Some(cursor) = detail.next_artifact_id else {
+                break;
+            };
+            detail = self.detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT).await?;
+        }
+        Ok(artifact)
     }
 
     pub async fn record_artifact(

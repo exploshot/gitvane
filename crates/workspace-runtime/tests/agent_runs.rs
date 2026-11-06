@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "agent_runs/flow_local_tasks.rs"]
+mod flow_local_tasks;
+
 #[path = "flow_cleanup.rs"]
 mod flow_cleanup;
 

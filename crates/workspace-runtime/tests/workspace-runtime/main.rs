@@ -138,8 +138,12 @@ mod preview;
 mod preview_configuration;
 #[path = "../programme.rs"]
 mod programme;
+#[path = "../programme_actions.rs"]
+mod programme_actions;
 #[path = "../programme_flow_lifecycle.rs"]
 mod programme_flow_lifecycle;
+#[path = "../programme_imports.rs"]
+mod programme_imports;
 #[path = "../programme_questions.rs"]
 mod programme_questions;
 #[path = "../pull_request_inbox_gate.rs"]

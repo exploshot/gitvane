@@ -1,6 +1,6 @@
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import type { FlowExecution, Programme, ProgrammeApprovalReceipt, ProgrammePrApprovalState, ProgrammeQueuedBuild, ProgrammeSnapshot } from '@/types/generated/bindings'
+import type { FlowExecution, IpcError, Programme, ProgrammeAnswerRequest, ProgrammeApprovalReceipt, ProgrammeAskRequest, ProgrammeBuildWindow, ProgrammePrApprovalState, ProgrammeQueuedBuild, ProgrammeSnapshot, ProgrammeSuggestionResolutionRequest, ProviderPrIdentity, Result } from '@/types/generated/bindings'
 
 export class ProgrammeApiError extends IpcApiError {}
 
@@ -29,4 +29,31 @@ export async function showProgramme(programmeId: string): Promise<ProgrammeSnaps
 
 export async function programmeApprovalStates(programmeId: string): Promise<ProgrammePrApprovalState[]> {
   return unwrapIpc(await commands.programmeApprovalStates(programmeId), ProgrammeApiError)
+}
+
+export type ProgrammeQuestionDraft = Omit<ProgrammeAskRequest, 'programmeId' | 'prId' | 'expectedRevision'>
+
+async function result<T>(request: Promise<Result<T, IpcError>>): Promise<T> {
+  const response = await request
+  if (response.status === 'error') throw new IpcApiError(response.error)
+  return response.data
+}
+
+export const programmeApi = {
+  list: () => result(commands.programmeListForRepository(null)),
+  show: (id: string, currentPrId: string | null) => result(commands.programmeShow(id, currentPrId)),
+  answer: (request: ProgrammeAnswerRequest) => result(commands.programmeAnswer(request)),
+  ask: (request: ProgrammeAskRequest) => result(commands.programmeAsk(request)),
+  resolveSuggestion: (request: ProgrammeSuggestionResolutionRequest) => result(commands.programmeResolveSuggestion(request)),
+  approve: approveProgrammePr,
+  markRead: (id: string, prId: string, revision: number, hash: string) =>
+    result(commands.programmeMarkRead(id, prId, revision, hash)),
+  window: (id: string, window: ProgrammeBuildWindow, revision: number) =>
+    result(commands.programmeWindowSet(id, window, revision)),
+  create: (title: string) => result(commands.programmeCreate(title)),
+  createFromStack: (title: string, repositoryPath: string, stackId: string) =>
+    result(commands.programmeCreateFromStack(title, repositoryPath, stackId)),
+  nearby: (id: string) => result(commands.programmeNearby(id)),
+  addProvider: (id: string, identity: ProviderPrIdentity, revision: number) =>
+    result(commands.programmeAddProvider(id, identity, revision)),
 }

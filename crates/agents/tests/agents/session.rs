@@ -3509,7 +3509,6 @@ impl SessionGateway for StreamingGateway {
 }
 
 struct FakeTransport {
-    session_id: MicroVmSessionId,
     log: Log,
     stream_failed: Arc<AtomicBool>,
     egress_write_blocked: Arc<AtomicBool>,
@@ -4316,7 +4315,6 @@ impl Fixture {
             expected_account: None,
         });
         let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
-            session_id: spec.description().session_id.clone(),
             log: Arc::clone(&log),
             stream_failed: Arc::clone(&stream_failed),
             egress_write_blocked: Arc::clone(&egress_write_blocked),

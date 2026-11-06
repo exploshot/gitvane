@@ -1,12 +1,14 @@
 #![cfg(unix)]
 use gitvane_core::agent_run_setup::resolve_gui_resource_directory;
 use gitvane_core::remote_connections::{RemoteTransportConfig, provision_remote_resources};
-use ngg::remote_consent::DeploymentConsentService;
+use gitvane_core::remote_consent::ConsentPreviewFailure;
+use ngg::error::{IpcError, IpcErrorCode};
+use ngg::remote_consent::{DeploymentConsentService, preview_error};
 use providers_remote::{
     DaemonDeploymentConsent, TransportLimits, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::RemoteConnectError;
+use shared_errors::{DaemonArtifactProtocolMismatch, Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::{REMOTE_CONNECT_SCHEMA_VERSION, decode_remote_connect_intent};
 use shared_types::remote_consent::{
@@ -23,6 +25,7 @@ const HOST: &str = "deploy-consent.example.test";
 const OTHER_HOST: &str = "never-approved.example.test";
 const USER: &str = "operator";
 const PORT: u16 = 2222;
+const STALE_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
 const LINUX_HOST_UID: u32 = 1000;
 const LINUX_HOST_RUNTIME_ROOT: &str = "/tmp";
 
@@ -352,4 +355,54 @@ fn release_remote_resource_directory_never_discovers_debug_directory() {
         });
     assert!(matches!(resolution, Err(shared_errors::Error::Ipc { .. })));
     assert!(!discovered.get());
+}
+fn remote_connect_json(error: &IpcError) -> serde_json::Value {
+    serde_json::to_value(error.remote_connect.as_ref().unwrap()).unwrap()
+}
+#[test]
+fn preview_error_maps_a_rejected_artifact_to_the_incompatible_ipc_code_with_its_target() {
+    let mismatch = DaemonArtifactProtocolMismatch {
+        found: STALE_PROTOCOL_VERSION,
+        expected: REMOTE_PROTOCOL_VERSION,
+    };
+    let target = host_target();
+    let operation =
+        preview_error(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactIncompatible {
+            target: target.as_str().to_owned(),
+            protocol_mismatch: Some(mismatch),
+        }));
+    let discovery = preview_error(ConsentPreviewFailure::Discovery(RemoteConnectError::Protocol(
+        Error::RemoteDaemonArtifactIncompatible {
+            target: target.as_str().to_owned(),
+            protocol_mismatch: Some(mismatch),
+        },
+    )));
+    assert_eq!(operation, discovery);
+    assert_eq!(operation.code, IpcErrorCode::RemoteDaemonArtifactIncompatible);
+    let failure = remote_connect_json(&operation);
+    assert_eq!(failure["code"], "artifactIncompatible");
+    assert_eq!(failure["artifactTarget"], target.as_str());
+    assert_eq!(failure["serverVersion"], STALE_PROTOCOL_VERSION);
+    assert_eq!(failure["clientVersion"], REMOTE_PROTOCOL_VERSION);
+}
+#[test]
+fn preview_error_maps_a_missing_artifact_to_the_unavailable_ipc_code() {
+    let error =
+        preview_error(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactUnavailable));
+    assert_eq!(error.code, IpcErrorCode::RemoteDaemonArtifactUnavailable);
+    assert_eq!(remote_connect_json(&error)["code"], "artifactUnavailable");
+}
+#[test]
+fn preview_error_leaves_other_failures_without_remote_connect_detail() {
+    let operation = preview_error(ConsentPreviewFailure::Operation(Error::Validation {
+        reason: "preview refused".to_owned(),
+    }));
+    assert_eq!(
+        operation,
+        IpcError::from(Error::Validation { reason: "preview refused".to_owned() })
+    );
+    assert!(operation.remote_connect.is_none());
+    let discovery =
+        preview_error(ConsentPreviewFailure::Discovery(RemoteConnectError::UnsupportedHost));
+    assert_eq!(remote_connect_json(&discovery)["code"], "unsupportedHost");
 }

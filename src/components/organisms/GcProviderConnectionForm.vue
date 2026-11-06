@@ -2,7 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
@@ -194,8 +194,9 @@ function connect(): void {
 .provider-scope { max-width: 320px; }
 .provider-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 label { display: grid; gap: 6px; font-size: 12px; }
-input, select, textarea { width: 100%; border: 1px solid var(--gc-bd); border-radius: 7px; background: var(--gc-panel); color: var(--gc-tx); padding: 9px 10px; }
-input:focus, select:focus, textarea:focus { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
+input, textarea { width: 100%; border: 1px solid var(--gc-bd); border-radius: 7px; background: var(--gc-panel); color: var(--gc-tx); padding: 9px 10px; }
+input:focus, textarea:focus { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
+[role="combobox"] { width: 100%; background: var(--gc-panel); }
 .provider-help { color: var(--gc-tx3); font-size: 12px; line-height: 1.6; }
 .provider-unavailable { border: 1px solid var(--gc-bd); border-left: 3px solid var(--gc-ac); border-radius: 8px; padding: 12px 14px; font-size: 12px; }
 .provider-attempt { display: grid; gap: 10px; justify-items: start; border: 1px solid var(--gc-bd); border-radius: 8px; padding: 14px 16px; font-size: 13px; }

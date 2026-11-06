@@ -1,13 +1,15 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
     AuthSecret, Cancellation, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DaemonDeploymentConsent,
-    DeploymentConsentToken, ReadHandler, RemoteServer, SshConnectConfig, SshStagingConfig,
-    StagedDaemon, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
-    connect_owned_remote, connect_owned_remote_with_resources, daemon_deployment_consent_request,
-    daemon_ready_line, discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle,
+    DeploymentConsentToken, ReadHandler, RejectedDaemonArtifact, RemoteServer, SshConnectConfig,
+    SshStagingConfig, StagedDaemon, TransportLimits, VerifiedDaemonArtifact,
+    VerifiedResourceBundle, connect_owned_remote, connect_owned_remote_with_resources,
+    daemon_deployment_consent_request, daemon_ready_line, discover_ssh_host, stage_daemon,
+    verify_daemon_artifact_bundle,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_errors::{DaemonArtifactProtocolMismatch, Error, RemoteProtocolRefusal, Result};
+use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -43,6 +45,8 @@ const PRE_READY_OBSERVATION: Duration = Duration::from_secs(5);
 const REPEATED_OWNED_ATTEMPTS: usize = 4;
 const REPEATED_READ_VALUE: u32 = 284;
 const GRANTED_AT: i64 = 1;
+const OTHER_TARGET_BUNDLE: &str = "other-target-bundle";
+const STALE_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -589,6 +593,53 @@ async fn authentication_version_and_catalog_failures_never_handoff_and_cleanup_o
     }
     assert_eq!(results.len(), 3);
 }
+fn other_target_artifact(
+    fixture: &bootstrap::Fixture,
+    host: DaemonArtifactTarget,
+) -> Arc<VerifiedDaemonArtifact> {
+    let other = [
+        DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+        DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
+    ]
+    .into_iter()
+    .find(|target| *target != host)
+    .unwrap();
+    let source = fixture.root.path().join("bundle");
+    let directory = fixture.root.path().join(OTHER_TARGET_BUNDLE);
+    fs::create_dir(&directory).unwrap();
+    fs::copy(source.join("gitvane-daemon"), directory.join("gitvane-daemon")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(source.join("manifest.json")).unwrap()).unwrap();
+    manifest["target"] = serde_json::to_value(other).unwrap();
+    fs::write(directory.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    Arc::new(verify_daemon_artifact_bundle(&directory, other, env!("CARGO_PKG_VERSION")).unwrap())
+}
+
+#[tokio::test]
+async fn host_whose_artifact_was_rejected_is_incompatible_and_stages_nothing() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "normal").unwrap();
+    let mut config = config(&fixture);
+    let host = config.artifacts[0].manifest().target();
+    config.artifacts = vec![other_target_artifact(&fixture, host)];
+    config.rejected_artifacts = vec![RejectedDaemonArtifact::new(
+        host,
+        Some(DaemonArtifactProtocolMismatch {
+            found: STALE_PROTOCOL_VERSION,
+            expected: REMOTE_PROTOCOL_VERSION,
+        }),
+    )];
+    let result =
+        connect_owned_remote::<Operation, u32>(config, fixture.config.intent.clone()).await;
+    assert!(matches!(
+        result,
+        Err(shared_errors::RemoteConnectError::Protocol(
+            Error::RemoteDaemonArtifactIncompatible { target, .. }
+        )) if target == host.as_str()
+    ));
+    assert!(fixture.stages().is_empty());
+}
+
 #[tokio::test]
 async fn same_label_grant_for_a_different_repository_path_is_rejected() {
     let fixture = bootstrap::Fixture::new("normal", HELPER);

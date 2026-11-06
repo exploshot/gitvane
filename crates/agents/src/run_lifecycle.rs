@@ -1527,8 +1527,14 @@ pub fn apply_run_transition(
         (Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
-        (Running, RunTransition::Failed(RunFailure::RunnerExitCode { .. })) => {
-            (Failed, RunStepKind::GuestExit)
+        (
+            Running,
+            RunTransition::Failed(
+                RunFailure::RunnerExitCode { .. } | RunFailure::AgentCliExited { .. },
+            ),
+        ) => (Failed, RunStepKind::GuestExit),
+        (Running, RunTransition::RecoveryBlocked(RunFailure::AgentCliExited { .. })) => {
+            (RecoveryBlocked, RunStepKind::GuestExit)
         }
         (
             Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked
@@ -1747,14 +1753,14 @@ pub fn apply_run_transition(
         revision: next.run.revision,
         run_state: to,
         kind,
-        state: if matches!(to, Failed | RecoveryBlocked) {
-            RunStepState::Failed
-        } else {
-            RunStepState::Succeeded
+        state: match transition {
+            RunTransition::Failed(_) | RunTransition::RecoveryBlocked(_) => RunStepState::Failed,
+            _ => RunStepState::Succeeded,
         },
         started_at_ms: now_ms,
         finished_at_ms: Some(now_ms),
         failure: match transition {
+            RunTransition::Cleanup(_) => None,
             RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {
                 Some(reason.clone())
             }

@@ -10,6 +10,7 @@ const HEAD_OID: &str = "1111111111111111111111111111111111111111";
 const SOURCE_OID: &str = "2222222222222222222222222222222222222222";
 const FINGERPRINT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const CONFLICT_PATH: &str = "conflict.txt";
+const RESOLUTION_PATH: &str = "head-only.txt";
 const MIN_PENDING_CONFLICTS: usize = 1;
 
 fn session() -> MergeRecoveryToken {
@@ -29,6 +30,7 @@ fn outcome(status: MergeStatus) -> MergeOutcome {
         head_oid: HEAD_OID.to_owned(),
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
+        discard_backup: None,
     }
 }
 
@@ -88,26 +90,34 @@ fn merge_recovery_mutations_require_an_expected_session() {
 
 #[test]
 fn merge_recovery_mutations_round_trip_the_expected_session() {
-    let resume = MutationOperation::ContinueMerge { expected: session(), cleanup: true };
+    let resume = MutationOperation::ContinueMerge {
+        expected: session(),
+        resolution_paths: vec![RESOLUTION_PATH.to_owned()],
+        cleanup: true,
+    };
     let resume_json = serde_json::to_value(&resume).unwrap();
     let resume: MutationOperation = serde_json::from_value(resume_json.clone()).unwrap();
     assert_eq!(serde_json::to_value(&resume).unwrap(), resume_json);
-    let MutationOperation::ContinueMerge { expected, cleanup } = &resume else {
+    let MutationOperation::ContinueMerge { expected, resolution_paths, cleanup } = &resume else {
         panic!("merge resume expected")
     };
     assert_eq!(*expected, session());
+    assert_eq!(resolution_paths, &[RESOLUTION_PATH]);
     assert!(*cleanup);
     let resumed = MutationResult::ContinueMerge(outcome(MergeStatus::Merged));
     let decoded: MutationResult =
         serde_json::from_value(serde_json::to_value(&resumed).unwrap()).unwrap();
     assert!(decoded.matches(&resume));
 
-    let abort = MutationOperation::AbortMerge { expected: session() };
+    let abort = MutationOperation::AbortMerge { expected: session(), discard: false };
     let abort_json = serde_json::to_value(&abort).unwrap();
     let abort: MutationOperation = serde_json::from_value(abort_json.clone()).unwrap();
     assert_eq!(serde_json::to_value(&abort).unwrap(), abort_json);
-    let MutationOperation::AbortMerge { expected } = &abort else { panic!("merge abort expected") };
+    let MutationOperation::AbortMerge { expected, discard } = &abort else {
+        panic!("merge abort expected")
+    };
     assert_eq!(*expected, session());
+    assert!(!*discard);
     let aborted = MutationResult::AbortMerge(outcome(MergeStatus::Aborted));
     let decoded: MutationResult =
         serde_json::from_value(serde_json::to_value(&aborted).unwrap()).unwrap();
@@ -115,11 +125,35 @@ fn merge_recovery_mutations_round_trip_the_expected_session() {
 }
 
 #[test]
+fn merge_resolution_selection_defaults_to_empty_and_cannot_override_abort() {
+    let resume = serde_json::from_value::<MutationOperation>(serde_json::json!({
+        "operation": "continueMerge", "parameters": {"expected": session()}
+    }))
+    .unwrap();
+    let MutationOperation::ContinueMerge { expected, resolution_paths, .. } = resume else {
+        panic!("merge resume expected")
+    };
+    assert_eq!(expected, session());
+    assert_eq!(resolution_paths, Vec::<String>::new());
+    assert!(
+        serde_json::from_value::<MutationOperation>(serde_json::json!({
+            "operation": "abortMerge",
+            "parameters": {"expected": session(), "resolutionPaths": [RESOLUTION_PATH]}
+        }))
+        .is_err()
+    );
+}
+
+#[test]
 fn merge_recovery_results_reject_other_operations() {
     let read = ReadResult::MergeRecovery(MergeRecoveryState::Idle);
     assert!(!read.matches(&ReadOperation::MergeConflicts {}));
-    let resume = MutationOperation::ContinueMerge { expected: session(), cleanup: false };
-    let abort = MutationOperation::AbortMerge { expected: session() };
+    let resume = MutationOperation::ContinueMerge {
+        expected: session(),
+        resolution_paths: Vec::new(),
+        cleanup: false,
+    };
+    let abort = MutationOperation::AbortMerge { expected: session(), discard: false };
     assert!(!MutationResult::AbortMerge(outcome(MergeStatus::Aborted)).matches(&resume));
     assert!(!MutationResult::ContinueMerge(outcome(MergeStatus::Merged)).matches(&abort));
 }

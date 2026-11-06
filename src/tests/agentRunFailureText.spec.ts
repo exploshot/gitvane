@@ -403,6 +403,12 @@ describe('agent run failure text', () => {
     }
   })
 
+  it('names a missing session in a rejected CLI record', () => {
+    const cause = { cliRecordRejected: { rejection: { streamRejected: { cause: 'sessionMissing' } } } } as const
+    expect(agentRunFailureText({ outputInvalid: { cause } }, 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${AGENT_RUN_OUTPUT_INVALID_COPY.streamRejected}: ${AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.sessionMissing}.`)
+  })
+
   it('names every tooling rejection and its stream cause', () => {
     expect(CLI_EVENT_DIGEST).toHaveLength(CLI_EVENT_DIGEST_BYTES)
     expect(toolingRejectionCodes).toHaveLength(EXPECTED_TOOLING_REJECTIONS)

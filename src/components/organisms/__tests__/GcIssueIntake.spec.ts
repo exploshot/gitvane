@@ -9,7 +9,9 @@ import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { PROVIDER_LINK_RECORD_MISSING_CODE, PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
@@ -103,6 +105,23 @@ it('loads the OAuth-connected remote provider issues without a tracker project k
   expect(wrapper.text()).toContain(issue.title)
   await wrapper.get('li button').trigger('click')
   expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(repository, issue.number)
+})
+
+it('registers visible provider issue IDs with the hover workspace', async () => {
+  const register = vi.fn()
+  const wrapper = mount(GcIssueIntake, {
+    props: { repoPath: '/repos/next-git-gui' },
+    global: { provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+      bindings: ref([]), provider: ref({ connectionId: account.connectionId,
+        fullPath: repository.fullPath, kind: 'gitHub' }), id: 'issue-hover',
+      active: () => false, enter: vi.fn(), register, leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn(),
+    } } },
+  })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  expect(register).toHaveBeenCalledWith(expect.any(Symbol),
+    [expect.objectContaining({ connectionId: account.connectionId, issueId: '#973' })],
+    [expect.any(HTMLElement)])
 })
 
 it('shows a pending provider link as one Background job without inline loading copy', async () => {

@@ -2,11 +2,113 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use shared_errors::{
-    AgentRunError, AgentStreamRejection, AgentToolingRejection, ERROR_CODES, Error,
-    InvalidRequestSite, MicroVmRefusal,
+    AgentRunError, AgentStreamRejection, AgentToolingRejection, ConflictAgentRefusal, ERROR_CODES,
+    Error, InvalidRequestSite, MicroVmRefusal,
 };
-use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcRefusal, refusal};
+use shared_types::ipc_refusal::{
+    IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcConflictAgentRefusal, IpcRefusal, refusal,
+};
 use shared_types::remote_protocol::RpcTypedFailure;
+
+#[test]
+fn failed_flow_runs_keep_their_code_and_typed_refusal() {
+    let expected = IpcRefusal::FlowAgentRunFailed;
+    let check = |failure: &str| {
+        let error = Error::Flow {
+            reason: shared_errors::FlowRejection::AgentRunFailed {
+                run_id: "0123456789abcdef0123456789abcdef".to_owned(),
+                failure: failure.to_owned(),
+            },
+        };
+        assert_eq!(error.code(), "flow_agent_run_failed");
+        assert_eq!(refusal(&error), Some(expected.clone()));
+        assert!(expected.matches_code(error.code()));
+        let typed = RpcTypedFailure::from_error(&error).expect("typed flow failure");
+        let wire = serde_json::to_value(&typed).expect("flow failure wire");
+        assert_eq!(wire["code"], error.code());
+        let decoded: RpcTypedFailure = serde_json::from_value(wire).expect("decoded flow failure");
+        assert_eq!(decoded.refusal(), Some(&expected));
+    };
+    check("idleWithoutResult");
+    check("runnerExitCode: 1; failedStep=worktreeCleanup");
+    assert!(!expected.matches_code("flow_execution_unavailable"));
+    assert!(
+        refusal(&Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable })
+            .is_none()
+    );
+    assert!(
+        !IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::RunFailed, micro_vm_refusal: None }
+            .matches_code("flow_agent_run_failed")
+    );
+}
+
+#[test]
+fn failed_flow_agent_retains_typed_refusal_and_rejects_a_mismatched_code() {
+    let error = Error::Flow {
+        reason: shared_errors::FlowRejection::AgentRunFailed {
+            run_id: "0123456789abcdef0123456789abcdef".to_owned(),
+            failure: "author idle without result".to_owned(),
+        },
+    };
+    let expected = IpcRefusal::FlowAgentRunFailed;
+    assert_eq!(refusal(&error), Some(expected.clone()));
+    assert!(expected.matches_code(error.code()));
+    let typed = RpcTypedFailure::from_error(&error).expect("typed flow failure");
+    let wire = serde_json::to_value(&typed).expect("flow failure wire");
+    assert_eq!(wire["refusal"], json!({"kind": "flowAgentRunFailed"}));
+    let decoded: RpcTypedFailure = serde_json::from_value(wire.clone()).expect("flow failure");
+    assert_eq!(decoded.code().expect("flow error code"), error.code());
+    assert_eq!(decoded.refusal(), Some(&expected));
+    let mismatched_error = Error::AgentRun {
+        reason: AgentRunError::RunFailed {
+            run_id: "0123456789abcdef0123456789abcdef".to_owned(),
+            failure: "author idle without result".to_owned(),
+        },
+    };
+    let mut mismatch = wire;
+    mismatch["code"] = json!(mismatched_error.code());
+    mismatch["class"] = json!(mismatched_error.class().as_str());
+    assert!(serde_json::from_value::<RpcTypedFailure>(mismatch).is_err());
+}
+
+#[test]
+fn conflict_agent_blob_limit_refusal_exports_camel_case_sizes() {
+    let reason = ConflictAgentRefusal::BlobTooLarge { input_bytes: 5, limit_bytes: 4 };
+    let mapped = refusal(&Error::ConflictAgentRefused { reason })
+        .expect("conflict agent refusal must be mapped");
+    assert_eq!(
+        mapped,
+        IpcRefusal::ConflictAgent {
+            reason: IpcConflictAgentRefusal::BlobTooLarge { input_bytes: 5, limit_bytes: 4 }
+        }
+    );
+    let wire = json!({
+        "kind": "conflictAgent",
+        "reason": {"blobTooLarge": {"inputBytes": 5, "limitBytes": 4}}
+    });
+    assert_eq!(serde_json::to_value(&mapped).expect("refusal serializes"), wire);
+    assert_eq!(serde_json::from_value::<IpcRefusal>(wire).expect("refusal deserializes"), mapped);
+}
+
+#[test]
+
+fn conflict_agent_metadata_limit_refusal_exports_camel_case_sizes() {
+    let reason = ConflictAgentRefusal::MetadataTooLarge { input_bytes: 5, limit_bytes: 4 };
+    let mapped = refusal(&Error::ConflictAgentRefused { reason })
+        .expect("conflict agent refusal must be mapped");
+    assert_eq!(
+        mapped,
+        IpcRefusal::ConflictAgent {
+            reason: IpcConflictAgentRefusal::MetadataTooLarge { input_bytes: 5, limit_bytes: 4 }
+        }
+    );
+    let wire = json!({
+        "kind": "conflictAgent",
+        "reason": {"metadataTooLarge": {"inputBytes": 5, "limitBytes": 4}}
+    });
+    assert_eq!(serde_json::to_value(&mapped).expect("refusal serializes"), wire);
+    assert_eq!(serde_json::from_value::<IpcRefusal>(wire).expect("refusal deserializes"), mapped);
+}
 
 #[test]
 fn environment_refusals_keep_their_typed_codes() {

@@ -32,7 +32,7 @@ def setup_harness_source():
     service = SERVICE.read_text()
     start = service.index('static int prepare_setup_output_directory(')
     end = service.index('static int task_memory_ceiling(', start)
-    bundle_start = service.index('static int staged_conflict_bundle_file(void)', start, end)
+    bundle_start = service.index('static int conflict_bundle_path(', start, end)
     overlay_start = service.index('static int remove_overlay_entry(', bundle_start, end)
     setup = service[start:bundle_start] + service[overlay_start:end]
     defines = '\n'.join(line for line in service.splitlines()

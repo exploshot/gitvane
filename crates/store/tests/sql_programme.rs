@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
@@ -13,7 +16,8 @@ use shared_types::programme::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
-    refresh_programme_content_hashes, save_programme_at_revision, sql_schema,
+    pr_content_hash, question_content_hash, refresh_programme_content_hashes,
+    save_programme_at_revision, sql_schema, with_programme_revision_guard,
 };
 
 use crate::sql_support::{
@@ -275,6 +279,93 @@ fn programme_approval_round_trip() {
     assert_eq!(loaded.approvals, expected.approvals);
 }
 
+fn stale_approval_survives_question_transition(state: ProgrammeQuestionState) {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    assert_eq!(original.approvals.len(), 1);
+    assert_eq!(original.decisions.len(), 1);
+    let original_approval = original.approvals[0].clone();
+    let expected_revision = original.programme.revision;
+    save_programme_at_revision(&store, original.clone(), None).expect("save approved programme");
+    let mut changed = original;
+    changed.questions[1].state = state;
+    changed.decisions.clear();
+    changed.programme.revision += 1;
+    refresh_programme_content_hashes(&mut changed).expect("changed question hashes");
+    assert_ne!(changed.prs[0].content_hash, original_approval.approved_content_hash);
+    save_programme_at_revision(&store, changed.clone(), expected_revision)
+        .expect("save stale approval");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, changed);
+    assert_eq!(loaded.approvals.len(), 1);
+    assert_eq!(loaded.approvals[0], original_approval);
+    assert_eq!(loaded.decisions.len(), 0);
+    assert_eq!(loaded.questions[1].state, state);
+}
+
+#[test]
+fn stale_approval_retains_reopened_question_decision_ids() {
+    stale_approval_survives_question_transition(ProgrammeQuestionState::Open);
+}
+
+#[test]
+fn stale_approval_retains_withdrawn_question_decision_ids() {
+    stale_approval_survives_question_transition(ProgrammeQuestionState::Withdrawn);
+}
+
+#[test]
+fn current_approval_rejects_a_removed_decision() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    assert_eq!(original.decisions.len(), 1);
+    save_programme_at_revision(&store, original.clone(), None).expect("save approved programme");
+    let mut invalid = original.clone();
+    invalid.questions[1].state = ProgrammeQuestionState::Open;
+    invalid.decisions.clear();
+    invalid.programme.revision += 1;
+    refresh_programme_content_hashes(&mut invalid).expect("changed question hashes");
+    invalid.approvals[0].approved_content_hash = invalid.prs[0].content_hash.clone();
+    assert!(matches!(
+        save_programme_at_revision(&store, invalid, original.programme.revision),
+        Err(Error::Validation { .. })
+    ));
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, original);
+}
+
+#[test]
+fn stale_approval_rejects_foreign_and_missing_question_references() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    save_programme_at_revision(&store, original.clone(), None).expect("save approved programme");
+    let mut changed = original.clone();
+    changed.questions[1].state = ProgrammeQuestionState::Open;
+    changed.decisions.clear();
+    changed.programme.revision += 1;
+    let mut foreign = changed.questions[1].clone();
+    foreign.id = "foreign-question".to_owned();
+    foreign.pr_id = Some(SECOND_PR_ID.to_owned());
+    changed.questions.push(foreign);
+    refresh_programme_content_hashes(&mut changed).expect("changed question hashes");
+    assert_ne!(changed.approvals[0].approved_content_hash, changed.prs[0].content_hash);
+    let mut rejected = 0;
+    for question_id in ["foreign-question", "programme-question", "missing-question"] {
+        let mut invalid = changed.clone();
+        invalid.approvals[0].decisions[0].question_id = question_id.to_owned();
+        assert!(matches!(
+            save_programme_at_revision(&store, invalid, original.programme.revision),
+            Err(Error::Validation { .. })
+        ));
+        rejected += 1;
+    }
+    assert_eq!(rejected, 3);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, original);
+}
+
 #[test]
 fn programme_read_mark_round_trip() {
     let (expected, loaded) = round_trip();
@@ -304,6 +395,7 @@ fn programme_migration_up_and_down_restores_the_table_set() {
         after_up.iter().filter(|name| TABLES.contains(&name.as_str())).collect();
     assert!(!programme_tables_before.is_empty());
     assert_eq!(programme_tables_before.len(), TABLES.len());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let contract_reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(contract_reverted.to_string(), CONTRACT_VERSION);
     let read_reverted = connection.revert_last_migration(MIGRATIONS).expect("revert read marks");
@@ -343,6 +435,7 @@ fn programme_contract_migration_preserves_approval_bindings() {
     save_programme_at_revision(&store, expected.clone(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(reverted.to_string(), CONTRACT_VERSION);
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply contract");
@@ -409,7 +502,7 @@ fn programme_contract_migrates_existing_phase4_rows() {
     );
     let migrated = connection.run_pending_migrations(MIGRATIONS).expect("pending migrations");
     assert!(!migrated.is_empty());
-    assert_eq!(migrated.last().expect("contract migration").to_string(), CONTRACT_VERSION);
+    assert!(migrated.iter().any(|version| version.to_string() == CONTRACT_VERSION));
     drop(connection);
     let store = open_app_sql_store(directory.path()).expect("upgraded store");
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
@@ -439,6 +532,7 @@ fn programme_contract_migration_invalidates_missing_approval_decisions() {
     save_programme_at_revision(&store, fixture(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(reverted.to_string(), CONTRACT_VERSION);
     let deleted = diesel::delete(sql_schema::programme_decision::table)
@@ -483,6 +577,7 @@ fn programme_contract_migration_invalidates_a_decision_changed_after_approval() 
     save_programme_at_revision(&store, fixture(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(reverted.to_string(), CONTRACT_VERSION);
     let changed = diesel::update(sql_schema::programme_decision::table)
@@ -655,6 +750,41 @@ fn cross_repository_stack_is_refused_but_other_dependency_kinds_are_saved() {
 }
 
 #[test]
+fn programme_repository_becomes_unavailable_when_its_git_directory_disappears() {
+    let directory = scratch();
+    let git_directory = directory.path().join("repository.git");
+    std::fs::create_dir(&git_directory).expect("git directory");
+    std::fs::write(git_directory.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+    std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
+    std::fs::create_dir(git_directory.join("objects")).expect("objects");
+    std::fs::create_dir(git_directory.join("refs")).expect("refs");
+    let mut connection = open_in(directory.path());
+    diesel::insert_into(sql_schema::repository::table)
+        .values((
+            sql_schema::repository::id.eq("missing-repository"),
+            sql_schema::repository::canonical_git_dir
+                .eq(git_directory.to_str().expect("git directory path")),
+            sql_schema::repository::display_name.eq("Fixture"),
+            sql_schema::repository::last_opened_at.eq(1_i64),
+            sql_schema::repository::pinned_rank.eq(None::<i32>),
+        ))
+        .execute(&mut connection)
+        .expect("repository row");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme_at_revision(&store, fixture(), None).expect("save");
+    let present = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(present.prs.len(), 2);
+    assert!(
+        present.prs.iter().all(|pr| pr.repository_state == ProgrammeRepositoryState::Available)
+    );
+    std::fs::remove_dir_all(&git_directory).expect("remove git directory");
+    let missing = load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme");
+    assert_eq!(missing.prs.len(), 2);
+    assert!(missing.prs.iter().all(|pr| pr.repository_state == missing_repository()));
+}
+
+#[test]
 fn programme_repository_requires_the_saved_path_to_remain_a_git_directory() {
     let directory = scratch();
     let git_directory = directory.path().join("repository.git");
@@ -784,7 +914,16 @@ fn programme_revision_compare_and_save_refuses_stale_writes() {
     ));
     assert_eq!(load_programme(&store, PROGRAMME_ID).expect("load").expect("programme"), snapshot);
     let mut updated = snapshot.clone();
-    updated.programme.revision = 4;
+    updated.programme.revision += 1;
+    let mut stale_attempt = updated.clone();
+    stale_attempt.programme.revision = snapshot.programme.revision;
+    assert!(matches!(
+        save_programme_at_revision(&store, stale_attempt, snapshot.programme.revision - 1),
+        Err(Error::ProgrammeRevisionStale { .. })
+    ));
+    let unchanged = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(unchanged.programme.revision, snapshot.programme.revision);
+    assert_eq!(unchanged.prs.len(), 2);
     save_programme_at_revision(&store, updated.clone(), 3).expect("compare and save");
     let mut stale = snapshot;
     stale.programme.revision = 4;
@@ -798,6 +937,7 @@ fn programme_revision_compare_and_save_refuses_stale_writes() {
     ));
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.programme.revision, 4);
+    assert_eq!(loaded.programme.revision, updated.programme.revision);
 }
 
 #[test]
@@ -824,7 +964,8 @@ fn fresh_migrations_preserve_read_mark_and_allow_two_users() {
     let mut connection = open_in(directory.path());
     let applied = crate::sql_support::applied_migration_versions(&mut connection);
     assert_eq!(applied.len(), crate::sql_support::EMBEDDED_MIGRATION_COUNT);
-    assert_eq!(applied.last().map(String::as_str), Some(CONTRACT_VERSION));
+    assert!(applied.iter().any(|version| version == CONTRACT_VERSION));
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let contract = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(contract.to_string(), CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert key migration");
@@ -863,6 +1004,7 @@ fn read_mark_down_migration_rejects_multiple_users_without_data_loss() {
     save_programme_at_revision(&store, snapshot.clone(), None).expect("save both users");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let contract = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(contract.to_string(), CONTRACT_VERSION);
     let before: i64 = sql_schema::programme_read_mark::table
@@ -1030,6 +1172,7 @@ fn programme_contract_migration_preserves_recoverable_bindings_and_invalidation_
     save_programme_at_revision(&store, snapshot.clone(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(reverted.to_string(), CONTRACT_VERSION);
     let changed = diesel::update(sql_schema::programme_decision::table.find("question-1"))
@@ -1337,4 +1480,168 @@ fn oversized_commondir_makes_repository_unavailable_without_blocking_programme()
                 }
         }));
     }
+}
+
+#[test]
+fn multi_kind_dependency_hash_survives_persistence_order() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    let mut production = snapshot.dependencies[0].clone();
+    production.kind = ProgrammeDependencyKind::Production;
+    production.id = "production-edge".to_owned();
+    snapshot.dependencies.insert(0, production);
+    assert_eq!(snapshot.dependencies.len(), 2);
+    for id in [FIRST_PR_ID, SECOND_PR_ID] {
+        let hash = pr_content_hash(&snapshot, id).expect("canonical hash");
+        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == id).expect("PR");
+        pr.content_hash = hash.clone();
+        for approval in snapshot.approvals.iter_mut().filter(|approval| approval.pr_id == id) {
+            approval.approved_content_hash = hash.clone();
+        }
+    }
+    refresh_programme_content_hashes(&mut snapshot).expect("programme hash");
+    save_programme_at_revision(&store, snapshot.clone(), None).expect("save");
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded.dependencies.len(), 2);
+    assert!(!snapshot.prs.is_empty());
+    assert_eq!(loaded.prs.len(), snapshot.prs.len());
+    for pr in &loaded.prs {
+        let saved_pr = snapshot.prs.iter().find(|saved| saved.id == pr.id).expect("saved PR");
+        assert_eq!(pr.content_hash, saved_pr.content_hash);
+        assert_eq!(pr.content_hash, pr_content_hash(&loaded, &pr.id).expect("reloaded hash"));
+    }
+    assert_eq!(loaded.approvals, snapshot.approvals);
+}
+
+#[test]
+fn legacy_material_hashes_migrate_without_preserving_old_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_programme_at_revision(&store, fixture(), None).expect("save");
+    let old_hash = hash('0');
+    let mut connection = open_in(directory.path());
+    let questions = diesel::update(sql_schema::programme_question::table.find("question-1"))
+        .set(sql_schema::programme_question::content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy question");
+    let decisions = diesel::update(sql_schema::programme_decision::table.find("question-1"))
+        .set(sql_schema::programme_decision::question_content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy decision");
+    let prs = diesel::update(sql_schema::programme_pr::table.find(FIRST_PR_ID))
+        .set(sql_schema::programme_pr::content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy PR");
+    let approvals = diesel::update(sql_schema::programme_approval::table.find(FIRST_PR_ID))
+        .set(sql_schema::programme_approval::approved_content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy approval");
+    assert_eq!((questions, decisions, prs, approvals), (1, 1, 1, 1));
+    let programmes = diesel::update(sql_schema::programme::table.find(PROGRAMME_ID))
+        .set(sql_schema::programme::content_hash.eq(&old_hash))
+        .execute(&mut connection)
+        .expect("legacy programme");
+    assert_eq!(programmes, 1);
+    drop(connection);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("migrate").expect("programme");
+    assert_eq!(loaded.questions.len(), 2);
+    assert_eq!(loaded.prs.len(), 2);
+    assert_eq!(loaded.decisions.len(), 1);
+    assert_eq!(
+        loaded.questions[1].content_hash,
+        question_content_hash(&loaded.questions[1]).expect("question hash")
+    );
+    assert_eq!(loaded.decisions[0].question_content_hash, loaded.questions[1].content_hash);
+    assert_eq!(loaded.prs[0].content_hash, pr_content_hash(&loaded, FIRST_PR_ID).expect("PR hash"));
+    assert_eq!(loaded.approvals[0].approved_content_hash, old_hash);
+    assert_ne!(loaded.approvals[0].approved_content_hash, loaded.prs[0].content_hash);
+    let mut canonical = loaded.clone();
+    refresh_programme_content_hashes(&mut canonical).expect("canonical programme hash");
+    assert_eq!(loaded.programme.content_hash, canonical.programme.content_hash);
+    assert_ne!(loaded.programme.content_hash, old_hash);
+    assert_eq!(load_programme(&store, PROGRAMME_ID).expect("reload").expect("programme"), loaded);
+    let mut next = loaded;
+    next.programme.revision += 1;
+    save_programme_at_revision(&store, next, 3).expect("save migrated programme");
+}
+
+#[test]
+fn material_edit_with_old_hash_cannot_preserve_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let expected = fixture();
+    assert_eq!(expected.prs.len(), 2);
+    save_programme_at_revision(&store, expected.clone(), None).expect("first save");
+    let mut attempted = 0;
+    for edit in ["title", "step", "check", "question", "dependency", "decision", "source"] {
+        attempted += 1;
+        let mut changed = expected.clone();
+        changed.programme.revision += 1;
+        match edit {
+            "title" => changed.prs[0].title.push_str(" revised"),
+            "step" => changed.prs[0].steps[0].label.push_str(" revised"),
+            "check" => changed.prs[0].verify_checks[0].label.push_str(" revised"),
+            "question" => changed.questions[1].prompt.push_str(" revised"),
+            "dependency" => changed.dependencies[0].evidence = Some("revised".to_owned()),
+            "decision" => changed.decisions[0].note = Some("revised".to_owned()),
+            "source" => {
+                if let ProgrammePrSource::Provider { identity } = &mut changed.prs[0].source {
+                    identity.remote_pull_request_id.push_str("-revised");
+                } else {
+                    panic!("fixture PR source changed");
+                }
+            }
+            _ => unreachable!(),
+        }
+        assert!(save_programme_at_revision(&store, changed, expected.programme.revision).is_err());
+    }
+    assert!(attempted > 0);
+    assert_eq!(attempted, 7);
+    let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
+    assert_eq!(loaded, expected);
+}
+
+#[test]
+fn question_edit_requires_its_own_new_hash() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut snapshot = fixture();
+    assert_eq!(snapshot.questions.len(), 2);
+    snapshot.questions[1].prompt.push_str(" revised");
+    snapshot.prs[0].content_hash = pr_content_hash(&snapshot, FIRST_PR_ID).expect("new PR hash");
+    assert!(save_programme_at_revision(&store, snapshot, None).is_err());
+}
+
+#[test]
+fn guarded_merge_work_never_runs_at_a_stale_revision() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let snapshot = fixture();
+    save_programme_at_revision(&store, snapshot.clone(), None).expect("save");
+    let ran = Arc::new(AtomicBool::new(false));
+    let stale_ran = Arc::clone(&ran);
+    let stale = with_programme_revision_guard(
+        &store,
+        PROGRAMME_ID.to_owned(),
+        snapshot.programme.revision - 1,
+        move || {
+            stale_ran.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+    );
+    assert!(matches!(stale, Err(Error::Programme { reason: ProgrammeRejection::StaleRevision })));
+    assert!(!ran.load(Ordering::SeqCst));
+    let current_ran = Arc::clone(&ran);
+    with_programme_revision_guard(
+        &store,
+        PROGRAMME_ID.to_owned(),
+        snapshot.programme.revision,
+        move || {
+            current_ran.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+    )
+    .expect("current revision");
+    assert!(ran.load(Ordering::SeqCst));
 }

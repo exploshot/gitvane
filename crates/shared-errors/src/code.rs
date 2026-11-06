@@ -9,12 +9,14 @@ pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
+const PROGRAMME_REPOSITORY_UNAVAILABLE_CODE: &str = "programme_repository_unavailable";
 const AGENT_ENVIRONMENT_REPOSITORY_UNAVAILABLE_CODE: &str =
     "agent_environment_repository_unavailable";
 
 pub fn is_repository_unavailable_code(code: &str) -> bool {
     code == REPOSITORY_NOT_FOUND_CODE
         || code == REPOSITORY_PATH_UNAVAILABLE_CODE
+        || code == PROGRAMME_REPOSITORY_UNAVAILABLE_CODE
         || code == AGENT_ENVIRONMENT_REPOSITORY_UNAVAILABLE_CODE
 }
 
@@ -240,6 +242,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable } => "agent_run_account_credential_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => "agent_run_subscription_refresh_failed", Credential,
     Error::AgentRun { reason: AgentRunError::LimitAttemptsExhausted { .. } } => "agent_run_limit_attempts_exhausted", Refused,
+    Error::AgentRun { reason: AgentRunError::PoolBindingCapExceeded { .. } } => "agent_run_pool_binding_cap_exceeded", Refused,
     Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => "agent_run_isolation_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::FilteredWorktreeUnavailable { .. } } => "agent_run_filtered_worktree_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } } => "agent_run_session_unavailable", NotFound,
@@ -328,6 +331,15 @@ define_error_codes! {
     Error::Flow { reason: FlowRejection::ExecutionChanged } => "flow_execution_changed", Conflict,
     Error::Flow { reason: FlowRejection::ExecutionUnavailable } => "flow_execution_unavailable", Unavailable,
     Error::Flow { reason: FlowRejection::AgentRunFailed { .. } } => "flow_agent_run_failed", Unavailable,
+    Error::Programme { reason: ProgrammeRejection::StaleRevision } => "programme_stale_revision", Conflict,
+    Error::Programme { reason: ProgrammeRejection::Stale } => "programme_stale", Conflict,
+    Error::Programme { reason: ProgrammeRejection::QuestionsOpen } => "programme_questions_open", Refused,
+    Error::Programme { reason: ProgrammeRejection::ApprovalRequired } => "programme_approval_required", Refused,
+    Error::Programme { reason: ProgrammeRejection::BuildBlocked } => "programme_build_blocked", Refused,
+    Error::Programme { reason: ProgrammeRejection::AlreadyMerged } => "programme_already_merged", Refused,
+    Error::Programme { reason: ProgrammeRejection::RepositoryUnavailable } => PROGRAMME_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
+    Error::Programme { reason: ProgrammeRejection::BuildUnavailable } => "programme_build_unavailable", Unavailable,
+    Error::Programme { reason: ProgrammeRejection::TimestampUnavailable } => "programme_timestamp_unavailable", Unavailable,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,
@@ -485,6 +497,8 @@ define_error_codes! {
     Error::JobNotFound { .. } => "job_not_found", NotFound,
     Error::ProcessStateUnavailable { .. } => "process_state_unavailable", Unavailable,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
+    Error::JobQueueDeadlineExceeded { .. } => "job_queue_deadline_exceeded", Unavailable,
+    Error::JobRunDeadlineExceeded { .. } => "job_run_deadline_exceeded", Unavailable,
     Error::HistoryPinRetirementOverflow { .. } => "history_pin_retirement_overflow", Internal,
     Error::ReviewPrecomputeCapacityBusy { .. } => "review_precompute_capacity_busy", Busy,
     Error::ReviewPrecomputeRuntimeUnavailable => "review_precompute_runtime_unavailable", Internal,

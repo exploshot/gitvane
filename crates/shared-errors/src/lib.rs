@@ -154,6 +154,7 @@ pub enum TransportCause {
 pub enum CredentialStoreUnavailableReason {
     Locked,
     PromptPending,
+    Slow,
     Denied,
     ServiceMissing,
     Unrecognised,
@@ -164,6 +165,7 @@ impl std::fmt::Display for CredentialStoreUnavailableReason {
         formatter.write_str(match self {
             Self::Locked => "locked",
             Self::PromptPending => "waiting for approval",
+            Self::Slow => "slow",
             Self::Denied => "denied",
             Self::ServiceMissing => "service missing",
             Self::Unrecognised => "unrecognised failure",
@@ -238,8 +240,6 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
-    #[error("programme refused: {reason}")]
-    Programme { reason: ProgrammeRejection },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: &'static str },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -287,6 +287,8 @@ pub enum Error {
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
+    #[error("programme refused: {reason}")]
+    Programme { reason: ProgrammeRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]
@@ -753,6 +755,12 @@ pub enum Error {
 
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
+
+    #[error("job {query_key} waited {seconds}s for a scheduler slot and was abandoned")]
+    JobQueueDeadlineExceeded { query_key: String, seconds: u64 },
+
+    #[error("job {query_key} ran longer than {seconds}s and was abandoned")]
+    JobRunDeadlineExceeded { query_key: String, seconds: u64 },
 
     #[error("retired pin failures exceeded capacity {limit}; dropped {dropped}")]
     HistoryPinRetirementOverflow { limit: usize, dropped: usize },

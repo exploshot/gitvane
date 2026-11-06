@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use shared_types::agent_tooling::{
     MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_ROLE_TOOLS, MAX_TOOL_PATCH_BYTES, MAX_TOOL_PAYLOAD_BYTES,
-    ToolPatch, ToolResult,
+    ToolPatch, ToolResult, ToolTextCredentialPrefix, redact_tool_text_credentials,
 };
 use shared_types::repository_configuration::{McpDecision, McpPolicy, McpPolicyEntry};
 use shared_types::{
@@ -350,6 +350,34 @@ fn cookie_headers_are_rejected_in_tool_wire_text() {
 }
 
 #[test]
+fn discarded_credential_prefix_preserves_detection_across_padding_and_chunks() {
+    let padding = "x".repeat(shared_types::agent_tooling::MAX_TOOL_IDENTIFIER_BYTES);
+    let cases = [
+        ("--token=opaque", true),
+        ("abc-tx", true),
+        ("thread_id=opaque", true),
+        ("--private-key-file=opaque", true),
+        ("t h r e a d _ i d=opaque", true),
+        ("ordinary diagnostic", false),
+    ];
+    let mut splits_checked = 0;
+    for (text, expected) in cases {
+        let source = format!("{padding}{text}{padding}");
+        for split in 1..=source.len() {
+            let mut prefix = ToolTextCredentialPrefix::default();
+            prefix.observe(&source.as_bytes()[..split]);
+            assert_eq!(prefix.sensitive(&source.as_bytes()[split..]), expected, "{text}: {split}");
+            prefix.observe(&source.as_bytes()[split..]);
+            assert_eq!(prefix.sensitive(b""), expected, "discarded {text}: {split}");
+            prefix.observe(b"\n");
+            assert!(!prefix.sensitive(b"ordinary diagnostic\n--token=opaque"));
+            splits_checked += 1;
+        }
+    }
+    assert!(splits_checked > padding.len());
+}
+
+#[test]
 fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
     const AUDITED_CREDENTIAL_NAMES: usize = 11;
     const QUOTE_STYLES: &[char] = &['\'', '"', '`'];
@@ -403,6 +431,13 @@ fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
         (r#"warning \u002d\u002dtoken opaque123"#, false),
         (r#"warning {"command":"--token opaque123", malformed"#, false),
         (r#"warning {"command":"\u002dt opaque123", malformed"#, false),
+        ("head-tail", true),
+        ("base-tail", true),
+        ("worktree-temp/fixture.txt", true),
+        ("/tmp/-temporary/fixture.txt", true),
+        ("C:\\fixture\\-temporary.txt", true),
+        ("foo,--token opaque123", false),
+        ("abc-t: opaque123", false),
     ];
     assert!(
         cases.len()
@@ -415,6 +450,16 @@ fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
         let tool = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
         assert_eq!(serde_json::from_value::<ToolCallInput>(tool).is_ok(), accepted, "{text}");
         checked += 1;
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert_eq!(serde_json::from_value::<ToolCallOutput>(output).is_ok(), accepted, "{text}");
+        let redacted = shared_types::agent_tooling::redact_tool_text_credentials(text);
+        if accepted {
+            assert_eq!(redacted, text);
+        } else {
+            assert_ne!(redacted, text);
+            assert!(shared_types::agent_runtime::BoundedText::new(redacted).is_ok());
+        }
     }
     assert_eq!(checked, cases.len());
     assert!(checked >= AUDITED_CREDENTIAL_NAMES);
@@ -501,6 +546,57 @@ fn attached_short_credential_values_are_rejected_on_tool_wires() {
     }
 }
 
+#[test]
+fn hyphenated_text_preserves_run_and_tool_wire_content() {
+    let cases = [
+        "contained-task",
+        "base-tail",
+        "run --author-name Alice",
+        "run --tokenizer=model",
+        "é-task",
+        "value_-tail",
+        r#"{"patch":"-base-tail\n+next-tail\n"}"#,
+    ];
+    let mut checked = 0;
+    for text in cases {
+        let run = json!({"instructions": text, "contextRefs": []});
+        let parsed: AgentRunInput = serde_json::from_value(run).expect(text);
+        assert_eq!(parsed.instructions().as_str(), text);
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_ok(), "{text}");
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_ok(), "{text}");
+        assert_eq!(redact_tool_text_credentials(text), text);
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+#[test]
+fn delimited_credential_flags_remain_rejected_on_run_and_tool_wires() {
+    let cases = [
+        "run;--token=secret-value",
+        "run|--api-key=secret-value",
+        "run&&-tsecret-value",
+        "run('--client-secret=secret-value')",
+        "run `--private-key=secret-value`",
+        r"run\u0020--access-token=secret-value",
+        "run --client-secret-file=secret-value",
+    ];
+    let mut checked = 0;
+    for text in cases {
+        let run = json!({"instructions": text, "contextRefs": []});
+        assert!(serde_json::from_value::<AgentRunInput>(run).is_err(), "{text}");
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_err(), "{text}");
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_err(), "{text}");
+        assert!(!redact_tool_text_credentials(text).contains("secret-value"));
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
 #[test]
 fn escaped_patch_wire_payload_is_bounded() {
     const JSON_NEWLINE_BYTES: usize = 2;

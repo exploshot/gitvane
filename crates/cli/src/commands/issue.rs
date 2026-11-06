@@ -15,6 +15,8 @@ use shared_types::{
     TrackerIssuePreview, TrackerSource,
 };
 
+use workspace_runtime::issue_previews::TrackerPreviewOperation;
+
 use crate::GlobalArgs;
 use crate::commands::account::token;
 use crate::data_dir;
@@ -38,6 +40,7 @@ const JIRA_LINK_PR_COMMAND: &str = "issue.jira.link-pr";
 const JIRA_LIST_COMMAND: &str = "issue.jira.list";
 const JIRA_SHOW_COMMAND: &str = "issue.jira.show";
 const JIRA_SEARCH_COMMAND: &str = "issue.jira.search";
+const CLI_PREVIEW_REQUEST_ID: &str = "cli-issue-previews";
 const JIRA_UPDATED: &str = "Jira issue updated\n";
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
@@ -240,6 +243,13 @@ pub enum TrackerCommand {
         connection_id: String,
         #[arg(long, value_parser = crate::parse_text, help = "Issue to inspect")]
         issue_id: String,
+    },
+    #[command(about = "Preview a bounded batch of repository issues")]
+    Previews {
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text, required = true, help = "Issue keys to inspect together")]
+        issue_id: Vec<String>,
     },
     #[command(about = "Retrieve a preview asset as base64")]
     Asset {
@@ -693,16 +703,20 @@ async fn run_repository_tracker(
             )
         }
         TrackerCommand::Preview { connection_id, issue_id } => {
-            let result = issue_trackers::preview_admitted(
+            let result = gitvane_core::issue_previews::execute(
                 service,
-                repo_path.clone(),
-                connection_id.clone(),
-                issue_id.clone(),
+                TrackerPreviewOperation::Lookup {
+                    repo_path: repo_path.clone(),
+                    connection_id: connection_id.clone(),
+                    issue_id: issue_id.clone(),
+                    request_id: None,
+                },
                 |store, repo_path| async move {
                     bindings(store, repo_path).await.map_err(Failure::from)
                 },
             )
-            .await?;
+            .await?
+            .into_preview()?;
             let result = inline_preview_assets(result, |asset_id| {
                 let repo_path = repo_path.clone();
                 let connection_id = connection_id.clone();
@@ -723,17 +737,39 @@ async fn run_repository_tracker(
             let text = preview_text(&result.outcome);
             Output::new("issue.tracker.preview", &result, text)
         }
-        TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
-            let preview = issue_trackers::preview_admitted(
+        TrackerCommand::Previews { connection_id, issue_id } => {
+            let result = gitvane_core::issue_previews::execute(
                 service,
-                repo_path.clone(),
-                connection_id.clone(),
-                issue_id.clone(),
+                TrackerPreviewOperation::Warm {
+                    repo_path,
+                    connection_id,
+                    issue_ids: issue_id,
+                    request_id: CLI_PREVIEW_REQUEST_ID.to_owned(),
+                },
                 |store, repo_path| async move {
                     bindings(store, repo_path).await.map_err(Failure::from)
                 },
             )
-            .await?;
+            .await?
+            .into_warmed()?;
+            let text = result.iter().map(preview_text).collect::<String>();
+            Output::new("issue.tracker.previews", &result, text)
+        }
+        TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
+            let preview = gitvane_core::issue_previews::execute(
+                service,
+                TrackerPreviewOperation::Lookup {
+                    repo_path: repo_path.clone(),
+                    connection_id: connection_id.clone(),
+                    issue_id: issue_id.clone(),
+                    request_id: None,
+                },
+                |store, repo_path| async move {
+                    bindings(store, repo_path).await.map_err(Failure::from)
+                },
+            )
+            .await?
+            .into_preview()?;
             asset_output(preview, asset_id, |asset_id| async move {
                 issue_trackers::asset_admitted(
                     service,

@@ -10,11 +10,14 @@ use shared_types::{
 
 const CONFLICT: &str = "conflict.txt";
 const KEEP: &str = "keep.txt";
+const HEAD_ONLY: &str = "head-only.txt";
+const LITERAL_PATH: &str = "literal [*]?.txt";
 const UNTRACKED: &str = "notes.txt";
 const SOURCE: &str = "refs/heads/source";
 const LANE: &str = "refs/heads/lane";
 const ORIGINAL: &str = "ours\n";
 const USER_EDIT: &str = "user changes\n";
+const UNSTAGED_EDIT: &str = "later unstaged changes\n";
 const ENVIRONMENT: GitEnvironmentPolicy = GitEnvironmentPolicy::ScrubInherited;
 const POLICY: StructuralPolicy = StructuralPolicy::Disabled;
 
@@ -45,6 +48,13 @@ impl Fixture {
             }],
         )
         .unwrap();
+    }
+
+    fn stage(&self, path: &str) {
+        std::fs::write(self.path.join(path), USER_EDIT).unwrap();
+        let mut index = self.repo.index().unwrap();
+        index.add_path(Path::new(path)).unwrap();
+        index.write().unwrap();
     }
 }
 
@@ -81,6 +91,7 @@ fn fixture_with_preexisting_changes(dirty: bool) -> Fixture {
     let theirs = commit_file(&repo, CONFLICT, "theirs\n");
     repo.set_head(&initial_ref).unwrap();
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_file(&repo, HEAD_ONLY, ORIGINAL);
     let ours = commit_file(&repo, CONFLICT, ORIGINAL);
     let lane = repo.branch("lane", &repo.find_commit(ours).unwrap(), false).unwrap();
     let path = directory.path().join("lane");
@@ -130,7 +141,8 @@ fn resolved_lane_merge_resumes_with_original_recovery_token() {
         MergeRecoveryState::Ready { .. }
     ));
     assert_eq!(session, fixture.token());
-    let outcome = git_engine::resume_merge(fixture.path(), &session, ENVIRONMENT, POLICY).unwrap();
+    let outcome =
+        git_engine::resume_merge(fixture.path(), &session, &[], ENVIRONMENT, POLICY).unwrap();
     assert!(matches!(outcome.status, MergeStatus::Merged));
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     let parent_population = head.parent_count();
@@ -166,7 +178,7 @@ fn lane_merge_resume_preserves_unrelated_unstaged_and_untracked_changes() {
     fixture.resolve();
     std::fs::write(fixture.path.join(KEEP), USER_EDIT).unwrap();
     std::fs::write(fixture.path.join(UNTRACKED), USER_EDIT).unwrap();
-    git_engine::resume_merge(fixture.path(), &session, ENVIRONMENT, POLICY).unwrap();
+    git_engine::resume_merge(fixture.path(), &session, &[], ENVIRONMENT, POLICY).unwrap();
     assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), USER_EDIT);
     assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED)).unwrap(), USER_EDIT);
 }
@@ -175,14 +187,11 @@ fn unrelated_staged_refusal(resume: bool) {
     let fixture = fixture();
     let session = fixture.token();
     fixture.resolve();
-    std::fs::write(fixture.path.join(KEEP), USER_EDIT).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(KEEP)).unwrap();
-    index.write().unwrap();
+    fixture.stage(KEEP);
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
     assert!(!index_before.is_empty());
     let result = if resume {
-        git_engine::resume_merge(fixture.path(), &session, ENVIRONMENT, POLICY)
+        git_engine::resume_merge(fixture.path(), &session, &[], ENVIRONMENT, POLICY)
     } else {
         git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT)
     };
@@ -209,31 +218,175 @@ fn lane_merge_abort_refuses_unrelated_staged_changes() {
     unrelated_staged_refusal(false);
 }
 
+fn resume_refusal(fixture: &Fixture, resolution_paths: &[String]) -> MergeRecoveryRejection {
+    let session = fixture.token();
+    let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
+    assert!(!index_before.is_empty());
+    let error =
+        git_engine::resume_merge(fixture.path(), &session, resolution_paths, ENVIRONMENT, POLICY)
+            .unwrap_err();
+    assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index_before);
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.ours));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    assert_eq!(fixture.token(), session);
+    let Error::MergeRecovery { reason } = error else {
+        panic!("merge recovery refusal expected");
+    };
+    reason
+}
+
+#[test]
+fn lane_merge_resume_includes_selected_head_only_and_literal_resolution_paths() {
+    let fixture = fixture();
+    let session = fixture.token();
+    let ours = fixture.repo.find_commit(fixture.ours).unwrap();
+    let theirs = fixture.repo.find_commit(fixture.theirs).unwrap();
+    let base = fixture.repo.merge_base(fixture.ours, fixture.theirs).unwrap();
+    assert!(ours.tree().unwrap().get_path(Path::new(HEAD_ONLY)).is_ok());
+    assert!(theirs.tree().unwrap().get_path(Path::new(HEAD_ONLY)).is_err());
+    assert!(
+        fixture
+            .repo
+            .find_commit(base)
+            .unwrap()
+            .tree()
+            .unwrap()
+            .get_path(Path::new(HEAD_ONLY))
+            .is_err()
+    );
+    fixture.resolve();
+    fixture.stage(HEAD_ONLY);
+    fixture.stage(LITERAL_PATH);
+    assert_eq!(
+        resume_refusal(&fixture, &[]),
+        MergeRecoveryRejection::UnrelatedStagedChanges {
+            paths: vec![HEAD_ONLY.to_owned(), LITERAL_PATH.to_owned()]
+        }
+    );
+    std::fs::write(fixture.path.join(HEAD_ONLY), UNSTAGED_EDIT).unwrap();
+    let outcome = git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[HEAD_ONLY.to_owned(), LITERAL_PATH.to_owned()],
+        ENVIRONMENT,
+        POLICY,
+    )
+    .unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Merged));
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_count(), 2);
+    assert_eq!(head.parent_id(0).unwrap(), fixture.ours);
+    assert_eq!(head.parent_id(1).unwrap(), fixture.theirs);
+    let tree = head.tree().unwrap();
+    assert!(!tree.is_empty());
+    for path in [HEAD_ONLY, LITERAL_PATH] {
+        let entry = tree.get_path(Path::new(path)).unwrap();
+        let blob = fixture.repo.find_blob(entry.id()).unwrap();
+        assert_eq!(blob.content(), USER_EDIT.as_bytes());
+    }
+    assert_eq!(std::fs::read_to_string(fixture.path.join(HEAD_ONLY)).unwrap(), UNSTAGED_EDIT);
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+}
+
+#[test]
+fn lane_merge_resume_selection_does_not_authorize_other_staged_paths() {
+    let fixture = fixture();
+    fixture.resolve();
+    fixture.stage(HEAD_ONLY);
+    fixture.stage(KEEP);
+    assert_eq!(
+        resume_refusal(&fixture, &[HEAD_ONLY.to_owned()]),
+        MergeRecoveryRejection::UnrelatedStagedChanges { paths: vec![KEEP.to_owned()] }
+    );
+    assert_eq!(std::fs::read_to_string(fixture.path.join(HEAD_ONLY)).unwrap(), USER_EDIT);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), USER_EDIT);
+}
+
+#[test]
+fn lane_merge_resume_includes_a_selected_head_only_deletion() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    std::fs::remove_file(fixture.path.join(HEAD_ONLY)).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.remove_path(Path::new(HEAD_ONLY)).unwrap();
+    index.write().unwrap();
+    assert_eq!(
+        resume_refusal(&fixture, &[]),
+        MergeRecoveryRejection::UnrelatedStagedChanges { paths: vec![HEAD_ONLY.to_owned()] }
+    );
+    git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[HEAD_ONLY.to_owned()],
+        ENVIRONMENT,
+        POLICY,
+    )
+    .unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_count(), 2);
+    assert_eq!(head.parent_id(0).unwrap(), fixture.ours);
+    assert_eq!(head.parent_id(1).unwrap(), fixture.theirs);
+    let tree = head.tree().unwrap();
+    assert!(!tree.is_empty());
+    assert!(tree.get_path(Path::new(HEAD_ONLY)).is_err());
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+}
+
+#[test]
+fn lane_merge_resume_requires_exact_staged_resolution_paths() {
+    let fixture = fixture();
+    fixture.resolve();
+    fixture.stage(HEAD_ONLY);
+    std::fs::write(fixture.path.join(KEEP), UNSTAGED_EDIT).unwrap();
+    std::fs::write(fixture.path.join(UNTRACKED), UNSTAGED_EDIT).unwrap();
+    for path in [
+        "missing.txt".to_owned(),
+        KEEP.to_owned(),
+        UNTRACKED.to_owned(),
+        fixture.path.join(HEAD_ONLY).to_str().unwrap().to_owned(),
+        format!("../{HEAD_ONLY}"),
+        format!("./{HEAD_ONLY}"),
+        "head-*.txt".to_owned(),
+        ".".to_owned(),
+        String::new(),
+    ] {
+        assert_eq!(
+            resume_refusal(&fixture, &[HEAD_ONLY.to_owned(), path.clone()]),
+            MergeRecoveryRejection::ResolutionPathNotStaged { path }
+        );
+    }
+    assert_eq!(std::fs::read_to_string(fixture.path.join(HEAD_ONLY)).unwrap(), USER_EDIT);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), UNSTAGED_EDIT);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED)).unwrap(), UNSTAGED_EDIT);
+}
+
 #[test]
 fn lane_merge_resume_refuses_unresolved_conflicts() {
     let fixture = fixture();
-    let error = git_engine::resume_merge(fixture.path(), &fixture.token(), ENVIRONMENT, POLICY)
-        .unwrap_err();
-    let Error::MergeRecovery { reason: MergeRecoveryRejection::UnresolvedConflicts { paths } } =
-        error
-    else {
-        panic!("unresolved conflicts must be refused");
-    };
-    let conflict_population = paths.len();
-    assert!(conflict_population >= 1);
-    assert_eq!(paths, [CONFLICT]);
-    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    fixture.stage(HEAD_ONLY);
+    for resolution_paths in [Vec::new(), vec![HEAD_ONLY.to_owned()]] {
+        assert_eq!(
+            resume_refusal(&fixture, &resolution_paths),
+            MergeRecoveryRejection::UnresolvedConflicts { paths: vec![CONFLICT.to_owned()] }
+        );
+    }
 }
 
 fn assert_stale_both(fixture: &Fixture, session: &MergeRecoveryToken) {
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
     assert!(!index_before.is_empty());
-    for resume in [false, true] {
-        let result = if resume {
-            git_engine::resume_merge(fixture.path(), session, ENVIRONMENT, POLICY)
-        } else {
-            git_engine::abort_merge_recovery(fixture.path(), session, ENVIRONMENT)
-        };
+    for result in [
+        git_engine::abort_merge_recovery(fixture.path(), session, ENVIRONMENT),
+        git_engine::resume_merge(fixture.path(), session, &[], ENVIRONMENT, POLICY),
+        git_engine::resume_merge(
+            fixture.path(),
+            session,
+            &[HEAD_ONLY.to_owned()],
+            ENVIRONMENT,
+            POLICY,
+        ),
+    ] {
         assert!(matches!(
             result,
             Err(Error::MergeRecovery { reason: MergeRecoveryRejection::Stale })
@@ -324,7 +477,7 @@ fn lane_merge_recovery_refuses_foreign_operation_markers() {
         std::fs::write(&path, &bytes).unwrap();
         for resume in [false, true] {
             let result = if resume {
-                git_engine::resume_merge(fixture.path(), &session, ENVIRONMENT, POLICY)
+                git_engine::resume_merge(fixture.path(), &session, &[], ENVIRONMENT, POLICY)
             } else {
                 git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT)
             };
@@ -352,4 +505,65 @@ fn lane_merge_abort_preserves_changes_present_before_merge_start() {
     assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), ORIGINAL);
     assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), USER_EDIT);
     assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED)).unwrap(), USER_EDIT);
+}
+
+const DISCARD_BACKUP_DIRECTORY: &str = "gitvane-merge-discard";
+const DISCARD_INDEX_FILE: &str = "index";
+const DISCARD_HEAD_FILE: &str = "HEAD";
+const DISCARD_MERGE_HEAD_FILE: &str = "MERGE_HEAD";
+const DISCARD_MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
+const NOT_UPTODATE_EDIT: &str = "edited after staging\n";
+
+#[test]
+fn lane_merge_discard_ends_an_unreconcilable_merge_and_keeps_a_restoring_backup() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    fixture.stage(KEEP);
+    std::fs::write(fixture.path.join(KEEP), NOT_UPTODATE_EDIT).unwrap();
+    std::fs::write(fixture.path.join(UNTRACKED), USER_EDIT).unwrap();
+    let refused = git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT);
+    assert!(matches!(
+        refused,
+        Err(Error::MergeRecovery { reason: MergeRecoveryRejection::UnrelatedStagedChanges { .. } })
+    ));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    let outcome =
+        git_engine::discard_merge_recovery(fixture.path(), &session, ENVIRONMENT).unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Aborted));
+    let backup = PathBuf::from(outcome.discard_backup.unwrap());
+    assert!(backup.starts_with(fixture.repo.commondir().join(DISCARD_BACKUP_DIRECTORY)));
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.ours));
+    assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), "original keep\n");
+    assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), ORIGINAL);
+    let entries: Vec<String> = std::fs::read_dir(&backup)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    let expected_files = [
+        DISCARD_MERGE_HEAD_FILE,
+        DISCARD_MERGE_MESSAGE_FILE,
+        DISCARD_HEAD_FILE,
+        DISCARD_INDEX_FILE,
+        git_engine::MERGE_DISCARD_WORKING_PATCH,
+    ];
+    assert!(entries.len() >= expected_files.len());
+    for file in expected_files {
+        assert!(entries.iter().any(|name| name == file), "{file} missing from {entries:?}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(backup.join(DISCARD_MERGE_HEAD_FILE)).unwrap().trim(),
+        fixture.theirs.to_string()
+    );
+    let patch = backup.join(git_engine::MERGE_DISCARD_WORKING_PATCH);
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["apply", "--whitespace=nowarn"])
+        .arg(&patch)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), NOT_UPTODATE_EDIT);
 }

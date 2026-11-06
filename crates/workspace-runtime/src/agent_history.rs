@@ -17,6 +17,7 @@ pub const AGENT_HISTORY_RETENTION_INTERVAL: Duration = Duration::from_secs(60 * 
 pub const AGENT_HISTORY_SWEEP_BATCHES_PER_TICK: u32 = 8;
 const AGENT_HISTORY_RETENTION_CONTINUATION_DELAY: Duration = Duration::from_millis(100);
 const RUN_OUTPUT_ARTIFACT_PREFIX: &str = "run-output-";
+const FINAL_OUTPUT_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_READ_BYTES: u32 = 64 * 1024;
 
 pub struct AgentHistoryService {
@@ -129,7 +130,10 @@ impl AgentHistoryService {
     pub async fn run_output_text(&self, run_id: AgentRunId) -> Result<Option<String>> {
         let run = self.store.get_agent_run(run_id).await?.run;
         let kind = format!("{RUN_OUTPUT_ARTIFACT_PREFIX}{}", run.attempt.value());
-        let Some(artifact) = self.run_output_artifact(run_id, &kind).await? else {
+        let final_kind = format!("{kind}{FINAL_OUTPUT_ARTIFACT_SUFFIX}");
+        let artifact = self.run_output_artifact(run_id, &kind).await?;
+        let final_artifact = self.run_output_artifact(run_id, &final_kind).await?;
+        let Some(artifact) = final_artifact.or(artifact) else {
             return Ok(None);
         };
         if artifact.size_bytes > u64::from(RUN_OUTPUT_READ_BYTES) {
@@ -144,7 +148,7 @@ impl AgentHistoryService {
             .map_err(|_| Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
     }
 
-    pub(crate) async fn run_output_artifact(
+    async fn run_output_artifact(
         &self,
         run_id: AgentRunId,
         kind: &str,

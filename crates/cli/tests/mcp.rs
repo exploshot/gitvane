@@ -2063,6 +2063,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.connections",
         "issue.tracker.bindings",
         "issue.tracker.preview",
+        "issue.tracker.previews",
         "issue.tracker.asset",
         "issue.tracker.assigned",
         "issue.tracker.open",
@@ -2154,6 +2155,7 @@ fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
     for name in [
         "issue.tracker.bindings",
         "issue.tracker.preview",
+        "issue.tracker.previews",
         "issue.tracker.asset",
         "issue.tracker.assigned",
         "issue.tracker.open",
@@ -4394,6 +4396,22 @@ fn mcp_worktree_add_refuses_a_path_outside_the_repository() {
     assert_failure(&reply["result"]["structuredContent"], "worktree", "internal");
     assert!(!outside.exists());
     let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("mcp-outside").is_err());
+
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+        "params": {
+            "name": "worktree.add-detached",
+            "arguments": {
+                "path": outside.to_str().unwrap(),
+                "commit_oid": fixture.head.to_string(),
+                "name": "mcp-outside"
+            }
+        }
+    }));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "worktree", "internal");
+    assert!(!outside.exists());
     assert!(repo.find_worktree("mcp-outside").is_err());
 }
 

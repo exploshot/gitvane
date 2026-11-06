@@ -29,7 +29,11 @@ TRIPLE_ENV = 3
 APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
 PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'MACOS_FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
-REQUIRED_ADDITIONAL_TARGETS = (('gitvane-core', 'review_analysis'), ('review-analysis', 'ordering'))
+REQUIRED_ADDITIONAL_TARGETS = (
+    ('gitvane-core', 'review_analysis'),
+    ('review-analysis', 'ordering'),
+    ('agents', 'conflict_delivery'),
+)
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
     'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^|\n]*?\b(\d+) Diesel migrations\b',
@@ -499,7 +503,12 @@ def ci_target_pins(source):
             raise ValueError(f'{crate}: empty module population')
         updated[crate] = (directory, count)
     source = replace_assignment(source, 'EXPECTED_MODULES', updated)
-    account_pool = len(source_tests(ROOT / 'crates/agents/tests/account_pool.rs'))
+    agents_tests = ROOT / 'crates/agents/tests'
+    agent_root_count = len(list(agents_tests.glob('*.rs')))
+    if not agent_root_count:
+        raise ValueError('agents: empty module population')
+    source = replace_assignment(source, 'EXPECTED_AGENT_ROOT_FILES', agent_root_count)
+    account_pool = len(source_tests(agents_tests / 'account_pool.rs'))
     if not account_pool:
         raise ValueError('agents/account_pool: empty population')
     return replace_assignment(source, 'ACCOUNT_POOL_TEST_COUNT', account_pool)

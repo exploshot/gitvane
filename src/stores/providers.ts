@@ -1,4 +1,4 @@
-import { isCredentialPending } from '@/utils/transientErrors'
+import { isCredentialBusy, isCredentialPending } from '@/utils/transientErrors'
 import { defineStore } from 'pinia'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { isTauri } from '@tauri-apps/api/core'
@@ -63,6 +63,7 @@ interface ProviderState {
 type AccountState =
   | { kind: 'available'; account: ProviderAccountView }
   | { kind: 'credentialPending'; account: ProviderAccountUnavailable }
+  | { kind: 'credentialBusy'; account: ProviderAccountUnavailable }
   | { kind: 'credentialLocked'; account: ProviderAccountUnavailable }
   | { kind: 'credentialDenied'; account: ProviderAccountUnavailable }
   | { kind: 'credentialServiceMissing'; account: ProviderAccountUnavailable }
@@ -96,6 +97,7 @@ function accountFailureKey(operation: ProviderFailureOperation, subject: string)
 function unavailableAccountState(account: ProviderAccountUnavailable): AccountState {
   if (account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
     if (account.credentialStoreReason === 'promptPending') return { kind: 'credentialPending', account }
+    if (account.credentialStoreReason === 'slow') return { kind: 'credentialBusy', account }
     if (account.credentialStoreReason === 'locked') return { kind: 'credentialLocked', account }
     if (account.credentialStoreReason === 'denied') return { kind: 'credentialDenied', account }
     if (account.credentialStoreReason === 'serviceMissing') return { kind: 'credentialServiceMissing', account }
@@ -167,7 +169,7 @@ export const useProvidersStore = defineStore('providers', {
         }
         return
       }
-      if (isNonFailureOperation(reason)) {
+      if (isCredentialBusy(reason) || isNonFailureOperation(reason)) {
         this.accountLoadDetails = null
         this.error = null
         return

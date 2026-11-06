@@ -55,6 +55,15 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 #[test]
+fn stale_programme_rejection_keeps_a_typed_conflict_code() {
+    let failure = Error::Programme { reason: shared_errors::ProgrammeRejection::StaleRevision };
+    assert_eq!(failure.code(), "programme_stale_revision");
+    assert_eq!(failure.class(), shared_errors::ErrorClass::Conflict);
+    let ipc = IpcError::from(failure);
+    assert_eq!(ipc.code, IpcErrorCode::ProgrammeRevisionStale);
+}
+
+#[test]
 fn stale_programme_revision_keeps_a_typed_conflict_code() {
     let failure = Error::ProgrammeRevisionStale {
         programme_id: "programme".to_owned(),
@@ -68,7 +77,7 @@ fn stale_programme_revision_keeps_a_typed_conflict_code() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 32;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 33;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 const MERGE_CLEANUP_PATH: &str = "/fixture/merge-cleanup-journal.json";
@@ -183,6 +192,7 @@ fn credential_store_unavailable_preserves_its_reason_in_the_ipc_code() {
             shared_errors::CredentialStoreUnavailableReason::PromptPending,
             IpcErrorCode::CredentialStorePending,
         ),
+        (shared_errors::CredentialStoreUnavailableReason::Slow, IpcErrorCode::CredentialStoreBusy),
         (
             shared_errors::CredentialStoreUnavailableReason::Locked,
             IpcErrorCode::CredentialStoreLocked,
@@ -284,6 +294,13 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
                 attempts: LIMIT_ATTEMPTS,
             },
             IpcErrorCode::AgentRunLimitAttemptsExhausted,
+        ),
+        (
+            AgentRunError::PoolBindingCapExceeded {
+                run_id: "run".into(),
+                bindings: LIMIT_ATTEMPTS,
+            },
+            IpcErrorCode::AgentRunPoolBindingCapExceeded,
         ),
         (
             AgentRunError::IsolationUnavailable {

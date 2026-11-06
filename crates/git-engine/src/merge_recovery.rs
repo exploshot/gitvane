@@ -52,6 +52,7 @@ pub fn merge_recovery_state(repo_path: &str) -> Result<MergeRecoveryState, Error
 pub fn resume_merge(
     repo_path: &str,
     expected: &MergeRecoveryToken,
+    resolution_paths: &[String],
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
@@ -60,7 +61,7 @@ pub fn resume_merge(
     if !conflicts.is_empty() {
         return Err(refusal(MergeRecoveryRejection::UnresolvedConflicts { paths: conflicts }));
     }
-    refuse_unrelated_staged(&repo, expected)?;
+    refuse_unrelated_staged(&repo, expected, resolution_paths)?;
     require_session(repo_path, expected)?;
     let outcome = crate::continue_merge(repo_path, environment, policy)?;
     let after = open_repository(repo_path)?;
@@ -82,7 +83,7 @@ pub fn abort_merge_recovery(
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeOutcome, Error> {
     let repo = require_session(repo_path, expected)?;
-    refuse_unrelated_staged(&repo, expected)?;
+    refuse_unrelated_staged(&repo, expected, &[])?;
     require_session(repo_path, expected)?;
     let outcome = crate::abort_merge(repo_path, environment)?;
     let after = open_repository(repo_path)?;
@@ -91,6 +92,21 @@ pub fn abort_merge_recovery(
         || after.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?.id().to_string()
             != expected.head_oid
     {
+        return Err(refusal(MergeRecoveryRejection::UnsupportedState));
+    }
+    Ok(outcome)
+}
+
+pub fn discard_merge_recovery(
+    repo_path: &str,
+    expected: &MergeRecoveryToken,
+    environment: GitEnvironmentPolicy,
+) -> Result<MergeOutcome, Error> {
+    require_session(repo_path, expected)?;
+    let outcome = crate::merge_discard::discard_merge(repo_path, environment)?;
+    let after = open_repository(repo_path)?;
+    require_completed(&after, expected)?;
+    if outcome.head_oid != expected.head_oid {
         return Err(refusal(MergeRecoveryRejection::UnsupportedState));
     }
     Ok(outcome)
@@ -247,7 +263,11 @@ fn conflict_paths(repo: &Repository) -> Result<Vec<String>, Error> {
     )
 }
 
-fn refuse_unrelated_staged(repo: &Repository, session: &MergeRecoveryToken) -> Result<(), Error> {
+fn refuse_unrelated_staged(
+    repo: &Repository,
+    session: &MergeRecoveryToken,
+    resolution_paths: &[String],
+) -> Result<(), Error> {
     let head = Oid::from_str(&session.head_oid).map_err(git_error)?;
     let source = Oid::from_str(&session.merge_head_oid).map_err(git_error)?;
     let bases = repo.merge_bases(head, source).map_err(git_error)?;
@@ -273,6 +293,14 @@ fn refuse_unrelated_staged(repo: &Repository, session: &MergeRecoveryToken) -> R
     let staged = diff_paths(
         &repo.diff_tree_to_index(Some(&head_tree), Some(&index), None).map_err(git_error)?,
     )?;
+    for path in resolution_paths {
+        if !staged.contains(path) {
+            return Err(refusal(MergeRecoveryRejection::ResolutionPathNotStaged {
+                path: path.clone(),
+            }));
+        }
+        touched.insert(path.clone());
+    }
     let paths: Vec<String> = staged.difference(&touched).cloned().collect();
     if !paths.is_empty() {
         return Err(refusal(MergeRecoveryRejection::UnrelatedStagedChanges { paths }));

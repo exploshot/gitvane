@@ -14,8 +14,9 @@ use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
 use workspace_runtime::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishGit,
-    AuthorPublishOutcome, AuthorPublishRefusal, author_artifact, prepare_author_worktree,
-    publish_author_artifact, publish_author_artifact_with_git, publish_author_run,
+    AuthorPublishOutcome, AuthorPublishRefusal, PROGRAMME_AUTHOR_PREFIX, author_artifact,
+    prepare_author_worktree, publish_author_artifact, publish_author_artifact_with_git,
+    publish_author_run,
 };
 
 const REPOSITORY: &str = "/repository";
@@ -266,6 +267,30 @@ fn new_author_run_positions_from_chosen_base_and_exposes_committed_head() {
 }
 
 #[test]
+fn programme_author_artifact_keeps_the_bound_identity_before_publication() {
+    let git = FakeGit::new();
+    let task_ref = format!("{PROGRAMME_AUTHOR_PREFIX}{ID}:{BASE}:Review");
+    prepare_author_worktree(REPOSITORY, &identity(), &task_ref, &git).expect("position");
+    assert_eq!(git.positioned.borrow().as_deref(), Some(BASE));
+    let artifact = author_artifact(REPOSITORY, &record(task_ref, RunState::Completed), &git)
+        .expect("bound artifact");
+    assert!(matches!(artifact, AuthorArtifact::New { id, base_oid, head_oid, .. }
+        if id == ID && base_oid == BASE && head_oid == NEXT_REVISION));
+    assert!(
+        author_artifact(
+            REPOSITORY,
+            &record(
+                format!("{PROGRAMME_AUTHOR_PREFIX}../outside:{BASE}:Review"),
+                RunState::Completed
+            ),
+            &git
+        )
+        .is_err()
+    );
+    assert_eq!(git.head_reads.get(), 1);
+}
+
+#[test]
 fn revision_run_starts_at_review_head_and_rejects_stale_feedback() {
     let mut git = FakeGit::new();
     let task_ref = format!("local-pr:{ID}:{REVISION}:{HEAD}");
@@ -324,6 +349,42 @@ fn unfinished_or_malformed_author_run_never_exposes_an_artifact() {
         AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeChanged }
     );
     assert_eq!(git.head_reads.get(), 1);
+}
+
+#[test]
+fn idle_author_without_result_reports_changed_or_missing_worktree() {
+    let git = FakeGit::new();
+    let mut run = record(format!("author:{BASE}:Review"), RunState::Idle);
+    run.run.disposition = WorktreeDisposition::Active;
+    git.head_unavailable.set(true);
+    assert_eq!(
+        author_artifact(REPOSITORY, &run, &git).expect("idle author without a committed head"),
+        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeChanged }
+    );
+    assert_eq!(git.head_reads.get(), 1);
+    run.run.worktree_path = None;
+    assert_eq!(
+        author_artifact(REPOSITORY, &run, &git).expect("idle author without a worktree path"),
+        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeMissing }
+    );
+    assert_eq!(git.head_reads.get(), 1);
+}
+
+#[test]
+fn idle_author_with_delivery_exposes_new_and_revised_committed_heads() {
+    let git = FakeGit::new();
+    let mut run = record(format!("author:{BASE}:Review"), RunState::Idle);
+    run.run.disposition = WorktreeDisposition::Active;
+    let artifact = author_artifact(REPOSITORY, &run, &git).expect("idle new author artifact");
+    assert!(matches!(artifact, AuthorArtifact::New { base_oid, head_oid, .. }
+        if base_oid == BASE && head_oid == NEXT_REVISION));
+    assert_eq!(git.head_base.borrow().as_deref(), Some(BASE));
+    run.task_ref = format!("local-pr:{ID}:{REVISION}:{HEAD}");
+    let artifact = author_artifact(REPOSITORY, &run, &git).expect("idle revised author artifact");
+    assert!(matches!(artifact, AuthorArtifact::Revision { id, expected_revision_oid, head_oid }
+        if id == ID && expected_revision_oid == REVISION && head_oid == NEXT_REVISION));
+    assert_eq!(git.head_base.borrow().as_deref(), Some(HEAD));
+    assert_eq!(git.head_reads.get(), 2);
 }
 
 fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {

@@ -61,7 +61,8 @@ use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{
     CliSessionId, LimitSignal, ModelField, TOOL_TEXT_REDACTION, ToolTextCredentialPrefix,
-    is_tool_credential_key, redact_tool_text_credentials, tool_text_credential_cut,
+    is_cli_session_key, is_tool_credential_key, redact_tool_text_credentials,
+    tool_text_credential_cut,
 };
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
@@ -110,7 +111,6 @@ const GUEST_OUTPUT_CAUSE_ARTIFACT_KIND: &str = "guest-output-cause";
 const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_USAGE_FIELD: &str = "usage";
-const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const TURN_FAILED_EVENT_MARKER: &str = "\"turn.failed\"";
 const TURN_FAILED_EVENT_TYPE: &str = "turn.failed";
 const CLI_EVENT_TYPE_FIELD: &str = "type";
@@ -854,6 +854,27 @@ async fn failure_artifacts(
         return Ok(None);
     }
     Ok(Some((root.clone(), artifacts)))
+}
+
+async fn validated_failure_artifacts(
+    slot: &OutputSlot,
+    handle: &RunHandle,
+    run_id: AgentRunId,
+    persisted_digests: &HashMap<String, String>,
+    failure: RunFailure,
+) -> Result<(RunFailure, Option<(PathBuf, Vec<AgentArtifactWriteInput>)>)> {
+    match failure_artifacts(slot, handle, run_id, persisted_digests).await {
+        Ok(artifacts) => Ok((failure, artifacts)),
+        Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
+            let failure = match failure {
+                existing @ (RunFailure::OutputInvalid { .. }
+                | RunFailure::RunnerHostRejected { .. }) => existing,
+                _ => RunFailure::OutputInvalid { cause },
+            };
+            Ok((failure, None))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn push_changed_failure_artifact(
@@ -1605,25 +1626,14 @@ impl RunServices {
                 }
             }
         }
-        let (failure, artifacts) = match failure_artifacts(
+        let (failure, artifacts) = validated_failure_artifacts(
             &entry.output_slot,
             entry.handle.as_ref(),
             current.run.run_id,
             &persisted_digests,
+            failure,
         )
-        .await
-        {
-            Ok(artifacts) => (failure, artifacts),
-            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
-                let failure = match failure {
-                    existing @ (RunFailure::OutputInvalid { .. }
-                    | RunFailure::RunnerHostRejected { .. }) => existing,
-                    _ => RunFailure::OutputInvalid { cause },
-                };
-                (failure, None)
-            }
-            Err(error) => return Err(error),
-        };
+        .await?;
         let run = self
             .terminal_transition_with_artifacts(
                 current,
@@ -1804,25 +1814,15 @@ impl RunServices {
             current.clone()
         } else {
             for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-                let artifacts = match failure_artifacts(
+                let (validated_failure, artifacts) = validated_failure_artifacts(
                     &entry.output_slot,
                     entry.handle.as_ref(),
                     current.run.run_id,
                     &HashMap::new(),
+                    failure,
                 )
-                .await
-                {
-                    Ok(artifacts) => artifacts,
-                    Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
-                        failure = match failure {
-                            existing @ (RunFailure::OutputInvalid { .. }
-                            | RunFailure::RunnerHostRejected { .. }) => existing,
-                            _ => RunFailure::OutputInvalid { cause },
-                        };
-                        None
-                    }
-                    Err(error) => return Err(error),
-                };
+                .await?;
+                failure = validated_failure;
                 match self
                     .terminal_transition_with_artifacts(
                         current,
@@ -8091,6 +8091,9 @@ fn bounded_failed_output(
     stdout_sensitive: bool,
     stderr_sensitive: bool,
 ) -> Result<AgentRunOutput> {
+    if stdout.is_empty() && stderr.is_empty() {
+        return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
+    }
     let source_len = dropped
         .checked_add(stdout.len() as u64)
         .and_then(|count| count.checked_add(stderr.len() as u64))
@@ -8361,7 +8364,7 @@ fn redact_json_output(value: &mut serde_json::Value, remove_usage: bool) {
     match value {
         serde_json::Value::Object(object) => {
             object.retain(|key, _| {
-                !CLI_SESSION_FIELDS.iter().any(|field| key.eq_ignore_ascii_case(field))
+                !is_cli_session_key(key)
                     && !(remove_usage && key.eq_ignore_ascii_case(CLI_USAGE_FIELD))
             });
             for (key, value) in object {

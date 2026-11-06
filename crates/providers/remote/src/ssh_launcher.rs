@@ -31,6 +31,7 @@ pub(crate) const LINUX_RESOURCE_PATHS: [(&str, &str); 5] = [
 ];
 pub(crate) const RESOURCE_REFUSAL_MARKER: &str = "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE";
 pub(crate) const RESOURCE_REFUSAL_EXIT: i32 = 94;
+pub(crate) const PACKAGE_ABSENT_MARKER: &str = "GITVANE_PACKAGE_NOT_INSTALLED";
 const ROOT_UID: u32 = 0;
 const NON_ROOT_WRITE_MODE: u32 = 0o022;
 const SINGLE_LINK: u32 = 1;
@@ -506,6 +507,8 @@ fn command(
         command.arg("-l").arg(user);
     }
     let resource_names = LINUX_RESOURCE_PATHS.map(|(name, _)| name).join(" ");
+    let executable = receipt.executable_path();
+    let runtime = receipt.runtime_directory();
     let remote = format!(
         "{DAEMON_READY_NONCE_ENV}='{nonce}'; {RESOURCE_DIRECTORY_ENV}='{resources}'; \
          PATH='{LAUNCH_PATH}'; export PATH; \
@@ -513,7 +516,10 @@ fn command(
          resource_name=.; gitvane_resource_refusal() {{ printf '%s %s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' \"$resource_name\" >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
          platform=$(uname -s) || gitvane_resource_refusal; \
          case \"$platform\" in \
-           Linux) {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; \
+           Linux) if [ ! -e '{LINUX_RESOURCE_DIRECTORY}' ] && [ ! -L '{LINUX_RESOURCE_DIRECTORY}' ]; then \
+               unset {RESOURCE_DIRECTORY_ENV}; exec '{executable}' --serve-owned '{runtime}'; \
+             fi; \
+             {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; \
              root_uid={ROOT_UID}; non_root_write_mode={NON_ROOT_WRITE_MODE}; single_link={SINGLE_LINK}; \
              for resource_name in {resource_names}; do \
                resource_path=\"${RESOURCE_DIRECTORY_ENV}\"; \
@@ -539,7 +545,7 @@ fn command(
            case \"$(cat {APPARMOR_ENABLED})\" in \
               Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} && [ -x {APPARMOR_EXEC} ] || gitvane_profile_refusal; \
                  {APPARMOR_REQUIRED_ENV}='{APPARMOR_PROFILE_LABEL}'; export {APPARMOR_REQUIRED_ENV}; \
-                 {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{}' --serve-owned '{}'; status=$?; \
+                 {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{executable}' --serve-owned '{runtime}'; status=$?; \
                  if [ \"$status\" -eq 0 ]; then exit 0; fi; \
                  if [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES}; then exit \"$status\"; fi; \
                  gitvane_profile_refusal ;; \
@@ -547,11 +553,7 @@ fn command(
              *) gitvane_profile_refusal ;; \
            esac; \
          fi; \
-         exec '{}' --serve-owned '{}'",
-        receipt.executable_path(),
-        receipt.runtime_directory(),
-        receipt.executable_path(),
-        receipt.runtime_directory()
+         exec '{executable}' --serve-owned '{runtime}'"
     );
     command
         .arg("--")

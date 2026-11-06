@@ -106,13 +106,13 @@ use crate::sql::writer_lock::{
     ProfileLock, acquire_writer_lock_until, register_peer_presence, require_no_live_peers,
     writer_lock_deadline,
 };
+use payload::{captured_environment_bytes, payload_bytes_of};
 use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
 use writer_batch::{WriterJob, WriterQueue, batched_job};
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
 pub const SQL_WRITER_BATCH_JOB_LIMIT: usize = 32;
 pub const SQL_WRITER_BATCH_BYTE_LIMIT: usize = 1024 * 1024;
-const SQL_WRITER_UNSIZED_JOB_BYTES: usize = 1024;
 const SQL_READ_QUEUE_CAPACITY: u32 = 256;
 const SQL_MAINTENANCE_QUEUE_CAPACITY: u32 = 64;
 const SQL_READER_THREAD_NAME: &str = "ngg-sql-reader";
@@ -152,7 +152,6 @@ const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
 const RECOVERY_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
 const _: () = assert!(SQL_WRITER_BATCH_JOB_LIMIT > 2);
-const _: () = assert!(SQL_WRITER_BATCH_BYTE_LIMIT > SQL_WRITER_UNSIZED_JOB_BYTES);
 const _: () = assert!(SQL_READ_QUEUE_CAPACITY > 0);
 const _: () = assert!(SQL_MAINTENANCE_QUEUE_CAPACITY > 0);
 const _: () = assert!(SQL_READER_POOL_SIZE > 0);
@@ -175,6 +174,7 @@ impl WriterLane {
     }
 }
 
+mod payload;
 mod writer_batch;
 
 type ReaderSlot = Mutex<Option<SqliteConnection>>;
@@ -1791,7 +1791,10 @@ impl SqlStore {
         &self,
         records: Vec<NewDroppedEntityChange>,
     ) -> Result<()> {
-        self.write(move |connection| dropped_entity_change::insert(connection, &records)).await
+        self.write_sized(payload_bytes_of(&records), move |connection| {
+            dropped_entity_change::insert(connection, &records)
+        })
+        .await
     }
 
     pub async fn commit_dropped_entity_changes_for_operation(
@@ -1799,9 +1802,16 @@ impl SqlStore {
         repository_identity: String,
         operation_id: String,
     ) -> Result<()> {
-        self.write(move |connection| {
-            dropped_entity_change::commit_operation(connection, &repository_identity, &operation_id)
-        })
+        self.write_sized(
+            payload_bytes_of(&(&repository_identity, &operation_id)),
+            move |connection| {
+                dropped_entity_change::commit_operation(
+                    connection,
+                    &repository_identity,
+                    &operation_id,
+                )
+            },
+        )
         .await
     }
 
@@ -1810,9 +1820,16 @@ impl SqlStore {
         repository_identity: String,
         operation_id: String,
     ) -> Result<()> {
-        self.write(move |connection| {
-            dropped_entity_change::delete_operation(connection, &repository_identity, &operation_id)
-        })
+        self.write_sized(
+            payload_bytes_of(&(&repository_identity, &operation_id)),
+            move |connection| {
+                dropped_entity_change::delete_operation(
+                    connection,
+                    &repository_identity,
+                    &operation_id,
+                )
+            },
+        )
         .await
     }
 
@@ -1822,14 +1839,17 @@ impl SqlStore {
         operation_id: String,
         branch_name: String,
     ) -> Result<()> {
-        self.write(move |connection| {
-            dropped_entity_change::delete_branch(
-                connection,
-                &repository_identity,
-                &operation_id,
-                &branch_name,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&repository_identity, &operation_id, &branch_name)),
+            move |connection| {
+                dropped_entity_change::delete_branch(
+                    connection,
+                    &repository_identity,
+                    &operation_id,
+                    &branch_name,
+                )
+            },
+        )
         .await
     }
 
@@ -1851,7 +1871,7 @@ impl SqlStore {
         id: i64,
         reviewed_at_unix_ms: i64,
     ) -> Result<bool> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&repository_identity, &stack_id)), move |connection| {
             dropped_entity_change::mark_reviewed(
                 connection,
                 &repository_identity,
@@ -1890,16 +1910,25 @@ impl SqlStore {
         theirs_tree_oid: String,
         resolved_tree_oid: String,
     ) -> Result<()> {
-        self.write(move |connection| {
-            stack_resolution::record(
-                connection,
+        self.write_sized(
+            payload_bytes_of(&(
                 &repository_identity,
                 &ancestor_tree_oid,
                 &ours_tree_oid,
                 &theirs_tree_oid,
                 &resolved_tree_oid,
-            )
-        })
+            )),
+            move |connection| {
+                stack_resolution::record(
+                    connection,
+                    &repository_identity,
+                    &ancestor_tree_oid,
+                    &ours_tree_oid,
+                    &theirs_tree_oid,
+                    &resolved_tree_oid,
+                )
+            },
+        )
         .await
     }
 
@@ -2039,7 +2068,7 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         definition: LocalCheckDefinition,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&definition), move |connection| {
             local_checks::put_local_check_definition(connection, &repository_identity, &definition)
         })
         .await
@@ -2050,7 +2079,7 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         name: String,
     ) -> Result<bool> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&name), move |connection| {
             local_checks::remove_local_check_definition(connection, &repository_identity, &name)
         })
         .await
@@ -2062,7 +2091,7 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         run: LocalCheckRun,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&run), move |connection| {
             local_checks::record_local_check_run(
                 connection,
                 &repository_identity,
@@ -2111,7 +2140,7 @@ impl SqlStore {
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&projection), move |connection| {
             store::upsert_local_pull_request_projection(connection, &projection)
         })
         .await
@@ -2122,7 +2151,7 @@ impl SqlStore {
         projection: LocalPullRequestProjectionRecord,
         expected: Option<LocalPullRequestProjectionRecord>,
     ) -> Result<bool> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&projection, &expected)), move |connection| {
             store::upsert_local_pull_request_projection_if_unchanged(
                 connection,
                 &projection,
@@ -2168,7 +2197,7 @@ impl SqlStore {
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<bool> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&projection), move |connection| {
             store::delete_local_pull_request_projection_if_unchanged(connection, &projection)
         })
         .await
@@ -2190,7 +2219,7 @@ impl SqlStore {
         capture: ReviewComparisonCapture,
         saved_at: i64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&analysis, &inventory, &capture)), move |connection| {
             store::publish_review_analysis(
                 connection, &baseline, &analysis, &inventory, &capture, saved_at,
             )
@@ -2206,7 +2235,7 @@ impl SqlStore {
         capture: ReviewComparisonCapture,
         saved_at: i64,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&analysis, &inventory, &capture)), move |connection| {
             store::begin_review_analysis_publication(
                 connection, &baseline, &analysis, &inventory, &capture, saved_at,
             )
@@ -2219,7 +2248,7 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         page: ReviewAnalysisPage,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&page), move |connection| {
             store::publish_review_analysis_stack(connection, &scope, &page)
         })
         .await
@@ -2232,7 +2261,7 @@ impl SqlStore {
         capture: crate::sql::repositories::review_analysis::ReviewComparisonCapture,
         expected_link: Option<RepositoryProviderLinkRecord>,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&capture, &expected_link)), move |connection| {
             store::complete_review_analysis_publication(
                 connection,
                 &scope,
@@ -2345,7 +2374,10 @@ impl SqlStore {
     }
 
     pub async fn set_review_density(&self, request: SetReviewDensityRequest) -> Result<()> {
-        self.write(move |connection| store::set_review_density(connection, &request)).await
+        self.write_sized(payload_bytes_of(&request), move |connection| {
+            store::set_review_density(connection, &request)
+        })
+        .await
     }
 
     pub async fn review_density(
@@ -2360,7 +2392,7 @@ impl SqlStore {
         provider_account_id: String,
         logins: Vec<String>,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&logins), move |connection| {
             store::replace_configured_review_teammates(connection, &provider_account_id, &logins)
         })
         .await
@@ -2380,19 +2412,28 @@ impl SqlStore {
         &self,
         request: SetReviewNodeExpandedRequest,
     ) -> Result<()> {
-        self.write(move |connection| store::set_review_node_expanded(connection, &request)).await
+        self.write_sized(payload_bytes_of(&request), move |connection| {
+            store::set_review_node_expanded(connection, &request)
+        })
+        .await
     }
 
     pub async fn set_review_nodes_expanded(
         &self,
         request: SetReviewNodesExpandedRequest,
     ) -> Result<()> {
-        self.write(move |connection| store::set_review_nodes_expanded(connection, &request)).await
+        self.write_sized(payload_bytes_of(&request), move |connection| {
+            store::set_review_nodes_expanded(connection, &request)
+        })
+        .await
     }
 
     #[cfg(feature = "test-fixtures")]
     pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
-        self.write(move |connection| store::upsert_repository(connection, &record)).await
+        self.write_sized(payload_bytes_of(&record), move |connection| {
+            store::upsert_repository(connection, &record)
+        })
+        .await
     }
 
     pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
@@ -2414,7 +2455,10 @@ impl SqlStore {
     }
 
     pub async fn upsert_worktree(&self, record: WorktreeRecord) -> Result<()> {
-        self.write(move |connection| store::upsert_worktree(connection, &record)).await
+        self.write_sized(payload_bytes_of(&record), move |connection| {
+            store::upsert_worktree(connection, &record)
+        })
+        .await
     }
 
     pub async fn list_worktrees(&self, repository_id: RecordId) -> Result<Vec<WorktreeRecord>> {
@@ -2426,7 +2470,10 @@ impl SqlStore {
     }
 
     pub async fn upsert_provider_account(&self, record: ProviderAccountRecord) -> Result<()> {
-        self.write(move |connection| store::upsert_provider_account(connection, &record)).await
+        self.write_sized(payload_bytes_of(&record), move |connection| {
+            store::upsert_provider_account(connection, &record)
+        })
+        .await
     }
 
     pub async fn list_provider_accounts(&self) -> Result<Vec<ProviderAccountRecord>> {
@@ -2461,7 +2508,10 @@ impl SqlStore {
 
     #[cfg(feature = "test-fixtures")]
     pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
-        self.write(move |connection| store::upsert_provider_repository(connection, &record)).await
+        self.write_sized(payload_bytes_of(&record), move |connection| {
+            store::upsert_provider_repository(connection, &record)
+        })
+        .await
     }
 
     pub async fn list_provider_repositories(
@@ -2542,14 +2592,17 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.write(move |connection| {
-            store::cache_provider_repository(
-                connection,
-                &provider_account_id,
-                &remote_repository_id,
-                &full_path,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&remote_repository_id, &full_path)),
+            move |connection| {
+                store::cache_provider_repository(
+                    connection,
+                    &provider_account_id,
+                    &remote_repository_id,
+                    &full_path,
+                )
+            },
+        )
         .await
     }
 
@@ -2559,14 +2612,17 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.write(move |connection| {
-            store::rename_provider_repository(
-                connection,
-                &provider_account_id,
-                &remote_repository_id,
-                &full_path,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&remote_repository_id, &full_path)),
+            move |connection| {
+                store::rename_provider_repository(
+                    connection,
+                    &provider_account_id,
+                    &remote_repository_id,
+                    &full_path,
+                )
+            },
+        )
         .await
     }
 
@@ -2576,14 +2632,17 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.write(move |connection| {
-            store::supersede_provider_repository_path(
-                connection,
-                &cached,
-                &remote_repository_id,
-                &full_path,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&cached, &remote_repository_id, &full_path)),
+            move |connection| {
+                store::supersede_provider_repository_path(
+                    connection,
+                    &cached,
+                    &remote_repository_id,
+                    &full_path,
+                )
+            },
+        )
         .await
     }
 
@@ -2640,14 +2699,17 @@ impl SqlStore {
         provider_repository: ProviderRepositoryRecord,
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.write(move |connection| {
-            store::persist_repository_provider_link(
-                connection,
-                &repository,
-                &provider_repository,
-                updated_at,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&repository, &provider_repository)),
+            move |connection| {
+                store::persist_repository_provider_link(
+                    connection,
+                    &repository,
+                    &provider_repository,
+                    updated_at,
+                )
+            },
+        )
         .await
     }
 
@@ -2657,14 +2719,17 @@ impl SqlStore {
         provider_repository: ProviderRepositoryRecord,
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.write(move |connection| {
-            store::relink_repository_provider_link(
-                connection,
-                &repository,
-                &provider_repository,
-                updated_at,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&repository, &provider_repository)),
+            move |connection| {
+                store::relink_repository_provider_link(
+                    connection,
+                    &repository,
+                    &provider_repository,
+                    updated_at,
+                )
+            },
+        )
         .await
     }
 
@@ -2675,15 +2740,18 @@ impl SqlStore {
         updated_at: i64,
         expected_link: RepositoryProviderLinkRecord,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.write(move |connection| {
-            store::relink_repository_provider_link_if_current(
-                connection,
-                &repository,
-                &provider_repository,
-                updated_at,
-                &expected_link,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&repository, &provider_repository, &expected_link)),
+            move |connection| {
+                store::relink_repository_provider_link_if_current(
+                    connection,
+                    &repository,
+                    &provider_repository,
+                    updated_at,
+                    &expected_link,
+                )
+            },
+        )
         .await
     }
 
@@ -2719,14 +2787,17 @@ impl SqlStore {
         &self,
         record: PullRequestRecord,
     ) -> Result<HeadReconciliation> {
-        self.write(move |connection| store::upsert_pull_request(connection, &record)).await
+        self.write_sized(payload_bytes_of(&record), move |connection| {
+            store::upsert_pull_request(connection, &record)
+        })
+        .await
     }
 
     pub async fn insert_review_pull_request_if_missing(
         &self,
         record: PullRequestRecord,
     ) -> Result<RecordId> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&record), move |connection| {
             store::insert_review_pull_request_if_missing(connection, &record)
         })
         .await
@@ -2814,7 +2885,10 @@ impl SqlStore {
         draft: ReviewDraftRecord,
         comments: Vec<DraftCommentRecord>,
     ) -> Result<usize> {
-        self.write(move |connection| store::save_review_draft(connection, &draft, &comments)).await
+        self.write_sized(payload_bytes_of(&(&draft, &comments)), move |connection| {
+            store::save_review_draft(connection, &draft, &comments)
+        })
+        .await
     }
 
     pub async fn find_review_draft(&self, id: RecordId) -> Result<Option<ReviewDraftRecord>> {
@@ -2847,7 +2921,10 @@ impl SqlStore {
     }
 
     pub async fn append_draft_comment(&self, comment: DraftCommentRecord) -> Result<AnchorState> {
-        self.write(move |connection| store::append_draft_comment(connection, &comment)).await
+        self.write_sized(payload_bytes_of(&comment), move |connection| {
+            store::append_draft_comment(connection, &comment)
+        })
+        .await
     }
 
     pub async fn list_draft_comments(
@@ -2987,22 +3064,28 @@ impl SqlStore {
         anchor_head_oid: CommitOid,
         relocated_at: i64,
     ) -> Result<bool> {
-        self.write(move |connection| {
-            store::relocate_draft_comment_if_current(
-                connection,
-                &expected_draft,
-                &expected_comment,
-                line_start,
-                line_end,
-                &anchor_head_oid,
-                relocated_at,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&expected_draft, &expected_comment)),
+            move |connection| {
+                store::relocate_draft_comment_if_current(
+                    connection,
+                    &expected_draft,
+                    &expected_comment,
+                    line_start,
+                    line_end,
+                    &anchor_head_oid,
+                    relocated_at,
+                )
+            },
+        )
         .await
     }
 
     pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
-        self.write(move |connection| store::upsert_saved_pr_view(connection, &record)).await
+        self.write_sized(payload_bytes_of(&record), move |connection| {
+            store::upsert_saved_pr_view(connection, &record)
+        })
+        .await
     }
 
     pub async fn upsert_saved_pr_view_for_account(
@@ -3010,7 +3093,7 @@ impl SqlStore {
         account_id: RecordId,
         record: SavedPrViewRecord,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&record), move |connection| {
             store::upsert_saved_pr_view_for_account(connection, &account_id, &record)
         })
         .await
@@ -3027,7 +3110,7 @@ impl SqlStore {
         ordered_ids: Vec<RecordId>,
         updated_at: i64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&ordered_ids), move |connection| {
             store::reorder_saved_pr_views(connection, &account_id, &ordered_ids, updated_at)
         })
         .await
@@ -3101,7 +3184,7 @@ impl SqlStore {
         account: ProviderAccountRecord,
         seeded_at: i64,
     ) -> Result<PresetSeedOutcome> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&account), move |connection| {
             store::seed_default_presets_once(connection, &account, seeded_at)
         })
         .await
@@ -3133,7 +3216,10 @@ impl SqlStore {
         &self,
         page: PullRequestPage,
     ) -> Result<PullRequestPageOutcome> {
-        self.write(move |connection| store::ingest_pull_request_page(connection, &page)).await
+        self.write_sized(payload_bytes_of(&page), move |connection| {
+            store::ingest_pull_request_page(connection, &page)
+        })
+        .await
     }
 
     pub async fn fail_pull_request_refresh(
@@ -3144,7 +3230,7 @@ impl SqlStore {
         failure: PullRequestSyncFailure,
         failed_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&failure), move |connection| {
             store::fail_pull_request_refresh(
                 connection,
                 &scope,
@@ -3168,7 +3254,7 @@ impl SqlStore {
         &self,
         registration: ProviderAccountRegistration,
     ) -> Result<ProviderAccountRecord> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&registration), move |connection| {
             pull_request_cache::register_provider_account(connection, &registration)
         })
         .await
@@ -3178,7 +3264,7 @@ impl SqlStore {
         &self,
         registration: PullRequestCacheRegistration,
     ) -> Result<RegisteredPullRequestCache> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&registration), move |connection| {
             pull_request_cache::register_pull_request_cache(connection, &registration)
         })
         .await
@@ -3189,7 +3275,7 @@ impl SqlStore {
         expected: ProviderAccountRecord,
         replacement: CredentialReference,
     ) -> Result<ProviderAccountRecord> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&expected, &replacement)), move |connection| {
             pull_request_cache::rebind_pull_request_cache_account(
                 connection,
                 &expected,
@@ -3364,7 +3450,7 @@ impl SqlStore {
         items: Vec<PullRequestInboxObservation>,
         observed_at: i64,
     ) -> Result<PullRequestInboxPageOutcome> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&sweep, &items)), move |connection| {
             pull_request_inbox::apply_pull_request_inbox_page(
                 connection,
                 &sweep,
@@ -3381,7 +3467,7 @@ impl SqlStore {
         outcome: PullRequestInboxSweepOutcome,
         finished_at: i64,
     ) -> Result<PullRequestInboxSweepFinish> {
-        self.maintenance(move |connection| {
+        self.maintenance_sized(payload_bytes_of(&(&sweep, &outcome)), move |connection| {
             pull_request_inbox::finish_pull_request_inbox_sweep(
                 connection,
                 &sweep,
@@ -3415,7 +3501,7 @@ impl SqlStore {
         &self,
         record: SavedPrInboxFilterRecord,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&record), move |connection| {
             pull_request_inbox_filters::upsert_saved_pr_inbox_filter(connection, &record)
         })
         .await
@@ -3442,7 +3528,7 @@ impl SqlStore {
         &self,
         record: PrInboxLastUsedFilterRecord,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&record), move |connection| {
             pull_request_inbox_filters::set_pr_inbox_last_used_filter(connection, &record)
         })
         .await
@@ -3454,7 +3540,7 @@ impl SqlStore {
         teams: ViewerTeams,
         refreshed_at: i64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&teams), move |connection| {
             provider_account_teams::replace_provider_account_teams(
                 connection,
                 &provider_account_id,
@@ -3471,7 +3557,7 @@ impl SqlStore {
         teams: ViewerTeams,
         refreshed_at: i64,
     ) -> Result<bool> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&teams), move |connection| {
             provider_account_teams::replace_provider_account_teams_if_newer(
                 connection,
                 &provider_account_id,
@@ -3514,7 +3600,7 @@ impl SqlStore {
         &self,
         record: ConditionalValidatorRecord,
     ) -> Result<usize> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&record), move |connection| {
             conditional_validators::upsert_conditional_validator(connection, &record)
         })
         .await
@@ -3535,7 +3621,7 @@ impl SqlStore {
         account_scope: String,
         request_key: String,
     ) -> Result<usize> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&account_scope, &request_key)), move |connection| {
             conditional_validators::delete_conditional_validator(
                 connection,
                 &account_scope,
@@ -3549,7 +3635,7 @@ impl SqlStore {
         &self,
         account_scope: String,
     ) -> Result<usize> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&account_scope), move |connection| {
             conditional_validators::delete_conditional_validators_for_scope(
                 connection,
                 &account_scope,
@@ -3559,7 +3645,10 @@ impl SqlStore {
     }
 
     pub async fn write_stack(&self, record: StackRecord) -> Result<()> {
-        self.write(move |connection| stack::write_stack(connection, &record)).await
+        self.write_sized(payload_bytes_of(&record), move |connection| {
+            stack::write_stack(connection, &record)
+        })
+        .await
     }
 
     pub async fn write_stack_at_revision(
@@ -3568,7 +3657,7 @@ impl SqlStore {
         import: Option<StackImportRecord>,
         expected_revision: i64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&record, &import)), move |connection| {
             stack::write_stack_at_revision(connection, &record, import.as_ref(), expected_revision)
         })
         .await
@@ -3582,7 +3671,7 @@ impl SqlStore {
         binding: crate::sql::stack_records::StackProviderBindingDetails,
         updated_at: i64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&branch_name, &binding)), move |connection| {
             stack::record_submission_binding(
                 connection,
                 &operation_id,
@@ -3600,8 +3689,10 @@ impl SqlStore {
         record: StackRecord,
         import: Option<StackImportRecord>,
     ) -> Result<bool> {
-        self.write(move |connection| stack::create_stack(connection, &record, import.as_ref()))
-            .await
+        self.write_sized(payload_bytes_of(&(&record, &import)), move |connection| {
+            stack::create_stack(connection, &record, import.as_ref())
+        })
+        .await
     }
 
     pub async fn import_stack(
@@ -3609,7 +3700,10 @@ impl SqlStore {
         stack_record: StackRecord,
         import: StackImportRecord,
     ) -> Result<()> {
-        self.write(move |connection| stack::import_stack(connection, &stack_record, &import)).await
+        self.write_sized(payload_bytes_of(&(&stack_record, &import)), move |connection| {
+            stack::import_stack(connection, &stack_record, &import)
+        })
+        .await
     }
 
     pub async fn replace_stack_if_unchanged(
@@ -3617,7 +3711,7 @@ impl SqlStore {
         expected: StackWithImport,
         replacement: StackRecord,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&(&expected, &replacement)), move |connection| {
             stack::replace_stack_if_unchanged(connection, &expected, &replacement)
         })
         .await
@@ -3631,21 +3725,27 @@ impl SqlStore {
         display_name: String,
         updated_at: i64,
     ) -> Result<StackWithImport> {
-        self.write(move |connection| {
-            stack::rename_stack(
-                connection,
-                &stack_id,
-                &repository_identity,
-                expected_display_name.as_deref(),
-                &display_name,
-                updated_at,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&expected_display_name, &display_name)),
+            move |connection| {
+                stack::rename_stack(
+                    connection,
+                    &stack_id,
+                    &repository_identity,
+                    expected_display_name.as_deref(),
+                    &display_name,
+                    updated_at,
+                )
+            },
+        )
         .await
     }
 
     pub async fn apply_stack_import(&self, application: StackImportApplication) -> Result<()> {
-        self.write(move |connection| stack::apply_stack_import(connection, &application)).await
+        self.write_sized(payload_bytes_of(&application), move |connection| {
+            stack::apply_stack_import(connection, &application)
+        })
+        .await
     }
 
     pub async fn load_stack(
@@ -3682,20 +3782,24 @@ impl SqlStore {
     }
 
     pub async fn delete_stack(&self, id: String, repository_identity: String) -> Result<bool> {
-        self.write(move |connection| stack::delete_stack(connection, &id, &repository_identity))
-            .await
+        self.write_sized(payload_bytes_of(&(&id, &repository_identity)), move |connection| {
+            stack::delete_stack(connection, &id, &repository_identity)
+        })
+        .await
     }
 
     pub async fn begin_stack_operation(&self, record: StackOperationRecord) -> Result<()> {
-        self.write(move |connection| stack_operation::begin_stack_operation(connection, &record))
-            .await
+        self.write_sized(payload_bytes_of(&record), move |connection| {
+            stack_operation::begin_stack_operation(connection, &record)
+        })
+        .await
     }
 
     pub async fn complete_stack_restack(
         &self,
         completion: StackRestackCompletion,
     ) -> Result<StackOperationRecord> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&completion), move |connection| {
             stack_operation::complete_stack_restack(connection, &completion)
         })
         .await
@@ -3723,15 +3827,18 @@ impl SqlStore {
         next_state: StackOperationStateRecord,
         updated_at_unix_ms: i64,
     ) -> Result<StackOperationRecord> {
-        self.write(move |connection| {
-            stack_operation::transition_stack_operation_state(
-                connection,
-                &id,
-                &repository_identity,
-                &next_state,
-                updated_at_unix_ms,
-            )
-        })
+        self.write_sized(
+            payload_bytes_of(&(&repository_identity, &next_state)),
+            move |connection| {
+                stack_operation::transition_stack_operation_state(
+                    connection,
+                    &id,
+                    &repository_identity,
+                    &next_state,
+                    updated_at_unix_ms,
+                )
+            },
+        )
         .await
     }
 
@@ -3784,7 +3891,7 @@ impl SqlStore {
         steps: Vec<StackOperationStepRecord>,
         updated_at_unix_ms: i64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write_sized(payload_bytes_of(&steps), move |connection| {
             stack_operation::append_stack_operation_steps(
                 connection,
                 &operation_id,
@@ -3857,7 +3964,7 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<usize> {
-        self.maintenance(move |connection| {
+        self.maintenance_sized(payload_bytes_of(&repository_identity), move |connection| {
             stack_operation::prune_stack_operation_retention(connection, &repository_identity)
         })
         .await
@@ -3884,10 +3991,18 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
+        self.write_sized(0, work).await
+    }
+
+    pub(crate) async fn write_sized<T, F>(&self, payload_bytes: usize, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
         self.run_batched_writer(
             WriterLane::Interactive,
             std::any::type_name::<F>(),
-            SQL_WRITER_UNSIZED_JOB_BYTES,
+            payload_bytes.saturating_add(captured_environment_bytes(&work)),
             work,
         )
         .await
@@ -3898,10 +4013,18 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
+        self.maintenance_sized(0, work).await
+    }
+
+    pub(crate) async fn maintenance_sized<T, F>(&self, payload_bytes: usize, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
         self.run_batched_writer(
             WriterLane::Maintenance,
             std::any::type_name::<F>(),
-            SQL_WRITER_UNSIZED_JOB_BYTES,
+            payload_bytes.saturating_add(captured_environment_bytes(&work)),
             work,
         )
         .await
@@ -3929,7 +4052,7 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        self.run_writer_blocking(WriterLane::Interactive, SQL_WRITER_UNSIZED_JOB_BYTES, work)
+        self.run_writer_blocking(WriterLane::Interactive, captured_environment_bytes(&work), work)
     }
 
     pub(crate) fn sized_write_blocking<T, F>(&self, payload_bytes: usize, work: F) -> Result<T>
@@ -3967,7 +4090,7 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        self.run_writer_blocking(WriterLane::Maintenance, SQL_WRITER_UNSIZED_JOB_BYTES, work)
+        self.run_writer_blocking(WriterLane::Maintenance, captured_environment_bytes(&work), work)
     }
 
     fn run_writer_blocking<T, F>(

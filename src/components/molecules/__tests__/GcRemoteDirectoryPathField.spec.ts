@@ -373,4 +373,72 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'new-host', path: '/home' }))
   })
+
+  it('ignores a stale probe result once the field changes to a path that is not browsable', async () => {
+    vi.useFakeTimers()
+    let resolveStale: (value: unknown) => void = () => {}
+    mockCommands.listRemoteDirectory.mockImplementationOnce(() => new Promise(resolve => { resolveStale = resolve }))
+    const wrapper = mountField()
+    const input = wrapper.get('input')
+    await input.setValue('/home/ada/project/')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+
+    await input.setValue('sample-workspace')
+    resolveStale({ status: 'error', error: { code: 'remote_directory', message: '/home/ada/project does not exist' } })
+    await vi.advanceTimersByTimeAsync(0)
+    await nextTick()
+
+    expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(wrapper.find('[data-ui="remote-connect.directory-picker"]').exists()).toBe(false)
+  })
+
+  it('cancels a queued probe when the field changes to a path that is not browsable', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountField()
+    const input = wrapper.get('input')
+    await input.setValue('/home/ada/project/')
+    await input.setValue('sample-workspace')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS * 2)
+
+    expect(mockCommands.listRemoteDirectory).not.toHaveBeenCalled()
+  })
+
+  it('ignores a stale probe result once the field changes to another browsable parent', async () => {
+    vi.useFakeTimers()
+    let resolveStale: (value: unknown) => void = () => {}
+    mockCommands.listRemoteDirectory.mockImplementationOnce(() => new Promise(resolve => { resolveStale = resolve }))
+    const wrapper = mountField()
+    const input = wrapper.get('input')
+    await input.setValue('/home/ada/project/')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+
+    await input.setValue('/home/ada/projects/sample-workspace')
+    resolveStale({ status: 'error', error: { code: 'remote_directory', message: '/home/ada/project does not exist' } })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
+  })
+
+  it('withdraws a settled failure when the field changes and names the submitted path in the next one', async () => {
+    vi.useFakeTimers()
+    mockCommands.listRemoteDirectory.mockImplementation(async (request: { path: string }) => ({
+      status: 'error', error: { code: 'remote_directory', message: `${request.path} does not exist on box-96core, or is not a directory.` },
+    }))
+    const wrapper = mountField()
+    const input = wrapper.get('input')
+    await input.setValue('/home/ada/project/')
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    const messages = useMessagesStore()
+    expect(messages.items.filter(item => item.severity === 'error').map(item => item.text))
+      .toEqual(['/home/ada/project does not exist on box-96core, or is not a directory.'])
+
+    await input.setValue('/home/ada/projects/')
+    expect(messages.items.filter(item => item.severity === 'error')).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+
+    expect(messages.items.filter(item => item.severity === 'error').map(item => item.text))
+      .toEqual(['/home/ada/projects does not exist on box-96core, or is not a directory.'])
+  })
 })

@@ -23,7 +23,7 @@ ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
 BASE_FILES = {'kernel', 'kernel.config', 'kernel.required.config', 'rootfs.squashfs', 'manifest.json', 'size-report.json'}
 LAYER_FILES = {'layer.squashfs', 'manifest.json', 'size-report.json'}
 KERNEL_COMMON_OPTIONS = {
-    '64BIT', 'BINFMT_ELF', 'BINFMT_SCRIPT', 'BLK_DEV', 'BLOCK', 'CGROUPS', 'CGROUP_PIDS',
+    '64BIT', 'ADVISE_SYSCALLS', 'BINFMT_ELF', 'BINFMT_SCRIPT', 'BLK_DEV', 'BLOCK', 'CGROUPS', 'CGROUP_PIDS',
     'DEVTMPFS', 'EPOLL', 'EVENTFD', 'EXT4_FS', 'FILE_LOCKING', 'FUSE_FS', 'FUTEX',
     'HW_RANDOM', 'HW_RANDOM_VIRTIO', 'IKCONFIG', 'INET', 'INOTIFY_USER', 'IPC_NS', 'MEMCG',
     'MEMFD_CREATE', 'MISC_FILESYSTEMS', 'MULTIUSER', 'NAMESPACES', 'NET', 'NETDEVICES',

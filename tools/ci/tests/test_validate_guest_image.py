@@ -105,6 +105,23 @@ class GuestImageValidationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'PCI_MSI'):
                     validator.validate(self.image, self.architecture)
 
+    def test_rejects_kernel_without_streaming_bundle_cache_reclamation(self):
+        checked = 0
+        self.assertGreaterEqual(len(validator.ARCHITECTURES), 2)
+        for architecture in validator.ARCHITECTURES:
+            with self.subTest(architecture=architecture):
+                self.architecture = architecture
+                self.write_reports()
+                config = self.image / 'base/kernel.config'
+                content = config.read_text()
+                missing = content.replace('CONFIG_ADVISE_SYSCALLS=y\n', '')
+                self.assertNotEqual(content, missing)
+                config.write_text(missing)
+                with self.assertRaisesRegex(ValueError, 'ADVISE_SYSCALLS'):
+                    validator.validate(self.image, architecture)
+                checked += 1
+        self.assertGreaterEqual(checked, 2)
+
     def test_rejects_missing_layer(self):
         self.layers.pop()
         with self.assertRaisesRegex(ValueError, 'layer set mismatch'):

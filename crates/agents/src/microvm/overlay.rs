@@ -350,7 +350,6 @@ impl ScratchLayer {
         let bytes = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Boot))?.len();
         self.scratch.set_len(0).map_err(|_| failed(MicroVmStage::Boot))?;
         allocate_scratch(&self.scratch, bytes, MicroVmStage::Boot)?;
-        self.scratch.sync_all().map_err(|_| failed(MicroVmStage::Boot))?;
         Ok(())
     }
 
@@ -581,16 +580,45 @@ fn initialize(
     fchmod(&scratch, Mode::from_raw_mode(FILE_MODE as _))
         .map_err(|_| failed(MicroVmStage::Preflight))?;
     allocate_scratch(&scratch, quota.0, MicroVmStage::Preflight)?;
-    scratch.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     directory.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     let creation_metadata = scratch.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;
     Ok((directory, scratch, creation_metadata))
 }
 
 pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
-    if file.metadata().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?.len() != 0 {
-        return Err(refused(stage, MicroVmRefusal::DiskLimit));
+    allocate_scratch_with(file, bytes, stage, reserve_scratch)
+}
+
+fn allocate_scratch_with(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+    reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
+) -> Result<()> {
+    let insufficient = || refused(stage, MicroVmRefusal::DiskLimit);
+    let original = file.metadata().map_err(|_| insufficient())?;
+    if !original.is_file()
+        || original.len() != 0
+        || bytes == 0
+        || bytes > super::backend::MAX_GUEST_DISK_BYTES
+    {
+        return Err(insufficient());
     }
+    reserve(file, bytes, stage)?;
+    ensure_scratch_allocation(file, bytes, stage)
+}
+
+#[cfg(feature = "test-support")]
+pub fn allocate_scratch_with_reservation_for_test(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+    reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
+) -> Result<()> {
+    allocate_scratch_with(file, bytes, stage, reserve)
+}
+
+fn reserve_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         let length =
@@ -607,7 +635,7 @@ pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> 
     #[cfg(not(target_os = "macos"))]
     fallocate(file, FallocateFlags::empty(), 0, bytes)
         .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
-    ensure_scratch_allocation(file, bytes, stage)
+    Ok(())
 }
 
 fn scratch_allocation_complete(file: &File, bytes: u64, stage: MicroVmStage) -> Result<bool> {

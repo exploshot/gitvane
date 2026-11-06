@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AgentBusApiError, getAgentBusMailboxes, listAgentBusHeldDeliveries,

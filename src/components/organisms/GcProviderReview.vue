@@ -4,7 +4,7 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -282,8 +282,9 @@ function updateAction(event: Event): void {
 .review-ci-trends summary { cursor: pointer; color: var(--gc-tx2); font-size: var(--gc-size-12); }
 .review-submit { padding: var(--gc-size-20) var(--gc-size-24); border-top: var(--gc-size-1) solid var(--gc-bd); display: grid; gap: var(--gc-size-12); }
 label { display: grid; gap: var(--gc-size-7); font-size: var(--gc-size-12); }
-textarea, select { background: var(--gc-panel); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-10); color: var(--gc-tx); }
-textarea:focus, select:focus { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
+textarea { background: var(--gc-panel); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-10); color: var(--gc-tx); }
+[role="combobox"] { background: var(--gc-panel); }
+textarea:focus { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 .review-submit-note { color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 .review-submit-actions { display: flex; gap: var(--gc-size-10); justify-content: flex-end; }
 .review-submit > p { font-size: var(--gc-size-12); }

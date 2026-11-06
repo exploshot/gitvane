@@ -492,6 +492,51 @@ fn a_digest_mismatched_bundle_is_incompatible_without_a_protocol_mismatch() {
     assert_eq!(catalog.rejected[0].protocol_mismatch(), None);
 }
 
+fn write_stale_bundle(base: &Path, target: DaemonArtifactTarget, protocol: u16) {
+    let directory = base.join(target.as_str());
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
+    fs::write(directory.join("manifest.json"), stale_protocol_manifest(target, protocol)).unwrap();
+}
+
+#[test]
+fn unavailability_names_every_rejected_target_and_drops_a_disagreeing_protocol_mismatch() {
+    let first = DaemonArtifactTarget::X86_64UnknownLinuxMusl;
+    let second = DaemonArtifactTarget::Aarch64UnknownLinuxMusl;
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    write_stale_bundle(&base, first, REMOTE_PROTOCOL_VERSION + 1);
+    write_stale_bundle(&base, second, REMOTE_PROTOCOL_VERSION + 2);
+    let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[first, second]);
+    assert_eq!(catalog.rejected.len(), 2);
+    assert!(matches!(
+        daemon_artifact_unavailability(&catalog.rejected),
+        Error::RemoteDaemonArtifactIncompatible { target, protocol_mismatch: None }
+            if target == format!("{}, {}", first.as_str(), second.as_str())
+    ));
+}
+
+#[test]
+fn unavailability_keeps_a_protocol_mismatch_every_rejected_target_shares() {
+    let first = DaemonArtifactTarget::X86_64UnknownLinuxMusl;
+    let second = DaemonArtifactTarget::Aarch64UnknownLinuxMusl;
+    let stale_protocol = REMOTE_PROTOCOL_VERSION + 1;
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    write_stale_bundle(&base, first, stale_protocol);
+    write_stale_bundle(&base, second, stale_protocol);
+    let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[first, second]);
+    assert_eq!(catalog.rejected.len(), 2);
+    let expected_mismatch =
+        DaemonArtifactProtocolMismatch { found: stale_protocol, expected: REMOTE_PROTOCOL_VERSION };
+    assert!(matches!(
+        daemon_artifact_unavailability(&catalog.rejected),
+        Error::RemoteDaemonArtifactIncompatible { target, protocol_mismatch }
+            if target == format!("{}, {}", first.as_str(), second.as_str())
+                && protocol_mismatch == Some(expected_mismatch)
+    ));
+}
+
 fn partial_catalog(
     base: &Path,
 ) -> (DaemonArtifactTarget, DaemonArtifactTarget, providers_remote::DaemonArtifactCatalog) {

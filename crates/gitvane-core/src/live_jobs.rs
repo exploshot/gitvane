@@ -631,11 +631,12 @@ pub fn worker_failure(error: RemoteWorkerFailure) -> Error {
 }
 
 pub fn connection_failure(error: shared_errors::RemoteConnectError) -> Error {
-    match error {
+    let message = error.to_string();
+    match error.into_undiagnosed() {
         shared_errors::RemoteConnectError::Protocol(source) => source,
         other => {
             let (code, class) = other.typed_code_class();
-            Error::RemoteCall { code, class, message: other.to_string() }
+            Error::RemoteCall { code, class, message }
         }
     }
 }

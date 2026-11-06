@@ -443,7 +443,7 @@ fn maximum_identifier_lengths_produce_bounded_catalog_and_endpoint_events() {
 fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanup_text() {
     use RemoteConnectFailureCode as Code;
     const SENTINEL: &str = "SECRET-SENTINEL-provider-output-and-token";
-    const BASE_FAILURE_FIELDS: usize = 6;
+    const BASE_FAILURE_FIELDS: usize = 9;
     const PROTOCOL_VERSION_FIELDS: usize = 2;
     fn source() -> std::io::Error {
         std::io::Error::other(SENTINEL)
@@ -615,6 +615,9 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             assert!(value["cleanupCode"].is_null());
         }
         assert!(value["stagingPath"].is_null());
+        assert!(value["host"].is_null());
+        assert!(value["elapsedMs"].is_null());
+        assert!(value["budgetMs"].is_null());
         public_values.push(value);
         assert!(!format!("{public:?}").contains(SENTINEL));
     }
@@ -702,6 +705,7 @@ fn public_failure_phases_preserve_only_approved_enum_metadata() {
         (RemoteConnectPhase::Upload, RemoteConnectFailurePhase::Upload),
         (RemoteConnectPhase::Preparation, RemoteConnectFailurePhase::Preparation),
         (RemoteConnectPhase::Launch, RemoteConnectFailurePhase::Launch),
+        (RemoteConnectPhase::Tunnel, RemoteConnectFailurePhase::Tunnel),
         (RemoteConnectPhase::Authentication, RemoteConnectFailurePhase::Authentication),
         (RemoteConnectPhase::Catalog, RemoteConnectFailurePhase::Catalog),
         (RemoteConnectPhase::Shutdown, RemoteConnectFailurePhase::Shutdown),
@@ -713,6 +717,76 @@ fn public_failure_phases_preserve_only_approved_enum_metadata() {
         projected.push(public);
     }
     assert!(!projected.is_empty());
+}
+
+#[test]
+fn diagnosed_failures_carry_host_elapsed_and_budget_through_every_wrapper() {
+    use RemoteConnectFailureCode as Code;
+    use RemoteConnectFailurePhase as PublicPhase;
+    const HOST: &str = "build-host";
+    const ELAPSED_MS: u64 = 30_017;
+    const BUDGET_MS: u64 = 30_000;
+    let diagnostics =
+        |budget: Option<std::time::Duration>| shared_errors::RemoteConnectDiagnostics {
+            host: HOST.to_owned(),
+            elapsed: std::time::Duration::from_millis(ELAPSED_MS),
+            budget,
+        };
+    let budget = Some(std::time::Duration::from_millis(BUDGET_MS));
+    let cases = [
+        (
+            RemoteConnectError::Timeout { phase: RemoteConnectPhase::Tunnel }
+                .diagnosed(diagnostics(budget)),
+            Code::TimedOut,
+            PublicPhase::Tunnel,
+            budget,
+        ),
+        (
+            RemoteConnectError::Tunnel(shared_errors::SshTunnelError::StartTimeout)
+                .diagnosed(diagnostics(budget)),
+            Code::TimedOut,
+            PublicPhase::Tunnel,
+            budget,
+        ),
+        (
+            RemoteConnectError::Timeout { phase: RemoteConnectPhase::Capability }
+                .diagnosed(diagnostics(None)),
+            Code::TimedOut,
+            PublicPhase::Capability,
+            None,
+        ),
+        (
+            RemoteConnectError::CleanupFailed {
+                primary: Box::new(
+                    RemoteConnectError::Timeout { phase: RemoteConnectPhase::Authentication }
+                        .diagnosed(diagnostics(budget)),
+                ),
+                cleanup: Box::new(RemoteConnectError::StagingCleanup {
+                    path: "/home/fixture/.gitvane-stage-abc".to_owned(),
+                    source: Box::new(RemoteConnectError::Timeout {
+                        phase: RemoteConnectPhase::Shutdown,
+                    }),
+                }),
+            },
+            Code::TimedOut,
+            PublicPhase::Authentication,
+            budget,
+        ),
+    ];
+    assert_eq!(cases.len(), 4);
+    for (error, code, phase, expected_budget) in cases {
+        assert!(error.is_timeout());
+        let failure = RemoteConnectFailure::from_error(&error);
+        assert_eq!(failure.code(), code);
+        assert_eq!(failure.phase(), Some(phase));
+        assert_eq!(failure.host(), Some(HOST));
+        assert_eq!(failure.elapsed_ms(), Some(ELAPSED_MS));
+        assert_eq!(failure.budget_ms(), expected_budget.map(|_| BUDGET_MS));
+        let wire = serde_json::to_value(&failure).unwrap();
+        assert_eq!(wire["host"], HOST);
+        assert_eq!(wire["elapsedMs"], ELAPSED_MS);
+        assert_eq!(wire["schemaVersion"], REMOTE_CONNECT_FAILURE_SCHEMA_VERSION);
+    }
 }
 
 #[test]

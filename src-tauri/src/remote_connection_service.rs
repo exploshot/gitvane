@@ -212,7 +212,10 @@ impl Attempt {
         let result = worker.await;
         *retained = None;
         match result.map_err(|_| RemoteConnectError::SupervisorStopped)? {
-            Ok(()) | Err(RemoteConnectError::Cancelled) => Ok(()),
+            Ok(()) => Ok(()),
+            Err(error) if matches!(error.without_diagnostics(), RemoteConnectError::Cancelled) => {
+                Ok(())
+            }
             Err(error) => Err(error),
         }
     }
@@ -958,7 +961,7 @@ async fn observe_close(scope: &WindowScope) -> ConnectResult<()> {
 
 fn reconnectable(error: &RemoteConnectError) -> bool {
     matches!(
-        error,
+        error.without_diagnostics(),
         RemoteConnectError::Io { .. }
             | RemoteConnectError::Timeout { .. }
             | RemoteConnectError::Exited { .. }
@@ -966,12 +969,12 @@ fn reconnectable(error: &RemoteConnectError) -> bool {
 }
 
 fn observed_launcher_exit(error: &RemoteConnectError) -> bool {
-    match error {
+    match error.without_diagnostics() {
         RemoteConnectError::LauncherExited => true,
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             observed_launcher_exit(primary)
                 && matches!(
-                    cleanup.as_ref(),
+                    cleanup.without_diagnostics(),
                     RemoteConnectError::Exited {
                         phase: shared_errors::RemoteConnectPhase::Launch,
                         ..

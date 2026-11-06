@@ -68,6 +68,7 @@ pub use remote_consent::{
 };
 
 mod ssh_connect;
+mod ssh_connect_trace;
 pub use ssh_connect::{
     OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig, bounded_shutdown_retry,
     connect_owned_remote, connect_owned_remote_with_resources,

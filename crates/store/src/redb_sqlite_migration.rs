@@ -162,7 +162,7 @@ pub fn migrate_legacy_durable_state(
             }
             Ok::<(), shared_errors::Error>(())
         });
-        let imported = store.write_blocking(move |connection| {
+        let imported = store.exclusive_write_blocking(move |connection| {
             import_legacy_rows(connection, &source_path, receiver)
         });
         let produced = producer

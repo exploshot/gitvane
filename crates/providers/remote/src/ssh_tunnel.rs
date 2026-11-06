@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 
 use crate::ssh_invocation::{add_liveness_options, add_pinned_host, add_port};
 
-const TUNNEL_FAILURE_PHASE: RemoteConnectPhase = RemoteConnectPhase::Authentication;
+const TUNNEL_FAILURE_PHASE: RemoteConnectPhase = RemoteConnectPhase::Tunnel;
 const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 const REAP_LIMIT: Duration = Duration::from_secs(4);

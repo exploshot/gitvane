@@ -103,8 +103,12 @@ use crate::sql::types::{
     StoredProviderKind, StoredStackStepState,
 };
 use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
+use writer_batch::{WriterJob, WriterQueue, batched_job};
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
+pub const SQL_WRITER_BATCH_JOB_LIMIT: usize = 32;
+pub const SQL_WRITER_BATCH_BYTE_LIMIT: usize = 1024 * 1024;
+const SQL_WRITER_UNSIZED_JOB_BYTES: usize = 1024;
 const SQL_READ_QUEUE_CAPACITY: u32 = 256;
 const SQL_MAINTENANCE_QUEUE_CAPACITY: u32 = 64;
 const SQL_READER_THREAD_NAME: &str = "ngg-sql-reader";
@@ -122,6 +126,10 @@ const CONNECTION_POISONED: &str = "sql store connection was not reopened after a
 pub const READER_SLOT_POISONED: &str = "sql store reader slot lock is poisoned";
 #[cfg(feature = "test-support")]
 const HOLD_LANE_OPERATION: &str = "sql_store_hold_lane";
+#[cfg(feature = "test-support")]
+const OUTPUT_FRAME_PROBE_OPERATION: &str = "sql_store_output_frame_probe";
+#[cfg(feature = "test-support")]
+const OUTPUT_FRAME_PROBE_KEY: &str = "output_frame_probe";
 pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
 const RESTORE_OPERATION: &str = "sql_store_restore";
 const RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION: &str =
@@ -139,6 +147,8 @@ const PEER_MIGRATION_RANDOM_BYTES: usize = 16;
 const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
 const RECOVERY_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
+const _: () = assert!(SQL_WRITER_BATCH_JOB_LIMIT > 2);
+const _: () = assert!(SQL_WRITER_BATCH_BYTE_LIMIT > SQL_WRITER_UNSIZED_JOB_BYTES);
 const _: () = assert!(SQL_READ_QUEUE_CAPACITY > 0);
 const _: () = assert!(SQL_MAINTENANCE_QUEUE_CAPACITY > 0);
 const _: () = assert!(SQL_READER_POOL_SIZE > 0);
@@ -161,6 +171,8 @@ impl WriterLane {
     }
 }
 
+mod writer_batch;
+
 type ReaderSlot = Mutex<Option<SqliteConnection>>;
 
 struct PoolLifecycle {
@@ -170,6 +182,8 @@ struct PoolLifecycle {
     query_counter: Mutex<Option<Arc<AtomicU64>>>,
     #[cfg(feature = "test-support")]
     completion_sequence: AtomicU64,
+    #[cfg(feature = "test-support")]
+    grouped_writer_transactions: AtomicU64,
 }
 
 impl PoolLifecycle {
@@ -181,7 +195,14 @@ impl PoolLifecycle {
             query_counter: Mutex::new(None),
             #[cfg(feature = "test-support")]
             completion_sequence: AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
+            grouped_writer_transactions: AtomicU64::new(0),
         }
+    }
+
+    fn record_grouped_writer_transaction(&self) {
+        #[cfg(feature = "test-support")]
+        self.grouped_writer_transactions.fetch_add(1, Ordering::SeqCst);
     }
 
     fn quiesce_readers(&self) -> ReaderQuiescence<'_> {
@@ -354,7 +375,7 @@ thread_local! {
 
 pub struct SqlStore {
     path: PathBuf,
-    writer_lanes: Arc<LaneQueue<Job, WRITER_LANE_COUNT>>,
+    writer_lanes: Arc<WriterQueue>,
     read_lane: Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
     worker: Option<std::thread::JoinHandle<()>>,
     readers: Vec<std::thread::JoinHandle<()>>,
@@ -970,7 +991,9 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                             drop(responder.send(result));
                             drop(lock);
                         });
-                        match writer_lanes.push(WriterLane::Interactive as usize, job) {
+                        match writer_lanes
+                            .push(WriterLane::Interactive as usize, WriterJob::Exclusive(job))
+                        {
                             Ok(()) => {}
                             Err(LaneRefusal::Saturated { .. }) => {
                                 std::thread::sleep(RECOVERY_RETRY_INTERVAL);
@@ -1161,16 +1184,14 @@ fn start_store(
 }
 
 fn spawn_worker(
-    writer_lanes: Arc<LaneQueue<Job, WRITER_LANE_COUNT>>,
+    writer_lanes: Arc<WriterQueue>,
     mut state: WorkerState,
 ) -> Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name(SQL_WORKER_THREAD_NAME.to_string())
         .spawn(move || {
             ON_SQL_WORKER.set(true);
-            while let Some(job) = writer_lanes.pop() {
-                job(&mut state);
-            }
+            writer_batch::run_writer_loop(&writer_lanes, &mut state);
         })
         .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
 }
@@ -1825,6 +1846,36 @@ impl SqlStore {
                 &resolved_tree_oid,
             )
         })
+        .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn grouped_writer_transactions(&self) -> u64 {
+        self.lifecycle.grouped_writer_transactions.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn write_output_frame_probe(&self, frame: Vec<u8>) -> Result<()> {
+        self.run_batched_writer(
+            WriterLane::Maintenance,
+            OUTPUT_FRAME_PROBE_OPERATION,
+            frame.len(),
+            move |connection| {
+                crate::sql::error::write_transaction(
+                    connection,
+                    OUTPUT_FRAME_PROBE_OPERATION,
+                    SQL_DATABASE_SUBJECT,
+                    |connection| {
+                        durable_records::put(
+                            connection,
+                            crate::sql::tables::DURABLE_WORKSPACE_SESSION_TABLE,
+                            OUTPUT_FRAME_PROBE_KEY,
+                            &frame,
+                        )
+                    },
+                )
+            },
+        )
         .await
     }
 
@@ -3774,9 +3825,12 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), move |state| {
-            work(state.connection()?)
-        })
+        self.run_batched_writer(
+            WriterLane::Interactive,
+            std::any::type_name::<F>(),
+            SQL_WRITER_UNSIZED_JOB_BYTES,
+            work,
+        )
         .await
     }
 
@@ -3785,9 +3839,12 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        self.run_writer(WriterLane::Maintenance, std::any::type_name::<F>(), move |state| {
-            work(state.connection()?)
-        })
+        self.run_batched_writer(
+            WriterLane::Maintenance,
+            std::any::type_name::<F>(),
+            SQL_WRITER_UNSIZED_JOB_BYTES,
+            work,
+        )
         .await
     }
 
@@ -3813,18 +3870,18 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        self.run_writer_blocking(WriterLane::Interactive, work)
+        self.run_writer_blocking(WriterLane::Interactive, SQL_WRITER_UNSIZED_JOB_BYTES, work)
     }
 
-    pub(crate) fn maintenance_blocking<T, F>(&self, work: F) -> Result<T>
+    pub(crate) fn sized_write_blocking<T, F>(&self, payload_bytes: usize, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        self.run_writer_blocking(WriterLane::Maintenance, work)
+        self.run_writer_blocking(WriterLane::Interactive, payload_bytes, work)
     }
 
-    fn run_writer_blocking<T, F>(&self, lane: WriterLane, work: F) -> Result<T>
+    pub(crate) fn exclusive_write_blocking<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
@@ -3832,15 +3889,50 @@ impl SqlStore {
         forbid_worker_reentry()?;
         let (responder, response) = std::sync::mpsc::sync_channel(1);
         let budget_log = Arc::clone(&self.job_budget_log);
+        let lane = WriterLane::Interactive;
         self.dispatch_write(
             lane,
-            Box::new(move |state| {
+            WriterJob::Exclusive(Box::new(move |state| {
                 let outcome =
                     budget_log.measure(lane.job_kind(), std::any::type_name::<F>(), || {
                         contain_job_panic(|| work(state.connection()?))
                     });
                 drop(responder.send(outcome));
-            }),
+            })),
+        )?;
+        Self::receive_blocking(&response)
+    }
+
+    pub(crate) fn maintenance_blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        self.run_writer_blocking(WriterLane::Maintenance, SQL_WRITER_UNSIZED_JOB_BYTES, work)
+    }
+
+    fn run_writer_blocking<T, F>(
+        &self,
+        lane: WriterLane,
+        payload_bytes: usize,
+        work: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        forbid_worker_reentry()?;
+        let (responder, response) = std::sync::mpsc::sync_channel(1);
+        self.dispatch_write(
+            lane,
+            batched_job(
+                lane.job_kind(),
+                std::any::type_name::<F>(),
+                payload_bytes,
+                Arc::clone(&self.job_budget_log),
+                work,
+                move |outcome| drop(responder.send(outcome)),
+            ),
         )?;
         Self::receive_blocking(&response)
     }
@@ -3859,6 +3951,32 @@ impl SqlStore {
         self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), work).await
     }
 
+    async fn run_batched_writer<T, F>(
+        &self,
+        lane: WriterLane,
+        operation: &'static str,
+        payload_bytes: usize,
+        work: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        let (responder, response) = oneshot::channel::<Result<T>>();
+        self.dispatch_write(
+            lane,
+            batched_job(
+                lane.job_kind(),
+                operation,
+                payload_bytes,
+                Arc::clone(&self.job_budget_log),
+                work,
+                move |outcome| drop(responder.send(outcome)),
+            ),
+        )?;
+        Self::await_response(response).await
+    }
+
     async fn run_writer<T, F>(
         &self,
         lane: WriterLane,
@@ -3873,11 +3991,11 @@ impl SqlStore {
         let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_write(
             lane,
-            Box::new(move |state| {
+            WriterJob::Exclusive(Box::new(move |state| {
                 let outcome = budget_log
                     .measure(lane.job_kind(), operation, || contain_job_panic(|| work(state)));
                 drop(responder.send(outcome));
-            }),
+            })),
         )?;
         Self::await_response(response).await
     }
@@ -3893,7 +4011,7 @@ impl SqlStore {
         }
     }
 
-    fn dispatch_write(&self, lane: WriterLane, job: Job) -> Result<()> {
+    fn dispatch_write(&self, lane: WriterLane, job: WriterJob) -> Result<()> {
         self.count_round_trip();
         self.writer_lanes.push(lane as usize, job).map_err(|refusal| self.refused(refusal))
     }

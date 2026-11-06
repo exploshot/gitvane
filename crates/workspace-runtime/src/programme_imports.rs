@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::programme::{
     ProgrammeAnalysis, ProgrammeCiStatus, ProgrammeDependency, ProgrammeDependencyKind,
-    ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeRepositoryState,
-    ProgrammeSize, ProgrammeSnapshot, ProviderPrIdentity,
+    ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeRepository,
+    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot, ProviderPrIdentity,
 };
 use store::{
     LocalDirectoryPath, PullRequestState, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
@@ -75,18 +75,46 @@ fn included(snapshot: &ProgrammeSnapshot, identity: &ProviderPrIdentity) -> bool
     snapshot.prs.iter().any(|pr| matches!(&pr.source, ProgrammePrSource::Provider { identity: existing } if existing == identity))
 }
 
-async fn repository_state(store: &SqlStore, id: &RecordId) -> Result<ProgrammeRepositoryState> {
-    let Some(repository) = store.find_repository(id.clone()).await? else {
-        return Ok(ProgrammeRepositoryState::NotOpenedLocally);
+async fn linked_full_path(store: &SqlStore, local_id: &RecordId) -> Result<Option<String>> {
+    let Some(link) =
+        store.find_repository_provider_link_by_local_repository(local_id.clone()).await?
+    else {
+        return Ok(None);
     };
-    Ok(
-        match git_engine::git_directory_unavailable_reason(Path::new(
-            repository.canonical_git_dir.as_str(),
-        )) {
-            Some(reason) => ProgrammeRepositoryState::Unavailable { reason },
-            None => ProgrammeRepositoryState::Available,
-        },
-    )
+    Ok(store
+        .find_provider_repository(link.provider_repository_id)
+        .await?
+        .map(|provider_repository| provider_repository.full_path))
+}
+
+async fn repository_binding(
+    store: &SqlStore,
+    id: &RecordId,
+    provider_full_path: Option<&str>,
+) -> Result<(ProgrammeRepository, ProgrammeRepositoryState)> {
+    let record = store.find_repository(id.clone()).await?;
+    let git_directory = record.as_ref().map(|record| record.canonical_git_dir.as_str());
+    let linked = match (provider_full_path, git_directory) {
+        (None, Some(_)) => linked_full_path(store, id).await?,
+        _ => None,
+    };
+    let repository = match (provider_full_path.or(linked.as_deref()), git_directory) {
+        (Some(full_path), git_directory) => {
+            ProgrammeRepository::from_full_path(full_path, git_directory)?
+        }
+        (None, Some(git_directory)) => ProgrammeRepository::from_git_directory(git_directory)?,
+        (None, None) => return Err(refused(ProgrammeRejection::RepositoryUnavailable)),
+    };
+    let state = match git_directory {
+        None => ProgrammeRepositoryState::NotOpenedLocally,
+        Some(git_directory) => {
+            match git_engine::git_directory_unavailable_reason(Path::new(git_directory)) {
+                Some(reason) => ProgrammeRepositoryState::Unavailable { reason },
+                None => ProgrammeRepositoryState::Available,
+            }
+        }
+    };
+    Ok((repository, state))
 }
 
 async fn provider_candidate(
@@ -107,6 +135,8 @@ async fn provider_candidate(
         repository_remote_id: repository.remote_repository_id.clone(),
         remote_pull_request_id: pr.remote_pull_request_id.clone(),
     };
+    let (programme_repository, repository_state) =
+        repository_binding(store, &repository_id, Some(&repository.full_path)).await?;
     Ok(ProgrammePr {
         id: stable_id(&[
             &snapshot.programme.id,
@@ -117,7 +147,8 @@ async fn provider_candidate(
         programme_id: snapshot.programme.id.clone(),
         key: format!("{}#{}", repository.full_path, pr.number),
         source: ProgrammePrSource::Provider { identity },
-        repository_state: repository_state(store, &repository_id).await?,
+        repository: programme_repository,
+        repository_state,
         repository_id: repository_id.as_str().to_owned(),
         group_id: group_id(snapshot),
         title: pr.title.clone(),
@@ -145,7 +176,9 @@ async fn rebind_linked_repository(
     }
     match store.find_repository_provider_link_by_provider_repository(repository.id.clone()).await? {
         Some(link) => {
-            pr.repository_state = repository_state(store, &link.local_repository_id).await?;
+            (pr.repository, pr.repository_state) =
+                repository_binding(store, &link.local_repository_id, Some(&repository.full_path))
+                    .await?;
             let linked = link.local_repository_id.as_str().to_owned();
             if !repository_ids.contains(&linked) {
                 repository_ids.push(linked.clone());
@@ -153,6 +186,7 @@ async fn rebind_linked_repository(
             Ok(Some(std::mem::replace(&mut pr.repository_id, linked)))
         }
         None => {
+            pr.repository = ProgrammeRepository::from_full_path(&repository.full_path, None)?;
             pr.repository_state = PROVIDER_PR_UNAVAILABLE;
             Ok(None)
         }
@@ -322,6 +356,7 @@ pub async fn create_from_stack(
         .await?
         .ok_or_else(|| refused(ProgrammeRejection::NotFound))?;
     stack.validated()?;
+    let (programme_repository, _) = repository_binding(store, &repository.id, None).await?;
     let mut snapshot = new_snapshot(title, now_ms)?;
     snapshot.programme.repository_ids.push(repository.id.as_str().to_owned());
     ensure_group(&mut snapshot);
@@ -421,6 +456,7 @@ pub async fn create_from_stack(
             key: node.branch_name.clone(),
             source,
             repository_id: repository.id.as_str().to_owned(),
+            repository: programme_repository.clone(),
             repository_state: ProgrammeRepositoryState::Available,
             group_id: group_id(&snapshot),
             title: node.branch_name.clone(),

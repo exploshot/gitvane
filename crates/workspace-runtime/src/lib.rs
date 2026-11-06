@@ -63,6 +63,7 @@ pub mod remote_watch;
 pub mod repository_command_options;
 pub mod repository_lease_admin;
 pub mod repository_leases;
+pub mod repository_registry;
 pub mod repository_scope;
 pub mod repository_settings;
 pub mod repository_watch;

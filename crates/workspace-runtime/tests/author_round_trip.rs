@@ -32,7 +32,8 @@ use shared_types::local_agent_review::{
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::programme::{
     Programme, ProgrammeCiStatus, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot,
+    ProgrammePrStatus, ProgrammeRepository, ProgrammeRepositoryState, ProgrammeSize,
+    ProgrammeSnapshot,
 };
 use shared_types::{
     DiffSide, LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus,
@@ -1717,6 +1718,7 @@ async fn prepare_programme_package(
                 ProgrammePrSource::Local { branch_ref: target_branch.to_owned() }
             },
             repository_id: PROGRAMME_REPOSITORY_ID.to_owned(),
+            repository: ProgrammeRepository::unresolved(PROGRAMME_REPOSITORY_ID),
             repository_state: ProgrammeRepositoryState::Available,
             group_id: PROGRAMME_GROUP_ID.to_owned(),
             title: TITLE.to_owned(),

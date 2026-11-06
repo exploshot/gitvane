@@ -1,12 +1,15 @@
 use crate::flow_remote::{FlowOperation, FlowResult};
 use crate::guest_layers::GuestLayerStatus;
+use crate::repository_registry::RegisteredRepository;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_connect::RemoteConnectIntent;
-use shared_types::remote_protocol::{RemoteCloneJobId, RemoteGrantId, RpcMethod, RpcOperation};
+use shared_types::remote_protocol::{
+    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcMethod, RpcOperation,
+};
 use shared_types::remote_workers::WorkerOutputFrame;
 use shared_types::user_guest_layer::{UserLayerBuildRequest, UserLayerStatus};
 use std::collections::VecDeque;
@@ -93,6 +96,7 @@ pub enum LiveOperation {
     UserLayerActivate { name: String },
     UserLayerRemove { name: String },
     Flow { grant_id: RemoteGrantId, repository_path: String, operation: FlowOperation },
+    RegisterRepository { label: ProtocolText, repository_path: String },
 }
 
 impl RpcOperation for LiveOperation {
@@ -117,7 +121,8 @@ impl RpcOperation for LiveOperation {
             | Self::LayerPrune
             | Self::UserLayerBuild { .. }
             | Self::UserLayerActivate { .. }
-            | Self::UserLayerRemove { .. } => true,
+            | Self::UserLayerRemove { .. }
+            | Self::RegisterRepository { .. } => true,
         }
     }
 }
@@ -167,6 +172,7 @@ pub enum LiveResult {
     UserLayerActivated(UserLayerStatus),
     UserLayerRemoved,
     Flow(Box<FlowResult>),
+    RepositoryRegistered(RegisteredRepository),
 }
 
 impl LiveResult {
@@ -197,6 +203,7 @@ impl LiveResult {
                 | (Self::UserLayerBuilt(_), LiveOperation::UserLayerBuild { .. })
                 | (Self::UserLayerActivated(_), LiveOperation::UserLayerActivate { .. })
                 | (Self::UserLayerRemoved, LiveOperation::UserLayerRemove { .. })
+                | (Self::RepositoryRegistered(_), LiveOperation::RegisterRepository { .. })
         )
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -219,6 +219,13 @@ impl Connections {
     fn admit_repository(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<()> {
         self.read_binding(owner, endpoint).map(|_| ())
     }
+    fn live_endpoints(&self, owner: &RemoteWindow) -> HashSet<String> {
+        self.endpoints
+            .keys()
+            .filter(|endpoint| self.bound(owner, endpoint).is_ok())
+            .cloned()
+            .collect()
+    }
     fn read_binding(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
         if let EndpointGrant::Current(binding) = self.grant(owner, endpoint)
             && !binding.session.published.load(Ordering::Acquire)
@@ -335,6 +342,12 @@ impl Drop for RemotePublication {
 }
 
 impl RemoteConnections {
+    pub(crate) fn live_endpoints(
+        &self,
+        owner: &RemoteWindow,
+    ) -> shared_errors::Result<HashSet<String>> {
+        Ok(self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.live_endpoints(owner))
+    }
     pub(crate) fn admit_repository(
         &self,
         owner: &RemoteWindow,

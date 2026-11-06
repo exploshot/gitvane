@@ -41,6 +41,7 @@ export const REPOSITORY_UNAVAILABLE_REASON_COPY = {
   permissionDenied: 'Permission to open the repository was denied.',
   identityChanged: 'Repository changed at this path. Reopen it to grant access.',
   remoteSessionExpired: 'The remote session ended. Reconnect to identify this repository.',
+  remoteHostUnreachable: 'The remote host cannot be reached. Reconnect to resume.',
 } as const
 
 export function isRepositoryChangeToken(value: unknown): value is string {

@@ -603,6 +603,14 @@ impl RemoteConnectionService {
         Ok(())
     }
 
+    pub fn live_endpoints(
+        &self,
+        window: &RegisteredRemoteWindow,
+    ) -> shared_errors::Result<HashSet<String>> {
+        self.authorize(window)?;
+        self.0.registry.live_endpoints(&window.0.owner)
+    }
+
     pub async fn request(
         &self,
         window: &RegisteredRemoteWindow,

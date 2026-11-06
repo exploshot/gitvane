@@ -30,6 +30,7 @@ LINUX_PROC_GROUP_FIELD = 2
 LINUX_PROC_PARENT_FIELD = 1
 LINUX_PROC_STATE_FIELD = 0
 DEAD_PROCESS_STATES = ('Z', 'X')
+UNREADABLE_PROBE_ATTEMPTS = 3
 
 
 @dataclass(frozen=True, order=True)
@@ -48,10 +49,10 @@ class HostProcessOrphans(RuntimeError):
         super().__init__(f'E2E host process orphans: {", ".join(details)}')
 
 
-class UnreadableChildProcess(RuntimeError):
+class UnreadableRunnerProcess(RuntimeError):
     def __init__(self, pid):
         self.pid = pid
-        super().__init__(f'Cannot audit E2E child PID {pid}')
+        super().__init__(f'Cannot audit live E2E process PID {pid}')
 
 
 class Termination:
@@ -176,6 +177,33 @@ def group_has_live_members(pgid):
                if len(parts := line.split()) == 2)
 
 
+def linux_stat_fields(entry):
+    return (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+
+
+def read_linux_runner_identity(entry, assignment):
+    pid = int(entry.name)
+    for _ in range(UNREADABLE_PROBE_ATTEMPTS):
+        before = linux_stat_fields(entry)
+        if before[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
+            return None
+        try:
+            environment = (entry / 'environ').read_bytes()
+        except PermissionError as error:
+            after = linux_stat_fields(entry)
+            if before[LINUX_PROC_START_FIELD] != after[LINUX_PROC_START_FIELD]:
+                continue
+            if after[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
+                return None
+            raise UnreadableRunnerProcess(pid) from error
+        if assignment in environment.split(b'\0'):
+            after = linux_stat_fields(entry)
+            if before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]:
+                return ProcessIdentity(pid, after[LINUX_PROC_START_FIELD].decode())
+        return None
+    raise UnreadableRunnerProcess(pid)
+
+
 def scan_runner_processes(token):
     own_pid = os.getpid()
     if sys.platform.startswith('linux'):
@@ -190,25 +218,11 @@ def scan_runner_processes(token):
             try:
                 if entry.stat().st_uid != os.getuid():
                     continue
-                before = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                if before[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
-                    continue
-                try:
-                    environment = (entry / 'environ').read_bytes()
-                except PermissionError as error:
-                    if int(before[LINUX_PROC_PARENT_FIELD]) == own_pid:
-                        after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                        if (before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]
-                                and after[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES):
-                            continue
-                        raise UnreadableChildProcess(pid) from error
-                    continue
-                if assignment in environment.split(b'\0'):
-                    after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                    if before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]:
-                        offenders.append(ProcessIdentity(pid, after[LINUX_PROC_START_FIELD].decode()))
+                identity = read_linux_runner_identity(entry, assignment)
             except (FileNotFoundError, ProcessLookupError):
                 continue
+            if identity is not None:
+                offenders.append(identity)
         return sorted(offenders)
     if sys.platform == 'darwin':
         environment = dict(os.environ)
@@ -273,7 +287,7 @@ def wait_for_owned_process(identity, token, deadline):
     while True:
         try:
             owned = process_is_owned(identity, token)
-        except UnreadableChildProcess as error:
+        except UnreadableRunnerProcess as error:
             if error.pid != identity.pid:
                 raise
             try:

@@ -10,6 +10,11 @@ use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::{RebaseAction, RebasePause, RebasePlan};
 
+const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
+const REFLOG_MESSAGE_FIELD: &str = "reflog_message";
+const SOURCE_BRANCH_FIELD: &str = "source_branch";
+const LEGACY_REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
+const REBASE_FINISH_REFLOG: &str = "rebase (finish): apply sequencer result";
 const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Test Author";
@@ -375,6 +380,58 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
         b"amended during edit pause\n",
         "continuation must persist the amended edit commit into the source object database"
     );
+}
+
+#[test]
+fn resumed_session_persisted_with_the_legacy_reflog_message_writes_the_current_message() {
+    let fixture = linear_fixture("legacy-reflog-resume");
+    let mut plan = git_engine::build_rebase_plan(
+        fixture_path(&fixture),
+        &fixture.base.to_string(),
+        &fixture.head.to_string(),
+    )
+    .expect("edit plan must build");
+    plan.steps[FIRST_STEP_POSITION].action = RebaseAction::Edit;
+    let paused = git_engine::execute_rebase_plan(
+        fixture_path(&fixture),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("edit action must pause the rebase");
+    let pause = paused.pause.expect("edit action must return a continuation pause");
+    let sequencer =
+        Repository::open(&pause.sequencer_path).expect("sequencer must remain openable");
+    let session_path = sequencer.path().join(REBASE_SESSION_FILE);
+    let mut session: serde_json::Value =
+        serde_json::from_slice(&fs::read(&session_path).expect("session file must exist"))
+            .expect("session must be json");
+    assert_eq!(session[REFLOG_MESSAGE_FIELD], REBASE_FINISH_REFLOG);
+    session[REFLOG_MESSAGE_FIELD] = LEGACY_REBASE_REFLOG.into();
+    let source_branch = session[SOURCE_BRANCH_FIELD]
+        .as_str()
+        .expect("session must name its source branch")
+        .to_owned();
+    fs::write(&session_path, serde_json::to_vec(&session).expect("session bytes"))
+        .expect("legacy session must persist");
+    drop(sequencer);
+
+    git_engine::continue_rebase_plan(
+        fixture_path(&fixture),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("legacy session must resume");
+
+    let reflog = fixture.repository.reflog(&source_branch).expect("source branch reflog");
+    let messages: Vec<String> = reflog
+        .iter()
+        .map(|entry| entry.message().expect("utf8 message").expect("message").to_owned())
+        .collect();
+    assert!(!messages.is_empty(), "reflog population");
+    assert_eq!(messages[0], REBASE_FINISH_REFLOG, "{messages:?}");
+    assert!(messages.iter().all(|message| message != LEGACY_REBASE_REFLOG), "{messages:?}");
 }
 
 #[test]

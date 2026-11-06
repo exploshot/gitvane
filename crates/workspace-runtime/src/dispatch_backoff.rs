@@ -30,6 +30,10 @@ impl DispatchBackoff {
         self.entries.insert(run_id, BackoffEntry { delay, retry_at: now + delay });
     }
 
+    pub fn delay(&self, run_id: AgentRunId) -> Option<Duration> {
+        self.entries.get(&run_id).map(|entry| entry.delay)
+    }
+
     pub fn clear(&mut self, run_id: AgentRunId) {
         self.entries.remove(&run_id);
     }

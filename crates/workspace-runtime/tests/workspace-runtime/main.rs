@@ -46,6 +46,8 @@ mod credential_settlement;
 mod database_compatibility;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
+#[path = "../dispatch_backoff.rs"]
+mod dispatch_backoff;
 #[path = "../file_hotspots.rs"]
 mod file_hotspots;
 #[path = "../file_inspection.rs"]

@@ -914,6 +914,11 @@ struct RunGrant {
     owner: String,
 }
 
+enum RunClaim {
+    Granted(RunGrant),
+    Settled(AgentRun),
+}
+
 struct RunWorktreeAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -3280,6 +3285,14 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
+    pub async fn dispatch_backoff_delay_for_test(
+        &self,
+        run_id: AgentRunId,
+    ) -> Option<std::time::Duration> {
+        self.dispatch_backoff.lock().await.delay(run_id)
+    }
+
+    #[cfg(feature = "test-support")]
     pub async fn drain_queued_for_test(&self) -> Result<()> {
         let _dispatch = self.dispatch_lock.lock().await;
         Box::pin(self.drain_queue_locked(None)).await.map(|_| ())
@@ -3584,6 +3597,10 @@ impl RunServices {
         if self.store.agent_run_has_unread_output(run.run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
         }
+        let grant = match self.claim_run_grant(&run).await? {
+            RunClaim::Granted(grant) => grant,
+            RunClaim::Settled(settled) => return Ok(settled),
+        };
         let session = record.resume_session_id.clone();
         let account = self.acquire_account(&record);
         let account = match account {
@@ -3692,10 +3709,8 @@ impl RunServices {
                 Err(error) => return Err(error),
             }
         }
-        match Box::pin(self.dispatch(run.clone(), launch, account_lease, lane_launch)).await {
-            Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
-                Err(error)
-            }
+        match Box::pin(self.dispatch(run.clone(), launch, grant, account_lease, lane_launch)).await
+        {
             Err(Error::AgentRun {
                 reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
             }) => Ok(run),
@@ -3771,10 +3786,41 @@ impl RunServices {
         self.awaiting_tool_approval(run).await
     }
 
+    async fn claim_run_grant(&self, run: &AgentRun) -> Result<RunClaim> {
+        let run_id = run.run_id;
+        let record = self.store.get_agent_run(run_id).await?;
+        if record.run.revision != run.revision || record.run.state != RunState::Queued {
+            return Ok(RunClaim::Settled(record.run));
+        }
+        let admission = match self.admit_source(&record) {
+            Ok(admission) => Arc::new(admission),
+            Err(_) => {
+                self.fail_queued(run_id, RunFailure::SourceUnavailable).await?;
+                return Ok(RunClaim::Settled(self.store.get_agent_run(run_id).await?.run));
+            }
+        };
+        let path = admission.canonical().to_path_buf();
+        let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
+        let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
+        let worktree_path = agent_worktree_path(&repository_path, run_id)?;
+        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        let permit = Arc::new(
+            gate.acquire_run_lease(
+                Arc::clone(&admission),
+                &owner,
+                &record.task_ref,
+                &worktree_path,
+            )
+            .map_err(map_lease_conflict)?,
+        );
+        Ok(RunClaim::Granted(RunGrant { permit, admission, repository_path, owner }))
+    }
+
     async fn dispatch(
         &self,
         run: AgentRun,
         mut launch: agents::RunLaunch,
+        grant: RunGrant,
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
@@ -3788,39 +3834,15 @@ impl RunServices {
             self.require_os_sandbox_opt_in(Path::new(&run.repository_id))?;
         }
         let run_id = run.run_id;
-        let record = self.store.get_agent_run(run_id).await?;
-        if record.run.revision != run.revision || record.run.state != RunState::Queued {
-            return Ok(record.run);
-        }
-        let admission = match self.admit_source(&record) {
-            Ok(admission) => Arc::new(admission),
-            Err(_) => {
-                self.fail_queued(run_id, RunFailure::SourceUnavailable).await?;
-                return Ok(self.store.get_agent_run(run_id).await?.run);
-            }
-        };
-        let path = admission.canonical().to_path_buf();
-        let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
-        let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         #[cfg(feature = "test-support")]
-        if run.required_isolation == IsolationClass::DirectProcess
-            && (run.kind != RunKind::LocalTask
-                || !self.current_launch()?.proves_local_task_ref(&record.task_ref))
-        {
-            return Err(isolation_unavailable());
+        if run.required_isolation == IsolationClass::DirectProcess {
+            let record = self.store.get_agent_run(run_id).await?;
+            if run.kind != RunKind::LocalTask
+                || !self.current_launch()?.proves_local_task_ref(&record.task_ref)
+            {
+                return Err(isolation_unavailable());
+            }
         }
-        let worktree_path = agent_worktree_path(&repository_path, run_id)?;
-        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
-        let permit = Arc::new(
-            gate.acquire_run_lease(
-                Arc::clone(&admission),
-                &owner,
-                &record.task_ref,
-                &worktree_path,
-            )
-            .map_err(map_lease_conflict)?,
-        );
-        let grant = RunGrant { permit, admission, repository_path, owner };
         let result = Box::pin(self.dispatch_with_permit(
             run,
             launch,

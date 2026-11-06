@@ -319,6 +319,6 @@ async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
         limits: TransportLimits::default(),
         consent: service,
     };
-    let status = provision_remote_resources(&config, &intent, &target(HOST)).await.unwrap().status;
+    let status = provision_remote_resources(&config, &intent, &target(HOST)).await.unwrap();
     assert_eq!(status, ResourceBundleStatus::Missing);
 }

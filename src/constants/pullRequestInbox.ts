@@ -54,10 +54,33 @@ export const PR_INBOX_BUCKET_COPY: Record<PrInboxBucket, string> = {
 export const PR_INBOX_STALE_REASON_COPY: Record<Extract<PrInboxStaleReason, string>, string> = {
   refreshStalled: 'sync stalled, retry needed',
   authentication: 'sign in again to refresh',
-  rateLimited: 'provider rate limit reached',
   offline: 'provider unreachable',
   invalidPage: 'provider returned an invalid page',
   pageCap: 'sync stopped at the page cap',
+}
+
+export const PR_INBOX_RATE_LIMIT_FALLBACK_PROVIDER = 'Provider'
+export const PR_INBOX_RATE_LIMIT_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  gitHub: 'GitHub',
+  gitLab: 'GitLab',
+}
+export const PR_INBOX_RATE_LIMIT_COPY = {
+  resumesAt: (provider: string, time: string) => `${provider} rate limit reached; refreshing resumes at ${time}`,
+  resumesLater: (provider: string) => `${provider} rate limit reached; refreshing resumes automatically`,
+  clock: (resetAtSeconds: number) => new Date(resetAtSeconds * 1000)
+    .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+} as const
+
+export function rateLimitProviderLabel(kind: string | undefined): string {
+  return kind === undefined
+    ? PR_INBOX_RATE_LIMIT_FALLBACK_PROVIDER
+    : PR_INBOX_RATE_LIMIT_PROVIDER_LABELS[kind] ?? PR_INBOX_RATE_LIMIT_FALLBACK_PROVIDER
+}
+
+export function rateLimitFailureCopy(provider: string, resetAtSeconds: number | null): string {
+  return resetAtSeconds === null
+    ? PR_INBOX_RATE_LIMIT_COPY.resumesLater(provider)
+    : PR_INBOX_RATE_LIMIT_COPY.resumesAt(provider, PR_INBOX_RATE_LIMIT_COPY.clock(resetAtSeconds))
 }
 
 export function providerFailureCopy(failure: PrInboxProviderFailure): string {

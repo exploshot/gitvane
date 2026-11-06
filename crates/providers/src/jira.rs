@@ -660,6 +660,7 @@ impl JiraClient {
                     "retry after {} seconds",
                     issue_retry_after::cooldown(response.headers())
                 ),
+                reset_at: None,
             },
             _ => failure("Jira Cloud rejected the request"),
         };

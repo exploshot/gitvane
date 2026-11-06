@@ -113,10 +113,12 @@ pub fn derive_freshness(
                 fetched_at: state.last_complete_at,
                 reason: PrStaleReason::Authentication,
             }),
-            Some(store::PullRequestSyncFailure::RateLimited) => Ok(PrCacheFreshness::Stale {
-                fetched_at: state.last_complete_at,
-                reason: PrStaleReason::RateLimited,
-            }),
+            Some(store::PullRequestSyncFailure::RateLimited { .. }) => {
+                Ok(PrCacheFreshness::Stale {
+                    fetched_at: state.last_complete_at,
+                    reason: PrStaleReason::RateLimited,
+                })
+            }
             Some(store::PullRequestSyncFailure::Provider(_)) => Ok(PrCacheFreshness::Stale {
                 fetched_at: state.last_complete_at,
                 reason: PrStaleReason::Provider,

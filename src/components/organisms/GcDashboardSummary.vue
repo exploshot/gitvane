@@ -37,6 +37,8 @@ function reviewSummary(bucket: PrInboxBucket) {
     available: bucket === 'reviewRequested' ? page.reviewRequestedCount : page.authoredCount,
     truncated: page.truncated,
     incomplete,
+    rateLimited: coverage.some(account => account.state.kind === 'failed'
+      && typeof account.state.reason === 'object' && 'rateLimited' in account.state.reason),
   })
 }
 

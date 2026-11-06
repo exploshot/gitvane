@@ -43,18 +43,30 @@ const HARDENED_SSH_ARGUMENTS: [&str; 21] = [
 ];
 
 pub(crate) fn add_hardened_arguments(command: &mut Command) {
-    command.args(HARDENED_SSH_ARGUMENTS);
-    add_liveness_options(command);
+    command.args(hardened_arguments());
 }
 
 pub(crate) fn add_liveness_options(command: &mut Command) {
-    for option in [
+    command.args(liveness_options());
+}
+
+pub(crate) fn hardened_arguments() -> Vec<String> {
+    HARDENED_SSH_ARGUMENTS
+        .iter()
+        .map(|argument| (*argument).to_owned())
+        .chain(liveness_options())
+        .collect()
+}
+
+fn liveness_options() -> Vec<String> {
+    [
         format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"),
         format!("ServerAliveInterval={SERVER_ALIVE_INTERVAL_SECONDS}"),
         format!("ServerAliveCountMax={SERVER_ALIVE_COUNT_MAX}"),
-    ] {
-        command.arg("-o").arg(option);
-    }
+    ]
+    .into_iter()
+    .flat_map(|option| ["-o".to_owned(), option])
+    .collect()
 }
 
 pub(crate) fn validate(

@@ -155,6 +155,9 @@ function isAccountState(value: unknown): value is PrInboxAccountState {
 
 function isStaleReason(value: unknown): value is PrInboxStaleReason {
   if (typeof value === 'string') return member(PR_INBOX_STALE_REASON_COPY, value)
+  if (fields(value) && fields(value.rateLimited)) {
+    return value.rateLimited.resetAt === null || integer(value.rateLimited.resetAt)
+  }
   if (!fields(value) || !fields(value.provider)) return false
   const provider = value.provider
   return text(provider.code) && provider.code.length <= PR_INBOX_FAILURE_CODE_MAX_LENGTH

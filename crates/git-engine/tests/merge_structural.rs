@@ -108,7 +108,8 @@ fn continue_merge_applies_selected_structural_policy_to_remaining_conflicts() {
         assert!(refreshed_index(&repo).has_conflicts());
 
         let continued =
-            continue_merge(path, git_engine::GitEnvironmentPolicy::ScrubInherited, policy).unwrap();
+            continue_merge(path, None, git_engine::GitEnvironmentPolicy::ScrubInherited, policy)
+                .unwrap();
         assert!(matches!(
             (expected_resolved, continued.status),
             (true, MergeStatus::Paused) | (false, MergeStatus::Conflicted)

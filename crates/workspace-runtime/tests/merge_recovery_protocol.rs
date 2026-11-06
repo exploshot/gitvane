@@ -11,6 +11,7 @@ const SOURCE_OID: &str = "2222222222222222222222222222222222222222";
 const FINGERPRINT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const CONFLICT_PATH: &str = "conflict.txt";
 const RESOLUTION_PATH: &str = "head-only.txt";
+const MERGE_MESSAGE: &str = "chosen merge subject";
 const MIN_PENDING_CONFLICTS: usize = 1;
 
 fn session() -> MergeRecoveryToken {
@@ -93,16 +94,19 @@ fn merge_recovery_mutations_round_trip_the_expected_session() {
     let resume = MutationOperation::ContinueMerge {
         expected: session(),
         resolution_paths: vec![RESOLUTION_PATH.to_owned()],
+        message: Some(MERGE_MESSAGE.to_owned()),
         cleanup: true,
     };
     let resume_json = serde_json::to_value(&resume).unwrap();
     let resume: MutationOperation = serde_json::from_value(resume_json.clone()).unwrap();
     assert_eq!(serde_json::to_value(&resume).unwrap(), resume_json);
-    let MutationOperation::ContinueMerge { expected, resolution_paths, cleanup } = &resume else {
+    let MutationOperation::ContinueMerge { expected, resolution_paths, message, cleanup } = &resume
+    else {
         panic!("merge resume expected")
     };
     assert_eq!(*expected, session());
     assert_eq!(resolution_paths, &[RESOLUTION_PATH]);
+    assert_eq!(message.as_deref(), Some(MERGE_MESSAGE));
     assert!(*cleanup);
     let resumed = MutationResult::ContinueMerge(outcome(MergeStatus::Merged));
     let decoded: MutationResult =
@@ -130,10 +134,12 @@ fn merge_resolution_selection_defaults_to_empty_and_cannot_override_abort() {
         "operation": "continueMerge", "parameters": {"expected": session()}
     }))
     .unwrap();
-    let MutationOperation::ContinueMerge { expected, resolution_paths, .. } = resume else {
+    let MutationOperation::ContinueMerge { expected, resolution_paths, message, .. } = resume
+    else {
         panic!("merge resume expected")
     };
     assert_eq!(expected, session());
+    assert_eq!(message, None);
     assert_eq!(resolution_paths, Vec::<String>::new());
     assert!(
         serde_json::from_value::<MutationOperation>(serde_json::json!({
@@ -151,6 +157,7 @@ fn merge_recovery_results_reject_other_operations() {
     let resume = MutationOperation::ContinueMerge {
         expected: session(),
         resolution_paths: Vec::new(),
+        message: None,
         cleanup: false,
     };
     let abort = MutationOperation::AbortMerge { expected: session(), discard: false };

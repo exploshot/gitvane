@@ -33,6 +33,7 @@ use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::normalize_pull_request;
 
 pub const MIN_PR_INBOX_POLL_SECONDS: u32 = 60;
+pub const MAX_PR_INBOX_RATE_LIMIT_WAIT_SECONDS: i64 = 3_600;
 pub const PR_INBOX_FALLBACK_SWEEP_SECONDS: i64 = 300;
 pub use workspace_runtime::pull_request_inbox_sweep::{PR_INBOX_BUCKETS, PullRequestInboxGate};
 
@@ -257,7 +258,9 @@ pub(crate) fn provider_account_ids(accounts: &[InboxAccountId]) -> Vec<store::Re
 fn stale_reason(failure: &store::PullRequestSyncFailure) -> PrInboxStaleReason {
     match failure {
         store::PullRequestSyncFailure::Authentication => PrInboxStaleReason::Authentication,
-        store::PullRequestSyncFailure::RateLimited => PrInboxStaleReason::RateLimited,
+        store::PullRequestSyncFailure::RateLimited { reset_at } => {
+            PrInboxStaleReason::RateLimited { reset_at: *reset_at }
+        }
         store::PullRequestSyncFailure::InvalidPage => PrInboxStaleReason::InvalidPage,
         store::PullRequestSyncFailure::PageCap => PrInboxStaleReason::PageCap,
         store::PullRequestSyncFailure::Offline => PrInboxStaleReason::Offline,
@@ -495,6 +498,26 @@ async fn poll_account<S: PullRequestInboxSource>(
     Ok(AccountPoll { changed, poll_interval, changed_remote_ids })
 }
 
+pub fn rate_limit_wait_seconds(
+    states: &[store::PullRequestInboxState],
+    now: i64,
+) -> Result<u32, Error> {
+    let latest_reset = states
+        .iter()
+        .filter(|state| state.status == store::PullRequestInboxStatus::Failed)
+        .filter_map(|state| match &state.failure {
+            Some(store::PullRequestSyncFailure::RateLimited { reset_at }) => *reset_at,
+            _ => None,
+        })
+        .max();
+    let Some(reset_at) = latest_reset else {
+        return Ok(0);
+    };
+    let wait = reset_at.saturating_sub(now).clamp(0, MAX_PR_INBOX_RATE_LIMIT_WAIT_SECONDS);
+    u32::try_from(wait)
+        .map_err(|_| Error::Validation { reason: POLL_INTERVAL_UNREPRESENTABLE.to_string() })
+}
+
 fn poll_seconds(poll_interval: Option<Duration>) -> Result<u32, Error> {
     let requested = match poll_interval {
         Some(interval) => u32::try_from(interval.as_secs())
@@ -567,6 +590,10 @@ async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: Pr
             }
         };
         let scheduled_at = clock.unix_seconds()?;
+        let account_states =
+            account_states(store, vec![account.id.provider_account_id.clone()]).await?;
+        let poll_interval =
+            poll_interval.max(rate_limit_wait_seconds(&account_states, scheduled_at)?);
         let next_poll = scheduled_at.checked_add(i64::from(poll_interval)).ok_or_else(|| {
             Error::Validation { reason: POLL_SCHEDULE_UNREPRESENTABLE.to_owned() }
         })?;

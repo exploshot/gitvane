@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest, Sha256};
-use shared_errors::DaemonArtifactError;
+use shared_errors::{
+    DaemonArtifactError, DaemonArtifactProtocolMismatch, Error, RemoteConnectError,
+};
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DaemonArtifactManifest, DaemonArtifactTarget,
     MAX_DAEMON_ARTIFACT_MANIFEST_BYTES, decode_daemon_artifact_manifest,
@@ -67,12 +69,80 @@ pub fn verify_daemon_artifact_bundle(
     Ok(VerifiedDaemonArtifact { manifest, bytes })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectedDaemonArtifact {
+    target: DaemonArtifactTarget,
+    protocol_mismatch: Option<DaemonArtifactProtocolMismatch>,
+}
+
+impl RejectedDaemonArtifact {
+    pub fn new(
+        target: DaemonArtifactTarget,
+        protocol_mismatch: Option<DaemonArtifactProtocolMismatch>,
+    ) -> Self {
+        Self { target, protocol_mismatch }
+    }
+
+    pub fn target(&self) -> DaemonArtifactTarget {
+        self.target
+    }
+
+    pub fn protocol_mismatch(&self) -> Option<DaemonArtifactProtocolMismatch> {
+        self.protocol_mismatch
+    }
+}
+
+pub fn daemon_artifact_unavailability(rejected: &[RejectedDaemonArtifact]) -> Error {
+    match rejected.first() {
+        Some(first) => Error::RemoteDaemonArtifactIncompatible {
+            target: first.target.as_str().to_owned(),
+            protocol_mismatch: first.protocol_mismatch,
+        },
+        None => Error::RemoteDaemonArtifactUnavailable,
+    }
+}
+
+pub fn select_daemon_artifact(
+    artifacts: &[Arc<VerifiedDaemonArtifact>],
+    rejected: &[RejectedDaemonArtifact],
+    host_target: DaemonArtifactTarget,
+) -> Result<Arc<VerifiedDaemonArtifact>, RemoteConnectError> {
+    if let Some(artifact) =
+        artifacts.iter().find(|artifact| artifact.manifest().target() == host_target)
+    {
+        return Ok(Arc::clone(artifact));
+    }
+    match rejected.iter().find(|rejection| rejection.target == host_target) {
+        Some(rejection) => Err(Error::RemoteDaemonArtifactIncompatible {
+            target: rejection.target.as_str().to_owned(),
+            protocol_mismatch: rejection.protocol_mismatch,
+        }
+        .into()),
+        None => Err(RemoteConnectError::UnsupportedHost),
+    }
+}
+
+pub struct DaemonArtifactCatalog {
+    pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub rejected: Vec<RejectedDaemonArtifact>,
+}
+
+impl DaemonArtifactCatalog {
+    pub fn require_artifacts(self) -> Result<Vec<Arc<VerifiedDaemonArtifact>>, Error> {
+        if self.artifacts.is_empty() {
+            return Err(daemon_artifact_unavailability(&self.rejected));
+        }
+        Ok(self.artifacts)
+    }
+}
+
 /// Returns the verified targets under `base_dir`; a missing directory is
-/// skipped (see NGG-269) and a failing one is logged, never trusted.
+/// skipped (see NGG-269) and a failing one is logged and reported as
+/// rejected, never trusted (see NGG-2210).
 pub fn load_daemon_artifact_catalog(
     base_dir: &Path,
     expected_version: &str,
-) -> Vec<Arc<VerifiedDaemonArtifact>> {
+) -> DaemonArtifactCatalog {
     load_daemon_artifact_catalog_for_targets(base_dir, expected_version, &DAEMON_ARTIFACT_TARGETS)
 }
 
@@ -80,25 +150,28 @@ pub fn load_daemon_artifact_catalog_for_targets(
     base_dir: &Path,
     expected_version: &str,
     targets: &[DaemonArtifactTarget],
-) -> Vec<Arc<VerifiedDaemonArtifact>> {
-    targets
-        .iter()
-        .filter_map(|&target| {
-            let bundle_dir = base_dir.join(target.as_str());
-            match verify_daemon_artifact_bundle(&bundle_dir, target, expected_version) {
-                Ok(artifact) => Some(Arc::new(artifact)),
-                Err(DaemonArtifactError::Absent { .. }) => None,
-                Err(error) => {
-                    eprintln!(
-                        "daemon artifact bundle rejected: target={} path={} error={error}",
-                        target.as_str(),
-                        bundle_dir.display()
-                    );
-                    None
-                }
+) -> DaemonArtifactCatalog {
+    let mut catalog = DaemonArtifactCatalog { artifacts: Vec::new(), rejected: Vec::new() };
+    for &target in targets {
+        let bundle_dir = base_dir.join(target.as_str());
+        match verify_daemon_artifact_bundle(&bundle_dir, target, expected_version) {
+            Ok(artifact) => catalog.artifacts.push(Arc::new(artifact)),
+            Err(DaemonArtifactError::Absent { .. }) => {}
+            Err(error) => {
+                eprintln!(
+                    "daemon artifact bundle rejected: target={} path={} error={error}",
+                    target.as_str(),
+                    bundle_dir.display()
+                );
+                let protocol_mismatch = match &error {
+                    DaemonArtifactError::UnsupportedProtocol(mismatch) => Some(*mismatch),
+                    _ => None,
+                };
+                catalog.rejected.push(RejectedDaemonArtifact::new(target, protocol_mismatch));
             }
-        })
-        .collect()
+        }
+    }
+    catalog
 }
 
 fn directory(path: &Path) -> Result<File, DaemonArtifactError> {

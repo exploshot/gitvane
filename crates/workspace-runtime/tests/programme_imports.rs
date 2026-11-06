@@ -514,10 +514,7 @@ async fn provider_pr_added_before_repository_link_resolves_once_linked() {
     let programme_id = added.snapshot.programme.id.clone();
     let pr_id = added.snapshot.prs[0].id.clone();
     assert_eq!(added.snapshot.prs[0].repository_id, provider_repository.id.as_str());
-    assert!(matches!(
-        added.snapshot.prs[0].repository_state,
-        ProgrammeRepositoryState::Unavailable { .. }
-    ));
+    assert_eq!(added.snapshot.prs[0].repository_state, ProgrammeRepositoryState::NotOpenedLocally);
     let question = added
         .snapshot
         .questions

@@ -43,7 +43,8 @@ const avatarIssue = computed(() => {
 const avatarIdentity = computed(() => JSON.stringify([props.repoPath, avatarIssue.value?.connectionId, avatarIssue.value?.issueId]))
 const hoverContext = inject(ISSUE_HOVER_CONTEXT, null)
 const loadAvatar = hoverContext?.loadAsset ?? null
-const { urls: avatarUrls, imageFailed: avatarImageFailed } = useIssueAvatarAssets(avatarIssue, avatarIdentity, loadAvatar)
+const { urls: avatarUrls, imageFailed: avatarImageFailed, imageLoaded: avatarImageLoaded } = useIssueAvatarAssets(avatarIssue,
+  avatarIdentity, loadAvatar, connectionId => trackerHosts.value.get(connectionId))
 useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 function commentAge(createdAtMillis: number): string {
   return relativeShort(Math.floor(createdAtMillis / MILLISECONDS_PER_SECOND), now.value)
@@ -132,7 +133,7 @@ function entryReference(entry: VisibleIssue): IssueReference | undefined {
           <div v-if="detailUnavailable" class="issue-detail-body" />
           <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
-            <GcIssueFields v-if="!detailLoading" :issue="selected.issue" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" />
+            <GcIssueFields v-if="!detailLoading" :issue="selected.issue" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" @avatar-load="avatarImageLoaded" />
             <GcIssueDetailSections :issue="selected.issue" variant="full" :ready="!detailLoading" :labels="copy" :age-label="commentAge" :source-label="sourceLabel" :related-pull-requests="linkedPullRequests(selected)">
               <section><GcSectionHeader variant="eyebrow" as="h3" :title="copy.branches" class="mb-gc-6" /><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><GcEmptyState v-else icon="branch" :line="copy.noBranches" /></section>
             </GcIssueDetailSections>

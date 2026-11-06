@@ -43,7 +43,6 @@ export const PROGRAMME_PRESENTATION_COPY = {
   contentHash: 'Content hash',
   decisions: 'Decisions',
   noDecisions: 'No decisions',
-  repositoryUnavailable: 'Repository unavailable',
   minutesUnknown: 'Minutes unknown',
   done: 'Done',
   planned: 'Planned',

@@ -18,6 +18,9 @@ const MAIN: &str = "refs/heads/main";
 const FEATURE: &str = "refs/heads/feature";
 const ALTERNATE: &str = "refs/heads/alternate";
 const FILE: &str = "file.txt";
+const INTEGRATION_REFLOG: &str = "gitvane: branch integration";
+const PULL_REBASE_REFLOG: &str = "pull --rebase (finish): refs/heads/feature onto main";
+const TICKET_ID_MARKER: &str = "NGG-";
 const OTHER: &str = "other.txt";
 const BASE_CONTENT: &str = "base\n";
 const FEATURE_CONTENT: &str = "feature\n";
@@ -1458,13 +1461,7 @@ fn undo_refuses_pull_rebase_reflog_without_integration_message() {
     let fixture = Fixture::new();
     fixture
         .repository
-        .reference_matching(
-            FEATURE,
-            fixture.base,
-            true,
-            fixture.feature,
-            "rebase: apply sequencer result [NGG-50]",
-        )
+        .reference_matching(FEATURE, fixture.base, true, fixture.feature, PULL_REBASE_REFLOG)
         .expect("unrelated pull rebase entry");
     let error = git_engine::undo_branch_integration(
         fixture.path(),
@@ -1827,4 +1824,44 @@ fn staged_unrelated_file_blocks_a_conflicting_merge_but_unstaged_does_not() {
     .expect("unstaged unrelated file allows the conflict surface");
     assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
     assert_eq!(fs::read_to_string(fixture.path.join(SCRATCH)).expect("kept"), "staged\n");
+}
+
+fn reflog_messages(repository: &Repository, reference: &str) -> Vec<String> {
+    let reflog = repository.reflog(reference).expect("reflog");
+    reflog.iter().map(|entry| entry.message().expect("message").to_owned()).collect()
+}
+
+#[test]
+fn fast_forward_integration_writes_ticket_free_reflog_message() {
+    let fixture = Fixture::new();
+    let entries_before = reflog_messages(&fixture.repository, MAIN).len();
+    git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("fast-forward");
+    let messages = reflog_messages(&fixture.repository, MAIN);
+    assert!(messages.len() > entries_before);
+    assert_eq!(messages[0], INTEGRATION_REFLOG);
+    assert!(messages.iter().all(|message| !message.contains(TICKET_ID_MARKER)), "{messages:?}");
+}
+
+#[test]
+fn rebase_integration_writes_ticket_free_reflog_message() {
+    let fixture = Fixture::new();
+    let main = fixture.advance_main("other\n");
+    let entries_before = reflog_messages(&fixture.repository, FEATURE).len();
+    git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, main, BranchIntegrationOperation::Rebase),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("rebase");
+    let messages = reflog_messages(&fixture.repository, FEATURE);
+    assert!(messages.len() > entries_before);
+    assert_eq!(messages[0], INTEGRATION_REFLOG);
+    assert!(messages.iter().all(|message| !message.contains(TICKET_ID_MARKER)), "{messages:?}");
 }

@@ -42,8 +42,25 @@ const REBASE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
 const REBASE_STDERR_PIPE_UNAVAILABLE: &str = "rebase stderr pipe is unavailable";
 const REBASE_STDERR_READER_FAILED: &str = "rebase stderr reader failed";
 const GIT_EDITOR: &str = "GIT_EDITOR";
+const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
+const PULL_REBASE_REFLOG_ACTION: &str = "pull --rebase";
 const NONINTERACTIVE_EDITOR: &str = "true";
 const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased branch";
+
+#[derive(Clone, Copy)]
+pub(crate) enum RebaseOrigin {
+    Direct,
+    Pull,
+}
+
+impl RebaseOrigin {
+    fn reflog_action(self) -> Option<&'static str> {
+        match self {
+            Self::Direct => None,
+            Self::Pull => Some(PULL_REBASE_REFLOG_ACTION),
+        }
+    }
+}
 
 struct StagedChanges {
     head: Oid,
@@ -63,6 +80,7 @@ pub fn run_native_rebase(
         None,
         expected_head_oid,
         false,
+        RebaseOrigin::Direct,
         environment,
         policy,
     )
@@ -82,6 +100,7 @@ pub fn run_native_rebase_onto(
         Some(newbase_oid),
         expected_head_oid,
         false,
+        RebaseOrigin::Direct,
         environment,
         policy,
     )
@@ -100,6 +119,27 @@ pub(crate) fn run_native_rebase_autostash(
         None,
         expected_head_oid,
         true,
+        RebaseOrigin::Direct,
+        environment,
+        policy,
+    )
+}
+
+pub(crate) fn run_native_pull_rebase(
+    repo_path: &str,
+    upstream_oid: &str,
+    expected_head_oid: &str,
+    autostash: bool,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<RebaseExecution, Error> {
+    run_native_rebase_with_autostash(
+        repo_path,
+        upstream_oid,
+        None,
+        expected_head_oid,
+        autostash,
+        RebaseOrigin::Pull,
         environment,
         policy,
     )
@@ -111,6 +151,7 @@ fn run_native_rebase_with_autostash(
     newbase_oid: Option<&str>,
     expected_head_oid: &str,
     autostash: bool,
+    origin: RebaseOrigin,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
@@ -146,7 +187,7 @@ fn run_native_rebase_with_autostash(
         Some(newbase) => vec![ONTO_FLAG, newbase.as_str(), upstream_oid],
         None => vec![upstream_oid],
     };
-    match run_with_policy(&repo, repo_path, &arguments, autostash, environment, policy) {
+    match run_with_policy(&repo, repo_path, &arguments, autostash, origin, environment, policy) {
         Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
         Err(error) => {
             if native_rebase_state(&repo) {
@@ -259,7 +300,15 @@ pub fn continue_native_rebase(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run_with_policy(&repo, repo_path, &[CONTINUE_FLAG], false, environment, policy)?;
+    run_with_policy(
+        &repo,
+        repo_path,
+        &[CONTINUE_FLAG],
+        false,
+        RebaseOrigin::Direct,
+        environment,
+        policy,
+    )?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -270,7 +319,15 @@ pub fn skip_native_rebase(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run_with_policy(&repo, repo_path, &[SKIP_FLAG], false, environment, policy)?;
+    run_with_policy(
+        &repo,
+        repo_path,
+        &[SKIP_FLAG],
+        false,
+        RebaseOrigin::Direct,
+        environment,
+        policy,
+    )?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -280,7 +337,7 @@ pub fn abort_native_rebase(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, &[ABORT_FLAG], false, environment)?;
+    run(&repo, repo_path, &[ABORT_FLAG], false, RebaseOrigin::Direct, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -311,9 +368,13 @@ fn run(
     repo_path: &str,
     arguments: &[&str],
     autostash: bool,
+    origin: RebaseOrigin,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let mut command = git_command(repo, environment)?;
+    if let Some(action) = origin.reflog_action() {
+        command.env(GIT_REFLOG_ACTION, action);
+    }
     command.arg(REBASE_COMMAND);
     if autostash {
         command.arg(AUTOSTASH_FLAG);
@@ -368,6 +429,7 @@ fn run_with_policy(
     repo_path: &str,
     arguments: &[&str],
     autostash: bool,
+    origin: RebaseOrigin,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<(), Error> {
@@ -375,7 +437,7 @@ fn run_with_policy(
     let mut continuing = false;
     loop {
         let requested = if continuing { &continuation[..] } else { arguments };
-        match run(repo, repo_path, requested, autostash && !continuing, environment) {
+        match run(repo, repo_path, requested, autostash && !continuing, origin, environment) {
             Err(Error::RebaseConflict { commit_oid, sequencer_path, .. })
                 if policy.is_enabled() =>
             {

@@ -96,14 +96,16 @@ pub enum RemoteConnectError {
     #[error("remote staging cleanup at {path} failed: {source}")]
     StagingCleanup { path: String, source: Box<RemoteConnectError> },
     #[error("{source} (host {}, elapsed {} ms)", .diagnostics.host, .diagnostics.elapsed.as_millis())]
-    Diagnosed { diagnostics: RemoteConnectDiagnostics, source: Box<RemoteConnectError> },
+    Diagnosed { diagnostics: Box<RemoteConnectDiagnostics>, source: Box<RemoteConnectError> },
 }
 
 impl RemoteConnectError {
     pub fn diagnosed(self, diagnostics: RemoteConnectDiagnostics) -> Self {
         match self {
             Self::Diagnosed { .. } => self,
-            source => Self::Diagnosed { diagnostics, source: Box::new(source) },
+            source => {
+                Self::Diagnosed { diagnostics: Box::new(diagnostics), source: Box::new(source) }
+            }
         }
     }
     pub fn without_diagnostics(&self) -> &Self {

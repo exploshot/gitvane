@@ -157,6 +157,8 @@ const HOOK_SOURCE = ['.claude/hooks/**', '.codex/hooks/**', 'tools/shims/**', 'M
 const HOOK_TESTS = '.claude/hooks/tests'
 const SHIM_TESTS = 'tools/shims/tests'
 const DOC_TESTS = 'docs/tests'
+const CI_TOOL_TESTS = 'tools/ci/tests'
+const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
@@ -1543,8 +1545,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-yaml'])
-      .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
     let acceptanceBase: Container | undefined
     let repositoryLeaseRust: Container | undefined
@@ -1593,8 +1593,17 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ], { maxConcurrent: 1, reportAll: true })
     }
 
+    const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-yaml'])
+      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(sizing.cargoJobs)])
+      .stdout()
+    const rustSubLanes = [
+      { name: 'ciToolTests', run: ciToolTests },
+      { name: 'cargo', run: runRust },
+    ]
+
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
-      rust: () => runRust(),
+      rust: () => verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true }),
       muslClippy: () => this.muslClippyBody(source, runId, sizing.cargoJobs),
       muslDaemonTests: () => this.muslDaemonTestsBody(source, runId, sizing.cargoJobs),
       gitCredentialAttributes: () => this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs),

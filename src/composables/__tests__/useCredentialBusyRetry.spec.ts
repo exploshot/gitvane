@@ -131,6 +131,21 @@ describe('useCredentialBusyRetry', () => {
     expect(reload).toHaveBeenCalledTimes(3)
   })
 
+  it('gives up with the reload error through the message centre when reload rejects', async () => {
+    const failureText = 'inbox reload rejected'
+    const reload = vi.fn(async () => { throw new Error(failureText) })
+    setup(reload)
+    await vi.advanceTimersByTimeAsync(credentialBusyRetryDelayMs(0))
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toBe(failureText)
+    expect(messages[0]?.severity).toBe('error')
+    await vi.advanceTimersByTimeAsync(SETTLE_WINDOW_MS * CREDENTIAL_BUSY_RETRY_MAX_ATTEMPTS)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
   it('stops at the retry cap and reports through the message centre', async () => {
     const reload = vi.fn(async () => undefined)
     setup(reload)

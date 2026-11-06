@@ -29,7 +29,9 @@ LEGACY_MARKER = '.gitvane-source-v1'
 LOCK = '.gitvane-source.lock'
 # NGG-265
 RECOVERY_JOURNAL = '.gitvane-recovery-v1'
-JOURNAL_VERSION = 1
+# NGG-2239
+LEGACY_JOURNAL_VERSION = 1
+JOURNAL_VERSION = 2
 OWNED_TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 CACHE_TAG = 'CACHEDIR.TAG'
 CACHE_SIGNATURE = b'Signature: 8a477f597d28d172789f06886806bc55'
@@ -122,7 +124,8 @@ def parse_scope_selectors(scope_key):
 def validate_journal(data):
     if not isinstance(data, dict):
         raise ValueError('Cargo recovery journal must be a JSON object')
-    if data.get('version') != JOURNAL_VERSION:
+    version = data.get('version')
+    if type(version) is not int or version not in (LEGACY_JOURNAL_VERSION, JOURNAL_VERSION):
         raise ValueError('Cargo recovery journal has an unsupported version')
     last_success = data.get('last_success')
     if not isinstance(last_success, dict):
@@ -159,6 +162,17 @@ def write_journal(path, last_success, attempted_packages, dirty_by_scope):
         'attempted_packages': attempted_packages,
         'dirty_by_scope': dirty_by_scope,
     })
+
+
+def journaled_dirty_by_scope(journal, last_success):
+    if journal['version'] == JOURNAL_VERSION:
+        return dict(journal['dirty_by_scope'])
+    attempted = journal['attempted_packages']
+    return {
+        scope: sorted(spec for spec in dirty if attempted.get(spec)
+                      != last_success.get(scope, {}).get('packages', {}).get(spec))
+        for scope, dirty in journal['dirty_by_scope'].items()
+    }
 
 
 def validate_marker(data):
@@ -547,10 +561,10 @@ def compile_snapshot(arguments):
         if journal_data is not None:
             last_success = dict(journal_data['last_success'])
             attempted_packages = dict(journal_data['attempted_packages'])
-            dirty_by_scope = dict(journal_data['dirty_by_scope'])
             if recorded_marker.get('scopes'):
                 for m_scope, m_val in recorded_marker['scopes'].items():
                     last_success[m_scope] = m_val
+            dirty_by_scope = journaled_dirty_by_scope(journal_data, last_success)
         else:
             last_success = dict(recorded_marker.get('scopes', {}))
             attempted_packages = {}

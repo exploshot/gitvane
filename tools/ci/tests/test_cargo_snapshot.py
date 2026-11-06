@@ -20,7 +20,9 @@ PROCESS_START_TIMEOUT_SECONDS = 10
 SILENCE_SAMPLE_SECONDS = 0.5
 PIPE_READ_BYTES = 4096
 POLL_INTERVAL_SECONDS = 0.05
-JOURNAL_VERSION = 1
+LEGACY_JOURNAL_VERSION = 1
+JOURNAL_VERSION = 2
+UNKNOWN_JOURNAL_VERSIONS = (0, 3, '2', True, 2.0, None)
 FAKE_CARGO = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 root = pathlib.Path.cwd()
@@ -903,6 +905,111 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists())
 
+    # NGG-2239
+    def seed_legacy_journal_dirtying_every_member(self):
+        journal = self.root / 'target' / '.gitvane-recovery-v1'
+        journal_data = json.loads(journal.read_text())
+        self.assertEqual(journal_data['version'], JOURNAL_VERSION)
+        self.assertGreaterEqual(len(journal_data['dirty_by_scope']), 1)
+        members = sorted({spec for value in journal_data['last_success'].values()
+                          for spec in value['workspace']})
+        self.assertIn('ngg@1.0.0', members)
+        self.assertIn('shared-types@1.0.0', members)
+        journal_data['version'] = LEGACY_JOURNAL_VERSION
+        journal_data['dirty_by_scope'] = {scope: members for scope in journal_data['dirty_by_scope']}
+        journal.write_text(json.dumps(journal_data))
+        return journal, members
+
+    def test_legacy_journal_dirtying_every_member_cleans_only_what_the_killed_attempt_invalidated(self):
+        self.run_cargo()
+        self.source.write_text('version B')
+        self.kill_hanging_test()
+        journal, members = self.seed_legacy_journal_dirtying_every_member()
+        self.source.write_text('version A')
+        os.utime(self.source, (1, 1))
+        calls = self.run_cargo()
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        self.assertEqual(len(clean_calls), 3)
+        self.assertIn('shared-types', clean_calls[-1])
+        self.assertNotIn('ngg', clean_calls[-1])
+        self.assertNotIn('vendor', clean_calls[-1])
+        self.assertLess(sum(name in clean_calls[-1] for name in ('ngg', 'shared-types')), len(members))
+        self.assertEqual((self.root / 'target' / 'artifact').read_text(), 'version A')
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse(journal.exists())
+
+    def test_legacy_journal_is_rewritten_in_the_current_version_with_its_narrowed_dirty_set(self):
+        self.run_cargo()
+        self.source.write_text('version B')
+        self.kill_hanging_test()
+        journal, _ = self.seed_legacy_journal_dirtying_every_member()
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        journal_data = json.loads(journal.read_text())
+        self.assertEqual(journal_data['version'], JOURNAL_VERSION)
+        self.assertEqual(len(journal_data['dirty_by_scope']), 1)
+        self.assertEqual(list(journal_data['dirty_by_scope'].values()), [['shared-types@1.0.0']])
+
+    def test_legacy_cross_scope_revert_drops_dirt_but_ledger_restamps_sources_past_the_stale_artifact(self):
+        release = ['check', '--workspace', '--release']
+        self.run_cargo()
+        self.run_cargo(arguments=release)
+        self.source.write_text('version B')
+        self.run_cargo(succeeds=False, arguments=release, FAIL_BUILD='1')
+        stale = self.root / 'target' / 'release' / 'artifact'
+        self.assertEqual(stale.read_text(), 'version B')
+        self.source.write_text('version A')
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        journal, _ = self.seed_legacy_journal_dirtying_every_member()
+        self.assertEqual(len(json.loads(journal.read_text())['dirty_by_scope']), 2)
+        cleans_before = self.clean_count()
+        self.run_cargo(arguments=release)
+        self.assertEqual(self.clean_count(), cleans_before)
+        self.assertEqual(stale.read_text(), 'version B')
+        self.assertGreater(self.source.stat().st_mtime_ns, stale.stat().st_mtime_ns)
+
+    def test_current_journal_round_trips_and_its_dirty_set_is_honoured_verbatim(self):
+        self.run_cargo()
+        self.source.write_text('version B')
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        journal = self.root / 'target' / '.gitvane-recovery-v1'
+        written = json.loads(journal.read_text())
+        self.assertEqual(set(written), {'version', 'last_success', 'attempted_packages', 'dirty_by_scope'})
+        self.assertEqual(written['version'], JOURNAL_VERSION)
+        self.assertEqual(list(written['dirty_by_scope'].values()), [['shared-types@1.0.0']])
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        self.assertEqual(json.loads(journal.read_text()), written)
+        written['dirty_by_scope'] = {scope: ['ngg@1.0.0', 'shared-types@1.0.0']
+                                     for scope in written['dirty_by_scope']}
+        journal.write_text(json.dumps(written))
+        calls = self.run_cargo()
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        self.assertIn('ngg', clean_calls[-1])
+        self.assertIn('shared-types', clean_calls[-1])
+        self.assertNotIn('vendor', clean_calls[-1])
+        self.assertFalse(journal.exists())
+
+    def test_unknown_journal_version_is_refused_before_cargo(self):
+        self.run_cargo()
+        self.source.write_text('version B')
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        journal = self.root / 'target' / '.gitvane-recovery-v1'
+        valid = json.loads(journal.read_text())
+        calls = self.root / 'calls.jsonl'
+        refused = 0
+        for version in UNKNOWN_JOURNAL_VERSIONS:
+            with self.subTest(version=version):
+                content = json.dumps(dict(valid, version=version))
+                journal.write_text(content)
+                calls.unlink(missing_ok=True)
+                result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                        cwd=self.root, env=self.env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unsupported version', result.stderr)
+                self.assertEqual(journal.read_text(), content)
+                self.assertFalse(calls.exists())
+                refused += 1
+        self.assertEqual(refused, len(UNKNOWN_JOURNAL_VERSIONS))
+
     # NGG-265
     def test_interrupted_journal_states_recover_cleanly(self):
         self.run_cargo()
@@ -913,7 +1020,7 @@ class CargoSnapshotTests(unittest.TestCase):
         marker_data = json.loads(marker.read_text())
         scope_key = next(iter(marker_data['scopes']))
         journal.write_text(json.dumps({
-            'version': 1,
+            'version': JOURNAL_VERSION,
             'last_success': marker_data['scopes'],
             'attempted_packages': {},
             'dirty_by_scope': {scope_key: ['shared-types@1.0.0']},
@@ -929,7 +1036,7 @@ class CargoSnapshotTests(unittest.TestCase):
         marker_data = json.loads(marker.read_text())
         marker.unlink()
         journal.write_text(json.dumps({
-            'version': 1,
+            'version': JOURNAL_VERSION,
             'last_success': marker_data['scopes'],
             'attempted_packages': {},
             'dirty_by_scope': {scope_key: ['shared-types@1.0.0']},

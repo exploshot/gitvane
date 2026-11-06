@@ -1168,7 +1168,7 @@ pub fn save_programme_at_revision(
     }) {
         return Err(invalid());
     }
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         write_transaction(connection, SAVE, PROGRAMME_TABLE, |connection| {
             let actual_revision: Option<i64> = programme::table
                 .find(&snapshot.programme.id)
@@ -1280,7 +1280,7 @@ pub fn programme_prs_for_repository(
         return Err(invalid());
     }
     let repository_id = repository_id.to_owned();
-    store.call_blocking(move |connection| {
+    store.read_blocking(move |connection| {
         let ids = programme_pr::table
             .filter(programme_pr::repository_id.eq(repository_id))
             .order(programme_pr::id.asc())
@@ -1347,7 +1347,7 @@ where
         let (completed, completion) = std::sync::mpsc::sync_channel(0);
         let guard = std::thread::Builder::new()
             .spawn_scoped(scope, move || {
-                store.call_blocking(move |connection| {
+                store.write_blocking(move |connection| {
                     write_transaction(connection, SAVE, PROGRAMME_TABLE, |connection| {
                         let current: Option<i64> = programme::table
                             .find(&programme_id)
@@ -1403,7 +1403,7 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
         return Err(invalid());
     }
     let id = id.to_owned();
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         transaction(connection, LOAD, PROGRAMME_TABLE, |connection| {
             let row: Option<ProgrammeRow> = programme::table
                 .find(&id)
@@ -1604,7 +1604,7 @@ fn migrate_loaded_hashes(
 }
 
 pub fn list_programmes(store: &SqlStore) -> Result<Vec<Programme>> {
-    store.call_blocking(|connection| {
+    store.read_blocking(|connection| {
         let rows = programme::table
             .order((programme::updated_at_ms.desc(), programme::id.asc()))
             .limit(PROGRAMME_QUERY_LIMIT)
@@ -1623,7 +1623,7 @@ pub fn delete_programme(store: &SqlStore, id: &str) -> Result<bool> {
         return Err(invalid());
     }
     let id = id.to_owned();
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         let deleted = diesel::delete(programme::table.filter(programme::id.eq(&id)))
             .execute(connection)
             .map_err(|error| map_backend_error(DELETE, PROGRAMME_TABLE, error))?;

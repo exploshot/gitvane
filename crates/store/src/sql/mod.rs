@@ -15,6 +15,7 @@ pub(crate) mod error;
 mod filter;
 pub mod flow_executions;
 pub mod flows;
+mod lane_queue;
 mod limits;
 pub mod local_agent_reviews;
 mod local_checks;

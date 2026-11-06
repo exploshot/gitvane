@@ -1459,7 +1459,7 @@ impl SqlStore {
         after: Option<AgentRunId>,
         limit: u32,
     ) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             AgentRunRepository::list_terminal_direct_process_identities(connection, after, limit)
         })
         .await
@@ -1473,7 +1473,7 @@ impl SqlStore {
         fence: u64,
         identity_json: String,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             AgentRunRepository::record_process_identity(
                 connection,
                 run_id,
@@ -1492,7 +1492,7 @@ impl SqlStore {
         attempt: RunAttempt,
         fence: u64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             AgentRunRepository::record_process_exit(connection, run_id, attempt, fence)
         })
         .await
@@ -1505,7 +1505,7 @@ impl SqlStore {
         attempt: RunAttempt,
         fence: u64,
     ) -> Result<Option<AgentRunProcessIdentity>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             AgentRunRepository::get_process_identity(connection, run_id, attempt, fence)
         })
         .await
@@ -1518,7 +1518,7 @@ impl SqlStore {
         attempt: RunAttempt,
         fence: u64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             AgentRunRepository::clear_process_identity(connection, run_id, attempt, fence)
         })
         .await
@@ -1532,7 +1532,7 @@ impl SqlStore {
     ) -> Result<Option<String>> {
         let revision = positive_i64(revision)?;
         let run_id = run_id.to_hex();
-        self.call(move |connection| {
+        self.write(move |connection| {
             bus_deliveries::table
                 .inner_join(
                     bus_principals::table.on(bus_principals::id.eq(bus_deliveries::recipient_id)),
@@ -1578,7 +1578,7 @@ impl SqlStore {
         revision: u64,
     ) -> Result<()> {
         let revision = positive_i64(revision)?;
-        self.call(move |connection| {
+        self.write(move |connection| {
             diesel::insert_into(agent_run_inbox_wakes::table)
                 .values((
                     agent_run_inbox_wakes::run_id.eq(run_id.to_hex()),
@@ -1597,7 +1597,7 @@ impl SqlStore {
     }
 
     pub async fn agent_run_has_active_inbox_wake(&self, run_id: AgentRunId) -> Result<bool> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             let run_id = run_id.to_hex();
             let idle_revision: Option<i64> = agent_run_steps::table
                 .filter(agent_run_steps::run_id.eq(&run_id))
@@ -1622,11 +1622,11 @@ impl SqlStore {
     }
 
     pub async fn unread_agent_run_output_count(&self) -> Result<usize> {
-        self.call(AgentRunRepository::unread_output_count).await.map_err(typed_store_error)
+        self.read(AgentRunRepository::unread_output_count).await.map_err(typed_store_error)
     }
 
     pub async fn agent_run_has_unread_output(&self, run_id: AgentRunId) -> Result<bool> {
-        self.call(move |connection| AgentRunRepository::has_unread_output(connection, run_id))
+        self.read(move |connection| AgentRunRepository::has_unread_output(connection, run_id))
             .await
             .map_err(typed_store_error)
     }
@@ -1636,7 +1636,7 @@ impl SqlStore {
         run_id: AgentRunId,
         capacity: usize,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             AgentRunRepository::reserve_pending_output(connection, run_id, capacity)
         })
         .await
@@ -1644,35 +1644,39 @@ impl SqlStore {
     }
 
     pub async fn release_agent_run_pending_output(&self, run_id: AgentRunId) -> Result<()> {
-        self.call(move |connection| AgentRunRepository::release_pending_output(connection, run_id))
+        self.write(move |connection| AgentRunRepository::release_pending_output(connection, run_id))
             .await
             .map_err(typed_store_error)
     }
 
     pub async fn terminal_agent_run_output_reservations(&self) -> Result<Vec<AgentRunId>> {
-        self.call(AgentRunRepository::terminal_output_reservations).await.map_err(typed_store_error)
-    }
-
-    pub async fn release_terminal_agent_run_output(&self, run_id: AgentRunId) -> Result<()> {
-        self.call(move |connection| AgentRunRepository::release_terminal_output(connection, run_id))
+        self.write(AgentRunRepository::terminal_output_reservations)
             .await
             .map_err(typed_store_error)
     }
 
+    pub async fn release_terminal_agent_run_output(&self, run_id: AgentRunId) -> Result<()> {
+        self.write(move |connection| {
+            AgentRunRepository::release_terminal_output(connection, run_id)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
     pub async fn consume_agent_run_unread_output(&self, run_id: AgentRunId) -> Result<()> {
-        self.call(move |connection| AgentRunRepository::consume_unread_output(connection, run_id))
+        self.write(move |connection| AgentRunRepository::consume_unread_output(connection, run_id))
             .await
             .map_err(typed_store_error)
     }
 
     pub async fn insert_agent_run(&self, record: AgentRunRecord) -> Result<()> {
-        self.call(move |connection| AgentRunRepository::insert(connection, &record))
+        self.write(move |connection| AgentRunRepository::insert(connection, &record))
             .await
             .map_err(typed_store_error)
     }
 
     pub async fn get_agent_run(&self, run_id: AgentRunId) -> Result<AgentRunRecord> {
-        self.call(move |connection| AgentRunRepository::get(connection, run_id))
+        self.read(move |connection| AgentRunRepository::get(connection, run_id))
             .await
             .map_err(typed_store_error)
     }
@@ -1685,7 +1689,7 @@ impl SqlStore {
         step: AgentRunStep,
     ) -> Result<AgentRun> {
         let (run, retired) = self
-            .call(move |connection| {
+            .write(move |connection| {
                 let current = AgentRunRepository::get(connection, run_id)?;
                 let retired = retires_bus_recipients(&current, &next);
                 let run =
@@ -1709,7 +1713,7 @@ impl SqlStore {
         capacity: usize,
         output_capacity: usize,
     ) -> Result<AgentRun> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             AgentRunRepository::transition_admitting(
                 connection,
                 run_id,
@@ -1733,7 +1737,7 @@ impl SqlStore {
         retain_unread: bool,
     ) -> Result<AgentRun> {
         let (run, retired) = self
-            .call(move |connection| {
+            .write(move |connection| {
                 let current = AgentRunRepository::get(connection, run_id)?;
                 let retired = retires_bus_recipients(&current, &next);
                 let run = AgentRunRepository::transition_requeueing_output(
@@ -1760,7 +1764,7 @@ impl SqlStore {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<AgentRunPage> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             AgentRunRepository::list(connection, &repository_id, cursor.as_deref(), limit)
         })
         .await
@@ -1772,7 +1776,7 @@ impl SqlStore {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<AgentRunRecordPage> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             AgentRunRepository::list_reconcile(connection, cursor.as_deref(), limit)
         })
         .await
@@ -1780,7 +1784,7 @@ impl SqlStore {
     }
 
     pub async fn list_queued_agent_runs_in_admission_order(&self) -> Result<Vec<AgentRunRecord>> {
-        self.call(AgentRunRepository::list_queued_in_admission_order)
+        self.read(AgentRunRepository::list_queued_in_admission_order)
             .await
             .map_err(typed_store_error)
     }
@@ -1791,7 +1795,7 @@ impl SqlStore {
         after_sequence: u64,
         limit: u32,
     ) -> Result<Vec<AgentRunStep>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             AgentRunRepository::steps_since(connection, run_id, Some(after_sequence), limit)
         })
         .await
@@ -1804,7 +1808,7 @@ impl SqlStore {
         sequence: u64,
         limit: u32,
     ) -> Result<Vec<AgentRunEvent>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             AgentRunRepository::events_since(connection, &repository_id, sequence, limit)
         })
         .await

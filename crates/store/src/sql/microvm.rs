@@ -532,18 +532,18 @@ impl MicroVmRepository {
 
 impl SqlStore {
     pub async fn get_microvm_record(&self, id: MicroVmSessionId) -> Result<Option<MicroVmRecord>> {
-        self.call(move |connection| MicroVmRepository::get_microvm_record(connection, &id)).await
+        self.read(move |connection| MicroVmRepository::get_microvm_record(connection, &id)).await
     }
 
     pub async fn get_microvm_record_for_run(
         &self,
         run_id: AgentRunId,
     ) -> Result<Option<MicroVmRecord>> {
-        self.call(move |connection| MicroVmRepository::get_record_for_run(connection, run_id)).await
+        self.read(move |connection| MicroVmRepository::get_record_for_run(connection, run_id)).await
     }
 
     pub async fn record_microvm_preparing(&self, record: NewMicroVmRecord) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             MicroVmRepository::record_microvm_preparing(connection, &record)
         })
         .await
@@ -555,7 +555,7 @@ impl SqlStore {
         expected: MicroVmState,
         next: MicroVmState,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             MicroVmRepository::transition_microvm_state(connection, &id, expected, next)
         })
         .await
@@ -566,7 +566,7 @@ impl SqlStore {
         id: MicroVmSessionId,
         identity: String,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             MicroVmRepository::record_microvm_process_identity(connection, &id, &identity)
         })
         .await
@@ -578,7 +578,7 @@ impl SqlStore {
         expected_identity: String,
         stopped_identity: String,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             MicroVmRepository::record_microvm_process_exited(
                 connection,
                 &id,
@@ -590,7 +590,7 @@ impl SqlStore {
     }
 
     pub async fn record_microvm_profile_revoked(&self, id: MicroVmSessionId) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             MicroVmRepository::record_microvm_profile_revoked(connection, &id)
         })
         .await
@@ -601,13 +601,13 @@ impl SqlStore {
         id: MicroVmSessionId,
         items: Vec<TeardownResidue>,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             MicroVmRepository::record_microvm_residue(connection, &id, &items)
         })
         .await
     }
 
     pub async fn list_unsettled_microvms(&self) -> Result<Vec<MicroVmRecord>> {
-        self.call(MicroVmRepository::list_unsettled_microvms).await
+        self.read(MicroVmRepository::list_unsettled_microvms).await
     }
 }

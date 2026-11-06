@@ -123,7 +123,7 @@ pub(crate) fn run_native_pull_rebase(
         upstream_oid,
         None,
         expected_head_oid,
-        RebaseMode { autostash: autostash, origin: RebaseOrigin::Pull },
+        RebaseMode { autostash, origin: RebaseOrigin::Pull },
         environment,
         policy,
     )

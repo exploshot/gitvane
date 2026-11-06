@@ -10,7 +10,7 @@ import { computed, inject, onMounted, onScopeDispose, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
@@ -367,8 +367,8 @@ async function saveFilterAsView(): Promise<void> {
 .pr-inbox-card { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
 .pr-inbox-toolbar { position: relative; }
 .pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
-.pr-inbox-saved select { max-width: var(--gc-size-150); }
-.pr-inbox-saved select { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
+.pr-inbox-saved [role="combobox"] { max-width: var(--gc-size-150); }
+.pr-inbox-saved [role="combobox"] { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .pr-inbox-filters [data-ui='pr-inbox.filters-toggle'] { gap: var(--gc-size-4); white-space: nowrap; }
 .pr-inbox-filter-panel form { display: flex; flex-direction: column; gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); padding: var(--gc-size-12); }
 .pr-inbox-field { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); min-width: var(--gc-size-150); }
@@ -381,7 +381,7 @@ async function saveFilterAsView(): Promise<void> {
 @media (max-width: 760px) {
   .pr-inbox-toolbar { flex-wrap: wrap; }
   .pr-inbox-saved { order: 3; width: 100%; margin-left: 0; }
-  .pr-inbox-saved select { flex: 1; max-width: none; }
+  .pr-inbox-saved [role="combobox"] { flex: 1; max-width: none; }
   .pr-inbox-row-meta span:nth-child(2) { display: none; }
 }
 </style>

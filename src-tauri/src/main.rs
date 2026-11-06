@@ -294,9 +294,7 @@ fn register_remote_transport(
             env!("CARGO_PKG_VERSION"),
             daemon_artifact_targets,
         ),
-        None => {
-            providers_remote::DaemonArtifactCatalog { artifacts: Vec::new(), rejected: Vec::new() }
-        }
+        None => providers_remote::DaemonArtifactCatalog::default(),
     };
     let providers_remote::DaemonArtifactCatalog {
         artifacts: daemon_artifacts,

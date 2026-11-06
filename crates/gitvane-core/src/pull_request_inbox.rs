@@ -115,6 +115,7 @@ struct AccountPoll {
     changed: bool,
     poll_interval: Option<Duration>,
     changed_remote_ids: Vec<String>,
+    rate_limit_reset: Option<i64>,
 }
 
 fn settled(status: store::PullRequestInboxStatus) -> bool {
@@ -475,6 +476,7 @@ async fn poll_account<S: PullRequestInboxSource>(
                 changed: false,
                 poll_interval: None,
                 changed_remote_ids: Vec::new(),
+                rate_limit_reset: failure_rate_limit_reset(&classify_error_to_sync_failure(&error)),
             });
         }
     };
@@ -485,7 +487,12 @@ async fn poll_account<S: PullRequestInboxSource>(
         InboxSignal::Unsupported => (fallback_sweep_due(&states, account, now), None),
     };
     if all_buckets_settled(&states, account) && !triggered {
-        return Ok(AccountPoll { changed: false, poll_interval, changed_remote_ids: Vec::new() });
+        return Ok(AccountPoll {
+            changed: false,
+            poll_interval,
+            changed_remote_ids: Vec::new(),
+            rate_limit_reset: latest_rate_limit_reset(&states),
+        });
     }
     let sweeps = sweep_account(store, account, source, clock).await?;
     let changed = sweeps.iter().any(|sweep| sweep.changed);
@@ -493,23 +500,37 @@ async fn poll_account<S: PullRequestInboxSource>(
         source.commit_signal(&polled.pending)?;
         persist_validators(store, &polled.pending).await?;
     }
+    let rate_limit_reset = latest_rate_limit_reset(sweeps.iter().map(|sweep| &sweep.state));
     let changed_remote_ids =
         sweeps.into_iter().flat_map(|sweep| sweep.changed_remote_ids).collect();
-    Ok(AccountPoll { changed, poll_interval, changed_remote_ids })
+    Ok(AccountPoll { changed, poll_interval, changed_remote_ids, rate_limit_reset })
 }
 
 pub fn rate_limit_wait_seconds(
     states: &[store::PullRequestInboxState],
     now: i64,
 ) -> Result<u32, Error> {
-    let latest_reset = states
-        .iter()
+    rate_limit_wait(latest_rate_limit_reset(states), now)
+}
+
+fn failure_rate_limit_reset(failure: &store::PullRequestSyncFailure) -> Option<i64> {
+    match failure {
+        store::PullRequestSyncFailure::RateLimited { reset_at } => *reset_at,
+        _ => None,
+    }
+}
+
+fn latest_rate_limit_reset<'a>(
+    states: impl IntoIterator<Item = &'a store::PullRequestInboxState>,
+) -> Option<i64> {
+    states
+        .into_iter()
         .filter(|state| state.status == store::PullRequestInboxStatus::Failed)
-        .filter_map(|state| match &state.failure {
-            Some(store::PullRequestSyncFailure::RateLimited { reset_at }) => *reset_at,
-            _ => None,
-        })
-        .max();
+        .filter_map(|state| state.failure.as_ref().and_then(failure_rate_limit_reset))
+        .max()
+}
+
+fn rate_limit_wait(latest_reset: Option<i64>, now: i64) -> Result<u32, Error> {
     let Some(reset_at) = latest_reset else {
         return Ok(0);
     };
@@ -573,7 +594,7 @@ async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: Pr
             continue;
         }
         gate.reschedule_account_poll(&account.id.connection_id, claim.next_poll_at).await;
-        let poll_interval = match &account.source {
+        let (poll_interval, rate_limit_reset) = match &account.source {
             Ok(source) => {
                 let polled = poll_account(store, &account.id, source, clock).await?;
                 if polled.changed {
@@ -582,18 +603,18 @@ async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: Pr
                 for remote_id in polled.changed_remote_ids {
                     changed_repositories.insert((account.id.connection_id.clone(), remote_id));
                 }
-                poll_seconds(polled.poll_interval)?
+                (poll_seconds(polled.poll_interval)?, polled.rate_limit_reset)
             }
             Err(error) => {
                 record_account_failure(store, &account.id, error, clock).await?;
-                MIN_PR_INBOX_POLL_SECONDS
+                (
+                    MIN_PR_INBOX_POLL_SECONDS,
+                    failure_rate_limit_reset(&classify_error_to_sync_failure(error)),
+                )
             }
         };
         let scheduled_at = clock.unix_seconds()?;
-        let account_states =
-            account_states(store, vec![account.id.provider_account_id.clone()]).await?;
-        let poll_interval =
-            poll_interval.max(rate_limit_wait_seconds(&account_states, scheduled_at)?);
+        let poll_interval = poll_interval.max(rate_limit_wait(rate_limit_reset, scheduled_at)?);
         let next_poll = scheduled_at.checked_add(i64::from(poll_interval)).ok_or_else(|| {
             Error::Validation { reason: POLL_SCHEDULE_UNREPRESENTABLE.to_owned() }
         })?;

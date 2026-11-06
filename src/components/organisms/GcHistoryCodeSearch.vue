@@ -7,7 +7,7 @@ import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import { searchHistory } from '@/api/historySearch'
 import { isSuperseded } from '@/utils/superseded'

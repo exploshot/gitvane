@@ -15,7 +15,7 @@ defineProps<{ attentionOnly: boolean; bucket: PrInboxBucket | null }>()
 const emit = defineEmits<{ repositories: []; attention: []; reviews: [bucket: PrInboxBucket] }>()
 
 const { rows, refreshing } = storeToRefs(useDashboardRepositoriesStore())
-const { dashboardPages: pages, dashboardError: error, dashboardSyncError: syncError } = storeToRefs(usePullRequestInboxStore())
+const { dashboardPages: pages, dashboardError: error, dashboardSyncError: syncError, dashboardRateLimited: rateLimited } = storeToRefs(usePullRequestInboxStore())
 const { accounts } = storeToRefs(useProvidersStore())
 const { items, valid, hasStatus } = useDashboardAttention()
 const readyCount = computed(() => rows.value.filter(row => row.phase === 'ready' && row.summary !== null).length)
@@ -37,8 +37,7 @@ function reviewSummary(bucket: PrInboxBucket) {
     available: bucket === 'reviewRequested' ? page.reviewRequestedCount : page.authoredCount,
     truncated: page.truncated,
     incomplete,
-    rateLimited: coverage.some(account => account.state.kind === 'failed'
-      && typeof account.state.reason === 'object' && 'rateLimited' in account.state.reason),
+    rateLimited: rateLimited.value[bucket],
   })
 }
 

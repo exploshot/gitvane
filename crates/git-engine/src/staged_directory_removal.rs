@@ -2159,34 +2159,36 @@ pub(crate) fn reconcile_recorded_snapshot_quarantine(
     let quarantine_present =
         observed_bound_directory(&parent, quarantine_name, expected.quarantine)?
             .ok_or(io::ErrorKind::InvalidData)?;
-    if !quarantine_present {
-        return Ok(if staged_present {
-            QuarantineReconciliation::Unrecovered
-        } else {
-            QuarantineReconciliation::Removed
-        });
+    if !quarantine_present && !staged_present {
+        return Ok(QuarantineReconciliation::Removed);
     }
-    let quarantine_directory =
-        openat(&parent, quarantine_name, flags, Mode::empty()).map_err(io::Error::from)?;
-    if stat_identity(&fstat(&quarantine_directory).map_err(io::Error::from)?)?
-        != expected.quarantine
-    {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let moved_present = observed_bound_directory(
-        &quarantine_directory,
-        OsStr::new(SNAPSHOT_ROOT_QUARANTINE_NAME),
-        expected.staged,
-    )?
-    .ok_or(io::ErrorKind::InvalidData)?;
+    let quarantine_directory = if quarantine_present {
+        let directory =
+            openat(&parent, quarantine_name, flags, Mode::empty()).map_err(io::Error::from)?;
+        if stat_identity(&fstat(&directory).map_err(io::Error::from)?)? != expected.quarantine {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Some(directory)
+    } else {
+        None
+    };
+    let moved_present = match &quarantine_directory {
+        Some(directory) => observed_bound_directory(
+            directory,
+            OsStr::new(SNAPSHOT_ROOT_QUARANTINE_NAME),
+            expected.staged,
+        )?
+        .ok_or(io::ErrorKind::InvalidData)?,
+        None => false,
+    };
     if staged_present && moved_present {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let root = if staged_present {
         Some(openat(&parent, staged_name, flags, Mode::empty()).map_err(io::Error::from)?)
-    } else if moved_present {
+    } else if let (true, Some(directory)) = (moved_present, &quarantine_directory) {
         Some(
-            openat(&quarantine_directory, SNAPSHOT_ROOT_QUARANTINE_NAME, flags, Mode::empty())
+            openat(directory, SNAPSHOT_ROOT_QUARANTINE_NAME, flags, Mode::empty())
                 .map_err(io::Error::from)?,
         )
     } else {
@@ -2212,8 +2214,12 @@ pub(crate) fn reconcile_recorded_snapshot_quarantine(
             None => false,
         };
         let quarantine_entry = index.to_string();
-        let in_quarantine =
-            recorded_entry_is_present(&quarantine_directory, OsStr::new(&quarantine_entry), entry)?;
+        let in_quarantine = match &quarantine_directory {
+            Some(directory) => {
+                recorded_entry_is_present(directory, OsStr::new(&quarantine_entry), entry)?
+            }
+            None => false,
+        };
         if in_root && in_quarantine {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -2226,8 +2232,8 @@ pub(crate) fn reconcile_recorded_snapshot_quarantine(
             let directory = root_parent.as_ref().ok_or(io::ErrorKind::InvalidData)?;
             unlinkat(directory, entry_name, removal_flags).map_err(io::Error::from)?;
         }
-        if in_quarantine {
-            unlinkat(&quarantine_directory, quarantine_entry.as_str(), removal_flags)
+        if let (true, Some(directory)) = (in_quarantine, &quarantine_directory) {
+            unlinkat(directory, quarantine_entry.as_str(), removal_flags)
                 .map_err(io::Error::from)?;
         }
     }
@@ -2237,17 +2243,19 @@ pub(crate) fn reconcile_recorded_snapshot_quarantine(
         }
         unlinkat(&parent, staged_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
     }
-    if moved_present {
-        let name = OsStr::new(SNAPSHOT_ROOT_QUARANTINE_NAME);
-        if observed_bound_directory(&quarantine_directory, name, expected.staged)? != Some(true) {
+    if let Some(directory) = &quarantine_directory {
+        if moved_present {
+            let name = OsStr::new(SNAPSHOT_ROOT_QUARANTINE_NAME);
+            if observed_bound_directory(directory, name, expected.staged)? != Some(true) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+        }
+        if observed_bound_directory(&parent, quarantine_name, expected.quarantine)? != Some(true) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        unlinkat(&quarantine_directory, name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+        unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
     }
-    if observed_bound_directory(&parent, quarantine_name, expected.quarantine)? != Some(true) {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
     std::fs::File::open(parent_path)?.sync_all()?;
     Ok(QuarantineReconciliation::Removed)
 }

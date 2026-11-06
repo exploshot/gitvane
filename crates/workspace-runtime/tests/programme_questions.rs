@@ -168,12 +168,7 @@ fn ask_answer_reopen_recomputes_counts_with_missing_repository() {
     );
     assert_eq!(open_count(&answered.counts, None), 1);
     assert_eq!(open_count(&answered.counts, Some(PR_ID)), 0);
-    assert_eq!(
-        answered.repository_state,
-        Some(ProgrammeRepositoryState::Unavailable {
-            reason: RepositoryUnavailableReason::Missing,
-        })
-    );
+    assert_eq!(answered.repository_state, Some(ProgrammeRepositoryState::NotOpenedLocally));
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
     assert_eq!(loaded.prs.len(), 2);
     assert_eq!(loaded.prs[0].status, ProgrammePrStatus::NotStarted);

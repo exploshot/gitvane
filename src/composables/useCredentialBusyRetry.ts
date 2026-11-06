@@ -66,7 +66,7 @@ export function useCredentialBusyRetry(busy: () => boolean, reload: () => void |
   const unwatch = watch(busy, active => {
     stop()
     if (!active) return
-    task = tasks.begin({ kind: 'component-progress', phase: 'queued', repoPath: null,
+    task = tasks.begin({ kind: 'credential-busy', phase: 'queued', repoPath: null,
       subject: CREDENTIAL_STORE_COPY.busy, identityKey })
     tasks.reveal(task)
     schedule()

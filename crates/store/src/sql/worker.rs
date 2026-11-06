@@ -6,10 +6,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::Condvar;
+#[cfg(feature = "test-support")]
+use std::sync::atomic::AtomicU64;
 #[cfg(all(unix, feature = "test-support"))]
 use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "test-support")]
@@ -156,9 +158,11 @@ impl WriterLane {
     }
 }
 
+type ReaderSlot = Mutex<Option<SqliteConnection>>;
+
 struct PoolLifecycle {
     closed: AtomicBool,
-    epoch: AtomicU64,
+    reader_slots: Vec<Arc<ReaderSlot>>,
     #[cfg(feature = "test-support")]
     query_counter: Mutex<Option<Arc<AtomicU64>>>,
     #[cfg(feature = "test-support")]
@@ -169,7 +173,7 @@ impl PoolLifecycle {
     fn new() -> Self {
         Self {
             closed: AtomicBool::new(false),
-            epoch: AtomicU64::new(0),
+            reader_slots: (0..SQL_READER_POOL_SIZE).map(|_| Arc::new(Mutex::new(None))).collect(),
             #[cfg(feature = "test-support")]
             query_counter: Mutex::new(None),
             #[cfg(feature = "test-support")]
@@ -177,8 +181,22 @@ impl PoolLifecycle {
         }
     }
 
-    fn invalidate_readers(&self) {
-        self.epoch.fetch_add(1, Ordering::SeqCst);
+    fn quiesce_readers(&self) -> Vec<MutexGuard<'_, Option<SqliteConnection>>> {
+        self.reader_slots
+            .iter()
+            .map(|slot| {
+                let mut held = lock_reader_slot(slot);
+                *held = None;
+                held
+            })
+            .collect()
+    }
+}
+
+fn lock_reader_slot(slot: &ReaderSlot) -> MutexGuard<'_, Option<SqliteConnection>> {
+    match slot.lock() {
+        Ok(held) => held,
+        Err(poisoned) => poisoned.into_inner(),
     }
 }
 
@@ -197,7 +215,6 @@ struct ReaderState {
     connection: Option<SqliteConnection>,
     path: PathBuf,
     peer: bool,
-    epoch: u64,
     lifecycle: Arc<PoolLifecycle>,
 }
 
@@ -230,13 +247,8 @@ impl ReaderState {
                 CONNECTION_CLOSED.to_string(),
             ));
         }
-        let current = self.lifecycle.epoch.load(Ordering::SeqCst);
-        if self.epoch != current {
-            self.connection = None;
-        }
         if self.connection.is_none() {
             self.connection = Some(self.open_connection()?);
-            self.epoch = current;
         }
         match self.connection.as_mut() {
             Some(connection) => {
@@ -287,13 +299,16 @@ impl WorkerState {
     }
 
     fn close(&mut self) -> Result<()> {
+        let lifecycle = Arc::clone(&self.lifecycle);
+        let quiesced = lifecycle.quiesce_readers();
+        lifecycle.closed.store(true, Ordering::SeqCst);
+        drop(quiesced);
         let flushed = match self.connection.as_mut() {
             Some(connection) => checkpoint(connection),
             None => Ok(()),
         };
         self.connection = None;
         self.closed = true;
-        self.lifecycle.closed.store(true, Ordering::SeqCst);
         self.gui_owner_lock = None;
         flushed
     }
@@ -305,7 +320,6 @@ impl WorkerState {
         self.connection = Some(connection);
         self.closed = false;
         self.lifecycle.closed.store(false, Ordering::SeqCst);
-        self.lifecycle.invalidate_readers();
         Ok(())
     }
 }
@@ -848,11 +862,14 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
 
 fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()> {
     let candidate = RestoreCandidate::stage(&state.path, source)?;
+    let lifecycle = Arc::clone(&state.lifecycle);
+    let quiesced = lifecycle.quiesce_readers();
     state.connection = None;
-    state.lifecycle.invalidate_readers();
     let applied = candidate.apply(&state.path);
     let discarded = candidate.discard();
-    match state.reopen() {
+    let reopened = state.reopen();
+    drop(quiesced);
+    match reopened {
         Ok(()) => applied.and(discarded),
         Err(error) => Err(sql_failure(
             RESTORE_OPERATION,
@@ -1136,14 +1153,16 @@ fn spawn_readers(
     peer: bool,
     lifecycle: &Arc<PoolLifecycle>,
 ) -> Result<Vec<std::thread::JoinHandle<()>>> {
-    (0..SQL_READER_POOL_SIZE)
-        .map(|_| {
+    lifecycle
+        .reader_slots
+        .iter()
+        .map(|slot| {
             let read_lane = Arc::clone(read_lane);
+            let slot = Arc::clone(slot);
             let mut state = ReaderState {
                 connection: None,
                 path: path.to_path_buf(),
                 peer,
-                epoch: lifecycle.epoch.load(Ordering::SeqCst),
                 lifecycle: Arc::clone(lifecycle),
             };
             std::thread::Builder::new()
@@ -1151,7 +1170,10 @@ fn spawn_readers(
                 .spawn(move || {
                     ON_SQL_WORKER.set(true);
                     while let Some(job) = read_lane.pop() {
+                        let mut held = lock_reader_slot(&slot);
+                        state.connection = held.take();
                         job(&mut state);
+                        *held = state.connection.take();
                     }
                 })
                 .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))

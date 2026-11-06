@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { PROGRAMME_GRAPH_CI, PROGRAMME_GRAPH_COPY, PROGRAMME_GRAPH_STATUS } from '@/constants/programmeGraph'
+import { PROGRAMME_UNAVAILABLE_PRESENTATION, programmeRepositoryLabel, programmeUnavailableKind } from '@/constants/programmeRepository'
 import type { ProgrammePr } from '@/types/generated/bindings'
 
-defineProps<{
+const props = defineProps<{
   pr: ProgrammePr
   selected: boolean
   highlighted: boolean
@@ -13,6 +15,10 @@ defineProps<{
   questionCount: number
   tabindex: number
 }>()
+
+const unavailableKind = computed(() => programmeUnavailableKind(props.pr.repositoryState))
+const unavailableLabel = computed(() => unavailableKind.value === null ? null
+  : PROGRAMME_GRAPH_COPY.unavailable(programmeRepositoryLabel(props.pr), PROGRAMME_UNAVAILABLE_PRESENTATION[unavailableKind.value].label))
 
 defineEmits<{
   select: [id: string]
@@ -34,7 +40,7 @@ defineEmits<{
     <span class="programme-graph-node__state">
       <GcStatusPill :tone="PROGRAMME_GRAPH_STATUS[pr.status].tone" :label="PROGRAMME_GRAPH_STATUS[pr.status].label" />
       <GcCountBadge v-if="questionCount > 0" :count="questionCount" tone="accent" :aria-label="PROGRAMME_GRAPH_COPY.questions(questionCount)" />
-      <span v-if="pr.repositoryState.kind === 'unavailable'" class="programme-graph-node__unavailable" :aria-label="PROGRAMME_GRAPH_COPY.unavailable(pr.repositoryId)" :title="PROGRAMME_GRAPH_COPY.unavailable(pr.repositoryId)">{{ PROGRAMME_GRAPH_CI.flaky.glyph }}</span>
+      <span v-if="unavailableLabel !== null" class="programme-graph-node__unavailable" :aria-label="unavailableLabel" :title="unavailableLabel">{{ PROGRAMME_GRAPH_CI.flaky.glyph }}</span>
     </span>
   </GcButton>
 </template>

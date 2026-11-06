@@ -1,11 +1,12 @@
-import type { RepositoryUnavailableReason } from '@/types/generated/bindings'
+import type { ProgrammeUnavailableKind } from '@/constants/programmeRepository'
 import type { RepositoryUnavailableReason as RepositoryUnavailableView } from '@/constants/repositoryUnavailable'
 
 export const PROGRAMME_REPOSITORY_UNAVAILABLE = {
+  notOpenedLocally: 'repository',
   missing: 'path',
   invalidRepository: 'repository',
   permissionDenied: 'path',
-} as const satisfies Record<RepositoryUnavailableReason, RepositoryUnavailableView>
+} as const satisfies Record<ProgrammeUnavailableKind, RepositoryUnavailableView>
 
 export const PROGRAMME_TAB = 'programme'
 export const PROGRAMME_SECTIONS = ['programme', 'dependencies'] as const
@@ -42,7 +43,6 @@ export const PROGRAMME_COPY = {
   nearbyEmpty: 'No nearby open PRs',
   nearbySearch: 'Key, title or repository',
   add: 'Add to programme',
-  unavailable: 'Repository unavailable',
   name: 'Programme name',
   refresh: 'Refresh',
   loading: 'Load programme',

@@ -201,6 +201,13 @@ export function prInboxDraftFromFilter(filter: PrInboxFilter): SavedPrViewDraft 
   return editable === true ? draft : null
 }
 
+export function savedViewAccountId(): string | null {
+  const accountIds = useProvidersStore().accounts
+    .flatMap(account => account.providerAccountId === null ? [] : [account.providerAccountId])
+  const currentId = useSavedPrViewsStore().providerAccountId
+  return accountIds.find(id => id === currentId) ?? accountIds[0] ?? null
+}
+
 function rankedRowKey(row: PrInboxRow): string {
   return JSON.stringify([
     row.providerAccountId,
@@ -775,6 +782,16 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       } finally {
         this.pendingSaveCount -= 1
       }
+    },
+    async saveFilterAsSavedView(name: string): Promise<boolean> {
+      const trimmed = name.trim()
+      const query = this.filter.query
+      const accountId = savedViewAccountId()
+      if (trimmed.length === 0 || query === null || accountId === null) return false
+      const views = useSavedPrViewsStore()
+      views.setAccount(accountId)
+      if (!await views.load()) return false
+      return views.save({ id: null, name: trimmed, filter: query, sortOrder: views.nextSortOrder })
     },
     async deleteFilter(id: string): Promise<void> {
       try {

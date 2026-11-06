@@ -48,9 +48,10 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { EMPTY_PR_INBOX_FILTER, prInboxFilterFromDraft, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { EMPTY_PR_INBOX_FILTER, prInboxFilterFromDraft, savedViewAccountId, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
@@ -69,6 +70,7 @@ const {
   pendingSaveCount, hiddenCount,
 } = storeToRefs(store)
 const providerStore = useProvidersStore()
+const savedViews = useSavedPrViewsStore()
 const { accounts, accountsLoading } = storeToRefs(providerStore)
 const providerCredentialUnavailable = computed(() => providerStore.accountStates.some(state => state.kind === 'credentialPending'))
 const inboxCredentialPending = computed(() => accountStatuses.value.some(status => status.state.kind === 'credentialPending'))
@@ -176,6 +178,8 @@ const activeFilterChips = computed(() => {
   if (!filter.value.includeDrafts) chips.push({ id: 'drafts', label: copy.draftsExcludedFilterChip })
   return chips
 })
+const canSaveAsView = computed(() => filterName.value.trim().length > 0 && filter.value.query !== null
+  && savedViewAccountId() !== null && !savedViews.mutationPending)
 const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
@@ -251,6 +255,11 @@ async function saveFilter(): Promise<void> {
     filterName.value === name
   ) filterName.value = ''
 }
+
+async function saveFilterAsView(): Promise<void> {
+  const name = filterName.value
+  if (await store.saveFilterAsSavedView(name) && filterName.value === name) filterName.value = ''
+}
 </script>
 
 <template>
@@ -287,6 +296,7 @@ async function saveFilter(): Promise<void> {
           <GcFormField class="pr-inbox-field" :label="copy.filterName"><GcTextInput v-model="filterName" surface="raised" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH" /></GcFormField>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0 || pendingSaveCount > 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
+            <GcButton data-ui="pr-inbox.filter-save-view" :disabled="!canSaveAsView" @click="saveFilterAsView">{{ copy.saveFilterAsView }}</GcButton>
             <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
           </div>
           </form>

@@ -19,8 +19,9 @@ import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { matchPreview, savedPrViewPage } from '@/tests/support/savedPrViewFixtures'
 import { inboxAccountStatus, inboxPage, inboxRow, textFilter } from '@/tests/support/pullRequestInboxFixtures'
-import type { PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
+import type { PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput, SavedPrViewInput } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   sweepPullRequestInbox: vi.fn(),
@@ -30,6 +31,9 @@ const mockCommands = vi.hoisted(() => ({
   getPrInboxLastUsedFilter: vi.fn(),
   setPrInboxLastUsedFilter: vi.fn(),
   rankPullRequestInbox: vi.fn(),
+  listSavedPrViews: vi.fn(),
+  upsertSavedPrView: vi.fn(),
+  previewSavedPrViewMatches: vi.fn(),
 }))
 const retryCredentialStoreMock = vi.hoisted(() => vi.fn(async (reload: () => void | Promise<void>) => reload()))
 
@@ -68,6 +72,10 @@ beforeEach(() => {
   mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [], rejected: [], limit: 50, truncated: false }))
   mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok(null))
   mockCommands.rankPullRequestInbox.mockResolvedValue(ok(emptyRanking))
+  mockCommands.listSavedPrViews.mockResolvedValue(ok(savedPrViewPage({ views: [], rejected: [] })))
+  mockCommands.previewSavedPrViewMatches.mockResolvedValue(ok(matchPreview()))
+  mockCommands.upsertSavedPrView.mockImplementation(async (accountId: string, view: SavedPrViewInput) =>
+    ok({ ...view, id: 'view-1', providerAccountId: accountId, updatedAt: 5, origin: 'custom' }))
   mockCommands.setPrInboxLastUsedFilter.mockImplementation(async (lastUsed: PrInboxLastUsedFilter) => ok({ ...lastUsed, updatedAt: 5 }))
   mockCommands.upsertSavedPrInboxFilter.mockImplementation(async (input: SavedPrInboxFilterInput) =>
     ok({ id: 'saved-1', name: input.name, filter: input.filter, sortOrder: input.sortOrder, updatedAt: 5, origin: 'custom' }))
@@ -734,6 +742,43 @@ describe('GcPullRequestInbox', () => {
     const options = wrapper.findAll('[data-ui="pr-inbox.saved-filters"] option')
     expect(options.map((option) => option.text())).toEqual([PR_INBOX_COPY.noSavedFilter, 'Acme widgets'])
     expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenLastCalledWith({ bucket: 'authored', filter, savedFilterId: 'saved-1', updatedAt: 0 })
+  })
+
+  it('saves the applied inbox filter clauses as a saved pull request view', async () => {
+    const wrapper = await mountInbox(undefined, true)
+    const saveAsView = wrapper.get('[data-ui="pr-inbox.filter-save-view"]')
+    await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Widget view')
+    expect(saveAsView.attributes('disabled')).toBeDefined()
+
+    await addFilterClause(wrapper, 'titleContains', 'widget')
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+    expect(saveAsView.attributes('disabled')).toBeUndefined()
+
+    await saveAsView.trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledWith(account.providerAccountId,
+      { id: null, name: 'Widget view', filter: { titleContains: 'widget' }, sortOrder: 0 })
+    expect(mockCommands.upsertSavedPrInboxFilter).not.toHaveBeenCalled()
+    expect((wrapper.get('[data-ui="pr-inbox.filter-name"]').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('reports a failed saved view save only through the message centre and keeps the name', async () => {
+    mockCommands.upsertSavedPrView.mockResolvedValue({ status: 'error', error: { code: 'savedPrView', message: 'raw database error' } })
+    const wrapper = await mountInbox(undefined, true)
+    await addFilterClause(wrapper, 'titleContains', 'widget')
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Widget view')
+
+    await wrapper.get('[data-ui="pr-inbox.filter-save-view"]').trigger('click')
+    await flushPromises()
+
+    expect(useToastStore().items.at(-1)?.message).toBe(SAVED_PR_VIEW_COPY.operationFailed)
+    expect(wrapper.text()).not.toContain('raw database error')
+    expect((wrapper.get('[data-ui="pr-inbox.filter-name"]').element as HTMLInputElement).value).toBe('Widget view')
   })
 
   it('disables saving while a filter save is pending', async () => {

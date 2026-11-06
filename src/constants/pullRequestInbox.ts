@@ -132,6 +132,7 @@ export const PR_INBOX_COPY = {
   noSavedFilter: 'Unsaved filter',
   filterName: 'Filter name',
   saveFilter: 'Save filter',
+  saveFilterAsView: 'Save as saved view',
   deleteFilter: 'Delete saved filter',
   saveFilterFailed: 'Could not save this pull request filter.',
   deleteFilterFailed: 'Could not delete this pull request filter.',

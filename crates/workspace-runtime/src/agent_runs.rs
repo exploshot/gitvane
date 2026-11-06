@@ -1987,7 +1987,6 @@ impl RunServices {
                 | RunFailure::RunnerFailed
                 | RunFailure::OutputInvalid { .. }
                 | RunFailure::EgressSocketStalled
-                | RunFailure::OutputInvalid { .. }
                 | RunFailure::InboxProtocolRejected),
             ) = current.run.failure.as_ref()
                 && current.run.state == RunState::RecoveryBlocked

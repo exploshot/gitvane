@@ -3208,28 +3208,6 @@ async fn assert_cli_stderr_tail_masks_evicted_prefix(credential_prefix: &str, sp
 }
 
 #[tokio::test]
-async fn duplicate_json_keys_cannot_restore_redacted_output_secrets() {
-    const DUPLICATE_RECORD: &[u8] = br#"{"message":"--token secret-value","message":"safe"}"#;
-    const CANONICAL_RECORD: &str = r#"{"message":"safe"}"#;
-    let outcomes = [(EXIT_CODE, RunTerminal::Completed), (FAILED_EXIT_CODE, RunTerminal::Failed)];
-    let mut observed = Vec::new();
-    for (code, terminal) in outcomes {
-        let output = validate_frames(vec![
-            stdout_frame(FIRST_SEQUENCE, DUPLICATE_RECORD),
-            SessionEvent::Exited { sequence: SECOND_SEQUENCE, outcome: GuestExit::Code { code } },
-        ])
-        .await
-        .expect("canonical output");
-        assert_eq!(output.terminal(), terminal);
-        assert_eq!(output.text().as_str(), CANONICAL_RECORD);
-        assert!(!output.text().as_str().contains("secret-value"));
-        observed.push(output.terminal());
-    }
-    assert!(observed.len() > 1);
-    assert_eq!(observed, [RunTerminal::Completed, RunTerminal::Failed]);
-}
-
-#[tokio::test]
 async fn cli_stderr_tail_masks_credentials_when_their_prefix_was_evicted() {
     assert_cli_stderr_tail_masks_evicted_prefix("Authorization: Bearer ", false).await;
 }

@@ -15,6 +15,48 @@ RESERVE_DIVISOR = 4
 
 
 class GuestMemoryTests(unittest.TestCase):
+    def assert_cgroup_join_before_bundle(self, execute):
+        markers = (
+            'write(member, pid_text, (size_t)pid_length) == pid_length',
+            'if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0)',
+            'staged_conflict_bundle_file(bundle_path)',
+            'prepare_agent_workspace(task)',
+            'protect_staged_conflict_bundle(task, bundle_file,',
+        )
+        for marker in markers:
+            self.assertEqual(execute.count(marker), 1, marker)
+        positions = [execute.index(marker) for marker in markers]
+        self.assertLess(positions[0], positions[1])
+        self.assertLess(positions[1], positions[2])
+        self.assertLess(positions[1], positions[3])
+        self.assertLess(positions[1], positions[4])
+
+    def test_task_joins_memory_cgroup_before_staged_bundle_verification(self):
+        source = SERVICE.read_text()
+        start_marker = 'static int execute('
+        end_marker = 'static int cleanup_task_cgroup('
+        self.assertEqual(source.count(start_marker), 1)
+        self.assertEqual(source.count(end_marker), 1)
+        execute = source[source.index(start_marker):source.index(end_marker)]
+        self.assert_cgroup_join_before_bundle(execute)
+        join_start_marker = '        struct rlimit process_limit = {'
+        bundle_start_marker = '        const char *bundle_path = NULL;'
+        late_join_marker = '        if (task->preview && prepare_preview_workspace() != 0)'
+        for marker in (join_start_marker, bundle_start_marker, late_join_marker):
+            self.assertEqual(execute.count(marker), 1, marker)
+        join_start = execute.index(join_start_marker)
+        bundle_start = execute.index(bundle_start_marker)
+        late_join = execute.index(late_join_marker)
+        self.assertLess(join_start, bundle_start)
+        self.assertLess(bundle_start, late_join)
+        join_block = execute[join_start:bundle_start]
+        prejoin_order = (
+            execute[:join_start] + execute[bundle_start:late_join]
+            + join_block + execute[late_join:]
+        )
+        with self.assertRaises(AssertionError):
+            self.assert_cgroup_join_before_bundle(prejoin_order)
+
     def test_task_memory_ceiling_reserves_guest_memory(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)

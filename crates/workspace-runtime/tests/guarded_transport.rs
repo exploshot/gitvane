@@ -247,6 +247,10 @@ async fn worker_held_and_broken_lease_refuse_a_fast_forwardable_push_at_pre_uplo
     let fixture = Fixture::new();
     fixture.local.find_remote("origin").unwrap().fetch(&[REMOTE_MAIN_REFSPEC], None, None).unwrap();
     assert!(fixture.local.find_commit(fixture.advanced).is_ok());
+    fixture
+        .local
+        .reference("refs/heads/main", fixture.advanced, true, "test: fast-forward to advanced")
+        .unwrap();
     let local = commit(&fixture.local, Some(fixture.advanced), "local push\n");
     assert!(fixture.local.graph_descendant_of(local, fixture.advanced).unwrap());
     let worktree =

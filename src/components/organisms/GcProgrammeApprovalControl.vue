@@ -12,12 +12,15 @@ import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUna
 import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import { PROGRAMME_COPY as copy, PROGRAMME_REPOSITORY_UNAVAILABLE } from '@/constants/programme'
 import { programmeUnavailableKind } from '@/constants/programmeRepository'
+import { useProgrammeStore } from '@/stores/programme'
 import { useProgrammeOperationsStore } from '@/stores/programmeOperations'
 
 const props = defineProps<{ repositoryPath: string | null }>()
 const operations = useProgrammeOperationsStore()
-const { programmes, snapshot, approvalStates } = storeToRefs(operations)
-const programmeId = ref('')
+const { snapshot, approvalStates } = storeToRefs(operations)
+const { selectedId } = storeToRefs(useProgrammeStore())
+const programmeId = computed(() => selectedId.value ?? '')
+const opened = ref(false)
 const prId = ref('')
 const targetBranch = ref('')
 const confirmed = ref(false)
@@ -26,8 +29,6 @@ const currentSnapshot = computed(() => snapshot.value?.programme.id === programm
 const selectedPr = computed(() => currentSnapshot.value?.prs.find(pr => pr.id === prId.value) ?? null)
 const unavailableKind = computed(() => selectedPr.value === null ? null : programmeUnavailableKind(selectedPr.value.repositoryState))
 const approvalState = computed(() => approvalStates.value.find(state => state.prId === selectedPr.value?.id)?.state)
-const programmeOptions = computed(() => [{ value: '', label: copy.selectProgramme },
-  ...programmes.value.map(programme => ({ value: programme.id, label: programme.title }))])
 const prOptions = computed(() => [{ value: '', label: copy.selectPr },
   ...(currentSnapshot.value?.prs.map(pr => ({ value: pr.id, label: `${pr.key} · ${pr.title}` })) ?? [])])
 const canBuild = computed(() => !busy.value && props.repositoryPath !== null
@@ -38,17 +39,17 @@ const canStart = computed(() => canBuild.value && approvalState.value === 'appro
 const canApprove = computed(() => canBuild.value && confirmed.value && approvalState.value !== undefined
   && approvalState.value !== 'approved' && selectedPr.value?.status !== 'merged')
 
-function openControl(event: Event): void {
-  if (event.currentTarget instanceof HTMLDetailsElement && event.currentTarget.open) {
-    void operations.loadProgrammes().catch(() => undefined)
-  }
+function toggleControl(event: Event): void {
+  if (event.currentTarget instanceof HTMLDetailsElement) opened.value = event.currentTarget.open
 }
 
-watch(programmeId, id => {
+watch(programmeId, () => {
   prId.value = ''
   confirmed.value = false
-  if (id.length > 0) void operations.loadSnapshot(id).catch(() => undefined)
 })
+watch([programmeId, opened], ([id, open]) => {
+  if (open && id.length > 0) void operations.loadSnapshot(id).catch(() => undefined)
+}, { immediate: true })
 watch(selectedPr, pr => {
   targetBranch.value = pr?.source.kind === 'local' ? pr.source.branchRef : ''
 })
@@ -106,11 +107,10 @@ async function refresh(): Promise<void> {
 </script>
 
 <template>
-  <details class="programme-approval" data-ui="programme.approval" @toggle="openControl">
+  <details class="programme-approval" data-ui="programme.approval" @toggle="toggleControl">
     <summary>{{ copy.control }}</summary>
     <div class="programme-approval__fields">
-      <GcFormField :label="copy.programme"><GcSelect v-model="programmeId" :options="programmeOptions" :disabled="busy" data-ui="programme.select" /></GcFormField>
-      <GcFormField :label="copy.prKey"><GcSelect v-model="prId" :options="prOptions" :disabled="busy || currentSnapshot === null" data-ui="programme.pr" /></GcFormField>
+      <GcFormField :label="copy.prKey"><GcSelect v-model="prId" surface="raised" :options="prOptions" :disabled="busy || currentSnapshot === null" data-ui="programme.pr" /></GcFormField>
       <GcFormField :label="copy.targetBranch"><GcTextInput v-model="targetBranch" mono :disabled="busy" data-ui="programme.target" /></GcFormField>
     </div>
     <GcRepositoryUnavailableState v-if="unavailableKind !== null" :reason="PROGRAMME_REPOSITORY_UNAVAILABLE[unavailableKind]" />

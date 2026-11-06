@@ -44,6 +44,7 @@ const FIRST_INVALIDATION_SEQUENCE: &str = "1";
 const TUNNEL_PENDING_SOCKET_BASENAME: &str = "p";
 const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
 const MIN_CONNECT_ERROR_VARIANTS: usize = 32;
+const PACKAGE_ABSENT_HOST: &str = "fixture.example.test";
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
 
 #[tokio::test]
@@ -1919,6 +1920,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::UnsupportedHost => "UnsupportedHost",
         ConnectError::AppArmorProfileUnavailable { .. } => "AppArmorProfileUnavailable",
         ConnectError::ResourceDirectoryUnavailable { .. } => "ResourceDirectoryUnavailable",
+        ConnectError::PackageNotInstalled { .. } => "PackageNotInstalled",
         ConnectError::ConsentMissing => "ConsentMissing",
         ConnectError::ConsentArtifactUnapproved => "ConsentArtifactUnapproved",
         ConnectError::ConsentUnreadable => "ConsentUnreadable",
@@ -1968,6 +1970,14 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         ),
         (
             ConnectError::ResourceDirectoryUnavailable { path: PACKAGED_RESOURCE_DIRECTORY },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ResourceDirectoryUnavailable,
+        ),
+        (
+            ConnectError::PackageNotInstalled {
+                host: PACKAGE_ABSENT_HOST.to_owned(),
+                path: PACKAGED_RESOURCE_DIRECTORY,
+            },
             IpcErrorCode::RemoteConnect,
             FailureCode::ResourceDirectoryUnavailable,
         ),
@@ -2135,10 +2145,13 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         assert_eq!(mapped.code, expected_code, "{variant}");
         if expected_failure == FailureCode::ResourceDirectoryUnavailable {
             let failure = mapped.remote_connect.as_ref().expect("structured resource refusal");
-            assert_eq!(
-                failure.phase(),
-                Some(shared_types::remote_connect::RemoteConnectFailurePhase::Launch)
-            );
+            let expected_phase = if variant == "PackageNotInstalled" {
+                assert!(mapped.message.contains(PACKAGE_ABSENT_HOST));
+                shared_types::remote_connect::RemoteConnectFailurePhase::Upload
+            } else {
+                shared_types::remote_connect::RemoteConnectFailurePhase::Launch
+            };
+            assert_eq!(failure.phase(), Some(expected_phase));
             assert!(mapped.message.contains(PACKAGED_RESOURCE_DIRECTORY));
         }
         if expected_failure == FailureCode::ProtocolVersionMismatch {

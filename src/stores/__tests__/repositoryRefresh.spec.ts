@@ -339,7 +339,7 @@ describe('repository refresh reconciliation', () => {
           ? { status: 'error', error: failure } : { status: 'ok', data: clean }
       })
       const applied = vi.fn()
-      const completion = store.completeCommand(null, repoPath, store.refreshRevision, applied, () => true, false)
+      const completion = store.completeCommand(null, repoPath, store.refreshRevision, applied, () => true, null)
       await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs
         * (REPOSITORY_REFRESH.identityRetryAttempts + 1))
 

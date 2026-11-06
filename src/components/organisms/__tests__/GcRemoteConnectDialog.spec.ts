@@ -6,7 +6,10 @@ import { useMessagesStore as createMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_DISCONNECT_COPY, SSH_CONFIG_PORT, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
+import {
+  REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS, REMOTE_DISCONNECT_COPY,
+  SSH_CONFIG_PORT, remoteRecentRepositoryUri,
+} from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore as createRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -642,6 +645,28 @@ describe('GcRemoteConnectDialog manual entry', () => {
     }))
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(false)
+  })
+
+  it('connects with the submitted path and names it in the failure after an earlier path was probed', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockImplementation(async (request: { repository: { path: string } }) => ({
+      status: 'error', error: { code: 'ipc', message: `${request.repository.path} does not exist on box-96core, or is not a directory.` },
+    }))
+    const submittedPath = '/home/ada/projects/sample-workspace'
+    const wrapper = mountDialog()
+    await openAndFill(wrapper, { path: '/home/ada/project/x' })
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue(submittedPath)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    await new Promise(resolve => setTimeout(resolve, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS + 50))
+    await flushPromises()
+
+    expect(commands.connect).toHaveBeenCalledTimes(1)
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({ repository: { label: 'gitvane', path: submittedPath } }))
+    expect(commands.listRemoteDirectory).not.toHaveBeenCalledWith(expect.objectContaining({ path: '/home/ada/project' }))
+    const errors = useMessagesStore().items.filter(item => item.severity === 'error').map(item => item.text)
+    expect(errors).toContain(`${submittedPath} does not exist on box-96core, or is not a directory.`)
+    expect(errors.filter(text => text.startsWith('/home/ada/project '))).toHaveLength(0)
   })
 
   it('surfaces the typed RemoteConnectFailure copy for the failure code, not a generic message', async () => {

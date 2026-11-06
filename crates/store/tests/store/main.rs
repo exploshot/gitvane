@@ -253,6 +253,9 @@ mod sql_validation;
 mod sql_worker;
 #[path = "../sql_writer_actor.rs"]
 mod sql_writer_actor;
+#[cfg(unix)]
+#[path = "../sql_writer_lock.rs"]
+mod sql_writer_lock;
 #[path = "../store_busy_retry.rs"]
 mod store_busy_retry;
 #[path = "../worktree_view_state.rs"]

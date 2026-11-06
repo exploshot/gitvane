@@ -141,12 +141,13 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   }
 
   function closedRemoteSnapshot(path: string, state: ReturnType<typeof openState>): DashboardRepositorySnapshot | null {
-    if (connections.lostRecordForRecent(path) !== null) {
-      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
-    }
     const health = connections.recordFor(connections.endpointForRecent(path))?.health
     const live = health?.status === 'connected'
-    if (!live && recent.repositories.find((entry) => entry.path === path)?.availability === 'remoteSessionExpired') {
+    const availability = recent.repositories.find((entry) => entry.path === path)?.availability
+    if (connections.lostRecordForRecent(path) !== null || !live && availability === 'remoteHostUnreachable') {
+      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
+    }
+    if (!live && availability === 'remoteSessionExpired') {
       return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
     }
     const ready = state !== null && state.loadState === 'ready' && state.error === null

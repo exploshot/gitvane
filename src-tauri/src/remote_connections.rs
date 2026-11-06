@@ -45,6 +45,7 @@ use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 use workspace_runtime::flow_remote::FlowOperation;
 use workspace_runtime::local_check_remote::LocalCheckOperation;
+use workspace_runtime::recent_repositories::RemoteRecentLocation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -154,6 +155,16 @@ impl Drop for Session {
     }
 }
 impl Session {
+    fn recent_location(&self) -> Option<RemoteRecentLocation> {
+        let destination = self.connected_destination.as_ref()?;
+        let repository = self.catalog.repositories().first()?;
+        Some(RemoteRecentLocation::new(
+            destination.host(),
+            destination.user(),
+            destination.port(),
+            repository.repository_path(),
+        ))
+    }
     fn request_stop(&self) {
         self.active.store(false, Ordering::Release);
         self.stop.request();
@@ -183,6 +194,7 @@ struct Connections {
     retired_sessions: HashMap<(String, String), Vec<Weak<()>>>,
     endpoints: HashMap<String, Binding>,
     retired_endpoints: HashMap<String, Vec<Weak<()>>>,
+    unreachable: Vec<(Weak<()>, RemoteRecentLocation)>,
     jobs: read_jobs::ReadJobs,
     closed: bool,
 }
@@ -225,6 +237,30 @@ impl Connections {
             .filter(|endpoint| self.bound(owner, endpoint).is_ok())
             .cloned()
             .collect()
+    }
+    fn unreachable_locations(&self, owner: &RemoteWindow) -> HashSet<RemoteRecentLocation> {
+        self.unreachable
+            .iter()
+            .filter(|(known_owner, _)| {
+                known_owner
+                    .upgrade()
+                    .is_some_and(|identity| Arc::ptr_eq(&identity, &owner.identity))
+            })
+            .map(|(_, location)| location.clone())
+            .collect()
+    }
+    fn remember_unreachable(&mut self, session: &Session) {
+        let Some(location) = session.recent_location() else {
+            return;
+        };
+        let owner = Arc::downgrade(&session.owner.identity);
+        self.forget_unreachable(&owner, &location);
+        self.unreachable.push((owner, location));
+    }
+    fn forget_unreachable(&mut self, owner: &Weak<()>, location: &RemoteRecentLocation) {
+        self.unreachable.retain(|(known_owner, known)| {
+            known_owner.strong_count() > 0 && (!known_owner.ptr_eq(owner) || known != location)
+        });
     }
     fn read_binding(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
         if let EndpointGrant::Current(binding) = self.grant(owner, endpoint)
@@ -317,7 +353,7 @@ impl RemotePublication {
     }
     pub fn commit(mut self) -> ConnectResult<RemoteConnectionCatalog> {
         let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
-        let state = lock(&state)?;
+        let mut state = lock(&state)?;
         let key = session_key(&self.session.catalog);
         let current =
             state.sessions.get(&key).ok_or_else(|| refused("remote candidate retired"))?;
@@ -331,6 +367,9 @@ impl RemotePublication {
         }
         self.session.published.store(true, Ordering::Release);
         self.session.active.store(true, Ordering::Release);
+        if let Some(location) = self.session.recent_location() {
+            state.forget_unreachable(&Arc::downgrade(&self.session.owner.identity), &location);
+        }
         self.session.activation.notify_one();
         self.committed = true;
         Ok(self.session.catalog.clone())
@@ -350,6 +389,16 @@ impl RemoteConnections {
         owner: &RemoteWindow,
     ) -> shared_errors::Result<HashSet<String>> {
         Ok(self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.live_endpoints(owner))
+    }
+    pub(crate) fn unreachable_locations(
+        &self,
+        owner: &RemoteWindow,
+    ) -> shared_errors::Result<HashSet<RemoteRecentLocation>> {
+        Ok(self
+            .state
+            .lock()
+            .map_err(|_| transport(STATE_UNAVAILABLE))?
+            .unreachable_locations(owner))
     }
     pub(crate) fn admit_repository(
         &self,
@@ -1072,6 +1121,13 @@ impl Drop for Connections {
 fn session_key(catalog: &RemoteConnectionCatalog) -> (String, String) {
     (catalog.session_id().as_str().to_owned(), catalog.incarnation().as_str().to_owned())
 }
+fn remember_unreachable(state: &Weak<Mutex<Connections>>, session: &Session) -> ConnectResult<()> {
+    let Some(state) = state.upgrade() else {
+        return Ok(());
+    };
+    lock(&state)?.remember_unreachable(session);
+    Ok(())
+}
 fn retire(state: &Weak<Mutex<Connections>>, session: &Arc<Session>) -> ConnectResult<()> {
     retire_session(state, session, LockPoison::Propagate)
 }
@@ -1117,6 +1173,9 @@ async fn supervise(
     result = merge(result, retire(&state, &session));
     if let Some(cause) = &cause {
         result = merge(result, record_loss(&session, cause).await);
+        if session.published.load(Ordering::Acquire) {
+            result = merge(result, remember_unreachable(&state, &session));
+        }
     }
     if session.published.load(Ordering::Acquire) {
         for event in session.catalog.disconnected(reason, cause) {

@@ -3,33 +3,47 @@ use std::collections::{HashMap, HashSet};
 use shared_types::recent_repositories::{
     RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
 };
-use workspace_runtime::recent_repositories::{REMOTE_SESSION_EXPIRED_TEXT, classify, describe};
+use workspace_runtime::recent_repositories::{
+    REMOTE_SESSION_EXPIRED_TEXT, RemoteRecentLocation, RemoteSessions, classify, describe,
+};
 
 const HOST: &str = "build-host";
 const REMOTE_PATH: &str = "/home/dev/projects/sample-workspace";
 const SESSION_HEX_LENGTH: usize = 64;
+const REMOTE_GRANT_LENGTH: usize = 32;
 
 fn entry(path: String) -> RecentRepositoryEntry {
     RecentRepositoryEntry { path, opened_at: 1, availability: None, remote: None }
 }
 
-fn classified_with_live(
+fn classified_with_sessions(
     paths: Vec<String>,
-    live_endpoints: &HashSet<String>,
+    sessions: &RemoteSessions,
 ) -> Vec<RecentRepositoryEntry> {
     let mut entries = paths.into_iter().map(entry).collect::<Vec<_>>();
-    classify(&mut entries, &HashMap::new(), live_endpoints).expect("classify recent repositories");
+    classify(&mut entries, &HashMap::new(), sessions).expect("classify recent repositories");
     entries
 }
 
+fn classified_with_live(
+    paths: Vec<String>,
+    live_endpoints: HashSet<String>,
+) -> Vec<RecentRepositoryEntry> {
+    let sessions = RemoteSessions { live_endpoints, unreachable_locations: HashSet::new() };
+    classified_with_sessions(paths, &sessions)
+}
+
 fn classified(paths: Vec<String>) -> Vec<RecentRepositoryEntry> {
-    classified_with_live(paths, &HashSet::new())
+    classified_with_sessions(paths, &RemoteSessions::process_without_sessions())
 }
 
 fn session_endpoint() -> String {
     let session = "e".repeat(SESSION_HEX_LENGTH);
     let incarnation = "3".repeat(SESSION_HEX_LENGTH);
-    format!("remote://{SESSION_HEX_LENGTH}-{session}-{incarnation}/{}", "a".repeat(32))
+    format!(
+        "remote://{SESSION_HEX_LENGTH}-{session}-{incarnation}/{}",
+        "a".repeat(REMOTE_GRANT_LENGTH)
+    )
 }
 
 fn labelled_uri() -> String {
@@ -105,10 +119,8 @@ fn mixed_list_resolves_each_remote_entry_exactly_once() {
 #[test]
 fn live_session_endpoint_is_not_marked_expired_while_its_sibling_grant_is() {
     let live = session_endpoint();
-    let entries = classified_with_live(
-        vec![live.clone(), format!("{live}x")],
-        &HashSet::from([live.clone()]),
-    );
+    let entries =
+        classified_with_live(vec![live.clone(), format!("{live}x")], HashSet::from([live.clone()]));
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].availability, None);
     assert_eq!(entries[0].remote, None);
@@ -118,7 +130,7 @@ fn live_session_endpoint_is_not_marked_expired_while_its_sibling_grant_is() {
 #[test]
 fn session_endpoint_absent_from_the_live_set_is_expired() {
     let other = format!("remote://{HOST}/repository");
-    let entries = classified_with_live(vec![session_endpoint()], &HashSet::from([other]));
+    let entries = classified_with_live(vec![session_endpoint()], HashSet::from([other]));
     assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::RemoteSessionExpired));
 }
 
@@ -155,4 +167,55 @@ fn remote_path_without_a_repository_name_is_invalid_rather_than_labelled_by_host
     let entries = classified(vec![format!("remote://{HOST}/.git")]);
     assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::InvalidRepository));
     assert_eq!(entries[0].remote, None);
+}
+
+fn unreachable_sessions(location: RemoteRecentLocation) -> RemoteSessions {
+    RemoteSessions {
+        live_endpoints: HashSet::new(),
+        unreachable_locations: HashSet::from([location]),
+    }
+}
+
+#[test]
+fn named_host_with_a_lost_session_is_a_typed_unreachable_state_that_keeps_its_descriptor() {
+    let sessions =
+        unreachable_sessions(RemoteRecentLocation::new(HOST, Some("exploshot"), 0, REMOTE_PATH));
+    let entries = classified_with_sessions(vec![labelled_uri()], &sessions);
+    let expected_population = 1;
+    assert_eq!(entries.len(), expected_population);
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::RemoteHostUnreachable));
+    assert_eq!(entries[0].remote.as_ref().map(|remote| remote.host.as_str()), Some(HOST));
+    assert_eq!(describe(&entries[0]), format!("{HOST}:{REMOTE_PATH}"));
+}
+
+#[test]
+fn lost_session_marks_only_the_matching_user_port_and_path() {
+    let sessions =
+        unreachable_sessions(RemoteRecentLocation::new(HOST, Some("exploshot"), 0, REMOTE_PATH));
+    let other_user = format!("remote://{HOST}{REMOTE_PATH}?user=ada&port=0&label=sample");
+    let other_port = format!("remote://{HOST}{REMOTE_PATH}?user=exploshot&port=2222&label=sample");
+    let other_path = format!("remote://{HOST}/srv/git/other?user=exploshot&port=0&label=other");
+    let entries = classified_with_sessions(
+        vec![labelled_uri(), other_user, other_port, other_path],
+        &sessions,
+    );
+    let unreachable = entries
+        .iter()
+        .filter(|entry| {
+            entry.availability == Some(RecentRepositoryAvailability::RemoteHostUnreachable)
+        })
+        .count();
+    assert_eq!((entries.len(), unreachable), (4, 1));
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::RemoteHostUnreachable));
+}
+
+#[test]
+fn shorthand_remote_entry_matches_a_lost_session_without_a_user() {
+    let sessions =
+        unreachable_sessions(RemoteRecentLocation::new(HOST, None, 2200, "/srv/git/everest.git"));
+    let entries = classified_with_sessions(
+        vec![format!("remote://{HOST}:2200/srv/git/everest.git")],
+        &sessions,
+    );
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::RemoteHostUnreachable));
 }

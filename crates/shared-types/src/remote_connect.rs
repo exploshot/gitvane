@@ -482,6 +482,9 @@ impl RemoteConnectFailure {
             Error::ResourceDirectoryUnavailable { .. } => {
                 (Code::ResourceDirectoryUnavailable, Some(Phase::Launch))
             }
+            Error::PackageNotInstalled { .. } => {
+                (Code::ResourceDirectoryUnavailable, Some(Phase::Upload))
+            }
             Error::ConsentMissing => (Code::ConsentMissing, None),
             Error::ConsentArtifactUnapproved => (Code::ConsentArtifactUnapproved, None),
             Error::ConsentUnreadable => (Code::ConsentUnreadable, None),

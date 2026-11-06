@@ -43,7 +43,7 @@ export const PROGRAMME_GRAPH_COPY = {
   minutes: (minutes: number) => `${minutes} min`,
   zoom: (scale: number) => `${Math.round(scale * PROGRAMME_GRAPH.percentage)}%`,
   questions: (count: number) => `${count} open questions`,
-  unavailable: (repositoryId: string) => `Repository unavailable: ${repositoryId}`,
+  unavailable: (repository: string | null, reason: string) => repository === null ? reason : `${repository}: ${reason}`,
   invalidGraph: 'The programme dependency graph is invalid.',
 } as const
 

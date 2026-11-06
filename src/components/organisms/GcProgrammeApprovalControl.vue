@@ -11,6 +11,7 @@ import GcProgrammeApprovalSummary from '@/components/molecules/GcProgrammeApprov
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import { PROGRAMME_COPY as copy, PROGRAMME_REPOSITORY_UNAVAILABLE } from '@/constants/programme'
+import { programmeUnavailableKind } from '@/constants/programmeRepository'
 import { useProgrammeOperationsStore } from '@/stores/programmeOperations'
 
 const props = defineProps<{ repositoryPath: string | null }>()
@@ -23,6 +24,7 @@ const confirmed = ref(false)
 const busy = ref(false)
 const currentSnapshot = computed(() => snapshot.value?.programme.id === programmeId.value ? snapshot.value : null)
 const selectedPr = computed(() => currentSnapshot.value?.prs.find(pr => pr.id === prId.value) ?? null)
+const unavailableKind = computed(() => selectedPr.value === null ? null : programmeUnavailableKind(selectedPr.value.repositoryState))
 const approvalState = computed(() => approvalStates.value.find(state => state.prId === selectedPr.value?.id)?.state)
 const programmeOptions = computed(() => [{ value: '', label: copy.selectProgramme },
   ...programmes.value.map(programme => ({ value: programme.id, label: programme.title }))])
@@ -111,7 +113,7 @@ async function refresh(): Promise<void> {
       <GcFormField :label="copy.prKey"><GcSelect v-model="prId" :options="prOptions" :disabled="busy || currentSnapshot === null" data-ui="programme.pr" /></GcFormField>
       <GcFormField :label="copy.targetBranch"><GcTextInput v-model="targetBranch" mono :disabled="busy" data-ui="programme.target" /></GcFormField>
     </div>
-    <GcRepositoryUnavailableState v-if="selectedPr?.repositoryState.kind === 'unavailable'" :reason="PROGRAMME_REPOSITORY_UNAVAILABLE[selectedPr.repositoryState.reason]" />
+    <GcRepositoryUnavailableState v-if="unavailableKind !== null" :reason="PROGRAMME_REPOSITORY_UNAVAILABLE[unavailableKind]" />
     <GcRepositoryUnavailableState v-else-if="repositoryPath === null" reason="repository" />
     <template v-if="currentSnapshot !== null && selectedPr !== null && approvalState !== undefined">
       <GcProgrammeApprovalSummary :snapshot="currentSnapshot" :pr="selectedPr" :state="approvalState" />

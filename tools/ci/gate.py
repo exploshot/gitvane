@@ -38,8 +38,10 @@ STOP_SECONDS = 3
 KILL_WAIT_SECONDS = 0.2
 POST_VERDICT_TERM_SECONDS = 0.2
 POST_EXIT_DRAIN_SECONDS = 1
-TERMINAL_WRITE_SECONDS = 1
 DIAGNOSTIC_WRITE_SECONDS = 0.2
+NESTED_CLEANUP_SECONDS = (DIAGNOSTIC_WRITE_SECONDS + POST_VERDICT_TERM_SECONDS
+                          + POST_EXIT_DRAIN_SECONDS)
+PIPE_LINK_FORMAT = 'pipe:[{}]'
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
 AT_FDCWD = -100
@@ -509,7 +511,7 @@ def locked_shell(args):
                                         silence_seconds=getattr(args, 'silence_seconds',
                                                                 PROBE_DEFAULT_SECONDS),
                                         stream=True, preserve_stderr=True, managed=False,
-                                        command=['bash', *command], environment=environment,
+                                        nested_gate=True, command=['bash', *command], environment=environment,
                                         sessions=sessions, pass_fds=tuple(descriptors),
                                         record_session=False)
         status = run(supervised)
@@ -864,24 +866,42 @@ def signal_wakeup():
             SIGNAL_WAKEUP_FD.reset(token)
 
 
+def flush_terminal(terminal):
+    for stream in (sys.stdout, sys.stderr):
+        if getattr(stream, 'buffer', None) is terminal and hasattr(stream, 'flush'):
+            stream.flush()
+    terminal.flush()
+
+
 def write_terminal(terminal, chunk, deadline, received):
     descriptor = terminal.fileno()
     blocking = os.get_blocking(descriptor)
-    write_deadline = min(deadline, time.monotonic() + TERMINAL_WRITE_SECONDS)
     pending = memoryview(chunk)
+    flushed = False
     wakeup = SIGNAL_WAKEUP_FD.get()
     signals = [] if wakeup is None else [wakeup]
+    alarm_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
     try:
         os.set_blocking(descriptor, False)
-        while pending and not received:
-            remaining = write_deadline - time.monotonic()
-            if remaining <= 0:
-                raise GateSilenceTimeout('Gate terminal output stalled while forwarding command output')
+        signal.pthread_sigmask(signal.SIG_SETMASK, alarm_mask)
+        while (pending or not flushed) and not received:
+            remaining = deadline - time.monotonic()
             ready, writable, _ = select.select(signals, [descriptor], [],
-                                               min(POLL_SECONDS, remaining))
+                                               max(0, min(POLL_SECONDS, remaining)))
             if ready:
                 os.read(wakeup, OUTPUT_CHUNK_BYTES)
-            if not writable or received:
+            if received:
+                break
+            if not writable:
+                if remaining <= 0:
+                    raise GateSilenceTimeout('Gate terminal output stalled while forwarding command output')
+                continue
+            if not flushed:
+                try:
+                    flush_terminal(terminal)
+                except BlockingIOError:
+                    continue
+                flushed = True
                 continue
             try:
                 written = os.write(descriptor, pending)
@@ -891,7 +911,51 @@ def write_terminal(terminal, chunk, deadline, received):
                 raise OSError('Gate terminal output accepted no bytes')
             pending = pending[written:]
     finally:
-        os.set_blocking(descriptor, blocking)
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+        try:
+            os.set_blocking(descriptor, blocking)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, alarm_mask)
+
+
+def pipe_holders(inodes, proc):
+    targets = {PIPE_LINK_FORMAT.format(inode) for inode in inodes}
+    own = os.getpid()
+    holders = set()
+    for entry in proc.iterdir():
+        if not entry.name.isdecimal() or int(entry.name) == own:
+            continue
+        try:
+            descriptors = tuple((entry / 'fd').iterdir())
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        for descriptor in descriptors:
+            try:
+                target = os.readlink(descriptor)
+            except OSError:
+                continue
+            if target in targets:
+                holders.add(int(entry.name))
+                break
+    return holders
+
+
+def stop_pipe_holders(streams):
+    if sys.platform != 'linux':
+        return set()
+    holders = pipe_holders({os.fstat(stream.fileno()).st_ino for stream in streams},
+                           LINUX_PROC)
+    for pid in holders:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return holders
+
+
+def nests_lane(command):
+    return (len(command) > 2 and Path(command[1]).name == Path(__file__).name
+            and command[2] == 'lane')
 
 
 def report_failure(args, message):
@@ -908,10 +972,12 @@ def run(args):
     if not math.isfinite(args.silence_seconds) or args.silence_seconds <= 0:
         run_failure(args, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a finite positive number')
         return 1
+    silence = args.silence_seconds + (
+        NESTED_CLEANUP_SECONDS if getattr(args, 'nested_gate', False) else 0)
     deadline = SILENCE_DEADLINE.get()
     token = None
     if deadline is None:
-        deadline = time.monotonic() + args.silence_seconds
+        deadline = time.monotonic() + silence
         token = SILENCE_DEADLINE.set(deadline)
     log_token = SILENCE_LOG.set(args.log)
     raw = Path(args.raw)
@@ -954,7 +1020,7 @@ def run(args):
             bounded_seconds()
             last_size = 0
             last_growth = time.monotonic()
-            deadline = last_growth + args.silence_seconds
+            deadline = last_growth + silence
             SILENCE_DEADLINE.set(deadline)
             last_export_sizes = {}
             activity_path = getattr(args, 'activity_path', None)
@@ -984,7 +1050,7 @@ def run(args):
                     if output_grew or export_grew:
                         last_size = size
                         last_growth = time.monotonic()
-                        deadline = last_growth + args.silence_seconds
+                        deadline = last_growth + silence
                         SILENCE_DEADLINE.set(deadline)
                         if export_grew:
                             progress = (f'gate-export: {sum(current_export_sizes.values())} '
@@ -1014,7 +1080,7 @@ def run(args):
                         drain_deadline = time.monotonic() + POST_EXIT_DRAIN_SECONDS
                         continue
                 ready, _, _ = select.select([*streams, wakeup], [], [], min(
-                    POLL_SECONDS, args.silence_seconds / SILENCE_POLL_DIVISOR, remaining))
+                    POLL_SECONDS, silence / SILENCE_POLL_DIVISOR, remaining))
                 if wakeup in ready:
                     os.read(wakeup, OUTPUT_CHUNK_BYTES)
                     ready.remove(wakeup)
@@ -1030,7 +1096,7 @@ def run(args):
                     if drain_deadline is None:
                         last_size = output.tell()
                         last_growth = time.monotonic()
-                        deadline = last_growth + args.silence_seconds
+                        deadline = last_growth + silence
                         SILENCE_DEADLINE.set(deadline)
                     if live is not None:
                         live.write(chunk)
@@ -1039,6 +1105,8 @@ def run(args):
                         write_terminal(streams[stream], chunk,
                                        deadline if drain_deadline is None else drain_deadline,
                                        received)
+            if streams and not received and process.poll() is not None:
+                stop_pipe_holders(streams)
             if args.timed_out:
                 return 1
             if received:
@@ -1489,6 +1557,8 @@ def main():
                         cache_slot(argument[len(CACHE_SLOT_OPTION):])
                     except ValueError as error:
                         parser.error(str(error))
+    if args.action == 'run':
+        args.nested_gate = nests_lane(args.command)
     return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
             'release': release, 'lock-path': lock_path, 'locked-shell': locked_shell,
             'lock-held': lock_held, 'session-exec': session_exec, 'run': run,

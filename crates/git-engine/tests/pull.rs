@@ -23,6 +23,9 @@ const CALLER_PULL_REMOTE_CONFIG: &str = "branch.main.remote";
 const PULL_CONFIG_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
 const FAST_FORWARD_REFLOG: &str = "pull: Fast-forward";
 const PULL_REBASE_FINISH_REFLOG_PREFIX: &str = "pull --rebase (finish)";
+const START_MARKER_SUBJECT: &str = "note (start) marker";
+const HEAD_REFERENCE: &str = "HEAD";
+const START_MARKER_FILE: &str = "start-marker.txt";
 const RESOLVED_CONTENT: &str = "resolved conflict\n";
 const TICKET_ID_MARKER: &str = "NGG-";
 const UNTRACKED_FILE: &str = "untracked-note.txt";
@@ -1454,4 +1457,43 @@ fn skipping_a_conflicted_pull_rebase_commit_keeps_the_pull_reflog_action() {
     let messages = branch_reflog_messages(&fixture);
     assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
     assert_no_ticket_ids(&messages);
+}
+
+#[test]
+fn replayed_subject_containing_the_start_marker_keeps_the_pull_reflog_action() {
+    let fixture = BareRemoteFixture::new("pull-reflog-rebase-start-marker-subject");
+    configure_committer(&fixture.local);
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    write_file(fixture.local.workdir().unwrap(), START_MARKER_FILE, "marker\n");
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(START_MARKER_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, START_MARKER_SUBJECT, Some(parent));
+    pause_on_conflicting_pull_rebase(&fixture);
+    let paused_messages = head_reflog_messages(&fixture);
+    assert!(
+        paused_messages.iter().any(|message| message.contains(START_MARKER_SUBJECT)),
+        "{paused_messages:?}"
+    );
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, RESOLVED_CONTENT);
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    git_engine::continue_native_rebase(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
+    assert_no_ticket_ids(&messages);
+}
+
+fn head_reflog_messages(fixture: &BareRemoteFixture) -> Vec<String> {
+    let reflog = fixture.local.reflog(HEAD_REFERENCE).unwrap();
+    reflog.iter().map(|entry| entry.message().unwrap().unwrap().to_owned()).collect()
 }

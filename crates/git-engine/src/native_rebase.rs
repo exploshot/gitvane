@@ -46,6 +46,7 @@ const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
 const PULL_REBASE_REFLOG_ACTION: &str = "pull --rebase";
 const HEAD_REFERENCE: &str = "HEAD";
 const REBASE_START_REFLOG_MARKER: &str = " (start)";
+const REBASE_REFLOG_ACTION_SEPARATOR: &str = ": ";
 const NONINTERACTIVE_EDITOR: &str = "true";
 const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased branch";
 
@@ -69,9 +70,9 @@ impl RebaseOrigin {
         let start_action = reflog
             .iter()
             .find_map(|entry| match entry.message() {
-                Ok(message) => message
-                    .and_then(|message| message.split_once(REBASE_START_REFLOG_MARKER))
-                    .map(|(action, _)| Ok(action.to_owned())),
+                Ok(message) => {
+                    message.and_then(start_entry_action).map(|action| Ok(action.to_owned()))
+                }
                 Err(error) => Some(Err(rebase_error(error.to_string()))),
             })
             .transpose()?;
@@ -80,6 +81,11 @@ impl RebaseOrigin {
             _ => Self::Direct,
         })
     }
+}
+
+fn start_entry_action(message: &str) -> Option<&str> {
+    let (prefix, _) = message.split_once(REBASE_REFLOG_ACTION_SEPARATOR)?;
+    prefix.strip_suffix(REBASE_START_REFLOG_MARKER)
 }
 
 #[derive(Clone, Copy)]

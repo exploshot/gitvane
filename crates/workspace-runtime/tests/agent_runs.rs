@@ -1883,7 +1883,11 @@ impl AgentRunner for RecordedExitAuthorRunner {
 }
 
 impl DoorbellRunner {
-    fn start_with_mcp_expectation(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+    fn start_with_mcp_expectation(
+        &self,
+        context: RunContext,
+        expected_guest_mcp: bool,
+    ) -> AgentRunFuture<RunHandle> {
         let revisions = self.revisions.clone();
         let send_failure = self.send_failure.clone();
         let control = self.control.clone();

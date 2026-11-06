@@ -44,6 +44,7 @@ pub mod saved_pr_view_commands;
 pub mod shutdown;
 pub mod stack_commands;
 pub mod stack_submission;
+pub mod unreachable_recents;
 pub mod user_layer_commands;
 
 use std::path::Path;

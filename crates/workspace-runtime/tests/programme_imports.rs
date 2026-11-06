@@ -115,6 +115,18 @@ async fn stack_import_orders_dependencies_and_attaches_required_scope_questions(
     assert!(
         imported.snapshot.prs.iter().all(|pr| matches!(pr.source, ProgrammePrSource::Local { .. }))
     );
+    let directory_name = |path: &std::path::Path| {
+        path.file_name().and_then(|name| name.to_str()).expect("directory name").to_owned()
+    };
+    let checkout = std::path::Path::new(&path);
+    let expected_owner = directory_name(checkout.parent().expect("parent"));
+    let expected_name = directory_name(checkout);
+    let expected_programme_repositories = 2;
+    let repositories = imported.snapshot.prs.iter().map(|pr| &pr.repository).collect::<Vec<_>>();
+    assert_eq!(repositories.len(), expected_programme_repositories);
+    assert!(repositories.iter().all(|repository| repository.owner == expected_owner
+        && repository.name == expected_name
+        && repository.local_path.as_deref() == Some(path.as_str())));
     assert_eq!(imported.graph.blocking_edges.len(), 1);
     assert!(imported.graph.blocking_cycle.is_none());
     let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
@@ -515,6 +527,11 @@ async fn provider_pr_added_before_repository_link_resolves_once_linked() {
     let pr_id = added.snapshot.prs[0].id.clone();
     assert_eq!(added.snapshot.prs[0].repository_id, provider_repository.id.as_str());
     assert_eq!(added.snapshot.prs[0].repository_state, ProgrammeRepositoryState::NotOpenedLocally);
+    let (expected_owner, expected_name) =
+        provider_repository.full_path.rsplit_once('/').expect("owner and name");
+    assert_eq!(added.snapshot.prs[0].repository.owner, expected_owner);
+    assert_eq!(added.snapshot.prs[0].repository.name, expected_name);
+    assert_eq!(added.snapshot.prs[0].repository.local_path, None);
     let question = added
         .snapshot
         .questions
@@ -557,6 +574,9 @@ async fn provider_pr_added_before_repository_link_resolves_once_linked() {
     let pr = linked.snapshot.prs.iter().find(|pr| pr.id == pr_id).expect("linked PR");
     assert_eq!(pr.repository_id, repository.id.as_str());
     assert_eq!(pr.repository_state, ProgrammeRepositoryState::Available);
+    assert_eq!(pr.repository.owner, expected_owner);
+    assert_eq!(pr.repository.name, expected_name);
+    assert_eq!(pr.repository.local_path.as_deref(), Some(repository.canonical_git_dir.as_str()));
     assert_eq!(linked.snapshot.programme.repository_ids, vec![repository.id.as_str().to_owned()]);
     let ranked = linked.next.iter().find(|ranked| ranked.pr_id == pr_id).expect("ranked");
     assert_eq!(ranked.bucket, ProgrammeBucket::NeedsApproval);

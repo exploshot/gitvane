@@ -9,10 +9,11 @@ import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 
-const mocks = vi.hoisted(() => ({ pullBranch: vi.fn(), issueJobSequence: vi.fn() }))
+import { mockRepositoryCommandOptions } from '@/tests/support/repositoryCommandOptions'
+const mocks = vi.hoisted(() => ({ pullBranch: vi.fn(), issueJobSequence: vi.fn(), getRepositoryCommandOptions: vi.fn(), setRepositoryCommandOptions: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { vi.resetAllMocks(); vi.useFakeTimers(); mocks.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 }) })
+beforeEach(() => { vi.resetAllMocks(); mockRepositoryCommandOptions(mocks); vi.useFakeTimers(); mocks.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 }) })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 async function refusedPull() {
@@ -35,7 +36,7 @@ async function refusedPull() {
     previousOid, targetOid, headOid: previousOid, status: 'refused', refusalReason: 'diverged', rebase: null,
   } })
   const wrapper = mount(GcRepositoryCommands, { global: { plugins: [pinia] } })
-  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get('[data-ui="repo.options.pull"]').trigger('click')
   await wrapper.get('[data-ui="repo.pull.policy"]').setValue('fastForwardOnly')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
@@ -67,7 +68,7 @@ it('clears the retained refusal when opening another command', async () => {
   const { wrapper } = await refusedPull()
   await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
-  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get('[data-ui="repo.options.pull"]').trigger('click')
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
   expect(useMessagesStore().items.some(item => item.text === PULL_REFUSAL_COPY.diverged)).toBe(true)
 })
@@ -77,7 +78,7 @@ it('clears the retained refusal when the repository changes', async () => {
   repository.repoPath = '/other'
   await nextTick()
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
-  await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
+  await wrapper.get('[data-ui="repo.options.pull"]').trigger('click')
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
   expect(useMessagesStore().items.some(item => item.text === PULL_REFUSAL_COPY.diverged)).toBe(true)
 })

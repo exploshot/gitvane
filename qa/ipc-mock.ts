@@ -124,6 +124,7 @@ import type {
   RunToolGrantPreview,
   RepositoryGrantList,
   RepositoryStatus,
+  RepositoryCommandOptions,
   RepositorySettings,
   RepositoryWatchSubscription,
   ResolveRemoteBranchReviewResolution,
@@ -251,6 +252,14 @@ const DEFAULT_REPOSITORY_SETTINGS: RepositorySettings = {
   osSandboxAgentsEnabled: false,
 }
 const repositorySettings = new Map<string, RepositorySettings>()
+const DEFAULT_REPOSITORY_COMMAND_OPTIONS: RepositoryCommandOptions = {
+  fetchRemote: null,
+  fetchPrune: false,
+  fetchTags: true,
+  pullPolicy: 'fastForwardOnly',
+  pushRemote: null,
+}
+const repositoryCommandOptions = new Map<string, RepositoryCommandOptions>()
 let toolingActivation: McpServerActivation | null = null
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST = REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER.repeat(
   SHA256_HEX_LENGTH,
@@ -714,6 +723,7 @@ export const control = {
     jobSequence = 0
     toolingApprovalScope = 'global'
     repositorySettings.clear()
+    repositoryCommandOptions.clear()
     toolingActivation = null
     control.dialogPath = DEFAULT_PATH
   },
@@ -1316,6 +1326,20 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     }
     repositorySettings.set(args.repoPath, settings)
     return settings
+  },
+  get_repository_command_options: (args): RepositoryCommandOptions => {
+    if (typeof args?.repoPath !== 'string') {
+      throw { code: 'validation', message: 'Missing repository path' } satisfies IpcError
+    }
+    return repositoryCommandOptions.get(args.repoPath) ?? DEFAULT_REPOSITORY_COMMAND_OPTIONS
+  },
+  set_repository_command_options: (args): RepositoryCommandOptions => {
+    if (typeof args?.repoPath !== 'string' || typeof args.options !== 'object' || args.options === null) {
+      throw { code: 'validation', message: 'Missing repository command options' } satisfies IpcError
+    }
+    const options = args.options as RepositoryCommandOptions
+    repositoryCommandOptions.set(args.repoPath, options)
+    return options
   },
   set_os_sandbox_agents_enabled: (args): RepositorySettings => {
     if (typeof args?.repoPath !== 'string' || typeof args.enabled !== 'boolean') {

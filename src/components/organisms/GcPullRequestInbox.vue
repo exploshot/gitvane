@@ -3,6 +3,7 @@ import { isCredentialBusy, isCredentialPending } from '@/utils/transientErrors'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
+import GcPrQueryClauseBuilder from '@/components/molecules/GcPrQueryClauseBuilder.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { storeToRefs } from 'pinia'
 import { computed, inject, onMounted, onScopeDispose, ref, watch } from 'vue'
@@ -15,6 +16,8 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
+import { prInboxClauseChipLabel } from '@/composables/prInboxFilterChips'
+import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
@@ -30,13 +33,13 @@ import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/cons
 import { PROGRAMME_COPY, PROGRAMME_TAB } from '@/constants/programme'
 import {
   PR_INBOX_BUCKET_COPY,
+  PR_INBOX_CLAUSE_FIELDS,
   PR_INBOX_BUCKETS,
   PR_INBOX_BUSY_FOLLOW_UP,
   PR_INBOX_CREDENTIAL_TASK_IDENTITY,
   PR_INBOX_COPY as copy,
   PR_INBOX_EMPTY_STATES,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
-  PR_INBOX_FILTER_TEXT_MAX_LENGTH,
   PR_INBOX_OVERSCAN_ROWS,
   PR_INBOX_ROW_HEIGHT_PX,
   type PrInboxEmptyKind,
@@ -45,9 +48,10 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { EMPTY_PR_INBOX_FILTER, prInboxFilterFromDraft, savedViewAccountId, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
@@ -62,10 +66,11 @@ const filtersOpen = ref(false)
 const filterTrigger = ref<InstanceType<typeof GcButton> | null>(null)
 const {
   bucket, rows, counts, loading, error, accountStatuses, neverSyncedAccounts, failedAccounts,
-  accountTruncated, filter, filterFields, savedFilterId, savedFilters, pendingSaveCount,
-  hiddenCount,
+  accountTruncated, filter, filterDraft, repositoryOptions, repositoryDirectory, savedFilterId, savedFilters,
+  pendingSaveCount, hiddenCount,
 } = storeToRefs(store)
 const providerStore = useProvidersStore()
+const savedViews = useSavedPrViewsStore()
 const { accounts, accountsLoading } = storeToRefs(providerStore)
 const providerCredentialUnavailable = computed(() => providerStore.accountStates.some(state => state.kind === 'credentialPending'))
 const inboxCredentialPending = computed(() => accountStatuses.value.some(status => status.state.kind === 'credentialPending'))
@@ -117,14 +122,14 @@ function openLocal(id: string, title: string): void {
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value || store.initialLoadPending,
   subject: () => copy.loading })
 
-const titleText = ref('')
-const repositoryText = ref('')
+const draftOperator = ref<'and' | 'or'>('and')
+const draftClauses = ref<SavedPrViewDraftClause[]>([])
 const includeDrafts = ref(true)
 const filterName = ref('')
 
-watch([filter, filterFields], () => {
-  titleText.value = filterFields.value?.title ?? ''
-  repositoryText.value = filterFields.value?.repository ?? ''
+watch(filter, () => {
+  draftOperator.value = filterDraft.value?.operator ?? 'and'
+  draftClauses.value = filterDraft.value?.clauses ?? []
   includeDrafts.value = filter.value.includeDrafts
 }, { immediate: true })
 
@@ -163,15 +168,18 @@ watch([visibleItems, localSelected, issueScopeIdentity], () => {
 }, { immediate: true, flush: 'sync' })
 onScopeDispose(() => issueScopes.clear())
 
+type FilterChipTarget = number | 'drafts' | 'unsupported'
+
 const activeFilterChips = computed(() => {
-  const fields = filterFields.value
-  if (fields === null) return [{ id: 'unsupported' as const, label: copy.unsupportedFilterChip }]
-  const chips: { id: 'title' | 'repository' | 'drafts'; label: string }[] = []
-  if (fields.title.length > 0) chips.push({ id: 'title', label: copy.titleFilterChip(fields.title) })
-  if (fields.repository.length > 0) chips.push({ id: 'repository', label: copy.repositoryFilterChip(fields.repository) })
+  const draft = filterDraft.value
+  if (draft === null) return [{ id: 'unsupported' as FilterChipTarget, label: copy.unsupportedFilterChip }]
+  const chips: { id: FilterChipTarget; label: string }[] = draft.clauses.map((clause, index) => (
+    { id: index, label: prInboxClauseChipLabel(clause, repositoryDirectory.value) }))
   if (!filter.value.includeDrafts) chips.push({ id: 'drafts', label: copy.draftsExcludedFilterChip })
   return chips
 })
+const canSaveAsView = computed(() => filterName.value.trim().length > 0 && filter.value.query !== null
+  && savedViewAccountId() !== null && !savedViews.mutationPending)
 const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
@@ -211,30 +219,23 @@ function updatedLabel(updatedAt: number): string {
   return relativeShort(updatedAt, Date.now())
 }
 
-function removeFilter(id: 'title' | 'repository' | 'drafts' | 'unsupported'): void {
-  const fields = filterFields.value
-  if (id === 'unsupported' || fields === null) {
-    titleText.value = ''
-    repositoryText.value = ''
-    includeDrafts.value = true
+function removeFilter(target: FilterChipTarget): void {
+  const draft = filterDraft.value
+  if (target === 'unsupported' || draft === null) {
     clearFilter()
     return
   }
-  if (id === 'title') titleText.value = ''
-  if (id === 'repository') repositoryText.value = ''
-  if (id === 'drafts') includeDrafts.value = true
-  void store.applyFilter(prInboxFilterFromFields({
-    title: id === 'title' ? '' : fields.title,
-    repository: id === 'repository' ? '' : fields.repository,
-  }, id === 'drafts' ? true : filter.value.includeDrafts))
+  const clauses = typeof target === 'number' ? draft.clauses.filter((_, index) => index !== target) : draft.clauses
+  const keepDrafts = target === 'drafts' ? true : filter.value.includeDrafts
+  void store.applyFilter(prInboxFilterFromDraft({ operator: draft.operator, clauses }, keepDrafts))
 }
 
 function applyFilter(): void {
-  void store.applyFilter(prInboxFilterFromFields({ title: titleText.value, repository: repositoryText.value }, includeDrafts.value))
+  void store.applyFilter(prInboxFilterFromDraft({ operator: draftOperator.value, clauses: draftClauses.value }, includeDrafts.value))
 }
 
 function clearFilter(): void {
-  void store.applyFilter(prInboxFilterFromFields({ title: '', repository: '' }, true))
+  void store.applyFilter({ ...EMPTY_PR_INBOX_FILTER })
 }
 
 function selectSaved(id: string): void {
@@ -253,6 +254,11 @@ async function saveFilter(): Promise<void> {
     store.saveRevision === saveRevision &&
     filterName.value === name
   ) filterName.value = ''
+}
+
+async function saveFilterAsView(): Promise<void> {
+  const name = filterName.value
+  if (await store.saveFilterAsSavedView(name) && filterName.value === name) filterName.value = ''
 }
 </script>
 
@@ -275,8 +281,13 @@ async function saveFilter(): Promise<void> {
         <GcButton ref="filterTrigger" data-ui="pr-inbox.filters-toggle" size="row" aria-haspopup="dialog" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<GcCountBadge v-if="activeFilterCount > 0" :count="activeFilterCount" tone="accent" class="ml-gc-5" /></GcButton>
         <GcPopover :open="filtersOpen" inline :anchor="filterTrigger?.getElement()" :label="copy.filters" placement="belowEnd" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @close="filtersOpen = false">
           <form @submit.prevent="applyFilter">
-          <GcFormField class="pr-inbox-field" :label="copy.filterTitle"><GcTextInput v-model="titleText" surface="raised" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></GcFormField>
-          <GcFormField class="pr-inbox-field" :label="copy.filterRepository"><GcTextInput v-model="repositoryText" surface="raised" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></GcFormField>
+          <GcPrQueryClauseBuilder
+            v-model:operator="draftOperator"
+            v-model:clauses="draftClauses"
+            namespace="pr-inbox.filter"
+            :fields="PR_INBOX_CLAUSE_FIELDS"
+            :repositories="repositoryOptions"
+          />
           <GcFormField class="pr-inbox-drafts" :label="copy.includeDrafts" inline><GcTextInput v-model:checked="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts" /></GcFormField>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-apply" @click="applyFilter">{{ copy.applyFilter }}</GcButton>
@@ -285,6 +296,7 @@ async function saveFilter(): Promise<void> {
           <GcFormField class="pr-inbox-field" :label="copy.filterName"><GcTextInput v-model="filterName" surface="raised" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH" /></GcFormField>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0 || pendingSaveCount > 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
+            <GcButton data-ui="pr-inbox.filter-save-view" :disabled="!canSaveAsView" @click="saveFilterAsView">{{ copy.saveFilterAsView }}</GcButton>
             <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
           </div>
           </form>
@@ -358,7 +370,7 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-saved select { max-width: var(--gc-size-150); }
 .pr-inbox-saved select { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .pr-inbox-filters [data-ui='pr-inbox.filters-toggle'] { gap: var(--gc-size-4); white-space: nowrap; }
-.pr-inbox-filter-panel form { display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); padding: var(--gc-size-12); }
+.pr-inbox-filter-panel form { display: flex; flex-direction: column; gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); padding: var(--gc-size-12); }
 .pr-inbox-field { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); min-width: var(--gc-size-150); }
 .pr-inbox-field input { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); min-width: 0; }
 .pr-inbox-drafts, .pr-inbox-filter-actions { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
@@ -370,7 +382,6 @@ async function saveFilter(): Promise<void> {
   .pr-inbox-toolbar { flex-wrap: wrap; }
   .pr-inbox-saved { order: 3; width: 100%; margin-left: 0; }
   .pr-inbox-saved select { flex: 1; max-width: none; }
-  .pr-inbox-filter-panel form { grid-template-columns: 1fr; }
   .pr-inbox-row-meta span:nth-child(2) { display: none; }
 }
 </style>

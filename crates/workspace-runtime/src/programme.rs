@@ -17,10 +17,9 @@ use shared_types::programme::{
     ProgrammeDependency, ProgrammeDependencyKind, ProgrammeGraphSnapshot, ProgrammePr,
     ProgrammePrApprovalState, ProgrammePrSource, ProgrammePrStatus, ProgrammeQuestion,
     ProgrammeQuestionState, ProgrammeQueuedBuild, ProgrammeRankReason, ProgrammeRankedPr,
-    ProgrammeRepositoryState, ProgrammeSnapshot, ProgrammeUnavailableRepository,
-    ProgrammeVerifyOutcome,
+    ProgrammeRepositoryState, ProgrammeSnapshot, ProgrammeUnavailableReason,
+    ProgrammeUnavailableRepository, ProgrammeVerifyOutcome,
 };
-use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
 use crate::flow_execution::{self, FlowNodeRunner};
 use crate::flow_service::FlowService;
@@ -1446,12 +1445,12 @@ pub fn analyse_programme(
             ProgrammeRepositoryState::Available => None,
             ProgrammeRepositoryState::NotOpenedLocally => Some(ProgrammeUnavailableRepository {
                 repository_id: pr.repository_id.clone(),
-                reason: RepositoryUnavailableReason::Missing,
+                reason: ProgrammeUnavailableReason::NotOpenedLocally,
             }),
             ProgrammeRepositoryState::Unavailable { reason } => {
                 Some(ProgrammeUnavailableRepository {
                     repository_id: pr.repository_id.clone(),
-                    reason: *reason,
+                    reason: ProgrammeUnavailableReason::from(*reason),
                 })
             }
         })

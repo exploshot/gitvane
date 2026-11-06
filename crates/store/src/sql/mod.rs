@@ -49,6 +49,7 @@ pub mod pull_request_sync;
 mod recent_repositories;
 mod records;
 mod repositories;
+mod repository_command_options;
 mod repository_settings;
 pub mod review_marks;
 pub mod schema;
@@ -195,6 +196,9 @@ pub use repositories::review_analysis::backfill_review_analysis_sections;
 pub use repositories::review_analysis::take_review_analysis_page_decode_count;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+};
+pub use repository_command_options::{
+    get_repository_command_options, put_repository_command_options,
 };
 pub use repository_settings::{get_repository_settings, put_repository_settings};
 pub use stack::{

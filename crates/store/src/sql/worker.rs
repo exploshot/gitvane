@@ -2576,7 +2576,7 @@ impl SqlStore {
         provider_repository_id: RecordId,
         remote_pull_request_id: String,
     ) -> Result<Option<PullRequestRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_pull_request_by_provider_repository_and_remote_id(
                 connection,
                 &provider_repository_id,

@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "9caac768dadf78ed1a775f5d9c9afb977337cf7f",
-  "commandCount": 452,
+  "baselineCommit": "137d51d6c3958f68aefc0297badf95e4c853164f",
+  "commandCount": 454,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -300,6 +300,8 @@
     "get_repository_settings",
     "set_repository_settings",
     "set_os_sandbox_agents_enabled",
+    "get_repository_command_options",
+    "set_repository_command_options",
     "get_repository_change_token",
     "watch_repository",
     "unwatch_repository",
@@ -456,6 +458,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 326135,
-  "sha256": "a075474a81ee341a3d3ab9ef5a3759a2c0b3f57198f59d03eaa8ee82d1dc5b4c"
+  "byteLength": 327003,
+  "sha256": "24285e8af35e6d42f8a493d2db60b94248ce29a053cbb28d65f716e93c3d5fb1"
 }

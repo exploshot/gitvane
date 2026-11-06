@@ -130,11 +130,22 @@ fn run_batched(queue: &WriterQueue, state: &mut WorkerState, lane: usize, first:
     let mut budget = GroupBudget::default();
     budget.charge(&first);
     match next_batched(queue, lane, &mut budget) {
-        None => first.run(state.connection()).settle(None),
+        None => run_lone(state, first).settle(None),
         Some(second) => {
             state.lifecycle.record_grouped_writer_transaction();
             commit_group(queue, state, lane, budget, VecDeque::from([first, second]));
         }
+    }
+}
+
+fn run_lone(state: &mut WorkerState, job: BatchedJob) -> JobCompletion {
+    match state.acquire_writer_lock() {
+        Ok(lock) => {
+            let completion = job.run(state.connection());
+            drop(lock);
+            completion
+        }
+        Err(refusal) => job.run(Err(refusal)),
     }
 }
 
@@ -146,19 +157,28 @@ fn commit_group(
     mut carried: VecDeque<BatchedJob>,
 ) {
     let mut completions: Vec<JobCompletion> = Vec::new();
-    let failure = match state.connection() {
-        Ok(connection) => connection
-            .immediate_transaction::<(), diesel::result::Error, _>(|connection| {
-                while let Some(job) =
-                    carried.pop_front().or_else(|| next_batched(queue, lane, &mut budget))
-                {
-                    run_in_savepoint(connection, job, &mut completions)?;
-                }
-                Ok(())
-            })
-            .err()
-            .map(|error| map_backend_error(GROUP_COMMIT_OPERATION, SQL_DATABASE_SUBJECT, error)),
-        Err(error) => Some(error),
+    let failure = match state.acquire_writer_lock() {
+        Ok(lock) => {
+            let committed = match state.connection() {
+                Ok(connection) => connection
+                    .immediate_transaction::<(), diesel::result::Error, _>(|connection| {
+                        while let Some(job) =
+                            carried.pop_front().or_else(|| next_batched(queue, lane, &mut budget))
+                        {
+                            run_in_savepoint(connection, job, &mut completions)?;
+                        }
+                        Ok(())
+                    })
+                    .err()
+                    .map(|error| {
+                        map_backend_error(GROUP_COMMIT_OPERATION, SQL_DATABASE_SUBJECT, error)
+                    }),
+                Err(error) => Some(error),
+            };
+            drop(lock);
+            committed
+        }
+        Err(refusal) => Some(refusal),
     };
     for completion in completions {
         completion.settle(failure.as_ref());

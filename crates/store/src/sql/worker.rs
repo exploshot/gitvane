@@ -102,6 +102,9 @@ use crate::sql::types::{
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
     StoredProviderKind, StoredStackStepState,
 };
+use crate::sql::writer_lock::{
+    ProfileLock, acquire_writer_lock, register_peer_presence, require_no_live_peers,
+};
 use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
 use writer_batch::{WriterJob, WriterQueue, batched_job};
 
@@ -184,6 +187,8 @@ struct PoolLifecycle {
     completion_sequence: AtomicU64,
     #[cfg(feature = "test-support")]
     grouped_writer_transactions: AtomicU64,
+    #[cfg(feature = "test-support")]
+    writer_lock_acquisitions: AtomicU64,
 }
 
 impl PoolLifecycle {
@@ -197,7 +202,14 @@ impl PoolLifecycle {
             completion_sequence: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             grouped_writer_transactions: AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
+            writer_lock_acquisitions: AtomicU64::new(0),
         }
+    }
+
+    fn record_writer_lock_acquisition(&self) {
+        #[cfg(feature = "test-support")]
+        self.writer_lock_acquisitions.fetch_add(1, Ordering::SeqCst);
     }
 
     fn record_grouped_writer_transaction(&self) {
@@ -311,12 +323,26 @@ impl ReaderState {
 struct WorkerState {
     connection: Option<SqliteConnection>,
     gui_owner_lock: Option<GuiOwnerLock>,
+    peer_presence: Option<ProfileLock>,
     path: PathBuf,
     closed: bool,
     lifecycle: Arc<PoolLifecycle>,
 }
 
 impl WorkerState {
+    fn acquire_writer_lock(&self) -> Result<ProfileLock> {
+        let lock = acquire_writer_lock(&self.path)?;
+        self.lifecycle.record_writer_lock_acquisition();
+        Ok(lock)
+    }
+
+    fn locked<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let lock = self.acquire_writer_lock()?;
+        let outcome = work(self);
+        drop(lock);
+        outcome
+    }
+
     fn connection(&mut self) -> Result<&mut SqliteConnection> {
         if self.closed {
             return Err(sql_failure(
@@ -352,6 +378,7 @@ impl WorkerState {
         self.connection = None;
         self.closed = true;
         self.gui_owner_lock = None;
+        self.peer_presence = None;
         match quiescence.poisoned {
             Some(poisoned) => Err(poisoned),
             None => flushed,
@@ -902,7 +929,21 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
         ));
     }
     let path = state.path.clone();
-    with_migration_lock(&path, || restore_database_locked(state, source))
+    with_migration_lock(&path, || {
+        let peers = require_no_live_peers(&path).map_err(live_peer_restore_refusal)?;
+        let writer = state.acquire_writer_lock()?;
+        let restored = restore_database_locked(state, source);
+        drop(writer);
+        drop(peers);
+        restored
+    })
+}
+
+fn live_peer_restore_refusal(refusal: Error) -> Error {
+    match refusal {
+        Error::StoreBusy { table, .. } => Error::StoreBusy { operation: RESTORE_OPERATION, table },
+        other => other,
+    }
 }
 
 fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()> {
@@ -941,7 +982,7 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => true,
         Err(error) => return Err(error),
     };
-    let mut sql_store = start_store(connection, path, Some(gui_owner_lock))?;
+    let mut sql_store = start_store(connection, path, Some(gui_owner_lock), None)?;
     if deferred_recovery {
         sql_store.recovery_watcher = Some(start_recovery_watcher(&sql_store)?);
     }
@@ -977,12 +1018,14 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                         let (responder, response) = std::sync::mpsc::sync_channel(1);
                         let job: Job = Box::new(move |state| {
                             let result = if !job_stopped.load(Ordering::SeqCst) && !state.closed {
-                                recovery_timestamp()
-                                    .and_then(|swept_at| {
-                                        store::recover_interrupted_review_draft_submissions(
-                                            state.connection()?,
-                                            swept_at,
-                                        )
+                                state
+                                    .locked(|state| {
+                                        recovery_timestamp().and_then(|swept_at| {
+                                            store::recover_interrupted_review_draft_submissions(
+                                                state.connection()?,
+                                                swept_at,
+                                            )
+                                        })
                                     })
                                     .map(|_| true)
                             } else {
@@ -1054,11 +1097,11 @@ fn open_peer_sql_store_with_mode(
     create_private_directory(app_data_dir)?;
     crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
-    let connection = with_migration_lock_mode(&path, lock_mode, || {
+    let (connection, peer_presence) = with_migration_lock_mode(&path, lock_mode, || {
         match std::fs::symlink_metadata(&path) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return create_peer_database(&path);
+                return Ok((create_peer_database(&path)?, register_peer_presence(&path)?));
             }
             Err(error) => {
                 return Err(sql_err(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT)(error));
@@ -1070,9 +1113,9 @@ fn open_peer_sql_store_with_mode(
         apply_peer_migrations(&mut connection)?;
         restrict_sidecars(&path)?;
         ensure_peer_durable_ready(&mut connection, &path)?;
-        Ok(connection)
+        Ok((connection, register_peer_presence(&path)?))
     })?;
-    start_store(connection, path, None)
+    start_store(connection, path, None, Some(peer_presence))
 }
 
 fn ensure_peer_durable_ready(connection: &mut SqliteConnection, path: &Path) -> Result<()> {
@@ -1144,6 +1187,7 @@ fn start_store(
     connection: SqliteConnection,
     path: PathBuf,
     gui_owner_lock: Option<GuiOwnerLock>,
+    peer_presence: Option<ProfileLock>,
 ) -> Result<SqlStore> {
     let writer_lanes =
         Arc::new(LaneQueue::new([SQL_WORKER_QUEUE_CAPACITY, SQL_MAINTENANCE_QUEUE_CAPACITY]));
@@ -1157,6 +1201,7 @@ fn start_store(
         WorkerState {
             connection: Some(connection),
             gui_owner_lock,
+            peer_presence,
             path: path.clone(),
             closed: false,
             lifecycle: Arc::clone(&lifecycle),
@@ -1852,6 +1897,11 @@ impl SqlStore {
     #[cfg(feature = "test-support")]
     pub fn grouped_writer_transactions(&self) -> u64 {
         self.lifecycle.grouped_writer_transactions.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn writer_lock_acquisitions(&self) -> u64 {
+        self.lifecycle.writer_lock_acquisitions.load(Ordering::SeqCst)
     }
 
     #[cfg(feature = "test-support")]
@@ -3189,7 +3239,7 @@ impl SqlStore {
     }
 
     pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {
-        self.with_writer_state(move |state| {
+        self.with_unlocked_writer_state(move |state| {
             checkpoint(state.connection()?)?;
             backup_to(&state.path, &destination)
         })
@@ -3198,7 +3248,7 @@ impl SqlStore {
 
     pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
         let cache = Arc::clone(&self.review_page_cache);
-        self.with_writer_state(move |state| {
+        self.with_unlocked_writer_state(move |state| {
             restore_database(state, &source)?;
             cache
                 .lock()
@@ -3240,7 +3290,7 @@ impl SqlStore {
         if let Some(watcher) = &self.recovery_watcher {
             watcher.stop();
         }
-        self.with_writer_state(WorkerState::close).await
+        self.with_unlocked_writer_state(WorkerState::close).await
     }
 
     pub fn review_draft_recovery_status(&self) -> Result<bool> {
@@ -3895,7 +3945,7 @@ impl SqlStore {
             WriterJob::Exclusive(Box::new(move |state| {
                 let outcome =
                     budget_log.measure(lane.job_kind(), std::any::type_name::<F>(), || {
-                        contain_job_panic(|| work(state.connection()?))
+                        contain_job_panic(|| state.locked(|state| work(state.connection()?)))
                     });
                 drop(responder.send(outcome));
             })),
@@ -3944,6 +3994,17 @@ impl SqlStore {
     }
 
     async fn with_writer_state<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
+    {
+        self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), move |state| {
+            state.locked(work)
+        })
+        .await
+    }
+
+    async fn with_unlocked_writer_state<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,

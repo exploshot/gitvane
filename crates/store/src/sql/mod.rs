@@ -62,6 +62,7 @@ mod store;
 pub(crate) mod tables;
 mod types;
 mod worker;
+pub(crate) mod writer_lock;
 
 #[cfg(test)]
 #[path = "../../tests/unit/sql_error.rs"]
@@ -305,3 +306,6 @@ pub use worker::{
     open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store, try_open_cli_bus_sql_store,
     try_open_peer_sql_store,
 };
+#[cfg(all(unix, feature = "test-fixtures"))]
+pub use writer_lock::{HeldWriterLock, hold_writer_lock_for_test};
+pub use writer_lock::{PEER_PRESENCE_LOCK_SUFFIX, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT};

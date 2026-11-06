@@ -20,9 +20,9 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 129;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 130;
 pub const RESERVED_MIGRATION_VERSIONS: [usize; 1] = [90];
-pub const LATEST_MIGRATION_VERSION: usize = 130;
+pub const LATEST_MIGRATION_VERSION: usize = 131;
 
 pub fn expected_migration_versions() -> Vec<String> {
     (1..=LATEST_MIGRATION_VERSION)

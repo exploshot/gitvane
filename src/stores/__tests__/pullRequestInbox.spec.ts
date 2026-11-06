@@ -2,7 +2,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_RATE_LIMIT_COPY, PR_INBOX_SYNC_ERROR_TOAST_KEY, rateLimitFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { CREDENTIAL_CAUSE_KINDS, CREDENTIAL_CAUSES } from '@/utils/credentialCauses'
 import { DASHBOARD_PR_EVENT_ERROR_KEY, DASHBOARD_PR_LOAD_ERROR_KEY } from '@/constants/dashboardPullRequests'
@@ -354,7 +354,7 @@ describe('pull request inbox store', () => {
   })
 
   it('keeps both failed bucket reasons when its failure reason changes', async () => {
-    let reason: 'authentication' | 'rateLimited' = 'authentication'
+    let reason: 'authentication' | { rateLimited: { resetAt: number | null } } = 'authentication'
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], request.bucket === 'authored'
         ? [inboxAccountStatus({ bucket: 'authored', state: { kind: 'failed', reason } })] : [])))
@@ -366,16 +366,48 @@ describe('pull request inbox store', () => {
     expect(toasts.items).toHaveLength(1)
     const messageId = messages.items[0]!.id
     const toastId = toasts.items[0]!.id
-    reason = 'rateLimited'
+    reason = { rateLimited: { resetAt: null } }
     await store.loadDashboard()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
     expect(messages.items).toMatchObject([
       { id: messageId, count: 1 },
-      { count: 1, text: PR_INBOX_COPY.failed('provider rate limit reached') },
+      { count: 1, text: rateLimitFailureCopy('Provider', null) },
     ])
     expect(messages.items[1]?.id).not.toBe(messageId)
     expect(toasts.items).toHaveLength(2)
     expect(toasts.items[0]?.id).toBe(toastId)
+  })
+
+  it('keeps one message and one toast across repeated rate-limited refreshes and moves its reset time in place', async () => {
+    const REFRESH_COUNT = 4
+    const FIRST_RESET_SECONDS = 1_700_000_000
+    const LATER_RESET_SECONDS = FIRST_RESET_SECONDS + 600
+    let resetAt = FIRST_RESET_SECONDS
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], request.bucket === 'authored'
+        ? [inboxAccountStatus({ bucket: 'authored', state: { kind: 'failed', reason: { rateLimited: { resetAt } } } })] : [])))
+    const store = usePullRequestInboxStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    for (let refresh = 0; refresh < REFRESH_COUNT; refresh += 1) {
+      if (refresh === REFRESH_COUNT - 1) resetAt = LATER_RESET_SECONDS
+      await store.loadDashboard()
+    }
+    expect(mockCommands.listPullRequestInbox.mock.calls.length).toBeGreaterThanOrEqual(REFRESH_COUNT)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(messages.items[0]?.text).toBe(rateLimitFailureCopy('Provider', LATER_RESET_SECONDS))
+    expect(messages.items[0]?.text).not.toBe(rateLimitFailureCopy('Provider', FIRST_RESET_SECONDS))
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.message).toBe(messages.items[0]?.text)
+  })
+
+  it('words the rate-limit message with the reset clock time', () => {
+    const RESET_SECONDS = 1_700_000_000
+    const time = PR_INBOX_RATE_LIMIT_COPY.clock(RESET_SECONDS)
+    expect(time).toMatch(/\d{1,2}\D\d{2}/)
+    expect(rateLimitFailureCopy('GitHub', RESET_SECONDS)).toBe(`GitHub rate limit reached; refreshing resumes at ${time}`)
+    expect(rateLimitFailureCopy('GitHub', null)).toBe(PR_INBOX_RATE_LIMIT_COPY.resumesLater('GitHub'))
   })
 
   it('retains an account failure entry and toast while credentials are pending', async () => {

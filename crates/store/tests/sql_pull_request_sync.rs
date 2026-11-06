@@ -1467,12 +1467,12 @@ fn failure_and_reopen_offline_preserving_cached_rows_and_prior_success() {
         &scope,
         1,
         1,
-        PullRequestSyncFailure::RateLimited,
+        PullRequestSyncFailure::RateLimited { reset_at: None },
         t2,
     )
     .expect("refresh failed");
     assert_eq!(failed_state.status, PullRequestSyncStatus::Failed);
-    assert_eq!(failed_state.failure, Some(PullRequestSyncFailure::RateLimited));
+    assert_eq!(failed_state.failure, Some(PullRequestSyncFailure::RateLimited { reset_at: None }));
     assert_eq!(failed_state.last_attempt_at, t2);
     assert_eq!(failed_state.last_page_at, Some(t1));
     assert_eq!(failed_state.last_complete_at, None);
@@ -1487,7 +1487,10 @@ fn failure_and_reopen_offline_preserving_cached_rows_and_prior_success() {
     assert_eq!(recovered_state.generation, 1);
     assert_eq!(recovered_state.revision, 1);
     assert_eq!(recovered_state.status, PullRequestSyncStatus::Failed);
-    assert_eq!(recovered_state.failure, Some(PullRequestSyncFailure::RateLimited));
+    assert_eq!(
+        recovered_state.failure,
+        Some(PullRequestSyncFailure::RateLimited { reset_at: None })
+    );
     assert_eq!(recovered_state.last_attempt_at, t2);
     assert_eq!(recovered_state.last_page_at, Some(t1));
     assert_eq!(recovered_state.last_complete_at, None);
@@ -1987,7 +1990,7 @@ fn bounds_duplicates_empty_terminal_and_finite_failure_codes() {
     let failures = [
         PullRequestSyncFailure::Offline,
         PullRequestSyncFailure::Authentication,
-        PullRequestSyncFailure::RateLimited,
+        PullRequestSyncFailure::RateLimited { reset_at: None },
         provider_failure(),
         PullRequestSyncFailure::InvalidPage,
         PullRequestSyncFailure::PageCap,
@@ -3707,7 +3710,7 @@ fn every_sync_failure_variant_declares_its_resumability() {
     let all_failure_variants = [
         PullRequestSyncFailure::Offline,
         PullRequestSyncFailure::Authentication,
-        PullRequestSyncFailure::RateLimited,
+        PullRequestSyncFailure::RateLimited { reset_at: None },
         provider_failure(),
         PullRequestSyncFailure::InvalidPage,
         PullRequestSyncFailure::PageCap,
@@ -3855,7 +3858,7 @@ fn a_resumed_refresh_resets_the_revision_to_zero() {
         &scope,
         started.generation,
         2,
-        PullRequestSyncFailure::RateLimited,
+        PullRequestSyncFailure::RateLimited { reset_at: None },
         BASE_TIMESTAMP + (TIME_STEP_SECONDS * 3),
     )
     .expect("fail");

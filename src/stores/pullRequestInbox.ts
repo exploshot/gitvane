@@ -50,6 +50,8 @@ import {
   PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
   PR_INBOX_SELECT_FILTER_ERROR_KEY,
   providerFailureCopy,
+  rateLimitFailureCopy,
+  rateLimitProviderLabel,
 } from '@/constants/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
@@ -95,11 +97,16 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
         if (!seenFailures.has(failureSubject)) {
           seenFailures.add(failureSubject)
           const reason = status.state.reason
-          messages.add({ key: failureSubject, identity: { kind: 'pr-inbox-account', subject: failureSubject },
+          const rateLimited = typeof reason === 'object' && 'rateLimited' in reason
+          const account = providers.accounts.find(candidate => candidate.connectionId === status.connectionId)
+          const text = rateLimited
+            ? rateLimitFailureCopy(rateLimitProviderLabel(account?.kind), reason.rateLimited.resetAt)
+            : PR_INBOX_COPY.failed(typeof reason === 'string'
+              ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider))
+          const identitySubject = rateLimited ? `${failureSubject}:rate-limited` : failureSubject
+          messages.add({ key: failureSubject, identity: { kind: 'pr-inbox-account', subject: identitySubject },
             failure: { kind: 'pr-inbox-account', provider: status.connectionId },
-            severity: 'error', source: PR_INBOX_COPY.tabs,
-            text: PR_INBOX_COPY.failed(typeof reason === 'string'
-              ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider)) })
+            severity: 'error', source: PR_INBOX_COPY.tabs, text }, { stable: rateLimited })
         }
       } else if (status.state.kind === 'reconnectRequired' || status.state.kind === 'neverSynced' || status.state.kind === 'truncated') {
         messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },

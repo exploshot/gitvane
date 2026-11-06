@@ -449,6 +449,7 @@ impl Failure {
             Self::RateLimited => Error::RateLimited {
                 provider: "fixture".to_string(),
                 detail: "limited".to_string(),
+                reset_at: None,
             },
             Self::Unauthorized => Error::ProviderResponse {
                 provider: "fixture".to_string(),

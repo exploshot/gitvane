@@ -56,6 +56,8 @@ use store::{
 use tempfile::TempDir;
 
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
+const INBOX_RATE_LIMIT_WAIT_SECONDS: u32 = 1_800;
+const INBOX_RATE_LIMIT_RESET_AT: i64 = BASE_TIMESTAMP + 1_800;
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const GITHUB_HOST: &str = "github.com";
@@ -926,7 +928,9 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
             .await
             .unwrap();
         let prior_outcome = if bucket == PrInboxBucket::Authored {
-            store::PullRequestInboxSweepOutcome::Failed(store::PullRequestSyncFailure::RateLimited)
+            store::PullRequestInboxSweepOutcome::Failed(
+                store::PullRequestSyncFailure::RateLimited { reset_at: None },
+            )
         } else {
             store::PullRequestInboxSweepOutcome::Complete
         };
@@ -937,7 +941,11 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
     source.script_signal(Ok(changed_signal(&source.scope)));
     source.script_page(
         PrInboxBucket::Authored,
-        Err(Error::RateLimited { provider: "github".into(), detail: "secondary".into() }),
+        Err(Error::RateLimited {
+            provider: "github".into(),
+            detail: "secondary".into(),
+            reset_at: Some(INBOX_RATE_LIMIT_RESET_AT),
+        }),
     );
     let accounts =
         vec![InboxAccount { id: account_id("limited", &provider_account_id), source: Ok(source) }];
@@ -947,6 +955,14 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
 
     assert!(!outcome.changed);
     assert!(sink.events().is_empty());
+    assert!(outcome.next_poll_after_seconds >= INBOX_RATE_LIMIT_WAIT_SECONDS);
+    assert!(!outcome.account_poll_intervals.is_empty());
+    assert!(
+        outcome
+            .account_poll_intervals
+            .iter()
+            .all(|interval| interval.seconds >= INBOX_RATE_LIMIT_WAIT_SECONDS)
+    );
     let fake = accounts[0].source.as_ref().unwrap();
     assert_eq!(fake.fetches.load(Ordering::SeqCst), BUCKET_COUNT);
     assert!(fake.commits.lock().unwrap().is_empty());
@@ -973,7 +989,9 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
         .unwrap();
     assert_eq!(
         authored.state,
-        PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited }
+        PrInboxAccountState::Failed {
+            reason: PrInboxStaleReason::RateLimited { reset_at: Some(INBOX_RATE_LIMIT_RESET_AT) }
+        }
     );
 }
 

@@ -15,6 +15,7 @@ use crate::{
             retry_after_date_seconds,
         },
     },
+    wire::invalid,
 };
 
 pub const MAX_RETRY_AFTER_SECONDS: u64 = 300;
@@ -31,6 +32,7 @@ const _: () = assert!(MIN_RATE_LIMIT_COOLOFF_SECONDS <= MAX_RETRY_AFTER_SECONDS)
 
 const NEGATIVE_SIGN: u8 = b'-';
 const EXHAUSTED_BUDGET: u64 = 0;
+const UNREPRESENTABLE_RESET: &str = "provider rate limit reset is outside the supported range";
 const POISONED_LEDGER: &str = "provider rate limit ledger is unavailable";
 const OVERSIZED_LEDGER: &str = "provider rate limit ledger exceeds its tracked account ceiling";
 const FULL_LEDGER: &str = "provider rate limit ledger is full of active cooldowns";
@@ -71,6 +73,21 @@ pub fn retry_advice(headers: &HeaderMap, now: &Timestamp) -> Result<RetryAdvice>
         return Ok(RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true });
     }
     Ok(RetryAdvice::Wait { seconds, clamped: false })
+}
+
+pub fn reset_at(headers: &HeaderMap, now: &Timestamp) -> Result<Option<i64>> {
+    if let Some(seconds) = retry_advice(headers, now)?.seconds() {
+        return Ok(Some(now.plus_seconds(seconds)?.epoch_seconds()));
+    }
+    let HeaderReading::Value(reset) = read_first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)
+    else {
+        return Ok(None);
+    };
+    let earliest = now.epoch_seconds().unsigned_abs();
+    let latest = now.plus_seconds(MAX_RATE_LIMIT_RESET_HORIZON_SECONDS)?.epoch_seconds();
+    let bounded = reset.clamp(earliest, latest.unsigned_abs());
+    let bounded = i64::try_from(bounded).map_err(|_| invalid(UNREPRESENTABLE_RESET))?;
+    Ok(Some(bounded))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

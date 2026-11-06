@@ -180,7 +180,7 @@ impl InboxPageSource for StatusSource {
 
     fn classify_failure(&self, _error: &Error) -> PullRequestSyncFailure {
         match self.0.load(Ordering::SeqCst) {
-            RATE_LIMITED_MODE => PullRequestSyncFailure::RateLimited,
+            RATE_LIMITED_MODE => PullRequestSyncFailure::RateLimited { reset_at: None },
             _ => PullRequestSyncFailure::Offline,
         }
     }
@@ -239,11 +239,9 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
     assert_eq!(reclassified.len(), PR_INBOX_BUCKETS.len());
     assert!(!reclassified.is_empty(), "bucket population");
     assert!(reclassified.iter().all(|bucket| bucket.changed));
-    assert!(
-        reclassified
-            .iter()
-            .all(|bucket| { bucket.state.failure == Some(PullRequestSyncFailure::RateLimited) })
-    );
+    assert!(reclassified.iter().all(|bucket| {
+        bucket.state.failure == Some(PullRequestSyncFailure::RateLimited { reset_at: None })
+    }));
 
     let repeated = sweep_account(&store, &account, &source, &now).await.expect("repeated sweep");
     assert_eq!(repeated.len(), PR_INBOX_BUCKETS.len());
@@ -262,12 +260,9 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
     assert_eq!(listing.states.len(), PR_INBOX_BUCKETS.len());
     assert!(!listing.states.is_empty(), "persisted bucket population");
     assert!(listing.states.iter().all(|state| state.status == PullRequestInboxStatus::Failed));
-    assert!(
-        listing
-            .states
-            .iter()
-            .all(|state| { state.failure == Some(PullRequestSyncFailure::RateLimited) })
-    );
+    assert!(listing.states.iter().all(|state| {
+        state.failure == Some(PullRequestSyncFailure::RateLimited { reset_at: None })
+    }));
 }
 
 #[tokio::test]

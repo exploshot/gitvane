@@ -141,6 +141,7 @@ SERIAL_BUDGET_TESTS = {
         'jira_peer_rotation_after_timed_out_read_is_observed_without_sync',
     ),
     'providers/providers_integration': (
+        'credential_store::keyring_call_slower_than_the_deadline_is_slow_not_a_prompt',
         'credential_store::retry_replaces_a_timed_out_pending_call',
     ),
     'providers-remote/clone_progress': (
@@ -207,7 +208,7 @@ CONSOLIDATED_TESTS = {
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1168),
     'ngg': ('ngg_integration', 708),
-    'providers': ('providers_integration', 1012),
+    'providers': ('providers_integration', 1015),
     'shared-errors': ('shared_errors_integration', 52),
     'shared-types': ('shared_types_integration', 491),
     'workspace-runtime': ('workspace_runtime_integration', 1609),
@@ -270,7 +271,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '428e9214293f3c742eb0e2e72d91660c4504a7d69988d65a10e9bb8d150f5bc3',
     'store': '03fba30e8f03f5f0b4a05034a0ebf407e490ad78af61876b5c540e445dc52ac4',
-    'providers': '08f3cb4e1fb14dfe5a97e52d08d8dd5e21fc30e9d5c11c5249d083e704148bd8',
+    'providers': '6afa61b3b069dc70c3d23f309a8d2920f0ecdabf837426e6b36aadd2011f669d',
     'shared-errors': '69ec2c536ab7d4fe6cc5186a8879cf868bb87b802b5e19faa208edf3c31ff555',
     'shared-types': '9883238d63154a41202ca204e4acae981741f2c23fa5042db79e8979c54eb6fc',
     'gitvane-cli': '56e2c76978ce723c3cdf432c37c484761981539936f658d671199c947449b445',

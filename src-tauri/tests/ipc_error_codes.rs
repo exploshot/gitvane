@@ -192,6 +192,7 @@ fn credential_store_unavailable_preserves_its_reason_in_the_ipc_code() {
             shared_errors::CredentialStoreUnavailableReason::PromptPending,
             IpcErrorCode::CredentialStorePending,
         ),
+        (shared_errors::CredentialStoreUnavailableReason::Slow, IpcErrorCode::CredentialStoreBusy),
         (
             shared_errors::CredentialStoreUnavailableReason::Locked,
             IpcErrorCode::CredentialStoreLocked,

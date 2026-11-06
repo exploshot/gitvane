@@ -2484,7 +2484,7 @@ async fn jira_peer_rotation_after_timed_out_read_is_observed_without_sync()
     assert!(matches!(
         timed_out,
         Err(Error::CredentialStoreUnavailable {
-            reason: shared_errors::CredentialStoreUnavailableReason::PromptPending,
+            reason: shared_errors::CredentialStoreUnavailableReason::Slow,
         })
     ));
     assert!(started.elapsed() < CREDENTIAL_STORE_DEADLINE + JIRA_TIMEOUT_MARGIN);

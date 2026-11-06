@@ -856,7 +856,14 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 workspace_runtime::recent_repositories::classify(&mut entries, &recorded)?;
                 let text = entries
                     .iter()
-                    .map(|entry| format!("{}\n", views::sanitize(&entry.path)))
+                    .map(|entry| {
+                        format!(
+                            "{}\n",
+                            views::sanitize(&workspace_runtime::recent_repositories::describe(
+                                entry
+                            ))
+                        )
+                    })
                     .collect::<String>();
                 Output::new(RECENT_LIST_COMMAND, &entries, text)
             }

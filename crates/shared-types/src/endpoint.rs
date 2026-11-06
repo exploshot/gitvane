@@ -201,6 +201,10 @@ fn is_host_alias(host: &str) -> bool {
     })
 }
 
+pub fn percent_decode_component(value: &str) -> shared_errors::Result<String> {
+    percent_decode(value, value)
+}
+
 fn percent_decode(input: &str, value: &str) -> shared_errors::Result<String> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());

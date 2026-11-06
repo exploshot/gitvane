@@ -1,6 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, watch } from 'vue'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { lookupCommitNode, type CommitNodeLookup } from '@/composables/commitNodeLookup'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
@@ -174,6 +175,17 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   if (!current()) return null
   const notices = new Set<string>()
   let deferredCommit = false
+  const savedCommitLookups = new Map<string, Promise<CommitNodeLookup>>()
+  function resolveSavedCommit(sha: string): Promise<CommitNodeLookup | { status: 'loaded' }> {
+    const known = repository.commitGraph.some(commit => commit.sha === sha) || repository.indexedCommits.some(commit => commit.sha === sha)
+    if (known) return Promise.resolve({ status: 'loaded' })
+    const cached = savedCommitLookups.get(sha)
+    if (cached !== undefined) return cached
+    const path = repoPath.value
+    const lookup = path === null ? Promise.resolve<CommitNodeLookup>({ status: 'stale' }) : lookupCommitNode(path, sha, current, { pollIndex: false })
+    savedCommitLookups.set(sha, lookup)
+    return lookup
+  }
   const scopedTab = repository.activeTabId
   const worktreeLoadState = repository.worktreeLoadState
   const worktreeRows = repository.worktreeRows
@@ -208,11 +220,14 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
       }
     }
   } else if (state.selectedSha !== null && state.surface === 'history') {
-    const knownCommit = repository.commitGraph.some(commit => commit.sha === state.selectedSha)
-      || repository.indexedCommits.some(commit => commit.sha === state.selectedSha)
-    if (knownCommit) {
+    const lookup = await resolveSavedCommit(state.selectedSha)
+    if (!current()) return null
+    if (lookup.status === 'stale') return null
+    if (lookup.status === 'found' || lookup.status === 'loaded') {
+      if (lookup.status === 'found') repository.rememberIndexedCommit(lookup.node, scopedTab)
       await repository.selectCommit(state.selectedSha, scopedTab)
       if (!current()) return null
+      if (lookup.status === 'found') graphReveal.value = { kind: 'commit', sha: state.selectedSha }
       if (repository.commitDiffError !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
       else if (state.workingPath !== null && repository.commitDiffFileSummaries.some(entry => diffFilePath(entry) === state.workingPath)) {
         await repository.selectPath(state.workingPath, scopedTab)
@@ -221,11 +236,14 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
       } else if (state.workingPath !== null) notices.add(VIEW_STATE_COPY.fileUnavailable(state.workingPath))
     } else {
       repository.resetCommitDiff(scopedTab)
-      repository.selectedSha = state.selectedSha
-      graphReveal.value = { kind: 'commit', sha: state.selectedSha }
-      search.value = ''
-      deferredCommit = true
-      notices.add(VIEW_STATE_COPY.commitNotLoaded(state.selectedSha))
+      if (lookup.status === 'missing') notices.add(VIEW_STATE_COPY.commitUnavailable(state.selectedSha))
+      else {
+        repository.selectedSha = state.selectedSha
+        graphReveal.value = { kind: 'commit', sha: state.selectedSha }
+        search.value = ''
+        deferredCommit = true
+        if (lookup.status === 'failed') notices.add(VIEW_STATE_COPY.commitLookupFailed(state.selectedSha))
+      }
       if (state.workingPath !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
     }
   } else {
@@ -253,7 +271,10 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   if (state.graphReveal !== null && !deferredCommit) {
     const reveal = state.graphReveal
     if (reveal.kind === 'commit') {
-      if (!repository.commitGraph.some(commit => commit.sha === reveal.sha) && !repository.indexedCommits.some(commit => commit.sha === reveal.sha)) notices.add(VIEW_STATE_COPY.commitNotLoaded(reveal.sha))
+      const lookup = await resolveSavedCommit(reveal.sha)
+      if (!current()) return null
+      if (lookup.status === 'missing') notices.add(VIEW_STATE_COPY.commitUnavailable(reveal.sha))
+      else if (lookup.status === 'failed') notices.add(VIEW_STATE_COPY.commitLookupFailed(reveal.sha))
       graphReveal.value = reveal
     } else {
       const row = worktreeRows.find(entry => entry.worktree.path === reveal.path)

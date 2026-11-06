@@ -3711,9 +3711,6 @@ impl RunServices {
         }
         match Box::pin(self.dispatch(run.clone(), launch, grant, account_lease, lane_launch)).await
         {
-            Err(Error::AgentRun {
-                reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
-            }) => Ok(run),
             Err(
                 error @ Error::AgentRun {
                     reason:
@@ -6129,10 +6126,7 @@ impl RunServices {
                 return Err(persistence());
             }
             let cause = String::from_utf8(chunk.bytes).map_err(|_| persistence())?;
-            let already_retained = text
-                .strip_suffix(&cause)
-                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('\n'));
-            if !cause.is_empty() && !already_retained {
+            if !cause.is_empty() {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }
@@ -7098,7 +7092,11 @@ impl RunServices {
                         .record_conflict(run_id, tokio::time::Instant::now());
                 }
                 Err(
-                    Error::RepositoryCheckoutCoordinationBusy { .. } | Error::RepositoryLeaseBusy,
+                    Error::RepositoryCheckoutCoordinationBusy { .. }
+                    | Error::RepositoryLeaseBusy
+                    | Error::AgentRun {
+                        reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
+                    },
                 ) => {
                     self.dispatch_backoff
                         .lock()
@@ -7117,7 +7115,11 @@ impl RunServices {
                     continue;
                 }
                 Err(
-                    Error::RepositoryCheckoutCoordinationBusy { .. } | Error::RepositoryLeaseBusy,
+                    Error::RepositoryCheckoutCoordinationBusy { .. }
+                    | Error::RepositoryLeaseBusy
+                    | Error::AgentRun {
+                        reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
+                    },
                 ) => {
                     pending = true;
                     continue;

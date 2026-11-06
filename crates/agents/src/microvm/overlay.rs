@@ -24,7 +24,6 @@ use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const STAT_BLOCK_BYTES: u64 = 512;
-const ALLOCATION_BUFFER_BYTES: usize = 64 * 1024;
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
@@ -655,7 +654,7 @@ fn ensure_scratch_allocation(file: &File, bytes: u64, stage: MicroVmStage) -> Re
     if scratch_allocation_complete(file, bytes, stage)? {
         return Ok(());
     }
-    let mut buffer = [0_u8; ALLOCATION_BUFFER_BYTES];
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
     let mut offset = 0;
     while offset < bytes {
         let count = (bytes - offset).min(buffer.len() as u64) as usize;

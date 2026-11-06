@@ -87,6 +87,21 @@ const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
 const OWNED_CANCEL_POLL: Duration = Duration::from_millis(25);
 pub const READ_QUEUE_DEADLINE: Duration = Duration::from_secs(90);
 pub const ASYNC_READ_RUN_DEADLINE: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadRunPolicy {
+    Bounded,
+    Unbounded,
+}
+
+impl ReadRunPolicy {
+    fn deadline(self) -> Option<Duration> {
+        match self {
+            Self::Bounded => Some(ASYNC_READ_RUN_DEADLINE),
+            Self::Unbounded => None,
+        }
+    }
+}
 pub const BACKGROUND_STARVATION_LIMIT: usize = 4;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
@@ -834,7 +849,7 @@ impl GitScheduler {
         } else {
             GitOperationKind::Read
         };
-        self.run_read_async_kind(job, kind, None, operation).await
+        self.run_read_async_kind(job, kind, None, ReadRunPolicy::Bounded, operation).await
     }
 
     pub async fn run_read_async_scoped<T, F, Fut>(
@@ -848,8 +863,14 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
-        self.run_read_async_kind(job, GitOperationKind::BackgroundRead, Some(repository), operation)
-            .await
+        self.run_read_async_kind(
+            job,
+            GitOperationKind::BackgroundRead,
+            Some(repository),
+            ReadRunPolicy::Unbounded,
+            operation,
+        )
+        .await
     }
 
     pub async fn run_background_async<T, F, Fut>(
@@ -862,7 +883,14 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
-        self.run_read_async_kind(job, GitOperationKind::BackgroundRead, None, operation).await
+        self.run_read_async_kind(
+            job,
+            GitOperationKind::BackgroundRead,
+            None,
+            ReadRunPolicy::Unbounded,
+            operation,
+        )
+        .await
     }
 
     async fn run_read_async_kind<T, F, Fut>(
@@ -870,6 +898,7 @@ impl GitScheduler {
         job: JobId,
         kind: GitOperationKind,
         repository: Option<PathBuf>,
+        policy: ReadRunPolicy,
         operation: F,
     ) -> Result<T, Error>
     where
@@ -900,7 +929,13 @@ impl GitScheduler {
         let waiter_job = submitted_job.clone();
         tokio::spawn(async move {
             let result = scheduler
-                .execute_async_read(Arc::clone(&worker_record), kind, submitted_job, operation)
+                .execute_async_read(
+                    Arc::clone(&worker_record),
+                    kind,
+                    policy,
+                    submitted_job,
+                    operation,
+                )
                 .await;
             finish_if_pending(&scheduler.inner, &worker_record, &result);
         });
@@ -911,6 +946,7 @@ impl GitScheduler {
         &self,
         record: Arc<Record>,
         kind: GitOperationKind,
+        policy: ReadRunPolicy,
         submitted_job: JobId,
         operation: F,
     ) -> Result<T, Error>
@@ -948,7 +984,7 @@ impl GitScheduler {
                 context.checkpoint()?;
                 Err(invalid("read notification without cancellation"))
             }
-            result = bounded_run(&record, operation(context.clone())) => result.and_then(|value| {
+            result = bounded_run(&record, policy, operation(context.clone())) => result.and_then(|value| {
                 context.checkpoint()?;
                 check_result(&value, self.inner.limits.result_bytes)?;
                 Ok(value)
@@ -1183,6 +1219,17 @@ impl GitScheduler {
             notified.as_mut().enable();
             match self.register(submission.clone(), result_type, allow_join) {
                 Err(Error::SchedulerSaturated { .. }) if submission.lane == JobLane::Background => {
+                    if submission.kind.is_mutation() {
+                        if cancel.is_some() {
+                            tokio::select! {
+                                _ = notified => {},
+                                _ = tokio::time::sleep(OWNED_CANCEL_POLL) => {},
+                            }
+                        } else {
+                            notified.await;
+                        }
+                        continue;
+                    }
                     let remaining = READ_QUEUE_DEADLINE.saturating_sub(waiting_since.elapsed());
                     if remaining.is_zero() {
                         let job = submission
@@ -1639,9 +1686,7 @@ impl Drop for QueuedGuard {
         }
         match self.record.state.lock() {
             Ok(mut state) => {
-                state.slot_acquisition.take();
-                state.acquired_slots.clear();
-                state.admission.take();
+                release_queue_resources(&mut state);
                 if matches!(state.progress.phase, JobPhase::Queued) {
                     let reason = match state.cancellation {
                         Some(reason) => reason,
@@ -1874,9 +1919,7 @@ fn request_cancellation(
             JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
     }
     if matches!(state.progress.phase, JobPhase::Queued) {
-        state.slot_acquisition.take();
-        state.acquired_slots.clear();
-        state.admission.take();
+        release_queue_resources(&mut state);
         let reason = state.cancellation.ok_or_else(|| invalid("cancellation reason is missing"))?;
         state.progress.phase =
             JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution };
@@ -1901,10 +1944,7 @@ fn finish<T: Clone + Send + 'static>(
     if !matches!(state.progress.phase, JobPhase::Cancelled { .. }) {
         state.progress.phase = match result {
             Ok(_) => JobPhase::Succeeded,
-            Err(error) => JobPhase::Failed {
-                detail: error.to_string().chars().take(ERROR_BYTES / 4).collect(),
-                code: Some(error.code().to_string()),
-            },
+            Err(error) => failed_phase(error),
         };
     }
     state.finished = true;
@@ -1920,13 +1960,24 @@ fn queue_deadline_exceeded(query_key: &str) -> Error {
     }
 }
 
+fn failed_phase(error: &Error) -> JobPhase {
+    JobPhase::Failed {
+        detail: error.to_string().chars().take(ERROR_BYTES / 4).collect(),
+        code: Some(error.code().to_string()),
+    }
+}
+
+fn release_queue_resources(state: &mut RecordState) {
+    state.slot_acquisition.take();
+    state.acquired_slots.clear();
+    state.admission.take();
+}
+
 fn fail_with(record: &Record, error: Error) -> Result<Error, Error> {
     let mut state = lock(&record.state)?;
+    release_queue_resources(&mut state);
     if !terminal(&state.progress.phase) {
-        state.progress.phase = JobPhase::Failed {
-            detail: error.to_string().chars().take(ERROR_BYTES / 4).collect(),
-            code: Some(error.code().to_string()),
-        };
+        state.progress.phase = failed_phase(&error);
     }
     Ok(error)
 }
@@ -1945,17 +1996,24 @@ where
     }
 }
 
-async fn bounded_run<T, Fut>(record: &Record, running: Fut) -> Result<T, Error>
+async fn bounded_run<T, Fut>(
+    record: &Record,
+    policy: ReadRunPolicy,
+    running: Fut,
+) -> Result<T, Error>
 where
     Fut: std::future::Future<Output = Result<T, Error>>,
 {
-    match tokio::time::timeout(ASYNC_READ_RUN_DEADLINE, running).await {
+    let Some(deadline) = policy.deadline() else {
+        return running.await;
+    };
+    match tokio::time::timeout(deadline, running).await {
         Ok(result) => result,
         Err(_) => Err(fail_with(
             record,
             Error::JobRunDeadlineExceeded {
                 query_key: record_query_key(record)?,
-                seconds: ASYNC_READ_RUN_DEADLINE.as_secs(),
+                seconds: deadline.as_secs(),
             },
         )?),
     }

@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { isCredentialPending, isRetryableTransient, isSchedulerSaturated } from '@/utils/transientErrors'
-import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_UNBOUNDED_KINDS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_EXPIRY_CANCEL_REASON, BACKGROUND_TASK_UNBOUNDED_KINDS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -469,14 +469,36 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
 
+  function armDeadline(task: BackgroundTask): void {
+    const previous = deadlineTimers.get(task.id)
+    if (previous !== undefined) clearTimeout(previous)
+    deadlineTimers.delete(task.id)
+    if (task.outcome !== null || BACKGROUND_TASK_UNBOUNDED_KINDS.includes(task.kind)) return
+    deadlineTimers.set(task.id, setTimeout(() => expire(task.id),
+      task.kind === 'credential-approval' ? BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS : BACKGROUND_TASK_DEADLINE_MS))
+  }
+
+  function cancelExpired(task: BackgroundTask): boolean {
+    if (task.cancel !== null) {
+      cancel(task.id)
+      return true
+    }
+    if (task.job === null) return false
+    void commands.cancelJob({ job: task.job, reason: BACKGROUND_TASK_EXPIRY_CANCEL_REASON }).catch(() => undefined)
+    return true
+  }
+
   function expire(id: BackgroundTaskId): void {
     deadlineTimers.delete(id)
     const task = tasks.value.find(row => row.id === id)
     if (task === undefined || task.outcome !== null) return
     const credential = task.kind === 'credential-approval'
+    const cancellationRequested = cancelExpired(task)
     remove(task.id)
+    const label = BACKGROUND_TASK_COPY.label(task.kind, task.subject)
     publishFailure(task, credential ? BACKGROUND_TASK_COPY.credentialDeadlineExceeded
-      : BACKGROUND_TASK_COPY.deadlineExceeded(BACKGROUND_TASK_COPY.label(task.kind, task.subject)), null, true,
+      : cancellationRequested ? BACKGROUND_TASK_COPY.deadlineCancelled(label)
+        : BACKGROUND_TASK_COPY.deadlineExceeded(label), null, true,
     task.phase === 'queued' ? IPC_JOB_QUEUE_DEADLINE_ERROR_CODE : IPC_JOB_RUN_DEADLINE_ERROR_CODE)
   }
 
@@ -505,10 +527,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const task = find(id)
       if (task !== undefined) task.revealed = true
     }, BACKGROUND_TASK_REVEAL_MS))
-    if (!BACKGROUND_TASK_UNBOUNDED_KINDS.includes(start.kind)) {
-      deadlineTimers.set(id, setTimeout(() => expire(id),
-        start.kind === 'credential-approval' ? BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS : BACKGROUND_TASK_DEADLINE_MS))
-    }
+    const created = find(id)
+    if (created !== undefined) armDeadline(created)
     return id
   }
 
@@ -520,6 +540,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       task.startedAt = Date.now()
       task.queuedWaitMs = task.startedAt - task.queuedAt
     }
+    armDeadline(task)
   }
 
   function wait(id: BackgroundTaskId): void {
@@ -529,6 +550,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     task.queuedAt = Date.now()
     task.queuedWaitMs = null
     task.progress = null
+    armDeadline(task)
     reveal(id)
   }
 
@@ -734,6 +756,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       task.phase = 'queued'
       task.queuedAt = Date.now()
       task.queuedWaitMs = null
+      armDeadline(task)
     }
     task.job = job
   }
@@ -752,6 +775,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       task.phase = 'queued'
       task.queuedAt = Date.now()
       task.queuedWaitMs = null
+      armDeadline(task)
     }
     setJob(id, job)
     busyRetries.set(task.id, retryBusy)
@@ -773,7 +797,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function report(id: BackgroundTaskId, completed: number, total: number | null): void {
     const task = find(id)
-    if (task !== undefined) task.progress = { completed, total }
+    if (task === undefined) return
+    const advanced = task.progress?.completed !== completed || task.progress?.total !== total
+    task.progress = { completed, total }
+    if (advanced) armDeadline(task)
   }
 
   function setCancelling(id: BackgroundTaskId, cancelling: boolean): void {
@@ -783,7 +810,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function describe(id: BackgroundTaskId, detail: string | null): void {
     const task = find(id)
-    if (task !== undefined) task.detail = detail
+    if (task === undefined) return
+    const changed = task.detail !== detail
+    task.detail = detail
+    if (changed) armDeadline(task)
   }
 
   function clearFailures(source: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null; identityKey: string | null }): void {

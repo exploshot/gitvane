@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_EXPIRY_CANCEL_REASON, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -18,12 +18,18 @@ import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
 const getJobProgress = vi.hoisted(() => vi.fn())
+const cancelJob = vi.hoisted(() => vi.fn())
+const EXPIRING_JOB = { queryKey: 'expiring-read', sequence: 1 }
+const FIRST_PROGRESS = 1
+const PROGRESS_TOTAL = 5
 
-vi.mock('@/api/ipcCommands', () => ({ commands: { getJobProgress } }))
+vi.mock('@/api/ipcCommands', () => ({ commands: { getJobProgress, cancelJob } }))
 
 beforeEach(() => {
   vi.useFakeTimers()
   getJobProgress.mockReset()
+  cancelJob.mockReset()
+  cancelJob.mockResolvedValue({ status: 'ok', data: null })
   setActivePinia(createPinia())
 })
 afterEach(() => {
@@ -1243,6 +1249,82 @@ describe('background task deadlines', () => {
 
     expect(tasks.tasks.map(task => task.id)).toEqual([id])
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('restarts the deadline when progress advances but not when a poll repeats it', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'component-progress', repoPath: REPO, phase: 'running' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    tasks.report(id, FIRST_PROGRESS, PROGRESS_TOTAL)
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+    tasks.report(id, FIRST_PROGRESS, PROGRESS_TOTAL)
+    vi.advanceTimersByTime(1)
+
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([IPC_JOB_RUN_DEADLINE_ERROR_CODE])
+  })
+
+  it('keeps a progressing row alive across several deadline windows', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'repository-load', repoPath: REPO, phase: 'running' })
+
+    for (let step = 0; step < 4; step += 1) {
+      vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+      tasks.report(id, step + 1, null)
+    }
+
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('restarts the deadline when a queued row starts running', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'queued' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    tasks.setPhase(id, 'running')
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+
+    vi.advanceTimersByTime(1)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([IPC_JOB_RUN_DEADLINE_ERROR_CODE])
+  })
+
+  it('cancels the backend job of an expired row and says cancellation was requested', () => {
+    const tasks = useBackgroundTasksStore()
+    tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'running', job: EXPIRING_JOB })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(cancelJob).toHaveBeenCalledOnce()
+    expect(cancelJob).toHaveBeenCalledWith({ job: EXPIRING_JOB, reason: BACKGROUND_TASK_EXPIRY_CANCEL_REASON })
+    expect(useMessagesStore().items[0]?.text)
+      .toBe(BACKGROUND_TASK_COPY.deadlineCancelled(BACKGROUND_TASK_COPY.label('refresh', null)))
+  })
+
+  it('runs the owner cancel callback of an expired row instead of cancelling the job twice', () => {
+    const tasks = useBackgroundTasksStore()
+    const cancelOwner = vi.fn()
+    tasks.begin({ kind: 'component-progress', repoPath: REPO, phase: 'running', job: EXPIRING_JOB, cancel: cancelOwner })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(cancelOwner).toHaveBeenCalledOnce()
+    expect(cancelJob).not.toHaveBeenCalled()
+  })
+
+  it('does not claim a cancellation for an expired row that has nothing to cancel', () => {
+    const tasks = useBackgroundTasksStore()
+    tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'running' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(cancelJob).not.toHaveBeenCalled()
+    expect(useMessagesStore().items[0]?.text)
+      .toBe(BACKGROUND_TASK_COPY.deadlineExceeded(BACKGROUND_TASK_COPY.label('refresh', null)))
   })
 
   it('shares one row between identical in-flight reads and expires it once', () => {

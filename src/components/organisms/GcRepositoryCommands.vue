@@ -97,7 +97,7 @@ async function focusPanel(): Promise<void> {
   positionPanel()
   await nextTick()
   if (active.value !== kind) return
-  const field = panel.value?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), select:not(:disabled)')
+  const field = panel.value?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), [role="combobox"]:not([aria-disabled="true"])')
   const target = field ?? panel.value?.querySelector<HTMLElement>('button:not(:disabled)')
   target?.focus()
 }
@@ -130,7 +130,7 @@ function onCommandShortcut(event: KeyboardEvent): void {
 }
 async function openBranchSection(section: 'create' | 'delete'): Promise<void> {
   await openFromMenu('branch')
-  if (section === 'delete' && active.value === 'branch') panel.value?.querySelector<HTMLElement>('.delete-branch select:not(:disabled)')?.focus()
+  if (section === 'delete' && active.value === 'branch') panel.value?.querySelector<HTMLElement>('.delete-branch [role="combobox"]:not([aria-disabled="true"])')?.focus()
 }
 function commandDisabled(kind: RepositoryCommandKind): boolean {
   return props.locked || repositoryActionUnavailability(shell, kind) !== null

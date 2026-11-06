@@ -341,6 +341,8 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length + 2)
     expect(wrapper.get('[data-ui="pr-inbox.saved-filters"]').element.tagName).toBe('SELECT')
     expect(wrapper.get('[data-ui="programme.select"]').element.tagName).toBe('SELECT')
+    expect(wrapper.get('[data-ui="programme.select"]').element.parentElement?.getAttribute('role')).toBe('combobox')
+    expect(wrapper.get('[data-ui="pr-inbox.saved-filters"]').element.parentElement?.getAttribute('role')).toBe('combobox')
     expect(wrapper.find('[data-ui="pr-inbox.filters-toggle"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Repository path')
     expect(wrapper.find('[data-ui="pr-inbox.filter-repository"]').exists()).toBe(false)

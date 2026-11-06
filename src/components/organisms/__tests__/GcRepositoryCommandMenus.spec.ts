@@ -67,7 +67,7 @@ describe('branch toolbar menu', () => {
     await flushPromises()
     menuItem('repo.branch-menu.delete').click()
     await flushPromises()
-    expect(document.activeElement).toBe(wrapper.get('.delete-branch select').element)
+    expect(document.activeElement).toBe(wrapper.get('.delete-branch [role="combobox"]').element)
   })
 
   it('disables every command while a focused mode locks the toolbar', () => {

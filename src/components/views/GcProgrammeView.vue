@@ -121,7 +121,7 @@ function approve(): void {
 <style scoped>
 .programme-view { display: flex; flex-direction: column; flex: 1; gap: var(--gc-size-12); padding: var(--gc-size-16); min-height: 0; min-width: 0; overflow: hidden; }
 .programme-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-12); font-size: var(--gc-size-12); color: var(--gc-tx2); }
-.programme-header select { max-width: 100%; }
+.programme-header [role="combobox"] { max-width: 100%; }
 .programme-create { display: flex; gap: var(--gc-size-12); align-items: end; flex-wrap: wrap; }
 .programme-content { display: flex; flex: 1; min-height: 0; min-width: 0; position: relative; gap: var(--gc-size-16); }
 .programme-main { flex: 1; min-width: 0; overflow: auto; }

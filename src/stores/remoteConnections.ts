@@ -79,6 +79,8 @@ export interface RemoteConnectionRecord {
 }
 
 const RESOURCE_BUNDLE_STATUSES = new Set<ResourceBundleStatus>(['unknown', 'missing', 'failedVerification', 'available'])
+const NO_REMOTE_USER = ''
+const TRANSPORT_LOST_REASON: RemoteDisconnectReason = 'transportLost'
 const REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY = 'remote-window-registration'
 const REMOTE_WINDOW_CLOSE_MESSAGE_KEY = 'remote-window-close'
 
@@ -147,7 +149,7 @@ export type RemoteHostSpecsState =
   | { status: 'failed'; message: string }
 
 function hostSpecsKey(host: string, user: string | null, port: number): string {
-  return `${user ?? ''}@${host}:${port}`
+  return `${user ?? NO_REMOTE_USER}@${host}:${port}`
 }
 
 export type RemoteConnectValidationField = 'host' | 'user' | 'port' | 'path' | 'label' | 'payload'
@@ -290,7 +292,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         const key = remoteRecentRepositoryKey(path)
         if (key === null) return null
         const record = Object.values(state.connections).find(candidate => remoteRecentRepositoryKey(remoteRecentRepositoryUri({
-          host: candidate.host, user: candidate.user ?? '', port: candidate.port,
+          host: candidate.host, user: candidate.user ?? NO_REMOTE_USER, port: candidate.port,
           path: candidate.path, label: candidate.label,
         })) === key && candidate.health.status !== 'disconnected')
         return record?.endpoint ?? null
@@ -301,12 +303,12 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         const key = remoteRecentRepositoryKey(path)
         const matches = Object.values(state.connections).filter(candidate => candidate.endpoint === path
           || key !== null && remoteRecentRepositoryKey(remoteRecentRepositoryUri({
-            host: candidate.host, user: candidate.user ?? '', port: candidate.port,
+            host: candidate.host, user: candidate.user ?? NO_REMOTE_USER, port: candidate.port,
             path: candidate.path, label: candidate.label,
           })) === key)
         return matches.every(candidate => candidate.health.status === 'disconnected')
           ? matches.find(candidate => candidate.health.status === 'disconnected'
-            && candidate.health.reason === 'transportLost') ?? null
+            && candidate.health.reason === TRANSPORT_LOST_REASON) ?? null
           : null
       }
     },
@@ -492,7 +494,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     async connectAgain(endpoint: string): Promise<RemoteConnectionCatalog | null> {
       const record = this.connections[endpoint]
       if (record === undefined) return null
-      const catalog = await this.connect({ host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label })
+      const catalog = await this.connect({ host: record.host, user: record.user ?? NO_REMOTE_USER, port: record.port, path: record.path, label: record.label })
       return catalog
     },
     async reconnectAndOpen(endpoint: string): Promise<void> {
@@ -514,7 +516,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         return
       }
-      const draft = { host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label }
+      const draft = { host: record.host, user: record.user ?? NO_REMOTE_USER, port: record.port, path: record.path, label: record.label }
       const claim = this.claimReopenFailure(endpoint, draft)
       if (claim === null) return
       const tasks = useBackgroundTasksStore()
@@ -636,7 +638,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (event.event.catalog.repositories.length !== 1 || binding === undefined
           || binding.label !== record.label || this.connections[binding.endpoint] !== undefined
           || resourceBundleStatus === null) {
-          record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
+          record.health = { status: 'disconnected', reason: TRANSPORT_LOST_REASON, cause: null }
           const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
           if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
           return
@@ -644,7 +646,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         const workspace = useWorkspaceStore()
         if (workspace.repositoryTabFor(event.endpoint) !== null
           && workspace.repositoryTabFor(binding.endpoint) !== null) {
-          record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
+          record.health = { status: 'disconnected', reason: TRANSPORT_LOST_REASON, cause: null }
           const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
           if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
           return

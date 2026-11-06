@@ -53,4 +53,5 @@ pub enum RecentRepositoryAvailability {
     PermissionDenied,
     IdentityChanged,
     RemoteSessionExpired,
+    RemoteHostUnreachable,
 }

@@ -1,8 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use tauri::State;
+use workspace_runtime::recent_repositories::RemoteSessions;
 
 use crate::error::IpcError;
 use crate::remote_connections::RemoteWindowRegistry;
@@ -26,20 +27,25 @@ pub async fn load_recent_repositories(
         store::DurableGrantee::Gui,
     )
     .map_err(IpcError::from)?;
-    let live_endpoints = match windows.resolve_optional(window.label()).map_err(IpcError::from)? {
-        Some(registered) => remote.live_endpoints(&registered).map_err(IpcError::from)?,
-        None => HashSet::new(),
+    let sessions = match windows.resolve_optional(window.label()).map_err(IpcError::from)? {
+        Some(registered) => RemoteSessions {
+            live_endpoints: remote.live_endpoints(&registered).map_err(IpcError::from)?,
+            unreachable_locations: remote
+                .unreachable_locations(&registered)
+                .map_err(IpcError::from)?,
+        },
+        None => RemoteSessions::process_without_sessions(),
     };
-    classify_recent_repository_availability(&mut entries, &recorded, &live_endpoints)?;
+    classify_recent_repository_availability(&mut entries, &recorded, &sessions)?;
     Ok(entries)
 }
 
 pub fn classify_recent_repository_availability(
     entries: &mut [RecentRepositoryEntry],
     recorded: &HashMap<String, Vec<String>>,
-    live_endpoints: &HashSet<String>,
+    sessions: &RemoteSessions,
 ) -> Result<(), IpcError> {
-    workspace_runtime::recent_repositories::classify(entries, recorded, live_endpoints)
+    workspace_runtime::recent_repositories::classify(entries, recorded, sessions)
         .map_err(IpcError::from)
 }
 

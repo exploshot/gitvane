@@ -841,7 +841,7 @@ async fn failure_artifacts(
             &mut artifacts,
             persisted_digests,
             AgentArtifactWriteInput {
-                kind,
+                kind: slot.output_cause_artifact_kind.clone(),
                 bytes: output.text().as_str().as_bytes().to_vec(),
                 created_at_ms: now_ms()?,
             },

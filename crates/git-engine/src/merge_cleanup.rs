@@ -626,7 +626,7 @@ pub enum BranchCleanupCondition {
 }
 
 fn operation_holds_branch(
-    repo: &Repository,
+    repo: &mut Repository,
     candidate: &MergeCleanupCandidate,
 ) -> Result<bool, Error> {
     match repo.state() {
@@ -2917,7 +2917,7 @@ fn cleanup_branch_inner(
     environment: GitEnvironmentPolicy,
     after_move_phase: impl FnMut(MergeCleanupMovePhase, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<MergeCleanup, Error> {
-    let repo = open_repository(repo_path)?;
+    let mut repo = open_repository(repo_path)?;
     let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     #[cfg(unix)]
     let recovery = replay_merge_cleanup_quarantines(&repo)?;
@@ -2927,7 +2927,7 @@ fn cleanup_branch_inner(
     }
     if repo.state() != RepositoryState::Clean
         && (matches!(condition, BranchCleanupCondition::Head)
-            || operation_holds_branch(&repo, candidate)?)
+            || operation_holds_branch(&mut repo, candidate)?)
     {
         return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
     }
@@ -3042,8 +3042,9 @@ fn cleanup_branch_inner(
             }
             bound = Some((worktree.path.clone(), false));
         } else if worktree.path != repo_path && !missing {
-            let other = open_repository(&worktree.path)?;
-            if other.state() != RepositoryState::Clean && operation_holds_branch(&other, candidate)?
+            let mut other = open_repository(&worktree.path)?;
+            if other.state() != RepositoryState::Clean
+                && operation_holds_branch(&mut other, candidate)?
             {
                 return Err(Error::BranchMutationRefused {
                     branch_name: candidate.branch_name.clone(),

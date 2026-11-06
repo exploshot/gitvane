@@ -290,6 +290,7 @@ async fn unavailable_credentials_keep_typed_failure_and_are_not_pending() {
             CredentialStoreUnavailableReason::Locked => "locked",
             CredentialStoreUnavailableReason::Denied => "denied",
             CredentialStoreUnavailableReason::PromptPending => "promptPending",
+            CredentialStoreUnavailableReason::Slow => "slow",
             CredentialStoreUnavailableReason::ServiceMissing => "serviceMissing",
             CredentialStoreUnavailableReason::Unrecognised => "unrecognised",
         };

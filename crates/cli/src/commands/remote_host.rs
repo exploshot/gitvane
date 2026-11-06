@@ -328,23 +328,26 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
     let intent: RemoteConnectIntent = serde_json::from_str(&args.intent)
         .map_err(|_| Error::Validation { reason: CONNECT_INTENT_INVALID.to_owned() })?;
     let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let artifacts = providers_remote::load_daemon_artifact_catalog(
+    let catalog = providers_remote::load_daemon_artifact_catalog(
         &args.artifact_dir,
         env!("CARGO_PKG_VERSION"),
     );
-    if artifacts.is_empty() {
-        return Err(Error::RemoteDaemonArtifactUnavailable.into());
-    }
-    let consent = Arc::new(DeploymentConsentService::new(
-        database,
-        artifacts.clone(),
-        args.resource_dir.clone(),
-        store::DurableGrantee::Cli,
-    ));
+    let rejected_artifacts = catalog.rejected.clone();
+    let artifacts = catalog.require_artifacts()?;
+    let consent = Arc::new(
+        DeploymentConsentService::new(
+            database,
+            artifacts.clone(),
+            args.resource_dir.clone(),
+            store::DurableGrantee::Cli,
+        )
+        .with_rejected_artifacts(rejected_artifacts.clone()),
+    );
     let config = SshConnectConfig {
         ssh_binary: remote_connections::discover_ssh_binary()?,
         known_hosts: known_hosts()?,
         artifacts,
+        rejected_artifacts,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent,
@@ -449,20 +452,19 @@ fn consent_service(
     resource_dir: Option<PathBuf>,
 ) -> Result<DeploymentConsentService, Failure> {
     let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let artifacts = match artifact_dir {
+    let (artifacts, rejected_artifacts) = match artifact_dir {
         Some(directory) => {
-            let artifacts = providers_remote::load_daemon_artifact_catalog(
+            let catalog = providers_remote::load_daemon_artifact_catalog(
                 &directory,
                 env!("CARGO_PKG_VERSION"),
             );
-            if artifacts.is_empty() {
-                return Err(Error::RemoteDaemonArtifactUnavailable.into());
-            }
-            artifacts
+            let rejected = catalog.rejected.clone();
+            (catalog.require_artifacts()?, rejected)
         }
-        None => Vec::new(),
+        None => (Vec::new(), Vec::new()),
     };
-    Ok(DeploymentConsentService::new(database, artifacts, resource_dir, store::DurableGrantee::Cli))
+    Ok(DeploymentConsentService::new(database, artifacts, resource_dir, store::DurableGrantee::Cli)
+        .with_rejected_artifacts(rejected_artifacts))
 }
 
 fn consent_target(host: HostArgs) -> Result<RemoteDeploymentTarget, Failure> {

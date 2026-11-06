@@ -1,5 +1,5 @@
 use crate::Cancellation;
-use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port};
+use crate::ssh_invocation::{add_hardened_arguments, add_pinned_host, add_port};
 use crate::ssh_spawn::spawn_with_retry;
 use crate::ssh_tail::SshStderrTail;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -492,7 +492,7 @@ fn command(
     safe_path(resources, "resource")?;
     let resources = resources.to_str().ok_or(invalid("resource"))?;
     let mut command = Command::new(&config.ssh_binary);
-    command.args(HARDENED_SSH_ARGUMENTS);
+    add_hardened_arguments(&mut command);
     if let Some(host) = &config.pinned_host {
         add_pinned_host(
             &mut command,

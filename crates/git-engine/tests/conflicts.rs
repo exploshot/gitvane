@@ -523,6 +523,7 @@ fn resolve_started_merge(name: &str, choice: ConflictResolutionChoice, expected_
 
     let outcome = git_engine::continue_merge(
         repo_path(&fixture),
+        None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         git_engine::StructuralPolicy::Enabled,
     )

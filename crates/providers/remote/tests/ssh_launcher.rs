@@ -238,12 +238,15 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
         "PermitLocalCommand=no",
         "RemoteCommand=none",
         "ForkAfterAuthentication=no",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=3",
     ];
     let matched: Vec<_> = expected
         .iter()
         .map(|option| args.iter().filter(|argument| argument.as_str() == *option).count())
         .collect();
-    assert_eq!(matched.len(), 10);
+    assert_eq!(matched.len(), 13);
     for count in matched {
         assert_eq!(count, 1);
     }

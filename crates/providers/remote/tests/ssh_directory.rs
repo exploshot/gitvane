@@ -34,7 +34,7 @@ const HEAD_CONTENT: &[u8] = b"ref: refs/heads/main\n";
 const GITDIR_CONTENT: &[u8] = b"gitdir: ../plain/.git/modules/nested\n";
 const FILE_CONTENT: &[u8] = b"contents\n";
 const MARKER: &str = "INJECTED";
-const HARDENED_OPTIONS: [&str; 10] = [
+const HARDENED_OPTIONS: [&str; 13] = [
     "StrictHostKeyChecking=yes",
     "BatchMode=yes",
     "UpdateHostKeys=no",
@@ -45,6 +45,9 @@ const HARDENED_OPTIONS: [&str; 10] = [
     "PermitLocalCommand=no",
     "RemoteCommand=none",
     "ForkAfterAuthentication=no",
+    "ConnectTimeout=10",
+    "ServerAliveInterval=5",
+    "ServerAliveCountMax=3",
 ];
 const MINIMUM_ARGUMENTS: usize = 20;
 const OVERSIZED_KNOWN_HOSTS_BYTES: usize = 1_048_577;
@@ -276,7 +279,7 @@ async fn the_listing_reuses_the_hardened_ssh_invocation_and_never_accepts_a_host
     let arguments = fixture.argv();
     assert_eq!(arguments[0], "-T");
     assert!(!arguments.iter().any(|argument| argument == "-F"));
-    assert_eq!(HARDENED_OPTIONS.len(), 10, "hardened option population");
+    assert_eq!(HARDENED_OPTIONS.len(), 13, "hardened option population");
     for option in HARDENED_OPTIONS {
         assert!(arguments.windows(2).any(|pair| pair == ["-o", option]), "{option}");
     }

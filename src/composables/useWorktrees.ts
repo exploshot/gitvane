@@ -59,7 +59,7 @@ export const IPC_ERROR_CODES = [
   'refused', 'busy', 'internal',
   'agent_lease_not_found', 'agent_lease_advisory_busy', 'agent_lease_advisory_invalid_file',
   'agent_lease_owner_stale',
-  'remote_grant_revoked', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory', 'remote_host_specs',
+  'remote_grant_revoked', 'remote_connect', 'remote_daemon_artifact_unavailable', 'remote_daemon_artifact_incompatible', 'ssh_config', 'remote_directory', 'remote_host_specs',
   'file_inspection_refused', 'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
   'workdir_file_replaced', 'repository_configuration', 'account_registry', 'review_anchor_rejected',
   'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'branch_removal', 'lease_settlement', 'history_purge_refused', 'history_purge_ref_moved', 'history_purge_plan_changed', 'history_purge_malformed_remote_ref',

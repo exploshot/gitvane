@@ -1,7 +1,7 @@
 use crate::remote_consent::DeploymentConsentToken;
 use crate::resource_bundle::{VerifiedResourceBundle, VerifiedResourceFile};
 use crate::ssh_capture;
-use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port, quote};
+use crate::ssh_invocation::{add_hardened_arguments, add_pinned_host, add_port, quote};
 use crate::ssh_launcher::{
     LINUX_RESOURCE_DIRECTORY, LINUX_RESOURCE_PATHS, LaunchRefusal, RESOURCE_REFUSAL_EXIT,
     RESOURCE_REFUSAL_MARKER, classify_launch_error,
@@ -812,7 +812,7 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
         remote.push_str(&quote(argument));
     }
     let mut command = Command::new(&trust.executable);
-    command.args(HARDENED_SSH_ARGUMENTS);
+    add_hardened_arguments(&mut command);
     if let Some(host) = &trust.pinned_host {
         add_pinned_host(
             &mut command,

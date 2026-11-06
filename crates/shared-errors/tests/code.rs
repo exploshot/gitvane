@@ -439,6 +439,14 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
+        (
+            Error::RemoteDaemonArtifactIncompatible {
+                target: "x86_64-unknown-linux-musl".into(),
+                protocol_mismatch: None,
+            },
+            "remote_daemon_artifact_incompatible",
+            ErrorClass::Transport,
+        ),
         (Error::RemoteGrantRevoked, "remote_grant_revoked", ErrorClass::Refused),
         (Error::RemotePeerClosed, "remote_peer_closed", ErrorClass::Transport),
         (Error::RemoteSessionUnavailable, "remote_session_unavailable", ErrorClass::Unavailable),

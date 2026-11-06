@@ -882,6 +882,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
         ssh_binary: fixture_ssh(&root, &resources),
         known_hosts: hosts,
         artifacts: vec![Arc::clone(&artifact)],
+        rejected_artifacts: Vec::new(),
         client_version: ProtocolText::try_from("native-coordinator-test".to_owned()).unwrap(),
         limits: TransportLimits::default(),
         consent: Arc::new(FixtureDeploymentConsent),

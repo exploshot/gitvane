@@ -1,8 +1,9 @@
 use crate::remote_consent::DaemonDeploymentConsent;
 use crate::{
-    Cancellation, OwnedRemoteDaemon, RemoteClient, SshStagingConfig, SshTunnel, SshTunnelConfig,
-    TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle, discover_ssh_host_for_consent,
-    prepare_and_launch, resolve_ssh_deployment_target, stage_daemon,
+    Cancellation, OwnedRemoteDaemon, RejectedDaemonArtifact, RemoteClient, SshStagingConfig,
+    SshTunnel, SshTunnelConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
+    discover_ssh_host_for_consent, prepare_and_launch, resolve_ssh_deployment_target,
+    select_daemon_artifact, stage_daemon,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -31,6 +32,7 @@ pub struct SshConnectConfig {
     pub ssh_binary: PathBuf,
     pub known_hosts: PathBuf,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
     pub client_version: ProtocolText,
     pub limits: TransportLimits,
     pub consent: Arc<dyn DaemonDeploymentConsent>,
@@ -196,12 +198,11 @@ where
     )
     .await?;
     cancelled(&stop)?;
-    let artifact = config
-        .artifacts
-        .iter()
-        .find(|artifact| artifact.manifest().target() == capabilities.target())
-        .cloned()
-        .ok_or(Error::UnsupportedHost)?;
+    let artifact = select_daemon_artifact(
+        &config.artifacts,
+        &config.rejected_artifacts,
+        capabilities.target(),
+    )?;
     let resource_bundle_status = match resource_dir {
         Some(directory) => {
             let target = capabilities.target();

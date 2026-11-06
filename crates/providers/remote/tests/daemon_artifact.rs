@@ -9,10 +9,13 @@ use std::time::{Duration, Instant};
 
 use providers_remote::{
     daemon_artifact_unavailability, load_daemon_artifact_catalog,
-    load_daemon_artifact_catalog_for_targets, verify_daemon_artifact_bundle,
+    load_daemon_artifact_catalog_for_targets, select_daemon_artifact,
+    verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::{DaemonArtifactError, DaemonArtifactProtocolMismatch, Error};
+use shared_errors::{
+    DaemonArtifactError, DaemonArtifactProtocolMismatch, Error, RemoteConnectError,
+};
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DaemonArtifactTarget, MAX_DAEMON_ARTIFACT_BYTES,
     MAX_DAEMON_ARTIFACT_MANIFEST_BYTES,
@@ -487,6 +490,68 @@ fn a_digest_mismatched_bundle_is_incompatible_without_a_protocol_mismatch() {
     let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[TARGET]);
     assert_eq!(catalog.rejected.len(), 1);
     assert_eq!(catalog.rejected[0].protocol_mismatch(), None);
+}
+
+fn partial_catalog(
+    base: &Path,
+) -> (DaemonArtifactTarget, DaemonArtifactTarget, providers_remote::DaemonArtifactCatalog) {
+    let verified = TARGET;
+    let stale = DaemonArtifactTarget::X86_64UnknownLinuxMusl;
+    let verified_dir = base.join(verified.as_str());
+    fs::create_dir(&verified_dir).unwrap();
+    fs::write(verified_dir.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
+    fs::write(
+        verified_dir.join("manifest.json"),
+        manifest_json(verified, CONTENT.len() as u64, format!("{:x}", Sha256::digest(CONTENT))),
+    )
+    .unwrap();
+    let stale_dir = base.join(stale.as_str());
+    fs::create_dir(&stale_dir).unwrap();
+    fs::write(stale_dir.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
+    fs::write(
+        stale_dir.join("manifest.json"),
+        stale_protocol_manifest(stale, REMOTE_PROTOCOL_VERSION + 1),
+    )
+    .unwrap();
+    let catalog = load_daemon_artifact_catalog_for_targets(base, VERSION, &[verified, stale]);
+    (verified, stale, catalog)
+}
+
+#[test]
+fn a_host_on_a_rejected_target_is_incompatible_even_when_another_target_verifies() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (verified, stale, catalog) = partial_catalog(&base);
+    assert_eq!(catalog.artifacts.len(), 1);
+    assert_eq!(catalog.rejected.len(), 1);
+    let expected_mismatch = DaemonArtifactProtocolMismatch {
+        found: REMOTE_PROTOCOL_VERSION + 1,
+        expected: REMOTE_PROTOCOL_VERSION,
+    };
+    assert!(matches!(
+        select_daemon_artifact(&catalog.artifacts, &catalog.rejected, stale),
+        Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactIncompatible {
+            target,
+            protocol_mismatch,
+        })) if target == stale.as_str() && protocol_mismatch == Some(expected_mismatch)
+    ));
+    let selected = select_daemon_artifact(&catalog.artifacts, &catalog.rejected, verified).unwrap();
+    assert_eq!(selected.manifest().target(), verified);
+}
+
+#[test]
+fn a_host_on_a_target_that_is_neither_loaded_nor_rejected_stays_unsupported() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (_, _, catalog) = partial_catalog(&base);
+    assert!(matches!(
+        select_daemon_artifact(
+            &catalog.artifacts,
+            &catalog.rejected,
+            DaemonArtifactTarget::Aarch64AppleDarwin
+        ),
+        Err(RemoteConnectError::UnsupportedHost)
+    ));
 }
 
 const FIFO_PERMISSIONS: libc::mode_t = 0o600;

@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest, Sha256};
-use shared_errors::{DaemonArtifactError, DaemonArtifactProtocolMismatch, Error};
+use shared_errors::{
+    DaemonArtifactError, DaemonArtifactProtocolMismatch, Error, RemoteConnectError,
+};
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DaemonArtifactManifest, DaemonArtifactTarget,
     MAX_DAEMON_ARTIFACT_MANIFEST_BYTES, decode_daemon_artifact_manifest,
@@ -97,6 +99,26 @@ pub fn daemon_artifact_unavailability(rejected: &[RejectedDaemonArtifact]) -> Er
             protocol_mismatch: first.protocol_mismatch,
         },
         None => Error::RemoteDaemonArtifactUnavailable,
+    }
+}
+
+pub fn select_daemon_artifact(
+    artifacts: &[Arc<VerifiedDaemonArtifact>],
+    rejected: &[RejectedDaemonArtifact],
+    host_target: DaemonArtifactTarget,
+) -> Result<Arc<VerifiedDaemonArtifact>, RemoteConnectError> {
+    if let Some(artifact) =
+        artifacts.iter().find(|artifact| artifact.manifest().target() == host_target)
+    {
+        return Ok(Arc::clone(artifact));
+    }
+    match rejected.iter().find(|rejection| rejection.target == host_target) {
+        Some(rejection) => Err(Error::RemoteDaemonArtifactIncompatible {
+            target: rejection.target.as_str().to_owned(),
+            protocol_mismatch: rejection.protocol_mismatch,
+        }
+        .into()),
+        None => Err(RemoteConnectError::UnsupportedHost),
     }
 }
 

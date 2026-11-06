@@ -1,5 +1,6 @@
 import type { IpcError, Result } from '@/types/generated/bindings'
-import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_QUEUE_DEADLINE_ERROR_CODE,
+  IPC_JOB_SUPERSEDED_ERROR_CODE, IPC_TRANSIENT_WAIT_DEADLINE_MS } from '@/constants/ipcContract'
 import { isSuperseded } from '@/utils/superseded'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { REF_CHANGE_RECAPTURE } from '@/constants/indexedHistory'
@@ -71,10 +72,20 @@ export function abandonedWait<T>(): Result<T, IpcError> {
   return { status: 'error', error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: IPC_CONTRACT_COPY.waitAbandoned } }
 }
 
+export function waitDeadlineExceeded<T>(): Result<T, IpcError> {
+  return { status: 'error', error: { code: IPC_JOB_QUEUE_DEADLINE_ERROR_CODE, message: IPC_CONTRACT_COPY.waitDeadlineExceeded } }
+}
+
+export function transientWaitExpired(startedAt: number): boolean {
+  return Date.now() - startedAt >= IPC_TRANSIENT_WAIT_DEADLINE_MS
+}
+
 export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcError>>,
   options: TransientRetryOptions = {}): Promise<Result<T, IpcError>> {
+  const startedAt = Date.now()
   for (let attempt = 1; ; attempt += 1) {
     if (options.wait !== undefined && !options.wait()) return abandonedWait()
+    if (options.wait !== undefined && transientWaitExpired(startedAt)) return waitDeadlineExceeded()
     try {
       const result = await read()
       if (result.status !== 'error' || !retriesTransient(result.error, attempt, options)) return result

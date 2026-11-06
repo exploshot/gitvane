@@ -2252,10 +2252,11 @@ async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
     const ARRAY: &str =
         r#"[{"outer":[{"\u0074hread\u005fid":false},{"AUTHORIZATION":"nested-credential"}]}]"#;
     const STRING: &str = r#""warning \"thread_id\": scalar-session""#;
+    const DUPLICATE: &str = r#"{"thread_id":"duplicate-session","thread_id":"[redacted]","nested":{"message":"API_KEY=duplicate-credential","message":"safe"}}"#;
     let stdout = format!(
         "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{NESTED}\n"
     );
-    let stderr = format!("{ARRAY}\n{STRING}\n");
+    let stderr = format!("{ARRAY}\n{STRING}\n{DUPLICATE}\n");
     let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
     sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
     sender.send(stderr_frame(SECOND_SEQUENCE, stderr.as_bytes())).await.expect("stderr");
@@ -2278,7 +2279,7 @@ async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
         .lines()
         .map(|line| serde_json::from_str(line).expect("JSON record"))
         .collect();
-    assert_eq!(records.len(), 4);
+    assert_eq!(records.len(), 5);
     assert_eq!(records[0], serde_json::json!({"type": "thread.started"}));
     assert_eq!(
         records[1],
@@ -2286,6 +2287,9 @@ async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
     );
     assert_eq!(records[2], serde_json::json!([{"outer":[{},{"AUTHORIZATION":"[redacted]"}]}]));
     assert_eq!(records[3], serde_json::json!("warning [redacted]"));
+    assert_eq!(records[4], serde_json::json!({"nested":{"message":"safe"}}));
+    assert!(!output.text().as_str().contains("duplicate-session"));
+    assert!(!output.text().as_str().contains("duplicate-credential"));
     if terminal == RunTerminal::Failed {
         let newlines = stdout.bytes().chain(stderr.bytes()).filter(|byte| *byte == b'\n').count();
         assert_eq!(newlines, records.len());

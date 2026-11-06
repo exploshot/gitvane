@@ -201,7 +201,14 @@ async fn flow_refusal_preserves_legacy_runner_loss_step_and_retained_guest_tail(
     let error = persisted_failed_run_error(&store, Some(directory.path()), &run)
         .await
         .expect("flow failure");
-    assert!(matches!(error, Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }));
+    assert!(matches!(error, Error::AgentRun { reason: AgentRunError::RunFailed { .. } }));
+    assert_eq!(
+        shared_types::ipc_refusal::refusal(&error),
+        Some(shared_types::ipc_refusal::IpcRefusal::AgentRun {
+            reason: shared_types::ipc_refusal::IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
     let message = error.to_string();
     assert!(message.contains("runnerLost; failedStep=reconcile"));
     assert!(message.contains(

@@ -273,8 +273,10 @@ impl RepositoryLocalLeaseBackend {
         admission: Arc<RepositoryAdmission>,
         worktree_path: &Path,
     ) -> shared_errors::Result<Self> {
-        let invalid = || shared_errors::Error::AgentRun {
-            reason: shared_errors::AgentRunError::InvalidRequest,
+        let invalid = || {
+            shared_errors::Error::invalid_agent_run(
+                shared_errors::InvalidRequestSite::RunWorktreeInvalid,
+            )
         };
         if !worktree_path.is_absolute()
             || worktree_path.parent()
@@ -450,6 +452,17 @@ pub struct RepositoryLocalLeasePermit {
     record_closed: bool,
 }
 impl RepositoryLocalLeasePermit {
+    pub fn enter_held_publication(&self) -> LeaseResult<()> {
+        let mut publication = self.enter_publication()?;
+        publication.active = false;
+        Ok(())
+    }
+    pub fn held_publication_checkpoint(&self) -> LeaseResult<()> {
+        RepositoryLocalPublicationPermit { permit: self, active: false }.checkpoint()
+    }
+    pub fn release_held_publication(&self) -> LeaseResult<()> {
+        RepositoryLocalPublicationPermit { permit: self, active: true }.release()
+    }
     pub fn release_checkout_coordination(&mut self) -> LeaseResult<()> {
         if let Some(guard) = &self.coordination_guard {
             flock(guard, FlockOperation::Unlock).map_err(io)?;

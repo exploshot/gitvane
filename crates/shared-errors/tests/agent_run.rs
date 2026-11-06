@@ -1,9 +1,9 @@
 use shared_errors::{
     AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, ERROR_CODES, Error,
-    ErrorClass, RunHostUnavailableReason,
+    ErrorClass, InvalidRequestSite, RunHostUnavailableReason,
 };
 
-const EXPECTED_RUN_ERRORS: usize = 45;
+const EXPECTED_RUN_ERRORS: usize = 46;
 const DROPPED_OUTPUT_BYTES: u64 = 17;
 const LIMIT_ATTEMPTS: u64 = 3;
 
@@ -65,7 +65,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             "agent_environment_overlay_unavailable",
             ErrorClass::Unavailable,
         ),
-        (AgentRunError::InvalidRequest, "agent_run_invalid_request", ErrorClass::InvalidInput),
+        (
+            AgentRunError::InvalidRequest { site: InvalidRequestSite::LaunchContextMismatch },
+            "agent_run_invalid_request",
+            ErrorClass::InvalidInput,
+        ),
         (
             AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
             "agent_run_invalid_request_field",
@@ -116,6 +120,14 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
                 attempts: LIMIT_ATTEMPTS,
             },
             "agent_run_limit_attempts_exhausted",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::PoolBindingCapExceeded {
+                run_id: "run".into(),
+                bindings: LIMIT_ATTEMPTS,
+            },
+            "agent_run_pool_binding_cap_exceeded",
             ErrorClass::Refused,
         ),
         (

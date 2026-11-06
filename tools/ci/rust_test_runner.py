@@ -8,6 +8,7 @@ import sys
 RESTORE_NOFILE = '--restore-nofile'
 POSITIVE_INTEGER = re.compile(r'[1-9][0-9]*\Z')
 SCRIPT = Path(__file__).resolve()
+TEST_EXEC = SCRIPT.with_name('rust_test_exec.py')
 
 
 def unprivileged_command(command, environment):
@@ -44,7 +45,7 @@ def main(arguments):
         if len(arguments) < 3:
             raise ValueError('missing inherited limit or test executable')
         restore_nofile(arguments[1])
-        command = arguments[2:]
+        command = [sys.executable, str(TEST_EXEC), *arguments[2:]]
     else:
         home = os.environ['RUST_TEST_HOME']
         command = unprivileged_command(arguments, {

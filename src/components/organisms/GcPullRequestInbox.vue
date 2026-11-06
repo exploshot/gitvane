@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { isCredentialPending } from '@/utils/transientErrors'
+import { isCredentialBusy, isCredentialPending } from '@/utils/transientErrors'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, onScopeDispose, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -18,15 +18,21 @@ import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
+import { useCredentialBusyRetry } from '@/composables/useCredentialBusyRetry'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { useIssueHoverScopesStore } from '@/stores/issueHoverScopes'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { relativeShort } from '@/composables/useRelativeTime'
+import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
 import { PROGRAMME_COPY, PROGRAMME_TAB } from '@/constants/programme'
 import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
+  PR_INBOX_BUSY_FOLLOW_UP,
   PR_INBOX_COPY as copy,
   PR_INBOX_EMPTY_STATES,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
@@ -35,6 +41,7 @@ import {
   PR_INBOX_ROW_HEIGHT_PX,
   type PrInboxEmptyKind,
 } from '@/constants/pullRequestInbox'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
@@ -62,11 +69,18 @@ const providerStore = useProvidersStore()
 const { accounts, accountsLoading } = storeToRefs(providerStore)
 const providerCredentialUnavailable = computed(() => providerStore.accountStates.some(state => state.kind === 'credentialPending'))
 const inboxCredentialPending = computed(() => accountStatuses.value.some(status => status.state.kind === 'credentialPending'))
-const credentialStoreWaiting = computed(() => (
+const providerCredentialBusy = computed(() => providerStore.accountStates.some(state => state.kind === 'credentialBusy'))
+const credentialStoreBusy = computed(() => rows.value.length === 0 && !providerCredentialUnavailable.value
+  && !isCredentialPending(store.errorCode)
+  && (providerCredentialBusy.value || isCredentialBusy(store.errorCode) || isCredentialBusy(providerStore.accountLoadCode)))
+const credentialStoreWaiting = computed(() => !credentialStoreBusy.value && (
   (accounts.value.length === 0 && providerCredentialUnavailable.value)
   || (rows.value.length === 0 && inboxCredentialPending.value)
   || isCredentialPending(store.errorCode)
 ))
+useCredentialBusyRetry(() => credentialStoreBusy.value && !accountsLoading.value, () => store.retryLoad(), 'pull-request-inbox')
+const backgroundTasks = useBackgroundTasksStore()
+const credentialBusyJobExists = computed(() => backgroundTasks.queued.some(task => task.subject === CREDENTIAL_STORE_COPY.busy))
 useCredentialApprovalTask(() => credentialStoreWaiting.value && !accountsLoading.value && !providerCredentialUnavailable.value
   && !isCredentialPending(providerStore.accountLoadCode), () => null,
   () => 'pull-request-inbox')
@@ -132,6 +146,22 @@ const inboxRows = computed(() => rows.value)
 const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(
   inboxRows, PR_INBOX_ROW_HEIGHT_PX, PR_INBOX_OVERSCAN_ROWS,
 )
+const issueHover = inject(ISSUE_HOVER_CONTEXT, null)
+const issueScopes = useIssueHoverScopesStore()
+const issueTracker = useIssueTrackerStore()
+const issueRepositoryPaths = computed(() => [...new Set(workspace.tabs.flatMap(tab =>
+  tab.kind === 'repository' && tab.available && tab.repoPath !== null ? [tab.repoPath] : []))])
+const issueLocalPath = computed(() => repository.repoPath !== null && issueRepositoryPaths.value.includes(repository.repoPath)
+  ? repository.repoPath : null)
+const issueScopeIdentity = computed(() => JSON.stringify([workspace.activeTabId, issueRepositoryPaths.value,
+  repository.repoPath, repository.loadGeneration, issueTracker.revision,
+  accounts.value.map(account => [account.connectionId, account.providerAccountId]), providerStore.accountRestorationRevision]))
+watch([visibleItems, localSelected, issueScopeIdentity], () => {
+  if (issueHover === null) return
+  void issueScopes.ensure(localSelected.value ? [] : visibleItems.value,
+    localSelected.value ? issueLocalPath.value : null, issueRepositoryPaths.value, issueScopeIdentity.value, 'pullRequests')
+}, { immediate: true, flush: 'sync' })
+onScopeDispose(() => issueScopes.clear())
 
 const activeFilterChips = computed(() => {
   const fields = filterFields.value
@@ -147,11 +177,18 @@ const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const inboxEmptyKind = computed<PrInboxEmptyKind | null>(() => {
   if (rows.value.length > 0) return null
+  if (credentialStoreBusy.value) return 'credentialBusy'
   if (credentialStoreWaiting.value) return 'credentialPending'
   if (loading.value || store.initialLoadPending || error.value !== null || hasUnavailableResults.value) return null
   return 'noPullRequests'
 })
-const inboxEmptyState = computed(() => inboxEmptyKind.value === null ? null : PR_INBOX_EMPTY_STATES[inboxEmptyKind.value])
+const inboxEmptyState = computed(() => {
+  if (inboxEmptyKind.value === null) return null
+  const state = PR_INBOX_EMPTY_STATES[inboxEmptyKind.value]
+  return inboxEmptyKind.value === 'credentialBusy' && credentialBusyJobExists.value
+    ? { ...state, detail: `${state.detail} ${PR_INBOX_BUSY_FOLLOW_UP}` }
+    : state
+})
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
   (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
 
@@ -265,9 +302,9 @@ async function saveFilter(): Promise<void> {
       <GcEmptyState v-else-if="localPullRequests.loaded && localPullRequests.records.length === 0" icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.empty">
         <GcButton :disabled="repository.localBranches.length < LOCAL_PULL_REQUEST_MIN_BRANCHES" :title="repository.localBranches.length < LOCAL_PULL_REQUEST_MIN_BRANCHES ? LOCAL_PULL_REQUEST_COPY.noBranches : undefined" @click="emit('create-local')">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
       </GcEmptyState>
-      <div v-else class="relative flex-1 overflow-y-auto" data-ui="pr-inbox.local-scroll">
+      <div v-else class="relative flex-1 overflow-y-auto" data-ui="pr-inbox.local-scroll" data-issue-prefetch-root>
         <ul><li v-for="record in localPullRequests.records" :key="record.id" :style="{ height: `${PR_INBOX_ROW_HEIGHT_PX}px` }">
-          <GcPullRequestRow :local="record" @open="openLocal(record.id, record.title)" />
+          <GcPullRequestRow :local="record" :issue-scope="issueScopes.local(repository.repoPath)" @open="openLocal(record.id, record.title)" />
         </li></ul>
       </div>
     </template>
@@ -295,7 +332,7 @@ async function saveFilter(): Promise<void> {
     <div v-else-if="rows.length === 0 && (loading || store.initialLoadPending)" />
     <div v-else-if="rows.length === 0 && error !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
-    <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
+    <div v-else ref="containerRef" data-ui="pr-inbox.scroll" data-issue-prefetch-root class="relative flex-1 overflow-y-auto" @scroll="onScroll">
       <ul class="relative" :style="{ height: `${totalHeightPx}px` }">
         <li
           v-for="(row, index) in visibleItems"
@@ -303,7 +340,7 @@ async function saveFilter(): Promise<void> {
           class="absolute inset-x-0"
           :style="{ top: `${(range.first + index) * PR_INBOX_ROW_HEIGHT_PX}px`, height: `${PR_INBOX_ROW_HEIGHT_PX}px` }"
         >
-          <GcPullRequestRow :provider="row" :updated-label="row.pullRequest.providerUpdatedAt === null ? undefined : updatedLabel(row.pullRequest.providerUpdatedAt)" @open="store.openRow(row)" />
+          <GcPullRequestRow :provider="row" :issue-scope="issueScopes.provider(row)" :updated-label="row.pullRequest.providerUpdatedAt === null ? undefined : updatedLabel(row.pullRequest.providerUpdatedAt)" @open="store.openRow(row)" />
         </li>
       </ul>
     </div>

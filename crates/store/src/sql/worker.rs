@@ -6,11 +6,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::Condvar;
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicU64;
 #[cfg(all(unix, feature = "test-support"))]
 use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,7 +25,7 @@ use shared_types::{
     SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 
 use crate::schema::STORE_FILE_NAME;
 use crate::secure_fs::{
@@ -41,11 +39,13 @@ use crate::sql::bus::{
     StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
-use crate::sql::connection::{checkpoint, establish};
+use crate::sql::connection::{SQL_READER_POOL_SIZE, checkpoint, establish, establish_reader};
 use crate::sql::dropped_entity_change;
 use crate::sql::durable_records;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::job_budget::{JobBudgetLog, JobKind};
+use crate::sql::lane_queue::{LaneQueue, LaneRefusal};
 use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, apply_peer_migrations};
 use crate::sql::open::{
@@ -103,6 +103,13 @@ use crate::sql::types::{
 use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
+const SQL_READ_QUEUE_CAPACITY: u32 = 256;
+const SQL_MAINTENANCE_QUEUE_CAPACITY: u32 = 64;
+const SQL_READER_THREAD_NAME: &str = "ngg-sql-reader";
+const READ_TRANSACTION_OPERATION: &str = "sql_store_read_transaction";
+const WRITER_LANE_COUNT: usize = 2;
+const READER_LANE_COUNT: usize = 1;
+const READER_LANE: usize = 0;
 
 const SQL_WORKER_THREAD_NAME: &str = "ngg-sql-store";
 const DISPATCH_OPERATION: &str = "sql_store_dispatch";
@@ -121,21 +128,138 @@ const JOB_PANICKED: &str = "sql store job panicked and was contained";
 const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
 const PEER_RESTORE_REFUSED: &str = "a peer store cannot restore the shared database";
 const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
-const QUEUE_STEP: u32 = 1;
 const PEER_MIGRATION_OPERATION: &str = "sql_peer_initial_migration";
 const PEER_MIGRATION_STAGE_SUFFIX: &str = "-peer-migration-";
 const PEER_MIGRATION_RANDOM_BYTES: usize = 16;
 const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
 const RECOVERY_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
+const _: () = assert!(SQL_READ_QUEUE_CAPACITY > 0);
+const _: () = assert!(SQL_MAINTENANCE_QUEUE_CAPACITY > 0);
+const _: () = assert!(SQL_READER_POOL_SIZE > 0);
 
 type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
+type ReadJob = Box<dyn FnOnce(&mut ReaderState) + Send>;
+
+#[derive(Clone, Copy)]
+enum WriterLane {
+    Interactive = 0,
+    Maintenance = 1,
+}
+
+impl WriterLane {
+    const fn job_kind(self) -> JobKind {
+        match self {
+            Self::Interactive => JobKind::Write,
+            Self::Maintenance => JobKind::Maintenance,
+        }
+    }
+}
+
+struct PoolLifecycle {
+    closed: AtomicBool,
+    epoch: AtomicU64,
+    #[cfg(feature = "test-support")]
+    query_counter: Mutex<Option<Arc<AtomicU64>>>,
+    #[cfg(feature = "test-support")]
+    completion_sequence: AtomicU64,
+}
+
+impl PoolLifecycle {
+    fn new() -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            epoch: AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
+            query_counter: Mutex::new(None),
+            #[cfg(feature = "test-support")]
+            completion_sequence: AtomicU64::new(0),
+        }
+    }
+
+    fn invalidate_readers(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+enum ReadTransactionFailure {
+    Work(Error),
+    Database(diesel::result::Error),
+}
+
+impl From<diesel::result::Error> for ReadTransactionFailure {
+    fn from(error: diesel::result::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+struct ReaderState {
+    connection: Option<SqliteConnection>,
+    path: PathBuf,
+    peer: bool,
+    epoch: u64,
+    lifecycle: Arc<PoolLifecycle>,
+}
+
+impl ReaderState {
+    #[cfg(not(feature = "test-support"))]
+    fn open_connection(&self) -> Result<SqliteConnection> {
+        establish_reader(&self.path)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn open_connection(&self) -> Result<SqliteConnection> {
+        let mut connection = establish_reader(&self.path)?;
+        let lifecycle = Arc::clone(&self.lifecycle);
+        connection.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+            if matches!(event, InstrumentationEvent::StartQuery { .. })
+                && let Ok(slot) = lifecycle.query_counter.lock()
+                && let Some(counter) = slot.as_ref()
+            {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        Ok(connection)
+    }
+
+    fn connection(&mut self) -> Result<&mut SqliteConnection> {
+        if self.lifecycle.closed.load(Ordering::SeqCst) {
+            return Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                CONNECTION_CLOSED.to_string(),
+            ));
+        }
+        let current = self.lifecycle.epoch.load(Ordering::SeqCst);
+        if self.epoch != current {
+            self.connection = None;
+        }
+        if self.connection.is_none() {
+            self.connection = Some(self.open_connection()?);
+            self.epoch = current;
+        }
+        match self.connection.as_mut() {
+            Some(connection) => {
+                if self.peer {
+                    ensure_peer_durable_ready(connection, &self.path)?;
+                }
+                Ok(connection)
+            }
+            None => Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                CONNECTION_POISONED.to_string(),
+            )),
+        }
+    }
+}
 
 struct WorkerState {
     connection: Option<SqliteConnection>,
     gui_owner_lock: Option<GuiOwnerLock>,
     path: PathBuf,
     closed: bool,
+    lifecycle: Arc<PoolLifecycle>,
 }
 
 impl WorkerState {
@@ -169,6 +293,7 @@ impl WorkerState {
         };
         self.connection = None;
         self.closed = true;
+        self.lifecycle.closed.store(true, Ordering::SeqCst);
         self.gui_owner_lock = None;
         flushed
     }
@@ -179,6 +304,8 @@ impl WorkerState {
         restrict_sidecars(&self.path)?;
         self.connection = Some(connection);
         self.closed = false;
+        self.lifecycle.closed.store(false, Ordering::SeqCst);
+        self.lifecycle.invalidate_readers();
         Ok(())
     }
 }
@@ -189,11 +316,15 @@ thread_local! {
 
 pub struct SqlStore {
     path: PathBuf,
-    sender: Option<mpsc::Sender<Job>>,
+    writer_lanes: Arc<LaneQueue<Job, WRITER_LANE_COUNT>>,
+    read_lane: Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    readers: Vec<std::thread::JoinHandle<()>>,
+    #[cfg(feature = "test-support")]
+    lifecycle: Arc<PoolLifecycle>,
+    job_budget_log: Arc<JobBudgetLog>,
     recovery_watcher: Option<RecoveryWatcher>,
     bus_enabled: bool,
-    queued: Arc<AtomicU32>,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
     bus_receipt_changes: watch::Sender<u64>,
     #[cfg(feature = "test-support")]
@@ -678,24 +809,6 @@ pub struct GuiBusStore {
     clock: Arc<dyn BusClock>,
 }
 
-struct QueueSlot {
-    queued: Arc<AtomicU32>,
-}
-
-impl QueueSlot {
-    fn acquire(queued: &Arc<AtomicU32>) -> Self {
-        let queued = Arc::clone(queued);
-        queued.fetch_add(QUEUE_STEP, Ordering::SeqCst);
-        Self { queued }
-    }
-}
-
-impl Drop for QueueSlot {
-    fn drop(&mut self) {
-        self.queued.fetch_sub(QUEUE_STEP, Ordering::SeqCst);
-    }
-}
-
 pub fn contain_job_panic<T, F>(work: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
@@ -736,6 +849,7 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
 fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()> {
     let candidate = RestoreCandidate::stage(&state.path, source)?;
     state.connection = None;
+    state.lifecycle.invalidate_readers();
     let applied = candidate.apply(&state.path);
     let discarded = candidate.discard();
     match state.reopen() {
@@ -782,13 +896,7 @@ fn recovery_timestamp() -> Result<i64> {
 }
 
 fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
-    let sender = sql_store
-        .sender
-        .as_ref()
-        .ok_or_else(|| {
-            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, WORKER_STOPPED.to_string())
-        })?
-        .clone();
+    let writer_lanes = Arc::clone(&sql_store.writer_lanes);
     let path = sql_store.path.clone();
     let stopped = Arc::new(AtomicBool::new(false));
     let watcher_stopped = Arc::clone(&stopped);
@@ -817,13 +925,20 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                             drop(responder.send(result));
                             drop(lock);
                         });
-                        if sender.blocking_send(job).is_err() {
-                            drop(status_sender.send_replace(Err(sql_failure(
-                                DISPATCH_OPERATION,
-                                SQL_DATABASE_SUBJECT,
-                                WORKER_STOPPED.to_string(),
-                            ))));
-                            return;
+                        match writer_lanes.push(WriterLane::Interactive as usize, job) {
+                            Ok(()) => {}
+                            Err(LaneRefusal::Saturated { .. }) => {
+                                std::thread::sleep(RECOVERY_RETRY_INTERVAL);
+                                continue;
+                            }
+                            Err(LaneRefusal::Closed) => {
+                                drop(status_sender.send_replace(Err(sql_failure(
+                                    DISPATCH_OPERATION,
+                                    SQL_DATABASE_SUBJECT,
+                                    WORKER_STOPPED.to_string(),
+                                ))));
+                                return;
+                            }
                         }
                         match response.recv() {
                             Ok(Ok(recovered)) => {
@@ -962,25 +1077,35 @@ fn start_store(
     path: PathBuf,
     gui_owner_lock: Option<GuiOwnerLock>,
 ) -> Result<SqlStore> {
-    let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
+    let writer_lanes =
+        Arc::new(LaneQueue::new([SQL_WORKER_QUEUE_CAPACITY, SQL_MAINTENANCE_QUEUE_CAPACITY]));
+    let read_lane = Arc::new(LaneQueue::new([SQL_READ_QUEUE_CAPACITY]));
+    let lifecycle = Arc::new(PoolLifecycle::new());
     let (bus_receipt_changes, _) = watch::channel(0);
     let bus_enabled = gui_owner_lock.is_some();
+    let peer = gui_owner_lock.is_none();
     let worker = spawn_worker(
-        receiver,
+        Arc::clone(&writer_lanes),
         WorkerState {
             connection: Some(connection),
             gui_owner_lock,
             path: path.clone(),
             closed: false,
+            lifecycle: Arc::clone(&lifecycle),
         },
     )?;
+    let readers = spawn_readers(&read_lane, &path, peer, &lifecycle)?;
     Ok(SqlStore {
         path,
-        sender: Some(sender),
+        writer_lanes,
+        read_lane,
         worker: Some(worker),
+        readers,
+        #[cfg(feature = "test-support")]
+        lifecycle,
+        job_budget_log: Arc::new(JobBudgetLog::default()),
         recovery_watcher: None,
         bus_enabled,
-        queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
         bus_receipt_changes,
         #[cfg(feature = "test-support")]
@@ -991,18 +1116,47 @@ fn start_store(
 }
 
 fn spawn_worker(
-    mut receiver: mpsc::Receiver<Job>,
+    writer_lanes: Arc<LaneQueue<Job, WRITER_LANE_COUNT>>,
     mut state: WorkerState,
 ) -> Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name(SQL_WORKER_THREAD_NAME.to_string())
         .spawn(move || {
             ON_SQL_WORKER.set(true);
-            while let Some(job) = receiver.blocking_recv() {
+            while let Some(job) = writer_lanes.pop() {
                 job(&mut state);
             }
         })
         .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+fn spawn_readers(
+    read_lane: &Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
+    path: &Path,
+    peer: bool,
+    lifecycle: &Arc<PoolLifecycle>,
+) -> Result<Vec<std::thread::JoinHandle<()>>> {
+    (0..SQL_READER_POOL_SIZE)
+        .map(|_| {
+            let read_lane = Arc::clone(read_lane);
+            let mut state = ReaderState {
+                connection: None,
+                path: path.to_path_buf(),
+                peer,
+                epoch: lifecycle.epoch.load(Ordering::SeqCst),
+                lifecycle: Arc::clone(lifecycle),
+            };
+            std::thread::Builder::new()
+                .name(SQL_READER_THREAD_NAME.to_string())
+                .spawn(move || {
+                    ON_SQL_WORKER.set(true);
+                    while let Some(job) = read_lane.pop() {
+                        job(&mut state);
+                    }
+                })
+                .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+        })
+        .collect()
 }
 
 impl Drop for SqlStore {
@@ -1016,7 +1170,13 @@ impl Drop for SqlStore {
                 drop(worker.join());
             }
         }
-        self.sender = None;
+        self.writer_lanes.close();
+        self.read_lane.close();
+        for reader in self.readers.drain(..) {
+            if reader.thread().id() != std::thread::current().id() {
+                drop(reader.join());
+            }
+        }
         if let Some(worker) = self.worker.take()
             && worker.thread().id() != std::thread::current().id()
         {
@@ -1033,7 +1193,7 @@ impl GuiBusStore {
     pub async fn register_gui_human(&self) -> Result<String> {
         let now_ms = self.clock.now_ms()?;
         self.store
-            .with_state(move |state| bus::register_gui_human(state.connection()?, now_ms))
+            .with_writer_state(move |state| bus::register_gui_human(state.connection()?, now_ms))
             .await
     }
 
@@ -1044,14 +1204,16 @@ impl GuiBusStore {
     ) -> Result<(String, String)> {
         let now_ms = self.clock.now_ms()?;
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::review_bridge(state.connection()?, &human_id, &review_ref, now_ms)
             })
             .await
     }
 
     pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
-        self.store.with_state(move |state| bus::mailbox_mode(state.connection()?, &human_id)).await
+        self.store
+            .with_writer_state(move |state| bus::mailbox_mode(state.connection()?, &human_id))
+            .await
     }
 
     pub async fn run_mailboxes(
@@ -1060,7 +1222,9 @@ impl GuiBusStore {
         run_id: String,
     ) -> Result<Vec<StoredBusMailbox>> {
         self.store
-            .with_state(move |state| bus::run_mailboxes(state.connection()?, &human_id, &run_id))
+            .with_writer_state(move |state| {
+                bus::run_mailboxes(state.connection()?, &human_id, &run_id)
+            })
             .await
     }
 
@@ -1069,7 +1233,9 @@ impl GuiBusStore {
         run_id: String,
     ) -> Result<Vec<StoredBusMailboxRevision>> {
         self.store
-            .with_state(move |state| bus::run_mailbox_revisions(state.connection()?, &run_id))
+            .with_writer_state(move |state| {
+                bus::run_mailbox_revisions(state.connection()?, &run_id)
+            })
             .await
     }
 
@@ -1081,7 +1247,7 @@ impl GuiBusStore {
         now_ms: i64,
     ) -> Result<()> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::ack_gui_delivery(
                     state.connection()?,
                     &human_id,
@@ -1099,7 +1265,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<(StoredBusDelivery, Option<String>)> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::read_bus_delivery(state.connection()?, &recipient_id, &delivery_id)
             })
             .await
@@ -1111,7 +1277,7 @@ impl GuiBusStore {
         message_id: String,
     ) -> Result<shared_types::agent_bus::BusMessage> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::sent_bus_message(state.connection()?, &sender_id, &message_id)
             })
             .await
@@ -1123,7 +1289,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<usize> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::bus_delivery_body_bytes(state.connection()?, &recipient_id, &delivery_id)
             })
             .await
@@ -1135,7 +1301,9 @@ impl GuiBusStore {
         fence: u64,
     ) -> Result<StoredBusRunPrincipal> {
         self.store
-            .with_state(move |state| bus::bind_run_principal(state.connection()?, &run_id, fence))
+            .with_writer_state(move |state| {
+                bus::bind_run_principal(state.connection()?, &run_id, fence)
+            })
             .await
     }
 
@@ -1148,7 +1316,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::run_bus_page(
                     state.connection()?,
                     &run_id,
@@ -1169,7 +1337,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<String> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::run_inbox_delivery_recipient(
                     state.connection()?,
                     &run_id,
@@ -1183,7 +1351,7 @@ impl GuiBusStore {
 
     pub async fn current_session_run_id(&self, recipient_id: String) -> Result<Option<String>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::current_session_run_id(state.connection()?, &recipient_id)
             })
             .await
@@ -1194,7 +1362,9 @@ impl GuiBusStore {
     }
 
     pub async fn insert_bus_outbox(&self, send: StoredBusSend) -> Result<StoredBusSendOutcome> {
-        self.store.with_state(move |state| bus::insert_bus_outbox(state.connection()?, send)).await
+        self.store
+            .with_writer_state(move |state| bus::insert_bus_outbox(state.connection()?, send))
+            .await
     }
 
     pub async fn claim_bus_delivery(
@@ -1203,7 +1373,7 @@ impl GuiBusStore {
     ) -> Result<Option<StoredBusDelivery>> {
         let clock = Arc::clone(&self.clock);
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::claim_bus_delivery(state.connection()?, claim, clock.as_ref())
             })
             .await
@@ -1212,7 +1382,7 @@ impl GuiBusStore {
     pub async fn ack_bus_delivery(&self, ack: StoredBusAck) -> Result<()> {
         let clock = Arc::clone(&self.clock);
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::ack_bus_delivery(state.connection()?, ack, clock.as_ref())
             })
             .await
@@ -1221,7 +1391,7 @@ impl GuiBusStore {
     pub async fn release_bus_delivery(&self, release: StoredBusAck) -> Result<()> {
         let clock = Arc::clone(&self.clock);
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::release_bus_delivery(state.connection()?, release, clock.as_ref())
             })
             .await
@@ -1231,7 +1401,7 @@ impl GuiBusStore {
         let clock = Arc::clone(&self.clock);
         let batch_limit = batch_limit.min(bus::BUS_CLAIM_EXPIRY_BATCH_SIZE);
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::expire_bus_leases(state.connection()?, batch_limit, clock.as_ref())
             })
             .await
@@ -1246,7 +1416,9 @@ impl GuiBusStore {
         F: FnOnce(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
     {
         self.store
-            .with_state(move |state| bus::send_validated(state.connection()?, &request, decide))
+            .with_writer_state(move |state| {
+                bus::send_validated(state.connection()?, &request, decide)
+            })
             .await
     }
 
@@ -1257,7 +1429,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
             })
             .await
@@ -1270,7 +1442,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::gui_conversation_page(state.connection()?, &human_id, after_seq, limit)
             })
             .await
@@ -1282,7 +1454,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::gui_recent_conversation_page(state.connection()?, &human_id, limit)
             })
             .await
@@ -1290,7 +1462,7 @@ impl GuiBusStore {
 
     pub async fn pending_bus_delivery_sequences(&self, recipient_id: String) -> Result<Vec<i64>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::pending_bus_delivery_sequences(state.connection()?, &recipient_id)
             })
             .await
@@ -1304,7 +1476,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::held_bus_page(state.connection()?, &human_id, &recipient_id, after_seq, limit)
             })
             .await
@@ -1319,7 +1491,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::held_run_bus_page(
                     state.connection()?,
                     &human_id,
@@ -1340,7 +1512,7 @@ impl GuiBusStore {
         run_id: Option<String>,
     ) -> Result<Option<String>> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::release_held_bus_delivery(
                     state.connection()?,
                     &human_id,
@@ -1354,7 +1526,9 @@ impl GuiBusStore {
 
     pub async fn sweep_bus_retention(&self, cutoff_ms: i64) -> Result<StoredBusRetentionOutcome> {
         self.store
-            .with_state(move |state| bus::sweep_bus_retention(state.connection()?, cutoff_ms))
+            .with_writer_state(move |state| {
+                bus::sweep_bus_retention(state.connection()?, cutoff_ms)
+            })
             .await
     }
 
@@ -1367,7 +1541,7 @@ impl GuiBusStore {
         changed_at_ms: i64,
     ) -> Result<()> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::set_bus_mailbox_mode(
                     state.connection()?,
                     &human_id,
@@ -1389,7 +1563,7 @@ impl GuiBusStore {
         changed_at_ms: i64,
     ) -> Result<()> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::set_run_mailbox_mode(
                     state.connection()?,
                     &human_id,
@@ -1411,7 +1585,7 @@ impl GuiBusStore {
         expires_at_ms: Option<i64>,
     ) -> Result<()> {
         self.store
-            .with_state(move |state| {
+            .with_writer_state(move |state| {
                 bus::grant_bus_thread(
                     state.connection()?,
                     &human_id,
@@ -1426,8 +1600,13 @@ impl GuiBusStore {
 }
 
 impl SqlStore {
+    #[cfg(unix)]
+    pub(crate) fn database_path(&self) -> &Path {
+        &self.path
+    }
+
     pub async fn ensure_schema_compatible(&self) -> Result<()> {
-        self.call(crate::sql::migrate::ensure_peer_schema_compatible).await
+        self.write(crate::sql::migrate::ensure_peer_schema_compatible).await
     }
 
     pub fn provider_refresh_lock(&self) -> crate::ProviderRefreshLock {
@@ -1479,7 +1658,7 @@ impl SqlStore {
         &self,
         records: Vec<NewDroppedEntityChange>,
     ) -> Result<()> {
-        self.call(move |connection| dropped_entity_change::insert(connection, &records)).await
+        self.write(move |connection| dropped_entity_change::insert(connection, &records)).await
     }
 
     pub async fn commit_dropped_entity_changes_for_operation(
@@ -1487,7 +1666,7 @@ impl SqlStore {
         repository_identity: String,
         operation_id: String,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             dropped_entity_change::commit_operation(connection, &repository_identity, &operation_id)
         })
         .await
@@ -1498,7 +1677,7 @@ impl SqlStore {
         repository_identity: String,
         operation_id: String,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             dropped_entity_change::delete_operation(connection, &repository_identity, &operation_id)
         })
         .await
@@ -1510,7 +1689,7 @@ impl SqlStore {
         operation_id: String,
         branch_name: String,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             dropped_entity_change::delete_branch(
                 connection,
                 &repository_identity,
@@ -1526,7 +1705,7 @@ impl SqlStore {
         repository_identity: String,
         stack_id: String,
     ) -> Result<Vec<DroppedEntityChange>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             dropped_entity_change::list(connection, &repository_identity, &stack_id)
         })
         .await
@@ -1539,7 +1718,7 @@ impl SqlStore {
         id: i64,
         reviewed_at_unix_ms: i64,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             dropped_entity_change::mark_reviewed(
                 connection,
                 &repository_identity,
@@ -1558,7 +1737,7 @@ impl SqlStore {
         ours_tree_oid: String,
         theirs_tree_oid: String,
     ) -> Result<Option<String>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack_resolution::load(
                 connection,
                 &repository_identity,
@@ -1578,7 +1757,7 @@ impl SqlStore {
         theirs_tree_oid: String,
         resolved_tree_oid: String,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack_resolution::record(
                 connection,
                 &repository_identity,
@@ -1597,8 +1776,36 @@ impl SqlStore {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn over_budget_jobs(&self) -> Vec<crate::sql::job_budget::OverBudgetJob> {
+        self.job_budget_log.snapshot()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn hold_interactive_lane(&self, hold: Duration) -> Result<u64> {
+        let lifecycle = Arc::clone(&self.lifecycle);
+        self.write(move |_| {
+            std::thread::sleep(hold);
+            Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
+        })
+        .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn hold_maintenance_lane(&self, hold: Duration) -> Result<u64> {
+        let lifecycle = Arc::clone(&self.lifecycle);
+        self.maintenance(move |_| {
+            std::thread::sleep(hold);
+            Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
+        })
+        .await
+    }
+
+    #[cfg(feature = "test-support")]
     pub async fn install_query_counter(&self, counter: Arc<AtomicU64>) -> Result<()> {
-        self.call(move |connection| {
+        if let Ok(mut slot) = self.lifecycle.query_counter.lock() {
+            *slot = Some(Arc::clone(&counter));
+        }
+        self.write(move |connection| {
             connection.set_instrumentation(move |event: InstrumentationEvent<'_>| {
                 if matches!(event, InstrumentationEvent::StartQuery { .. }) {
                     counter.fetch_add(1, Ordering::SeqCst);
@@ -1613,7 +1820,7 @@ impl SqlStore {
         &self,
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<LocalCheckDefinition>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             local_checks::list_local_check_definitions(connection, &repository_identity)
         })
         .await
@@ -1624,7 +1831,7 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         definition: LocalCheckDefinition,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             local_checks::put_local_check_definition(connection, &repository_identity, &definition)
         })
         .await
@@ -1635,7 +1842,7 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         name: String,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             local_checks::remove_local_check_definition(connection, &repository_identity, &name)
         })
         .await
@@ -1647,7 +1854,7 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         run: LocalCheckRun,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             local_checks::record_local_check_run(
                 connection,
                 &repository_identity,
@@ -1664,7 +1871,7 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         head_oid: LocalCommitOid,
     ) -> Result<Option<LocalCheckRun>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             local_checks::latest_local_check_run(
                 connection,
                 &repository_identity,
@@ -1681,7 +1888,7 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         head_oid: LocalCommitOid,
     ) -> Result<LocalCheckVerdict> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             local_checks::latest_local_check_verdict(
                 connection,
                 &repository_identity,
@@ -1696,7 +1903,7 @@ impl SqlStore {
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::upsert_local_pull_request_projection(connection, &projection)
         })
         .await
@@ -1707,7 +1914,7 @@ impl SqlStore {
         projection: LocalPullRequestProjectionRecord,
         expected: Option<LocalPullRequestProjectionRecord>,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::upsert_local_pull_request_projection_if_unchanged(
                 connection,
                 &projection,
@@ -1722,7 +1929,7 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         id: LocalPullRequestId,
     ) -> Result<Option<LocalPullRequestProjectionRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::get_local_pull_request_projection(connection, &repository_identity, &id)
         })
         .await
@@ -1732,7 +1939,7 @@ impl SqlStore {
         &self,
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<LocalPullRequestProjectionRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::list_local_pull_request_projections(connection, &repository_identity)
         })
         .await
@@ -1743,7 +1950,7 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         id: LocalPullRequestId,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::delete_local_pull_request_projection(connection, &repository_identity, &id)
         })
         .await
@@ -1753,7 +1960,7 @@ impl SqlStore {
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::delete_local_pull_request_projection_if_unchanged(connection, &projection)
         })
         .await
@@ -1763,7 +1970,8 @@ impl SqlStore {
         &self,
         selector: ReviewPublicationSelector,
     ) -> Result<ReviewPublicationBaseline> {
-        self.call(move |connection| store::snapshot_review_publication(connection, &selector)).await
+        self.write(move |connection| store::snapshot_review_publication(connection, &selector))
+            .await
     }
 
     pub async fn publish_review_analysis(
@@ -1774,7 +1982,7 @@ impl SqlStore {
         capture: ReviewComparisonCapture,
         saved_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::publish_review_analysis(
                 connection, &baseline, &analysis, &inventory, &capture, saved_at,
             )
@@ -1790,7 +1998,7 @@ impl SqlStore {
         capture: ReviewComparisonCapture,
         saved_at: i64,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::begin_review_analysis_publication(
                 connection, &baseline, &analysis, &inventory, &capture, saved_at,
             )
@@ -1803,8 +2011,10 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         page: ReviewAnalysisPage,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
-        self.call(move |connection| store::publish_review_analysis_stack(connection, &scope, &page))
-            .await
+        self.write(move |connection| {
+            store::publish_review_analysis_stack(connection, &scope, &page)
+        })
+        .await
     }
 
     pub async fn complete_review_analysis_publication(
@@ -1814,7 +2024,7 @@ impl SqlStore {
         capture: crate::sql::repositories::review_analysis::ReviewComparisonCapture,
         expected_link: Option<RepositoryProviderLinkRecord>,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::complete_review_analysis_publication(
                 connection,
                 &scope,
@@ -1835,14 +2045,14 @@ impl SqlStore {
         &self,
         scope: ReviewAnalysisScope,
     ) -> Result<Option<shared_types::ReviewAnalysisManifest>> {
-        self.call(move |connection| store::get_review_analysis_manifest(connection, &scope)).await
+        self.read(move |connection| store::get_review_analysis_manifest(connection, &scope)).await
     }
 
     pub async fn get_review_analysis_order_rule_digest(
         &self,
         scope: ReviewAnalysisScope,
     ) -> Result<Option<String>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::get_review_analysis_order_rule_digest(connection, &scope)
         })
         .await
@@ -1853,7 +2063,7 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         ordinal: u32,
     ) -> Result<Option<shared_types::ReviewAnalysisPage>> {
-        self.call(move |connection| store::get_review_analysis_page(connection, &scope, ordinal))
+        self.read(move |connection| store::get_review_analysis_page(connection, &scope, ordinal))
             .await
     }
 
@@ -1863,7 +2073,7 @@ impl SqlStore {
         file_id: String,
     ) -> Result<Option<shared_types::ReviewFile>> {
         let cache = Arc::clone(&self.review_page_cache);
-        self.call(move |connection| {
+        self.read(move |connection| {
             let mut cache = cache.lock().map_err(|_| {
                 sql_failure(
                     REVIEW_ANALYSIS_DECODE_OPERATION,
@@ -1879,7 +2089,7 @@ impl SqlStore {
     }
 
     pub async fn has_review_analysis(&self, scope: ReviewAnalysisScope) -> Result<bool> {
-        self.call(move |connection| store::has_review_analysis(connection, &scope)).await
+        self.read(move |connection| store::has_review_analysis(connection, &scope)).await
     }
 
     #[cfg(feature = "test-fixtures")]
@@ -1913,7 +2123,7 @@ impl SqlStore {
         &self,
         selector: ReviewPublicationSelector,
     ) -> Result<Option<ReviewAnalysisScope>> {
-        self.call(move |connection| store::current_review_analysis_scope(connection, &selector))
+        self.read(move |connection| store::current_review_analysis_scope(connection, &selector))
             .await
     }
 
@@ -1922,19 +2132,19 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         ordinal: u32,
     ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
-        self.call(move |connection| store::load_review_node_expansions(connection, &scope, ordinal))
+        self.read(move |connection| store::load_review_node_expansions(connection, &scope, ordinal))
             .await
     }
 
     pub async fn set_review_density(&self, request: SetReviewDensityRequest) -> Result<()> {
-        self.call(move |connection| store::set_review_density(connection, &request)).await
+        self.write(move |connection| store::set_review_density(connection, &request)).await
     }
 
     pub async fn review_density(
         &self,
         provider_account_id: String,
     ) -> Result<Option<ReviewDensity>> {
-        self.call(move |connection| store::review_density(connection, &provider_account_id)).await
+        self.read(move |connection| store::review_density(connection, &provider_account_id)).await
     }
 
     pub async fn replace_configured_review_teammates(
@@ -1942,7 +2152,7 @@ impl SqlStore {
         provider_account_id: String,
         logins: Vec<String>,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::replace_configured_review_teammates(connection, &provider_account_id, &logins)
         })
         .await
@@ -1952,7 +2162,7 @@ impl SqlStore {
         &self,
         provider_account_id: String,
     ) -> Result<Vec<String>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::list_configured_review_teammates(connection, &provider_account_id)
         })
         .await
@@ -1962,64 +2172,64 @@ impl SqlStore {
         &self,
         request: SetReviewNodeExpandedRequest,
     ) -> Result<()> {
-        self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
+        self.write(move |connection| store::set_review_node_expanded(connection, &request)).await
     }
 
     pub async fn set_review_nodes_expanded(
         &self,
         request: SetReviewNodesExpandedRequest,
     ) -> Result<()> {
-        self.call(move |connection| store::set_review_nodes_expanded(connection, &request)).await
+        self.write(move |connection| store::set_review_nodes_expanded(connection, &request)).await
     }
 
     #[cfg(feature = "test-fixtures")]
     pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_repository(connection, &record)).await
+        self.write(move |connection| store::upsert_repository(connection, &record)).await
     }
 
     pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
-        self.call(store::list_repositories).await
+        self.read(store::list_repositories).await
     }
 
     pub async fn find_repository(&self, id: RecordId) -> Result<Option<RepositoryRecord>> {
-        self.call(move |connection| store::find_repository(connection, &id)).await
+        self.read(move |connection| store::find_repository(connection, &id)).await
     }
 
     pub async fn find_repository_by_canonical_git_dir(
         &self,
         canonical_git_dir: LocalDirectoryPath,
     ) -> Result<Option<RepositoryRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_repository_by_canonical_git_dir(connection, &canonical_git_dir)
         })
         .await
     }
 
     pub async fn upsert_worktree(&self, record: WorktreeRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_worktree(connection, &record)).await
+        self.write(move |connection| store::upsert_worktree(connection, &record)).await
     }
 
     pub async fn list_worktrees(&self, repository_id: RecordId) -> Result<Vec<WorktreeRecord>> {
-        self.call(move |connection| store::list_worktrees(connection, &repository_id)).await
+        self.read(move |connection| store::list_worktrees(connection, &repository_id)).await
     }
 
     pub async fn find_worktree(&self, id: RecordId) -> Result<Option<WorktreeRecord>> {
-        self.call(move |connection| store::find_worktree(connection, &id)).await
+        self.read(move |connection| store::find_worktree(connection, &id)).await
     }
 
     pub async fn upsert_provider_account(&self, record: ProviderAccountRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_provider_account(connection, &record)).await
+        self.write(move |connection| store::upsert_provider_account(connection, &record)).await
     }
 
     pub async fn list_provider_accounts(&self) -> Result<Vec<ProviderAccountRecord>> {
-        self.call(store::list_provider_accounts).await
+        self.read(store::list_provider_accounts).await
     }
 
     pub async fn find_provider_account(
         &self,
         id: RecordId,
     ) -> Result<Option<ProviderAccountRecord>> {
-        self.call(move |connection| store::find_provider_account(connection, &id)).await
+        self.read(move |connection| store::find_provider_account(connection, &id)).await
     }
 
     pub async fn find_provider_account_by_natural_key(
@@ -2029,7 +2239,7 @@ impl SqlStore {
         origin: String,
         remote_account_id: String,
     ) -> Result<Option<ProviderAccountRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_provider_account_by_natural_key(
                 connection,
                 provider_kind,
@@ -2043,14 +2253,14 @@ impl SqlStore {
 
     #[cfg(feature = "test-fixtures")]
     pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_provider_repository(connection, &record)).await
+        self.write(move |connection| store::upsert_provider_repository(connection, &record)).await
     }
 
     pub async fn list_provider_repositories(
         &self,
         provider_account_id: RecordId,
     ) -> Result<ProviderRepositoryListing> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::list_provider_repositories(connection, &provider_account_id)
         })
         .await
@@ -2061,7 +2271,7 @@ impl SqlStore {
         provider_account_id: RecordId,
         full_path: String,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_provider_repository_by_full_path(
                 connection,
                 &provider_account_id,
@@ -2076,7 +2286,7 @@ impl SqlStore {
         provider_account_ids: Vec<RecordId>,
         full_path: String,
     ) -> Result<Vec<ProviderRepositoryRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_provider_repositories_by_accounts_and_full_path(
                 connection,
                 &provider_account_ids,
@@ -2093,7 +2303,7 @@ impl SqlStore {
     ) -> Result<
         Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>,
     > {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_linked_repositories_by_accounts_and_full_path(
                 connection,
                 &provider_account_ids,
@@ -2108,7 +2318,7 @@ impl SqlStore {
         provider_account_id: RecordId,
         remote_repository_id: String,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_provider_repository_by_remote_id(
                 connection,
                 &provider_account_id,
@@ -2124,7 +2334,7 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::cache_provider_repository(
                 connection,
                 &provider_account_id,
@@ -2141,7 +2351,7 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::rename_provider_repository(
                 connection,
                 &provider_account_id,
@@ -2158,7 +2368,7 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::supersede_provider_repository_path(
                 connection,
                 &cached,
@@ -2173,28 +2383,28 @@ impl SqlStore {
         &self,
         id: RecordId,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.call(move |connection| store::find_provider_repository(connection, &id)).await
+        self.read(move |connection| store::find_provider_repository(connection, &id)).await
     }
 
     pub async fn find_provider_repository_history(
         &self,
         id: RecordId,
     ) -> Result<Option<crate::sql::records::ProviderRepositoryHistoryRecord>> {
-        self.call(move |connection| store::find_provider_repository_history(connection, &id)).await
+        self.read(move |connection| store::find_provider_repository_history(connection, &id)).await
     }
 
     pub async fn find_provider_accounts_by_host(
         &self,
         host: ProviderHost,
     ) -> Result<Vec<ProviderAccountRecord>> {
-        self.call(move |connection| store::find_provider_accounts_by_host(connection, &host)).await
+        self.read(move |connection| store::find_provider_accounts_by_host(connection, &host)).await
     }
 
     pub async fn find_repository_provider_link_by_provider_repository(
         &self,
         provider_repository_id: RecordId,
     ) -> Result<Option<RepositoryProviderLinkRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_repository_provider_link_by_provider_repository(
                 connection,
                 &provider_repository_id,
@@ -2207,7 +2417,7 @@ impl SqlStore {
         &self,
         local_repository_id: RecordId,
     ) -> Result<Option<RepositoryProviderLinkRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_repository_provider_link_by_local_repository(
                 connection,
                 &local_repository_id,
@@ -2222,7 +2432,7 @@ impl SqlStore {
         provider_repository: ProviderRepositoryRecord,
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::persist_repository_provider_link(
                 connection,
                 &repository,
@@ -2239,7 +2449,7 @@ impl SqlStore {
         provider_repository: ProviderRepositoryRecord,
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::relink_repository_provider_link(
                 connection,
                 &repository,
@@ -2257,7 +2467,7 @@ impl SqlStore {
         updated_at: i64,
         expected_link: RepositoryProviderLinkRecord,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::relink_repository_provider_link_if_current(
                 connection,
                 &repository,
@@ -2275,7 +2485,7 @@ impl SqlStore {
         link_id: RecordId,
         local_repository_id: RecordId,
     ) -> Result<usize> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::remove_repository_provider_link(
                 connection,
                 &provider_repository_id,
@@ -2291,7 +2501,7 @@ impl SqlStore {
         &self,
         local_repository_id: RecordId,
     ) -> Result<usize> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::test_delete_repository_provider_link(connection, &local_repository_id)
         })
         .await
@@ -2301,14 +2511,14 @@ impl SqlStore {
         &self,
         record: PullRequestRecord,
     ) -> Result<HeadReconciliation> {
-        self.call(move |connection| store::upsert_pull_request(connection, &record)).await
+        self.write(move |connection| store::upsert_pull_request(connection, &record)).await
     }
 
     pub async fn insert_review_pull_request_if_missing(
         &self,
         record: PullRequestRecord,
     ) -> Result<RecordId> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::insert_review_pull_request_if_missing(connection, &record)
         })
         .await
@@ -2320,7 +2530,7 @@ impl SqlStore {
         head_oid: CommitOid,
         observed_at: i64,
     ) -> Result<HeadReconciliation> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::advance_pull_request_head(connection, &pull_request_id, &head_oid, observed_at)
         })
         .await
@@ -2330,7 +2540,7 @@ impl SqlStore {
         &self,
         provider_repository_id: RecordId,
     ) -> Result<Vec<PullRequestRecord>> {
-        self.call(move |connection| store::list_pull_requests(connection, &provider_repository_id))
+        self.read(move |connection| store::list_pull_requests(connection, &provider_repository_id))
             .await
     }
 
@@ -2338,7 +2548,7 @@ impl SqlStore {
         &self,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatches> {
-        self.call(move |connection| store::list_pull_requests_matching_filter(connection, &filter))
+        self.read(move |connection| store::list_pull_requests_matching_filter(connection, &filter))
             .await
     }
 
@@ -2347,7 +2557,7 @@ impl SqlStore {
         account_ids: Vec<RecordId>,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatches> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::list_pull_requests_matching_filter_for_accounts(
                 connection,
                 &account_ids,
@@ -2358,7 +2568,7 @@ impl SqlStore {
     }
 
     pub async fn find_pull_request(&self, id: RecordId) -> Result<Option<PullRequestRecord>> {
-        self.call(move |connection| store::find_pull_request(connection, &id)).await
+        self.read(move |connection| store::find_pull_request(connection, &id)).await
     }
 
     pub async fn find_pull_request_by_provider_repository_and_remote_id(
@@ -2381,7 +2591,7 @@ impl SqlStore {
         provider_repository_id: RecordId,
         number: i32,
     ) -> Result<Option<PullRequestRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_pull_request_by_provider_repository_and_number(
                 connection,
                 &provider_repository_id,
@@ -2396,18 +2606,18 @@ impl SqlStore {
         draft: ReviewDraftRecord,
         comments: Vec<DraftCommentRecord>,
     ) -> Result<usize> {
-        self.call(move |connection| store::save_review_draft(connection, &draft, &comments)).await
+        self.write(move |connection| store::save_review_draft(connection, &draft, &comments)).await
     }
 
     pub async fn find_review_draft(&self, id: RecordId) -> Result<Option<ReviewDraftRecord>> {
-        self.call(move |connection| store::find_review_draft(connection, &id)).await
+        self.read(move |connection| store::find_review_draft(connection, &id)).await
     }
 
     pub async fn find_review_draft_submission_started_at(
         &self,
         id: RecordId,
     ) -> Result<Option<i64>> {
-        self.call(move |connection| store::find_review_draft_submission_started_at(connection, &id))
+        self.read(move |connection| store::find_review_draft_submission_started_at(connection, &id))
             .await
     }
 
@@ -2415,7 +2625,7 @@ impl SqlStore {
         &self,
         pull_request_id: RecordId,
     ) -> Result<Vec<ReviewDraftRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::list_review_drafts_for_pull_request(connection, &pull_request_id)
         })
         .await
@@ -2425,22 +2635,22 @@ impl SqlStore {
         &self,
         state: ReviewDraftState,
     ) -> Result<Vec<ReviewDraftRecord>> {
-        self.call(move |connection| store::list_review_drafts_by_state(connection, state)).await
+        self.read(move |connection| store::list_review_drafts_by_state(connection, state)).await
     }
 
     pub async fn append_draft_comment(&self, comment: DraftCommentRecord) -> Result<AnchorState> {
-        self.call(move |connection| store::append_draft_comment(connection, &comment)).await
+        self.write(move |connection| store::append_draft_comment(connection, &comment)).await
     }
 
     pub async fn list_draft_comments(
         &self,
         review_draft_id: RecordId,
     ) -> Result<Vec<StoredDraftComment>> {
-        self.call(move |connection| store::list_draft_comments(connection, &review_draft_id)).await
+        self.read(move |connection| store::list_draft_comments(connection, &review_draft_id)).await
     }
 
     pub async fn count_draft_comments(&self, review_draft_id: RecordId) -> Result<i64> {
-        self.call(move |connection| store::count_draft_comments(connection, &review_draft_id)).await
+        self.read(move |connection| store::count_draft_comments(connection, &review_draft_id)).await
     }
 
     pub async fn transition_review_draft_state(
@@ -2450,7 +2660,7 @@ impl SqlStore {
         next: ReviewDraftState,
         updated_at: i64,
     ) -> Result<()> {
-        self.with_state(move |state| {
+        self.with_writer_state(move |state| {
             store::transition_review_draft_state(
                 state.connection()?,
                 &id,
@@ -2468,7 +2678,7 @@ impl SqlStore {
         id: RecordId,
         recovered_at: i64,
     ) -> Result<()> {
-        self.with_state(move |state| {
+        self.with_writer_state(move |state| {
             let _owner = if state.gui_owner_lock.is_some() {
                 None
             } else {
@@ -2493,7 +2703,7 @@ impl SqlStore {
         updated_at: i64,
         server_started_at: Option<i64>,
     ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>, ReviewSubmissionGuard)> {
-        self.with_state(move |state| {
+        self.with_writer_state(move |state| {
             let lock = acquire_review_submission_lock(&state.path, false)?;
             let result = store::begin_review_draft_submission(
                 state.connection()?,
@@ -2508,7 +2718,7 @@ impl SqlStore {
     }
 
     pub async fn discard_review_draft(&self, id: RecordId, discarded_at: i64) -> Result<()> {
-        self.call(move |connection| store::discard_review_draft(connection, &id, discarded_at))
+        self.write(move |connection| store::discard_review_draft(connection, &id, discarded_at))
             .await
     }
 
@@ -2517,7 +2727,7 @@ impl SqlStore {
         id: RecordId,
         confirmed_at: i64,
     ) -> Result<()> {
-        self.with_state(move |state| {
+        self.with_writer_state(move |state| {
             store::confirm_review_draft_submission(state.connection()?, &id, confirmed_at)?;
             Ok(())
         })
@@ -2529,14 +2739,14 @@ impl SqlStore {
         id: RecordId,
         reopened_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::reopen_unconfirmed_review_draft(connection, &id, reopened_at)
         })
         .await
     }
 
     pub async fn delete_draft_comment(&self, comment_id: RecordId) -> Result<bool> {
-        self.call(move |connection| store::delete_draft_comment(connection, &comment_id)).await
+        self.write(move |connection| store::delete_draft_comment(connection, &comment_id)).await
     }
 
     pub async fn relocate_draft_comment(
@@ -2547,7 +2757,7 @@ impl SqlStore {
         anchor_head_oid: CommitOid,
         relocated_at: i64,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::relocate_draft_comment(
                 connection,
                 &comment_id,
@@ -2569,7 +2779,7 @@ impl SqlStore {
         anchor_head_oid: CommitOid,
         relocated_at: i64,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::relocate_draft_comment_if_current(
                 connection,
                 &expected_draft,
@@ -2584,7 +2794,7 @@ impl SqlStore {
     }
 
     pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_saved_pr_view(connection, &record)).await
+        self.write(move |connection| store::upsert_saved_pr_view(connection, &record)).await
     }
 
     pub async fn upsert_saved_pr_view_for_account(
@@ -2592,14 +2802,15 @@ impl SqlStore {
         account_id: RecordId,
         record: SavedPrViewRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::upsert_saved_pr_view_for_account(connection, &account_id, &record)
         })
         .await
     }
 
     pub async fn delete_saved_pr_view(&self, account_id: RecordId, id: RecordId) -> Result<()> {
-        self.call(move |connection| store::delete_saved_pr_view(connection, &account_id, &id)).await
+        self.write(move |connection| store::delete_saved_pr_view(connection, &account_id, &id))
+            .await
     }
 
     pub async fn reorder_saved_pr_views(
@@ -2608,7 +2819,7 @@ impl SqlStore {
         ordered_ids: Vec<RecordId>,
         updated_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::reorder_saved_pr_views(connection, &account_id, &ordered_ids, updated_at)
         })
         .await
@@ -2618,7 +2829,7 @@ impl SqlStore {
         &self,
         account_id: RecordId,
     ) -> Result<SavedPrViewLoad> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::load_saved_pr_views_owned_by_account(connection, &account_id)
         })
         .await
@@ -2629,7 +2840,7 @@ impl SqlStore {
         account_ids: Vec<RecordId>,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatchCount> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::count_pull_requests_matching_filter_for_accounts(
                 connection,
                 &account_ids,
@@ -2640,19 +2851,19 @@ impl SqlStore {
     }
 
     pub async fn load_saved_pr_views(&self) -> Result<SavedPrViewLoad> {
-        self.call(store::load_saved_pr_views).await
+        self.read(store::load_saved_pr_views).await
     }
 
     pub async fn load_saved_pr_views_for_account(
         &self,
         account_id: RecordId,
     ) -> Result<SavedPrViewLoad> {
-        self.call(move |connection| store::load_saved_pr_views_for_account(connection, &account_id))
+        self.read(move |connection| store::load_saved_pr_views_for_account(connection, &account_id))
             .await
     }
 
     pub async fn find_saved_pr_view(&self, id: RecordId) -> Result<Option<SavedPrViewRecord>> {
-        self.call(move |connection| store::find_saved_pr_view(connection, &id)).await
+        self.read(move |connection| store::find_saved_pr_view(connection, &id)).await
     }
 
     pub async fn find_saved_pr_view_for_account(
@@ -2660,7 +2871,7 @@ impl SqlStore {
         account_id: RecordId,
         id: RecordId,
     ) -> Result<Option<SavedPrViewRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::find_saved_pr_view_for_account(connection, &account_id, &id)
         })
         .await
@@ -2671,7 +2882,7 @@ impl SqlStore {
         scope: RecordId,
         saved_view_id: RecordId,
     ) -> Result<SavedPrViewMatches> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             store::list_pull_requests_matching_saved_view(connection, &scope, &saved_view_id)
         })
         .await
@@ -2682,7 +2893,7 @@ impl SqlStore {
         account: ProviderAccountRecord,
         seeded_at: i64,
     ) -> Result<PresetSeedOutcome> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::seed_default_presets_once(connection, &account, seeded_at)
         })
         .await
@@ -2693,7 +2904,7 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         started_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::begin_pull_request_refresh(connection, &scope, started_at)
         })
         .await
@@ -2704,7 +2915,7 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         started_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::begin_pull_request_full_refresh(connection, &scope, started_at)
         })
         .await
@@ -2714,7 +2925,7 @@ impl SqlStore {
         &self,
         page: PullRequestPage,
     ) -> Result<PullRequestPageOutcome> {
-        self.call(move |connection| store::ingest_pull_request_page(connection, &page)).await
+        self.write(move |connection| store::ingest_pull_request_page(connection, &page)).await
     }
 
     pub async fn fail_pull_request_refresh(
@@ -2725,7 +2936,7 @@ impl SqlStore {
         failure: PullRequestSyncFailure,
         failed_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             store::fail_pull_request_refresh(
                 connection,
                 &scope,
@@ -2742,14 +2953,14 @@ impl SqlStore {
         &self,
         scope: PullRequestSyncScope,
     ) -> Result<Option<PullRequestSyncState>> {
-        self.call(move |connection| store::find_pull_request_sync_state(connection, &scope)).await
+        self.read(move |connection| store::find_pull_request_sync_state(connection, &scope)).await
     }
 
     pub async fn register_provider_account(
         &self,
         registration: ProviderAccountRegistration,
     ) -> Result<ProviderAccountRecord> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_cache::register_provider_account(connection, &registration)
         })
         .await
@@ -2759,7 +2970,7 @@ impl SqlStore {
         &self,
         registration: PullRequestCacheRegistration,
     ) -> Result<RegisteredPullRequestCache> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_cache::register_pull_request_cache(connection, &registration)
         })
         .await
@@ -2770,7 +2981,7 @@ impl SqlStore {
         expected: ProviderAccountRecord,
         replacement: CredentialReference,
     ) -> Result<ProviderAccountRecord> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_cache::rebind_pull_request_cache_account(
                 connection,
                 &expected,
@@ -2785,7 +2996,7 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         after: Option<PullRequestCacheCursor>,
     ) -> Result<PullRequestCacheSnapshot> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             pull_request_cache::read_pull_request_cache(connection, &scope, after.as_ref())
         })
         .await
@@ -2797,7 +3008,7 @@ impl SqlStore {
         state: Option<PullRequestState>,
         after: Option<PullRequestCacheCursor>,
     ) -> Result<PullRequestCacheSnapshot> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             pull_request_cache::read_pull_request_cache_filtered(
                 connection,
                 &scope,
@@ -2812,7 +3023,7 @@ impl SqlStore {
         &self,
         after: Option<PullRequestCacheTargetCursor>,
     ) -> Result<PullRequestCacheTargets> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             pull_request_cache::list_pull_request_cache_targets(connection, after.as_ref())
         })
         .await
@@ -2822,14 +3033,14 @@ impl SqlStore {
         &self,
         provider_account_id: RecordId,
     ) -> Result<Option<i64>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             pull_request_cache::next_conflict_retry_after(connection, &provider_account_id)
         })
         .await
     }
 
     pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {
-        self.with_state(move |state| {
+        self.with_writer_state(move |state| {
             checkpoint(state.connection()?)?;
             backup_to(&state.path, &destination)
         })
@@ -2838,7 +3049,7 @@ impl SqlStore {
 
     pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
         let cache = Arc::clone(&self.review_page_cache);
-        self.with_state(move |state| {
+        self.with_writer_state(move |state| {
             restore_database(state, &source)?;
             cache
                 .lock()
@@ -2860,7 +3071,7 @@ impl SqlStore {
         repository_identity: &str,
     ) -> Result<Vec<RepositoryConfiguration>> {
         let identity = repository_identity.to_owned();
-        self.call(move |connection| {
+        self.read(move |connection| {
             let prefix = format!("{identity}{SCOPE_KEY_SEPARATOR}");
             durable_records::list_prefix(
                 connection,
@@ -2880,7 +3091,7 @@ impl SqlStore {
         if let Some(watcher) = &self.recovery_watcher {
             watcher.stop();
         }
-        self.with_state(WorkerState::close).await
+        self.with_writer_state(WorkerState::close).await
     }
 
     pub fn review_draft_recovery_status(&self) -> Result<bool> {
@@ -2896,7 +3107,7 @@ impl SqlStore {
         now: i64,
         minimum_delay_seconds: u32,
     ) -> Result<PullRequestInboxPollClaim> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_inbox_poll::claim_pull_request_inbox_poll(
                 connection,
                 &account,
@@ -2912,7 +3123,7 @@ impl SqlStore {
         account: RecordId,
         next_poll_at: i64,
     ) -> Result<i64> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_inbox_poll::extend_pull_request_inbox_poll(
                 connection,
                 &account,
@@ -2928,7 +3139,7 @@ impl SqlStore {
         bucket: PullRequestInboxBucket,
         started_at: i64,
     ) -> Result<PullRequestInboxSweep> {
-        self.call(move |connection| {
+        self.maintenance(move |connection| {
             pull_request_inbox::begin_pull_request_inbox_sweep(
                 connection,
                 &provider_account_id,
@@ -2945,7 +3156,7 @@ impl SqlStore {
         items: Vec<PullRequestInboxObservation>,
         observed_at: i64,
     ) -> Result<PullRequestInboxPageOutcome> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_inbox::apply_pull_request_inbox_page(
                 connection,
                 &sweep,
@@ -2962,7 +3173,7 @@ impl SqlStore {
         outcome: PullRequestInboxSweepOutcome,
         finished_at: i64,
     ) -> Result<PullRequestInboxSweepFinish> {
-        self.call(move |connection| {
+        self.maintenance(move |connection| {
             pull_request_inbox::finish_pull_request_inbox_sweep(
                 connection,
                 &sweep,
@@ -2980,7 +3191,7 @@ impl SqlStore {
         filter: PrInboxFilter,
         limit: u32,
     ) -> Result<PullRequestInboxListing> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             pull_request_inbox::list_pull_request_inbox(
                 connection,
                 &provider_account_ids,
@@ -2996,18 +3207,18 @@ impl SqlStore {
         &self,
         record: SavedPrInboxFilterRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_inbox_filters::upsert_saved_pr_inbox_filter(connection, &record)
         })
         .await
     }
 
     pub async fn load_saved_pr_inbox_filters(&self) -> Result<SavedPrInboxFilterLoad> {
-        self.call(pull_request_inbox_filters::load_saved_pr_inbox_filters).await
+        self.read(pull_request_inbox_filters::load_saved_pr_inbox_filters).await
     }
 
     pub async fn delete_saved_pr_inbox_filter(&self, id: RecordId) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_inbox_filters::delete_saved_pr_inbox_filter(connection, &id)
         })
         .await
@@ -3016,14 +3227,14 @@ impl SqlStore {
     pub async fn get_pr_inbox_last_used_filter(
         &self,
     ) -> Result<Option<PrInboxLastUsedFilterRecord>> {
-        self.call(pull_request_inbox_filters::get_pr_inbox_last_used_filter).await
+        self.read(pull_request_inbox_filters::get_pr_inbox_last_used_filter).await
     }
 
     pub async fn set_pr_inbox_last_used_filter(
         &self,
         record: PrInboxLastUsedFilterRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             pull_request_inbox_filters::set_pr_inbox_last_used_filter(connection, &record)
         })
         .await
@@ -3035,7 +3246,7 @@ impl SqlStore {
         teams: ViewerTeams,
         refreshed_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             provider_account_teams::replace_provider_account_teams(
                 connection,
                 &provider_account_id,
@@ -3052,7 +3263,7 @@ impl SqlStore {
         teams: ViewerTeams,
         refreshed_at: i64,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             provider_account_teams::replace_provider_account_teams_if_newer(
                 connection,
                 &provider_account_id,
@@ -3068,7 +3279,7 @@ impl SqlStore {
         provider_account_id: RecordId,
         refreshed_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             provider_account_teams::clear_provider_account_teams_if_refresh_matches(
                 connection,
                 &provider_account_id,
@@ -3082,7 +3293,7 @@ impl SqlStore {
         &self,
         provider_account_id: RecordId,
     ) -> Result<Option<ProviderAccountTeamRefresh>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             provider_account_teams::find_provider_account_team_refresh(
                 connection,
                 &provider_account_id,
@@ -3095,7 +3306,7 @@ impl SqlStore {
         &self,
         record: ConditionalValidatorRecord,
     ) -> Result<usize> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             conditional_validators::upsert_conditional_validator(connection, &record)
         })
         .await
@@ -3105,7 +3316,7 @@ impl SqlStore {
         &self,
         account_scope: String,
     ) -> Result<Vec<ConditionalValidatorRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             conditional_validators::load_conditional_validators(connection, &account_scope)
         })
         .await
@@ -3116,7 +3327,7 @@ impl SqlStore {
         account_scope: String,
         request_key: String,
     ) -> Result<usize> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             conditional_validators::delete_conditional_validator(
                 connection,
                 &account_scope,
@@ -3130,7 +3341,7 @@ impl SqlStore {
         &self,
         account_scope: String,
     ) -> Result<usize> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             conditional_validators::delete_conditional_validators_for_scope(
                 connection,
                 &account_scope,
@@ -3140,7 +3351,7 @@ impl SqlStore {
     }
 
     pub async fn write_stack(&self, record: StackRecord) -> Result<()> {
-        self.call(move |connection| stack::write_stack(connection, &record)).await
+        self.write(move |connection| stack::write_stack(connection, &record)).await
     }
 
     pub async fn write_stack_at_revision(
@@ -3149,7 +3360,7 @@ impl SqlStore {
         import: Option<StackImportRecord>,
         expected_revision: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack::write_stack_at_revision(connection, &record, import.as_ref(), expected_revision)
         })
         .await
@@ -3163,7 +3374,7 @@ impl SqlStore {
         binding: crate::sql::stack_records::StackProviderBindingDetails,
         updated_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack::record_submission_binding(
                 connection,
                 &operation_id,
@@ -3181,7 +3392,8 @@ impl SqlStore {
         record: StackRecord,
         import: Option<StackImportRecord>,
     ) -> Result<bool> {
-        self.call(move |connection| stack::create_stack(connection, &record, import.as_ref())).await
+        self.write(move |connection| stack::create_stack(connection, &record, import.as_ref()))
+            .await
     }
 
     pub async fn import_stack(
@@ -3189,7 +3401,7 @@ impl SqlStore {
         stack_record: StackRecord,
         import: StackImportRecord,
     ) -> Result<()> {
-        self.call(move |connection| stack::import_stack(connection, &stack_record, &import)).await
+        self.write(move |connection| stack::import_stack(connection, &stack_record, &import)).await
     }
 
     pub async fn replace_stack_if_unchanged(
@@ -3197,7 +3409,7 @@ impl SqlStore {
         expected: StackWithImport,
         replacement: StackRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack::replace_stack_if_unchanged(connection, &expected, &replacement)
         })
         .await
@@ -3211,7 +3423,7 @@ impl SqlStore {
         display_name: String,
         updated_at: i64,
     ) -> Result<StackWithImport> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack::rename_stack(
                 connection,
                 &stack_id,
@@ -3225,7 +3437,7 @@ impl SqlStore {
     }
 
     pub async fn apply_stack_import(&self, application: StackImportApplication) -> Result<()> {
-        self.call(move |connection| stack::apply_stack_import(connection, &application)).await
+        self.write(move |connection| stack::apply_stack_import(connection, &application)).await
     }
 
     pub async fn load_stack(
@@ -3233,7 +3445,7 @@ impl SqlStore {
         id: String,
         repository_identity: String,
     ) -> Result<Option<StackRecord>> {
-        self.call(move |connection| stack::load_stack(connection, &id, &repository_identity)).await
+        self.read(move |connection| stack::load_stack(connection, &id, &repository_identity)).await
     }
 
     pub async fn load_stack_with_import(
@@ -3241,7 +3453,7 @@ impl SqlStore {
         id: String,
         repository_identity: String,
     ) -> Result<Option<StackWithImport>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack::load_stack_with_import(connection, &id, &repository_identity)
         })
         .await
@@ -3251,23 +3463,23 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack::list_stacks_for_repository(connection, &repository_identity)
         })
         .await
     }
 
     pub async fn stack_revision(&self, repository_identity: String) -> Result<i64> {
-        self.call(move |connection| stack::stack_revision(connection, &repository_identity)).await
+        self.read(move |connection| stack::stack_revision(connection, &repository_identity)).await
     }
 
     pub async fn delete_stack(&self, id: String, repository_identity: String) -> Result<bool> {
-        self.call(move |connection| stack::delete_stack(connection, &id, &repository_identity))
+        self.write(move |connection| stack::delete_stack(connection, &id, &repository_identity))
             .await
     }
 
     pub async fn begin_stack_operation(&self, record: StackOperationRecord) -> Result<()> {
-        self.call(move |connection| stack_operation::begin_stack_operation(connection, &record))
+        self.write(move |connection| stack_operation::begin_stack_operation(connection, &record))
             .await
     }
 
@@ -3275,7 +3487,7 @@ impl SqlStore {
         &self,
         completion: StackRestackCompletion,
     ) -> Result<StackOperationRecord> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack_operation::complete_stack_restack(connection, &completion)
         })
         .await
@@ -3286,7 +3498,7 @@ impl SqlStore {
         operation_id: RecordId,
         repository_identity: String,
     ) -> Result<Vec<StackEdgeRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack_operation::load_stack_operation_restore_edges(
                 connection,
                 &operation_id,
@@ -3303,7 +3515,7 @@ impl SqlStore {
         next_state: StackOperationStateRecord,
         updated_at_unix_ms: i64,
     ) -> Result<StackOperationRecord> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack_operation::transition_stack_operation_state(
                 connection,
                 &id,
@@ -3323,7 +3535,7 @@ impl SqlStore {
         state: StoredStackStepState,
         updated_at_unix_ms: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack_operation::set_stack_operation_step_state(
                 connection,
                 &operation_id,
@@ -3344,7 +3556,7 @@ impl SqlStore {
         state: StoredStackStepState,
         updated_at_unix_ms: i64,
     ) -> Result<StackOperationRecord> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack_operation::resolve_uncertain_submission_step(
                 connection,
                 &operation_id,
@@ -3364,7 +3576,7 @@ impl SqlStore {
         steps: Vec<StackOperationStepRecord>,
         updated_at_unix_ms: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             stack_operation::append_stack_operation_steps(
                 connection,
                 &operation_id,
@@ -3381,7 +3593,7 @@ impl SqlStore {
         id: RecordId,
         repository_identity: String,
     ) -> Result<Option<StackOperationRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack_operation::find_stack_operation(connection, &id, &repository_identity)
         })
         .await
@@ -3391,7 +3603,7 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackOperationRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack_operation::list_incomplete_stack_operations(connection, &repository_identity)
         })
         .await
@@ -3402,7 +3614,7 @@ impl SqlStore {
         repository_identity: String,
         stack_id: String,
     ) -> Result<Option<String>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack_operation::stack_operation_in_flight(connection, &stack_id, &repository_identity)
         })
         .await
@@ -3412,7 +3624,7 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackOperationRecord>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack_operation::list_recoverable_stack_operations(connection, &repository_identity)
         })
         .await
@@ -3423,7 +3635,7 @@ impl SqlStore {
         stack_id: String,
         repository_identity: String,
     ) -> Result<Vec<RecordId>> {
-        self.call(move |connection| {
+        self.read(move |connection| {
             stack_operation::list_stack_operation_ids_for_stack(
                 connection,
                 &stack_id,
@@ -3437,61 +3649,142 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<usize> {
-        self.call(move |connection| {
+        self.maintenance(move |connection| {
             stack_operation::prune_stack_operation_retention(connection, &repository_identity)
         })
         .await
     }
 
-    pub(crate) fn call_blocking<T, F>(&self, work: F) -> Result<T>
+    pub(crate) async fn read<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        if ON_SQL_WORKER.get() {
-            return Err(sql_failure(
-                DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                "synchronous SQL worker reentry is forbidden".to_owned(),
-            ));
-        }
-        let (responder, response) = std::sync::mpsc::sync_channel(1);
-        let slot = QueueSlot::acquire(&self.queued);
-        self.dispatch(Box::new(move |state| {
-            let outcome = contain_job_panic(|| work(state.connection()?));
-            drop(slot);
+        let (responder, response) = oneshot::channel::<Result<T>>();
+        let budget_log = Arc::clone(&self.job_budget_log);
+        self.dispatch_read(Box::new(move |state| {
+            let outcome = budget_log.measure(JobKind::Read, std::any::type_name::<F>(), || {
+                contain_job_panic(|| run_read_transaction(state.connection()?, work))
+            });
             drop(responder.send(outcome));
         }))?;
+        Self::await_response(response).await
+    }
+
+    pub(crate) async fn write<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), move |state| {
+            work(state.connection()?)
+        })
+        .await
+    }
+
+    pub(crate) async fn maintenance<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        self.run_writer(WriterLane::Maintenance, std::any::type_name::<F>(), move |state| {
+            work(state.connection()?)
+        })
+        .await
+    }
+
+    pub(crate) fn read_blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        forbid_worker_reentry()?;
+        let (responder, response) = std::sync::mpsc::sync_channel(1);
+        let budget_log = Arc::clone(&self.job_budget_log);
+        self.dispatch_read(Box::new(move |state| {
+            let outcome = budget_log.measure(JobKind::Read, std::any::type_name::<F>(), || {
+                contain_job_panic(|| run_read_transaction(state.connection()?, work))
+            });
+            drop(responder.send(outcome));
+        }))?;
+        Self::receive_blocking(&response)
+    }
+
+    pub(crate) fn write_blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        self.run_writer_blocking(WriterLane::Interactive, work)
+    }
+
+    pub(crate) fn maintenance_blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        self.run_writer_blocking(WriterLane::Maintenance, work)
+    }
+
+    fn run_writer_blocking<T, F>(&self, lane: WriterLane, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        forbid_worker_reentry()?;
+        let (responder, response) = std::sync::mpsc::sync_channel(1);
+        let budget_log = Arc::clone(&self.job_budget_log);
+        self.dispatch_write(
+            lane,
+            Box::new(move |state| {
+                let outcome =
+                    budget_log.measure(lane.job_kind(), std::any::type_name::<F>(), || {
+                        contain_job_panic(|| work(state.connection()?))
+                    });
+                drop(responder.send(outcome));
+            }),
+        )?;
+        Self::receive_blocking(&response)
+    }
+
+    fn receive_blocking<T>(response: &std::sync::mpsc::Receiver<Result<T>>) -> Result<T> {
         response.recv().map_err(|_| {
             sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, RESPONSE_LOST.to_owned())
         })?
     }
 
-    pub(crate) async fn call<T, F>(&self, work: F) -> Result<T>
+    async fn with_writer_state<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+        F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
     {
-        self.with_state(move |state| {
-            let connection = state.connection()?;
-            work(connection)
-        })
-        .await
+        self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), work).await
     }
 
-    async fn with_state<T, F>(&self, work: F) -> Result<T>
+    async fn run_writer<T, F>(
+        &self,
+        lane: WriterLane,
+        operation: &'static str,
+        work: F,
+    ) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
     {
         let (responder, response) = oneshot::channel::<Result<T>>();
-        let slot = QueueSlot::acquire(&self.queued);
-        let job: Job = Box::new(move |state| {
-            let outcome = contain_job_panic(|| work(state));
-            drop(slot);
-            drop(responder.send(outcome));
-        });
-        self.dispatch(job)?;
+        let budget_log = Arc::clone(&self.job_budget_log);
+        self.dispatch_write(
+            lane,
+            Box::new(move |state| {
+                let outcome = budget_log
+                    .measure(lane.job_kind(), operation, || contain_job_panic(|| work(state)));
+                drop(responder.send(outcome));
+            }),
+        )?;
+        Self::await_response(response).await
+    }
+
+    async fn await_response<T>(response: oneshot::Receiver<Result<T>>) -> Result<T> {
         match response.await {
             Ok(outcome) => outcome,
             Err(_) => Err(sql_failure(
@@ -3502,29 +3795,58 @@ impl SqlStore {
         }
     }
 
-    fn dispatch(&self, job: Job) -> Result<()> {
+    fn dispatch_write(&self, lane: WriterLane, job: Job) -> Result<()> {
+        self.count_round_trip();
+        self.writer_lanes.push(lane as usize, job).map_err(|refusal| self.refused(refusal))
+    }
+
+    fn dispatch_read(&self, job: ReadJob) -> Result<()> {
+        self.count_round_trip();
+        self.read_lane.push(READER_LANE, job).map_err(|refusal| self.refused(refusal))
+    }
+
+    fn count_round_trip(&self) {
         #[cfg(feature = "test-support")]
         self.dispatched_round_trips.fetch_add(1, Ordering::SeqCst);
-        let sender = self.sender.as_ref().ok_or_else(|| {
-            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, WORKER_STOPPED.to_string())
-        })?;
-        match sender.try_send(job) {
-            Ok(()) => Ok(()),
-            Err(dispatch_error) => {
-                #[cfg(feature = "test-support")]
-                self.dispatched_round_trips.fetch_sub(1, Ordering::SeqCst);
-                match dispatch_error {
-                    mpsc::error::TrySendError::Full(_) => Err(Error::SchedulerSaturated {
-                        queued: self.queued.load(Ordering::SeqCst),
-                        capacity: SQL_WORKER_QUEUE_CAPACITY,
-                    }),
-                    mpsc::error::TrySendError::Closed(_) => Err(sql_failure(
-                        DISPATCH_OPERATION,
-                        SQL_DATABASE_SUBJECT,
-                        WORKER_STOPPED.to_string(),
-                    )),
-                }
+    }
+
+    fn refused(&self, refusal: LaneRefusal) -> Error {
+        #[cfg(feature = "test-support")]
+        self.dispatched_round_trips.fetch_sub(1, Ordering::SeqCst);
+        match refusal {
+            LaneRefusal::Saturated { queued, capacity } => {
+                Error::SchedulerSaturated { queued, capacity }
+            }
+            LaneRefusal::Closed => {
+                sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, WORKER_STOPPED.to_string())
             }
         }
     }
+}
+
+fn forbid_worker_reentry() -> Result<()> {
+    if ON_SQL_WORKER.get() {
+        return Err(sql_failure(
+            DISPATCH_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            "synchronous SQL worker reentry is forbidden".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn run_read_transaction<T, F>(connection: &mut SqliteConnection, work: F) -> Result<T>
+where
+    F: FnOnce(&mut SqliteConnection) -> Result<T>,
+{
+    connection
+        .transaction::<T, ReadTransactionFailure, _>(|connection| {
+            work(connection).map_err(ReadTransactionFailure::Work)
+        })
+        .map_err(|failure| match failure {
+            ReadTransactionFailure::Work(error) => error,
+            ReadTransactionFailure::Database(error) => {
+                sql_failure(READ_TRANSACTION_OPERATION, SQL_DATABASE_SUBJECT, error.to_string())
+            }
+        })
 }

@@ -24,12 +24,27 @@ async validateFlow(definition: FlowDefinition) : Promise<Result<null, IpcError>>
 async parseFlowYaml(yaml: string) : Promise<Result<FlowDefinition, IpcError>> {
 async renderFlowYaml(definition: FlowDefinition) : Promise<Result<string, IpcError>> {
 async simulateFlow(id: string, choices: { [key in string]: string }) : Promise<Result<FlowSimulation, IpcError>> {
+async programmeList() : Promise<Result<Programme[], IpcError>> {
+async programmeShow(programmeId: string, currentPrId: string | null) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeApprove(programmeId: string, prKey: string, expectedRevision: number, approvedContentHash: string) : Promise<Result<ProgrammeApprovalReceipt, IpcError>> {
+async programmeQueuedBuilds(programmeId: string) : Promise<Result<ProgrammeQueuedBuild[], IpcError>> {
+async programmeApprovalStates(programmeId: string) : Promise<Result<ProgrammePrApprovalState[], IpcError>> {
+async programmeStartReadyBuild(programmeId: string, prKey: string, repositoryPath: string, targetBranch: string, configuredFlowId: string | null) : Promise<Result<FlowExecution, IpcError>> {
 async programmeListQuestions(programmeId: string, prId: string | null) : Promise<Result<ProgrammeQuestionList, IpcError>> {
 async programmeAsk(request: ProgrammeAskRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
 async programmeAnswer(request: ProgrammeAnswerRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
 async programmeReopen(request: ProgrammeQuestionTransitionRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
 async programmeResolveSuggestion(request: ProgrammeSuggestionResolutionRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
 async programmeSetAgentQuestionsEnabled(request: ProgrammeAgentQuestionsRequest) : Promise<Result<ProgrammeQuestionList, IpcError>> {
+async programmeListForRepository(repositoryId: string | null) : Promise<Result<Programme[], IpcError>> {
+async programmeCreate(title: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeCreateFromStack(title: string, repositoryPath: string, stackId: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeNearby(programmeId: string) : Promise<Result<ProgrammePr[], IpcError>> {
+async programmeAddProvider(programmeId: string, identity: ProviderPrIdentity, expectedRevision: number) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeNext(programmeId: string, limit: number, currentPrId: string | null) : Promise<Result<ProgrammeRankedPr[], IpcError>> {
+async programmeMarkRead(programmeId: string, prId: string, expectedRevision: number, expectedContentHash: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeWindowGet(programmeId: string) : Promise<Result<ProgrammeBuildWindow | null, IpcError>> {
+async programmeWindowSet(programmeId: string, window: ProgrammeBuildWindow, expectedRevision: number) : Promise<Result<ProgrammeAnalysis, IpcError>> {
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {
@@ -108,8 +123,8 @@ async getIssueTrackerBindings(repoPath: string, refresh: boolean) : Promise<Resu
 async putIssueTrackerBinding(binding: RepositoryTrackerBinding) : Promise<Result<null, IpcError>> {
 async removeIssueTrackerBinding(repoPath: string, connectionId: string) : Promise<Result<null, IpcError>> {
 async getIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
-async getCancellableIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string, requestId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
-async warmIssueTrackerPreviews(repoPath: string, connectionId: string, issueIds: string[], requestId: string) : Promise<Result<number, IpcError>> {
+async getCancellableIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string, requestId: string, refresh: boolean | null) : Promise<Result<TrackerIssueOutcome, IpcError>> {
+async warmIssueTrackerPreviews(repoPath: string, connectionId: string, issueIds: string[], requestId: string) : Promise<Result<TrackerIssueOutcome[], IpcError>> {
 async cancelIssueTrackerPreview(requestId: string) : Promise<Result<null, IpcError>> {
 async listAssignedIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
 async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
@@ -152,17 +167,6 @@ async deleteSavedPrView(providerAccountId: string, viewId: string) : Promise<Res
 async reorderSavedPrViews(providerAccountId: string, orderedIds: string[]) : Promise<Result<null, IpcError>> {
 async previewSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewMatchPreview, IpcError>> {
 async listSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewResults, IpcError>> {
-async programmeShow(programmeId: string, currentPrId: string | null) : Promise<Result<ProgrammeAnalysis, IpcError>> {
-async programmeList(repositoryId: string | null) : Promise<Result<Programme[], IpcError>> {
-async programmeCreate(title: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
-async programmeCreateFromStack(title: string, repositoryPath: string, stackId: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
-async programmeNearby(programmeId: string) : Promise<Result<ProgrammePr[], IpcError>> {
-async programmeAddProvider(programmeId: string, identity: ProviderPrIdentity, expectedRevision: number) : Promise<Result<ProgrammeAnalysis, IpcError>> {
-async programmeNext(programmeId: string, limit: number, currentPrId: string | null) : Promise<Result<ProgrammeRankedPr[], IpcError>> {
-async programmeApprove(programmeId: string, prId: string, expectedRevision: number, expectedContentHash: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
-async programmeMarkRead(programmeId: string, prId: string, expectedRevision: number, expectedContentHash: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
-async programmeWindowGet(programmeId: string) : Promise<Result<ProgrammeBuildWindow | null, IpcError>> {
-async programmeWindowSet(programmeId: string, window: ProgrammeBuildWindow, expectedRevision: number) : Promise<Result<ProgrammeAnalysis, IpcError>> {
 async saveReviewDraft(draft: SaveReviewDraftRequest) : Promise<Result<ReviewDraftDto, IpcError>> {
 async deleteDraftComment(commentId: string) : Promise<Result<boolean, IpcError>> {
 async discardReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {

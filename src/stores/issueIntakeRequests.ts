@@ -19,7 +19,7 @@ import { issueWorkBranchName, parseBranchIssueReferences, referenceMatchesReposi
 import { isRepositoryAuthorizationError, isUnavailableRemoteSessionError, isUnavailableRepositoryError, trackerFailureDetail } from '@/composables/issueErrors';
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors';
 import { REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN } from '@/constants/reviewTabs';
-import { ipcErrorCode, isTransientBusy } from '@/utils/ipcError';
+import { ipcErrorCode, isTransientBusy, transientWaitExpired, waitDeadlineExceeded } from '@/utils/ipcError';
 import { ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG } from '@/constants/repositoryIssues';
 import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings';
 import type { IssueIntakeState, IssueDetailState } from '@/composables/useIssueIntake';
@@ -32,8 +32,10 @@ const ISSUE_READ_SUPERSEDED = Symbol('issue-read-superseded')
 async function retryBusyUntilCurrent<T extends { status: 'ok' | 'error'; error?: unknown }>(
   request: () => Promise<T>, current: () => boolean): Promise<T> {
   let delayMs: number = TRANSIENT_READ_RETRY.initialDelayMs
+  const startedAt = Date.now()
   for (;;) {
     if (!current()) throw ISSUE_READ_SUPERSEDED
+    if (transientWaitExpired(startedAt)) return waitDeadlineExceeded() as unknown as T
     try {
       const result = await request()
       if (!current()) throw ISSUE_READ_SUPERSEDED

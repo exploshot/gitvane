@@ -1,13 +1,11 @@
 use diesel::prelude::*;
-use shared_errors::{Error, ProgrammeRejection};
+use shared_errors::Error;
 use shared_types::programme::*;
 use store::{
     SqlStore, load_programme, open_app_sql_store, refresh_programme_content_hashes,
     save_programme_at_revision,
 };
-use workspace_runtime::programme_actions::{
-    approve, create, list, mark_read, next, window_get, window_set,
-};
+use workspace_runtime::programme_actions::{create, list, mark_read, next, window_get, window_set};
 
 fn fixture(available: bool) -> (tempfile::TempDir, SqlStore, ProgrammeSnapshot) {
     let directory = tempfile::tempdir().expect("directory");
@@ -102,87 +100,10 @@ async fn read_marks_require_exact_revision_and_hash_and_survive_missing_reposito
     assert_eq!(read.snapshot.read_marks[0].read_content_hash, *hash);
     assert_eq!(read.unavailable_repositories.len(), 1);
     assert_eq!(read.snapshot.programme.revision, 3);
-    assert!(matches!(
-        approve(&store, id, "pr", 3, hash, 4).await,
-        Err(Error::Programme { reason: ProgrammeRejection::InvalidState })
-    ));
     let loaded = load_programme(&store, id).expect("load").expect("snapshot");
     assert_eq!(loaded.read_marks.len(), 1);
     assert!(loaded.approvals.is_empty());
     assert_eq!(loaded.programme.revision, 3);
-}
-
-#[tokio::test]
-async fn approval_captures_current_decisions_and_rejects_unanswered_questions() {
-    let (_directory, store, snapshot) = fixture(true);
-    let id = &snapshot.programme.id;
-    let asked = workspace_runtime::programme_questions::ask_question(
-        &store,
-        ProgrammeAskRequest {
-            programme_id: id.clone(),
-            pr_id: Some("pr".to_owned()),
-            prompt: "Ship?".to_owned(),
-            options: vec!["Yes".to_owned(), "No".to_owned()],
-            recommended_option_index: None,
-            recommendation_note: None,
-            required: true,
-            expected_revision: 2,
-        },
-        3,
-    )
-    .expect("ask");
-    assert!(matches!(
-        approve(
-            &store,
-            id,
-            "pr",
-            asked.revision,
-            asked.pr_content_hash.as_deref().expect("hash"),
-            4
-        )
-        .await,
-        Err(Error::Programme { reason: ProgrammeRejection::InvalidState })
-    ));
-    let answered = workspace_runtime::programme_questions::answer_question(
-        &store,
-        ProgrammeAnswerRequest {
-            programme_id: id.clone(),
-            pr_id: Some("pr".to_owned()),
-            question_id: asked.question.id,
-            option_id: asked.question.options[0].id.clone(),
-            note: Some("Reviewed".to_owned()),
-            expected_revision: asked.revision,
-            expected_question_hash: asked.question.content_hash,
-        },
-        "reviewer",
-        4,
-    )
-    .expect("answer");
-    let approved = approve(
-        &store,
-        id,
-        "pr",
-        answered.revision,
-        answered.pr_content_hash.as_deref().expect("hash"),
-        5,
-    )
-    .await
-    .expect("approve");
-    assert_eq!(approved.snapshot.approvals.len(), 1);
-    assert_eq!(approved.snapshot.approvals[0].decisions.len(), 1);
-    assert_eq!(approved.snapshot.approvals[0].decisions[0].note.as_deref(), Some("Reviewed"));
-    assert!(matches!(
-        approve(
-            &store,
-            id,
-            "pr",
-            answered.revision,
-            answered.pr_content_hash.as_deref().expect("hash"),
-            6
-        )
-        .await,
-        Err(Error::ProgrammeRevisionStale { .. })
-    ));
 }
 
 #[tokio::test]

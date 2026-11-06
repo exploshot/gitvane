@@ -1,8 +1,7 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::programme::{
-    Programme, ProgrammeAnalysis, ProgrammeApproval, ProgrammeApprovedDecision, ProgrammeBucket,
-    ProgrammeBuildWindow, ProgrammePr, ProgrammeQuestionState, ProgrammeRankedPr,
+    Programme, ProgrammeAnalysis, ProgrammeBuildWindow, ProgrammePr, ProgrammeRankedPr,
     ProgrammeReadMark, ProgrammeSnapshot,
 };
 use store::SqlStore;
@@ -145,62 +144,6 @@ pub(crate) fn commit(
     let analysis = crate::programme::analyse_programme(&snapshot, None)?;
     store::save_programme_at_revision(store, snapshot, expected_revision)?;
     Ok(analysis)
-}
-
-pub async fn approve(
-    store: &SqlStore,
-    programme_id: &str,
-    pr_id: &str,
-    expected_revision: i64,
-    expected_content_hash: &str,
-    now_ms: i64,
-) -> Result<ProgrammeAnalysis> {
-    let analysis = checked_analysis(store, programme_id, expected_revision).await?;
-    checked_pr(&analysis.snapshot, pr_id, expected_revision, expected_content_hash)?;
-    if analysis.graph.blocking_cycle.is_some() {
-        return Err(refused(ProgrammeRejection::DependencyCycle));
-    }
-    if !analysis.board.iter().any(|group| {
-        matches!(group.bucket, ProgrammeBucket::NeedsApproval | ProgrammeBucket::ReadyToBuild)
-            && group.pr_ids.iter().any(|id| id == pr_id)
-    }) {
-        return Err(refused(ProgrammeRejection::InvalidState));
-    }
-    let mut snapshot = analysis.snapshot;
-    let decisions = snapshot
-        .questions
-        .iter()
-        .filter(|question| {
-            question.pr_id.as_deref() == Some(pr_id)
-                && question.state == ProgrammeQuestionState::Answered
-        })
-        .map(|question| {
-            let decision = snapshot
-                .decisions
-                .iter()
-                .find(|decision| {
-                    decision.question_id == question.id
-                        && decision.question_content_hash == question.content_hash
-                        && question.options.iter().any(|option| option.id == decision.option_id)
-                })
-                .ok_or_else(|| refused(ProgrammeRejection::InvalidState))?;
-            Ok(ProgrammeApprovedDecision {
-                question_id: decision.question_id.clone(),
-                option_id: decision.option_id.clone(),
-                note: decision.note.clone(),
-                question_content_hash: decision.question_content_hash.clone(),
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    snapshot.approvals.retain(|approval| approval.pr_id != pr_id);
-    snapshot.approvals.push(ProgrammeApproval {
-        pr_id: pr_id.to_owned(),
-        approved_content_hash: expected_content_hash.to_owned(),
-        approved_by: LOCAL_DECISION_ACTOR.to_owned(),
-        approved_at_ms: now_ms,
-        decisions,
-    });
-    commit(store, snapshot, expected_revision, now_ms)
 }
 
 pub async fn mark_read(

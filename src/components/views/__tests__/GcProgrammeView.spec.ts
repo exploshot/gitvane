@@ -8,7 +8,7 @@ import { programmeAnalysis, programmeQuestion } from '@/tests/support/programmeF
 import type { ProgrammeAnalysis, ProgrammeQuestionMutation } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
-  programmeList: vi.fn(), programmeShow: vi.fn(), programmeNearby: vi.fn(),
+  programmeListForRepository: vi.fn(), programmeShow: vi.fn(), programmeNearby: vi.fn(),
   programmeAsk: vi.fn(), programmeResolveSuggestion: vi.fn(),
 }))
 
@@ -57,7 +57,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
   const fixture = programmeAnalysis()
-  mockCommands.programmeList.mockResolvedValue(ok([fixture.snapshot.programme]))
+  mockCommands.programmeListForRepository.mockResolvedValue(ok([fixture.snapshot.programme]))
   mockCommands.programmeShow.mockResolvedValue(ok(fixture))
   mockCommands.programmeNearby.mockResolvedValue(ok([]))
 })

@@ -129,7 +129,7 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
             reason: "worktree path is not valid UTF-8".to_string(),
         })?;
 
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         write_transaction(
             connection,
             PUT_OPERATION,
@@ -161,7 +161,7 @@ pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) ->
             reason: "worktree path is not valid UTF-8".to_string(),
         })?;
     let changes = patch.changes.clone();
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         write_transaction(
             connection,
             PATCH_OPERATION,
@@ -318,7 +318,7 @@ pub fn get_worktree_view_state(
     let key = worktree_view_state_key(worktree_path)?;
     let requested_path = std::fs::canonicalize(worktree_path)
         .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?;
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         write_transaction(
             connection,
             GET_OPERATION,
@@ -379,7 +379,7 @@ pub fn get_worktree_view_state(
 }
 
 pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLoad, Error> {
-    store.call_blocking(|connection| {
+    store.write_blocking(|connection| {
         write_transaction(
             connection,
             LOAD_OPERATION,

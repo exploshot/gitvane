@@ -46,6 +46,8 @@ mod credential_settlement;
 mod database_compatibility;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
+#[path = "../dispatch_backoff.rs"]
+mod dispatch_backoff;
 #[path = "../file_hotspots.rs"]
 mod file_hotspots;
 #[path = "../file_inspection.rs"]
@@ -80,6 +82,8 @@ mod indexed_history_contract;
 mod indexed_history_reads;
 #[path = "../interactive_reads.rs"]
 mod interactive_reads;
+#[path = "../job_deadlines.rs"]
+mod job_deadlines;
 #[path = "../jobs.rs"]
 mod jobs;
 #[path = "../lease_gate.rs"]
@@ -136,6 +140,8 @@ mod programme;
 mod programme_actions;
 #[path = "../programme_imports.rs"]
 mod programme_imports;
+#[path = "../programme_flow_lifecycle.rs"]
+mod programme_flow_lifecycle;
 #[path = "../programme_questions.rs"]
 mod programme_questions;
 #[path = "../pull_request_inbox_gate.rs"]

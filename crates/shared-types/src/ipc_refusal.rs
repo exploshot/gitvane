@@ -124,6 +124,18 @@ impl IpcRefusal {
 #[serde(rename_all = "camelCase")]
 pub enum IpcConflictAgentRefusal {
     InvalidBundle,
+    BlobTooLarge {
+        #[serde(rename = "inputBytes")]
+        input_bytes: usize,
+        #[serde(rename = "limitBytes")]
+        limit_bytes: usize,
+    },
+    MetadataTooLarge {
+        #[serde(rename = "inputBytes")]
+        input_bytes: usize,
+        #[serde(rename = "limitBytes")]
+        limit_bytes: usize,
+    },
     OutsideConflictSet,
     EmptyResolutions,
     AcceptanceRequired,
@@ -136,6 +148,12 @@ impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
     fn from(reason: &shared_errors::ConflictAgentRefusal) -> Self {
         match reason {
             shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
+            shared_errors::ConflictAgentRefusal::BlobTooLarge { input_bytes, limit_bytes } => {
+                Self::BlobTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
+            }
+            shared_errors::ConflictAgentRefusal::MetadataTooLarge { input_bytes, limit_bytes } => {
+                Self::MetadataTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
+            }
             shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
             shared_errors::ConflictAgentRefusal::EmptyResolutions => Self::EmptyResolutions,
             shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,
@@ -255,6 +273,7 @@ pub enum IpcAgentRunRefusal {
     AccountCredentialUnavailable,
     SubscriptionRefreshFailed,
     LimitAttemptsExhausted,
+    PoolBindingCapExceeded,
     IsolationUnavailable,
     FilteredWorktreeUnavailable,
     SessionUnavailable,
@@ -305,6 +324,7 @@ impl IpcAgentRunRefusal {
             Self::AccountCredentialUnavailable => "agent_run_account_credential_unavailable",
             Self::SubscriptionRefreshFailed => "agent_run_subscription_refresh_failed",
             Self::LimitAttemptsExhausted => "agent_run_limit_attempts_exhausted",
+            Self::PoolBindingCapExceeded => "agent_run_pool_binding_cap_exceeded",
             Self::IsolationUnavailable => "agent_run_isolation_unavailable",
             Self::FilteredWorktreeUnavailable => "agent_run_filtered_worktree_unavailable",
             Self::SessionUnavailable => "agent_run_session_unavailable",
@@ -361,7 +381,7 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::EnvironmentOverlayUnavailable => {
                 Self::EnvironmentOverlayUnavailable
             }
-            shared_errors::AgentRunError::InvalidRequest => Self::InvalidRequest,
+            shared_errors::AgentRunError::InvalidRequest { .. } => Self::InvalidRequest,
             shared_errors::AgentRunError::InvalidRequestField { .. } => Self::InvalidRequestField,
             shared_errors::AgentRunError::ModelRequired => Self::ModelRequired,
             shared_errors::AgentRunError::NotFound { .. } => Self::NotFound,
@@ -380,6 +400,9 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             }
             shared_errors::AgentRunError::LimitAttemptsExhausted { .. } => {
                 Self::LimitAttemptsExhausted
+            }
+            shared_errors::AgentRunError::PoolBindingCapExceeded { .. } => {
+                Self::PoolBindingCapExceeded
             }
             shared_errors::AgentRunError::IsolationUnavailable { .. } => Self::IsolationUnavailable,
             shared_errors::AgentRunError::FilteredWorktreeUnavailable { .. } => {

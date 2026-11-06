@@ -17,6 +17,7 @@ pub const AGENT_HISTORY_RETENTION_INTERVAL: Duration = Duration::from_secs(60 * 
 pub const AGENT_HISTORY_SWEEP_BATCHES_PER_TICK: u32 = 8;
 const AGENT_HISTORY_RETENTION_CONTINUATION_DELAY: Duration = Duration::from_millis(100);
 const RUN_OUTPUT_ARTIFACT_PREFIX: &str = "run-output-";
+const FINAL_OUTPUT_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_READ_BYTES: u32 = 64 * 1024;
 
 pub struct AgentHistoryService {
@@ -129,10 +130,19 @@ impl AgentHistoryService {
     pub async fn run_output_text(&self, run_id: AgentRunId) -> Result<Option<String>> {
         let mut detail = self.detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT).await?;
         let kind = format!("{RUN_OUTPUT_ARTIFACT_PREFIX}{}", detail.run.attempt.value());
+        let final_kind = format!("{kind}{FINAL_OUTPUT_ARTIFACT_SUFFIX}");
         let mut artifact = None;
+        let mut final_artifact = None;
         loop {
             for candidate in detail.artifacts {
-                if candidate.kind == kind && artifact.replace(candidate).is_some() {
+                let previous = if candidate.kind == kind {
+                    artifact.replace(candidate)
+                } else if candidate.kind == final_kind {
+                    final_artifact.replace(candidate)
+                } else {
+                    continue;
+                };
+                if previous.is_some() {
                     return Err(Error::AgentHistory {
                         reason: AgentHistoryRejection::StorageUnavailable,
                     });
@@ -143,7 +153,7 @@ impl AgentHistoryService {
             };
             detail = self.detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT).await?;
         }
-        let Some(artifact) = artifact else {
+        let Some(artifact) = final_artifact.or(artifact) else {
             return Ok(None);
         };
         if artifact.size_bytes > u64::from(RUN_OUTPUT_READ_BYTES) {

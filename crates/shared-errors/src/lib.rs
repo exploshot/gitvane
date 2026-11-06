@@ -17,6 +17,8 @@ mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod agent_run;
 pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField};
+mod invalid_request_site;
+pub use invalid_request_site::InvalidRequestSite;
 mod agent_history;
 pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;
@@ -152,6 +154,7 @@ pub enum TransportCause {
 pub enum CredentialStoreUnavailableReason {
     Locked,
     PromptPending,
+    Slow,
     Denied,
     ServiceMissing,
     Unrecognised,
@@ -162,6 +165,7 @@ impl std::fmt::Display for CredentialStoreUnavailableReason {
         formatter.write_str(match self {
             Self::Locked => "locked",
             Self::PromptPending => "waiting for approval",
+            Self::Slow => "slow",
             Self::Denied => "denied",
             Self::ServiceMissing => "service missing",
             Self::Unrecognised => "unrecognised failure",
@@ -215,19 +219,16 @@ pub enum RunHostUnavailableReason {
 
 #[derive(Debug, Clone)]
 pub struct MergeCleanupRecoveryCause(std::sync::Arc<std::io::Error>);
-
 impl From<std::io::Error> for MergeCleanupRecoveryCause {
     fn from(error: std::io::Error) -> Self {
         Self(std::sync::Arc::new(error))
     }
 }
-
 impl std::fmt::Display for MergeCleanupRecoveryCause {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&self.0, formatter)
     }
 }
-
 impl std::error::Error for MergeCleanupRecoveryCause {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self.0.get_ref() {
@@ -239,8 +240,6 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
-    #[error("programme refused: {reason}")]
-    Programme { reason: ProgrammeRejection },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: &'static str },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -288,6 +287,8 @@ pub enum Error {
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
+    #[error("programme refused: {reason}")]
+    Programme { reason: ProgrammeRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]
@@ -755,6 +756,12 @@ pub enum Error {
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
 
+    #[error("job {query_key} waited {seconds}s for a scheduler slot and was abandoned")]
+    JobQueueDeadlineExceeded { query_key: String, seconds: u64 },
+
+    #[error("job {query_key} ran longer than {seconds}s and was abandoned")]
+    JobRunDeadlineExceeded { query_key: String, seconds: u64 },
+
     #[error("retired pin failures exceeded capacity {limit}; dropped {dropped}")]
     HistoryPinRetirementOverflow { limit: usize, dropped: usize },
 
@@ -989,6 +996,10 @@ pub enum Error {
 }
 
 impl Error {
+    pub const fn invalid_agent_run(site: InvalidRequestSite) -> Self {
+        Self::AgentRun { reason: AgentRunError::InvalidRequest { site } }
+    }
+
     pub fn with_dispatch_phase(self, phase: DispatchPhase) -> Self {
         match self {
             dispatch @ Self::Dispatch { .. } => dispatch,

@@ -6,7 +6,7 @@ import { useProgrammeStore } from '@/stores/programme'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { programmeAnalysis, programmePr, programmeQuestion } from '@/tests/support/programmeFixtures'
-import type { ProgrammeAnalysis, ProgrammePr } from '@/types/generated/bindings'
+import type { ProgrammeAnalysis, ProgrammeApprovalReceipt, ProgrammePr } from '@/types/generated/bindings'
 
 vi.mock('@/api/programme', () => ({ programmeApi: {
   list: vi.fn(), show: vi.fn(), answer: vi.fn(), approve: vi.fn(), markRead: vi.fn(), window: vi.fn(), create: vi.fn(),
@@ -294,14 +294,14 @@ describe('Programme store', () => {
     await store.initialize()
     const saved = store.analysis!
     const pr = saved.snapshot.prs[0]!
-    const response = deferred<ProgrammeAnalysis>()
+    const response = deferred<ProgrammeApprovalReceipt>()
     vi.mocked(programmeApi.approve).mockReturnValue(response.promise)
     const approving = store.approve(pr.id)
     expect(store.pending).toBe(true)
     expect(await store.markRead(pr.id)).toBe(false)
     expect(programmeApi.markRead).not.toHaveBeenCalled()
-    expect(programmeApi.approve).toHaveBeenCalledWith(saved.snapshot.programme.id, pr.id, saved.snapshot.programme.revision, pr.contentHash)
-    response.resolve(saved)
+    expect(programmeApi.approve).toHaveBeenCalledWith(saved.snapshot.programme.id, pr.key, saved.snapshot.programme.revision, pr.contentHash)
+    response.resolve({ approval: { prId: pr.id }, programmeRevision: saved.snapshot.programme.revision + 1 } as unknown as ProgrammeApprovalReceipt)
     expect(await approving).toBe(true)
     expect(store.pending).toBe(false)
   })

@@ -1,6 +1,35 @@
 import { commands } from '@/api/ipcCommands'
-import { IpcApiError } from '@/api/ipcResult'
-import type { IpcError, ProgrammeAnswerRequest, ProgrammeAskRequest, ProgrammeBuildWindow, ProgrammeSuggestionResolutionRequest, ProviderPrIdentity, Result } from '@/types/generated/bindings'
+import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
+import type { FlowExecution, IpcError, Programme, ProgrammeAnswerRequest, ProgrammeApprovalReceipt, ProgrammeAskRequest, ProgrammeBuildWindow, ProgrammePrApprovalState, ProgrammeQueuedBuild, ProgrammeSnapshot, ProgrammeSuggestionResolutionRequest, ProviderPrIdentity, Result } from '@/types/generated/bindings'
+
+export class ProgrammeApiError extends IpcApiError {}
+
+export async function approveProgrammePr(programmeId: string, prKey: string, revision: number,
+  contentHash: string): Promise<ProgrammeApprovalReceipt> {
+  return unwrapIpc(await commands.programmeApprove(programmeId, prKey, revision, contentHash), ProgrammeApiError)
+}
+
+export async function queuedProgrammeBuilds(programmeId: string): Promise<ProgrammeQueuedBuild[]> {
+  return unwrapIpc(await commands.programmeQueuedBuilds(programmeId), ProgrammeApiError)
+}
+
+export async function startProgrammeBuild(programmeId: string, prKey: string, repositoryPath: string,
+  targetBranch: string, flowId: string | null): Promise<FlowExecution> {
+  return unwrapIpc(await commands.programmeStartReadyBuild(programmeId, prKey, repositoryPath,
+    targetBranch, flowId), ProgrammeApiError)
+}
+
+export async function listProgrammes(): Promise<Programme[]> {
+  return unwrapIpc(await commands.programmeList(), ProgrammeApiError)
+}
+
+export async function showProgramme(programmeId: string): Promise<ProgrammeSnapshot> {
+  return unwrapIpc(await commands.programmeShow(programmeId, null), ProgrammeApiError).snapshot
+}
+
+export async function programmeApprovalStates(programmeId: string): Promise<ProgrammePrApprovalState[]> {
+  return unwrapIpc(await commands.programmeApprovalStates(programmeId), ProgrammeApiError)
+}
 
 export type ProgrammeQuestionDraft = Omit<ProgrammeAskRequest, 'programmeId' | 'prId' | 'expectedRevision'>
 
@@ -11,13 +40,12 @@ async function result<T>(request: Promise<Result<T, IpcError>>): Promise<T> {
 }
 
 export const programmeApi = {
-  list: () => result(commands.programmeList(null)),
+  list: () => result(commands.programmeListForRepository(null)),
   show: (id: string, currentPrId: string | null) => result(commands.programmeShow(id, currentPrId)),
   answer: (request: ProgrammeAnswerRequest) => result(commands.programmeAnswer(request)),
   ask: (request: ProgrammeAskRequest) => result(commands.programmeAsk(request)),
   resolveSuggestion: (request: ProgrammeSuggestionResolutionRequest) => result(commands.programmeResolveSuggestion(request)),
-  approve: (id: string, prId: string, revision: number, hash: string) =>
-    result(commands.programmeApprove(id, prId, revision, hash)),
+  approve: approveProgrammePr,
   markRead: (id: string, prId: string, revision: number, hash: string) =>
     result(commands.programmeMarkRead(id, prId, revision, hash)),
   window: (id: string, window: ProgrammeBuildWindow, revision: number) =>

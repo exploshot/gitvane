@@ -14,7 +14,7 @@ pub fn get_repository_settings(
     repository_identity: &str,
 ) -> Result<RepositorySettings> {
     let identity = repository_identity.to_owned();
-    store.call_blocking(move |connection| {
+    store.read_blocking(move |connection| {
         use crate::sql::schema::repository_settings::dsl as settings;
 
         let enabled: Option<(bool, bool)> = settings::repository_settings
@@ -38,7 +38,7 @@ pub fn put_repository_settings(
     settings_value: RepositorySettings,
 ) -> Result<RepositorySettings> {
     let identity = repository_identity.to_owned();
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         use crate::sql::schema::repository_settings::dsl as settings;
 
         diesel::insert_into(settings::repository_settings)

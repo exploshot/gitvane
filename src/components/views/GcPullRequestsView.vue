@@ -3,6 +3,7 @@ import { isCredentialPending } from '@/utils/transientErrors'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcProgrammeApprovalControl from '@/components/organisms/GcProgrammeApprovalControl.vue'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
@@ -67,6 +68,7 @@ onMounted(() => {
       </div>
     </header></template>
     <div class="provider-content" data-ui="provider.content" style="overflow: hidden;">
+      <GcProgrammeApprovalControl :repository-path="repository.repoPath" />
       <GcPullRequestInbox :programme-selected="programmeSelected" @select-programme="programmeSelected = $event" @create-local="createOpen = true">
         <template #programme><GcProgrammeView /></template>
       </GcPullRequestInbox>

@@ -224,8 +224,11 @@ export const useProgrammeStore = defineStore('programme', () => {
   }
 
   function approve(prId: string): Promise<boolean> {
-    return mutate(async value => ranked(await programmeApi.approve(value.snapshot.programme.id, prId,
-      value.snapshot.programme.revision, requirePr(value, prId).contentHash)))
+    return mutate(async value => {
+      const pr = requirePr(value, prId)
+      await programmeApi.approve(value.snapshot.programme.id, pr.key, value.snapshot.programme.revision, pr.contentHash)
+      return programmeApi.show(value.snapshot.programme.id, selectedPrId.value)
+    })
   }
 
   function markRead(prId: string): Promise<boolean> {

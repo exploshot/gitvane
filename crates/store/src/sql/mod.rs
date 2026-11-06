@@ -15,6 +15,8 @@ pub(crate) mod error;
 mod filter;
 pub mod flow_executions;
 pub mod flows;
+mod job_budget;
+mod lane_queue;
 mod limits;
 pub mod local_agent_reviews;
 mod local_checks;
@@ -31,6 +33,7 @@ mod open;
 mod pool_history_retention;
 mod presets;
 pub mod programme;
+mod programme_flow_executions;
 pub mod provider_account_teams;
 pub mod pull_request_cache;
 pub mod pull_request_inbox;
@@ -88,6 +91,9 @@ pub use filter::{
     UnsupportedPredicate, parse_persisted_filter, unsupported_predicate,
     unsupported_predicate_error, validate_supported,
 };
+#[cfg(feature = "test-support")]
+pub use job_budget::OverBudgetJob;
+pub use job_budget::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 pub use limits::{
     DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT, MAX_CONFIGURED_REVIEW_TEAMMATES,
     MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
@@ -111,8 +117,8 @@ pub use local_task_launch_profile::{
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use model_account_pool::{
-    AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
-    ModelPoolBindingLane, PoolTransitionContext,
+    AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN,
+    MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext,
 };
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use open::with_migration_lock_for_test;

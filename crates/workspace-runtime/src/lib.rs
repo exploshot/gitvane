@@ -20,6 +20,7 @@ pub mod conflict_agent;
 pub mod credential_settlement;
 pub mod data_dir;
 pub mod database_compatibility;
+pub mod dispatch_backoff;
 pub mod file_hotspots;
 pub mod file_inspection;
 pub mod flow_execution;
@@ -83,6 +84,7 @@ pub mod history_index;
 pub mod history_size;
 pub mod hunk_id;
 pub mod isolation_backend;
+pub mod issue_previews;
 pub mod repository_insights;
 
 #[cfg(unix)]

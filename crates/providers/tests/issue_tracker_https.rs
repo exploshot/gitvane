@@ -10,8 +10,8 @@ use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    ISSUE_PAGE_SIZE, TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerTrustRoots,
-    ValidatedTrackerConnection,
+    ISSUE_PAGE_SIZE, PreviewCache, PreviewFetcher, TrackerAssets, TrackerClient, TrackerIssueFetch,
+    TrackerTrustRoots, ValidatedTrackerConnection,
 };
 use providers::youtrack::IssueClient as YoutrackIssueClient;
 use serde_json::json;
@@ -35,6 +35,7 @@ const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updat
 const ISSUE_COMMENT_FIELDS: &str = "text,created,author(login,fullName)";
 const PAGINATED_COMMENT_COUNT: usize = 43;
 const ISSUE_COMMENT_PAGE_SIZE: usize = 42;
+const WARM_DETAIL_REQUEST_COUNT: usize = 4;
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -468,6 +469,81 @@ async fn issue_preview_fetches_all_paginated_comment_bodies() {
                 .contains(&format!("authorization: bearer {TOKEN}"))
         );
     }
+}
+
+#[tokio::test]
+async fn warm_then_select_paginates_youtrack_comments_and_reuses_full_detail()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let rows = (0..PAGINATED_COMMENT_COUNT)
+        .map(|index| json!({"text":format!("Reply {index}"),"created":1_800_000_000_000_i64 + index as i64,"author":{"login":"reviewer"}}))
+        .collect::<Vec<_>>();
+    let mut payload = issue();
+    payload["commentsCount"] = json!(PAGINATED_COMMENT_COUNT);
+    payload["comments"] = json!([rows[0].clone()]);
+    let server = Server::new(vec![
+        Reply::json(200, json!([payload.clone()])),
+        Reply::json(200, payload),
+        Reply::json(200, json!(&rows[..ISSUE_COMMENT_PAGE_SIZE])),
+        Reply::json(200, json!(&rows[ISSUE_COMMENT_PAGE_SIZE..])),
+    ]);
+    let cache = PreviewCache::default();
+    let client = Arc::new(server.client(true));
+    let generation = cache.snapshot("test-tracker")?;
+    let warmed =
+        cache.warm_outcomes(client.clone(), &["NGG-303".into()], generation.clone()).await?;
+    assert!(!warmed.is_empty());
+    assert_eq!(warmed.len(), 1);
+    let TrackerIssueOutcome::Found { issue } = &warmed[0] else {
+        return Err("bulk preview missing".into());
+    };
+    assert!(issue.details.as_ref().ok_or("bulk details missing")?.partial);
+    assert_eq!(cache.lookup(client.clone(), "NGG-303", generation.clone()).await?, warmed[0]);
+    assert_eq!(cache.lookup_detail_fresh(client.connection(), "NGG-303", &generation)?, None);
+    let warmed_requests = server.captured();
+    assert!(!warmed_requests.is_empty());
+    assert_eq!(warmed_requests.len(), 1);
+    let detail = cache.lookup_detail(client.clone(), "NGG-303", generation.clone()).await?;
+    let TrackerIssueOutcome::Found { issue } = &detail else {
+        return Err("selected issue missing".into());
+    };
+    let details = issue.details.as_ref().ok_or("details missing")?;
+    let comments = details.comments.as_ref().ok_or("complete comments missing")?;
+    assert!(comments.len() > ISSUE_COMMENT_PAGE_SIZE);
+    assert_eq!(comments.len(), PAGINATED_COMMENT_COUNT);
+    for (index, comment) in comments.iter().enumerate() {
+        assert_eq!(comment.body, format!("Reply {index}"));
+    }
+    assert!(!details.partial);
+    assert_eq!(
+        cache.lookup_detail_fresh(client.connection(), "NGG-303", &generation)?,
+        Some(detail.clone())
+    );
+    assert_eq!(cache.lookup_detail(client.clone(), "NGG-303", generation.clone()).await?, detail);
+    assert_eq!(cache.lookup(client, "NGG-303", generation).await?, detail);
+    let requests = server.captured();
+    assert!(requests.len() >= WARM_DETAIL_REQUEST_COUNT);
+    assert_eq!(requests.len(), WARM_DETAIL_REQUEST_COUNT);
+    assert!(requests[0].starts_with("GET /youtrack/api/issues?"));
+    assert!(requests[1].starts_with("GET /youtrack/api/issues/NGG-303?"));
+    for (page, request) in requests[2..].iter().enumerate() {
+        let line = request.lines().next().ok_or("request line missing")?;
+        let target = line
+            .strip_prefix("GET ")
+            .ok_or("method missing")?
+            .strip_suffix(" HTTP/1.1")
+            .ok_or("version missing")?;
+        let url = reqwest::Url::parse(&format!("https://localhost{target}"))?;
+        assert_eq!(url.path(), "/youtrack/api/issues/NGG-303/comments");
+        let offset = page * ISSUE_COMMENT_PAGE_SIZE;
+        let size = (PAGINATED_COMMENT_COUNT - offset).min(ISSUE_COMMENT_PAGE_SIZE);
+        let query: Vec<_> = url.query_pairs().collect();
+        assert!(query.len() >= 3);
+        assert_eq!(query.len(), 3);
+        assert!(query.contains(&("fields".into(), ISSUE_COMMENT_FIELDS.into())));
+        assert!(query.contains(&("$top".into(), size.to_string().into())));
+        assert!(query.contains(&("$skip".into(), offset.to_string().into())));
+    }
+    Ok(())
 }
 
 #[tokio::test]

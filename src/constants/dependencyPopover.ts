@@ -1,8 +1,9 @@
+import { LAYER } from '@/constants/layers'
 import type { IconName } from '@/constants/shell'
 import type { DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
 
 export const DEPENDENCY_POPOVER = {
-  delayMs: 300, closeDelayMs: 120, width: 380, margin: 12, gap: 8, layer: 100,
+  delayMs: 300, closeDelayMs: 120, width: 380, margin: 12, gap: 8, layer: LAYER.popover,
   maxFindings: 256,
 } as const
 export const DEPENDENCY_POPOVER_COPY = {

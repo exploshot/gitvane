@@ -18,9 +18,9 @@ KNOWN_SITES = (
     (368, 'guest-image-dev-install', 'python3'),
     (506, 'build-daemon', 'xcrun'),
     (567, 'microvm-measurement-macos-testbin', 'xcrun'),
-    (662, 'TAURI_MACOS_SCRIPT', 'xcrun'),
-    (664, 'TAURI_MACOS_SCRIPT', 'git'),
-    (714, 'tauri-bundle', 'xcrun'),
+    (664, 'TAURI_MACOS_SCRIPT', 'xcrun'),
+    (666, 'TAURI_MACOS_SCRIPT', 'git'),
+    (716, 'tauri-bundle', 'xcrun'),
 )
 BUILTINS = {
     ':', '.', '[', 'break', 'cd', 'command', 'continue', 'echo', 'eval',
@@ -428,8 +428,12 @@ class MakefilePrecommandTests(unittest.TestCase):
         self.assertIn('gate.py precommand', wrapper.group(1))
         self.assertIn('--silence-seconds $(call shell-quote,$(parse-silence))',
                       wrapper.group(1))
-        dispatches = [line for line in source.splitlines()
-                      if '$(MAKE) --no-print-directory' in line]
+        sub_makes = [line for line in source.splitlines()
+                     if '$(MAKE) --no-print-directory' in line]
+        daemon_builds = [line for line in sub_makes if 'build-daemon DAEMON_TARGET=' in line]
+        self.assertEqual(len(daemon_builds), 1)
+        self.assertIn('DAEMON_TARGET="$(BUILD_DAEMON_TARGET)"', daemon_builds[0])
+        dispatches = [line for line in sub_makes if line not in daemon_builds]
         self.assertEqual(len(dispatches), 1)
         self.assertIn('locked-shell --lock "$(GATE_LOCK)"', dispatches[0])
         self.assertIn('--evidence-lock "$(GATE_EVIDENCE_LOCK)"', dispatches[0])
@@ -445,7 +449,11 @@ class MakefilePrecommandTests(unittest.TestCase):
                        if call.target == target and call.command == command
                        and abs(call.line - original_line) < len(KNOWN_SITES) * 3]
             self.assertTrue(matches, f'{target}:{original_line} {command}')
-        unwrapped = [call for call in invocations if not call.wrapped]
+        sub_make_calls = [call for call in invocations if call.command == 'MAKE']
+        self.assertGreater(len(sub_make_calls), 0)
+        self.assertEqual({call.target for call in sub_make_calls}, {'build'})
+        unwrapped = [call for call in invocations
+                     if not call.wrapped and call.command != 'MAKE']
         self.assertEqual(unwrapped, [])
 
     def test_parser_finds_unwrapped_commands_in_nested_shell_sites(self):

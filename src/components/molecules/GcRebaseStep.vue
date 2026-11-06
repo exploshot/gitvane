@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { REBASE_ACTION_LABELS, REBASE_ACTIONS, REBASE_COPY, REBASE_MOVE } from '@/constants/rebase'

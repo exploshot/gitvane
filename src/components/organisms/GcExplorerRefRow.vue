@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcFormField from '@/components/molecules/GcFormField.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, inject, toRef, useId } from 'vue'

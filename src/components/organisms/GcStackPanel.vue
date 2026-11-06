@@ -13,7 +13,7 @@ import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUna
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackUpstreamMergeBanner from '@/components/organisms/GcStackUpstreamMergeBanner.vue'
@@ -479,7 +479,8 @@ function operationStackName(stackId: string | null, branchName?: string): string
 .sp-name-editor input { min-width: var(--gc-size-180); padding: var(--gc-size-6) var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); color: var(--gc-tx); }
 .sp-create-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--gc-size-8); padding: var(--gc-size-18); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); }
 .sp-create-form label { display: flex; flex-direction: column; gap: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-12); }
-.sp-create-form input, .sp-create-form select { min-width: var(--gc-size-180); padding: var(--gc-size-6) var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-bg); color: var(--gc-tx); }
+.sp-create-form input { min-width: var(--gc-size-180); padding: var(--gc-size-6) var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-bg); color: var(--gc-tx); }
+.sp-create-form [role="combobox"] { min-width: var(--gc-size-180); background: var(--gc-bg); }
 .sp-create-form p { flex-basis: 100%; color: var(--gc-tx2); font-size: var(--gc-size-12); }
 .sp-title .sp-tools { margin-top: var(--gc-size-14); }
 .sp-title .sp-more { margin-left: auto; }

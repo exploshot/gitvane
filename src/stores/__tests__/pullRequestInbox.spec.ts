@@ -6,7 +6,7 @@ import { PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DE
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { CREDENTIAL_CAUSE_KINDS, CREDENTIAL_CAUSES } from '@/utils/credentialCauses'
 import { DASHBOARD_PR_EVENT_ERROR_KEY, DASHBOARD_PR_LOAD_ERROR_KEY } from '@/constants/dashboardPullRequests'
-import { prInboxAccountFailureMessageKey } from '@/constants/pullRequestInboxMessages'
+import { prInboxAccountFailureMessageKey, prInboxAccountRateLimitMessageKey } from '@/constants/pullRequestInboxMessages'
 import { isPrInboxPage } from '@/api/pullRequestInbox'
 import { prInboxDraftFromFilter, prInboxFilterFromDraft, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -418,6 +418,55 @@ describe('pull request inbox store', () => {
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.text).toBe(rateLimitFailureCopy('Provider', RESET_SECONDS))
     expect(toasts.items).toHaveLength(1)
+  })
+
+  it('dismisses the rate-limit message when its account disconnects', async () => {
+    const RESET_SECONDS = 1_700_000_000
+    const connectionId = 'github|account-1'
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [inboxAccountStatus({
+      connectionId, bucket: 'authored', state: { kind: 'failed', reason: { rateLimited: { resetAt: RESET_SECONDS } } } })])))
+    const store = usePullRequestInboxStore()
+    store.bucket = 'authored'
+    const messages = useMessagesStore()
+    await store.load()
+    const rateLimitKey = prInboxAccountRateLimitMessageKey(connectionId)
+    expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(1)
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [])))
+
+    await store.refreshAccountStatuses()
+
+    expect(store.accountStatuses).toHaveLength(0)
+    expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(0)
+  })
+
+  it('keeps the rate-limit message and toast while another bucket is still limited and dismisses once none is', async () => {
+    const RESET_SECONDS = 1_700_000_000
+    const connectionId = 'github|account-1'
+    let limitedBucket: 'authored' | 'reviewRequested' | null = 'authored'
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [inboxAccountStatus({ connectionId, bucket: request.bucket,
+        state: request.bucket === limitedBucket
+          ? { kind: 'failed', reason: { rateLimited: { resetAt: RESET_SECONDS } } } : { kind: 'complete' } })])))
+    const store = usePullRequestInboxStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const rateLimitKey = prInboxAccountRateLimitMessageKey(connectionId)
+    await store.loadDashboard()
+    expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    const toastId = toasts.items[0]!.id
+
+    store.bucket = 'reviewRequested'
+    await store.load()
+
+    expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.id).toBe(toastId)
+
+    limitedBucket = null
+    await store.loadDashboard()
+
+    expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(0)
   })
 
   it('words the rate-limit message with the reset clock time', () => {

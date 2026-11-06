@@ -15,6 +15,7 @@ use shared_types::daemon_artifact::{
 };
 
 const MANIFEST_FILENAME: &str = "manifest.json";
+const REJECTED_TARGET_SEPARATOR: &str = ", ";
 
 /// Every daemon target this workspace's manifest schema can express.
 /// Only a subset may have a bundle directory on disk for a given build
@@ -93,13 +94,20 @@ impl RejectedDaemonArtifact {
 }
 
 pub fn daemon_artifact_unavailability(rejected: &[RejectedDaemonArtifact]) -> Error {
-    match rejected.first() {
-        Some(first) => Error::RemoteDaemonArtifactIncompatible {
-            target: first.target.as_str().to_owned(),
-            protocol_mismatch: first.protocol_mismatch,
-        },
-        None => Error::RemoteDaemonArtifactUnavailable,
-    }
+    let Some(first) = rejected.first() else {
+        return Error::RemoteDaemonArtifactUnavailable;
+    };
+    let protocol_mismatch = rejected
+        .iter()
+        .all(|rejection| rejection.protocol_mismatch == first.protocol_mismatch)
+        .then_some(first.protocol_mismatch)
+        .flatten();
+    let target = rejected
+        .iter()
+        .map(|rejection| rejection.target.as_str())
+        .collect::<Vec<_>>()
+        .join(REJECTED_TARGET_SEPARATOR);
+    Error::RemoteDaemonArtifactIncompatible { target, protocol_mismatch }
 }
 
 pub fn select_daemon_artifact(
@@ -122,6 +130,7 @@ pub fn select_daemon_artifact(
     }
 }
 
+#[derive(Default)]
 pub struct DaemonArtifactCatalog {
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub rejected: Vec<RejectedDaemonArtifact>,
@@ -151,7 +160,7 @@ pub fn load_daemon_artifact_catalog_for_targets(
     expected_version: &str,
     targets: &[DaemonArtifactTarget],
 ) -> DaemonArtifactCatalog {
-    let mut catalog = DaemonArtifactCatalog { artifacts: Vec::new(), rejected: Vec::new() };
+    let mut catalog = DaemonArtifactCatalog::default();
     for &target in targets {
         let bundle_dir = base_dir.join(target.as_str());
         match verify_daemon_artifact_bundle(&bundle_dir, target, expected_version) {

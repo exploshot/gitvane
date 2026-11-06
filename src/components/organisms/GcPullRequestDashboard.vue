@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcFormField from '@/components/molecules/GcFormField.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -148,7 +148,7 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
 .pr-content { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; flex: 1; overflow: hidden; }
 .pr-card { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
 .pr-search { flex: 1; min-width: var(--gc-size-168); }
-.pr-sort select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-5) var(--gc-size-8); font-size: var(--gc-size-12); }
+.pr-sort [role="combobox"] { background: var(--gc-panel); font-size: var(--gc-size-12); }
 .pr-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }
 .pr-spin { animation: pr-spin 1s linear infinite; }
 @keyframes pr-spin { to { transform: rotate(360deg); } }

@@ -1,7 +1,8 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
 import GcPopover from '@/components/molecules/GcPopover.vue'
+import { LAYER } from '@/constants/layers'
 
 enableAutoUnmount(afterEach)
 afterEach(() => { document.body.innerHTML = '' })
@@ -60,5 +61,21 @@ describe('GcPopover', () => {
     await nextTick()
     expect(wrapper.emitted('close')).toHaveLength(1)
     expect(document.activeElement).not.toBe(trigger)
+  })
+
+  it('places a positioned popover on the menu layer by default', async () => {
+    const trigger = document.createElement('button')
+    document.body.append(trigger)
+    mount(GcPopover, { attachTo: document.body, props: { label: 'Details', anchor: trigger, placement: 'belowStart' } })
+    await flushPromises()
+    expect(document.querySelector<HTMLElement>('section[role="dialog"]')?.style.zIndex).toBe(String(LAYER.menu))
+  })
+
+  it('keeps the layer prop after placement', async () => {
+    const trigger = document.createElement('button')
+    document.body.append(trigger)
+    mount(GcPopover, { attachTo: document.body, props: { label: 'Details', anchor: trigger, placement: 'belowStart', layer: LAYER.listbox } })
+    await flushPromises()
+    expect(document.querySelector<HTMLElement>('section[role="dialog"]')?.style.zIndex).toBe(String(LAYER.listbox))
   })
 })

@@ -16,10 +16,18 @@ import { isOpaqueRemoteRepositoryUri, parseRemoteRecentRepositoryUri, remoteRece
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
+export interface RecentRemoteRepository {
+  host: string
+  remotePath: string
+  label: string
+}
+
 export interface RecentRepository {
   path: string
   openedAt: number
   availability?: 'available' | 'missing' | 'invalidRepository' | 'permissionDenied' | 'identityChanged'
+    | 'remoteSessionExpired'
+  remote?: RecentRemoteRepository
 }
 
 export interface DisplayRecentRepository extends RecentRepository {
@@ -30,6 +38,11 @@ export interface DisplayRecentRepository extends RecentRepository {
 type Mutation = { kind: 'record'; entry: RecentRepository } | { kind: 'remove'; path: string }
   | { kind: 'snapshot'; entries: RecentRepository[] }
 const MISSING_MUTATION_INDEX = -1
+
+function isRecentRemoteRepository(value: unknown): value is RecentRemoteRepository {
+  return isRecord(value) && typeof value.host === 'string' && typeof value.remotePath === 'string'
+    && typeof value.label === 'string'
+}
 
 function isRecentRepository(value: unknown): value is RecentRepository {
   return (
@@ -46,7 +59,8 @@ function isRecentRepository(value: unknown): value is RecentRepository {
     Number.isFinite(new Date(value.openedAt).getTime()) &&
     (!('availability' in value) || value.availability === 'available' || value.availability === 'missing'
       || value.availability === 'invalidRepository' || value.availability === 'permissionDenied'
-      || value.availability === 'identityChanged')
+      || value.availability === 'identityChanged' || value.availability === 'remoteSessionExpired')
+    && (!('remote' in value) || value.remote === undefined || isRecentRemoteRepository(value.remote))
   )
 }
 
@@ -67,8 +81,8 @@ function normalize(entries: RecentRepository[], onInvalid?: (path: string) => vo
       return true
     })
     .slice(0, RECENT_REPOSITORIES_LIMIT)
-    .map(({ path, openedAt, availability }) => availability === undefined
-      ? { path, openedAt } : { path, openedAt, availability })
+    .map(({ path, openedAt, availability, remote }) => ({ path, openedAt,
+      ...(availability === undefined ? {} : { availability }), ...(remote === undefined ? {} : { remote }) }))
 }
 
 export function readRecentRepositories(onInvalid?: (path: string) => void): RecentRepository[] {
@@ -93,6 +107,14 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   const storageUnavailable = ref(false)
   const initialLoadPending = ref(true)
   const displayRepositories = computed<DisplayRecentRepository[]>(() => repositories.value.map((entry) => {
+    if (entry.availability === 'remoteSessionExpired') {
+      return { ...entry, displayPath: WORKSPACE_COPY.remoteSessionExpiredPath,
+        displayName: WORKSPACE_COPY.remoteSessionExpiredName }
+    }
+    if (entry.remote !== undefined) {
+      return { ...entry, displayPath: `${entry.remote.host}:${entry.remote.remotePath}`,
+        displayName: entry.remote.label }
+    }
     const remote = parseRemoteRecentRepositoryUri(entry.path)
     if (remote !== null) return { ...entry, displayPath: `${remote.host}:${remote.path}`, displayName: remote.label }
     const display = repositoryDisplay(entry.path)

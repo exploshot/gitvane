@@ -477,7 +477,7 @@ fn gv_merge_continue_message_sets_the_merge_commit_subject_and_keeps_both_parent
     let (exit, continued) = json_in(&fixture.path, ["merge", "continue", "-m", CUSTOM_MESSAGE]);
     assert_eq!(exit, 0, "{continued}");
     let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(commit.summary(), Some(CUSTOM_MESSAGE));
+    assert_eq!(commit.summary().unwrap(), Some(CUSTOM_MESSAGE));
     assert_eq!(commit.parent_count(), 2);
     assert_eq!(commit.parent_id(0).unwrap(), ours);
     assert_eq!(commit.parent_id(1).unwrap(), theirs);

@@ -29,6 +29,7 @@ export function useRemoteDirectoryBrowser() {
 
   const cache = new Map<string, RemoteDirectoryListing>()
   let requestSequence = 0
+  let lastRequest: RemoteDirectoryRequest | null = null
   function cacheListing(key: string, value: RemoteDirectoryListing): void {
     cache.delete(key)
     cache.set(key, value)
@@ -38,8 +39,15 @@ export function useRemoteDirectoryBrowser() {
     }
   }
 
+  function retireLastRequestMessage(): void {
+    if (lastRequest === null) return
+    operations.dismissDirectoryMessage(lastRequest)
+    lastRequest = null
+  }
+
   function reset(): void {
     requestSequence += 1
+    retireLastRequestMessage()
     backgroundTask.abandon()
     listing.value = null
     state.value = 'idle'
@@ -54,6 +62,7 @@ export function useRemoteDirectoryBrowser() {
   ): Promise<void> {
     const sequence = ++requestSequence
     backgroundTask.abandon()
+    retireLastRequestMessage()
     const key = cacheKey(coordinates, path)
     const cached = cache.get(key)
     if (cached !== undefined && options.forceRefresh !== true) {
@@ -76,6 +85,7 @@ export function useRemoteDirectoryBrowser() {
       port: coordinates.port,
       path,
     }
+    lastRequest = request
     const currentTaskId = backgroundTask.begin({ phase: 'running', kind: 'component-progress',
       subject: REMOTE_CONNECT_COPY.pickerTask, identityKey: key })
     const result = await operations.listDirectory(request, () => sequence === requestSequence)

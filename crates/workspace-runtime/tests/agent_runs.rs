@@ -10278,6 +10278,38 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     assert_eq!(queued_failed.state, RunState::Failed);
     assert_eq!(queued_failed.failure, Some(RunFailure::ModelUnavailable));
     assert_account_available(&subscription_pool);
+    let snapshot_bundle = ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: StackId::new("stack-2033".to_owned()),
+            operation_id: StackOperationId::new("operation-2033".to_owned()),
+            branch_name: "feature/conflict".to_owned(),
+        },
+        vec![ConflictAgentPath {
+            path: "src/lib.rs".to_owned(),
+            stages: ConflictAgentStages {
+                ancestor: Some(ConflictBlob {
+                    oid: "ancestor".to_owned(),
+                    mode: 0o100644,
+                    content: vec![
+                        b'x';
+                        shared_types::conflict_agent::MAX_CONFLICT_AGENT_BLOB_BYTES / 2
+                    ],
+                }),
+                ours: None,
+                theirs: None,
+            },
+        }],
+    )
+    .expect("bundle above former snapshot limit");
+    let descriptor = agents::conflict_delivery::describe_conflict_bundle(&snapshot_bundle)
+        .expect("large descriptor");
+    assert!(descriptor.bytes > shared_types::conflict_agent::MAX_CONFLICT_AGENT_BLOB_BYTES / 2);
+    let snapshot_input = request(&fixture.path)
+        .input
+        .with_conflict_bundle(snapshot_bundle)
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
+        .with_selected_cli(AgentCli::Codex);
+    agents::validate_guest_run_input(&snapshot_input).expect("bundle above former snapshot limit");
     std::fs::remove_dir(&profile_directory).expect("remove subscription profile directory");
     std::os::unix::fs::symlink(fixture._scratch.path(), &profile_directory)
         .expect("reject symlinked profile directory");

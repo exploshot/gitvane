@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use shared_types::agent_tooling::{
     MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_ROLE_TOOLS, MAX_TOOL_PATCH_BYTES, MAX_TOOL_PAYLOAD_BYTES,
-    ToolPatch, ToolResult,
+    ToolPatch, ToolResult, redact_tool_text_credentials,
 };
 use shared_types::repository_configuration::{McpDecision, McpPolicy, McpPolicyEntry};
 use shared_types::{
@@ -500,6 +500,59 @@ fn attached_short_credential_values_are_rejected_on_tool_wires() {
             json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
         assert!(serde_json::from_value::<ToolCallOutput>(output).is_ok());
     }
+}
+
+#[test]
+fn hyphenated_text_preserves_run_and_tool_wire_content() {
+    let cases = [
+        "contained-task",
+        "base-tail",
+        "run --author-name Alice",
+        "run --tokenizer=model",
+        "é-task",
+        "value_-tail",
+        r#"{"patch":"-base-tail\n+next-tail\n"}"#,
+    ];
+    let mut checked = 0;
+    for text in cases {
+        let run = json!({"instructions": text, "contextRefs": []});
+        let parsed: AgentRunInput = serde_json::from_value(run).expect(text);
+        assert_eq!(parsed.instructions().as_str(), text);
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_ok(), "{text}");
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_ok(), "{text}");
+        assert_eq!(redact_tool_text_credentials(text), text);
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn delimited_credential_flags_remain_rejected_on_run_and_tool_wires() {
+    let cases = [
+        "run;--token=secret-value",
+        "run|--api-key=secret-value",
+        "run&&-tsecret-value",
+        "run('--client-secret=secret-value')",
+        "run `--private-key=secret-value`",
+        r"run\u0020--access-token=secret-value",
+        "run --client-secret-file=secret-value",
+    ];
+    let mut checked = 0;
+    for text in cases {
+        let run = json!({"instructions": text, "contextRefs": []});
+        assert!(serde_json::from_value::<AgentRunInput>(run).is_err(), "{text}");
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_err(), "{text}");
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_err(), "{text}");
+        assert!(!redact_tool_text_credentials(text).contains("secret-value"));
+        checked += 1;
+    }
+    assert!(checked > 0);
 }
 
 #[test]

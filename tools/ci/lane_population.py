@@ -171,6 +171,8 @@ SERIAL_BUDGET_TESTS = {
         'measures_reconciliation_scale_budgets',
     ),
     'store/store_integration': (
+        'sql_writer_actor::a_read_is_served_while_a_maintenance_job_runs',
+        'sql_writer_actor::a_read_is_served_while_the_interactive_lane_is_held',
         'worktree_view_state::large_ref_filter_recovers_within_a_bounded_time',
         'sql_agent_retention_sweep::one_sweep_batch_over_a_150000_binding_history_is_bounded_and_fast',
         'sql_agent_retention_sweep::an_unrelated_store_read_completes_while_sweeps_loop',
@@ -206,7 +208,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2415),
     'agents': ('agents_integration', 569),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1168),
+    'store': ('store_integration', 1173),
     'ngg': ('ngg_integration', 708),
     'providers': ('providers_integration', 1015),
     'shared-errors': ('shared_errors_integration', 52),
@@ -270,7 +272,7 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': '8320c768d1490f4131a36f4f488d7605ed059aad786e88d62ba23011dc49129d',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '428e9214293f3c742eb0e2e72d91660c4504a7d69988d65a10e9bb8d150f5bc3',
-    'store': '03fba30e8f03f5f0b4a05034a0ebf407e490ad78af61876b5c540e445dc52ac4',
+    'store': 'bc09736f4c39a2eb02367ff837c6fde41a65c3c1cb04b127f46dc5c9f30d27e8',
     'providers': '6afa61b3b069dc70c3d23f309a8d2920f0ecdabf837426e6b36aadd2011f669d',
     'shared-errors': '69ec2c536ab7d4fe6cc5186a8879cf868bb87b802b5e19faa208edf3c31ff555',
     'shared-types': '074394bdf7212381a39a520c259a335ca96677190dbb99cdb08a32d4728c3f12',
@@ -291,7 +293,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2414),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1167),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1172),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

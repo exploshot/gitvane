@@ -656,17 +656,17 @@ fn set_activation(
 
 pub async fn append_tool_call(store: &SqlStore, record: &ToolCallRecord) -> Result<()> {
     let record = record.clone();
-    store.call(move |connection| append(connection, &record)).await
+    store.write(move |connection| append(connection, &record)).await
 }
 
 pub async fn put_model_provenance(store: &SqlStore, provenance: &ModelProvenance) -> Result<()> {
     let provenance = provenance.clone();
-    store.call(move |connection| put_provenance(connection, &provenance)).await
+    store.write(move |connection| put_provenance(connection, &provenance)).await
 }
 
 pub async fn list_tool_calls(store: &SqlStore, run_id: &AgentRunId) -> Result<Vec<ToolCallRecord>> {
     let run_id = *run_id;
-    store.call(move |connection| list(connection, run_id)).await
+    store.read(move |connection| list(connection, run_id)).await
 }
 
 pub async fn list_server_activations(
@@ -675,7 +675,7 @@ pub async fn list_server_activations(
 ) -> Result<Vec<McpServerActivation>> {
     let repository_identity = repository_identity.to_owned();
     store
-        .call(move |connection| {
+        .read(move |connection| {
             let rows: Vec<(String, String, String, bool, i64)> = mcp_server_activations::table
                 .filter(mcp_server_activations::repository_identity.eq(&repository_identity))
                 .select((
@@ -716,15 +716,15 @@ pub async fn set_server_activation(
     activation: &McpServerActivation,
 ) -> Result<()> {
     let activation = activation.clone();
-    store.call(move |connection| set_activation(connection, &activation)).await
+    store.write(move |connection| set_activation(connection, &activation)).await
 }
 
 pub async fn get_tool_approval_scope(store: &SqlStore) -> Result<ToolApprovalScope> {
-    store.call(read_approval_scope).await
+    store.read(read_approval_scope).await
 }
 
 pub async fn set_tool_approval_scope(store: &SqlStore, scope: ToolApprovalScope) -> Result<()> {
-    store.call(move |connection| set_approval_scope(connection, scope)).await
+    store.write(move |connection| set_approval_scope(connection, scope)).await
 }
 
 pub async fn set_tool_approval_policy_digest(
@@ -735,7 +735,7 @@ pub async fn set_tool_approval_policy_digest(
     let repository_identity = repository_identity.to_owned();
     let digest = digest.to_owned();
     store
-        .call(move |connection| {
+        .write(move |connection| {
             set_approval_policy_digest(connection, &repository_identity, &digest)
         })
         .await
@@ -748,7 +748,7 @@ pub async fn put_tool_approval(
 ) -> Result<()> {
     let repository_identity = repository_identity.to_owned();
     let approval = approval.clone();
-    store.call(move |connection| put_approval(connection, &repository_identity, &approval)).await
+    store.write(move |connection| put_approval(connection, &repository_identity, &approval)).await
 }
 
 pub async fn revoke_tool_approval(
@@ -759,7 +759,9 @@ pub async fn revoke_tool_approval(
     let origin_repository_identity = origin_repository_identity.to_owned();
     let approval = approval.clone();
     store
-        .call(move |connection| revoke_approval(connection, &origin_repository_identity, &approval))
+        .write(move |connection| {
+            revoke_approval(connection, &origin_repository_identity, &approval)
+        })
         .await
 }
 
@@ -772,7 +774,7 @@ pub async fn matching_tool_approvals(
     let repository_identity = repository_identity.to_owned();
     let configuration_digest = configuration_digest.to_owned();
     store
-        .call(move |connection| {
+        .read(move |connection| {
             matching_approvals(connection, run_id, &repository_identity, &configuration_digest)
         })
         .await

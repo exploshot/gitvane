@@ -29,7 +29,7 @@ pub fn approve_agent_egress_hosts(
     validate_digest(host_set_digest)?;
     let repository_identity = repository_identity.to_owned();
     let host_set_digest = host_set_digest.to_owned();
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         diesel::insert_into(agent_egress_host_approvals::table)
             .values((
                 agent_egress_host_approvals::repository_identity.eq(&repository_identity),
@@ -53,7 +53,7 @@ pub fn agent_egress_hosts_approved(
     validate_digest(host_set_digest)?;
     let repository_identity = repository_identity.to_owned();
     let host_set_digest = host_set_digest.to_owned();
-    store.call_blocking(move |connection| {
+    store.read_blocking(move |connection| {
         let found: Option<(String, String)> = agent_egress_host_approvals::table
             .find((&repository_identity, &host_set_digest))
             .select((

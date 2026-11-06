@@ -162,7 +162,7 @@ pub fn migrate_legacy_durable_state(
             }
             Ok::<(), shared_errors::Error>(())
         });
-        let imported = store.call_blocking(move |connection| {
+        let imported = store.write_blocking(move |connection| {
             import_legacy_rows(connection, &source_path, receiver)
         });
         let produced = producer
@@ -419,7 +419,7 @@ pub fn initialize_fresh_durable_state(store: &SqlStore, source_path: &Path) -> R
         durable_table_names().into_iter().map(|table| (table.to_owned(), 0)).collect();
     let counts_json =
         serde_json::to_string(&counts).map_err(|error| migration_error(&error.to_string()))?;
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         write_transaction(
             connection,
             MIGRATION_OPERATION,
@@ -452,7 +452,7 @@ pub fn has_valid_legacy_durable_completion(store: &SqlStore, source_path: &Path)
 
 fn completion_kind(store: &SqlStore, source_path: &str) -> Result<Option<CompletionKind>> {
     let source_path = source_path.to_owned();
-    store.call_blocking(move |connection| completion_kind_connection(connection, &source_path))
+    store.read_blocking(move |connection| completion_kind_connection(connection, &source_path))
 }
 
 pub(crate) fn has_completion_connection(

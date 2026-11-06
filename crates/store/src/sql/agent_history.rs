@@ -826,7 +826,7 @@ impl SqlStore {
         if !valid_artifact_id(&artifact_id) {
             return Err(invalid());
         }
-        self.call(move |connection| {
+        self.read(move |connection| {
             let run_id = agent_artifacts::table
                 .find(artifact_id.clone())
                 .select(agent_artifacts::run_id)
@@ -890,7 +890,7 @@ impl SqlStore {
             let referenced = if is_staged {
                 false
             } else {
-                self.call({
+                self.maintenance({
                     let id = name;
                     move |connection| {
                         agent_artifacts::table
@@ -929,7 +929,7 @@ impl SqlStore {
         {
             return Err(invalid());
         }
-        self.call(move |connection| {
+        self.read(move |connection| {
             let run = AgentRunRepository::get(connection, run_id)?.run;
             let steps =
                 AgentRunRepository::steps_since(connection, run_id, after_step_sequence, limit)?;
@@ -1063,7 +1063,7 @@ impl SqlStore {
             None => EGRESS_UNKNOWN_PORT,
         };
         let reason = serde_json::to_string(&reason).map_err(|_| invalid())?;
-        self.call(move |connection| {
+        self.write(move |connection| {
             write_transaction(connection, HISTORY_OPERATION, EGRESS_LEDGER_TABLE, |connection| {
                 let current = AgentRunRepository::get(connection, run_id)?;
                 if current.run.revision != revision {
@@ -1164,7 +1164,7 @@ impl SqlStore {
             return Err(invalid());
         }
         let elapsed_ms = i64::try_from(elapsed_ms).map_err(|_| invalid())?;
-        self.call(move |connection| {
+        self.write(move |connection| {
             write_transaction(connection, HISTORY_OPERATION, EGRESS_ALLOWED_TABLE, |connection| {
                 let current = AgentRunRepository::get(connection, run_id)?;
                 if current.run.state != RunState::Running {
@@ -1364,7 +1364,7 @@ impl SqlStore {
             }
         };
         let result = self
-            .call(move |connection| {
+            .write(move |connection| {
                 write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
                     if let Some((revision, next, step)) = transition {
                         AgentRunRepository::transition_in_transaction(
@@ -1423,7 +1423,7 @@ impl SqlStore {
         let root = artifact_root(app_data_dir)?;
         let lookup = artifact_id.clone();
         let row: ArtifactRow = self
-            .call(move |connection| {
+            .read(move |connection| {
                 agent_artifacts::table
                     .find(lookup.clone())
                     .first(connection)
@@ -1507,10 +1507,10 @@ impl SqlStore {
         }
         let root = artifact_root(app_data_dir)?;
         let plan = self
-            .call(move |connection| plan_retention(connection, policy, now_ms, batch_limit))
+            .maintenance(move |connection| plan_retention(connection, policy, now_ms, batch_limit))
             .await?;
         let RetentionApplied { removed, paths, more, binding_more, sample_more } = self
-            .call(move |connection| {
+            .maintenance(move |connection| {
                 write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
                     apply_retention_plan(connection, plan, now_ms)
                 })

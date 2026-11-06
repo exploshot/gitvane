@@ -17,7 +17,6 @@ const DAEMON_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-daemon");
 const COPY_COMMAND: &str = "cp";
 const EXECUTABLE_MODE: u32 = 0o700;
 const RESOURCE_DIRECTORY: &str = "resources";
-const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
 const SIDECAR_DIRECTORY: &str = "sidecars";
 const SIDECAR_FILES: [&str; 3] = ["cloud-hypervisor", "virtiofsd", "manifest.json"];
 const SIDECAR_FIXTURE: &[u8] = b"#!/bin/sh\nexit 1\n";
@@ -387,24 +386,18 @@ fn target() -> DaemonArtifactTarget {
 }
 
 #[tokio::test]
-async fn absent_resource_fixture_returns_typed_refusal() {
+async fn absent_package_fixture_launches_for_repository_access() {
     let fixture = Fixture::prepared();
     assert!(fixture.resources.is_dir());
     fs::remove_dir_all(&fixture.resources).unwrap();
-    let mut launcher = fixture.launcher();
-    let error =
-        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
-    assert!(matches!(
-        error,
-        shared_errors::RemoteConnectError::ResourceDirectoryUnavailable { path }
-            if path == PACKAGED_RESOURCE_DIRECTORY
-    ));
-    let error = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap_err();
-    assert!(matches!(
-        error,
-        shared_errors::RemoteConnectError::ResourceDirectoryUnavailable { path }
-            if path == PACKAGED_RESOURCE_DIRECTORY
-    ));
+    assert!(!fixture.resources.exists());
+    let launcher = fixture.launcher();
+    let client = fixture.authenticate(&launcher).await;
+    tokio::time::timeout(DEADLINE, client.shutdown()).await.unwrap().unwrap();
+    assert!(launcher.is_running());
+    let output = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap();
+    assert_eq!(output.code, Some(0));
+    assert!(!fixture.resources.exists());
 }
 
 #[tokio::test]

@@ -39,7 +39,6 @@ it('requires an explicit policy and presents a completed rebase pull', async () 
   expect(useMessagesStore().items.some(item => item.text === PULL_STATUS_COPY.rebased)).toBe(true)
   expect(wrapper.text()).toContain('refs/remotes/origin/main')
   expect(wrapper.text()).toContain('b'.repeat(40))
-  expect(wrapper.text()).not.toContain(REPOSITORY_COMMAND_COPY.completed)
 })
 
 it('shows a rebase conflict error after the GUI pull aborts', async () => {

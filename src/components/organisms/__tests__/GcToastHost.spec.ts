@@ -1,8 +1,11 @@
 import { createPinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { defineComponent, nextTick } from 'vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcToastHost from '@/components/organisms/GcToastHost.vue'
+import { LAYER } from '@/constants/layers'
+import { MODAL_LAYER } from '@/constants/modal'
 import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { TOAST_ERROR_MS, TOAST_NOTICE_MS, TOAST_SUCCESS_MS, TOAST_VISIBLE_LIMIT, useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -183,4 +186,30 @@ it('keeps a backend error banner intact with long technical details and a workin
   await nextTick()
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   expect(useMessagesStore(pinia).items.filter(item => item.text === 'Could not load history')).toHaveLength(0)
+})
+it('layers the toast host above the modal scrim', () => {
+  const wrapper = mount(GcToastHost, { global: { plugins: [createPinia()] } })
+  expect(Number(wrapper.get('[data-ui="toast-host"]').element.style.zIndex)).toBe(LAYER.toast)
+  expect(LAYER.toast).toBeGreaterThan(MODAL_LAYER)
+})
+it('runs a toast action while a modal is open without closing the modal', async () => {
+  const pinia = createPinia()
+  const run = vi.fn(async () => {})
+  const close = vi.fn()
+  useToastStore(pinia).show({ key: 'reapprove', kind: 'warning', message: 'Review needed', action: { label: 'Review', run } })
+  const host = defineComponent({
+    components: { GcModal, GcToastHost },
+    setup: () => ({ close }),
+    template: '<div><GcModal :open="true" title="Connect" @close="close"><button>Body</button></GcModal><GcToastHost /></div>',
+  })
+  const wrapper = mount(host, { attachTo: document.body, global: { plugins: [pinia] } })
+  await nextTick()
+  const action = wrapper.get('[data-toast-action]').element
+  action.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  action.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await flushPromises()
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(close).not.toHaveBeenCalled()
+  expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+  wrapper.unmount()
 })

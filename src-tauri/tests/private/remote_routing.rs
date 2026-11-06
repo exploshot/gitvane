@@ -2198,6 +2198,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_limit_attempts_exhausted", IpcErrorCode::AgentRunLimitAttemptsExhausted),
         ("agent_run_pool_cooling", IpcErrorCode::AgentRunPoolCooling),
         ("agent_run_pool_no_accounts", IpcErrorCode::AgentRunPoolNoAccounts),
+        ("agent_run_pool_binding_cap_exceeded", IpcErrorCode::AgentRunPoolBindingCapExceeded),
         ("agent_run_isolation_unavailable", IpcErrorCode::AgentRunIsolationUnavailable),
         (
             "agent_run_filtered_worktree_unavailable",
@@ -2433,6 +2434,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("job_not_found", IpcErrorCode::JobNotFound),
         ("process_state_unavailable", IpcErrorCode::Refused),
         ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
+        ("job_queue_deadline_exceeded", IpcErrorCode::JobQueueDeadlineExceeded),
+        ("job_run_deadline_exceeded", IpcErrorCode::JobRunDeadlineExceeded),
         ("remote_request_capacity_busy", IpcErrorCode::RemoteRequestCapacityBusy),
         ("review_precompute_capacity_busy", IpcErrorCode::ReviewPrecomputeCapacityBusy),
         ("review_precompute_runtime_unavailable", IpcErrorCode::ReviewPrecomputeRuntimeUnavailable),
@@ -2694,6 +2697,7 @@ fn typed_daemon_refusals_round_trip_each_payload_kind() {
             serde_json::json!({"kind": "agentRun", "reason": "invalidRequest"}),
         ),
         ("agent_tooling_denied", serde_json::json!({"kind": "agentTooling", "reason": "denied"})),
+        ("flow_agent_run_failed", serde_json::json!({"kind": "flowAgentRunFailed"})),
         ("stash_mutation_refused", serde_json::json!({"kind": "stash", "reason": "entryMoved"})),
         (
             "submodule_url_unusable",

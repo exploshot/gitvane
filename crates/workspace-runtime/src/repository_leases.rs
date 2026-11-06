@@ -452,6 +452,17 @@ pub struct RepositoryLocalLeasePermit {
     record_closed: bool,
 }
 impl RepositoryLocalLeasePermit {
+    pub fn enter_held_publication(&self) -> LeaseResult<()> {
+        let mut publication = self.enter_publication()?;
+        publication.active = false;
+        Ok(())
+    }
+    pub fn held_publication_checkpoint(&self) -> LeaseResult<()> {
+        RepositoryLocalPublicationPermit { permit: self, active: false }.checkpoint()
+    }
+    pub fn release_held_publication(&self) -> LeaseResult<()> {
+        RepositoryLocalPublicationPermit { permit: self, active: true }.release()
+    }
     pub fn release_checkout_coordination(&mut self) -> LeaseResult<()> {
         if let Some(guard) = &self.coordination_guard {
             flock(guard, FlockOperation::Unlock).map_err(io)?;

@@ -254,7 +254,7 @@ impl SqlStore {
         synchronize: bool,
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowExecution> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             write_transaction(
                 connection,
                 EXECUTION_CREATE_OPERATION,
@@ -281,22 +281,22 @@ impl SqlStore {
     }
 
     pub async fn create_flow_execution(&self, execution: FlowExecution) -> Result<FlowExecution> {
-        self.call(move |connection| create_flow_execution(connection, &execution)).await
+        self.write(move |connection| create_flow_execution(connection, &execution)).await
     }
 
     pub async fn get_flow_execution(&self, id: String) -> Result<FlowExecution> {
-        self.call(move |connection| get_flow_execution(connection, &id)).await
+        self.read(move |connection| get_flow_execution(connection, &id)).await
     }
 
     pub async fn get_flow_execution_for_run(
         &self,
         run_id: String,
     ) -> Result<Option<FlowExecution>> {
-        self.call(move |connection| get_flow_execution_for_run(connection, &run_id)).await
+        self.read(move |connection| get_flow_execution_for_run(connection, &run_id)).await
     }
 
     pub async fn list_flow_executions(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
-        self.call(move |connection| list_flow_executions(connection, &flow_id)).await
+        self.read(move |connection| list_flow_executions(connection, &flow_id)).await
     }
 
     pub async fn list_flow_executions_page(
@@ -304,11 +304,11 @@ impl SqlStore {
         flow_id: String,
         offset: u64,
     ) -> Result<Vec<FlowExecution>> {
-        self.call(move |connection| list_flow_executions_page(connection, &flow_id, offset)).await
+        self.read(move |connection| list_flow_executions_page(connection, &flow_id, offset)).await
     }
 
     pub async fn list_running_flow_executions(&self) -> Result<Vec<FlowExecution>> {
-        self.call(list_running_flow_executions).await
+        self.read(list_running_flow_executions).await
     }
 
     pub async fn update_flow_execution(
@@ -316,7 +316,7 @@ impl SqlStore {
         execution: FlowExecution,
         expected_revision: u64,
     ) -> Result<FlowExecution> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             update_flow_execution(connection, &execution, expected_revision)
         })
         .await

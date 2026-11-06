@@ -788,9 +788,10 @@ pub(crate) fn fetch_remote_cancellable(
     request: &FetchRequest,
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
-    fetch_remote_inner(repo_path, request, source, cancelled, None, environment)
+    fetch_remote_inner(repo_path, request, source, cancelled, Some(checkpoint), environment)
         .map(|(_, completed)| completed)
 }
 

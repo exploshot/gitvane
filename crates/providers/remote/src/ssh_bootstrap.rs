@@ -231,8 +231,18 @@ async fn fail_staging(staged: StagedDaemon, primary: Error) -> Result<OwnedRemot
 async fn stop_owner(owned: OwnedRemoteDaemon, primary: Error) -> Error {
     match owned.shutdown().await {
         Ok(_) => primary,
+        Err(cleanup) if reports_launch_outcome(&primary, &cleanup) => primary,
         Err(cleanup) => combine(primary, cleanup),
     }
+}
+fn reports_launch_outcome(primary: &Error, cleanup: &Error) -> bool {
+    let launch_outcome = matches!(
+        cleanup,
+        Error::AppArmorProfileUnavailable { .. }
+            | Error::ResourceDirectoryUnavailable { .. }
+            | Error::Exited { phase: Phase::Launch, .. }
+    );
+    launch_outcome && primary.typed_code_class() == cleanup.typed_code_class()
 }
 pub async fn deliver_owned(
     sender: oneshot::Sender<Result<OwnedRemoteDaemon>>,

@@ -277,7 +277,14 @@ class CargoSnapshotTests(unittest.TestCase):
         for path in entries:
             os.utime(path, ns=(fresh_copy_ns, fresh_copy_ns))
         unchanged = self.stabilizing_run()
-        self.assertEqual((unchanged['entries'], unchanged['restamped']), (len(entries), 0))
+        self.assertEqual((unchanged['entries'], unchanged['restamped'], unchanged['touched']),
+                         (len(entries), 0, len(entries)))
+        self.assertEqual({path: path.stat().st_mtime_ns for path in entries}, stable)
+        settled = self.stabilizing_run()
+        self.assertEqual((settled['entries'], settled['restamped'], settled['touched']),
+                         (len(entries), 0, 0))
+        self.assertGreaterEqual(settled['fingerprint_s'], 0)
+        self.assertGreaterEqual(settled['utime_s'], 0)
         self.assertEqual({path: path.stat().st_mtime_ns for path in entries}, stable)
         self.source.write_text('version B')
         added = self.vendor.parent / 'added.rs'

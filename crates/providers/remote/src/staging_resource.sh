@@ -42,6 +42,10 @@ case "$kind" in
     sidecars)
         if [ "$os" = linux ]; then
             cat > /dev/null || fail
+            if [ ! -e "$system_sidecar_root" ] && [ ! -L "$system_sidecar_root" ]; then
+                printf '%s\n' "$package_absent_marker"
+                exit "$resource_refusal_exit"
+            fi
             for name in . sidecars; do
                 directory="$system_sidecar_root"
                 if [ "$name" != . ]; then directory="$directory/$name"; fi

@@ -1,3 +1,4 @@
+import { LAYER } from '@/constants/layers'
 import type { RefKind } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
@@ -11,7 +12,7 @@ export const COMMIT_ROW_SELECT_ATTRIBUTE = 'data-commit-row-select'
 
 export const GRAPH_REF_MENU_GEOMETRY = {
   width: 360,
-  layer: 900,
+  layer: LAYER.menu,
   margin: 12,
   gap: 4,
   chromeHeight: 30,

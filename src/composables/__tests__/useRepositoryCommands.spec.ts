@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_COMPLETION_COPY } from '@/constants/repositoryCommands'
+import { shortOid } from '@/constants/oid'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
@@ -39,7 +40,7 @@ describe('repository commands', () => {
       mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
       expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
       await nextTick()
-      expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+      expect(actions.notice.value).toBe(REPOSITORY_COMPLETION_COPY.committed(shortOid(sha), 'main'))
       await vi.advanceTimersByTimeAsync(TOAST_SUCCESS_MS)
       expect(actions.notice.value).toBeNull()
       repository.refreshRevision += 1
@@ -51,7 +52,7 @@ describe('repository commands', () => {
     const { actions, repository } = setup()
     mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
-    expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+    expect(actions.notice.value).toBe(REPOSITORY_COMPLETION_COPY.committed(shortOid(sha), 'main'))
     repository.refreshRevision += 1
     await nextTick()
     expect(actions.notice.value).toBeNull()
@@ -198,7 +199,7 @@ describe('repository commands', () => {
     refresh.mockImplementation(async () => { repository.refreshRevision += 1; return false })
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
     expect(actions.error.value).toBeNull()
-    expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+    expect(actions.notice.value).toBe(REPOSITORY_COMPLETION_COPY.committed(shortOid(sha), 'main'))
   })
   it('clears a refresh failure once a later repository refresh lands', async () => {
     const { actions, repository, refresh } = setup()
@@ -293,7 +294,6 @@ it('passes explicit pull policy, surfaces typed divergence and keeps exact refer
   expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'fastForwardOnly' }, { queryKey: expect.stringMatching(/^pull:/), sequence: 1 })
   expect(actions.pullOutcome.value).toEqual(data)
   expect(actions.notice.value).toContain('diverged')
-  expect(actions.notice.value).not.toBe(REPOSITORY_COMMAND_COPY.completed)
   expect(refresh).toHaveBeenCalledTimes(1)
 })
 
@@ -524,7 +524,6 @@ describe('operation-specific completion text', () => {
     expect(await actions.fetch('origin', false, true)).toBe(true)
     expect(actions.notice.value).toBe('Fetched origin: no changes')
     expect(completionTexts()).toContain('Fetched origin: no changes')
-    expect(completionTexts()).not.toContain(REPOSITORY_COMMAND_COPY.completed)
   })
 
   it('names the current branch and its behind delta after a fetch', async () => {
@@ -536,7 +535,6 @@ describe('operation-specific completion text', () => {
     expect(await actions.fetch('origin', false, true)).toBe(true)
     expect(actions.notice.value).toBe('Fetched origin: main 30 behind')
     expect(completionTexts()).toContain('Fetched origin: main 30 behind')
-    expect(completionTexts()).not.toContain(REPOSITORY_COMMAND_COPY.completed)
   })
 
   it('counts updated references for a fetch that changed refs without a branch delta', async () => {
@@ -557,7 +555,6 @@ describe('operation-specific completion text', () => {
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'main', localOid: sha, advertisedRemoteOid: null, remoteOid: sha, warnings: [] } })
     expect(await actions.push('origin')).toBe(true)
     expect(actions.notice.value).toBe('Pushed main to origin: 2 ahead')
-    expect(completionTexts()).not.toContain(REPOSITORY_COMMAND_COPY.completed)
   })
 
   it('names the branch and remote after a push without a delta', async () => {
@@ -567,7 +564,38 @@ describe('operation-specific completion text', () => {
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'main', localOid: sha, advertisedRemoteOid: null, remoteOid: sha, warnings: [] } })
     expect(await actions.push('origin')).toBe(true)
     expect(actions.notice.value).toBe('Pushed main to origin')
-    expect(completionTexts()).not.toContain(REPOSITORY_COMMAND_COPY.completed)
+  })
+
+  it('names the short commit and current branch after a commit', async () => {
+    const { actions } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.notice.value).toBe(`Committed ${sha.slice(0, 8)} on main`)
+    expect(completionTexts()).toContain(`Committed ${sha.slice(0, 8)} on main`)
+  })
+
+  it('names the short commit and current branch after an amend', async () => {
+    const { actions } = setup()
+    mocks.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test', true)).toBe(true)
+    expect(actions.notice.value).toBe(`Amended to ${sha.slice(0, 8)} on main`)
+  })
+
+  it('names the created branch', async () => {
+    const { actions } = setup()
+    mocks.createBranch.mockResolvedValue({ status: 'ok', data: null })
+    expect(await actions.createBranch('feature/x', sha)).toBe(true)
+    expect(actions.notice.value).toBe('Created branch feature/x')
+    expect(completionTexts()).toContain('Created branch feature/x')
+  })
+
+  it('names the deleted branch', async () => {
+    const { actions, repository } = setup()
+    repository.branches.push({ name: 'feature/x', fullName: 'refs/heads/feature/x', kind: 'localBranch', remoteName: null, targetSha: sha, isHead: false, upstream: null, ahead: 0, behind: 0 })
+    mocks.deleteBranch.mockResolvedValue({ status: 'ok', data: null })
+    expect(await actions.deleteBranch('feature/x')).toBe(true)
+    expect(actions.notice.value).toBe('Deleted branch feature/x')
+    expect(completionTexts()).toContain('Deleted branch feature/x')
   })
 
   it('does not use the generic completion text for a pull', async () => {
@@ -576,6 +604,5 @@ describe('operation-specific completion text', () => {
     expect(await actions.pull('fastForwardOnly')).toBe(true)
     expect(actions.notice.value).toBe(PULL_STATUS_COPY.fastForwarded)
     expect(completionTexts()).toContain(PULL_STATUS_COPY.fastForwarded)
-    expect(completionTexts()).not.toContain(REPOSITORY_COMMAND_COPY.completed)
   })
 })

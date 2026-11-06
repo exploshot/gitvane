@@ -28,8 +28,13 @@ function keys(value: Record<string, unknown>, expected: string[]): boolean {
 function counter(value: unknown): value is string {
   return typeof value === 'string' && DECIMAL.test(value) && BigInt(value) <= MAX_U64
 }
+function stagingJob(value: unknown): boolean {
+  return record(value) && keys(value, ['queryKey', 'sequence']) && typeof value.queryKey === 'string'
+    && value.queryKey.length > 0 && Number.isSafeInteger(value.sequence)
+}
 function catalog(value: unknown): boolean {
-  if (!record(value) || !keys(value, ['schemaVersion', 'sessionId', 'incarnation', 'daemonVersion', 'repositories', 'resourceBundleStatus'])
+  if (!record(value) || !keys(value, ['schemaVersion', 'sessionId', 'incarnation', 'daemonVersion', 'repositories', 'resourceBundleStatus', 'resourceStagingJob'])
+    || !stagingJob(value.resourceStagingJob)
     || value.schemaVersion !== 1 || typeof value.sessionId !== 'string' || !IDENTIFIER.test(value.sessionId)
     || typeof value.incarnation !== 'string' || !IDENTIFIER.test(value.incarnation)
     || typeof value.daemonVersion !== 'string' || !isRemoteProtocolText(value.daemonVersion)

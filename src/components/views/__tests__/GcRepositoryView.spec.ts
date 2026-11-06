@@ -622,7 +622,7 @@ describe('GcRepositoryView', () => {
     const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
     commands.connect.mockResolvedValue({ status: 'ok', data: {
       schemaVersion: 1, sessionId: nextSession, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', repositories: [{ endpoint: nextEndpoint,
+      resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{ endpoint: nextEndpoint,
         grantId: 'grant_12345678901', label: 'gitvane', repositoryPath: '/home/ada/project' }],
     } })
     await failures[0]?.action?.run()

@@ -25,7 +25,7 @@ function event(sequence = '9007199254740993') {
 function reconnectCatalog() {
   const nextSession = 'session_b_1234567'
   return { schemaVersion: 1, sessionId: nextSession, incarnation: 'incarnation_67890',
-    daemonVersion: 'daemon-1', resourceBundleStatus: 'available', repositories: [{
+    daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{
       endpoint: `remote://${nextSession.length}-${nextSession}-incarnation_67890/${GRANT}`,
       grantId: GRANT, label: 'gitvane', repositoryPath: '/home/ada/project',
     }] }

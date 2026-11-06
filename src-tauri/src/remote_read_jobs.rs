@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
+use shared_types::remote_connect::RESOURCE_STAGING_FIRST_SEQUENCE;
 use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, JobProgress,
 };
@@ -14,7 +15,6 @@ pub(super) const READ_JOB_CAPACITY: usize = 128;
 pub(super) const READ_SEQUENCE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
-const FIRST_STAGING_SEQUENCE: u32 = 1;
 const QUERY_KEY_BYTES: usize = 256;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -194,7 +194,7 @@ impl ReadJobs {
     pub(super) fn next_staging_job(&self, query_key: &str) -> Result<JobId> {
         let sequence = match self.sequences.get(query_key) {
             Some(watermark) => watermark.checked_add(1).ok_or_else(|| invalid(EXHAUSTED))?,
-            None => FIRST_STAGING_SEQUENCE,
+            None => RESOURCE_STAGING_FIRST_SEQUENCE,
         };
         Ok(JobId { query_key: query_key.to_owned(), sequence })
     }

@@ -364,8 +364,7 @@ async fn connect_returns_before_staging_completes_and_a_run_waits_for_it() {
 }
 
 fn staging_job(catalog: &shared_types::remote_connect::RemoteConnectionCatalog) -> JobId {
-    let key = (catalog.session_id().as_str().to_owned(), catalog.incarnation().as_str().to_owned());
-    JobId { query_key: crate::remote_connections::staging_query_key(&key), sequence: 1 }
+    catalog.resource_staging_job().clone()
 }
 
 fn staging_phase(

@@ -4,9 +4,8 @@ import type { RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, R
 // see NGG-244
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
 export const REMOTE_REPOSITORY_LISTENER_TASK_KEY = 'remote-repository-listener'
+export const REMOTE_RESOURCE_STAGING_CANCEL_REASON = 'requestedByUser' as const
 export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 3
-export const REMOTE_RESOURCE_STAGING_JOB_PREFIX = 'remote-resource-staging'
-export const REMOTE_RESOURCE_STAGING_FIRST_SEQUENCE = 1
 // see NGG-244
 export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1
 export const REMOTE_CONNECT_LIMITS = {
@@ -281,6 +280,8 @@ export const REMOTE_CONNECT_COPY = {
   registrationFailed: 'Could not prepare this window for a remote connection.',
   connectFailed: 'Could not connect to the remote host.',
   stagingResources: 'Staging GitVane on the remote host',
+  stagingUntracked: 'Could not follow the remote staging progress.',
+  stagingCancelFailed: 'Could not cancel the remote staging.',
   catalogEmpty: 'No repositories were found. Enter a repository path below and connect again.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
   // see NGG-273
@@ -381,9 +382,7 @@ export function remoteConnectFailureMessage(code: string): string {
 }
 
 const MILLIS_PER_SECOND = 1000
-
 type RemoteConnectFailurePhaseKey = NonNullable<RemoteConnectFailure['phase']>
-
 // see NGG-2227
 export const REMOTE_CONNECT_PHASE_COPY: Record<RemoteConnectFailurePhaseKey, string> = {
   capability: 'probe',
@@ -395,12 +394,10 @@ export const REMOTE_CONNECT_PHASE_COPY: Record<RemoteConnectFailurePhaseKey, str
   catalog: 'catalog',
   shutdown: 'shutdown',
 }
-
 export const REMOTE_CONNECT_DURATION_COPY = (milliseconds: number): string =>
   milliseconds < MILLIS_PER_SECOND
     ? `${milliseconds} ms`
     : `${Math.round(milliseconds / MILLIS_PER_SECOND)} s`
-
 export const REMOTE_CONNECT_DIAGNOSTIC_COPY = {
   timedOut: (host: string, phase: string, elapsed: string): string =>
     `Connecting to ${host} timed out during the ${phase} phase after ${elapsed}.`,
@@ -434,7 +431,6 @@ export function remoteConnectFailureDetails(failure: RemoteConnectFailure): stri
     ? REMOTE_CONNECT_DIAGNOSTIC_COPY.timedOut(failure.host, phase, elapsed)
     : REMOTE_CONNECT_DIAGNOSTIC_COPY.failedAt(message, failure.host, phase, elapsed)
 }
-
 export function remoteConnectFailureCleanupDetail(failure: RemoteConnectFailure): string | null {
   if (failure.cleanupCode === null && failure.stagingPath === null) return null
   const cleanup = failure.cleanupCode === null

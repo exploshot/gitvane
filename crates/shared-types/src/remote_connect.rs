@@ -6,7 +6,7 @@ use crate::remote_protocol::{
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, ServerWelcome,
 };
-use crate::{RepositoryEndpoint, parse_repository_endpoint};
+use crate::{JobId, RepositoryEndpoint, parse_repository_endpoint};
 use serde::{Deserialize, Serialize};
 use shared_errors::RemoteConnectError as Error;
 use shared_errors::SshDirectoryError;
@@ -23,6 +23,12 @@ const PATH_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES;
 const SINGLE_REPOSITORY: usize = 1;
 pub const SSH_CONFIG_SCHEMA_VERSION: u16 = 1;
 pub const MAX_SSH_CONFIG_HOSTS: usize = 512;
+const RESOURCE_STAGING_QUERY_PREFIX: &str = "remote-resource-staging";
+pub const RESOURCE_STAGING_FIRST_SEQUENCE: u32 = 1;
+
+pub fn resource_staging_query_key(session_id: &str, incarnation: &str) -> String {
+    format!("{RESOURCE_STAGING_QUERY_PREFIX}:{session_id}:{incarnation}")
+}
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -167,6 +173,7 @@ pub struct RemoteConnectionCatalog {
     daemon_version: ProtocolText,
     repositories: Vec<RemoteRepositoryBinding>,
     resource_bundle_status: ResourceBundleStatus,
+    resource_staging_job: JobId,
 }
 impl RemoteConnectionCatalog {
     pub fn from_authenticated(
@@ -206,6 +213,13 @@ impl RemoteConnectionCatalog {
                 repository_path: repository.repository_path.clone(),
             });
         }
+        let resource_staging_job = JobId {
+            query_key: resource_staging_query_key(
+                catalog.session_id.as_str(),
+                catalog.incarnation.as_str(),
+            ),
+            sequence: RESOURCE_STAGING_FIRST_SEQUENCE,
+        };
         Ok(Self {
             schema_version: REMOTE_CONNECT_SCHEMA_VERSION,
             session_id: catalog.session_id.clone(),
@@ -213,6 +227,7 @@ impl RemoteConnectionCatalog {
             daemon_version: welcome.daemon_version.clone(),
             repositories,
             resource_bundle_status: ResourceBundleStatus::Unknown,
+            resource_staging_job,
         })
     }
     pub fn with_resource_bundle_status(mut self, status: ResourceBundleStatus) -> Self {
@@ -221,6 +236,9 @@ impl RemoteConnectionCatalog {
     }
     pub fn resource_bundle_status(&self) -> ResourceBundleStatus {
         self.resource_bundle_status
+    }
+    pub fn resource_staging_job(&self) -> &JobId {
+        &self.resource_staging_job
     }
     pub fn session_id(&self) -> &RemoteSessionId {
         &self.session_id

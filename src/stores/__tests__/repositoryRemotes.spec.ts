@@ -18,7 +18,7 @@ const commands = vi.hoisted(() => ({
   listRemotes: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(),
   getRepositoryStatus: vi.fn(), getCommitIndexStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   loadRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(), replaceRecentRepositories: vi.fn(),
-  registerWindow: vi.fn(), connect: vi.fn(),
+  registerWindow: vi.fn(), connect: vi.fn(), getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -45,6 +45,7 @@ beforeEach(() => {
   commands.listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
   commands.replaceRecentRepositories.mockResolvedValue({ status: 'ok', data: null })
   commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+  commands.getJobProgress.mockResolvedValue({ status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } })
 })
 
 describe('repository remote entries', () => {
@@ -127,7 +128,7 @@ describe('repository remote entries', () => {
     commands.listRemotes.mockResolvedValueOnce({ status: 'error', error: failure })
       .mockResolvedValueOnce({ status: 'ok', data: [origin] })
     commands.connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint, grantId: 'grant_12345678901', label: draft.label, repositoryPath: draft.path }] } })
     const dashboard = useDashboardRepositoriesStore()
     const repository = useRepositoryStore()

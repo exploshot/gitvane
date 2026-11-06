@@ -1,8 +1,8 @@
 use crate::remote_connections::{
-    self, HeadlessRemoteConnection, RemoteCloneFailure, RemoteWorkerFailure,
+    self, HeadlessRemoteConnection, RemoteCloneFailure, RemoteTransportConfig, RemoteWorkerFailure,
 };
 use crate::remote_consent::DeploymentConsentService;
-use providers_remote::{SshConnectConfig, TransportLimits};
+use providers_remote::TransportLimits;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -601,23 +601,19 @@ async fn connect(
         )
         .with_rejected_artifacts(rejected_artifacts.clone()),
     );
-    let config = SshConnectConfig {
-        ssh_binary: remote_connections::discover_ssh_binary()?,
+    let config = RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()
             .map_err(|error| Error::RemoteConnection { message: error.to_string() })?,
         artifacts,
         rejected_artifacts,
+        resource_dir: connection.resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent,
     };
-    remote_connections::connect_headless_with_resources(
-        config,
-        connection.intent,
-        connection.resource_dir,
-    )
-    .await
-    .map_err(connection_failure)
+    remote_connections::connect_headless_staged(&config, connection.intent)
+        .await
+        .map_err(connection_failure)
 }
 
 pub fn clone_failure(error: RemoteCloneFailure) -> Error {

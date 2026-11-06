@@ -9,7 +9,7 @@ import GcSelect from '@/components/molecules/GcSelect.vue'
 import { menuItem } from '@/constants/contextMenu'
 import { LAYER } from '@/constants/layers'
 import { MODAL_LAYER } from '@/constants/modal'
-import { SELECT_GEOMETRY } from '@/constants/select'
+import { SELECT_GEOMETRY, SELECT_UI_SUFFIX } from '@/constants/select'
 import { chooseOption, selectOptions, selectPopup } from '@/tests/selectControl'
 
 enableAutoUnmount(afterEach)
@@ -317,5 +317,57 @@ describe('GcListbox scrolling', () => {
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
     }
+  })
+
+  it('puts data-ui on the native select, the themed trigger and the popup', async () => {
+    const wrapper = mountSelect({ 'data-ui': 'fixture.select' })
+    const trigger = wrapper.get('[role="combobox"]')
+    expect(wrapper.get('select').attributes('data-ui')).toBe('fixture.select')
+    expect(trigger.attributes('data-ui')).toBe(`fixture.select${SELECT_UI_SUFFIX.trigger}`)
+    expect(document.body.querySelectorAll('[data-ui="fixture.select"]')).toHaveLength(1)
+    await trigger.trigger('click')
+    await nextTick()
+    const popups = document.body.querySelectorAll(`[data-ui="fixture.select${SELECT_UI_SUFFIX.popup}"]`)
+    expect(popups).toHaveLength(1)
+    expect(popups[0]?.querySelectorAll('[role="option"]')).toHaveLength(options.length)
+  })
+
+  it('adds no data-ui to the trigger or popup when none is given', async () => {
+    const wrapper = mountSelect()
+    await wrapper.get('[role="combobox"]').trigger('click')
+    await nextTick()
+    expect(selectPopup()).not.toBeNull()
+    expect(wrapper.get('[role="combobox"]').attributes('data-ui')).toBeUndefined()
+    expect(selectPopup()?.getAttribute('data-ui')).toBeNull()
+  })
+
+  it('renders no empty popup name when neither label nor aria-label is given', async () => {
+    const wrapper = mountSelect({ label: undefined })
+    await wrapper.get('[role="combobox"]').trigger('click')
+    await nextTick()
+    const popup = selectPopup()
+    expect(popup).not.toBeNull()
+    expect(popup?.hasAttribute('aria-labelledby')).toBe(false)
+    expect(popup?.querySelectorAll('.sr-only')).toHaveLength(0)
+  })
+
+  it('names the popup from the label when one is given', async () => {
+    const wrapper = mountSelect()
+    await wrapper.get('[role="combobox"]').trigger('click')
+    await nextTick()
+    const popup = selectPopup()
+    const labelledBy = popup?.getAttribute('aria-labelledby')
+    expect(labelledBy).toBeTruthy()
+    expect(popup?.querySelector(`#${CSS.escape(labelledBy ?? '')}`)?.textContent).toBe('Pick')
+  })
+
+  it('collects slot choices once per render, not once per consumer', async () => {
+    const slot = vi.fn(() => [h('option', { value: 'a' }, 'Aye'), h('option', { value: 'b' }, 'Bee')])
+    const wrapper = mount(GcSelect, { props: { modelValue: 'b', label: 'Slot' }, slots: { default: slot }, attachTo: document.body })
+    expect(slot).toHaveBeenCalledTimes(1)
+    await wrapper.get('[role="combobox"]').trigger('click')
+    await nextTick()
+    expect(selectOptions()).toHaveLength(2)
+    expect(slot.mock.calls.length).toBeLessThanOrEqual(2)
   })
 })

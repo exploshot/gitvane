@@ -10,6 +10,21 @@ pub enum RemoteConnectPhase {
     Shutdown,
 }
 
+impl std::fmt::Display for RemoteConnectPhase {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Capability => "capability",
+            Self::Upload => "upload",
+            Self::Preparation => "preparation",
+            Self::Launch => "launch",
+            Self::Tunnel => "tunnel",
+            Self::Authentication => "authentication",
+            Self::Catalog => "catalog",
+            Self::Shutdown => "shutdown",
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteConnectDiagnostics {
     pub host: String,
@@ -29,7 +44,7 @@ pub enum RemoteConnectError {
     AppArmorProfileUnavailable { profile: &'static str },
     #[error("remote packaged resource {path} is missing or untrusted")]
     ResourceDirectoryUnavailable { path: &'static str },
-    #[error("resource staging on {host} failed in the {phase:?} phase: {source}")]
+    #[error("resource staging on {host} failed in the {phase} phase: {source}")]
     ResourceStagingFailed {
         host: String,
         phase: RemoteConnectPhase,
@@ -64,23 +79,23 @@ pub enum RemoteConnectError {
     InvalidCatalog,
     #[error("remote event does not belong to the registered endpoint")]
     InvalidEvent,
-    #[error("remote connection {phase:?} operation {operation} failed: {source}")]
+    #[error("remote connection {phase} operation {operation} failed: {source}")]
     Io { phase: RemoteConnectPhase, operation: &'static str, source: std::io::Error },
-    #[error("remote connection {phase:?} exceeded its deadline")]
+    #[error("remote connection {phase} exceeded its deadline")]
     Timeout { phase: RemoteConnectPhase },
-    #[error("remote connection {phase:?} output exceeded its byte limit")]
+    #[error("remote connection {phase} output exceeded its byte limit")]
     OutputTooLarge { phase: RemoteConnectPhase },
-    #[error("remote connection {phase:?} process exited with status {code:?}")]
+    #[error("remote connection {phase} process exited with status {code:?}")]
     Exited { phase: RemoteConnectPhase, code: Option<i32> },
     #[error("remote launcher exited")]
     LauncherExited,
-    #[error("remote host key changed during {phase:?}")]
+    #[error("remote host key changed during {phase}")]
     HostKeyChanged { phase: RemoteConnectPhase },
-    #[error("remote host key could not be verified during {phase:?}")]
+    #[error("remote host key could not be verified during {phase}")]
     HostKeyUnverified { phase: RemoteConnectPhase },
-    #[error("remote SSH authentication was refused during {phase:?}")]
+    #[error("remote SSH authentication was refused during {phase}")]
     AuthenticationRefused { phase: RemoteConnectPhase },
-    #[error("remote host was unreachable during {phase:?}")]
+    #[error("remote host was unreachable during {phase}")]
     HostUnreachable { phase: RemoteConnectPhase },
     #[error("remote connection was cancelled")]
     Cancelled,
@@ -145,7 +160,28 @@ impl RemoteConnectError {
             Self::StagingCleanup { source, .. } => source.phase(),
             Self::CleanupFailed { primary, .. } => primary.phase(),
             Self::Diagnosed { source, .. } => source.phase(),
-            _ => RemoteConnectPhase::Upload,
+            Self::InvalidIntent { .. }
+            | Self::InputTooLarge
+            | Self::UnsupportedHost
+            | Self::AppArmorProfileUnavailable { .. }
+            | Self::ResourceDirectoryUnavailable { .. }
+            | Self::ConsentMissing
+            | Self::ConsentArtifactUnapproved
+            | Self::ConsentUnreadable
+            | Self::ResourceBundleUnavailable
+            | Self::ResourceBundleFailedVerification
+            | Self::InvalidSshPort { .. }
+            | Self::Artifact(_)
+            | Self::Preparation(_)
+            | Self::Tunnel(_)
+            | Self::Protocol(_)
+            | Self::VersionMismatch
+            | Self::InvalidCatalog
+            | Self::InvalidEvent
+            | Self::LauncherExited
+            | Self::Cancelled
+            | Self::SupervisorStopped
+            | Self::CleanupRetentionLimitReached => RemoteConnectPhase::Upload,
         }
     }
 

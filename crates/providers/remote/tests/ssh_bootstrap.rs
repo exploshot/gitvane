@@ -38,7 +38,6 @@ const SYSTEM_SIDECARS: &str = "trusted-resources/sidecars";
 const PACKAGE_ROOT: &str = "trusted-resources";
 const RESOURCE_CHECK_MARKERS: [&str; 2] = ["GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE", "aa-exec"];
 const OWNED_LAUNCH: &str = "--serve-owned";
-const PACKAGE_DIRECTORY: &str = "/usr/lib/GitVane";
 const UPLOAD_SCRIPT_HEADER: &str = "probe_only=0";
 const PROBE_SCRIPT_HEADER: &str = "probe_only=1";
 const BUNDLE_FILE_COUNT: usize = 6;
@@ -892,7 +891,7 @@ async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete()
     assert!(fixture.runtime().join("token").exists());
 }
 
-async fn stage_directly(fixture: &Fixture, resources: &Path) -> Result<String, RemoteConnectError> {
+async fn stage_directly(fixture: &Fixture, resources: &Path) -> Result<(), RemoteConnectError> {
     let bundle = VerifiedResourceBundle::open(resources, resource_target()).unwrap();
     let consent = resource_token(fixture, &bundle);
     let capabilities = discover_ssh_host(&fixture.config, &consent).await.unwrap();
@@ -920,14 +919,12 @@ async fn second_staging_with_matching_digests_uploads_nothing() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
-    let first = stage_directly(&fixture, &resources).await.unwrap();
+    stage_directly(&fixture, &resources).await.unwrap();
     assert_eq!(script_count(&fixture, UPLOAD_SCRIPT_HEADER), BUNDLE_FILE_COUNT);
     assert_eq!(script_count(&fixture, PROBE_SCRIPT_HEADER), BUNDLE_FILE_COUNT);
-    let second = stage_directly(&fixture, &resources).await.unwrap();
-    assert_eq!(second, first);
+    stage_directly(&fixture, &resources).await.unwrap();
     assert_eq!(script_count(&fixture, UPLOAD_SCRIPT_HEADER), BUNDLE_FILE_COUNT);
     assert_eq!(script_count(&fixture, PROBE_SCRIPT_HEADER), 2 * BUNDLE_FILE_COUNT);
-    assert_eq!(Path::new(&second), installed_resources(&fixture));
     assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
 }
 
@@ -936,8 +933,7 @@ async fn installed_package_wins_over_the_staged_directory() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     provision_system_sidecars(&fixture, &resources);
-    let directory = stage_directly(&fixture, &resources).await.unwrap();
-    assert_eq!(directory, PACKAGE_DIRECTORY);
+    stage_directly(&fixture, &resources).await.unwrap();
     assert_eq!(script_count(&fixture, UPLOAD_SCRIPT_HEADER), GUEST_IMAGE_FILE_COUNT);
     assert!(!installed_resources(&fixture).join("sidecars").exists());
     assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);

@@ -28,7 +28,7 @@ vi.mock('@/stores/openRepository', () => ({
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), listSshConfigHosts: vi.fn(),
   listRemoteDirectory: vi.fn(), prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
-  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
+  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(), getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const navigationMock = vi.hoisted(() => ({ openPath: vi.fn() }))
@@ -107,6 +107,7 @@ beforeEach(() => {
   openRepositoryMock.mockReset()
   vi.resetAllMocks()
   navigationMock.openPath.mockResolvedValue(undefined)
+  commands.getJobProgress.mockResolvedValue({ status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } })
   commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
   commands.listRemoteDirectory.mockResolvedValue({ status: 'error', error: { code: 'remote_directory', message: 'not fixtured in this suite' } })
 })
@@ -448,7 +449,7 @@ describe('clone modal remote connect handoff', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
         repositories: [{ endpoint: CONNECT_ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })

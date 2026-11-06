@@ -18,7 +18,7 @@ EXPECTED_MODULES = {
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 58),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 103),
+    'crates/workspace-runtime': ('workspace-runtime', 104),
     'crates/cli': ('cli', 91),
 }
 EXPECTED_MIGRATION_DIRECTORIES = 129

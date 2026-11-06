@@ -29,7 +29,7 @@ struct RowCount {
 }
 
 fn entry(path: &str, opened_at: i64) -> RecentRepositoryEntry {
-    RecentRepositoryEntry { path: path.to_string(), opened_at, availability: None }
+    RecentRepositoryEntry { path: path.to_string(), opened_at, availability: None, remote: None }
 }
 
 #[test]

@@ -242,6 +242,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable } => "agent_run_account_credential_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => "agent_run_subscription_refresh_failed", Credential,
     Error::AgentRun { reason: AgentRunError::LimitAttemptsExhausted { .. } } => "agent_run_limit_attempts_exhausted", Refused,
+    Error::AgentRun { reason: AgentRunError::PoolBindingCapExceeded { .. } } => "agent_run_pool_binding_cap_exceeded", Refused,
     Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => "agent_run_isolation_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::FilteredWorktreeUnavailable { .. } } => "agent_run_filtered_worktree_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } } => "agent_run_session_unavailable", NotFound,

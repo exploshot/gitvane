@@ -2198,6 +2198,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_limit_attempts_exhausted", IpcErrorCode::AgentRunLimitAttemptsExhausted),
         ("agent_run_pool_cooling", IpcErrorCode::AgentRunPoolCooling),
         ("agent_run_pool_no_accounts", IpcErrorCode::AgentRunPoolNoAccounts),
+        ("agent_run_pool_binding_cap_exceeded", IpcErrorCode::AgentRunPoolBindingCapExceeded),
         ("agent_run_isolation_unavailable", IpcErrorCode::AgentRunIsolationUnavailable),
         (
             "agent_run_filtered_worktree_unavailable",

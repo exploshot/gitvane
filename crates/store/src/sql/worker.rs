@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "test-support")]
 use diesel::connection::InstrumentationEvent;
@@ -102,6 +102,10 @@ use crate::sql::types::{
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
     StoredProviderKind, StoredStackStepState,
 };
+use crate::sql::writer_lock::{
+    ProfileLock, acquire_writer_lock_until, register_peer_presence, require_no_live_peers,
+    writer_lock_deadline,
+};
 use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
 use writer_batch::{WriterJob, WriterQueue, batched_job};
 
@@ -184,6 +188,8 @@ struct PoolLifecycle {
     completion_sequence: AtomicU64,
     #[cfg(feature = "test-support")]
     grouped_writer_transactions: AtomicU64,
+    #[cfg(feature = "test-support")]
+    writer_lock_acquisitions: AtomicU64,
 }
 
 impl PoolLifecycle {
@@ -197,7 +203,14 @@ impl PoolLifecycle {
             completion_sequence: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             grouped_writer_transactions: AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
+            writer_lock_acquisitions: AtomicU64::new(0),
         }
+    }
+
+    fn record_writer_lock_acquisition(&self) {
+        #[cfg(feature = "test-support")]
+        self.writer_lock_acquisitions.fetch_add(1, Ordering::SeqCst);
     }
 
     fn record_grouped_writer_transaction(&self) {
@@ -311,12 +324,31 @@ impl ReaderState {
 struct WorkerState {
     connection: Option<SqliteConnection>,
     gui_owner_lock: Option<GuiOwnerLock>,
+    peer_presence: Option<ProfileLock>,
     path: PathBuf,
     closed: bool,
     lifecycle: Arc<PoolLifecycle>,
+    writer_lock_deadline: Instant,
 }
 
 impl WorkerState {
+    fn begin_job(&mut self, dispatched_at: Instant) {
+        self.writer_lock_deadline = writer_lock_deadline(dispatched_at);
+    }
+
+    fn acquire_writer_lock(&self) -> Result<ProfileLock> {
+        let lock = acquire_writer_lock_until(&self.path, self.writer_lock_deadline)?;
+        self.lifecycle.record_writer_lock_acquisition();
+        Ok(lock)
+    }
+
+    fn locked<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let lock = self.acquire_writer_lock()?;
+        let outcome = work(self);
+        drop(lock);
+        outcome
+    }
+
     fn connection(&mut self) -> Result<&mut SqliteConnection> {
         if self.closed {
             return Err(sql_failure(
@@ -352,6 +384,7 @@ impl WorkerState {
         self.connection = None;
         self.closed = true;
         self.gui_owner_lock = None;
+        self.peer_presence = None;
         match quiescence.poisoned {
             Some(poisoned) => Err(poisoned),
             None => flushed,
@@ -902,7 +935,21 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
         ));
     }
     let path = state.path.clone();
-    with_migration_lock(&path, || restore_database_locked(state, source))
+    with_migration_lock(&path, || {
+        let peers = require_no_live_peers(&path).map_err(live_peer_restore_refusal)?;
+        let writer = state.acquire_writer_lock()?;
+        let restored = restore_database_locked(state, source);
+        drop(writer);
+        drop(peers);
+        restored
+    })
+}
+
+fn live_peer_restore_refusal(refusal: Error) -> Error {
+    match refusal {
+        Error::StoreBusy { table, .. } => Error::StoreBusy { operation: RESTORE_OPERATION, table },
+        other => other,
+    }
 }
 
 fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()> {
@@ -941,7 +988,7 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => true,
         Err(error) => return Err(error),
     };
-    let mut sql_store = start_store(connection, path, Some(gui_owner_lock))?;
+    let mut sql_store = start_store(connection, path, Some(gui_owner_lock), None)?;
     if deferred_recovery {
         sql_store.recovery_watcher = Some(start_recovery_watcher(&sql_store)?);
     }
@@ -977,12 +1024,14 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                         let (responder, response) = std::sync::mpsc::sync_channel(1);
                         let job: Job = Box::new(move |state| {
                             let result = if !job_stopped.load(Ordering::SeqCst) && !state.closed {
-                                recovery_timestamp()
-                                    .and_then(|swept_at| {
-                                        store::recover_interrupted_review_draft_submissions(
-                                            state.connection()?,
-                                            swept_at,
-                                        )
+                                state
+                                    .locked(|state| {
+                                        recovery_timestamp().and_then(|swept_at| {
+                                            store::recover_interrupted_review_draft_submissions(
+                                                state.connection()?,
+                                                swept_at,
+                                            )
+                                        })
                                     })
                                     .map(|_| true)
                             } else {
@@ -992,7 +1041,7 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                             drop(lock);
                         });
                         match writer_lanes
-                            .push(WriterLane::Interactive as usize, WriterJob::Exclusive(job))
+                            .push(WriterLane::Interactive as usize, WriterJob::exclusive(job))
                         {
                             Ok(()) => {}
                             Err(LaneRefusal::Saturated { .. }) => {
@@ -1054,11 +1103,11 @@ fn open_peer_sql_store_with_mode(
     create_private_directory(app_data_dir)?;
     crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
-    let connection = with_migration_lock_mode(&path, lock_mode, || {
+    let (connection, peer_presence) = with_migration_lock_mode(&path, lock_mode, || {
         match std::fs::symlink_metadata(&path) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return create_peer_database(&path);
+                return Ok((create_peer_database(&path)?, register_peer_presence(&path)?));
             }
             Err(error) => {
                 return Err(sql_err(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT)(error));
@@ -1070,9 +1119,9 @@ fn open_peer_sql_store_with_mode(
         apply_peer_migrations(&mut connection)?;
         restrict_sidecars(&path)?;
         ensure_peer_durable_ready(&mut connection, &path)?;
-        Ok(connection)
+        Ok((connection, register_peer_presence(&path)?))
     })?;
-    start_store(connection, path, None)
+    start_store(connection, path, None, Some(peer_presence))
 }
 
 fn ensure_peer_durable_ready(connection: &mut SqliteConnection, path: &Path) -> Result<()> {
@@ -1144,6 +1193,7 @@ fn start_store(
     connection: SqliteConnection,
     path: PathBuf,
     gui_owner_lock: Option<GuiOwnerLock>,
+    peer_presence: Option<ProfileLock>,
 ) -> Result<SqlStore> {
     let writer_lanes =
         Arc::new(LaneQueue::new([SQL_WORKER_QUEUE_CAPACITY, SQL_MAINTENANCE_QUEUE_CAPACITY]));
@@ -1157,9 +1207,11 @@ fn start_store(
         WorkerState {
             connection: Some(connection),
             gui_owner_lock,
+            peer_presence,
             path: path.clone(),
             closed: false,
             lifecycle: Arc::clone(&lifecycle),
+            writer_lock_deadline: writer_lock_deadline(Instant::now()),
         },
     )?;
     let readers = spawn_readers(&read_lane, &path, peer, &lifecycle)?;
@@ -1291,7 +1343,9 @@ impl GuiBusStore {
 
     pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
         self.store
-            .with_writer_state(move |state| bus::mailbox_mode(state.connection()?, &human_id))
+            .with_unlocked_writer_state(move |state| {
+                bus::mailbox_mode(state.connection()?, &human_id)
+            })
             .await
     }
 
@@ -1301,7 +1355,7 @@ impl GuiBusStore {
         run_id: String,
     ) -> Result<Vec<StoredBusMailbox>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::run_mailboxes(state.connection()?, &human_id, &run_id)
             })
             .await
@@ -1312,7 +1366,7 @@ impl GuiBusStore {
         run_id: String,
     ) -> Result<Vec<StoredBusMailboxRevision>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::run_mailbox_revisions(state.connection()?, &run_id)
             })
             .await
@@ -1344,7 +1398,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<(StoredBusDelivery, Option<String>)> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::read_bus_delivery(state.connection()?, &recipient_id, &delivery_id)
             })
             .await
@@ -1356,7 +1410,7 @@ impl GuiBusStore {
         message_id: String,
     ) -> Result<shared_types::agent_bus::BusMessage> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::sent_bus_message(state.connection()?, &sender_id, &message_id)
             })
             .await
@@ -1368,7 +1422,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<usize> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::bus_delivery_body_bytes(state.connection()?, &recipient_id, &delivery_id)
             })
             .await
@@ -1395,7 +1449,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::run_bus_page(
                     state.connection()?,
                     &run_id,
@@ -1416,7 +1470,7 @@ impl GuiBusStore {
         delivery_id: String,
     ) -> Result<String> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::run_inbox_delivery_recipient(
                     state.connection()?,
                     &run_id,
@@ -1430,7 +1484,7 @@ impl GuiBusStore {
 
     pub async fn current_session_run_id(&self, recipient_id: String) -> Result<Option<String>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::current_session_run_id(state.connection()?, &recipient_id)
             })
             .await
@@ -1508,7 +1562,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
             })
             .await
@@ -1521,7 +1575,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::gui_conversation_page(state.connection()?, &human_id, after_seq, limit)
             })
             .await
@@ -1533,7 +1587,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::gui_recent_conversation_page(state.connection()?, &human_id, limit)
             })
             .await
@@ -1541,7 +1595,7 @@ impl GuiBusStore {
 
     pub async fn pending_bus_delivery_sequences(&self, recipient_id: String) -> Result<Vec<i64>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::pending_bus_delivery_sequences(state.connection()?, &recipient_id)
             })
             .await
@@ -1555,7 +1609,7 @@ impl GuiBusStore {
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
         self.store
-            .with_writer_state(move |state| {
+            .with_unlocked_writer_state(move |state| {
                 bus::held_bus_page(state.connection()?, &human_id, &recipient_id, after_seq, limit)
             })
             .await
@@ -1852,6 +1906,11 @@ impl SqlStore {
     #[cfg(feature = "test-support")]
     pub fn grouped_writer_transactions(&self) -> u64 {
         self.lifecycle.grouped_writer_transactions.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn writer_lock_acquisitions(&self) -> u64 {
+        self.lifecycle.writer_lock_acquisitions.load(Ordering::SeqCst)
     }
 
     #[cfg(feature = "test-support")]
@@ -3189,7 +3248,7 @@ impl SqlStore {
     }
 
     pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {
-        self.with_writer_state(move |state| {
+        self.with_unlocked_writer_state(move |state| {
             checkpoint(state.connection()?)?;
             backup_to(&state.path, &destination)
         })
@@ -3198,7 +3257,7 @@ impl SqlStore {
 
     pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
         let cache = Arc::clone(&self.review_page_cache);
-        self.with_writer_state(move |state| {
+        self.with_unlocked_writer_state(move |state| {
             restore_database(state, &source)?;
             cache
                 .lock()
@@ -3240,7 +3299,7 @@ impl SqlStore {
         if let Some(watcher) = &self.recovery_watcher {
             watcher.stop();
         }
-        self.with_writer_state(WorkerState::close).await
+        self.with_unlocked_writer_state(WorkerState::close).await
     }
 
     pub fn review_draft_recovery_status(&self) -> Result<bool> {
@@ -3892,10 +3951,10 @@ impl SqlStore {
         let lane = WriterLane::Interactive;
         self.dispatch_write(
             lane,
-            WriterJob::Exclusive(Box::new(move |state| {
+            WriterJob::exclusive(Box::new(move |state| {
                 let outcome =
                     budget_log.measure(lane.job_kind(), std::any::type_name::<F>(), || {
-                        contain_job_panic(|| work(state.connection()?))
+                        contain_job_panic(|| state.locked(|state| work(state.connection()?)))
                     });
                 drop(responder.send(outcome));
             })),
@@ -3948,6 +4007,17 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
     {
+        self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), move |state| {
+            state.locked(work)
+        })
+        .await
+    }
+
+    async fn with_unlocked_writer_state<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
+    {
         self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), work).await
     }
 
@@ -3991,7 +4061,7 @@ impl SqlStore {
         let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_write(
             lane,
-            WriterJob::Exclusive(Box::new(move |state| {
+            WriterJob::exclusive(Box::new(move |state| {
                 let outcome = budget_log
                     .measure(lane.job_kind(), operation, || contain_job_panic(|| work(state)));
                 drop(responder.send(outcome));

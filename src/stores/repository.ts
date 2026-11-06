@@ -1021,7 +1021,7 @@ export const useRepositoryStore = defineStore('repository', {
           error: { code: 'validation', message: REPOSITORY_COMMAND_COPY.invalidInput } }), current)
     },
     async completeCommand(scope: TabId | null, path: string, revision: number, onStatusApplied: () => void,
-      isCurrent: () => boolean, publishNotice: boolean): Promise<RepositoryCommandCompletion> {
+      isCurrent: () => boolean, completionText: (() => string) | null): Promise<RepositoryCommandCompletion> {
       let attempt = 0
       let refreshed = false
       for (;;) {
@@ -1042,8 +1042,8 @@ export const useRepositoryStore = defineStore('repository', {
           severity: 'error', source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.refreshFailed })
         return REPOSITORY_COMMAND_COMPLETION.refreshFailed
       }
-      if (publishNotice) useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.completed(path),
-        severity: 'info', source: SHELL_COPY.repository, text: REPOSITORY_COMMAND_COPY.completed })
+      if (completionText !== null) useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.completed(path),
+        severity: 'info', source: SHELL_COPY.repository, text: completionText() })
       return REPOSITORY_COMMAND_COMPLETION.completed
     },
     async operateWorkdirFile(repoPath: string, path: string, action: 'open' | 'reveal', subject: string | null): Promise<IpcError | null> {

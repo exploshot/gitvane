@@ -1948,6 +1948,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::CleanupRetentionLimitReached => "CleanupRetentionLimitReached",
         ConnectError::CleanupFailed { .. } => "CleanupFailed",
         ConnectError::StagingCleanup { .. } => "StagingCleanup",
+        ConnectError::Diagnosed { .. } => "Diagnosed",
     }
 }
 
@@ -1982,6 +1983,15 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             FailureCode::ResourceDirectoryUnavailable,
         ),
         (ConnectError::ConsentMissing, IpcErrorCode::RemoteConnect, FailureCode::ConsentMissing),
+        (
+            ConnectError::ConsentMissing.diagnosed(shared_errors::RemoteConnectDiagnostics {
+                host: OUT_OF_SCOPE_HOST.to_owned(),
+                elapsed: WAIT,
+                budget: None,
+            }),
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ConsentMissing,
+        ),
         (
             ConnectError::ConsentArtifactUnapproved,
             IpcErrorCode::RemoteConnect,

@@ -111,7 +111,7 @@ fn remote_host_connect_forwards_the_parsed_resource_directory() {
         .next()
         .unwrap();
     let compact = connect.split_whitespace().collect::<String>();
-    assert!(compact.contains("connect_headless_with_resources(config,intent,args.resource_dir)"));
+    assert!(compact.contains("connect_headless_staged(&config,intent)"));
 }
 
 #[test]

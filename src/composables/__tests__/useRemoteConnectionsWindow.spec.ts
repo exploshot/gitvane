@@ -23,7 +23,7 @@ vi.mock('@/composables/useRemoteWorkerOutput', () => ({ useRemoteWorkerOutput: v
 
 const mocks = vi.hoisted(() => ({
   listen: vi.fn(), onFocusChanged: vi.fn(), unlisten: vi.fn(), registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(),
-  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
+  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(), getJobProgress: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
@@ -69,10 +69,11 @@ beforeEach(() => {
   mocks.connect.mockReset().mockResolvedValue({
     status: 'ok',
     data: {
-      schemaVersion: 1, sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      schemaVersion: 1, sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: ENDPOINT, grantId: GRANT, label: 'gitvane', repositoryPath: '/home/ada/project' }],
     },
   })
+  mocks.getJobProgress.mockReset().mockResolvedValue({ status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } })
   mocks.closeWindow.mockReset().mockResolvedValue({ status: 'ok', data: null })
   mocks.startRemoteClone.mockReset()
   mocks.cancelRemoteClone.mockReset()
@@ -185,7 +186,7 @@ describe('useRemoteConnectionsWindow', () => {
     expect(useMessagesStore(pinia).items).toHaveLength(0)
     finishConnect({ status: 'ok', data: {
       schemaVersion: 1, sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', repositories: [{ endpoint: ENDPOINT, grantId: GRANT,
+      resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{ endpoint: ENDPOINT, grantId: GRANT,
         label: DRAFT.label, repositoryPath: DRAFT.path }],
     } })
     await reopen

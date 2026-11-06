@@ -2,9 +2,11 @@ use crate::reply::{Failure, Output};
 use crate::{GlobalArgs, data_dir, live_client};
 use clap::{Args, Subcommand};
 use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
-use gitvane_core::remote_connections::{HeadlessRemoteConnection, RemoteWorkerFailure};
+use gitvane_core::remote_connections::{
+    HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure,
+};
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
-use providers_remote::{SshConnectConfig, TransportLimits};
+use providers_remote::TransportLimits;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass, SshDirectoryError, SshHostSpecsError};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
@@ -343,18 +345,16 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
         )
         .with_rejected_artifacts(rejected_artifacts.clone()),
     );
-    let config = SshConnectConfig {
-        ssh_binary: remote_connections::discover_ssh_binary()?,
+    let config = RemoteTransportConfig {
         known_hosts: known_hosts()?,
         artifacts,
         rejected_artifacts,
+        resource_dir: args.resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent,
     };
-    remote_connections::connect_headless_with_resources(config, intent, args.resource_dir)
-        .await
-        .map_err(connect_failure)
+    remote_connections::connect_headless_staged(&config, intent).await.map_err(connect_failure)
 }
 
 fn primary_endpoint(connection: &HeadlessRemoteConnection) -> Result<String, Failure> {

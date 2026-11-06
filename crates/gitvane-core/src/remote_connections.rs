@@ -352,6 +352,28 @@ pub async fn connect_headless_with_resources(
     Ok(HeadlessRemoteConnection { owned })
 }
 
+pub async fn connect_headless_staged(
+    config: &RemoteTransportConfig,
+    intent: RemoteConnectIntent,
+) -> Result<HeadlessRemoteConnection, RemoteConnectError> {
+    let connection = connect_headless_with_resources(
+        config.resolve()?,
+        intent.clone(),
+        config.resource_dir.clone(),
+    )
+    .await?;
+    match provision_remote_resources(config, &intent, connection.connected_destination()).await {
+        Ok(_) => Ok(connection),
+        Err(primary) => match connection.shutdown().await {
+            Ok(()) => Err(primary),
+            Err(cleanup) => Err(RemoteConnectError::CleanupFailed {
+                primary: Box::new(primary),
+                cleanup: Box::new(cleanup),
+            }),
+        },
+    }
+}
+
 pub fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
     let search_path = std::env::var_os("PATH")
         .ok_or_else(|| Error::Validation { reason: SSH_SEARCH_PATH_UNSET.to_owned() })?;

@@ -9,14 +9,14 @@ defineOptions({ inheritAttrs: false })
 const props = withDefaults(defineProps<{
   open?: boolean
   anchor?: HTMLElement | null
-  label: string
+  label?: string
   focusOnOpen?: boolean
   restoreFocus?: boolean
   placement?: 'belowEnd' | 'belowStart'
   inline?: boolean
   surfaceVariant?: 'island' | 'menu'
   layer?: number
-}>(), { open: true, anchor: null, focusOnOpen: false, restoreFocus: true, inline: false, surfaceVariant: 'island', layer: CONTEXT_MENU_GEOMETRY.layer })
+}>(), { open: true, anchor: null, label: undefined, focusOnOpen: false, restoreFocus: true, inline: false, surfaceVariant: 'island', layer: CONTEXT_MENU_GEOMETRY.layer })
 const emit = defineEmits<{ close: [restoreFocus: boolean]; element: [element: HTMLElement | null] }>()
 const panel = ref<InstanceType<typeof GcSurface> | null>(null)
 const panelElement = computed(() => panel.value?.getElement() ?? null)
@@ -90,13 +90,13 @@ defineExpose({ focus: () => panelElement.value?.focus() })
 </script>
 
 <template>
-  <GcSurface :variant="surfaceVariant" v-if="inline && open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
-    <span :id="headingId" class="sr-only">{{ label }}</span>
+  <GcSurface :variant="surfaceVariant" v-if="inline && open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="label ? headingId : undefined" v-bind="$attrs" :style="position">
+    <span v-if="label" :id="headingId" class="sr-only">{{ label }}</span>
     <slot />
   </GcSurface>
   <Teleport v-else-if="!inline" to="body">
-    <GcSurface :variant="surfaceVariant" v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
-      <span :id="headingId" class="sr-only">{{ label }}</span>
+    <GcSurface :variant="surfaceVariant" v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="label ? headingId : undefined" v-bind="$attrs" :style="position">
+      <span v-if="label" :id="headingId" class="sr-only">{{ label }}</span>
       <slot />
     </GcSurface>
   </Teleport>

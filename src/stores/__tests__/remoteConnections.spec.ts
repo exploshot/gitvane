@@ -8,6 +8,7 @@ import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
+  getJobProgress: vi.fn(), cancelJob: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const { navigationOpenPath } = vi.hoisted(() => ({ navigationOpenPath: vi.fn() }))
@@ -32,10 +33,14 @@ const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/proj
 const SESSION = 'session_a_1234567'
 const ENDPOINT = `remote://${SESSION.length}-${SESSION}-incarnation_12345/grant_12345678901`
 
+const JOB_NOT_REGISTERED = { status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } }
+const STAGING_JOB = { queryKey: 'remote-resource-staging:session_a_1234567:incarnation_12345', sequence: 1 }
+
 function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnectionCatalog & { resourceBundleStatus: ResourceBundleStatus } {
   return {
     schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
     resourceBundleStatus: 'available',
+    resourceStagingJob: STAGING_JOB,
     repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane', repositoryPath: DRAFT.path }],
     ...overrides,
   }
@@ -46,6 +51,7 @@ beforeEach(() => {
   testPinia = createPinia()
   setActivePinia(testPinia)
   navigationOpenPath.mockResolvedValue({ status: 'opened' })
+  commands.getJobProgress.mockResolvedValue(JOB_NOT_REGISTERED)
 })
 
 describe('useRemoteConnectionsStore connect', () => {
@@ -236,6 +242,72 @@ describe('useRemoteConnectionsStore connect', () => {
 
     expect(await connecting).not.toBeNull()
     expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
+  })
+
+  describe('resource staging tracking', () => {
+    const runningProgress = { status: 'ok', data: { job: STAGING_JOB, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } }
+
+    async function connectWith(progress: unknown) {
+      commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+      commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+      commands.getJobProgress.mockResolvedValue(progress)
+      const store = useRemoteConnectionsStore()
+      await store.connect(DRAFT)
+      await vi.waitFor(() => expect(commands.getJobProgress).toHaveBeenCalled())
+      return store
+    }
+
+    it('follows the staging job named by the catalog as a Background jobs row', async () => {
+      await connectWith(runningProgress)
+      const tasks = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      expect(tasks).toHaveLength(1)
+      expect(tasks[0]?.job).toEqual(STAGING_JOB)
+      expect(commands.getJobProgress).toHaveBeenCalledWith(STAGING_JOB)
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('cancels the staging job from the Background jobs row', async () => {
+      commands.cancelJob.mockResolvedValue({ status: 'ok', data: null })
+      await connectWith(runningProgress)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      expect(row).toHaveLength(1)
+      useBackgroundTasksStore().cancel(row[0]!.id)
+      await vi.waitFor(() => expect(commands.cancelJob).toHaveBeenCalledWith({ job: STAGING_JOB, reason: 'requestedByUser' }))
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('reports a failed cancel to the message centre', async () => {
+      commands.cancelJob.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'cancel refused' } })
+      await connectWith(runningProgress)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      expect(row).toHaveLength(1)
+      useBackgroundTasksStore().cancel(row[0]!.id)
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('cancel refused')
+    })
+
+    it('adds no row when the staging job is not registered', async () => {
+      await connectWith(JOB_NOT_REGISTERED)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('publishes a rejected progress lookup to the message centre without a row', async () => {
+      commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+      commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+      commands.getJobProgress.mockRejectedValue(new Error('progress channel closed'))
+      await useRemoteConnectionsStore().connect(DRAFT)
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('progress channel closed')
+      expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)).toHaveLength(0)
+    })
+
+    it('publishes a typed progress lookup error other than not found', async () => {
+      await connectWith({ status: 'error', error: { code: 'ipc', message: 'progress unavailable' } })
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('progress unavailable')
+      expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)).toHaveLength(0)
+    })
   })
 
   it('surfaces the typed RemoteConnectFailure and message on an IPC error, without a record', async () => {

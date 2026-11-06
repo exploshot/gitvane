@@ -683,7 +683,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
   })
 
-  it('shows each wrapped primary failure before cleanup and its leftover staging path', async () => {
+  it('keeps each wrapped primary failure apart from its cleanup outcome and leftover staging path', async () => {
     const cases = [
       { producer: 'ssh_connect', code: 'hostKeyChanged', phase: 'capability' },
       { producer: 'ssh_staging', code: 'authenticationRefused', phase: 'upload' },
@@ -709,11 +709,15 @@ describe('GcRemoteConnectDialog manual entry', () => {
       await openAndFill(wrapper)
       await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
       await flushPromises()
-      const message = (useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')
-      expect(message.startsWith(REMOTE_CONNECT_FAILURE_COPY[code]), producer).toBe(true)
-      expect(message, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
-      expect(message, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.timedOut)
-      expect(message, producer).toContain('/home/fixture/.gitvane-stage-abc')
+      const entry = useMessagesStore().items.filter(item => item.severity === 'error').at(-1)
+      const message = entry?.text ?? ''
+      const detail = entry?.detail ?? ''
+      expect(message, producer).toBe(REMOTE_CONNECT_FAILURE_COPY[code])
+      expect(message, producer).not.toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+      expect(message, producer).not.toContain('/home/fixture/.gitvane-stage-abc')
+      expect(detail, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+      expect(detail, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.timedOut)
+      expect(detail, producer).toContain('/home/fixture/.gitvane-stage-abc')
       expect(message, producer).not.toContain('raw SSH diagnostic')
       wrapper.unmount()
     }

@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, isBrowsableRemotePath, isRemotePort, isRemoteProtocolText,
   isRemoteRepositoryPath, isRemoteSshLabel, joinRemoteDirectoryChild, parentOfRemoteDirectoryPath,
-  REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_LIMITS,
-  REMOTE_DAEMON_REBUILD_HINT, remoteConnectFailureDetails, remoteConnectFailureMessage, resolvedSshConfigHost,
+  REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY, REMOTE_CONNECT_DURATION_COPY, REMOTE_CONNECT_FAILURE_COPY,
+  REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PHASE_COPY, REMOTE_DAEMON_REBUILD_HINT, remoteConnectFailureCleanupDetail,
+  remoteConnectFailureDetails, remoteConnectFailureMessage, resolvedSshConfigHost,
   splitRemoteDirectoryPath,
 } from '@/constants/remoteConnect'
 import type { RemoteConnectFailure, SshConfigHost } from '@/types/generated/bindings'
@@ -207,12 +208,58 @@ describe('remoteConnectFailureMessage', () => {
   })
 })
 
+describe('remoteConnectFailureDetails', () => {
+  const failure: RemoteConnectFailure = {
+    schemaVersion: 3, code: 'timedOut', phase: 'tunnel', exitCode: null, cleanupCode: 'ioFailed',
+    stagingPath: '/home/fixture/.gitvane-stage-abc', host: 'build-host', elapsedMs: 30_017, budgetMs: 30_000,
+  }
+
+  it('names host, phase and duration for a timeout without the cleanup cause', () => {
+    const text = remoteConnectFailureDetails(failure)
+    expect(text).toContain('build-host')
+    expect(text).toContain(REMOTE_CONNECT_PHASE_COPY.tunnel)
+    expect(text).toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
+    expect(text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+    expect(text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
+    expect(text).not.toContain(failure.stagingPath ?? '')
+  })
+
+  it('names host and phase for every other failure code and every phase', () => {
+    const phases = Object.keys(REMOTE_CONNECT_PHASE_COPY) as Array<keyof typeof REMOTE_CONNECT_PHASE_COPY>
+    expect(phases).toHaveLength(8)
+    for (const phase of phases) {
+      const text = remoteConnectFailureDetails({ ...failure, code: 'hostUnreachable', phase })
+      expect(text).toContain(REMOTE_CONNECT_FAILURE_COPY.hostUnreachable)
+      expect(text).toContain('build-host')
+      expect(text).toContain(REMOTE_CONNECT_PHASE_COPY[phase])
+    }
+  })
+
+  it('falls back to the plain message when the failure carries no host', () => {
+    expect(remoteConnectFailureDetails({ ...failure, host: null, elapsedMs: null, budgetMs: null }))
+      .toBe(REMOTE_CONNECT_FAILURE_COPY.timedOut)
+  })
+
+  it('renders the cleanup outcome and staging path only as a separate detail', () => {
+    const detail = remoteConnectFailureCleanupDetail(failure)
+    expect(detail).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+    expect(detail).toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
+    expect(detail).toContain('/home/fixture/.gitvane-stage-abc')
+    expect(remoteConnectFailureCleanupDetail({ ...failure, cleanupCode: null, stagingPath: null })).toBeNull()
+  })
+
+  it('formats sub-second durations in milliseconds and longer ones in seconds', () => {
+    expect(REMOTE_CONNECT_DURATION_COPY(250)).toBe('250 ms')
+    expect(REMOTE_CONNECT_DURATION_COPY(30_017)).toBe('30 s')
+  })
+})
+
 // see NGG-2210
 describe('remote daemon artifact failure copy', () => {
   const target = 'x86_64-unknown-linux-musl'
   const failure = (overrides: Partial<RemoteConnectFailure>): RemoteConnectFailure => ({
-    schemaVersion: 2, code: 'artifactUnavailable', phase: null, exitCode: null,
-    cleanupCode: null, stagingPath: null, ...overrides,
+    schemaVersion: 3, code: 'artifactUnavailable', phase: null, exitCode: null,
+    cleanupCode: null, stagingPath: null, host: null, elapsedMs: null, budgetMs: null, ...overrides,
   })
 
   it('names the target and both protocols for a rejected stale bundle', () => {

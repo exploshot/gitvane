@@ -2,7 +2,7 @@ import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, ResourceBundleStatus } from '@/types/generated/bindings'
-import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_DURATION_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PHASE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 
@@ -250,6 +250,38 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(store.connectFailure).toEqual({ schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null })
     expect(useMessagesStore().items.at(-1)?.text).toBe(REMOTE_CONNECT_FAILURE_COPY.tunnelFailed)
     expect(store.recordFor(ENDPOINT)).toBeNull()
+  })
+
+  it('names host, phase and duration in the message and renders the cleanup outcome as separate detail', async () => {
+    const host = 'build-host'
+    const stagingPath = '/home/fixture/.gitvane-stage-abc'
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_connect', message: 'raw transport detail',
+        remoteConnect: {
+          schemaVersion: 3, code: 'timedOut', phase: 'tunnel', exitCode: null, cleanupCode: 'ioFailed',
+          stagingPath, host, elapsedMs: 30_017, budgetMs: 30_000,
+        },
+      },
+    })
+    const store = useRemoteConnectionsStore()
+    expect(await store.connect(DRAFT)).toBeNull()
+    const entries = useMessagesStore().items
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]
+    expect(entry?.text).toContain(host)
+    expect(entry?.text).toContain(REMOTE_CONNECT_PHASE_COPY.tunnel)
+    expect(entry?.text).toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
+    expect(entry?.text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+    expect(entry?.text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
+    expect(entry?.text).not.toContain(stagingPath)
+    expect(entry?.detail).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+    expect(entry?.detail).toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
+    expect(entry?.detail).toContain(stagingPath)
+    expect(store.failureMessage).toBe(entry?.text)
+    expect(store.failureDetail).toBe(entry?.detail)
   })
 
   it.each(['cloud-hypervisor', 'virtiofsd', 'manifest.json'])('names missing packaged %s in the message centre', async (name) => {

@@ -21,6 +21,7 @@ flate2 = { workspace = true }
 subtle = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt", "process", "fs"] }
 tokio-tungstenite = { workspace = true }
+tracing = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 workspace-runtime = { workspace = true }
 

@@ -53,6 +53,7 @@ interface ShellStoreState extends ShellTabState {
   navigationRevision: number
   repositoryPickerOpen: boolean
   shortcutsModalOpen: boolean
+  cloneRequestRevision: number
   activeTabId: TabId | null
   tabStates: Record<TabId, ShellTabState>
 }
@@ -82,6 +83,7 @@ export const useShellStore = defineStore('shell', {
     navigationRevision: 0,
     repositoryPickerOpen: false,
     shortcutsModalOpen: false,
+    cloneRequestRevision: 0,
     ...initialTabState(),
     activeTabId: null,
     tabStates: {},
@@ -98,6 +100,9 @@ export const useShellStore = defineStore('shell', {
     },
   },
   actions: {
+    requestClone(): void {
+      this.cloneRequestRevision += 1
+    },
     reportWindowFailure(operation: string, failure: string, retry: () => Promise<void>): void {
       useMessagesStore().add({ key: windowControlFailureKey(operation), severity: 'error',
         source: WINDOW_CHROME_COPY.controls, text: failure,

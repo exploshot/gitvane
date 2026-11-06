@@ -8,7 +8,6 @@ use shared_types::programme::{
     ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus, ProgrammeRepositoryState,
     ProgrammeSize, ProgrammeSnapshot, ProviderPrIdentity,
 };
-use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     LocalDirectoryPath, PullRequestState, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
     SqlStore,
@@ -22,7 +21,7 @@ const GROUP_LABEL: &str = "Pull requests";
 const GROUP_ORDER: i64 = 0;
 const INITIAL_STACK_POSITION: i64 = 0;
 const PROVIDER_PR_UNAVAILABLE: ProgrammeRepositoryState =
-    ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing };
+    ProgrammeRepositoryState::NotOpenedLocally;
 
 fn refused(reason: ProgrammeRejection) -> Error {
     Error::Programme { reason }
@@ -78,9 +77,7 @@ fn included(snapshot: &ProgrammeSnapshot, identity: &ProviderPrIdentity) -> bool
 
 async fn repository_state(store: &SqlStore, id: &RecordId) -> Result<ProgrammeRepositoryState> {
     let Some(repository) = store.find_repository(id.clone()).await? else {
-        return Ok(ProgrammeRepositoryState::Unavailable {
-            reason: RepositoryUnavailableReason::Missing,
-        });
+        return Ok(ProgrammeRepositoryState::NotOpenedLocally);
     };
     Ok(
         match git_engine::git_directory_unavailable_reason(Path::new(

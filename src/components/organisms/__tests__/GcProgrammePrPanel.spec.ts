@@ -1,17 +1,26 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createPinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import type { ProgrammeQuestionDraft } from '@/api/programme'
 import GcProgrammePrPanel from '@/components/organisms/GcProgrammePrPanel.vue'
 import { PROGRAMME_PRESENTATION_COPY as copy } from '@/constants/programmePresentation'
+import { PROGRAMME_REPOSITORY_COPY } from '@/constants/programmeRepository'
 import { programmeAnalysis, programmePr, programmeQuestion } from '@/tests/support/programmeFixtures'
 import type { ProgrammeSnapshot } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
 
+const openRepositoryMock = vi.hoisted(() => vi.fn())
+vi.mock('@/stores/openRepository', () => ({
+  useOpenRepositoryStore: () => ({ createSession: () => ({ openRepository: openRepositoryMock, opening: ref(false) }) }),
+}))
+
 function mountPanel(snapshot: ProgrammeSnapshot = programmeAnalysis().snapshot) {
   expect(snapshot.prs.length).toBeGreaterThan(0)
   return mount(GcProgrammePrPanel, {
     attachTo: document.body,
+    global: { plugins: [createPinia()] },
     props: { pr: snapshot.prs[0]!, snapshot, previousKey: 'CORE-0', nextKey: 'CORE-2', pending: false },
   })
 }
@@ -233,8 +242,9 @@ describe('GcProgrammePrPanel', () => {
     snapshot.prs[0]!.repositoryState = { kind: 'unavailable', reason: 'missing' }
     const wrapper = mountPanel(snapshot)
     expect(wrapper.text()).toContain('Core contract')
-    expect(wrapper.text()).toContain('repo-1')
-    expect(wrapper.get('[data-ui="programme.repository-unavailable"]').text()).toBe(copy.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(snapshot.prs[0]!.repositoryId)
+    expect(wrapper.get('[data-ui="programme.repository-unavailable"]').text()).toBe(PROGRAMME_REPOSITORY_COPY.missing)
+    expect(wrapper.get('[data-ui="programme.repository-action"]').text()).toBe(PROGRAMME_REPOSITORY_COPY.open)
     expect(wrapper.get('[data-ui="programme.approve"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="programme.mark-read"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-ui="programme.mark-read"]').trigger('click')

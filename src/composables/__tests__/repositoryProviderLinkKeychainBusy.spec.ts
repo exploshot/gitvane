@@ -99,5 +99,4 @@ describe('a slow keychain read', () => {
     expect(accountId.value).toBe(linked.providerAccountId)
     expect(useBackgroundTasksStore().queued).toHaveLength(0)
   })
-
 })

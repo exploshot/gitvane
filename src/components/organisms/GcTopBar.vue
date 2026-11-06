@@ -42,6 +42,8 @@ function reopenCloneOnRemoteTab(): void {
   cloneModal.value?.reopenOnRemoteTab()
 }
 
+watch(() => shell.cloneRequestRevision, openClone)
+
 watch(() => dashboard.remoteConnectRequest, (request) => {
   if (request !== null) remoteConnectDialog.value?.show({ legacyRecentPath: request.path, label: request.label })
 })

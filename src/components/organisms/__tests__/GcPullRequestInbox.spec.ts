@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_EMPTY_STATES, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_BUSY_FOLLOW_UP, PR_INBOX_COPY, PR_INBOX_CREDENTIAL_TASK_IDENTITY, PR_INBOX_EMPTY_STATES, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -17,7 +17,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
-import type { PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
+import type { PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountUnavailable, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   sweepPullRequestInbox: vi.fn(),
@@ -38,6 +38,10 @@ vi.mock('@/api/credentialStore', () => ({ retryCredentialStore: retryCredentialS
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
+const slowAccount: ProviderAccountUnavailable = {
+  connectionId: 'github|slow', detail: 'keychain is slow', errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+  credentialStoreReason: 'slow', canDisconnect: true,
+}
 const updatedRow = inboxRow(11, { repositoryFullPath: 'acme/widgets' }, 'Fix widget')
 const rows = [
   { ...updatedRow, pullRequest: { ...updatedRow.pullRequest, providerUpdatedAt: 1_700_000_000 } },
@@ -193,6 +197,53 @@ describe('GcPullRequestInbox', () => {
     expect(emptyState.findAll('.gc-empty-state-copy p').map(line => line.text()))
       .toEqual([PR_INBOX_EMPTY_STATES.noPullRequests.line, PR_INBOX_EMPTY_STATES.noPullRequests.detail])
     expect(wrapper.find('[data-ui="pr-inbox.approval-pending"]').exists()).toBe(false)
+  })
+  it('keeps the busy copy free of the approval instruction', () => {
+    const states = Object.values(PR_INBOX_EMPTY_STATES)
+    expect(states.length).toBeGreaterThanOrEqual(3)
+    const busy = PR_INBOX_EMPTY_STATES.credentialBusy
+    expect(busy.line).toBe(CREDENTIAL_STORE_COPY.busy)
+    expect(`${busy.line} ${busy.detail}`).not.toContain(CREDENTIAL_STORE_COPY.detail)
+    expect(PR_INBOX_EMPTY_STATES.credentialPending.detail).toContain(CREDENTIAL_STORE_COPY.detail)
+  })
+  it('renders the keychain busy state with a Background tasks pointer while the busy job exists', async () => {
+    const providers = useProvidersStore()
+    providers.accountsLoaded = true
+    providers.accountStates = [{ kind: 'credentialBusy', account: slowAccount }]
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [])))
+    const wrapper = await mountInbox()
+    const busyState = wrapper.get('[data-ui="pr-inbox.keychain-busy"]')
+    const busy = PR_INBOX_EMPTY_STATES.credentialBusy
+    expect(busyState.findAll('.gc-empty-state-copy p').map(line => line.text()))
+      .toEqual([busy.line, `${busy.detail} ${PR_INBOX_BUSY_FOLLOW_UP}`])
+    expect(busyState.text()).not.toContain(CREDENTIAL_STORE_COPY.detail)
+    expect(wrapper.find('[data-ui="pr-inbox.approval-pending"]').exists()).toBe(false)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{
+      kind: 'credential-busy', identityKey: PR_INBOX_CREDENTIAL_TASK_IDENTITY, subject: CREDENTIAL_STORE_COPY.busy,
+    }])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('does not point at Background tasks for a job that only shares the busy text', async () => {
+    const providers = useProvidersStore()
+    providers.accountsLoaded = true
+    providers.accountStates = [{ kind: 'credentialBusy', account: slowAccount }]
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [])))
+    const wrapper = await mountInbox()
+    const tasks = useBackgroundTasksStore()
+    const busyJob = tasks.queued.find(task => task.kind === 'credential-busy')
+    if (busyJob === undefined) throw new Error('Expected the keychain busy job')
+    tasks.abandon(busyJob.id)
+    const lookalike = tasks.begin({ kind: 'component-progress', phase: 'queued', repoPath: null,
+      subject: CREDENTIAL_STORE_COPY.busy, identityKey: PR_INBOX_CREDENTIAL_TASK_IDENTITY })
+    tasks.reveal(lookalike)
+    const otherScope = tasks.begin({ kind: 'credential-busy', phase: 'queued', repoPath: null,
+      subject: CREDENTIAL_STORE_COPY.busy, identityKey: 'another-surface' })
+    tasks.reveal(otherScope)
+    await nextTick()
+    expect(tasks.queued).toHaveLength(2)
+    const busy = PR_INBOX_EMPTY_STATES.credentialBusy
+    expect(wrapper.get('[data-ui="pr-inbox.keychain-busy"]').findAll('.gc-empty-state-copy p').map(line => line.text()))
+      .toEqual([busy.line, busy.detail])
   })
   it('waits for saved filter restoration before showing an empty inbox result', async () => {
     const restoredFilter = prInboxFilterFromFields({ title: 'restored', repository: '' }, true)

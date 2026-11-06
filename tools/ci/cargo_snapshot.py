@@ -244,6 +244,7 @@ def stabilize_mtimes(root, target, paths, now_ns, recorded, content, content_act
     ledger = target / MTIME_LEDGER
     entries = {}
     restamped = 0
+    fingerprint_started = time.monotonic()
     for path in paths:
         relative = path.relative_to(root).as_posix()
         fingerprint = entry_fingerprint(root, path)
@@ -265,10 +266,18 @@ def stabilize_mtimes(root, target, paths, now_ns, recorded, content, content_act
                     restamped += 1
         entries[relative] = [fingerprint, mtime_ns]
     atomic_write_json(ledger, {'version': MTIME_LEDGER_VERSION, 'entries': entries})
+    utime_started = time.monotonic()
+    touched = 0
     for path in paths:
         mtime_ns = entries[path.relative_to(root).as_posix()][1]
-        os.utime(path, ns=(mtime_ns, mtime_ns), follow_symlinks=False)
-    return len(entries), restamped
+        if path.lstat().st_mtime_ns != mtime_ns:
+            os.utime(path, ns=(mtime_ns, mtime_ns), follow_symlinks=False)
+            touched += 1
+    return {
+        'entries': len(entries), 'restamped': restamped, 'touched': touched,
+        'fingerprint_s': round(utime_started - fingerprint_started, 3),
+        'utime_s': round(time.monotonic() - utime_started, 3),
+    }
 
 
 def source_digest(root, names=SOURCE_ROOTS):
@@ -650,10 +659,10 @@ def compile_snapshot(arguments):
             trace('cleanup_done')
 
         source_files, source_directories = source_tree(root)
-        stabilized, restamped = stabilize_mtimes(
+        stabilized = stabilize_mtimes(
             root, target, [*source_files, *source_directories], now_ns,
             recorded_mtimes, recorded_content, content_active)
-        trace('mtimes_stabilized', entries=stabilized, restamped=restamped)
+        trace('mtimes_stabilized', **stabilized)
         cargo_started = time.monotonic()
         if cli_integration_requires_helper(arguments):
             subprocess.run([

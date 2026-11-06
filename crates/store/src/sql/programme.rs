@@ -30,7 +30,7 @@ use crate::sql::tables::{
     PROGRAMME_QUESTION_TABLE, PROGRAMME_READ_MARK_TABLE, PROGRAMME_TABLE,
     PROVIDER_REPOSITORY_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE,
 };
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const SAVE: &str = "save_programme";
 const LOAD: &str = "load_programme";
@@ -1220,7 +1220,7 @@ pub fn save_programme_at_revision(
     }) {
         return Err(invalid());
     }
-    store.write_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&snapshot)?, move |connection| {
         write_transaction(connection, SAVE, PROGRAMME_TABLE, |connection| {
             let actual_revision: Option<i64> = programme::table
                 .find(&snapshot.programme.id)
@@ -1455,7 +1455,7 @@ pub fn load_programme(store: &SqlStore, id: &str) -> Result<Option<ProgrammeSnap
         return Err(invalid());
     }
     let id = id.to_owned();
-    store.write_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&id)?, move |connection| {
         transaction(connection, LOAD, PROGRAMME_TABLE, |connection| {
             let row: Option<ProgrammeRow> = programme::table
                 .find(&id)
@@ -1670,7 +1670,7 @@ pub fn delete_programme(store: &SqlStore, id: &str) -> Result<bool> {
         return Err(invalid());
     }
     let id = id.to_owned();
-    store.write_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&id)?, move |connection| {
         let deleted = diesel::delete(programme::table.filter(programme::id.eq(&id)))
             .execute(connection)
             .map_err(|error| map_backend_error(DELETE, PROGRAMME_TABLE, error))?;

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::SqlStore;
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::sql::error::map_backend_error;
+use crate::sql::payload_bytes_of;
 use crate::sql::schema::local_task_launch_profile;
 use crate::sql::tables::LOCAL_TASK_LAUNCH_PROFILE_TABLE;
 
@@ -78,7 +79,7 @@ pub fn put_local_task_launch_override(
     if payload.len() > DURABLE_RECORD_BUDGET_BYTES {
         return Err(invalid_profile());
     }
-    store.write_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&payload)?, move |connection| {
         diesel::replace_into(local_task_launch_profile::table)
             .values(NewProfileRow { singleton: SINGLETON, version: VERSION, payload })
             .execute(connection)
@@ -88,7 +89,7 @@ pub fn put_local_task_launch_override(
 }
 
 pub fn clear_local_task_launch_override(store: &SqlStore) -> Result<()> {
-    store.write_blocking(|connection| {
+    store.write_blocking(payload_bytes_of(&())?, |connection| {
         diesel::delete(local_task_launch_profile::table)
             .execute(connection)
             .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;

@@ -1,8 +1,25 @@
 use std::fmt::{self, Debug, Write};
 
-use super::SQL_WRITER_BATCH_BYTE_LIMIT;
+use shared_errors::Result;
 
-const UNMEASURABLE_PAYLOAD_BYTES: usize = SQL_WRITER_BATCH_BYTE_LIMIT;
+use crate::sql::error::sql_failure;
+
+const PAYLOAD_MEASURE_OPERATION: &str = "measure_writer_payload";
+const PAYLOAD_MEASURE_SUBJECT: &str = "sql_writer";
+const PAYLOAD_MEASURE_FAILURE: &str = "payload formatting failed while sizing a batched write";
+
+#[derive(Clone, Copy)]
+pub(crate) struct PayloadBytes(usize);
+
+impl PayloadBytes {
+    pub(crate) const fn measured(length: usize) -> Self {
+        Self(length)
+    }
+
+    pub(super) fn with_environment<F>(self, _work: &F) -> usize {
+        self.0.saturating_add(std::mem::size_of::<F>())
+    }
+}
 
 #[derive(Default)]
 struct ByteCounter {
@@ -16,14 +33,14 @@ impl Write for ByteCounter {
     }
 }
 
-pub(crate) fn payload_bytes_of<T: Debug + ?Sized>(payload: &T) -> usize {
+pub(crate) fn payload_bytes_of<T: Debug + ?Sized>(payload: &T) -> Result<PayloadBytes> {
     let mut counter = ByteCounter::default();
-    match write!(counter, "{payload:?}") {
-        Ok(()) => counter.bytes,
-        Err(fmt::Error) => UNMEASURABLE_PAYLOAD_BYTES,
-    }
-}
-
-pub(super) fn captured_environment_bytes<F>(_work: &F) -> usize {
-    std::mem::size_of::<F>()
+    write!(counter, "{payload:?}").map_err(|_| {
+        sql_failure(
+            PAYLOAD_MEASURE_OPERATION,
+            PAYLOAD_MEASURE_SUBJECT,
+            PAYLOAD_MEASURE_FAILURE.to_owned(),
+        )
+    })?;
+    Ok(PayloadBytes(counter.bytes))
 }

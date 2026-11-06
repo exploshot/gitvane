@@ -4,6 +4,8 @@ import type { RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, R
 // see NGG-244
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
 export const REMOTE_REPOSITORY_LISTENER_TASK_KEY = 'remote-repository-listener'
+export const REMOTE_RESOURCE_STAGING_JOB_PREFIX = 'remote-resource-staging'
+export const REMOTE_RESOURCE_STAGING_FIRST_SEQUENCE = 1
 export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 2
 // see NGG-244
 export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1
@@ -278,6 +280,7 @@ export const REMOTE_CONNECT_COPY = {
   payloadTooLarge: 'The connection request is too large to send.',
   registrationFailed: 'Could not prepare this window for a remote connection.',
   connectFailed: 'Could not connect to the remote host.',
+  stagingResources: 'Staging GitVane on the remote host',
   catalogEmpty: 'No repositories were found. Enter a repository path below and connect again.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
   // see NGG-273

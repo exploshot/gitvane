@@ -7,19 +7,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedResources {
-    pub status: ResourceBundleStatus,
-    pub directory: Option<String>,
-}
-
-impl StagedResources {
-    pub fn unstaged(status: ResourceBundleStatus) -> Self {
-        Self { status, directory: None }
-    }
-}
-
-type Outcome = Result<StagedResources, Arc<RemoteConnectError>>;
+type Outcome = Result<ResourceBundleStatus, Arc<RemoteConnectError>>;
 
 struct StagingTask {
     host: String,
@@ -41,7 +29,7 @@ pub struct ResourceStagingJob {
 impl ResourceStagingJob {
     pub fn spawn<Staging>(runtime: &Handle, host: String, staging: Staging) -> Self
     where
-        Staging: Future<Output = Result<StagedResources, RemoteConnectError>> + Send + 'static,
+        Staging: Future<Output = Result<ResourceBundleStatus, RemoteConnectError>> + Send + 'static,
     {
         let (publisher, outcome) = watch::channel(None);
         let task = runtime.spawn(async move {
@@ -54,9 +42,9 @@ impl ResourceStagingJob {
         &self.task.host
     }
 
-    pub fn staged(&self) -> Option<StagedResources> {
+    pub fn staged(&self) -> Option<ResourceBundleStatus> {
         match self.task.outcome.borrow().as_ref() {
-            Some(Ok(staged)) => Some(staged.clone()),
+            Some(Ok(status)) => Some(*status),
             _ => None,
         }
     }
@@ -64,12 +52,12 @@ impl ResourceStagingJob {
     pub fn reusable(&self) -> bool {
         match self.task.outcome.borrow().as_ref() {
             None => true,
-            Some(Ok(staged)) => staged.status == ResourceBundleStatus::Available,
+            Some(Ok(status)) => *status == ResourceBundleStatus::Available,
             Some(Err(_)) => false,
         }
     }
 
-    pub async fn wait(&self) -> Result<StagedResources, RemoteConnectError> {
+    pub async fn wait(&self) -> Result<ResourceBundleStatus, RemoteConnectError> {
         let mut outcome = self.task.outcome.clone();
         let published = outcome
             .wait_for(Option::is_some)
@@ -77,7 +65,7 @@ impl ResourceStagingJob {
             .map_err(|_| RemoteConnectError::SupervisorStopped)?
             .clone();
         match published {
-            Some(Ok(staged)) => Ok(staged),
+            Some(Ok(status)) => Ok(status),
             Some(Err(source)) => Err(RemoteConnectError::ResourceStagingFailed {
                 host: self.task.host.clone(),
                 phase: source.phase(),

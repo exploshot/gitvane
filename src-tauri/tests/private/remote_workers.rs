@@ -497,7 +497,6 @@ impl Harness {
         let catalog = service.connect(&main, intent).await.unwrap();
         assert_eq!(catalog.repositories().len(), 1);
         let endpoint = catalog.repositories()[0].endpoint().to_owned();
-        service.mark_provisioned(&main, &endpoint).await.unwrap();
         let outputs = Outputs::default();
         Self {
             registry,

@@ -250,7 +250,6 @@ pub(crate) async fn launch_worker(
         .provision_worker_resources(&window, repo_path)
         .await
         .map_err(super::ipc_error)?
-        .status
     {
         ResourceBundleStatus::Available => {}
         ResourceBundleStatus::FailedVerification => {
@@ -274,12 +273,7 @@ pub(crate) async fn provision_worker_resources(
     let route = route.ok_or_else(unsupported)?;
     route.admit_repository(repo_path)?;
     let window = route.window()?;
-    route
-        .service
-        .provision_worker_resources(&window, repo_path)
-        .await
-        .map(|staged| staged.status)
-        .map_err(super::ipc_error)
+    route.service.provision_worker_resources(&window, repo_path).await.map_err(super::ipc_error)
 }
 
 fn worker_failure(failure: RemoteWorkerFailure) -> IpcError {

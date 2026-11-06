@@ -4,7 +4,7 @@ use super::{
 };
 pub use gitvane_core::remote_connections::RemoteTransportConfig;
 pub(crate) use gitvane_core::remote_connections::discover_ssh_binary;
-use gitvane_core::resource_staging::{ResourceStagingJob, StagedResources};
+use gitvane_core::resource_staging::ResourceStagingJob;
 use providers_remote::Cancellation;
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{
@@ -128,12 +128,16 @@ impl<T> ReconnectQueue<T> {
 type PublicationFuture = Pin<Box<dyn Future<Output = ConnectResult<RemotePublication>> + Send>>;
 pub(super) type Connector =
     Arc<dyn Fn(RemoteWindow, RemoteConnectIntent) -> PublicationFuture + Send + Sync>;
-type StagingFuture = Pin<Box<dyn Future<Output = ConnectResult<StagedResources>> + Send>>;
+type StagingFuture = Pin<Box<dyn Future<Output = ConnectResult<ResourceBundleStatus>> + Send>>;
 pub(super) type Stager = Arc<
     dyn Fn(Arc<RemoteTransportConfig>, RemoteConnectIntent, RemoteDeploymentTarget) -> StagingFuture
         + Send
         + Sync,
 >;
+struct PreparedStaging {
+    host: String,
+    future: StagingFuture,
+}
 type Cleanup = JoinHandle<ConnectResult<()>>;
 
 #[derive(Clone)]
@@ -607,13 +611,22 @@ impl RemoteConnectionService {
             }
             intents.insert(key.clone(), retained_intent.clone());
         }
-        let connected_destination = publication.connected_destination();
+        let staging = match (publication.connected_destination(), self.0.config.is_some()) {
+            (Some(destination), true) => {
+                match self.prepare_staging(window, &key, retained_intent, destination) {
+                    Ok(prepared) => Some(prepared),
+                    Err(error) => {
+                        lock(&window.0.intents)?.remove(&key);
+                        return Err(error);
+                    }
+                }
+            }
+            _ => None,
+        };
         match publication.commit() {
             Ok(catalog) => {
-                if let Some(destination) = connected_destination
-                    && self.0.config.is_some()
-                {
-                    self.stage_resources(window, &key, retained_intent, destination)?;
+                if let Some(prepared) = staging {
+                    self.start_staging(&mut recover(&window.0.staging), &key, prepared);
                 }
                 Ok(catalog)
             }
@@ -651,6 +664,44 @@ impl RemoteConnectionService {
         self.0.registry.request(&window.0.owner, endpoint, operation).await
     }
 
+    fn prepare_staging(
+        &self,
+        window: &RegisteredRemoteWindow,
+        key: &SessionKey,
+        intent: RemoteConnectIntent,
+        connected_destination: RemoteDeploymentTarget,
+    ) -> ConnectResult<PreparedStaging> {
+        let config = Arc::clone(
+            self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?,
+        );
+        let registration = self.0.registry.register_staging_job(&window.0.owner, key)?;
+        let host = intent.host().to_owned();
+        let staging = (self.0.stager)(config, intent, connected_destination);
+        let future: StagingFuture = Box::pin(async move {
+            let outcome = tokio::select! {
+                biased;
+                () = registration.interrupted() => Err(RemoteConnectError::Cancelled),
+                outcome = staging => outcome,
+            };
+            match registration.settle(&outcome) {
+                Ok(()) => outcome,
+                Err(error) => outcome.and(Err(error)),
+            }
+        });
+        Ok(PreparedStaging { host, future })
+    }
+
+    fn start_staging(
+        &self,
+        jobs: &mut HashMap<SessionKey, ResourceStagingJob>,
+        key: &SessionKey,
+        prepared: PreparedStaging,
+    ) -> ResourceStagingJob {
+        let job = ResourceStagingJob::spawn(&self.0.runtime, prepared.host, prepared.future);
+        jobs.insert(key.clone(), job.clone());
+        job
+    }
+
     fn stage_resources(
         &self,
         window: &RegisteredRemoteWindow,
@@ -658,30 +709,21 @@ impl RemoteConnectionService {
         intent: RemoteConnectIntent,
         connected_destination: RemoteDeploymentTarget,
     ) -> ConnectResult<ResourceStagingJob> {
-        let config = Arc::clone(
-            self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?,
-        );
         let mut jobs = lock(&window.0.staging)?;
         if let Some(job) = jobs.get(key)
             && job.reusable()
         {
             return Ok(job.clone());
         }
-        let host = intent.host().to_owned();
-        let job = ResourceStagingJob::spawn(
-            &self.0.runtime,
-            host,
-            (self.0.stager)(config, intent, connected_destination),
-        );
-        jobs.insert(key.clone(), job.clone());
-        Ok(job)
+        let prepared = self.prepare_staging(window, key, intent, connected_destination)?;
+        Ok(self.start_staging(&mut jobs, key, prepared))
     }
 
     pub async fn provision_worker_resources(
         &self,
         window: &RegisteredRemoteWindow,
         endpoint: &str,
-    ) -> ConnectResult<StagedResources> {
+    ) -> ConnectResult<ResourceBundleStatus> {
         self.authority(window)?;
         let key = self
             .0
@@ -710,26 +752,6 @@ impl RemoteConnectionService {
             return Err(RemoteConnectError::InvalidCatalog);
         }
         Ok(staged)
-    }
-
-    #[cfg(test)]
-    pub(super) async fn mark_provisioned(
-        &self,
-        window: &RegisteredRemoteWindow,
-        endpoint: &str,
-    ) -> ConnectResult<()> {
-        self.authority(window)?;
-        self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?;
-        let key = self
-            .0
-            .registry
-            .session_key_for_endpoint(&window.0.owner, endpoint)
-            .map_err(|_| RemoteConnectError::InvalidCatalog)?;
-        let job = ResourceStagingJob::spawn(&self.0.runtime, endpoint.to_owned(), async {
-            Ok(StagedResources::unstaged(ResourceBundleStatus::Available))
-        });
-        lock(&window.0.staging)?.insert(key, job);
-        Ok(())
     }
 
     pub async fn request_bound(

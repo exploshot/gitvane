@@ -1,28 +1,20 @@
 use std::time::Duration;
 
-use gitvane_core::resource_staging::{ResourceStagingJob, StagedResources};
+use gitvane_core::resource_staging::ResourceStagingJob;
 use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use shared_types::remote_consent::ResourceBundleStatus;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
 const HOST: &str = "staging.example.test";
-const DIRECTORY: &str = "/home/fixture/.gitvane/bin/0123";
 const WAITING_LIMIT: Duration = Duration::from_millis(50);
 
-fn available() -> StagedResources {
-    StagedResources {
-        status: ResourceBundleStatus::Available,
-        directory: Some(DIRECTORY.to_owned()),
-    }
-}
-
 #[tokio::test(start_paused = true)]
-async fn a_run_started_during_staging_waits_then_sees_the_staged_directory() {
+async fn a_run_started_during_staging_waits_then_sees_the_staged_status() {
     let (release, released) = oneshot::channel::<()>();
     let job = ResourceStagingJob::spawn(&Handle::current(), HOST.to_owned(), async move {
         released.await.map_err(|_| RemoteConnectError::SupervisorStopped)?;
-        Ok(available())
+        Ok(ResourceBundleStatus::Available)
     });
     assert!(job.staged().is_none());
     assert!(job.reusable());
@@ -34,10 +26,9 @@ async fn a_run_started_during_staging_waits_then_sees_the_staged_directory() {
     assert!(!run.is_finished(), "the run did not wait for staging");
 
     release.send(()).unwrap();
-    let staged = run.await.unwrap().unwrap();
-    assert_eq!(staged.directory.as_deref(), Some(DIRECTORY));
-    assert_eq!(job.staged(), Some(available()));
-    assert_eq!(job.wait().await.unwrap(), available());
+    assert_eq!(run.await.unwrap().unwrap(), ResourceBundleStatus::Available);
+    assert_eq!(job.staged(), Some(ResourceBundleStatus::Available));
+    assert_eq!(job.wait().await.unwrap(), ResourceBundleStatus::Available);
 }
 
 #[tokio::test(start_paused = true)]
@@ -66,9 +57,12 @@ async fn only_available_or_running_jobs_are_reusable() {
         ResourceBundleStatus::Missing,
         ResourceBundleStatus::FailedVerification,
     ] {
-        let job = ResourceStagingJob::spawn(&Handle::current(), HOST.to_owned(), async move {
-            Ok(StagedResources::unstaged(status))
-        });
+        let job =
+            ResourceStagingJob::spawn(
+                &Handle::current(),
+                HOST.to_owned(),
+                async move { Ok(status) },
+            );
         job.wait().await.unwrap();
         reusable.push((status, job.reusable()));
     }

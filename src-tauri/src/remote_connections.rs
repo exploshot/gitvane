@@ -55,6 +55,7 @@ const MAX_RETAINED_CLEANUP_ERRORS: usize = MAX_CONNECTIONS;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
 const EXIT_SETTLE: Duration = Duration::from_millis(250);
 const EXIT_POLL: Duration = Duration::from_millis(20);
+const STAGING_QUERY_PREFIX: &str = "remote-resource-staging";
 const STATE_UNAVAILABLE: &str = "remote state unavailable";
 const OUTCOME_UNKNOWN: &str = "remote mutation outcome unknown; it was not retried";
 const REGISTRY_CLOSED: &str = "remote registry closed";
@@ -311,6 +312,9 @@ pub struct RemotePublication {
 impl RemotePublication {
     pub fn catalog(&self) -> &RemoteConnectionCatalog {
         &self.session.catalog
+    }
+    pub fn connected_destination(&self) -> Option<RemoteDeploymentTarget> {
+        self.session.connected_destination.clone()
     }
     pub fn commit(mut self) -> ConnectResult<RemoteConnectionCatalog> {
         let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
@@ -694,6 +698,29 @@ impl RemoteConnections {
         reply
     }
 
+    pub(crate) fn register_staging_job(
+        &self,
+        owner: &RemoteWindow,
+        key: &(String, String),
+    ) -> ConnectResult<StagingJob> {
+        let mut state = lock(&self.state)?;
+        let session = state
+            .sessions
+            .get(key)
+            .filter(|session| Arc::ptr_eq(&session.owner.identity, &owner.identity))
+            .map(Arc::downgrade)
+            .ok_or_else(|| refused("remote session unavailable for staging"))?;
+        let job =
+            state.jobs.next_staging_job(&staging_query_key(key)).map_err(ConnectError::Protocol)?;
+        let local_known =
+            crate::ipc::dispatch::local_job_known(&job).map_err(ConnectError::Protocol)?;
+        let (stop, registration) = state
+            .jobs
+            .register(&job, &owner.identity, session, local_known, read_jobs::JobKind::Staging)
+            .map_err(ConnectError::Protocol)?;
+        Ok(StagingJob { state: Arc::downgrade(&self.state), job, registration, stop })
+    }
+
     pub fn poll_job(
         &self,
         owner: Option<&RemoteWindow>,
@@ -951,6 +978,66 @@ impl Drop for AbandonOnDrop {
             recover(&state).jobs.abandon(&self.job, self.registration);
         }
     }
+}
+
+pub(crate) fn staging_query_key(key: &(String, String)) -> String {
+    format!("{STAGING_QUERY_PREFIX}:{}:{}", key.0, key.1)
+}
+
+pub(crate) struct StagingJob {
+    state: Weak<Mutex<Connections>>,
+    job: JobId,
+    registration: read_jobs::ReadRegistration,
+    stop: Cancellation,
+}
+impl StagingJob {
+    pub(crate) async fn interrupted(&self) {
+        self.stop.cancelled().await;
+    }
+
+    pub(crate) fn settle(
+        &self,
+        outcome: &ConnectResult<ResourceBundleStatus>,
+    ) -> ConnectResult<()> {
+        let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
+        let mut state = lock(&state)?;
+        if self.stop.requested() {
+            state.jobs.interrupted(&self.job, self.registration).map_err(ConnectError::Protocol)?;
+            return Ok(());
+        }
+        let failure = match outcome {
+            Ok(ResourceBundleStatus::Available) => None,
+            Ok(status) => Some(staging_failure(&staging_status_error(*status))?),
+            Err(error) => Some(staging_failure(error)?),
+        };
+        state
+            .jobs
+            .complete(&self.job, self.registration, true, failure)
+            .map_err(ConnectError::Protocol)
+    }
+}
+impl Drop for StagingJob {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.upgrade() {
+            recover(&state).jobs.abandon(&self.job, self.registration);
+        }
+    }
+}
+
+fn staging_status_error(status: ResourceBundleStatus) -> ConnectError {
+    match status {
+        ResourceBundleStatus::FailedVerification => ConnectError::ResourceBundleFailedVerification,
+        ResourceBundleStatus::Available
+        | ResourceBundleStatus::Missing
+        | ResourceBundleStatus::Unknown => ConnectError::ResourceBundleUnavailable,
+    }
+}
+
+fn staging_failure(error: &ConnectError) -> ConnectResult<(String, String)> {
+    let code = serde_json::to_value(IpcErrorCode::RemoteConnect)
+        .map_err(|_| refused(INVALID_JOB_FAILURE_CODE))?;
+    let code = code.as_str().ok_or_else(|| refused(INVALID_JOB_FAILURE_CODE))?.to_owned();
+    Ok((error.to_string(), code))
 }
 
 pub struct LocalJobReservation {

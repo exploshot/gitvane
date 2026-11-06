@@ -482,9 +482,6 @@ impl RemoteConnectFailure {
             Error::ResourceDirectoryUnavailable { .. } => {
                 (Code::ResourceDirectoryUnavailable, Some(Phase::Launch))
             }
-            Error::PackageNotInstalled { .. } => {
-                (Code::ResourceDirectoryUnavailable, Some(Phase::Upload))
-            }
             Error::ConsentMissing => (Code::ConsentMissing, None),
             Error::ConsentArtifactUnapproved => (Code::ConsentArtifactUnapproved, None),
             Error::ConsentUnreadable => (Code::ConsentUnreadable, None),
@@ -532,6 +529,11 @@ impl RemoteConnectFailure {
                 let secondary = Self::from_error(cleanup);
                 failure.cleanup_code = Some(secondary.code);
                 failure.staging_path = secondary.staging_path.or(failure.staging_path);
+                return failure;
+            }
+            Error::ResourceStagingFailed { phase, source, .. } => {
+                let mut failure = Self::from_error(source);
+                failure.phase = Some((*phase).into());
                 return failure;
             }
             Error::StagingCleanup { path, source } => {

@@ -5,11 +5,13 @@ import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, ret
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_MESSAGE_PREFIX, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
-  REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
+  REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, REMOTE_RESOURCE_STAGING_FIRST_SEQUENCE,
+  REMOTE_RESOURCE_STAGING_JOB_PREFIX, SSH_CONFIG_PORT,
   remoteConnectFailureDetails, remoteDisconnectMessageKey, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
+import { BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
 import { REMOTE_CONSENT_COPY, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
@@ -24,6 +26,22 @@ import type {
   RemoteDisconnectReason, RemoteHostSpecs, RemoteLossCause, RemoteRepositoryEvent,
   ResourceBundleStatus,
 } from '@/types/generated/bindings'
+
+async function trackResourceStaging(catalog: RemoteConnectionCatalog): Promise<void> {
+  const job = {
+    queryKey: `${REMOTE_RESOURCE_STAGING_JOB_PREFIX}:${catalog.sessionId}:${catalog.incarnation}`,
+    sequence: REMOTE_RESOURCE_STAGING_FIRST_SEQUENCE,
+  }
+  const registered = await Promise.resolve().then(() => commands.getJobProgress(job)).then(
+    result => result.status === 'ok' || result.error.code !== BACKGROUND_TASK_JOB_NOT_FOUND_CODE,
+    () => false,
+  )
+  if (!registered) return
+  const tasks = useBackgroundTasksStore()
+  const task = tasks.begin({ phase: 'running', kind: 'component-progress', job,
+    subject: REMOTE_CONNECT_COPY.stagingResources, identityKey: job.queryKey })
+  tasks.submitted(task, job, () => undefined)
+}
 
 export interface RemoteConnectDraft {
   host: string
@@ -441,6 +459,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           }
         }
         messages.dismissKey(remoteConnectMessageKey(draft))
+        void trackResourceStaging(result.data)
         return catalog
       } catch (reason: unknown) {
         this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)

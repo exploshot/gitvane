@@ -1298,12 +1298,13 @@ fn run_line(run: &AgentRun) -> String {
         format!("{FAILURE_LABEL}{}", views::sanitize(&format!("{failure:?}")))
     });
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}{}{}",
+        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}{}",
         run.run_id,
         run.kind,
         run.state,
         run.revision,
         run.worktree_path.as_deref().map_or_else(String::new, field),
+        run.disposition,
         isolation,
         failure,
     )

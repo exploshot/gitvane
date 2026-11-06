@@ -1460,6 +1460,7 @@ pub enum RunTransition {
         session_id: CliSessionId,
     },
     Failed(RunFailure),
+    ParentFlowEnded,
     RecoveryBlocked(RunFailure),
     Requeued,
     RetryAfterLimit {
@@ -1527,6 +1528,7 @@ pub fn apply_run_transition(
         (Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
+        (Idle, RunTransition::ParentFlowEnded) => (Failed, RunStepKind::Reconcile),
         (
             Running,
             RunTransition::Failed(
@@ -1697,6 +1699,16 @@ pub fn apply_run_transition(
                 RunTransition::Paused | RunTransition::Cancelled | RunTransition::Completed
             ) {
                 next.resume_session_id = None;
+            }
+        }
+        RunTransition::ParentFlowEnded => {
+            if current.run.kind != RunKind::LocalTask || current.owner_instance_id.is_some() {
+                return Err(invalid_transition(from, transition));
+            }
+            next.run.failure = Some(RunFailure::ParentFlowEnded);
+            next.resume_session_id = None;
+            if next.run.worktree_id.is_some() {
+                next.run.disposition = WorktreeDisposition::RetainedUnknown;
             }
         }
         RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {

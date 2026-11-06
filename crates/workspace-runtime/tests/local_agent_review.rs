@@ -629,3 +629,34 @@ fn reviewer_capability_propagates_durable_pool_failure() {
         Err(Error::AgentRun { reason: AgentRunError::Persistence })
     ));
 }
+
+#[tokio::test]
+async fn completing_review_preserves_unconfirmed_cancellation_error_and_run_id() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let prepared = workspace_runtime::local_agent_review::prepare_local_agent_review(
+        StartLocalAgentReviewRequest {
+            repository_path: path,
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid),
+        },
+    )
+    .expect("prepare review")
+    .expect("review available");
+    let submitted = prepared.run_request().run_id;
+    let error = workspace_runtime::local_agent_review::complete_local_agent_review(
+        &store,
+        prepared,
+        Err(Error::AgentRun {
+            reason: AgentRunError::StopUnconfirmed { run_id: submitted.to_hex() },
+        }),
+    )
+    .await
+    .expect_err("unconfirmed stop must not be hidden as unavailable");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id } }
+            if run_id == submitted.to_hex()
+    ));
+}

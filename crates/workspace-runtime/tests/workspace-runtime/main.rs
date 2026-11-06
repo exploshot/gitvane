@@ -96,6 +96,8 @@ mod linked_worktree_refresh;
 mod live_control;
 #[path = "../local_agent_review.rs"]
 mod local_agent_review;
+#[path = "../local_agent_review_timeout.rs"]
+mod local_agent_review_timeout;
 #[path = "../local_check_definitions.rs"]
 mod local_check_definitions;
 #[path = "../local_checks.rs"]

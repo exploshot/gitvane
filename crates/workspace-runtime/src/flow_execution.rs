@@ -94,6 +94,13 @@ pub trait FlowNodeRunner: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
     }
+
+    fn settle_local_tasks<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub trait FlowProgress: Send + Sync {
@@ -126,6 +133,55 @@ pub trait FlowProgress: Send + Sync {
             self.persist(execution).await
         })
     }
+
+    fn record_planner<'a>(
+        &'a self,
+        execution: &'a mut FlowExecution,
+        run_id: String,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.ensure_active()?;
+            shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+            if execution.state != FlowExecutionState::Running
+                || current_node(execution)?.kind != FlowNodeType::AgentsPlan
+            {
+                return Err(rejected(FlowRejection::Checkpoint));
+            }
+            let entry = execution
+                .nodes
+                .iter_mut()
+                .find(|entry| entry.node_id == execution.current_node_id)
+                .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+            if entry.state != FlowNodeState::Running || entry.agent_run_ids.contains(&run_id) {
+                return Err(rejected(FlowRejection::ExecutionChanged));
+            }
+            entry.agent_run_ids.push(run_id);
+            execution.revision = execution
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
+            execution.updated_at_ms = now_ms()?;
+            self.persist(execution).await
+        })
+    }
+}
+
+pub(crate) fn local_tasks_ended(execution: &FlowExecution) -> Result<bool> {
+    Ok(match execution.state {
+        FlowExecutionState::Completed
+        | FlowExecutionState::Rejected
+        | FlowExecutionState::Stopped
+        | FlowExecutionState::NeedsAttention => true,
+        FlowExecutionState::Unavailable => {
+            current_node(execution)?.kind != FlowNodeType::DeliveryIntegrate
+                || !delivery_approved(execution)
+        }
+        FlowExecutionState::Running
+        | FlowExecutionState::Interrupted
+        | FlowExecutionState::WaitingReview
+        | FlowExecutionState::WaitingDelivery
+        | FlowExecutionState::WaitingGateRetry => false,
+    })
 }
 
 struct NoopProgress;

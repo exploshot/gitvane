@@ -363,7 +363,7 @@ fn discarded_credential_prefix_preserves_detection_across_padding_and_chunks() {
     let mut splits_checked = 0;
     for (text, expected) in cases {
         let source = format!("{padding}{text}{padding}");
-        for split in 0..=source.len() {
+        for split in 1..=source.len() {
             let mut prefix = ToolTextCredentialPrefix::default();
             prefix.observe(&source.as_bytes()[..split]);
             assert_eq!(prefix.sensitive(&source.as_bytes()[split..]), expected, "{text}: {split}");

@@ -119,6 +119,9 @@ const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
 const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
+const READER_SLOT_POISONED: &str = "sql store reader slot lock is poisoned";
+#[cfg(feature = "test-support")]
+const HOLD_LANE_OPERATION: &str = "sql_store_hold_lane";
 pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
 const RESTORE_OPERATION: &str = "sql_store_restore";
 const RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION: &str =
@@ -181,23 +184,22 @@ impl PoolLifecycle {
         }
     }
 
-    fn quiesce_readers(&self) -> Vec<MutexGuard<'_, Option<SqliteConnection>>> {
+    fn quiesce_readers(&self) -> Result<Vec<MutexGuard<'_, Option<SqliteConnection>>>> {
         self.reader_slots
             .iter()
             .map(|slot| {
-                let mut held = lock_reader_slot(slot);
+                let mut held = lock_reader_slot(slot)?;
                 *held = None;
-                held
+                Ok(held)
             })
             .collect()
     }
 }
 
-fn lock_reader_slot(slot: &ReaderSlot) -> MutexGuard<'_, Option<SqliteConnection>> {
-    match slot.lock() {
-        Ok(held) => held,
-        Err(poisoned) => poisoned.into_inner(),
-    }
+fn lock_reader_slot(slot: &ReaderSlot) -> Result<MutexGuard<'_, Option<SqliteConnection>>> {
+    slot.lock().map_err(|_| {
+        sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, READER_SLOT_POISONED.to_string())
+    })
 }
 
 enum ReadTransactionFailure {
@@ -215,6 +217,7 @@ struct ReaderState {
     connection: Option<SqliteConnection>,
     path: PathBuf,
     peer: bool,
+    slot_poisoned: bool,
     lifecycle: Arc<PoolLifecycle>,
 }
 
@@ -240,6 +243,13 @@ impl ReaderState {
     }
 
     fn connection(&mut self) -> Result<&mut SqliteConnection> {
+        if self.slot_poisoned {
+            return Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                READER_SLOT_POISONED.to_string(),
+            ));
+        }
         if self.lifecycle.closed.load(Ordering::SeqCst) {
             return Err(sql_failure(
                 DISPATCH_OPERATION,
@@ -300,7 +310,7 @@ impl WorkerState {
 
     fn close(&mut self) -> Result<()> {
         let lifecycle = Arc::clone(&self.lifecycle);
-        let quiesced = lifecycle.quiesce_readers();
+        let quiesced = lifecycle.quiesce_readers()?;
         lifecycle.closed.store(true, Ordering::SeqCst);
         drop(quiesced);
         let flushed = match self.connection.as_mut() {
@@ -863,7 +873,10 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
 fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()> {
     let candidate = RestoreCandidate::stage(&state.path, source)?;
     let lifecycle = Arc::clone(&state.lifecycle);
-    let quiesced = lifecycle.quiesce_readers();
+    let quiesced = match lifecycle.quiesce_readers() {
+        Ok(quiesced) => quiesced,
+        Err(error) => return candidate.discard().and(Err(error)),
+    };
     state.connection = None;
     let applied = candidate.apply(&state.path);
     let discarded = candidate.discard();
@@ -1163,6 +1176,7 @@ fn spawn_readers(
                 connection: None,
                 path: path.to_path_buf(),
                 peer,
+                slot_poisoned: false,
                 lifecycle: Arc::clone(lifecycle),
             };
             std::thread::Builder::new()
@@ -1170,10 +1184,17 @@ fn spawn_readers(
                 .spawn(move || {
                     ON_SQL_WORKER.set(true);
                     while let Some(job) = read_lane.pop() {
-                        let mut held = lock_reader_slot(&slot);
-                        state.connection = held.take();
-                        job(&mut state);
-                        *held = state.connection.take();
+                        match lock_reader_slot(&slot) {
+                            Ok(mut held) => {
+                                state.connection = held.take();
+                                job(&mut state);
+                                *held = state.connection.take();
+                            }
+                            Err(_) => {
+                                state.slot_poisoned = true;
+                                job(&mut state);
+                            }
+                        }
                     }
                 })
                 .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
@@ -1805,8 +1826,16 @@ impl SqlStore {
     #[cfg(feature = "test-support")]
     pub async fn hold_interactive_lane(&self, hold: Duration) -> Result<u64> {
         let lifecycle = Arc::clone(&self.lifecycle);
-        self.write(move |_| {
-            std::thread::sleep(hold);
+        self.write(move |connection| {
+            crate::sql::error::write_transaction(
+                connection,
+                HOLD_LANE_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                |_| {
+                    std::thread::sleep(hold);
+                    Ok(())
+                },
+            )?;
             Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
         })
         .await
@@ -1815,8 +1844,16 @@ impl SqlStore {
     #[cfg(feature = "test-support")]
     pub async fn hold_maintenance_lane(&self, hold: Duration) -> Result<u64> {
         let lifecycle = Arc::clone(&self.lifecycle);
-        self.maintenance(move |_| {
-            std::thread::sleep(hold);
+        self.maintenance(move |connection| {
+            crate::sql::error::write_transaction(
+                connection,
+                HOLD_LANE_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                |_| {
+                    std::thread::sleep(hold);
+                    Ok(())
+                },
+            )?;
             Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
         })
         .await

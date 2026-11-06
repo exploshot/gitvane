@@ -49,6 +49,37 @@ it('keeps a warning and a failure for one operation as separate messages', () =>
   expect(messages.items.map(item => item.count)).toEqual([1, 1])
 })
 
+it('updates a stable failure in place without counting or re-toasting it', () => {
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  const REPEATS = 5
+  const identity = { kind: 'pr-inbox-account' as const, subject: 'account:rate-limited' }
+  const input = (text: string) => ({ key: 'account', identity, failure: { kind: 'pr-inbox-account', provider: 'github|1' },
+    severity: 'error' as const, source: 'Pull requests', text })
+  const id = messages.add(input('resumes at 10:00'), { stable: true })
+  for (let repeat = 0; repeat < REPEATS; repeat += 1) {
+    expect(messages.add(input('resumes at 10:00'), { stable: true })).toBe(id)
+  }
+  expect(messages.add(input('resumes at 10:30'), { stable: true })).toBe(id)
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ id, count: 1, text: 'resumes at 10:30' })
+  expect(toasts.items).toHaveLength(1)
+  expect(toasts.items[0]?.message).toBe('resumes at 10:30')
+})
+
+it('keeps a stable failure to one entry past the dedupe window', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const identity = { kind: 'pr-inbox-account' as const, subject: 'account:rate-limited' }
+  const input = { key: 'account', identity, failure: { kind: 'pr-inbox-account', provider: 'github|1' },
+    severity: 'error' as const, source: 'Pull requests', text: 'resumes at 10:00' }
+  messages.add(input, { stable: true })
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS * 2)
+  messages.add(input, { stable: true })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(1)
+})
+
 it('silently releases a rejected superseded message action', async () => {
   const messages = useMessagesStore()
   const action = vi.fn().mockRejectedValue({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older request was superseded' })

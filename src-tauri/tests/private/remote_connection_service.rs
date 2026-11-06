@@ -246,6 +246,7 @@ fn unpackaged_transport_config() -> RemoteTransportConfig {
     RemoteTransportConfig {
         known_hosts: PathBuf::from("/nonexistent/gitvane/remote_known_hosts"),
         artifacts: Vec::new(),
+        rejected_artifacts: Vec::new(),
         resource_dir: None,
         client_version: ProtocolText::try_from("0.1.0".to_owned()).unwrap(),
         limits: TransportLimits::default(),

@@ -357,6 +357,7 @@ fn connect_config(
         ssh_binary: ssh_binary.to_path_buf(),
         known_hosts: env.known_hosts.clone(),
         artifacts: artifacts.to_vec(),
+        rejected_artifacts: Vec::new(),
         client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap_or_else(|error| {
             panic!("live_remote: invalid client version literal: {error:?}")
         }),

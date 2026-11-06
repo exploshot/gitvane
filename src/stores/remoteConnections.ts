@@ -290,6 +290,20 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         return record?.endpoint ?? null
       }
     },
+    lostRecordForRecent(state) {
+      return (path: string): RemoteConnectionRecord | null => {
+        const key = remoteRecentRepositoryKey(path)
+        const matches = Object.values(state.connections).filter(candidate => candidate.endpoint === path
+          || key !== null && remoteRecentRepositoryKey(remoteRecentRepositoryUri({
+            host: candidate.host, user: candidate.user ?? '', port: candidate.port,
+            path: candidate.path, label: candidate.label,
+          })) === key)
+        return matches.every(candidate => candidate.health.status === 'disconnected')
+          ? matches.find(candidate => candidate.health.status === 'disconnected'
+            && candidate.health.reason === 'transportLost') ?? null
+          : null
+      }
+    },
     // see NGG-244: siblings are other repositories bound to the same daemon
     // session - the honest, IPC-backed proxy for "active worktree count".
     sessionSiblings(state) {

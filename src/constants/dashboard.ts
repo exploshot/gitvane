@@ -16,7 +16,6 @@ export const WORKSPACE_COPY = {
   unavailableBadge: 'Unavailable',
   attentionBadge: 'Needs attention',
   remoteSessionExpiredName: 'Remote repository',
-  remoteSessionExpiredPath: 'Remote session ended',
   reopenRecent: 'Reopen',
   missingPath: 'This folder no longer exists. Remove it from recents or choose it again.',
   clear: 'Working tree is clean.',

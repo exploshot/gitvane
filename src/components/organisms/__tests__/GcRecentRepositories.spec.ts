@@ -363,13 +363,64 @@ describe('GcRecentRepositories', () => {
     const expectedRows = 1
     expect(rows).toHaveLength(expectedRows)
     expect(rows[0]?.phase).toBe('unavailable')
-    expect(rows[0]?.displayPath).toBe(WORKSPACE_COPY.remoteSessionExpiredPath)
+    expect(rows[0]?.displayPath).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
     const card = wrapper.getComponent(GcRepoCard)
     expect(card.text()).not.toContain(REMOTE_SESSION_ID)
     expect(card.text()).toContain(WORKSPACE_COPY.remoteSessionExpiredName)
     expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="remote-unavailable-reason"]').text())
-      .toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
+    expect(wrapper.find('[data-ui="remote-unavailable-reason"]').exists()).toBe(false)
+  })
+
+  it('shows the recorded port in the remote display path', async () => {
+    const { wrapper, recent } = mountRecent()
+    const port = 2222
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1,
+      remote: { host: REMOTE_DRAFT.host, port, remotePath: REMOTE_DRAFT.path, label: REMOTE_DRAFT.label } }]
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.displayPath).toBe(`${REMOTE_DRAFT.host}:${port}:${REMOTE_DRAFT.path}`)
+  })
+
+  it('shows a typed unavailable state for a named host whose connection was lost', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'disconnected', reason: 'transportLost', cause: null },
+    }
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.phase).toBe('unavailable')
+    expect(rows[0]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-unavailable-reason"]').exists()).toBe(false)
+  })
+
+  it('prefers a live session over stale expired availability', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1, availability: 'remoteSessionExpired' }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
+      status: { head: 'main', headSha: null, detached: false, entries: [] } })
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.phase).not.toBe('unavailable')
+    expect(rows[0]?.message).not.toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
   })
 
   it('keeps a failed bundle verification under the recent URI alone', async () => {

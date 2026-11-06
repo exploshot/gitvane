@@ -172,6 +172,8 @@ mod repository_insights;
 mod repository_lease_admin;
 #[path = "../repository_leases.rs"]
 mod repository_leases;
+#[path = "../repository_command_options.rs"]
+mod repository_command_options;
 #[path = "../repository_scope.rs"]
 mod repository_scope;
 #[path = "../repository_settings.rs"]

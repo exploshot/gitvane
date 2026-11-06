@@ -65,6 +65,9 @@ const TAURI_CLI_BUNDLE = `/src/src-tauri/binaries/${CLI_BINARY}`
 const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
 const TAURI_ICONS = 'src-tauri/icons'
 const TAURI_BUNDLE_OUTPUT = '/tauri-bundle'
+const TAURI_APPIMAGE_APPDIR = 'GitVane.AppDir'
+const TAURI_APPIMAGE_APPDIR_VARIABLE = 'GITVANE_APPIMAGE_APPDIR'
+const TAURI_APPIMAGE_PATCHELF = '/src/tools/ci/appimage_patchelf.py'
 const MACOS_CODESIGN_VERSION = '0.29.0'
 const MACOS_CODESIGN_SHA256 = '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f'
 const MACOS_DMG_COMMIT = '3d3581c3dfa304a59b0a91915229285805b43ff6'
@@ -136,7 +139,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['crates/shared-errors/src/agent_run.rs', 'crates/shared-errors/src/agent_tooling.rs', 'crates/shared-errors/src/code.rs', 'crates/store/src/schema.rs', 'crates/workspace-runtime/src/preview_react_adapter.js', 'crates/workspace-runtime/src/vue_preview_adapter.js', 'crates/agents/src/microvm/preview_svelte_adapter.js', 'crates/agents/src/microvm/preview_svelte_plugin.mjs', 'crates/shared-types/src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
@@ -2051,9 +2054,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const cacheVolume = `${CARGO_NATIVE_BUILD_VOLUME_PREFIX}-${target}-${cacheProfile}`
     const builder = this.rustToolchainContainer(source, cargoJobs, cacheVolume)
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested Tauri target must match the engine native Rust host' >&2; exit 1; }`])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file', 'xdg-utils'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file', 'xdg-utils', 'patchelf'])
       .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
       .withEnvVariable('NO_STRIP', 'true')
+      .withEnvVariable('PATCHELF', TAURI_APPIMAGE_PATCHELF)
+      .withEnvVariable(TAURI_APPIMAGE_APPDIR_VARIABLE, `${CARGO_TARGET_PATH}/${target}/${profile}/bundle/appimage/${TAURI_APPIMAGE_APPDIR}`)
+      .withExec(['chmod', '+x', TAURI_APPIMAGE_PATCHELF])
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))

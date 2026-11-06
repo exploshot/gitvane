@@ -23,6 +23,8 @@ const OUTCOME_INTERRUPTED_BEFORE_START: &str = "interrupted_before_start";
 const OUTCOME_RESUMED: &str = "resumed";
 const OUTCOME_APPROVED: &str = "approved";
 pub const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
+const PROGRAMME_ID_BYTES: usize = 256;
+const SHA256_HEX_BYTES: usize = 64;
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -217,6 +219,17 @@ pub fn start(
                     .iter()
                     .any(|task| task.trim().is_empty() || task.len() > MAX_PACKAGE_TEXT_BYTES)
         })
+        || package.programme_approval.as_ref().is_some_and(|gate| {
+            gate.programme_id.is_empty()
+                || gate.programme_id.len() > PROGRAMME_ID_BYTES
+                || gate.pr_id.is_empty()
+                || gate.pr_id.len() > PROGRAMME_ID_BYTES
+                || gate.approved_content_hash.len() != SHA256_HEX_BYTES
+                || !gate
+                    .approved_content_hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        })
     {
         return Err(rejected(FlowRejection::Package));
     }
@@ -242,13 +255,17 @@ pub fn start(
             gate_results: Vec::new(),
         })
         .collect();
+    let plan = match &package.plan {
+        Some(plan) => plan.clone(),
+        None => Vec::new(),
+    };
     Ok(FlowExecution {
         id,
         flow_id: definition.id.clone(),
         version,
         definition,
         package,
-        plan: Vec::new(),
+        plan,
         state: FlowExecutionState::Running,
         current_node_id: trigger,
         revision: 0,
@@ -360,10 +377,14 @@ fn restart_node(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
 }
 
 pub(crate) fn delivery_approved(execution: &FlowExecution) -> bool {
+    delivery_approved_for(execution, &execution.current_node_id)
+}
+
+pub(crate) fn delivery_approved_for(execution: &FlowExecution, node_id: &str) -> bool {
     let mut passed_gate = false;
     let mut approved = false;
     for event in &execution.events {
-        if event.node_id != execution.current_node_id || event.state != FlowNodeState::Waiting {
+        if event.node_id != node_id || event.state != FlowNodeState::Waiting {
             continue;
         }
         match event.outcome.as_deref() {

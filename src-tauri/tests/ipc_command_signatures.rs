@@ -42,8 +42,8 @@ const ADDED_COMMAND_SIGNATURES: [&str; 7] = [
     "async fetchGuestLayer(name: string, job: JobId) : Promise<Result<GuestLayerStatus, IpcError>> {",
     "async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number, IpcError>> {",
     "async pruneGuestLayers(job: JobId) : Promise<Result<number, IpcError>> {",
-    "async getCancellableIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string, requestId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {",
-    "async warmIssueTrackerPreviews(repoPath: string, connectionId: string, issueIds: string[], requestId: string) : Promise<Result<number, IpcError>> {",
+    "async getCancellableIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string, requestId: string, refresh: boolean | null) : Promise<Result<TrackerIssueOutcome, IpcError>> {",
+    "async warmIssueTrackerPreviews(repoPath: string, connectionId: string, issueIds: string[], requestId: string) : Promise<Result<TrackerIssueOutcome[], IpcError>> {",
     "async cancelIssueTrackerPreview(requestId: string) : Promise<Result<null, IpcError>> {",
 ];
 const GRAPH_INSIGHT_SIGNATURES: [&str; 3] = [

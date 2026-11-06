@@ -13,7 +13,7 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
-    RunGroupId, RunKind, RunState, RunStepKind, WorktreeDisposition, WorktreeId,
+    RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,7 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
+const CLI_FAILURE_EXIT_CODE: i32 = 2;
 const STATE_COUNT: usize = 12;
 const EVENT_COUNT: usize = 16;
 const LEGAL_COUNT: usize = 43;
@@ -64,6 +65,7 @@ const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
 const WORKER_EXECUTABLE: &str = "/bin/sh";
 const WORKER_CAPACITY: usize = 1;
+const FAILED_RUN_EXIT_CODE: i32 = 1;
 const OUTPUT_CAPACITY: usize = 4;
 const WORKER_TTL: Duration = Duration::from_secs(10);
 const WORKER_HEARTBEAT: Duration = Duration::from_secs(1);
@@ -1065,7 +1067,14 @@ fn pause_resume_and_cancel_keep_identity_and_advance_attempts() {
 
 #[test]
 fn cleanup_requires_a_verified_pending_removal_and_cannot_reopen_removed_identity() {
-    let terminal = record(RunState::Failed, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    let failure = RunFailure::RunnerExitCode { code: FAILED_RUN_EXIT_CODE };
+    let (terminal, exit_step) =
+        apply_run_transition(&running, &RunTransition::Failed(failure.clone()), NEXT_TIME)
+            .expect("failed guest exit");
+    assert_eq!(exit_step.kind, RunStepKind::GuestExit);
+    assert_eq!(exit_step.state, RunStepState::Failed);
+    assert_eq!(exit_step.failure, Some(failure.clone()));
     assert!(matches!(
         apply_run_transition(
             &terminal,
@@ -1074,18 +1083,30 @@ fn cleanup_requires_a_verified_pending_removal_and_cannot_reopen_removed_identit
         ),
         Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
     ));
-    let (pending, _) = apply_run_transition(
+    let (pending, pending_step) = apply_run_transition(
         &terminal,
         &RunTransition::Cleanup(WorktreeDisposition::CleanRemovable),
         NEXT_TIME,
     )
     .expect("pending removal");
-    let (removed, _) = apply_run_transition(
+    assert_eq!(pending_step.kind, RunStepKind::WorktreeCleanup);
+    assert_eq!(pending_step.state, RunStepState::Succeeded);
+    assert_eq!(pending_step.failure, None);
+    assert_eq!(pending.run.state, RunState::Failed);
+    assert_eq!(pending.run.failure, Some(failure.clone()));
+    assert_eq!(pending.ended_at_ms, terminal.ended_at_ms);
+    let (removed, removed_step) = apply_run_transition(
         &pending,
         &RunTransition::Cleanup(WorktreeDisposition::Removed),
         NEXT_TIME,
     )
     .expect("removed");
+    assert_eq!(removed_step.kind, RunStepKind::WorktreeCleanup);
+    assert_eq!(removed_step.state, RunStepState::Succeeded);
+    assert_eq!(removed_step.failure, None);
+    assert_eq!(removed.run.state, RunState::Failed);
+    assert_eq!(removed.run.failure, Some(failure));
+    assert_eq!(removed.ended_at_ms, terminal.ended_at_ms);
     assert!(matches!(
         apply_run_transition(
             &removed,
@@ -1406,6 +1427,44 @@ async fn prepare_requires_a_live_publication_before_cas() {
 }
 
 #[test]
+fn cli_exit_failure_records_guest_exit_before_recovery_finishes() {
+    let mut running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    running.run.required_isolation = IsolationClass::MicroVm;
+    running.run.actual_isolation = Some(IsolationClass::MicroVm);
+    let failure = RunFailure::AgentCliExited {
+        code: CLI_FAILURE_EXIT_CODE,
+        diagnostic: None,
+        stderr_tail: None,
+        relay_reason: None,
+    };
+    let (direct, direct_step) =
+        apply_run_transition(&running, &RunTransition::Failed(failure.clone()), NEXT_TIME)
+            .expect("direct guest failure");
+    assert_eq!(direct.run.state, RunState::Failed);
+    assert_eq!(direct.run.failure, Some(failure.clone()));
+    assert_eq!(direct_step.kind, RunStepKind::GuestExit);
+    assert_eq!(direct_step.failure, Some(failure.clone()));
+    let (blocked, exit_step) =
+        apply_run_transition(&running, &RunTransition::RecoveryBlocked(failure.clone()), NEXT_TIME)
+            .expect("guest exit pending recovery");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(failure.clone()));
+    assert_eq!(exit_step.kind, RunStepKind::GuestExit);
+    assert_eq!(exit_step.failure, Some(failure.clone()));
+    assert_eq!(blocked.lease_fence, running.lease_fence);
+    assert_eq!(blocked.ended_at_ms, None);
+    let (failed, recovery_step) =
+        apply_run_transition(&blocked, &RunTransition::Failed(failure.clone()), NEXT_TIME)
+            .expect("confirmed recovery");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.failure, Some(failure.clone()));
+    assert_eq!(recovery_step.kind, RunStepKind::Reconcile);
+    assert_eq!(recovery_step.failure, Some(failure));
+    assert!(recovery_step.sequence > exit_step.sequence);
+    assert_eq!(failed.ended_at_ms, Some(NEXT_TIME));
+}
+
+#[test]
 fn first_host_rejection_survives_recovery_and_cleanup_failures() {
     let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
     let failure = RunFailure::RunnerHostRejected {
@@ -1451,6 +1510,8 @@ fn first_host_rejection_survives_recovery_and_cleanup_failures() {
     .expect("retain failed worktree");
     assert_eq!(cleaned.run.failure, Some(failure.clone()));
     assert_eq!(cleanup.kind, RunStepKind::WorktreeCleanup);
+    assert_eq!(cleanup.state, RunStepState::Succeeded);
+    assert_eq!(cleanup.failure, None);
     assert!(matches!(
         RunTransition::confirmed_cancellation(&blocked.run),
         RunTransition::Failed(recorded) if recorded == failure

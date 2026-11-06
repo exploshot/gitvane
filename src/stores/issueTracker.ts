@@ -7,7 +7,7 @@ import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_MUTATION_REPLAY } from '@/constants/issueTracker'
 import { ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS } from '@/constants/repositoryIssues'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
-import { errorMessage, ipcErrorCode, isNonFailureOperation, isPendingOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isPendingOperation, isTransientBusy, retryTransientRead, transientWaitExpired, waitDeadlineExceeded } from '@/utils/ipcError'
 import { isCredentialPending } from '@/utils/transientErrors'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -63,8 +63,10 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   async function waitForLoad<T>(read: () => Promise<Result<T, IpcError>>,
     current: () => boolean): Promise<Result<T, IpcError> | null> {
     let delayMs: number = TRANSIENT_READ_RETRY.waitDelayMs
+    const startedAt = Date.now()
     for (;;) {
       if (!current()) return null
+      if (transientWaitExpired(startedAt)) return waitDeadlineExceeded()
       try {
         const result = await retryTransientRead(read)
         if (!current()) return null
@@ -110,6 +112,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     revision.value += 1
     const path = repoPath.value
     const background = useBackgroundTasksStore()
+    background.abandonOwner(ISSUE_TRACKER_LOAD_IDENTITY, ['issues'])
     const taskId = background.begin({ kind: 'issues', repoPath: path, subject: copy.title,
       identityKey: ISSUE_TRACKER_LOAD_IDENTITY })
     let loaded = false

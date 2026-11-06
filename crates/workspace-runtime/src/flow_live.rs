@@ -14,7 +14,9 @@ use shared_types::agent_runtime::{
     RunFailure, RunKind, RunState, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
-use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNode, FlowNodeType};
+use shared_types::flow::{
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType,
+};
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
@@ -49,6 +51,7 @@ const ROLE_LABEL: &str = "\nRole: ";
 const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const DEFAULT_PROVIDER: &str = "auto";
+const PROGRAMME_FLOW_TASK_COUNT: usize = 1;
 const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
@@ -114,8 +117,8 @@ fn author_released(run: &AgentRun) -> bool {
 }
 
 pub fn idle_without_result(run_id: AgentRunId) -> Error {
-    Error::Flow {
-        reason: FlowRejection::AgentRunFailed {
+    Error::AgentRun {
+        reason: AgentRunError::RunFailed {
             run_id: run_id.to_hex(),
             failure: AUTHOR_IDLE_WITHOUT_RESULT.to_owned(),
         },
@@ -156,6 +159,12 @@ fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound>
         return Err(unavailable());
     }
     let mut latest = vec![None; count];
+    if execution.package.programme_approval.is_some() {
+        for id in execution.nodes.iter().flat_map(|entry| &entry.local_pull_request_ids) {
+            crate::programme::require_flow_merge_identity(execution, id)?;
+            *latest.first_mut().ok_or_else(unavailable)? = Some(id.clone());
+        }
+    }
     let mut cursor = 0;
     let mut group = None;
     for (attempt, id) in task_attempts.into_iter().zip(&entry.local_pull_request_ids) {
@@ -333,8 +342,8 @@ pub async fn persisted_failed_run_error(
         failure.push_str(GUEST_TAIL_LABEL);
         failure.push_str(&safe_guest_tail(&chunk.bytes));
     }
-    Ok(Error::Flow {
-        reason: FlowRejection::AgentRunFailed { run_id: run.run_id.to_hex(), failure },
+    Ok(Error::AgentRun {
+        reason: AgentRunError::RunFailed { run_id: run.run_id.to_hex(), failure },
     })
 }
 
@@ -812,13 +821,13 @@ impl LiveFlowRunner {
                 error @ Error::AgentRun {
                     reason:
                         AgentRunError::NoOutput { .. }
+                        | AgentRunError::RunFailed { .. }
                         | AgentRunError::OutputInvalid { .. }
                         | AgentRunError::OutputTerminalMissing { .. }
                         | AgentRunError::ArtifactReferenceRequired { .. },
                 },
             )
-            | Err(error @ Error::AgentHistory { .. })
-            | Err(error @ Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }) => {
+            | Err(error @ Error::AgentHistory { .. }) => {
                 let run = self.runs.get(run_id).await?;
                 if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
                     return Err(self.failed_run_error(&run).await?);
@@ -846,16 +855,30 @@ impl LiveFlowRunner {
         &self,
         execution: &FlowExecution,
     ) -> Result<Vec<git_engine::LocalPullRequest>> {
-        let entry =
+        let author =
             execution
-                .nodes
+                .events
                 .iter()
-                .find(|entry| {
+                .rev()
+                .find(|event| {
                     execution.definition.nodes.iter().any(|node| {
-                        node.id == entry.node_id && node.kind == FlowNodeType::AgentsRun
+                        node.id == event.node_id && node.kind == FlowNodeType::AgentsRun
                     })
                 })
                 .ok_or_else(unavailable)?;
+        if author.state != FlowNodeState::Completed
+            || author.outcome.as_deref() != Some(OUTCOME_COMPLETED)
+        {
+            return Err(unavailable());
+        }
+        let entry = execution
+            .nodes
+            .iter()
+            .find(|entry| entry.node_id == author.node_id)
+            .ok_or_else(unavailable)?;
+        if entry.state != FlowNodeState::Completed || entry.attempts != author.attempt {
+            return Err(unavailable());
+        }
         let count = execution.plan.len();
         if count == 0 || entry.local_pull_request_ids.len() < count {
             return Err(unavailable());
@@ -900,6 +923,13 @@ impl LiveFlowRunner {
         if concurrency == 0 || execution.plan.is_empty() {
             return Err(unavailable());
         }
+        if execution.package.programme_approval.is_some()
+            && execution.plan.len() != PROGRAMME_FLOW_TASK_COUNT
+        {
+            return Err(shared_errors::Error::Programme {
+                reason: shared_errors::ProgrammeRejection::ApprovalRequired,
+            });
+        }
         let base = self.with_repository(execution, || {
             git_engine::resolve_revision(
                 &execution.package.repository_path,
@@ -938,7 +968,15 @@ impl LiveFlowRunner {
                     prior.revision_oid,
                     prior.head_oid
                 ),
-                None => format!("author:{base}:{}", execution.package.title),
+                None => match &execution.package.programme_approval {
+                    Some(_) => format!(
+                        "{}{id}:{base}:{}",
+                        crate::agent_author::PROGRAMME_AUTHOR_PREFIX,
+                        execution.package.title,
+                        id = crate::programme::programme_build_local_pr_id(execution)?,
+                    ),
+                    None => format!("author:{base}:{}", execution.package.title),
+                },
             };
             let prompt =
                 flow_author_prompt(&execution.package.brief, role, task, feedback.as_deref());
@@ -1034,6 +1072,15 @@ impl LiveFlowRunner {
             self.release_idle_author(run_id).await?;
             return Ok(AuthorOutcome::IdleWithoutResult { run_id });
         }
+        if execution.package.programme_approval.is_some() {
+            match &artifact {
+                RuntimeAuthorArtifact::New { id, .. }
+                | RuntimeAuthorArtifact::Revision { id, .. } => {
+                    crate::programme::require_flow_merge_identity(execution, id)?;
+                }
+                RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
+            }
+        }
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
                 let request = git_engine::CreateLocalPullRequestRequest {
@@ -1057,6 +1104,9 @@ impl LiveFlowRunner {
                 id
             }
             RuntimeAuthorArtifact::Revision { id, expected_revision_oid, head_oid } => {
+                if execution.package.programme_approval.is_some() {
+                    crate::programme::require_flow_merge_identity(execution, &id)?;
+                }
                 let request = AdvanceLocalPullRequestHeadRequest {
                     id: git_engine::LocalPullRequestId::parse(&id)?,
                     expected_revision_oid,
@@ -1125,7 +1175,7 @@ impl LiveFlowRunner {
                 Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                     return Err(error.clone());
                 }
-                Err(error @ Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }) => {
+                Err(error @ Error::AgentRun { reason: AgentRunError::RunFailed { .. } }) => {
                     Err(error.clone())
                 }
                 _ => Ok(()),
@@ -1260,6 +1310,14 @@ impl LiveFlowRunner {
             git_engine::repository_identity(&execution.package.repository_path)
         })?;
         let pull_requests = self.pull_requests(execution)?;
+        if execution.package.programme_approval.is_some() {
+            if pull_requests.len() != PROGRAMME_FLOW_TASK_COUNT {
+                return Err(shared_errors::Error::Programme {
+                    reason: shared_errors::ProgrammeRejection::ApprovalRequired,
+                });
+            }
+            crate::programme::require_flow_merge_identity(execution, pull_requests[0].id.as_str())?;
+        }
         let first = pull_requests.first().ok_or_else(unavailable)?;
         let mut expected_start = first.base_oid.clone();
         let mut open_seen = false;
@@ -1286,6 +1344,14 @@ impl LiveFlowRunner {
             if pull_request.state == git_engine::LocalPullRequestState::Merged {
                 continue;
             }
+            if let Some(gate) = &execution.package.programme_approval {
+                crate::programme::require_current_approval(
+                    self.store.as_ref(),
+                    gate,
+                    &execution.package.repository_path,
+                )
+                .await?;
+            }
             let request = MergeLocalPullRequestRequest {
                 repository_path: execution.package.repository_path.clone(),
                 id: LocalPullRequestId::new(pull_request.id.as_str()),
@@ -1308,7 +1374,7 @@ impl LiveFlowRunner {
                                     request,
                                     local_review_quality::ScopedMergeTarget {
                                         expected_target_oid: &target_oid,
-                                        scope,
+                                        scope: Arc::clone(scope),
                                         admission: self.admission.as_deref(),
                                     },
                                     git_engine::GitEnvironmentPolicy::ScrubInherited,

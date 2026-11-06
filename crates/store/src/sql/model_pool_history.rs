@@ -250,7 +250,7 @@ impl SqlStore {
         now_ms: i64,
     ) -> Result<ModelPoolObservability> {
         let window_start_ms = now_ms.checked_sub(MODEL_POOL_WINDOW_MS).ok_or_else(unavailable)?;
-        self.call(move |connection| {
+        self.write(move |connection| {
             let state: Option<Option<String>> = agent_runs::table
                 .filter(agent_runs::run_id.eq(run_id.to_hex()))
                 .left_join(

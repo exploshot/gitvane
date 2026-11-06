@@ -48,6 +48,7 @@ const AUTH_SECRET_HEX_BYTE: &str = "07";
 const SOCKET_URL: &str = "ws://localhost/gitvane";
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
+const INVALIDATION_VALIDATION_FAILED: &str = "fixture invalidation validation failed";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const PONG_DEADLINE: Duration = Duration::from_secs(10);
 const DRIVER_TICK: Duration = Duration::from_millis(50);
@@ -62,7 +63,7 @@ const HOST_GRANT: &str = "fixture-host-grant-one";
 const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
 const HIGHER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
 const PINNED_REFUSAL_FRAME: &[u8] =
-    br#"{"kind":"protocolVersionRefusal","serverVersion":20,"clientVersion":19}"#;
+    br#"{"kind":"protocolVersionRefusal","serverVersion":21,"clientVersion":20}"#;
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -382,7 +383,7 @@ fn refusal_codec_decodes_pinned_wire_fixture_without_encoding() -> TestResult {
         Err(Error::RemoteProtocolVersionMismatch { server_version, client_version })
             if server_version == REMOTE_PROTOCOL_VERSION && client_version == LOWER_PROTOCOL_VERSION
     ));
-    let missing_kind = br#"{"serverVersion":20,"clientVersion":19}"#;
+    let missing_kind = br#"{"serverVersion":21,"clientVersion":20}"#;
     assert!(matches!(
         decode_welcome(missing_kind, &hello),
         Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope })
@@ -1953,8 +1954,7 @@ async fn slow_grant_validation_keeps_reads_responsive_and_overflow_requires_resy
     Ok(())
 }
 
-#[tokio::test]
-async fn discontinuity_supersedes_in_flight_changed_validation() -> TestResult {
+async fn discontinuity_supersedes_validation(validation_result: Result<()>) -> TestResult {
     let (sink, events) = providers_remote::invalidation_channel();
     let server = Arc::new(RemoteServer::new(
         EventHandler {
@@ -1975,25 +1975,32 @@ async fn discontinuity_supersedes_in_flight_changed_validation() -> TestResult {
     )
     .await?;
     let mut received = client.take_invalidations().ok_or("missing event receiver")?;
-    let started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let validation_started = Arc::clone(&started);
-    let validation_release = Arc::clone(&release);
+    let validated = Arc::new(AtomicUsize::new(0));
+    let validation_count = Arc::clone(&validated);
+    let invalidations = sink.clone();
     sink.publish(providers_remote::PendingInvalidation::new(
         notification(client.welcome(), 1)?,
         async move {
-            validation_started.notify_one();
-            validation_release.notified().await;
-            Ok(())
+            validation_count.fetch_add(1, Ordering::SeqCst);
+            invalidations.discontinue()?;
+            validation_result
         },
         || Ok(()),
     )?)?;
-    timeout(WAIT, started.notified()).await?;
-    sink.discontinue()?;
-    release.notify_one();
     let resync = timeout(WAIT, received.next()).await??;
+    assert_eq!(validated.load(Ordering::SeqCst), 1);
     assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
     assert_eq!(resync.sequence.value(), 2);
+    assert_eq!(
+        value(
+            timeout(
+                WAIT,
+                client.request(grant()?, Operation::Immediate { value: AFTER_TERMINAL_READ_VALUE })
+            )
+            .await??
+        )?,
+        AFTER_TERMINAL_READ_VALUE
+    );
     sink.publish(providers_remote::PendingInvalidation::new(
         notification(client.welcome(), 2)?,
         async { Ok(()) },
@@ -2005,6 +2012,19 @@ async fn discontinuity_supersedes_in_flight_changed_validation() -> TestResult {
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())
+}
+
+#[tokio::test]
+async fn discontinuity_supersedes_in_flight_changed_validation() -> TestResult {
+    discontinuity_supersedes_validation(Ok(())).await
+}
+
+#[tokio::test]
+async fn discontinuity_supersedes_in_flight_failed_validation() -> TestResult {
+    discontinuity_supersedes_validation(Err(Error::RemoteTransport {
+        reason: INVALIDATION_VALIDATION_FAILED,
+    }))
+    .await
 }
 
 #[tokio::test]

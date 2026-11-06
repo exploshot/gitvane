@@ -243,7 +243,8 @@ impl DaemonWatchHub {
         let native = Arc::clone(&self.native);
         let cleanup = tokio::task::spawn_blocking(move || native.release_window(&owner_id))
             .await
-            .map_err(|_| invalid("remote watcher cleanup failed"))?;
+            .map_err(|_| invalid("remote watcher cleanup failed"))
+            .and_then(|result| result);
         let inactive = repository.checkpoint().is_err();
         let watch_failed = result.is_err() && !inactive;
         let cleanup_failed = cleanup.is_err() || queue_closed.is_err() || route_removed.is_err();
@@ -255,7 +256,7 @@ impl DaemonWatchHub {
             );
         }
         if watch_failed || cleanup_failed {
-            sink.discontinue()?;
+            sink.close()?;
         }
         cleanup?;
         route_removed?;

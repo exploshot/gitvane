@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use shared_errors::AgentRunRequestField;
+use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite};
 use shared_types::agent_runtime::{
-    CliExitDiagnostic, MAX_CLI_EXIT_DIAGNOSTIC_BYTES, MAX_PAGE_ROWS, RelayEndReason,
-    RelayExitSignal,
+    CliExitDiagnostic, MAX_AGENT_CONTEXT_REFS, MAX_AGENT_RUN_TEXT_BYTES,
+    MAX_CLI_EXIT_DIAGNOSTIC_BYTES, MAX_PAGE_ROWS, RelayEndReason, RelayExitSignal,
 };
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
@@ -239,6 +239,137 @@ fn run_request_validates_before_and_during_deserialization() {
 }
 
 #[test]
+fn launch_request_names_invalid_task_ref_and_unsupported_kind() {
+    let input = AgentRunInput::new(
+        BoundedText::new("Review".to_owned()).expect("instructions"),
+        Vec::new(),
+    )
+    .expect("run input");
+    let invalid_task_ref = AgentRunRequest::new(
+        run_id(),
+        "/repo".to_owned(),
+        RunKind::LocalTask,
+        " ".to_owned(),
+        IsolationClass::DirectProcess,
+        input.clone(),
+    )
+    .expect_err("invalid task reference");
+    assert!(matches!(
+        &invalid_task_ref,
+        shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::InvalidRequestField {
+                field: AgentRunRequestField::TaskRef
+            }
+        }
+    ));
+    assert!(invalid_task_ref.to_string().contains("taskRef"));
+
+    let unsupported_kind = AgentRunRequest::new(
+        run_id(),
+        "/repo".to_owned(),
+        RunKind::UserLayerBuild,
+        "task-a".to_owned(),
+        IsolationClass::DirectProcess,
+        input,
+    )
+    .expect_err("unsupported run kind");
+    assert!(matches!(
+        &unsupported_kind,
+        shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::InvalidRequest {
+                site: shared_errors::InvalidRequestSite::RunKindUnsupported
+            }
+        }
+    ));
+    assert!(
+        unsupported_kind
+            .to_string()
+            .contains(shared_errors::InvalidRequestSite::RunKindUnsupported.name())
+    );
+}
+
+fn assert_invalid_site(error: Error, expected: InvalidRequestSite) {
+    assert!(error.to_string().contains(expected.name()));
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::InvalidRequest { site } } if site == expected
+    ));
+}
+
+#[test]
+fn launch_request_names_invalid_repository_origin_and_input() {
+    let input = AgentRunInput::new(
+        BoundedText::new("Review".to_owned()).expect("instructions"),
+        Vec::new(),
+    )
+    .expect("run input");
+    let mut path_cases = 0;
+    for path in ["relative/repo", "/repo/../other"] {
+        let error = AgentRunRequest::new(
+            run_id(),
+            path.to_owned(),
+            RunKind::LocalTask,
+            "task-a".to_owned(),
+            IsolationClass::DirectProcess,
+            input.clone(),
+        )
+        .expect_err("invalid repository path");
+        assert_invalid_site(error, InvalidRequestSite::RepositoryPathInvalid);
+        path_cases += 1;
+    }
+    assert_eq!(path_cases, 2);
+
+    let request = AgentRunRequest::new(
+        run_id(),
+        "/repo".to_owned(),
+        RunKind::LocalTask,
+        "task-a".to_owned(),
+        IsolationClass::DirectProcess,
+        input,
+    )
+    .expect("valid request");
+    let mut origin_cases = 0;
+    for (display_name, provider, ticket_ref, site) in [
+        (Some(" ".to_owned()), None, None, InvalidRequestSite::OriginDisplayNameInvalid),
+        (None, Some("bad\nprovider".to_owned()), None, InvalidRequestSite::OriginProviderInvalid),
+        (None, None, Some(" ".to_owned()), InvalidRequestSite::OriginTicketRefInvalid),
+    ] {
+        let error = request
+            .clone()
+            .with_origin(display_name, provider, ticket_ref)
+            .expect_err("invalid origin field");
+        assert_invalid_site(error, site);
+        origin_cases += 1;
+    }
+    assert_eq!(origin_cases, 3);
+
+    let empty = BoundedText::new(String::new()).expect("bounded empty text");
+    assert_invalid_site(
+        AgentRunInput::new(empty, Vec::new()).expect_err("empty instructions"),
+        InvalidRequestSite::RunInputInstructionsInvalid,
+    );
+    let reference = shared_types::AgentContextRef::try_from("host:context".to_owned())
+        .expect("context reference");
+    assert_invalid_site(
+        AgentRunInput::new(
+            BoundedText::new("Review".to_owned()).expect("instructions"),
+            vec![reference; MAX_AGENT_CONTEXT_REFS + 1],
+        )
+        .expect_err("too many context references"),
+        InvalidRequestSite::RunInputContextRefsInvalid,
+    );
+    assert_invalid_site(
+        BoundedText::new("x".repeat(MAX_AGENT_RUN_TEXT_BYTES + 1)).expect_err("oversized run text"),
+        InvalidRequestSite::AgentRunTextInvalid,
+    );
+    assert_invalid_site(
+        shared_types::AgentContextRef::try_from("host:".to_owned())
+            .expect_err("invalid context reference"),
+        InvalidRequestSite::AgentContextRefInvalid,
+    );
+}
+
+#[test]
 fn run_dtos_round_trip_with_nested_validated_ids() {
     let row = run();
     let step = AgentRunStep {
@@ -408,8 +539,9 @@ fn run_page_and_worktree_owner_reject_unbounded_or_invalid_fields() {
 
 #[test]
 fn run_refusal_uses_typed_ipc_reason() {
-    let error =
-        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest };
+    let error = shared_errors::Error::invalid_agent_run(
+        shared_errors::InvalidRequestSite::AgentRunDtoValidation,
+    );
     let value = refusal(&error).unwrap();
     assert_eq!(
         value,
@@ -459,7 +591,9 @@ fn agent_run_refusals_preserve_code() {
     use shared_errors::{AgentRunError, RunHostUnavailableReason};
 
     let reasons = [
-        AgentRunError::InvalidRequest,
+        AgentRunError::InvalidRequest {
+            site: shared_errors::InvalidRequestSite::AgentRunDtoValidation,
+        },
         AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
         AgentRunError::ModelRequired,
         AgentRunError::NotFound { run_id: RUN_HEX.into() },
@@ -473,6 +607,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::AccountCredentialUnavailable,
         AgentRunError::SubscriptionRefreshFailed,
         AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
+        AgentRunError::PoolBindingCapExceeded { run_id: RUN_HEX.into(), bindings: LIMIT_ATTEMPTS },
         AgentRunError::IsolationUnavailable { required: "microVm".into(), micro_vm_refusal: None },
         AgentRunError::FilteredWorktreeUnavailable { driver: "filter".into(), path_count: 1 },
         AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
@@ -548,6 +683,40 @@ fn parent_flow_ended_failure_round_trips_as_typed_state() {
     assert_eq!(encoded["failure"], json!("parentFlowEnded"));
     let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded orphaned run");
     assert_eq!(decoded, failed);
+}
+
+#[test]
+fn invalid_request_failure_keeps_its_site_and_legacy_rows_still_decode() {
+    let site = shared_errors::InvalidRequestSite::GuestTaskInputTooLarge;
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::InvalidRequestAt(site));
+    let encoded = serde_json::to_value(&failed).expect("typed invalid request failure");
+    assert_eq!(encoded["failure"], json!({"invalidRequestAt": "guestTaskInputTooLarge"}));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded invalid request");
+    assert_eq!(decoded.failure, Some(RunFailure::InvalidRequestAt(site)));
+    let legacy: RunFailure = serde_json::from_value(json!("invalidRequest")).expect("legacy row");
+    assert_eq!(legacy, RunFailure::InvalidRequest);
+    let sites = shared_errors::InvalidRequestSite::ALL;
+    assert!(!sites.is_empty());
+    for site in sites {
+        let encoded =
+            serde_json::to_value(RunFailure::InvalidRequestAt(*site)).expect("site encodes");
+        let decoded: RunFailure = serde_json::from_value(encoded).expect("site decodes");
+        assert_eq!(decoded, RunFailure::InvalidRequestAt(*site));
+    }
+}
+
+#[test]
+fn validation_failure_keeps_the_original_reason() {
+    const REASON: &str = "worker profile contains an invalid environment name";
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::Validation { reason: REASON.to_owned() });
+    let encoded = serde_json::to_value(&failed).expect("validation failure serializes");
+    assert_eq!(encoded["failure"], json!({"validation": {"reason": REASON}}));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("validation failure decodes");
+    assert_eq!(decoded.failure, Some(RunFailure::Validation { reason: REASON.to_owned() }));
 }
 
 #[test]
@@ -659,6 +828,13 @@ fn pool_refusals_match_their_error_codes() {
     let cases = [
         (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),
         (shared_errors::AgentRunError::PoolNoAccounts, IpcAgentRunRefusal::PoolNoAccounts),
+        (
+            shared_errors::AgentRunError::PoolBindingCapExceeded {
+                run_id: RUN_HEX.into(),
+                bindings: LIMIT_ATTEMPTS,
+            },
+            IpcAgentRunRefusal::PoolBindingCapExceeded,
+        ),
         (
             shared_errors::AgentRunError::AccountCredentialUnavailable,
             IpcAgentRunRefusal::AccountCredentialUnavailable,

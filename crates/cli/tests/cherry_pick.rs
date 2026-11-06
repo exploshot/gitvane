@@ -14,7 +14,7 @@ const FIRST_MESSAGE: &str = "first pick\n";
 const SECOND_MESSAGE: &str = "second pick\n";
 const TARGET_MESSAGE: &str = "target change\n";
 const MINIMUM_HISTORY: usize = 4;
-const MINIMUM_REJECTED_ARGUMENT_CASES: usize = 14;
+const EXPECTED_REJECTED_ARGUMENT_CASES: usize = 14;
 const SPACED_REVISION: &str = ":/first pick ";
 
 fn commit(fixture: &Fixture, file: &str, content: &str, message: &str) -> git2::Oid {
@@ -115,7 +115,7 @@ fn cherry_pick_rejects_missing_revisions_and_conflicting_modes() {
         rejected += usize::from(result.is_err());
         assert_eq!(result.unwrap_err().kind(), expected_error, "{arguments:?}");
     }
-    assert!(rejected >= MINIMUM_REJECTED_ARGUMENT_CASES);
+    assert_eq!(rejected, EXPECTED_REJECTED_ARGUMENT_CASES);
 }
 
 #[test]

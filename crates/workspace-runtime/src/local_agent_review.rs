@@ -3,7 +3,7 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, FlowRejection, Result};
+use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
     MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
@@ -61,22 +61,7 @@ pub fn admission_unavailability(
 }
 
 pub fn agent_run_failed(run: &AgentRun) -> Result<Error> {
-    let recorded = run.failure.as_ref().ok_or_else(unrecorded_failure)?;
-    let failure = serde_json::to_value(recorded).map_err(|_| unrecorded_failure())?;
-    let failure = match failure {
-        serde_json::Value::String(code) => code,
-        serde_json::Value::Object(fields) if fields.len() == 1 => {
-            fields.into_iter().map(|(code, _)| code).next().ok_or_else(unrecorded_failure)?
-        }
-        _ => return Err(unrecorded_failure()),
-    };
-    Ok(Error::Flow {
-        reason: FlowRejection::AgentRunFailed { run_id: run.run_id.to_hex(), failure },
-    })
-}
-
-fn unrecorded_failure() -> Error {
-    Error::Flow { reason: FlowRejection::ExecutionUnavailable }
+    crate::flow_live::failed_run_error(run)
 }
 
 impl LocalReviewer for RunServices {
@@ -88,26 +73,11 @@ impl LocalReviewer for RunServices {
             request.required_isolation = self.effective_isolation()?;
             let run = self.submit(request).await?;
             let waited = tokio::time::timeout(RUN_WAIT, async {
-                let mut settled = None;
                 loop {
                     let current = self.get(run.run_id).await?;
                     match current.state {
-                        RunState::Running if settled.is_none() => {
-                            match self.read_validated_output(run.run_id).await {
-                                Err(shared_errors::Error::AgentRun {
-                                    reason:
-                                        shared_errors::AgentRunError::ArtifactReferenceRequired {
-                                            ..
-                                        },
-                                }) => {}
-                                read => settled = Some(read),
-                            }
-                        }
                         RunState::Completed | RunState::Idle => {
-                            return match settled {
-                                Some(read) => read.map(Some),
-                                None => self.read_validated_output(run.run_id).await.map(Some),
-                            };
+                            return self.read_validated_output(run.run_id).await.map(Some);
                         }
                         RunState::Failed | RunState::RecoveryBlocked => {
                             if let Some(RunFailure::OutputInvalid { cause }) = &current.failure {
@@ -361,7 +331,9 @@ pub fn prepare_local_agent_review(
         Err(reason) => return Ok(Err(reason)),
     };
     let diff = serde_json::to_string(&prompt_diff(&files)).map_err(|_| {
-        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest }
+        shared_errors::Error::invalid_agent_run(
+            shared_errors::InvalidRequestSite::ReviewDiffSerialization,
+        )
     })?;
     if REVIEW_INSTRUCTIONS.len() + diff.len() > MAX_AGENT_RUN_TEXT_BYTES {
         return Ok(Err(LocalAgentReviewAvailability::DiffUnavailable));

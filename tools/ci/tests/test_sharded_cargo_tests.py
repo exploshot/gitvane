@@ -713,6 +713,32 @@ class ShardedCargoTests(unittest.TestCase):
                 self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
                                  (True, 2, 0, 2))
 
+    def test_unprivileged_binary_restores_limits_after_switching_user(self):
+        def execute(command, **kwargs):
+            self.assertEqual(command[:5], ['runuser', '-u', 'test-runner', '--', 'env'])
+            self.assertEqual(command[6:9], [sys.executable, str(shards.rust_test_runner.SCRIPT),
+                                             shards.rust_test_runner.RESTORE_NOFILE])
+            self.assertGreater(int(command[9]), 0)
+            self.assertEqual(command[10:13], ['/usr/bin/true', 'one', 'two'])
+            self.assertEqual(command[13], '--exact')
+            self.assertEqual(kwargs['cwd'], '/tmp')
+            self.assertEqual(kwargs['env']['CARGO_MANIFEST_DIR'], '/tmp')
+            logfile = Path(command[command.index('--logfile') + 1])
+            logfile.write_text('ok one\nok two\n')
+            return mock.Mock(returncode=0, stdout=(
+                'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; '
+                '0 filtered out; finished in 0.00s\n'))
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(shards.os.environ, {'RUST_TEST_USER': 'test-runner'}), \
+                mock.patch.object(shards.pwd, 'getpwnam'), \
+                mock.patch.object(shards.os, 'chown'), \
+                mock.patch.object(shards.subprocess, 'run', side_effect=execute) as launch:
+            item = binary('store', 'store_integration', ['one', 'two'])
+            self.assertEqual(shards.run_binary(item, item['names'], True, {'TMPDIR': directory}),
+                             (True, 2, 0, 2))
+            launch.assert_called_once()
+
     def test_ssh_bootstrap_serializes_shared_resource_uploads(self):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / 'harness'

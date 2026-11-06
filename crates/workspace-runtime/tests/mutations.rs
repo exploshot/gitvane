@@ -1,8 +1,10 @@
 use crate::guarded_mutation_execution::execute_mutation;
-use shared_errors::Error;
+use shared_errors::{Error, ProgrammeRejection};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
-    DiffTarget, JobId, JobPhase, Signature, SubtreeAddRequest, SubtreePullRequest,
+    DiffTarget, JobId, JobPhase, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
+    LocalPullRequestId, MergeLocalPullRequestRequest, Signature, SubtreeAddRequest,
+    SubtreePullRequest,
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -25,6 +27,36 @@ const SUBTREE_AUTHOR: &str = "Runtime Test";
 const SUBTREE_EMAIL: &str = "runtime@example.test";
 const HELD_JOB_COUNT: usize = 1;
 const QUEUED_SUBMISSION_COUNT: usize = 2;
+
+#[tokio::test]
+async fn generic_mutation_cannot_merge_a_local_pull_request() {
+    let (_root, path, scope, scheduler) = fixture();
+    let request = MergeLocalPullRequestRequest {
+        repository_path: path.to_str().expect("repository path").to_owned(),
+        id: LocalPullRequestId::new("local-pr"),
+        strategy: LocalMergeStrategy::Merge,
+        expected_head_oid: LocalCommitOid::new("head"),
+        expected_base_oid: LocalCommitOid::new("base"),
+        target_branch: "refs/heads/main".to_owned(),
+        squash_message: None,
+    };
+    let result = execute_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::MergeLocalPullRequest {
+            request,
+            checks: LocalCheckVerdict::Green,
+            unresolved_threads: 0,
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+    ));
+}
 
 async fn submit_repeated_stage(
     scope: Arc<RepositoryScope>,

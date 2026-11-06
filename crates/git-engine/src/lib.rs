@@ -250,7 +250,8 @@ pub use preview_snapshot::{
     materialize_preview_revision_with_record, recover_preview_snapshot,
 };
 pub use pull::{
-    configured_pull_policy, pull_branch, pull_branch_aborting_conflicts, pull_remote_name,
+    PullCheckpoint, configured_pull_policy, pull_branch, pull_branch_aborting_conflicts,
+    pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
 };
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;

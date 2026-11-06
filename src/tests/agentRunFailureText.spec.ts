@@ -13,7 +13,7 @@ type AgentRunOutputInvalidCause = Extract<NonNullable<AgentRun['failure']>, { ou
 type AgentToolingRejection = Extract<AgentRunOutputInvalidCause, { cliRecordRejected: unknown }>['cliRecordRejected']['rejection']
 type AgentStreamRejection = Extract<AgentToolingRejection, { streamRejected: unknown }>['streamRejected']['cause']
 
-const EXPECTED_RUN_FAILURES = 52
+const EXPECTED_RUN_FAILURES = 54
 const EXPECTED_OUTPUT_INVALID_CAUSES = 14
 const EXPECTED_TOOLING_REJECTIONS = 13
 const EXPECTED_STREAM_REJECTIONS = 11
@@ -99,6 +99,8 @@ const EXPECTED_FAILURE_TEXT = {
   subscriptionRefreshFailed: ['preflight', 'subscriptionRefreshFailed'],
   modelUnavailable: ['preflight', 'modelUnavailable'],
   invalidRequest: ['preflight', 'invalidRequest'],
+  invalidRequestAt: ['preflight', 'invalidRequestAt'],
+  validation: ['preflight', 'validation'],
   outputUnread: ['preflight', 'outputUnread'],
   environmentConfigurationInvalid: ['preflight', 'environmentConfigurationInvalid'],
   environmentConfigurationVersion: ['preflight', 'environmentConfigurationVersion'],
@@ -210,7 +212,7 @@ function rustTokens(source: string): string[] {
   return tokens
 }
 
-function rustEnumCodes(source: string, enumName: string): string[] {
+function rustEnumVariants(source: string, enumName: string): { code: string; structured: boolean }[] {
   const tokens = rustTokens(source)
   const declarations: number[] = []
   for (let index = 0; index < tokens.length - 2; index += 1) {
@@ -225,7 +227,7 @@ function rustEnumCodes(source: string, enumName: string): string[] {
   let cursor = declaration + 3
   if (tokens[cursor] !== '{') throw new Error(`${enumName} body not found`)
   cursor += 1
-  const codes: string[] = []
+  const variants: { code: string; structured: boolean }[] = []
   while (tokens[cursor] !== '}') {
     while (tokens[cursor] === '#') {
       cursor += 1
@@ -243,34 +245,69 @@ function rustEnumCodes(source: string, enumName: string): string[] {
     if (variant === undefined || !isIdentifierStart(variant.charAt(0))) {
       throw new Error(`Expected a ${enumName} variant`)
     }
-    codes.push(variant.charAt(0).toLowerCase() + variant.slice(1))
     cursor += 1
-    if (tokens[cursor] === '{' || tokens[cursor] === '(') {
-      const opening = tokens[cursor]
-      const closing = opening === '{' ? '}' : ')'
+    const opening = tokens[cursor]
+    const structured = opening === '(' || opening === '{'
+    if (structured) {
+      const closing = opening === '(' ? ')' : '}'
       let depth = 0
       do {
         const token = tokens[cursor]
         if (token === undefined) throw new Error(`${enumName} variant ${variant} is not closed`)
-        if (token === '{') depth += 1
-        if (token === '}') depth -= 1
+        if (token === opening) depth += 1
+        if (token === closing) depth -= 1
         cursor += 1
-      } while (depth > 0 && cursor < tokens.length)
-      if (depth !== 0) throw new Error(`RunFailure variant ${variant} is not closed`)
+      } while (depth > 0)
     }
+    variants.push({ code: variant.charAt(0).toLowerCase() + variant.slice(1), structured })
     if (tokens[cursor] === '}') break
-    if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not separated`)
+    if (tokens[cursor] !== ',') throw new Error(`${enumName} variant ${variant} is not separated`)
     cursor += 1
   }
-  if (tokens[cursor] !== '}') throw new Error(`${enumName} body is not closed`)
-  return codes
+  return variants
 }
 
+describe('Rust failure variant coverage', () => {
+  it('preserves variants after attributes and tuple or struct payloads', () => {
+    const variants = rustEnumVariants(`
+      pub enum Failure {
+        #[error("legacy failure")]
+        Unit,
+        #[error("site: {0}")]
+        Tuple(InvalidRequestSite),
+        Struct {
+          #[serde(rename = "failureReason")]
+          reason: Option<(String, String)>,
+        },
+        Last,
+      }
+    `, 'Failure')
+    expect(variants).toHaveLength(4)
+    expect(variants).toEqual([
+      { code: 'unit', structured: false },
+      { code: 'tuple', structured: true },
+      { code: 'struct', structured: true },
+      { code: 'last', structured: false },
+    ])
+  })
+
+  it.each([
+    'pub enum Other { Unit }',
+    'pub enum Failure { Unit } pub enum Failure { Other }',
+    'pub enum Failure { #[error("missing close") Unit }',
+    'pub enum Failure { Tuple(String }',
+    'pub enum Failure { Unit',
+  ])('rejects incomplete or ambiguous failure declarations: %s', source => {
+    expect(() => rustEnumVariants(source, 'Failure')).toThrow()
+  })
+})
+
 describe('agent run failure text', () => {
-  const codes = rustEnumCodes(runtimeSource, 'RunFailure')
-  const outputInvalidCodes = rustEnumCodes(runErrorSource, 'AgentRunOutputInvalidCause')
-  const toolingRejectionCodes = rustEnumCodes(toolingErrorSource, 'AgentToolingRejection')
-  const streamRejectionCodes = rustEnumCodes(toolingErrorSource, 'AgentStreamRejection')
+  const variants = rustEnumVariants(runtimeSource, 'RunFailure')
+  const codes = variants.map(variant => variant.code)
+  const outputInvalidCodes = rustEnumVariants(runErrorSource, 'AgentRunOutputInvalidCause').map(variant => variant.code)
+  const toolingRejectionCodes = rustEnumVariants(toolingErrorSource, 'AgentToolingRejection').map(variant => variant.code)
+  const streamRejectionCodes = rustEnumVariants(toolingErrorSource, 'AgentStreamRejection').map(variant => variant.code)
 
   it('covers every Rust RunFailure variant with a stage', () => {
     expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
@@ -281,8 +318,18 @@ describe('agent run failure text', () => {
     expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
     expect(Object.keys(EXPECTED_FAILURE_TEXT)).toHaveLength(EXPECTED_RUN_FAILURES)
     expect([...codes].sort()).toEqual(Object.keys(EXPECTED_FAILURE_TEXT).sort())
-    for (const code of codes) {
+    for (const { code, structured } of variants) {
       const [stage, cause] = EXPECTED_FAILURE_TEXT[code as keyof typeof EXPECTED_FAILURE_TEXT]
+      if (code === 'invalidRequestAt') {
+        expect(agentRunFailureText({ invalidRequestAt: 'workerProfileInvalid' }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.invalidRequestAt('workerProfileInvalid')}`)
+        continue
+      }
+      if (code === 'validation') {
+        expect(agentRunFailureText({ validation: { reason: 'worker profile is not bound' } }, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.validation('worker profile is not bound')}`)
+        continue
+      }
       if (code === 'agentCliExited') {
         const failure: AgentRun['failure'] = { agentCliExited: { code: 1, diagnostic: 'CLI failed', stderrTail: null, relayReason: 'eof' } }
         expect(agentRunFailureText(failure, 'failed'))
@@ -329,9 +376,21 @@ describe('agent run failure text', () => {
           .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_OUTPUT_INVALID_COPY.textBudget}`)
         continue
       }
+      if (structured) throw new Error(`Missing structured failure fixture for ${code}`)
+      const copy = AGENT_RUN_COPY[cause]
+      if (typeof copy !== 'string') throw new Error(`Expected fixed copy for ${code}`)
       expect(agentRunFailureText(code as AgentRun['failure'], 'failed'), code)
-        .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY[cause]}`)
+        .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${copy}`)
     }
+  })
+
+  it('names the site and validation reason in structured failures', () => {
+    const site: AgentRun['failure'] = { invalidRequestAt: 'workerProfileInvalid' }
+    const validation: AgentRun['failure'] = { validation: { reason: 'worker profile is not bound' } }
+    expect(agentRunFailureText(site, 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.invalidRequestAt('workerProfileInvalid')}`)
+    expect(agentRunFailureText(validation, 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.validation('worker profile is not bound')}`)
   })
 
   it('names every typed output invalid cause', () => {
@@ -343,6 +402,12 @@ describe('agent run failure text', () => {
       expect(agentRunFailureText({ outputInvalid: { cause } }, 'failed'), code)
         .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${text}`)
     }
+  })
+
+  it('names a missing session in a rejected CLI record', () => {
+    const cause = { cliRecordRejected: { rejection: { streamRejected: { cause: 'sessionMissing' } } } } as const
+    expect(agentRunFailureText({ outputInvalid: { cause } }, 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_OUTPUT_INVALID_COPY.cliRecordRejected}: ${AGENT_RUN_OUTPUT_INVALID_COPY.streamRejected}: ${AGENT_RUN_OUTPUT_INVALID_COPY.streamRejections.sessionMissing}.`)
   })
 
   it('names every tooling rejection and its stream cause', () => {

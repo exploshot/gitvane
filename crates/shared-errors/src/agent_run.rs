@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{AgentToolingRejection, MicroVmRefusal};
+use crate::{AgentToolingRejection, InvalidRequestSite, MicroVmRefusal};
 
 const ISOLATION_REASON_SEPARATOR: &str = ": ";
 
@@ -28,8 +28,8 @@ pub enum AgentRunError {
     EnvironmentRestoreUnavailable,
     #[error("agent environment overlay mount is unavailable")]
     EnvironmentOverlayUnavailable,
-    #[error("agent run request is invalid")]
-    InvalidRequest,
+    #[error("agent run request is invalid at {site}")]
+    InvalidRequest { site: InvalidRequestSite },
     #[error("agent run request field {field} is invalid")]
     InvalidRequestField { field: AgentRunRequestField },
     #[error("agent run requires a model")]
@@ -56,6 +56,8 @@ pub enum AgentRunError {
     SubscriptionRefreshFailed,
     #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]
     LimitAttemptsExhausted { run_id: String, attempts: u64 },
+    #[error("agent run {run_id} reached the model pool binding cap with {bindings} bindings")]
+    PoolBindingCapExceeded { run_id: String, bindings: u64 },
     #[error(
         "required agent run isolation {required} is unavailable{}",
         IsolationRefusalReason(.micro_vm_refusal)

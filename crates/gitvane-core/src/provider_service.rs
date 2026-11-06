@@ -252,6 +252,13 @@ fn connection_unavailable_error(state: &ProviderConnections, connection_id: &str
     }
 }
 
+fn is_waiting_reason(reason: CredentialStoreUnavailableReason) -> bool {
+    matches!(
+        reason,
+        CredentialStoreUnavailableReason::PromptPending | CredentialStoreUnavailableReason::Slow
+    )
+}
+
 fn credential_store_reason(error: &Error) -> Option<CredentialStoreUnavailableReason> {
     match error {
         Error::CredentialStoreUnavailable { reason } => Some(*reason),
@@ -574,7 +581,7 @@ impl ProviderService {
                 continue;
             }
             let error = Error::CredentialStoreUnavailable {
-                reason: CredentialStoreUnavailableReason::PromptPending,
+                reason: CredentialStoreUnavailableReason::Slow,
             };
             listing.unavailable.push(ProviderAccountUnavailable {
                 connection_id: connection_id.clone(),
@@ -625,8 +632,7 @@ impl ProviderService {
                 connection_id,
                 provider_account_id,
                 credential_pending: unavailable.is_none_or(|account| {
-                    account.credential_store_reason
-                        == Some(CredentialStoreUnavailableReason::PromptPending)
+                    account.credential_store_reason.is_some_and(is_waiting_reason)
                 }),
             });
         }
@@ -1050,7 +1056,7 @@ impl ProviderService {
             let credential_pending: Vec<String> = state
                 .credential_unavailable
                 .iter()
-                .filter(|(_, reason)| **reason == CredentialStoreUnavailableReason::PromptPending)
+                .filter(|(_, reason)| is_waiting_reason(**reason))
                 .map(|(connection_id, _)| connection_id.clone())
                 .collect();
             (connected, unavailable, credential_pending)

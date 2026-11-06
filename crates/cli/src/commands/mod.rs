@@ -155,7 +155,7 @@ const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 const CHECKS_ABOUT: &str = "Configure repository local checks";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
-const PROGRAMME_ABOUT: &str = "Manage programme questions and decisions";
+const PROGRAMME_ABOUT: &str = "Manage programme questions, decisions and PR approvals";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]

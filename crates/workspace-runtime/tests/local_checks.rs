@@ -94,7 +94,7 @@ const FLOW_GATE_LABEL: &str = "check diagnostics";
 const FLOW_CHECK_OUTPUT_COMMAND: &str = "printf 'check output\\n'";
 const FLOW_REASON_CHARACTER: char = '界';
 const FLOW_REASON_PREFIX: &str = "launch refused: ";
-const FLOW_REASON_PADDING: &str = " ";
+const FLOW_REASON_PADDING: char = 'x';
 const TEARDOWN_CASE_FLOOR: usize = 15;
 const UNKNOWN_OUTCOME_CASE_FLOOR: usize = 3;
 const TERMINATION_SIGNAL: u8 = 15;
@@ -2206,14 +2206,11 @@ async fn flow_gate_names_only_failed_check_with_exit_code() {
 #[tokio::test]
 async fn flow_gate_bounds_multibyte_launch_reason() {
     let limit = shared_types::MAX_LOCAL_CHECK_FAILURE_REASON_BYTES;
-    let rendered_prefix = Error::Validation { reason: FLOW_REASON_PREFIX.to_owned() }.to_string();
-    assert!(rendered_prefix.len() < limit);
-    let padding = (limit - rendered_prefix.len() + 1) % FLOW_REASON_CHARACTER.len_utf8();
-    let reason = format!(
-        "{FLOW_REASON_PREFIX}{}{}",
-        FLOW_REASON_PADDING.repeat(padding),
-        FLOW_REASON_CHARACTER.to_string().repeat(limit)
-    );
+    let mut reason =
+        format!("{FLOW_REASON_PREFIX}{}", FLOW_REASON_CHARACTER.to_string().repeat(limit));
+    if (Error::Validation { reason: reason.clone() }).to_string().is_char_boundary(limit) {
+        reason.insert(0, FLOW_REASON_PADDING);
+    }
     let error = Error::Validation { reason: reason.clone() }.to_string();
     assert!(error.len() > limit);
     assert!(!error.is_char_boundary(limit));

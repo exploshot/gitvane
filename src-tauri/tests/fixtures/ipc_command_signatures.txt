@@ -36,6 +36,15 @@ async programmeAnswer(request: ProgrammeAnswerRequest) : Promise<Result<Programm
 async programmeReopen(request: ProgrammeQuestionTransitionRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
 async programmeResolveSuggestion(request: ProgrammeSuggestionResolutionRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
 async programmeSetAgentQuestionsEnabled(request: ProgrammeAgentQuestionsRequest) : Promise<Result<ProgrammeQuestionList, IpcError>> {
+async programmeListForRepository(repositoryId: string | null) : Promise<Result<Programme[], IpcError>> {
+async programmeCreate(title: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeCreateFromStack(title: string, repositoryPath: string, stackId: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeNearby(programmeId: string) : Promise<Result<ProgrammePr[], IpcError>> {
+async programmeAddProvider(programmeId: string, identity: ProviderPrIdentity, expectedRevision: number) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeNext(programmeId: string, limit: number, currentPrId: string | null) : Promise<Result<ProgrammeRankedPr[], IpcError>> {
+async programmeMarkRead(programmeId: string, prId: string, expectedRevision: number, expectedContentHash: string) : Promise<Result<ProgrammeAnalysis, IpcError>> {
+async programmeWindowGet(programmeId: string) : Promise<Result<ProgrammeBuildWindow | null, IpcError>> {
+async programmeWindowSet(programmeId: string, window: ProgrammeBuildWindow, expectedRevision: number) : Promise<Result<ProgrammeAnalysis, IpcError>> {
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {

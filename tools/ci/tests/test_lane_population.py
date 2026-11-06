@@ -19,8 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-AARCH64_LINUX_AGENT_TEST_COUNT = 558
-AARCH64_LINUX_AGENT_NAME_DIGEST = 'adca6833c7e70d7bf6f907663ac40583642188ba50f2f1aebe223ad051e02de3'
+AARCH64_LINUX_AGENT_TEST_COUNT = 567
+AARCH64_LINUX_AGENT_NAME_DIGEST = 'e0c1688ad2f47f64a55e2f98a1351334e7145316f3db0a7a694124b5a2465473'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -322,6 +322,7 @@ pub(crate) fn conditional() {}
         self.assertIn('contained_completion_accepts_timeout_frame_during_guest_frame_drain', basenames)
         self.assertIn('contained_completion_accepts_exit_during_guest_frame_drain', basenames)
         self.assertIn('contained_completion_returns_timeout_after_guest_frame_drain_expires', basenames)
+        self.assertIn('bundle_above_32_mib_reaches_guest_verification_and_corruption_returns_typed_refusal', basenames)
         self.assertNotIn('native_guest_task_requires_ack_before_execution', basenames)
         self.assertNotIn('native_guest_setsid_descendant_blocks_release_until_vm_stop', basenames)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
@@ -375,6 +376,8 @@ pub(crate) fn conditional() {}
         )
         self.assertGreater(len(files), 0)
         self.assertGreater(len(names), 0)
+        self.assertIn('test_bundles_above_32_mib_verify_digest_and_issue_advice_after_each_copy', names)
+        self.assertIn('test_corrupted_large_staged_bundle_returns_actual_digest_in_guest_refusal', names)
         self.assertEqual(len(names), module.TOOLS_CI_TEST_COUNT)
         self.assertEqual(
             hashlib.sha256('\n'.join(names).encode()).hexdigest(),

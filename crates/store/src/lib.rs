@@ -96,6 +96,8 @@ pub use tracker_preview_version::{
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+#[cfg(feature = "test-support")]
+pub use sql::OverBudgetJob;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
 };
@@ -130,6 +132,7 @@ pub use sql::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
+pub use sql::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(
     connection: &mut diesel::SqliteConnection,

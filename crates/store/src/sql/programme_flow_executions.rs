@@ -300,7 +300,7 @@ impl SqlStore {
         programme_id: String,
         pr_id: String,
     ) -> Result<Vec<FlowExecution>> {
-        self.call(move |connection| programme_executions(connection, &programme_id, &pr_id)).await
+        self.read(move |connection| programme_executions(connection, &programme_id, &pr_id)).await
     }
 
     pub async fn admit_programme_flow_execution(
@@ -310,7 +310,7 @@ impl SqlStore {
         synchronize: bool,
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowExecution> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 if synchronize {
                     let version = FlowVersion {
@@ -338,7 +338,7 @@ impl SqlStore {
         execution: FlowExecution,
         expected_programme_revision: i64,
     ) -> Result<FlowExecution> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 create_programme_execution_in_transaction(
                     connection,
@@ -356,7 +356,7 @@ impl SqlStore {
         expected_revision: u64,
         status: ProgrammePrStatus,
     ) -> Result<FlowExecution> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             update_programme_execution(connection, &execution, expected_revision, None, status)
         })
         .await
@@ -368,7 +368,7 @@ impl SqlStore {
         expected_revision: u64,
         expected_programme_revision: i64,
     ) -> Result<FlowExecution> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             update_programme_execution(
                 connection,
                 &execution,
@@ -385,7 +385,7 @@ impl SqlStore {
         execution: FlowExecution,
         status: ProgrammePrStatus,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 require_latest(connection, &execution)?;
                 let current = get_flow_execution(connection, &execution.id)?;
@@ -403,7 +403,7 @@ impl SqlStore {
         execution_id: String,
         updated_at_ms: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 set_latest_status(
                     connection,

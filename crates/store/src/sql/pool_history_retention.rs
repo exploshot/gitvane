@@ -167,7 +167,7 @@ fn write_settings_on_connection(
 
 impl SqlStore {
     pub fn load_pool_history_retention_outcome(&self) -> Result<PoolHistoryRetentionOutcome> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let Some(row) = load_optional_row(connection)? else {
                 return Ok(PoolHistoryRetentionOutcome {
                     settings: DEFAULT_POOL_HISTORY_RETENTION,
@@ -180,7 +180,7 @@ impl SqlStore {
     }
 
     pub fn pending_pool_history_retention_generation(&self) -> Result<Option<u64>> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let Some(row) = load_optional_row(connection)? else {
                 return Ok(None);
             };
@@ -196,7 +196,7 @@ impl SqlStore {
         settings: PoolHistoryRetentionSettings,
     ) -> Result<(PoolHistoryRetentionSettings, u64)> {
         let settings = validate(settings)?;
-        self.call_blocking(move |connection| {
+        self.maintenance_blocking(move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 write_settings_on_connection(connection, settings)?;
                 let changed = diesel::update(
@@ -229,7 +229,7 @@ impl SqlStore {
     ) -> Result<()> {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
-        self.call_blocking(move |connection| {
+        self.maintenance_blocking(move |connection| {
             let changed = diesel::update(
                 pool_history_retention_settings::table
                     .find(RECORD_KEY)
@@ -255,7 +255,7 @@ impl SqlStore {
     ) -> Result<()> {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
-        self.call_blocking(move |connection| {
+        self.maintenance_blocking(move |connection| {
             diesel::update(
                 pool_history_retention_settings::table
                     .find(RECORD_KEY)
@@ -273,7 +273,7 @@ impl SqlStore {
     }
 
     pub fn load_pool_history_retention(&self) -> Result<PoolHistoryRetentionSettings> {
-        self.call_blocking(load_on_connection)
+        self.read_blocking(load_on_connection)
     }
 
     pub fn set_pool_history_retention(
@@ -281,7 +281,7 @@ impl SqlStore {
         settings: PoolHistoryRetentionSettings,
     ) -> Result<PoolHistoryRetentionSettings> {
         let settings = validate(settings)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 write_settings_on_connection(connection, settings)?;
                 Ok(settings)

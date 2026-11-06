@@ -2,14 +2,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { supersededJob } from '@/utils/jobSupersession'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
-import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_QUEUE_DEADLINE_ERROR_CODE, IPC_JOB_RUN_DEADLINE_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
@@ -1179,5 +1179,81 @@ describe('background tasks store', () => {
     expect(messages.items.map(item => [item.text, item.count])).toEqual([['stale', 1]])
     tasks.warn(start, 'unavailable')
     expect(messages.items.map(item => [item.text, item.count])).toEqual([['unavailable', 2]])
+  })
+})
+
+describe('background task deadlines', () => {
+  it('fails a stuck keychain approval row into the message centre so it cannot starve other rows', () => {
+    const tasks = useBackgroundTasksStore()
+    const stuck = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
+    const read = tasks.begin({ kind: 'issues', repoPath: REPO, subject: 'Issue trackers' })
+    expect(tasks.tasks).toHaveLength(2)
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS)
+
+    expect(tasks.tasks.map(task => task.id)).toEqual([read])
+    expect(tasks.tasks.some(task => task.id === stuck)).toBe(false)
+    const items = useMessagesStore().items
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ text: BACKGROUND_TASK_COPY.credentialDeadlineExceeded,
+      failure: { code: IPC_JOB_QUEUE_DEADLINE_ERROR_CODE } })
+  })
+
+  it('fails a read row that never completes with the run deadline code', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'running' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    vi.advanceTimersByTime(1)
+    expect(tasks.tasks).toHaveLength(0)
+    const items = useMessagesStore().items
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ failure: { code: IPC_JOB_RUN_DEADLINE_ERROR_CODE } })
+    expect(items[0]?.text).toBe(BACKGROUND_TASK_COPY.deadlineExceeded(BACKGROUND_TASK_COPY.label('refresh', null)))
+  })
+
+  it('fails a queued read row with the queue deadline code', () => {
+    const tasks = useBackgroundTasksStore()
+    tasks.begin({ kind: 'localPullRequests', repoPath: REPO, phase: 'queued' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([IPC_JOB_QUEUE_DEADLINE_ERROR_CODE])
+  })
+
+  it('does not fail a row that settled before its deadline', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'running' })
+    tasks.settle(id)
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS * 2)
+
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('leaves long-running mutations without a deadline', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'fetch', repoPath: REPO, phase: 'running' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS * 4)
+
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('shares one row between identical in-flight reads and expires it once', () => {
+    const tasks = useBackgroundTasksStore()
+    const owners = Array.from({ length: 6 }, () => tasks.begin({ kind: 'issues', repoPath: REPO, subject: 'Issue trackers' }))
+    expect(new Set(owners).size).toBe(6)
+    expect(tasks.tasks).toHaveLength(1)
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 })

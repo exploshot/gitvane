@@ -27,6 +27,13 @@ export const BACKGROUND_TASK_JOB_FAILED_CODE = 'job_failed'
 export const BACKGROUND_TASK_JOB_NOT_FOUND_CODE = 'job_not_found'
 export const BACKGROUND_TASK_UNSCHEDULED_PHASE = 'running' as const
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
+export const BACKGROUND_TASK_DEADLINE_MS = 240 * MILLISECONDS_PER_SECOND
+export const BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS = 120 * MILLISECONDS_PER_SECOND
+export const BACKGROUND_TASK_UNBOUNDED_KINDS: readonly BackgroundTaskKind[] = [
+  'fetch', 'pull', 'push', 'indexing', 'flows', 'review-analysis', 'review-analysis-page', 'preview',
+  'workspace-restore', 'history-purge', 'agent-mailbox-refresh', 'clone', 'user-layer', 'guest-layer',
+  'issue-tracker-mutation',
+]
 export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
 export const BACKGROUND_TASK_TERMINAL_LIMIT = 5
 export const BACKGROUND_TASK_PERCENT = 100
@@ -106,6 +113,8 @@ export const BACKGROUND_TASK_COPY = {
   retryElsewhere: 'Switch to this repository and wait for running commands to finish to retry.',
   dismiss: 'Dismiss',
   unknownFailure: 'The background task failed.',
+  deadlineExceeded: (label: string) => `${label} did not finish in time and was stopped. Retry it.`,
+  credentialDeadlineExceeded: 'The keychain approval request timed out. Approve the keychain prompt and retry.',
   cancelTask: (label: string) => `Cancel ${label}`,
   inRepository: (label: string, repository: string) => `${label} in ${repository}`,
   retryTask: (label: string) => `Retry ${label}`,

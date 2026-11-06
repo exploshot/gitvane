@@ -5,10 +5,11 @@ import { listen } from '@tauri-apps/api/event'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { isCredentialPending, isRetryableTransient, isSchedulerSaturated } from '@/utils/transientErrors'
-import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_UNBOUNDED_KINDS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
+import { IPC_JOB_QUEUE_DEADLINE_ERROR_CODE, IPC_JOB_RUN_DEADLINE_ERROR_CODE } from '@/constants/ipcContract'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
@@ -285,6 +286,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }, { flush: 'sync' })
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const jobTimers = new Map<BackgroundTaskId, ReturnType<typeof setInterval>>()
+  const deadlineTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const busyRetryTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const busyRetries = new Map<BackgroundTaskId, () => void>()
   const busyPolls = new Map<BackgroundTaskId, { attempts: number; nextAt: number }>()
@@ -316,6 +318,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const timer = revealTimers.get(id)
     if (timer !== undefined) clearTimeout(timer)
     revealTimers.delete(id)
+    const deadlineTimer = deadlineTimers.get(id)
+    if (deadlineTimer !== undefined) clearTimeout(deadlineTimer)
+    deadlineTimers.delete(id)
     const jobTimer = jobTimers.get(id)
     if (jobTimer !== undefined) clearInterval(jobTimer)
     jobTimers.delete(id)
@@ -464,6 +469,17 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
 
+  function expire(id: BackgroundTaskId): void {
+    deadlineTimers.delete(id)
+    const task = tasks.value.find(row => row.id === id)
+    if (task === undefined || task.outcome !== null) return
+    const credential = task.kind === 'credential-approval'
+    remove(task.id)
+    publishFailure(task, credential ? BACKGROUND_TASK_COPY.credentialDeadlineExceeded
+      : BACKGROUND_TASK_COPY.deadlineExceeded(BACKGROUND_TASK_COPY.label(task.kind, task.subject)), null, true,
+    task.phase === 'queued' ? IPC_JOB_QUEUE_DEADLINE_ERROR_CODE : IPC_JOB_RUN_DEADLINE_ERROR_CODE)
+  }
+
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
     const existing = tasks.value.find(task => sameTask(task, start))
     if (existing !== undefined) {
@@ -489,6 +505,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const task = find(id)
       if (task !== undefined) task.revealed = true
     }, BACKGROUND_TASK_REVEAL_MS))
+    if (!BACKGROUND_TASK_UNBOUNDED_KINDS.includes(start.kind)) {
+      deadlineTimers.set(id, setTimeout(() => expire(id),
+        start.kind === 'credential-approval' ? BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS : BACKGROUND_TASK_DEADLINE_MS))
+    }
     return id
   }
 

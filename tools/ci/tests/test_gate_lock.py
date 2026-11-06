@@ -28,7 +28,9 @@ HOLDER_SECONDS = 10
 READY_SECONDS = 5
 HOLDER_START_LIMIT_SECONDS = 60
 HOLDER_READY_SIGNAL = 'holder-ready'
-POLL_SECONDS = 0.02
+CHILD_READY_SIGNAL = 'child-ready'
+ANCESTORS_READY_SIGNAL = 'ancestors-ready'
+READ_CHUNK_BYTES = 65536
 EXPECTED_WORKTREES = 3
 EXPECTED_LOCK_FILES = 2
 WRAPPER_SILENCE_SECONDS = 1.5
@@ -235,13 +237,31 @@ class GateLockTests(unittest.TestCase):
 
     def holder(self, lock, evidence, cwd=None):
         script = f'echo {HOLDER_READY_SIGNAL}; sleep {HOLDER_SECONDS}'
-        process = subprocess.Popen(self.command(lock, evidence, 0, script), cwd=cwd,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        process, _ = self.launch(self.command(lock, evidence, 0, script), (HOLDER_READY_SIGNAL,),
+                                 cwd=cwd)
+        return process
+
+    def launch(self, command, expected, cwd=None):
+        process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE)
+        seen = {}
+        output = b''
+        deadline = time.monotonic() + HOLDER_START_LIMIT_SECONDS
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
-            signalled = bool(selector.select(timeout=HOLDER_START_LIMIT_SECONDS))
-        line = process.stdout.readline().strip() if signalled else ''
-        if line != HOLDER_READY_SIGNAL:
+            while len(seen) < len(expected):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(timeout=remaining):
+                    break
+                chunk = os.read(process.stdout.fileno(), READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                output += chunk
+                for line in output.decode(errors='replace').split('\n')[:-1]:
+                    prefix, _, rest = line.partition(' ')
+                    if prefix in expected:
+                        seen[prefix] = rest
+        if len(seen) < len(expected):
             still_running = process.poll() is None
             if still_running:
                 process.kill()
@@ -251,12 +271,12 @@ class GateLockTests(unittest.TestCase):
             finally:
                 self.close(process)
             self.fail(f'holder never signalled readiness: returncode={returncode} '
-                      f'still_running={still_running} stdout={line!r} stderr={stderr!r}')
-        return process
+                      f'still_running={still_running} stdout={output!r} stderr={stderr!r}')
+        return process, seen
 
     def available(self, stream):
         os.set_blocking(stream.fileno(), False)
-        return stream.read() or ''
+        return stream.read() or b''
 
     def close(self, process):
         for stream in (process.stdout, process.stderr):
@@ -300,25 +320,18 @@ class GateLockTests(unittest.TestCase):
             root = Path(temporary)
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
-            child = root / 'child'
-            ancestors = root / 'ancestors'
             command = [sys.executable, str(SOURCE), 'run', '--log', str(root / 'gate.log'),
                        '--raw', str(root / 'raw.log'), '--silence-seconds',
-                       str(HOLDER_SECONDS * 2), '--', sys.executable, '-c',
-                       f'import os, time; from pathlib import Path; '
-                       f'Path({str(child)!r}).write_text(str(os.getpid())); '
+                       str(HOLDER_SECONDS * 2), '--stream', '--', sys.executable, '-c',
+                       f'import os, time; '
+                       f'print("{CHILD_READY_SIGNAL}", os.getpid(), flush=True); '
                        f'time.sleep({HOLDER_SECONDS})']
             script = (f'{shlex.join(command)} & supervisor=$!; '
-                      f'printf "%s %s" "$$" "$supervisor" > '
-                      f'{shlex.quote(str(ancestors))}; wait')
-            holder = subprocess.Popen(self.command(lock, evidence, 0, script),
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            deadline = time.monotonic() + READY_SECONDS
-            while (not child.exists() or not ancestors.exists()) and holder.poll() is None and time.monotonic() < deadline:
-                time.sleep(POLL_SECONDS)
-            self.assertTrue(child.exists())
-            self.assertTrue(ancestors.exists())
-            shell_pid, supervisor_pid = map(int, ancestors.read_text().split())
+                      f'echo {ANCESTORS_READY_SIGNAL} "$$" "$supervisor"; wait')
+            holder, ready = self.launch(self.command(lock, evidence, 0, script),
+                                        (CHILD_READY_SIGNAL, ANCESTORS_READY_SIGNAL))
+            child_pid = int(ready[CHILD_READY_SIGNAL])
+            shell_pid, supervisor_pid = map(int, ready[ANCESTORS_READY_SIGNAL].split())
             self.assertEqual(len({shell_pid, supervisor_pid, holder.pid}), 3)
             selected = list(root.glob('*.lock'))
             self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
@@ -328,17 +341,16 @@ class GateLockTests(unittest.TestCase):
                 holder.wait(timeout=READY_SECONDS)
                 os.kill(shell_pid, signal.SIGKILL)
                 os.kill(supervisor_pid, signal.SIGKILL)
-                self.assertTrue(gate.alive(int(child.read_text())))
+                self.assertTrue(gate.alive(child_pid))
                 acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                           capture_output=True, text=True, check=False)
                 self.assertEqual(acquired.returncode, 0, acquired.stderr)
                 self.assertEqual({path: path.stat().st_ino for path in selected}, identities)
             finally:
-                if child.exists():
-                    try:
-                        os.kill(int(child.read_text()), signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 self.finish(holder)
 
     def test_sigkill_keeps_both_locks_until_child_exits(self):

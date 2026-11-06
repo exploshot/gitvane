@@ -2,7 +2,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import { ref } from 'vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_ENDPOINT_PREFIX, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'

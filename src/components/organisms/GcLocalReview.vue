@@ -2,7 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -350,7 +350,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
 .local-review-tabs { width: 100%; }
 .local-review-files { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: var(--gc-size-8); padding: var(--gc-size-8); }
 .local-review-selector { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
-.local-review-selector select { min-width: 0; flex: 1; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); padding: var(--gc-size-6); color: var(--gc-tx); font-family: var(--gc-font-mono); }
+.local-review-selector [role="combobox"] { min-width: 0; flex: 1; font-family: var(--gc-font-mono); }
 .local-review-diff { min-height: 0; flex: 1; overflow: hidden; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); }
 .local-review-section { padding: var(--gc-size-24); color: var(--gc-tx3); font-size: var(--gc-size-13); }
 .local-review-section, .local-review-thread { display: grid; gap: var(--gc-size-8); overflow: auto; }

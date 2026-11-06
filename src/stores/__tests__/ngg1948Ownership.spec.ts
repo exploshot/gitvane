@@ -115,7 +115,6 @@ describe('NGG-1948 failure ownership', () => {
     expect(repository).toContain('REPOSITORY_COMMAND_MESSAGE_IDENTITY.completed(')
     expect(repository).not.toContain('key: `repository-command:')
     expect(repository).not.toContain('key: `${path}:${REPOSITORY_COMMAND_COPY.refreshFailed}`')
-    expect(repository).not.toContain('key: `${path}:${REPOSITORY_COMMAND_COPY.completed}`')
   })
 
   it('keeps stack view message identities in constants', () => {

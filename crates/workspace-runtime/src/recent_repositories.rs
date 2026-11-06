@@ -117,10 +117,10 @@ fn recorded_label(query: &str) -> Result<Option<String>> {
 }
 
 fn remote_label(query: Option<&str>, path: &str, host: &str) -> Result<String> {
-    if let Some(query) = query {
-        if let Some(label) = recorded_label(query)? {
-            return Ok(label);
-        }
+    if let Some(query) = query
+        && let Some(label) = recorded_label(query)?
+    {
+        return Ok(label);
     }
     Ok(derived_label(path, host))
 }

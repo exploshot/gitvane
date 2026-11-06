@@ -207,6 +207,8 @@ mod sql_pull_request_team_review;
 mod sql_reader_pool_lifecycle;
 #[path = "../sql_recent_repositories.rs"]
 mod sql_recent_repositories;
+#[path = "../sql_repository_command_options.rs"]
+mod sql_repository_command_options;
 #[path = "../sql_repository_settings.rs"]
 mod sql_repository_settings;
 #[path = "../sql_review_analysis.rs"]

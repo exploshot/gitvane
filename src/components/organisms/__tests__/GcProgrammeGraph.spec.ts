@@ -1,10 +1,11 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcProgrammeGraph from '@/components/organisms/GcProgrammeGraph.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { PROGRAMME_GRAPH, PROGRAMME_GRAPH_COPY } from '@/constants/programmeGraph'
-import { PROGRAMME_REPOSITORY_COPY } from '@/constants/programmeRepository'
+import { PROGRAMME_REPOSITORY_COPY, programmeRepositoryLabel } from '@/constants/programmeRepository'
 import { programmeGraph, programmeGraphEdge } from '@/tests/support/programmeGraphFixtures'
 import { programmePr, programmeQuestion } from '@/tests/support/programmeFixtures'
 import { pointerEvent } from '@/tests/support/pointerEvents'
@@ -12,7 +13,7 @@ import { pointerEvent } from '@/tests/support/pointerEvents'
 let wrappers: VueWrapper[] = []
 
 function render(props: Partial<InstanceType<typeof GcProgrammeGraph>['$props']> = {}) {
-  const wrapper = mount(GcProgrammeGraph, { props: { graph: programmeGraph(), ...props }, attachTo: document.body })
+  const wrapper = mount(GcProgrammeGraph, { global: { plugins: [createPinia()] }, props: { graph: programmeGraph(), ...props }, attachTo: document.body })
   wrappers.push(wrapper)
   return wrapper
 }
@@ -90,7 +91,7 @@ describe('GcProgrammeGraph', () => {
     const node = wrapper.get('[data-programme-pr="a"]')
     expect(node.get('[data-count-badge]').text()).toBe('1')
     expect(node.find('[aria-label="1 open questions"]').exists()).toBe(true)
-    expect(node.find(`[aria-label="${PROGRAMME_GRAPH_COPY.unavailable(null, PROGRAMME_REPOSITORY_COPY.missing)}"]`).exists()).toBe(true)
+    expect(node.find(`[aria-label="${PROGRAMME_GRAPH_COPY.unavailable(programmeRepositoryLabel(graph.nodes[0]!), PROGRAMME_REPOSITORY_COPY.missing)}"]`).exists()).toBe(true)
     expect(wrapper.emitted('invalid-graph')).toBeUndefined()
   })
 

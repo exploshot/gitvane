@@ -67,6 +67,8 @@ import {
   Gauge,
   Info,
   Pin,
+  Download,
+  Upload,
 } from '@lucide/vue'
 import { ICON_SIZES } from '@/constants/shell'
 import type { IconName } from '@/constants/shell'
@@ -125,6 +127,8 @@ const ICONS: Record<IconName, Component> = {
   gauge: Gauge,
   info: Info,
   pin: Pin,
+  download: Download,
+  upload: Upload,
   zoomIn: ZoomIn,
   zoomOut: ZoomOut,
   scanSearch: ScanSearch,

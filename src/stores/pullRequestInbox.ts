@@ -31,8 +31,11 @@ import {
   DASHBOARD_PR_MESSAGE_SUBJECT,
   DASHBOARD_PR_SYNC_ERROR_KEY,
 } from '@/constants/dashboardPullRequests'
-import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import { savedPrViewClauseToQuery, savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import type { SavedPrViewDraft } from '@/composables/savedPrViewFilter'
+import type { SavedPrViewRepositoryOption } from '@/constants/savedPrViews'
 import {
+  PR_INBOX_CLAUSE_FIELDS,
   PR_INBOX_COPY,
   PR_INBOX_COUNT_ONLY_LIMIT,
   PR_INBOX_COUNT_ERROR_TOAST_KEY,
@@ -133,11 +136,6 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   }
 }
 
-export interface PrInboxFilterFields {
-  title: string
-  repository: string
-}
-
 interface PullRequestInboxState {
   bucket: PrInboxBucket | null
   pages: Record<PrInboxBucket, PrInboxPage | null>
@@ -169,6 +167,7 @@ interface PullRequestInboxState {
   savedFilterId: string | null
   savedFilters: SavedPrInboxFilterDto[]
   rankedRows: RankedInboxRow[]
+  repositoryDirectory: Record<string, string>
   lastSyncSummary: PrInboxSyncSummary | null
 }
 
@@ -207,22 +206,23 @@ function publishDashboardEventError(message: string): void {
     severity: 'error', source: DASHBOARD_PR_COPY.title, text: message })
 }
 
-export function prInboxFilterFromFields(fields: PrInboxFilterFields, includeDrafts: boolean): PrInboxFilter {
-  const clauses = [
-    { field: 'titleContains' as const, value: fields.title },
-    { field: 'repoPattern' as const, value: fields.repository },
-  ].filter((clause) => clause.value.trim().length > 0)
-  return { query: savedPrViewDraftToQuery(clauses), includeDrafts }
+export function prInboxFilterFromDraft(draft: SavedPrViewDraft, includeDrafts: boolean): PrInboxFilter {
+  const complete = draft.clauses.filter(clause => savedPrViewClauseToQuery(clause) !== null)
+  return { query: savedPrViewDraftToQuery(complete, draft.operator), includeDrafts }
 }
 
-export function prInboxFieldsFromFilter(filter: PrInboxFilter): PrInboxFilterFields | null {
-  if (filter.query === null) return { title: '', repository: '' }
+export function prInboxDraftFromFilter(filter: PrInboxFilter): SavedPrViewDraft | null {
+  if (filter.query === null) return { operator: 'and', clauses: [] }
   const draft = savedPrViewQueryToDraft(filter.query)
-  if (draft === null || draft.operator !== 'and' || draft.clauses.some(clause => clause.negated)) return null
-  const title = draft.clauses.filter((clause) => clause.field === 'titleContains')
-  const repository = draft.clauses.filter((clause) => clause.field === 'repoPattern')
-  if (title.length > 1 || repository.length > 1 || title.length + repository.length !== draft.clauses.length) return null
-  return { title: title.at(0)?.value ?? '', repository: repository.at(0)?.value ?? '' }
+  const editable = draft?.clauses.every(clause => PR_INBOX_CLAUSE_FIELDS.some(field => field.id === clause.field))
+  return editable === true ? draft : null
+}
+
+export function savedViewAccountId(): string | null {
+  const accountIds = useProvidersStore().accounts
+    .flatMap(account => account.providerAccountId === null ? [] : [account.providerAccountId])
+  const currentId = useSavedPrViewsStore().providerAccountId
+  return accountIds.find(id => id === currentId) ?? accountIds[0] ?? null
 }
 
 function rankedRowKey(row: PrInboxRow): string {
@@ -267,6 +267,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     savedFilterId: null,
     savedFilters: [],
     rankedRows: [],
+    repositoryDirectory: {},
     lastSyncSummary: null,
   }),
   getters: {
@@ -323,8 +324,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       if (latest === null) return { authored: null, reviewRequested: null }
       return { authored: latest.authoredCount, reviewRequested: latest.reviewRequestedCount }
     },
-    filterFields(state): PrInboxFilterFields | null {
-      return prInboxFieldsFromFilter(state.filter)
+    filterDraft(state): SavedPrViewDraft | null {
+      return prInboxDraftFromFilter(state.filter)
+    },
+    repositoryOptions(state): SavedPrViewRepositoryOption[] {
+      return Object.entries(state.repositoryDirectory)
+        .map(([id, label]) => ({ id, label }))
+        .sort((left, right) => left.label.localeCompare(right.label))
     },
     hiddenCount(): number | null {
       if (this.filter.query === null && this.filter.includeDrafts) return 0
@@ -487,6 +493,11 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         this.error = PR_INBOX_COPY.operationFailed
       }
     },
+    rememberRepositories(pages: readonly PrInboxPage[]): void {
+      for (const row of pages.flatMap(page => page.items)) {
+        this.repositoryDirectory[row.pullRequest.providerRepositoryId] = row.repositoryFullPath
+      }
+    },
     async load(): Promise<void> {
       const generation = ++this.generation
       const bucket = this.bucket
@@ -503,6 +514,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           listPullRequestInbox({ bucket: selected, filter, limit: PR_INBOX_LIST_LIMIT })))
         if (generation !== this.generation) return
         for (const page of pages) this.pages[page.bucket] = page
+        this.rememberRepositories(pages)
         publishAccountFailures(pages)
         for (const page of pages) {
           if (page.truncated) useMessagesStore().add({
@@ -524,6 +536,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             const unfilteredPages = await Promise.all(PR_INBOX_BUCKETS.map(selected =>
               listPullRequestInbox({ bucket: selected, filter: EMPTY_PR_INBOX_FILTER, limit: PR_INBOX_LIST_LIMIT })))
             if (generation !== this.generation) return
+            this.rememberRepositories(unfilteredPages)
             const unfilteredPage = unfilteredPages[0]!
             this.unfilteredCounts = { authored: unfilteredPage.authoredCount, reviewRequested: unfilteredPage.reviewRequestedCount }
             this.unfilteredAllCount = unfilteredPage.allCount
@@ -786,6 +799,16 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       } finally {
         this.pendingSaveCount -= 1
       }
+    },
+    async saveFilterAsSavedView(name: string): Promise<boolean> {
+      const trimmed = name.trim()
+      const query = this.filter.query
+      const accountId = savedViewAccountId()
+      if (trimmed.length === 0 || query === null || accountId === null) return false
+      const views = useSavedPrViewsStore()
+      views.setAccount(accountId)
+      if (!await views.load()) return false
+      return views.save({ id: null, name: trimmed, filter: query, sortOrder: views.nextSortOrder })
     },
     async deleteFilter(id: string): Promise<void> {
       try {

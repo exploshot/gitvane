@@ -8,7 +8,7 @@ import { CREDENTIAL_CAUSE_KINDS, CREDENTIAL_CAUSES } from '@/utils/credentialCau
 import { DASHBOARD_PR_EVENT_ERROR_KEY, DASHBOARD_PR_LOAD_ERROR_KEY } from '@/constants/dashboardPullRequests'
 import { prInboxAccountFailureMessageKey } from '@/constants/pullRequestInboxMessages'
 import { isPrInboxPage } from '@/api/pullRequestInbox'
-import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { prInboxDraftFromFilter, prInboxFilterFromDraft, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
@@ -17,7 +17,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import { inboxAccountStatus, inboxPage, inboxRow, textFilter } from '@/tests/support/pullRequestInboxFixtures'
 import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, PullRequestDisplay, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
@@ -44,7 +44,7 @@ const scoreBreakdown = [
 ].map((signal) => ({ signal, value: { kind: 'unavailable' }, weight: 0, contribution: 0 }))
 
 function savedFilter(id: string, sortOrder: number): SavedPrInboxFilterDto {
-  return { id, name: `Filter ${id}`, filter: prInboxFilterFromFields({ title: id, repository: '' }, true), sortOrder, updatedAt: 1, origin: 'custom' }
+  return { id, name: `Filter ${id}`, filter: textFilter(id, '', true), sortOrder, updatedAt: 1, origin: 'custom' }
 }
 
 beforeEach(() => {
@@ -741,7 +741,7 @@ describe('pull request inbox store', () => {
     await store.loadDashboard()
     expect(store.dashboardPages.reviewRequested?.reviewRequestedCount).toBe(1)
     expect(store.dashboardPages.reviewRequested?.items).toHaveLength(1)
-    await store.applyFilter(prInboxFilterFromFields({ title: 'different', repository: '' }, true))
+    await store.applyFilter(textFilter('different', '', true))
     expect(store.counts.reviewRequested).toBe(0)
     expect(store.hiddenCount).toBe(1)
   })
@@ -751,7 +751,7 @@ describe('pull request inbox store', () => {
       status: 'error', error: { code: 'provider', message: 'Provider details' },
     })
     const store = usePullRequestInboxStore()
-    await store.applyFilter(prInboxFilterFromFields({ title: 'widget', repository: '' }, true))
+    await store.applyFilter(textFilter('widget', '', true))
     expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
     expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
       .toBe(PR_INBOX_COPY.operationFailed)
@@ -764,7 +764,7 @@ describe('pull request inbox store', () => {
     const store = usePullRequestInboxStore()
     const initializing = store.initialize()
     await store.selectBucket('reviewRequested')
-    release(ok({ bucket: 'authored', filter: prInboxFilterFromFields({ title: 'old', repository: '' }, true), savedFilterId: null, updatedAt: 3 }))
+    release(ok({ bucket: 'authored', filter: textFilter('old', '', true), savedFilterId: null, updatedAt: 3 }))
     await initializing
     expect(store.restored).toBe(true)
     expect(store.bucket).toBe('reviewRequested')
@@ -812,8 +812,8 @@ describe('pull request inbox store', () => {
     let resolveSave!: (value: Result<SavedPrInboxFilterDto, IpcError>) => void
     mockCommands.upsertSavedPrInboxFilter.mockReturnValue(new Promise(resolve => { resolveSave = resolve }))
     const store = usePullRequestInboxStore()
-    const oldFilter = prInboxFilterFromFields({ title: 'old', repository: '' }, true)
-    const newFilter = prInboxFilterFromFields({ title: 'new', repository: '' }, true)
+    const oldFilter = textFilter('old', '', true)
+    const newFilter = textFilter('new', '', true)
     await store.applyFilter(oldFilter)
     const saving = store.saveFilter('Old')
 
@@ -832,10 +832,10 @@ describe('pull request inbox store', () => {
     let rejectSave!: (reason: Error) => void
     mockCommands.upsertSavedPrInboxFilter.mockReturnValue(new Promise((_resolve, reject) => { rejectSave = reject }))
     const store = usePullRequestInboxStore()
-    await store.applyFilter(prInboxFilterFromFields({ title: 'old', repository: '' }, true))
+    await store.applyFilter(textFilter('old', '', true))
     const saving = store.saveFilter('Old')
 
-    await store.applyFilter(prInboxFilterFromFields({ title: 'new', repository: '' }, true))
+    await store.applyFilter(textFilter('new', '', true))
     rejectSave(new Error('Old save failed'))
     await saving
 
@@ -906,7 +906,7 @@ describe('pull request inbox store', () => {
   it('shows a mapped toast when remembering an applied filter fails', async () => {
     mockCommands.setPrInboxLastUsedFilter.mockRejectedValue(new Error('Storage details'))
     const store = usePullRequestInboxStore()
-    const filter = prInboxFilterFromFields({ title: 'widget', repository: '' }, true)
+    const filter = textFilter('widget', '', true)
 
     await store.applyFilter(filter)
 
@@ -930,7 +930,7 @@ describe('pull request inbox store', () => {
   it('clears filtered pages and shows the mapped toast when dashboard navigation cannot load the unfiltered inbox', async () => {
     const store = usePullRequestInboxStore()
     await store.selectBucket('reviewRequested')
-    const filtered = prInboxFilterFromFields({ title: '', repository: 'next-git-gui' }, true)
+    const filtered = textFilter('', 'next-git-gui', true)
     await store.applyFilter(filtered)
     expect(store.rows).toHaveLength(2)
 
@@ -972,14 +972,14 @@ describe('pull request inbox store', () => {
     })
     const store = usePullRequestInboxStore()
     await store.selectDashboardBucket(null)
-    await store.applyFilter(prInboxFilterFromFields({ title: 'absent', repository: '' }, true))
+    await store.applyFilter(textFilter('absent', '', true))
 
     expect(store.rows).toHaveLength(0)
     expect(store.hiddenCount).toBe(1)
   })
 
   it('reports hidden rows from backend counts when all-bucket pages are truncated', async () => {
-    const filter = prInboxFilterFromFields({ title: 'widget', repository: '' }, true)
+    const filter = textFilter('widget', '', true)
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; filter: { query: unknown } }) => {
       const filtered = request.filter.query !== null
       return ok({
@@ -1118,7 +1118,7 @@ describe('pull request inbox store', () => {
   it('saves the active filter and restores it as last used on the next launch', async () => {
     const store = usePullRequestInboxStore()
     await store.initialize()
-    const filter = prInboxFilterFromFields({ title: 'fix', repository: 'widgets' }, false)
+    const filter = textFilter('fix', 'widgets', false)
     await store.applyFilter(filter)
     const saved = { ...savedFilter('saved-1', 0), name: 'Fixes', filter }
     mockCommands.upsertSavedPrInboxFilter.mockResolvedValue(ok(saved))
@@ -1136,12 +1136,12 @@ describe('pull request inbox store', () => {
     await relaunched.initialize()
     expect(relaunched.filter).toEqual(filter)
     expect(relaunched.savedFilterId).toBe('saved-1')
-    expect(relaunched.filterFields).toEqual({ title: 'fix', repository: 'widgets' })
+    expect(relaunched.filterDraft).toEqual({ operator: 'and', clauses: [{ field: 'titleContains', value: 'fix', negated: false }, { field: 'repoPattern', value: 'widgets', negated: false }] })
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter, limit: PR_INBOX_LIST_LIMIT, providerAccountId: null, connectionId: null })
   })
 
   it('restores an unsaved last-used filter and drops a saved id that no longer exists', async () => {
-    const filter = prInboxFilterFromFields({ title: 'draft', repository: '' }, true)
+    const filter = textFilter('draft', '', true)
     mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok({ bucket: 'reviewRequested', filter, savedFilterId: 'gone', updatedAt: 3 }))
     const store = usePullRequestInboxStore()
     await store.initialize()
@@ -1198,9 +1198,40 @@ describe('pull request inbox store', () => {
     expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
   })
 
-  it('treats a filter with conditions beyond title and repository as not editable', () => {
-    expect(prInboxFieldsFromFilter({ query: { and: [{ titleContains: 'a' }, { titleContains: 'b' }] }, includeDrafts: true })).toBeNull()
-    expect(prInboxFieldsFromFilter(prInboxFilterFromFields({ title: 'a', repository: 'b' }, true))).toEqual({ title: 'a', repository: 'b' })
+  it('treats a filter with conditions outside the inbox clause fields as not editable', () => {
+    expect(prInboxDraftFromFilter({ query: { assignee: 'ada' }, includeDrafts: true })).toBeNull()
+    expect(prInboxDraftFromFilter({ query: { not: { and: [{ titleContains: 'a' }, { titleContains: 'b' }] } }, includeDrafts: true })).toBeNull()
+    expect(prInboxDraftFromFilter({ query: null, includeDrafts: true })).toEqual({ operator: 'and', clauses: [] })
+  })
+
+  it('migrates a legacy title and repository substring filter into builder clauses and back', () => {
+    const legacy = { query: { and: [{ titleContains: 'a' }, { repoPattern: 'b' }] }, includeDrafts: false }
+    const draft = prInboxDraftFromFilter(legacy)
+    expect(draft?.clauses.map(clause => [clause.field, clause.value])).toEqual([['titleContains', 'a'], ['repoPattern', 'b']])
+    expect(draft === null ? null : prInboxFilterFromDraft(draft, false)).toEqual(legacy)
+    expect(textFilter('a', 'b', false)).toEqual(legacy)
+  })
+
+  it('builds an OR over repository ids and drops incomplete clauses', () => {
+    const draft = { operator: 'and' as const, clauses: [
+      { field: 'repositories' as const, value: '', values: ['repo-a', 'repo-b'] },
+      { field: 'author' as const, value: '  ' },
+    ] }
+    const filter = prInboxFilterFromDraft(draft, true)
+    expect(filter).toEqual({ query: { or: [{ repoIdEquals: 'repo-a' }, { repoIdEquals: 'repo-b' }] }, includeDrafts: true })
+    expect(prInboxDraftFromFilter(filter)?.clauses).toEqual([{ field: 'repositories', value: '', values: ['repo-a', 'repo-b'], negated: false }])
+  })
+
+  it('lists known repositories by name from loaded rows', async () => {
+    const rows = [
+      inboxRow(1, { repositoryFullPath: 'zeta/zed' }, 'One'),
+      inboxRow(2, { repositoryFullPath: 'acme/alpha' }, 'Two'),
+    ].map((row, index) => ({ ...row, pullRequest: { ...row.pullRequest, providerRepositoryId: `repo-${index}` } }))
+    expect(rows.length).toBe(2)
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows)))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.repositoryOptions).toEqual([{ id: 'repo-1', label: 'acme/alpha' }, { id: 'repo-0', label: 'zeta/zed' }])
   })
 
   it('maps every named credential cause to its copy and recovery action when the inbox load fails', async () => {
@@ -1211,7 +1242,7 @@ describe('pull request inbox store', () => {
       setActivePinia(createPinia())
       mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: cause.code, message: 'backend detail' } })
       const store = usePullRequestInboxStore()
-      await store.applyFilter(prInboxFilterFromFields({ title: 'widget', repository: '' }, true))
+      await store.applyFilter(textFilter('widget', '', true))
       const failure = useMessagesStore().items.filter(item => item.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)
       expect(failure).toHaveLength(1)
       expect(failure[0]?.text).toBe(cause.text)

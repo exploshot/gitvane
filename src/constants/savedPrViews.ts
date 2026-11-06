@@ -5,6 +5,7 @@ import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 export const SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS = 200
 export const SAVED_PR_VIEW_COUNT_BUDGET = 24
 export const SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS = 16_384
+export const SAVED_PR_VIEW_CLAUSE_TEXT_MAX_CHARS = 256
 export const REPOSITORY_PROVIDER_LEASE_RETRY_MS = 500
 export const REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS = 5_000
 export const REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER = 2
@@ -17,7 +18,7 @@ export type SavedPrViewClauseField =
   | 'label'
   | 'titleContains'
   | 'repoPattern'
-  | 'repoIdEquals'
+  | 'repositories'
   | 'headOidEquals'
   | 'assignee'
   | 'reviewRequested'
@@ -32,7 +33,7 @@ export const SAVED_PR_VIEW_CLAUSE_FIELDS: readonly { id: SavedPrViewClauseField;
   { id: 'label', label: 'Label' },
   { id: 'titleContains', label: 'Title contains' },
   { id: 'repoPattern', label: 'Repository name contains' },
-  { id: 'repoIdEquals', label: 'Repository ID' },
+  { id: 'repositories', label: 'Repository' },
   { id: 'headOidEquals', label: 'Head commit' },
   { id: 'assignee', label: 'Assignee' },
   { id: 'reviewRequested', label: 'Review requested' },
@@ -49,8 +50,11 @@ export const SAVED_PR_VIEW_STATE_OPTIONS: readonly { id: PrQueryState; label: st
   { id: 'locked', label: 'Locked' },
 ] as const
 
+export const SAVED_PR_VIEW_REPOSITORY_FIELD = 'repositories' satisfies SavedPrViewClauseField
 export const SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD: SavedPrViewClauseField = 'state'
 export const SAVED_PR_VIEW_DEFAULT_STATE: PrQueryState = 'open'
+
+export interface SavedPrViewRepositoryOption { id: string; label: string }
 
 export const SAVED_PR_VIEW_BOOLEAN_OPTIONS = [
   { id: 'true', label: 'Yes' },
@@ -112,6 +116,8 @@ export const SAVED_PR_VIEW_COPY = {
   conditionValueLabel: 'Condition value',
   conditionStateLabel: 'Pull request state',
   conditionValuePlaceholder: 'Value',
+  conditionRepositoriesLabel: 'Repositories',
+  noKnownRepositories: 'No repositories are known yet. Refresh the inbox to load them.',
   save: 'Save view',
   cancel: 'Cancel',
   previewPending: 'Counting matches…',
@@ -120,3 +126,8 @@ export const SAVED_PR_VIEW_COPY = {
   operationFailed: 'The PR view operation failed.',
   authenticationFailed: 'Sign in again to use PR views.',
 } as const
+
+export const SAVED_PR_VIEW_OPERATOR_OPTIONS = [
+  { value: 'and', label: SAVED_PR_VIEW_COPY.allConditions },
+  { value: 'or', label: SAVED_PR_VIEW_COPY.anyCondition },
+] as const

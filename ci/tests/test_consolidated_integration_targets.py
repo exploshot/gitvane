@@ -14,12 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 164),
-    'crates/store': ('store', 126),
+    'crates/store': ('store', 127),
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 58),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 102),
-    'crates/cli': ('cli', 90),
+    'crates/workspace-runtime': ('workspace-runtime', 103),
+    'crates/cli': ('cli', 91),
 }
 EXPECTED_MIGRATION_DIRECTORIES = 128
 LATEST_MIGRATION_VERSION = 129

@@ -142,7 +142,7 @@ impl PullRequestProviderFailure {
 pub enum PullRequestSyncFailure {
     Offline,
     Authentication,
-    RateLimited,
+    RateLimited { reset_at: Option<i64> },
     Provider(PullRequestProviderFailure),
     InvalidPage,
     PageCap,
@@ -157,7 +157,7 @@ impl PullRequestSyncFailure {
         match self {
             Self::Offline => "offline",
             Self::Authentication => "authentication",
-            Self::RateLimited => "rate_limited",
+            Self::RateLimited { .. } => "rate_limited",
             Self::Provider(_) => "provider",
             Self::InvalidPage => "invalid_page",
             Self::PageCap => "page_cap",
@@ -168,7 +168,7 @@ impl PullRequestSyncFailure {
         match raw {
             "offline" => Ok(Self::Offline),
             "authentication" => Ok(Self::Authentication),
-            "rate_limited" => Ok(Self::RateLimited),
+            "rate_limited" => Ok(Self::RateLimited { reset_at: None }),
             "provider" => Ok(Self::provider(
                 LEGACY_PROVIDER_FAILURE_CODE,
                 None,
@@ -187,7 +187,7 @@ impl PullRequestSyncFailure {
             Self::Provider(cause) => Some(cause),
             Self::Offline
             | Self::Authentication
-            | Self::RateLimited
+            | Self::RateLimited { .. }
             | Self::InvalidPage
             | Self::PageCap => None,
         }
@@ -196,7 +196,7 @@ impl PullRequestSyncFailure {
     pub fn is_resumable(&self) -> bool {
         match self {
             Self::Offline => true,
-            Self::RateLimited => true,
+            Self::RateLimited { .. } => true,
             Self::PageCap => true,
             Self::Authentication => false,
             Self::Provider(_) => false,

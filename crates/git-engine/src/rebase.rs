@@ -87,7 +87,9 @@ const SESSION_MISMATCH_DETAIL: &str = "rebase pause does not match its session";
 const SESSION_REPOSITORY_DETAIL: &str = "rebase session belongs to another repository";
 const REBASE_CAS_STEP: &str = "compare_and_swap";
 const REBASE_CHECKOUT_STEP: &str = "checkout";
-const REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
+const REBASE_REFLOG: &str = "rebase (finish): apply sequencer result";
+const REBASE_RECOVERY_REFLOG: &str = "rebase (start): record recovery reference";
+const PULL_FAST_FORWARD_REFLOG: &str = "pull: Fast-forward";
 const INVALID_REFLOG_MESSAGE_DETAIL: &str = "rebase reflog message contains a NUL byte";
 pub(crate) const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase";
 const RECOVERY_OLD_SUFFIX: &str = "original";
@@ -612,7 +614,7 @@ pub(crate) fn execute_pull_fast_forward(
         head_oid: previous.to_string(),
         steps: Vec::new(),
     };
-    execute_plan(repo_path, plan, Some(branch), true, REBASE_REFLOG, environment, policy)
+    execute_plan(repo_path, plan, Some(branch), true, PULL_FAST_FORWARD_REFLOG, environment, policy)
 }
 
 fn validate_publication_plan(source: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {
@@ -2807,10 +2809,10 @@ fn persist_rebase_result(
         sequencer_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     persist_commit(&source_objects, &sequencer_objects, sequencer_repository, head)?;
     source_repository
-        .reference(&original_ref, expected, true, REBASE_REFLOG)
+        .reference(&original_ref, expected, true, REBASE_RECOVERY_REFLOG)
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     source_repository
-        .reference(&result_ref, head, true, REBASE_REFLOG)
+        .reference(&result_ref, head, true, REBASE_RECOVERY_REFLOG)
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     let result_commit = source_repository
         .find_commit(head)

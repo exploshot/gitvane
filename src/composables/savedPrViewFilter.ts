@@ -1,7 +1,11 @@
 import {
   SAVED_PR_VIEW_CLAUSE_FIELDS,
   SAVED_PR_VIEW_COPY,
+  SAVED_PR_VIEW_DEFAULT_BOOLEAN,
+  SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD,
+  SAVED_PR_VIEW_DEFAULT_STATE,
   SAVED_PR_VIEW_PREDICATE_COPY,
+  SAVED_PR_VIEW_REPOSITORY_FIELD,
   SAVED_PR_VIEW_STATE_OPTIONS,
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
@@ -10,6 +14,7 @@ import type { PrQuery, PrQueryState, SavedPrViewRejectionDto, SavedPrViewRejecti
 export interface SavedPrViewDraftClause {
   field: SavedPrViewClauseField
   value: string
+  values?: string[]
   negated?: boolean
 }
 
@@ -24,13 +29,34 @@ export interface SavedPrViewRepairDraft extends SavedPrViewDraft {
   rawQuery: string
 }
 
+export function savedPrViewClauseForField(field: SavedPrViewClauseField, negated: boolean | undefined): SavedPrViewDraftClause {
+  switch (field) {
+    case 'state': return { field, negated, value: SAVED_PR_VIEW_DEFAULT_STATE }
+    case 'hasConflict':
+    case 'isStacked': return { field, negated, value: SAVED_PR_VIEW_DEFAULT_BOOLEAN }
+    case SAVED_PR_VIEW_REPOSITORY_FIELD: return { field, negated, value: '', values: [] }
+    default: return { field, negated, value: '' }
+  }
+}
+
+export function savedPrViewDefaultClause(): SavedPrViewDraftClause {
+  return savedPrViewClauseForField(SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD, undefined)
+}
+
 export function isPrQueryState(value: string): value is PrQueryState {
   return SAVED_PR_VIEW_STATE_OPTIONS.some(option => option.id === value)
 }
 
+function repositoriesToQuery(values: readonly string[] | undefined): PrQuery | null {
+  const ids = [...new Set((values ?? []).map(id => id.trim()).filter(id => id.length > 0))]
+  const [first] = ids
+  if (first === undefined) return null
+  return ids.length === 1 ? { repoIdEquals: first } : { or: ids.map(id => ({ repoIdEquals: id })) }
+}
+
 export function savedPrViewClauseToQuery(clause: SavedPrViewDraftClause): PrQuery | null {
   const value = clause.value.trim()
-  if (value.length === 0) return null
+  if (value.length === 0 && clause.field !== SAVED_PR_VIEW_REPOSITORY_FIELD) return null
   switch (clause.field) {
     case 'state':
       return isPrQueryState(value) ? { state: value } : null
@@ -42,8 +68,8 @@ export function savedPrViewClauseToQuery(clause: SavedPrViewDraftClause): PrQuer
       return { titleContains: value }
     case 'repoPattern':
       return { repoPattern: value }
-    case 'repoIdEquals':
-      return { repoIdEquals: value }
+    case 'repositories':
+      return repositoriesToQuery(clause.values)
     case 'headOidEquals':
       return { headOidEquals: value }
     case 'assignee': return { assignee: value }
@@ -70,13 +96,25 @@ export function savedPrViewDraftToQuery(
   return built.length === 1 ? first : operator === 'or' ? { or: built } : { and: built }
 }
 
+function repositoryIdsOf(clause: PrQuery): string[] | null {
+  if ('repoIdEquals' in clause) return [clause.repoIdEquals]
+  if (!('or' in clause) || clause.or.length === 0) return null
+  const ids: string[] = []
+  for (const child of clause.or) {
+    if (!('repoIdEquals' in child)) return null
+    ids.push(child.repoIdEquals)
+  }
+  return ids
+}
+
 function draftClauseOf(clause: PrQuery): SavedPrViewDraftClause | null {
+  const repositoryIds = repositoryIdsOf(clause)
+  if (repositoryIds !== null) return { field: SAVED_PR_VIEW_REPOSITORY_FIELD, value: '', values: repositoryIds }
   if ('state' in clause) return { field: 'state', value: clause.state }
   if ('author' in clause) return { field: 'author', value: clause.author }
   if ('label' in clause) return { field: 'label', value: clause.label }
   if ('titleContains' in clause) return { field: 'titleContains', value: clause.titleContains }
   if ('repoPattern' in clause) return { field: 'repoPattern', value: clause.repoPattern }
-  if ('repoIdEquals' in clause) return { field: 'repoIdEquals', value: clause.repoIdEquals }
   if ('headOidEquals' in clause) return { field: 'headOidEquals', value: clause.headOidEquals }
   if ('assignee' in clause) return { field: 'assignee', value: clause.assignee }
   if ('reviewRequested' in clause) return { field: 'reviewRequested', value: clause.reviewRequested }
@@ -88,6 +126,10 @@ function draftClauseOf(clause: PrQuery): SavedPrViewDraftClause | null {
 }
 
 export function savedPrViewQueryToDraft(filter: PrQuery): SavedPrViewDraft | null {
+  const repositoryIds = 'or' in filter ? repositoryIdsOf(filter) : null
+  if (repositoryIds !== null && repositoryIds.length > 1) {
+    return { operator: 'and', clauses: [{ field: SAVED_PR_VIEW_REPOSITORY_FIELD, value: '', values: repositoryIds, negated: false }] }
+  }
   const operator = 'or' in filter ? 'or' : 'and'
   const clauses = 'and' in filter ? filter.and : 'or' in filter ? filter.or : [filter]
   if (clauses.length === 0) return null
@@ -126,12 +168,14 @@ function repairClause(input: unknown, rejectedField: string | null): SavedPrView
   if (clause === null || Object.keys(clause).length !== 1) return null
   const [field] = Object.keys(clause)
   if (field === rejectedField) return null
-  const option = SAVED_PR_VIEW_CLAUSE_FIELDS.find(candidate => candidate.id === field)
+  const option = SAVED_PR_VIEW_CLAUSE_FIELDS.find(candidate => candidate.id === (field === 'repoIdEquals' ? SAVED_PR_VIEW_REPOSITORY_FIELD : field))
   if (option === undefined) return null
   const raw = clause[field]
   const value = typeof raw === 'boolean' ? String(raw) : raw
   if (typeof value !== 'string') return null
-  const draft: SavedPrViewDraftClause = { field: option.id, value, negated }
+  const draft: SavedPrViewDraftClause = field === 'repoIdEquals'
+    ? { field: SAVED_PR_VIEW_REPOSITORY_FIELD, value: '', values: [value], negated }
+    : { field: option.id, value, negated }
   return savedPrViewClauseToQuery(draft) === null ? null : draft
 }
 

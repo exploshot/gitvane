@@ -16,8 +16,9 @@ vi.mock('@/stores/openRepository', () => ({
 const INTERNAL_REPOSITORY_ID = '76a7a2c3d42ac5a1718d3ab8564a982d'
 
 function providerPr(id: string, key: string, overrides: Partial<ProgrammePr> = {}): ProgrammePr {
+  const [owner = '', name = ''] = key.slice(0, key.lastIndexOf('#')).split('/')
   return programmePr({
-    id, key, repositoryId: INTERNAL_REPOSITORY_ID,
+    id, key, repositoryId: INTERNAL_REPOSITORY_ID, repository: { owner, name, localPath: null },
     source: { kind: 'provider', identity: { providerAccountId: 'account-1', repositoryRemoteId: 'remote-1', remotePullRequestId: id } },
     ...overrides,
   })

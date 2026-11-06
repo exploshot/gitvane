@@ -107,8 +107,8 @@ async function refresh(): Promise<void> {
   <details class="programme-approval" data-ui="programme.approval" @toggle="openControl">
     <summary>{{ copy.control }}</summary>
     <div class="programme-approval__fields">
-      <GcFormField :label="copy.programme"><GcSelect v-model="programmeId" :options="programmeOptions" :disabled="busy" data-ui="programme.select" /></GcFormField>
-      <GcFormField :label="copy.prKey"><GcSelect v-model="prId" :options="prOptions" :disabled="busy || currentSnapshot === null" data-ui="programme.pr" /></GcFormField>
+      <GcFormField :label="copy.programme"><GcSelect v-model="programmeId" surface="raised" :options="programmeOptions" :disabled="busy" data-ui="programme.select" /></GcFormField>
+      <GcFormField :label="copy.prKey"><GcSelect v-model="prId" surface="raised" :options="prOptions" :disabled="busy || currentSnapshot === null" data-ui="programme.pr" /></GcFormField>
       <GcFormField :label="copy.targetBranch"><GcTextInput v-model="targetBranch" mono :disabled="busy" data-ui="programme.target" /></GcFormField>
     </div>
     <GcRepositoryUnavailableState v-if="selectedPr?.repositoryState.kind === 'unavailable'" :reason="PROGRAMME_REPOSITORY_UNAVAILABLE[selectedPr.repositoryState.reason]" />

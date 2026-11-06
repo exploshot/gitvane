@@ -117,8 +117,8 @@ pub use local_task_launch_profile::{
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use model_account_pool::{
-    AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
-    ModelPoolBindingLane, PoolTransitionContext,
+    AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN,
+    MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext,
 };
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use open::with_migration_lock_for_test;

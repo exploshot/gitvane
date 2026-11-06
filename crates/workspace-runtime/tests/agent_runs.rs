@@ -61,6 +61,7 @@ use shared_types::microvm::{
     EgressDenyReason, EgressHost, GuestArchitecture, GuestExit, MicroVmState, SessionDescription,
     SessionEvent, TeardownReport,
 };
+use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_configuration::{
     ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
     McpServerDefinition, McpServerTransport, RepositoryConfiguration, ResolutionContext,
@@ -103,6 +104,7 @@ use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_
 use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
 };
+use workspace_runtime::dispatch_backoff::DISPATCH_BACKOFF_INITIAL;
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::{LiveFlowRunner, idle_without_result, plan_review_error};
 use workspace_runtime::flow_service::FlowService;
@@ -11725,6 +11727,78 @@ async fn queued_pool_answer_keeps_the_run_queued() {
     assert_eq!(queued.failure, None);
     let stored = fixture.store.get_agent_run(started.run_id).await.expect("queued record");
     assert!(stored.owner_instance_id.is_none());
+}
+
+const LEASE_WAIT_DISTINCT_DELAYS: usize = 3;
+const LEASE_WAIT_DEADLINE: Duration = Duration::from_secs(10);
+
+async fn run_binding_count(setup: &WaitingSubscriptionFixture, run_id: AgentRunId) -> usize {
+    let observed = agents::SystemAccountPoolClock.now_ms().expect("clock");
+    match setup
+        .fixture
+        .store
+        .get_model_pool_observability(run_id, observed)
+        .await
+        .expect("pool observability")
+    {
+        ModelPoolObservability::Available { bindings, .. } => {
+            bindings.iter().filter(|binding| binding.run_id == run_id).count()
+        }
+        ModelPoolObservability::Unavailable => 0,
+    }
+}
+
+#[tokio::test]
+async fn held_repository_lease_takes_no_pool_binding_and_backs_off_until_released() {
+    let setup = waiting_subscription_fixture().await;
+    let mut submitted = request(&setup.fixture.path);
+    submitted.required_isolation = IsolationClass::MicroVm;
+    submitted.input = submitted
+        .input
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+    let run_id = submitted.run_id;
+    let hold = hold_run_lease(&setup.fixture, run_id);
+    let admitted =
+        setup.fixture.services.admit_queued_for_test(submitted).await.expect("admit queued run");
+    assert_eq!(admitted.state, RunState::Queued);
+    let mut delays = Vec::new();
+    let mut drains = 0_usize;
+    let deadline = tokio::time::Instant::now() + LEASE_WAIT_DEADLINE;
+    while delays.len() < LEASE_WAIT_DISTINCT_DELAYS {
+        assert!(tokio::time::Instant::now() < deadline, "backoff did not grow: {delays:?}");
+        setup.fixture.services.drain_queued_for_test().await.expect("drain while lease is held");
+        drains += 1;
+        if let Some(delay) = setup.fixture.services.dispatch_backoff_delay_for_test(run_id).await
+            && delays.last() != Some(&delay)
+        {
+            delays.push(delay);
+        }
+        assert_eq!(run_binding_count(&setup, run_id).await, 0);
+        tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+    }
+    assert_eq!(delays.len(), LEASE_WAIT_DISTINCT_DELAYS);
+    assert!(drains > delays.len());
+    assert_eq!(delays.first(), Some(&DISPATCH_BACKOFF_INITIAL));
+    assert!(delays.windows(2).all(|pair| pair[1] > pair[0]));
+    assert!(setup.dispatches.lock().expect("dispatch records").is_empty());
+    assert_eq!(
+        setup.fixture.services.get(run_id).await.expect("waiting on lease").state,
+        RunState::Queued
+    );
+    hold.release().expect("release run lease");
+    let dispatched = tokio::time::timeout(LEASE_WAIT_DEADLINE, async {
+        loop {
+            setup.fixture.services.drain_queued_for_test().await.expect("drain after release");
+            if !setup.dispatches.lock().expect("dispatch records").is_empty() {
+                break;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await;
+    assert!(dispatched.is_ok(), "dispatch did not follow the lease release");
+    assert!(run_binding_count(&setup, run_id).await >= 1);
+    assert_eq!(setup.fixture.services.dispatch_backoff_delay_for_test(run_id).await, None);
 }
 
 #[tokio::test]

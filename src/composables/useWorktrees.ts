@@ -83,7 +83,7 @@ export const IPC_ERROR_CODES = [
   'agent_run_invalid_request', 'agent_run_invalid_request_field', 'agent_run_model_required', 'agent_run_not_found',
   'agent_run_invalid_transition', 'agent_run_revision_conflict',
   'agent_run_already_admitted',
-  'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_limit_attempts_exhausted', 'agent_run_isolation_unavailable', 'agent_run_filtered_worktree_unavailable', 'agent_run_lease_occupied',
+  'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_pool_binding_cap_exceeded', 'agent_run_limit_attempts_exhausted', 'agent_run_isolation_unavailable', 'agent_run_filtered_worktree_unavailable', 'agent_run_lease_occupied',
   'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_failed', 'agent_run_stop_unconfirmed',
   'agent_run_persistence', 'agent_run_random_unavailable', 'agent_run_session_unavailable',
   'agent_run_host_busy', 'agent_run_host_starting', 'agent_run_host_unavailable',

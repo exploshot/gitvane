@@ -10,7 +10,7 @@ import { programmeSnapshot } from '@/tests/support/programmeFixtures'
 
 const api = vi.hoisted(() => ({
   approveProgrammePr: vi.fn(), queuedProgrammeBuilds: vi.fn(), startProgrammeBuild: vi.fn(),
-  listProgrammes: vi.fn(), showProgramme: vi.fn(), programmeApprovalStates: vi.fn(),
+  showProgramme: vi.fn(), programmeApprovalStates: vi.fn(),
 }))
 
 vi.mock('@/api/ipcCommands', () => ({ commands: {} }))
@@ -23,7 +23,6 @@ beforeEach(() => {
   vi.resetAllMocks()
   setActivePinia(createPinia())
   const snapshot = programmeSnapshot()
-  api.listProgrammes.mockResolvedValue([snapshot.programme])
   api.showProgramme.mockResolvedValue(snapshot)
   api.programmeApprovalStates.mockResolvedValue([{ prId: 'pr-2', state: 'changed' }])
   api.queuedProgrammeBuilds.mockResolvedValue([])
@@ -150,6 +149,5 @@ it('loads nothing while no programme is selected', async () => {
   await openControl(wrapper)
   expect(useProgrammeStore().selectedId).toBeNull()
   expect(api.showProgramme).not.toHaveBeenCalled()
-  expect(api.listProgrammes).not.toHaveBeenCalled()
   expect(wrapper.get('[data-ui="programme.pr"]').attributes('disabled')).toBeDefined()
 })

@@ -207,7 +207,6 @@ const SETUP_CONFIG: &str = "schema_version: 2\nsetup:\n  commands:\n    - execut
 const UNMATCHED_SETUP_KEY: &str =
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const FLOW_TARGET_BRANCH: &str = "HEAD";
-const FLOW_PLAN_TASK_PREFIX: &str = "flow-plan:";
 const DIFFERENT_TASK_REF: &str = "fixture-task-different";
 const OWNER: &str = "fixture-owner";
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";

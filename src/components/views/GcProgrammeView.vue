@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { ProgrammeQuestionDraft } from '@/api/programme'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'

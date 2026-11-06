@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcFormField from '@/components/molecules/GcFormField.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'

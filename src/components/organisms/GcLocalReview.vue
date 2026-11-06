@@ -2,7 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'

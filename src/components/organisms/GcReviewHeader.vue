@@ -2,7 +2,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import { computed, inject } from 'vue'
 
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'

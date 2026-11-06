@@ -4,7 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'

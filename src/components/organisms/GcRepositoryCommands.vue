@@ -4,7 +4,7 @@ import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 

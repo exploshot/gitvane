@@ -13,7 +13,7 @@ import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUna
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackUpstreamMergeBanner from '@/components/organisms/GcStackUpstreamMergeBanner.vue'

@@ -2,7 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, ref, watch } from 'vue'
 

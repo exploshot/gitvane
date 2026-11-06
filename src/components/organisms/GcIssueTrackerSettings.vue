@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'

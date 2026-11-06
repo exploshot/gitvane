@@ -3,7 +3,7 @@ import { defineComponent, h, nextTick } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import GcModal from '@/components/atoms/GcModal.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import { LAYER } from '@/constants/layers'
 import { MODAL_LAYER } from '@/constants/modal'
 import { SELECT_GEOMETRY } from '@/constants/select'

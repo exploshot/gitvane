@@ -80,6 +80,8 @@ mod indexed_history_contract;
 mod indexed_history_reads;
 #[path = "../interactive_reads.rs"]
 mod interactive_reads;
+#[path = "../job_deadlines.rs"]
+mod job_deadlines;
 #[path = "../jobs.rs"]
 mod jobs;
 #[path = "../lease_gate.rs"]

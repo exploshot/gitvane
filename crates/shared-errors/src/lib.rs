@@ -754,6 +754,12 @@ pub enum Error {
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
 
+    #[error("job {query_key} waited {seconds}s for a scheduler slot and was abandoned")]
+    JobQueueDeadlineExceeded { query_key: String, seconds: u64 },
+
+    #[error("job {query_key} ran longer than {seconds}s and was abandoned")]
+    JobRunDeadlineExceeded { query_key: String, seconds: u64 },
+
     #[error("retired pin failures exceeded capacity {limit}; dropped {dropped}")]
     HistoryPinRetirementOverflow { limit: usize, dropped: usize },
 

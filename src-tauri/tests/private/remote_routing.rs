@@ -2433,6 +2433,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("job_not_found", IpcErrorCode::JobNotFound),
         ("process_state_unavailable", IpcErrorCode::Refused),
         ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
+        ("job_queue_deadline_exceeded", IpcErrorCode::JobQueueDeadlineExceeded),
+        ("job_run_deadline_exceeded", IpcErrorCode::JobRunDeadlineExceeded),
         ("remote_request_capacity_busy", IpcErrorCode::RemoteRequestCapacityBusy),
         ("review_precompute_capacity_busy", IpcErrorCode::ReviewPrecomputeCapacityBusy),
         ("review_precompute_runtime_unavailable", IpcErrorCode::ReviewPrecomputeRuntimeUnavailable),

@@ -6,16 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_COMPLETION_COPY } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_COMPLETION_COPY, REMEMBERED_RUN, REPOSITORY_REMOTES_FAILURE_KIND } from '@/constants/repositoryCommands'
 import { shortOid } from '@/constants/oid'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { DEFAULT_REPOSITORY_COMMAND_OPTIONS } from '@/tests/support/repositoryCommandOptions'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), pullBranch: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
+const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), getRepositoryCommandOptions: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), pullBranch: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 const scopes: ReturnType<typeof effectScope>[] = []
 const sha = 'a'.repeat(40)
@@ -509,6 +510,38 @@ describe('background tasks for remote commands', () => {
     tasks.retry(failure.id)
     expect(mocks.fetchRemote).toHaveBeenCalledTimes(1)
     expect(tasks.failures.map(entry => entry.id)).toEqual([failure.id])
+  })
+})
+
+describe('remembered runs when remotes cannot be listed', () => {
+  const failure = { code: 'transport', message: 'Remote listing failed' }
+  beforeEach(() => {
+    mocks.getRepositoryCommandOptions.mockResolvedValue({ status: 'ok', data: DEFAULT_REPOSITORY_COMMAND_OPTIONS })
+    mocks.listRemotes.mockResolvedValue({ status: 'error', error: failure })
+  })
+
+  it.each(['fetch', 'push'] as const)('reports a typed %s failure to the message centre and runs nothing', async kind => {
+    const { actions } = setup()
+    const messages = useMessagesStore()
+    expect(await actions.runRemembered(kind)).toBe(REMEMBERED_RUN.failed)
+    expect(mocks.fetchRemote).not.toHaveBeenCalled()
+    expect(mocks.pushBranch).not.toHaveBeenCalled()
+    expect(messages.items.map(item => [item.key, item.severity, item.text, item.failure])).toEqual([[
+      REPOSITORY_COMMAND_MESSAGE_IDENTITY.remotesUnavailable('/repo'), 'error', failure.message,
+      { kind: REPOSITORY_REMOTES_FAILURE_KIND, code: failure.code, repository: '/repo' },
+    ]])
+    expect(actions.error.value).toBeNull()
+  })
+
+  it('dismisses the report once remotes load again', async () => {
+    const { actions } = setup()
+    const messages = useMessagesStore()
+    await actions.runRemembered('fetch')
+    expect(messages.items).toHaveLength(1)
+    mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'origin', sanitizedUrl: '/remote.git' }] })
+    mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [] } })
+    expect(await actions.runRemembered('fetch')).toBe(REMEMBERED_RUN.ran)
+    expect(messages.items.some(item => item.key === REPOSITORY_COMMAND_MESSAGE_IDENTITY.remotesUnavailable('/repo'))).toBe(false)
   })
 })
 

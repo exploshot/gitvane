@@ -431,7 +431,10 @@ pub use sql::{
     backfill_review_analysis_file_index, backfill_review_analysis_sections,
     take_review_analysis_page_decode_count,
 };
-pub use sql::{get_repository_settings, put_repository_settings};
+pub use sql::{
+    get_repository_command_options, get_repository_settings, put_repository_command_options,
+    put_repository_settings,
+};
 #[cfg(feature = "test-fixtures")]
 pub use sql::{upsert_provider_repository, upsert_repository};
 

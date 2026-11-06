@@ -7,6 +7,8 @@ export const PROGRAMME_REPOSITORY_UNAVAILABLE = {
   permissionDenied: 'path',
 } as const satisfies Record<RepositoryUnavailableReason, RepositoryUnavailableView>
 
+export const PROGRAMME_TAB = 'programme'
+export const PROGRAMME_SECTIONS = ['programme', 'dependencies'] as const
 export const PROGRAMME_COPY = {
   control: 'Programme approval',
   programme: 'Programme',
@@ -31,4 +33,40 @@ export const PROGRAMME_COPY = {
   build: (key: string) => `Build ${key}`,
   approve: (key: string) => `Approve ${key}`,
   failure: 'Programme build failed',
+  title: 'Programme',
+  dependencies: 'Dependencies',
+  select: 'Programme',
+  empty: 'No programmes',
+  create: 'Create empty programme',
+  createFromStack: 'Create programme from stack',
+  stack: 'Stack',
+  noStacks: 'No stacks available',
+  nearby: 'Not in this programme',
+  nearbyEmpty: 'No nearby open PRs',
+  nearbySearch: 'Key, title or repository',
+  add: 'Add to programme',
+  unavailable: 'Repository unavailable',
+  name: 'Programme name',
+  refresh: 'Refresh',
+  loading: 'Load programme',
+  saving: 'Save programme',
+  failed: 'Programme operation failed',
+  invalidSelection: 'The selected programme PR is unavailable.',
+  invalidQuestion: 'The selected question is unavailable. Refresh the programme.',
+  invalidSnapshot: 'The programme snapshot is invalid.',
+  cycle: 'Blocking cycle',
+  window: 'Build window',
+  zone: 'Time zone',
+  start: 'Start',
+  end: 'End',
+  days: 'Days',
+  enabled: 'Enabled',
+  save: 'Save',
+  cancel: 'Cancel',
+  noWindow: 'No build window',
+  weekdays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+  totals: (prs: number, repositories: number, approvals: number) => `${prs} PRs · ${repositories} repositories · ${approvals} approved`,
 } as const
+
+export const PROGRAMME_WINDOW_DEFAULT_START = '23:00'
+export const PROGRAMME_WINDOW_DEFAULT_DAYS = [0, 1, 2, 3, 4, 5, 6]

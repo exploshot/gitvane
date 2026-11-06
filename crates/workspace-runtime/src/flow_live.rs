@@ -14,7 +14,9 @@ use shared_types::agent_runtime::{
     RunFailure, RunKind, RunState, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
-use shared_types::flow::{FlowExecution, FlowNode, FlowNodeState, FlowNodeType};
+use shared_types::flow::{
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType,
+};
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
@@ -351,6 +353,12 @@ pub fn plan_review_error(run: &AgentRun, error: Error) -> Result<Error> {
     } else {
         Ok(error)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlowCleanup {
+    Delivery,
+    Stopped,
 }
 
 enum LiveCancellation {
@@ -773,7 +781,7 @@ impl LiveFlowRunner {
 
     async fn plan(
         &self,
-        execution: &FlowExecution,
+        execution: &mut FlowExecution,
         progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
         let mut result = FlowNodeResult::new(OUTCOME_COMPLETED);
@@ -789,7 +797,7 @@ impl LiveFlowRunner {
             DEFAULT_PROVIDER,
         )?;
         let run_id = request.run_id;
-        progress.ensure_active()?;
+        progress.record_planner(execution, run_id.to_hex()).await?;
         let review_deadline = tokio::time::Instant::now() + RUN_WAIT;
         let reviewed = self
             .await_live(
@@ -840,7 +848,6 @@ impl LiveFlowRunner {
             return Err(unavailable());
         }
         result.plan = Some(plan);
-        result.agent_run_ids.push(run_id.to_hex());
         Ok(result)
     }
 
@@ -1409,11 +1416,55 @@ impl LiveFlowRunner {
         Ok(())
     }
 
-    async fn cleanup(&self, execution: &FlowExecution) -> Result<FlowNodeResult> {
+    async fn cleanup(
+        &self,
+        execution: &FlowExecution,
+        mode: FlowCleanup,
+    ) -> Result<FlowNodeResult> {
         self.check_repository(execution)?;
+        let current = execution
+            .definition
+            .nodes
+            .iter()
+            .find(|node| node.id == execution.current_node_id)
+            .ok_or_else(unavailable)?;
+        let retain_local_tasks = mode == FlowCleanup::Stopped
+            && execution.state != FlowExecutionState::Completed
+            && current.kind != FlowNodeType::DeliveryCleanup;
         for entry in &execution.nodes {
             for id in &entry.agent_run_ids {
-                let mut run = self.runs.get(AgentRunId::try_from(id.clone())?).await?;
+                let mut run = match self.runs.get(AgentRunId::try_from(id.clone())?).await {
+                    Ok(run) => run,
+                    Err(error @ Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+                        if execution.definition.nodes.iter().any(|node| {
+                            node.id == entry.node_id && node.kind == FlowNodeType::AgentsPlan
+                        }) =>
+                    {
+                        let owner = self.store.get_flow_execution_for_run(id.clone()).await?;
+                        if !owner.is_some_and(|owner| {
+                            owner.id == execution.id
+                                && owner.definition == execution.definition
+                                && owner.nodes.iter().any(|node| {
+                                    node.node_id == entry.node_id && node.agent_run_ids.contains(id)
+                                })
+                        }) {
+                            return Err(error);
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                if retain_local_tasks && run.kind == RunKind::LocalTask {
+                    match (run.state, run.disposition) {
+                        (RunState::Idle, _)
+                        | (
+                            RunState::Failed | RunState::Cancelled,
+                            WorktreeDisposition::RetainedDirty
+                            | WorktreeDisposition::RetainedUnknown,
+                        ) => continue,
+                        _ => {}
+                    }
+                }
                 if run.state == RunState::Idle && run.disposition == WorktreeDisposition::Active {
                     self.check_repository(execution)?;
                     run = self.runs.cancel(run.run_id, run.revision).await?;
@@ -1442,6 +1493,13 @@ impl LiveFlowRunner {
 }
 
 impl FlowNodeRunner for LiveFlowRunner {
+    fn settle_local_tasks<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(self.runs.settle_flow_local_tasks(execution))
+    }
+
     fn admit_repository(&self, repository_path: &str) -> Result<()> {
         self.with_repository_path(repository_path, || Ok(()))
     }
@@ -1465,8 +1523,12 @@ impl FlowNodeRunner for LiveFlowRunner {
                 }
                 FlowNodeType::DeliveryIntegrate => self.gate(execution, progress).await,
                 FlowNodeType::DeliveryCleanup => {
-                    self.await_live(progress, self.cleanup(execution), LiveCancellation::Finish)
-                        .await
+                    self.await_live(
+                        progress,
+                        self.cleanup(execution, FlowCleanup::Delivery),
+                        LiveCancellation::Finish,
+                    )
+                    .await
                 }
                 _ => Err(unavailable()),
             }
@@ -1488,6 +1550,6 @@ impl FlowNodeRunner for LiveFlowRunner {
         &'a self,
         execution: &'a FlowExecution,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-        Box::pin(async move { self.cleanup(execution).await.map(|_| ()) })
+        Box::pin(async move { self.cleanup(execution, FlowCleanup::Stopped).await.map(|_| ()) })
     }
 }

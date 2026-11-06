@@ -674,6 +674,18 @@ fn source_unavailable_failure_round_trips_as_typed_state() {
 }
 
 #[test]
+fn parent_flow_ended_failure_round_trips_as_typed_state() {
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::ParentFlowEnded);
+    failed.disposition = WorktreeDisposition::RetainedUnknown;
+    let encoded = serde_json::to_value(&failed).expect("typed orphaned run");
+    assert_eq!(encoded["failure"], json!("parentFlowEnded"));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded orphaned run");
+    assert_eq!(decoded, failed);
+}
+
+#[test]
 fn invalid_request_failure_keeps_its_site_and_legacy_rows_still_decode() {
     let site = shared_errors::InvalidRequestSite::GuestTaskInputTooLarge;
     let mut failed = run();

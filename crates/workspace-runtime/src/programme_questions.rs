@@ -435,6 +435,38 @@ pub fn ask_question(
     )
 }
 
+pub(crate) fn add_scope_question(snapshot: &mut ProgrammeSnapshot, pr_id: &str) -> Result<()> {
+    let rule = ProgrammeQuestionRule::ScopeOnAdd;
+    let rule_id = rule.id().to_owned();
+    let id = format!("rule-{}", digest(&(&rule_id, pr_id, pr_id))?);
+    if snapshot.questions.iter().any(|question| question.id == id) {
+        return Err(refused(ProgrammeRejection::DuplicateQuestion));
+    }
+    snapshot.questions.push(ProgrammeQuestion {
+        id,
+        programme_id: snapshot.programme.id.clone(),
+        pr_id: Some(pr_id.to_owned()),
+        prompt: rule.prompt().to_owned(),
+        options: rule
+            .options()
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| ProgrammeQuestionOption {
+                id: format!("option-{}", index + 1),
+                label: label.to_owned(),
+            })
+            .collect(),
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: String::new(),
+        source: ProgrammeQuestionSource::Rule,
+        rule_id: Some(rule_id),
+        state: ProgrammeQuestionState::Open,
+    });
+    Ok(())
+}
+
 pub fn propose_agent_question(
     store: &SqlStore,
     request: ProgrammeAskRequest,

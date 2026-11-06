@@ -1086,6 +1086,18 @@ pub fn find_pull_request(
     PullRequestRepository::find(connection, id)
 }
 
+pub fn find_pull_request_by_provider_repository_and_remote_id(
+    connection: &mut SqliteConnection,
+    provider_repository_id: &RecordId,
+    remote_pull_request_id: &str,
+) -> Result<Option<PullRequestRecord>> {
+    PullRequestRepository::find_by_provider_repository_and_remote_id(
+        connection,
+        provider_repository_id,
+        remote_pull_request_id,
+    )
+}
+
 pub fn find_pull_request_by_provider_repository_and_number(
     connection: &mut SqliteConnection,
     provider_repository_id: &RecordId,

@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { Stack, StackProviderProjection, StackUnimportableItem } from '@/types/generated/bindings'
 import { computeStackLaneLayout, isUnimportableEdge, isUnimportableBranch, type StackLaneEdge, type StackLaneRow } from '@/composables/stackLaneLayout'
 import { STACK_GRAPH, STACK_GRAPH_COPY, STACK_LANE_PALETTE } from '@/constants/stackGraph'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
+import type { GraphLayout, RoutedEdge } from '@/composables/programmeGraphLayout'
+import { PROGRAMME_GRAPH_MARKER } from '@/constants/programmeGraph'
 
 const props = withDefaults(defineProps<{
-  stack: Stack
+  stack?: Stack
+  spatial?: GraphLayout
+  highlightedNodes?: ReadonlySet<string>
   canonicalStepOrder?: readonly string[]
   nativeChildByBranch?: Readonly<StackProviderProjection['nativeChildByBranch']>
   compact?: boolean
@@ -23,18 +27,19 @@ const props = withDefaults(defineProps<{
   showLegend?: boolean
   overview?: boolean
   forkTrunkChildren?: boolean
-}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, currentBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, stateHeader: STACK_GRAPH_COPY.state, detailsHeader: STACK_GRAPH_COPY.details, showStep: true, showLegend: true, overview: false, forkTrunkChildren: false })
+}>(), { highlightedNodes: () => new Set(), canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, currentBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, stateHeader: STACK_GRAPH_COPY.state, detailsHeader: STACK_GRAPH_COPY.details, showStep: true, showLegend: true, overview: false, forkTrunkChildren: false })
 const emit = defineEmits<{ select: [branchName: string] }>()
+const markerId = useId()
 const collapsed = ref<Set<string>>(new Set())
 const graph = ref<HTMLElement | null>(null)
 const focusedBranch = ref<string | null>(null)
-watch(() => props.stack.id, () => {
+watch(() => props.stack?.id, () => {
   collapsed.value = new Set()
   focusedBranch.value = null
 })
 watch(() => props.selectedBranch, (branchName) => {
   focusedBranch.value = branchName
-  if (branchName === null) return
+  if (branchName === null || props.stack === undefined) return
   const next = new Set(collapsed.value)
   const visited = new Set<string>()
   let parent = props.stack.edges.find((edge) => edge.primary && edge.childBranch === branchName)?.parentBranch
@@ -45,7 +50,10 @@ watch(() => props.selectedBranch, (branchName) => {
   }
   collapsed.value = next
 })
-const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch, props.canonicalStepOrder, props.forkTrunkChildren))
+const layout = computed(() => {
+  if (props.stack === undefined) throw new Error(STACK_GRAPH_COPY.missingBranch)
+  return computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch, props.canonicalStepOrder, props.forkTrunkChildren)
+})
 const tabBranch = computed(() => {
   const preferred = focusedBranch.value ?? props.selectedBranch
   return layout.value.rows.find((row) => row.branchName === preferred)?.branchName
@@ -90,8 +98,10 @@ const rowHeight = (branchName: string) => baseRowHeight.value + (props.expandedB
 const height = computed(() => layout.value.rows.reduce((total, row) => total + rowHeight(row.branchName), 0))
 const x = (lane: number) => STACK_GRAPH.inset + lane * STACK_GRAPH.laneWidth
 const y = (row: number) => layout.value.rows.slice(0, row).reduce((total, item) => total + rowHeight(item.branchName), 0) + baseRowHeight.value / 2
-const laneColor = (lane: number, branchName: string) => branchName === props.stack.trunkBranch
+const laneColor = (lane: number, branchName: string) => branchName === props.stack?.trunkBranch
   ? 'var(--gc-green)' : STACK_LANE_PALETTE[lane % STACK_LANE_PALETTE.length]
+const spatialPath = (edge: RoutedEdge) => edge.points.map(([pointX, pointY], index) => `${index === 0 ? 'M' : 'L'} ${pointX} ${pointY}`).join(' ')
+const highlightedEdge = (edge: RoutedEdge) => edge.kind !== 'relates' && props.highlightedNodes.has(edge.from) && props.highlightedNodes.has(edge.to)
 function path(edge: StackLaneEdge): string {
   const childX = x(edge.childLane)
   const childY = y(edge.childRow)
@@ -114,7 +124,24 @@ function toggle(branchName: string): void {
 </script>
 
 <template>
-  <section ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact, 'is-rich': richRows, 'is-step-hidden': !showStep, 'is-overview': overview }" :style="{ '--lane-width': `${width}px` }" :aria-label="STACK_GRAPH_COPY.label">
+  <section v-if="spatial" class="stack-lane-graph is-spatial" :style="{ width: `${spatial.width}px`, height: `${spatial.height}px` }">
+    <svg class="stack-lane-graph__spatial-lanes" :width="spatial.width" :height="spatial.height" aria-hidden="true">
+      <defs>
+        <marker :id="`${markerId}-stack`" :viewBox="PROGRAMME_GRAPH_MARKER.viewBox" :refX="PROGRAMME_GRAPH_MARKER.refX" :refY="PROGRAMME_GRAPH_MARKER.refY" :markerWidth="PROGRAMME_GRAPH_MARKER.size" :markerHeight="PROGRAMME_GRAPH_MARKER.size" orient="auto"><path :d="PROGRAMME_GRAPH_MARKER.stackPath" fill="var(--gc-ac2)" /></marker>
+        <marker :id="`${markerId}-production`" :viewBox="PROGRAMME_GRAPH_MARKER.viewBox" :refX="PROGRAMME_GRAPH_MARKER.refX" :refY="PROGRAMME_GRAPH_MARKER.refY" :markerWidth="PROGRAMME_GRAPH_MARKER.size" :markerHeight="PROGRAMME_GRAPH_MARKER.size" orient="auto"><path :d="PROGRAMME_GRAPH_MARKER.productionPath" fill="var(--gc-amber)" /></marker>
+      </defs>
+      <rect v-for="(band, index) in spatial.bands" :key="band.lane" :data-programme-lane="band.lane"
+        :x="band.x" :y="band.y" :width="band.width" :height="band.height" :rx="PROGRAMME_GRAPH_MARKER.bandRadius"
+        class="stack-lane-graph__band" :style="{ '--band-color': STACK_LANE_PALETTE[index % STACK_LANE_PALETTE.length] }" />
+      <path v-for="edge in spatial.edges" :key="edge.id" :data-programme-edge="edge.id" :data-edge-kind="edge.kind"
+        :d="spatialPath(edge)" class="stack-lane-graph__edge stack-lane-graph__spatial-edge"
+        :class="[`is-${edge.kind}`, { 'is-critical': edge.critical, 'is-highlighted': highlightedEdge(edge), 'is-dimmed': highlightedNodes.size > 0 && !highlightedEdge(edge) }]"
+        :marker-end="edge.kind === 'relates' ? undefined : `url(#${markerId}-${edge.kind})`" />
+    </svg>
+    <div v-for="band in spatial.bands" :key="band.lane" class="stack-lane-graph__band-label" :style="{ left: `${band.x}px`, top: `${band.y}px` }"><slot name="lane-label" :lane-id="band.lane" /></div>
+    <div v-for="(position, id) in spatial.nodes" :key="id" class="stack-lane-graph__spatial-node" :style="{ left: `${position.x}px`, top: `${position.y}px`, width: `${position.w}px`, height: `${position.h}px` }"><slot name="spatial-node" :id="String(id)" :position="position" /></div>
+  </section>
+  <section v-else-if="stack" ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact, 'is-rich': richRows, 'is-step-hidden': !showStep, 'is-overview': overview }" :style="{ '--lane-width': `${width}px` }" :aria-label="STACK_GRAPH_COPY.label">
     <div v-if="overview" role="row" class="stack-lane-graph__header stack-lane-graph__overview-grid">
       <span role="columnheader">{{ STACK_GRAPH_COPY.graph }}</span>
       <span role="columnheader">{{ STACK_GRAPH_COPY.branch }}</span>
@@ -178,6 +205,15 @@ function toggle(branchName: string): void {
 
 <style scoped>
 .stack-lane-graph { min-width: 0; overflow: auto; }
+.stack-lane-graph.is-spatial { position: relative; overflow: visible; }
+.stack-lane-graph__spatial-lanes { position: absolute; inset: 0; pointer-events: none; }
+.stack-lane-graph__band { fill: color-mix(in srgb, var(--band-color) var(--gc-programme-band-fill-mix), var(--gc-panel)); stroke: color-mix(in srgb, var(--band-color) var(--gc-programme-band-stroke-mix), var(--gc-bd)); }
+.stack-lane-graph__band-label { position: absolute; padding: var(--gc-size-10) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
+.stack-lane-graph__spatial-node { position: absolute; }
+.stack-lane-graph__spatial-edge.is-production { stroke: var(--gc-amber); }
+.stack-lane-graph__spatial-edge.is-relates { stroke: var(--gc-tx3); stroke-width: var(--gc-programme-relates-width); stroke-dasharray: var(--gc-programme-relates-dash); }
+.stack-lane-graph__spatial-edge.is-critical, .stack-lane-graph__spatial-edge.is-highlighted { stroke-width: var(--gc-programme-emphasis-width); }
+.stack-lane-graph__spatial-edge.is-dimmed { opacity: var(--gc-programme-edge-dimmed-opacity); }
 .stack-lane-graph__header { display: flex; align-items: center; gap: 8px; height: 28px; font-size: 10px; opacity: .6; border-bottom: 1px solid var(--gc-bd); }
 .stack-lane-graph__body { position: relative; }
 .stack-lane-graph__lanes { position: absolute; left: 28px; top: 0; pointer-events: none; }

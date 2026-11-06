@@ -14,6 +14,7 @@ const UPSERT_OPERATION: &str = "pull_request_upsert";
 const LIST_OPERATION: &str = "pull_request_list";
 const FIND_OPERATION: &str = "pull_request_find";
 const FIND_BY_NUMBER_OPERATION: &str = "pull_request_find_by_provider_repository_number";
+const FIND_BY_REMOTE_ID_OPERATION: &str = "pull_request_find_by_provider_repository_remote_id";
 const RECONCILE_OPERATION: &str = "pull_request_reconcile_head";
 const RECOMPUTE_STACK_MEMBERSHIP_OPERATION: &str = "pull_request_recompute_stacks";
 const KEY_OWNED_ELSEWHERE: &str =
@@ -498,6 +499,25 @@ impl PullRequestRepository {
             .first(conn)
             .optional()
             .map_err(|error| map_backend_error(FIND_OPERATION, PULL_REQUEST_TABLE, error))?;
+        row.map(DbPullRequest::into_record).transpose()
+    }
+
+    pub(crate) fn find_by_provider_repository_and_remote_id(
+        conn: &mut SqliteConnection,
+        provider_repository_id: &RecordId,
+        remote_pull_request_id: &str,
+    ) -> Result<Option<PullRequestRecord>> {
+        use crate::sql::schema::pull_request::dsl as pull_request_dsl;
+
+        let row: Option<DbPullRequest> = pull_request_dsl::pull_request
+            .filter(pull_request_dsl::provider_repository_id.eq(provider_repository_id))
+            .filter(pull_request_dsl::remote_pull_request_id.eq(remote_pull_request_id))
+            .select(DbPullRequest::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(FIND_BY_REMOTE_ID_OPERATION, PULL_REQUEST_TABLE, error)
+            })?;
         row.map(DbPullRequest::into_record).transpose()
     }
 

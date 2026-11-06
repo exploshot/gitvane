@@ -465,41 +465,45 @@ impl FlowService {
         execution: FlowExecution,
         driven: Result<()>,
     ) -> Result<FlowExecution> {
-        match driven {
-            Ok(()) => Ok(execution),
+        let execution = match driven {
+            Ok(()) => execution,
             Err(
                 error
                 @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
-            ) => self.unavailable_execution(execution.id, &error).await,
+            ) => self.unavailable_execution(execution.id, &error).await?,
             Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                 if self.runner.cancel_requested() {
-                    return self.unavailable_execution(execution.id, &error).await;
-                }
-                match self.runner.admit_repository(&execution.package.repository_path) {
-                    Ok(()) => Err(rejected(FlowRejection::ExecutionChanged)),
-                    Err(
-                        cause @ (Error::RepositoryPathUnavailable { .. }
-                        | Error::RepositoryNotFound { .. }
-                        | Error::RepositoryNotInSession { .. }
-                        | Error::RemoteGrantRevoked),
-                    ) => self.unavailable_execution(execution.id, &cause).await,
-                    Err(error) => Err(error),
+                    self.unavailable_execution(execution.id, &error).await?
+                } else {
+                    match self.runner.admit_repository(&execution.package.repository_path) {
+                        Ok(()) => return Err(rejected(FlowRejection::ExecutionChanged)),
+                        Err(
+                            cause @ (Error::RepositoryPathUnavailable { .. }
+                            | Error::RepositoryNotFound { .. }
+                            | Error::RepositoryNotInSession { .. }
+                            | Error::RemoteGrantRevoked),
+                        ) => self.unavailable_execution(execution.id, &cause).await?,
+                        Err(error) => return Err(error),
+                    }
                 }
             }
             Err(error) if self.admission.is_some() => {
                 tracing::error!(%error, execution_id = %execution.id, "{REMOTE_FLOW_FAILED}");
                 let persisted = self.store.get_flow_execution(execution.id).await?;
                 if persisted.state == FlowExecutionState::Running {
-                    self.unavailable_execution(persisted.id, &error).await
+                    self.unavailable_execution(persisted.id, &error).await?
                 } else {
-                    Err(error)
+                    return Err(error);
                 }
             }
             Err(error) => {
-                self.unavailable_execution(execution.id, &error).await?;
-                Err(error)
+                let unavailable = self.unavailable_execution(execution.id, &error).await?;
+                self.runner.settle_local_tasks(&unavailable).await?;
+                return Err(error);
             }
-        }
+        };
+        self.runner.settle_local_tasks(&execution).await?;
+        Ok(execution)
     }
 
     pub async fn start(
@@ -916,16 +920,22 @@ impl FlowService {
         let current_revision = execution.revision;
         if !acknowledged || self.runner.cleanup_stopped(&execution).await.is_err() {
             if execution.state == FlowExecutionState::Unavailable {
+                self.runner.settle_local_tasks(&execution).await?;
                 return Ok(execution);
             }
             flow_execution::unavailable(&mut execution, now_ms()?)?;
-            return persist_execution(&self.store, execution, current_revision).await;
+            let execution = persist_execution(&self.store, execution, current_revision).await?;
+            self.runner.settle_local_tasks(&execution).await?;
+            return Ok(execution);
         }
         if execution.state == FlowExecutionState::Unavailable {
+            self.runner.settle_local_tasks(&execution).await?;
             return Ok(execution);
         }
         flow_execution::stop(&mut execution, now_ms()?)?;
-        persist_execution(&self.store, execution, current_revision).await
+        let execution = persist_execution(&self.store, execution, current_revision).await?;
+        self.runner.settle_local_tasks(&execution).await?;
+        Ok(execution)
     }
 
     pub async fn resume(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {

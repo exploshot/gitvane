@@ -6,7 +6,7 @@ import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
-import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import {
   CREDENTIAL_STORE_CAUSE_KEY_PREFIX,
   CREDENTIAL_STORE_COPY,
@@ -22,6 +22,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { useProvidersStore } from '@/stores/providers'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import { programmeAnalysis } from '@/tests/support/programmeFixtures'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
@@ -32,6 +33,10 @@ const mockCommands = vi.hoisted(() => ({
   getPrInboxLastUsedFilter: vi.fn(),
   listLocalPullRequests: vi.fn(),
   createLocalPullRequest: vi.fn(),
+  programmeList: vi.fn(),
+  programmeListForRepository: vi.fn(),
+  programmeShow: vi.fn(),
+  programmeNearby: vi.fn(),
 }))
 const retryCredentialStore = vi.hoisted(() => vi.fn(async (reload: () => void | Promise<void>) => { await reload() }))
 
@@ -59,9 +64,47 @@ beforeEach(() => {
   mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [], rejected: [], limit: 50, truncated: false }))
   mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok(null))
   mockCommands.listLocalPullRequests.mockResolvedValue(ok({ kind: 'Listed', data: { records: [] } }))
+  mockCommands.programmeListForRepository.mockResolvedValue(ok([programmeAnalysis().snapshot.programme]))
+  mockCommands.programmeShow.mockResolvedValue(ok(programmeAnalysis()))
+  mockCommands.programmeNearby.mockResolvedValue(ok([]))
 })
 
 describe('GcPullRequestsView', () => {
+  it('opens Programme from the compact inbox tabs and refreshes providers before rereading its analysis', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    expect(mockCommands.programmeListForRepository).not.toHaveBeenCalled()
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs.length).toBeGreaterThan(PR_INBOX_BUCKETS.length)
+    await wrapper.get('[data-ui="pr-inbox.programme"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="pr-inbox.programme"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-ui="programme.overview"]').exists()).toBe(true)
+    const rows = wrapper.findAll('[data-ui="programme.board"] [data-ui="programme.pr-row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(programmeAnalysis().snapshot.prs.length)
+    let settleSweep: (value: unknown) => void = () => undefined
+    mockCommands.sweepPullRequestInbox.mockReturnValueOnce(new Promise((resolve) => { settleSweep = resolve }))
+    await wrapper.get('[data-ui="pr-page.refresh"]').trigger('click')
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledOnce()
+    expect(mockCommands.programmeShow).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks.filter(task => task.subject === PR_INBOX_COPY.syncing)).toHaveLength(1)
+    settleSweep(ok({ accounts: [], changed: false }))
+    await flushPromises()
+    expect(mockCommands.programmeShow).toHaveBeenCalledTimes(2)
+    expect(tasks.tasks.filter(task => task.subject === PR_INBOX_COPY.syncing)).toHaveLength(0)
+    mockCommands.sweepPullRequestInbox.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'offline' } })
+    await wrapper.get('[data-ui="pr-page.refresh"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(mockCommands.programmeShow).toHaveBeenCalledTimes(3)
+    expect(useMessagesStore().items.filter(item => item.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)).toHaveLength(1)
+    await wrapper.get('[data-bucket="all"]').trigger('click')
+    expect(wrapper.find('[data-ui="programme.view"]').exists()).toBe(false)
+  })
+
   it('reuses pending account state on mount until an explicit retry', async () => {
     const providers = useProvidersStore()
     mockCommands.listProviderAccounts.mockResolvedValueOnce(ok({ accounts: [], unavailable: [{

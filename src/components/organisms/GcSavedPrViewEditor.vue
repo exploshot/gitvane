@@ -314,7 +314,8 @@ function submit(): void {
 .saved-view-clause { display: flex; align-items: center; gap: var(--gc-size-6); }
 .saved-view-clause-control { flex: 1; min-width: 0; }
 .saved-view-clause-negated { display: flex; align-items: center; gap: var(--gc-size-4); font-size: var(--gc-size-10); }
-.saved-view-clause-control select, .saved-view-clause-control input { width: 100%; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); font-size: var(--gc-size-11); }
+.saved-view-clause-control input { width: 100%; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); font-size: var(--gc-size-11); }
+.saved-view-clause-control [role="combobox"] { width: 100%; background: var(--gc-bg); font-size: var(--gc-size-11); }
 .saved-view-editor-preview { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-editor-note { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-invalid-clause { display: flex; justify-content: space-between; gap: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); }

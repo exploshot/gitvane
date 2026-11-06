@@ -95,7 +95,8 @@ function prefixes(connectionId: string): void {
 .issue-settings { display: grid; gap: 16px; max-width: 620px; }
 form, article { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--gc-bd); border-radius: 8px; }
 label { display: grid; gap: 5px; font-size: 12px; }
-input, select { padding: 7px; color: var(--gc-tx); background: var(--gc-bg); border: 1px solid var(--gc-bd); border-radius: 4px; }
+input { padding: 7px; color: var(--gc-tx); background: var(--gc-bg); border: 1px solid var(--gc-bd); border-radius: 4px; }
+[role="combobox"] { background: var(--gc-bg); }
 header, .actions { display: flex; justify-content: space-between; gap: 8px; }
 button { padding: 6px 10px; border-radius: 4px; background: var(--gc-acbg); color: var(--gc-ac2); }
 button:disabled { opacity: .5; } p, small { overflow-wrap: anywhere; color: var(--gc-tx2); }

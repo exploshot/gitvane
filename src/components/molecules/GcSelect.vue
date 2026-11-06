@@ -159,7 +159,7 @@ function focusTrigger(): void {
     </select>
     <GcPopover
       :open="isOpen" :anchor="triggerElement" :label="listboxLabel ?? ''" placement="belowStart" surface-variant="menu" role="group"
-      class="gc-select-popup" :layer="SELECT_GEOMETRY.layer" :style="{ minWidth: `${popupMinWidth}px` }" @close="onPopoverClose"
+      class="gc-select-popup" :layer="SELECT_GEOMETRY.layer" :style="{ minWidth: `${popupMinWidth}px` }" @close="onPopoverClose" @mousedown.prevent
     >
       <GcListbox :id="listboxId" :label="listboxLabel" :options="choices" :selected-index="selectedIndex" :active-index="activeIndex" @choose="choose" @hover="activeIndex = $event" />
     </GcPopover>
@@ -178,5 +178,5 @@ function focusTrigger(): void {
 .gc-select-settings .gc-select-value { padding-inline: var(--gc-size-11); }
 .gc-select-sunken { background: var(--gc-bg); }
 .gc-select-disabled { opacity: var(--gc-dimmed); cursor: not-allowed; }
-.gc-select-popup { max-height: 40vh; overflow-y: auto; }
+:global(.gc-select-popup) { max-height: 40vh; overflow-y: auto; }
 </style>

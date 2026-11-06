@@ -81,7 +81,7 @@ const stateTabs = ISSUE_STATE_OPTIONS.map(option => ({ id: option.id, label: opt
 <style scoped>
 .issue-heading { font-size: var(--gc-size-13); font-weight: 650; white-space: nowrap; }
 .issue-search { flex: 1; min-width: var(--gc-size-168); }
-.issue-select select { max-width: var(--gc-size-150); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-5) var(--gc-size-8); color: var(--gc-tx); background: var(--gc-panel); font-size: var(--gc-size-12); }
+.issue-select [role="combobox"] { max-width: var(--gc-size-150); background: var(--gc-panel); font-size: var(--gc-size-12); }
 .issue-sync { display: flex; align-items: center; gap: var(--gc-size-8); margin-left: auto; white-space: nowrap; }
 .issue-spin { animation: issue-spin 1s linear infinite; }
 .issue-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }

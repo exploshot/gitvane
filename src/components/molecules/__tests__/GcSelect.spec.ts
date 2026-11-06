@@ -161,6 +161,18 @@ describe('GcSelect listbox', () => {
     expect(selectOptions()[2]?.getAttribute('aria-disabled')).toBe('true')
   })
 
+  it('keeps the popup open when its own surface is pressed', async () => {
+    const wrapper = mountSelect()
+    await wrapper.get('[role="combobox"]').trigger('click')
+    await nextTick()
+    const popup = selectPopup()
+    expect(popup).not.toBeNull()
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    popup?.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(true)
+    expect(selectPopup()).not.toBeNull()
+  })
+
   it('renders the popup above the modal layer outside the dialog', async () => {
     const Host = defineComponent({
       render: () => h(GcModal, { open: true, title: 'Dialog' }, { default: () => h(GcSelect, { modelValue: 'alpha', label: 'Pick', options }) }),

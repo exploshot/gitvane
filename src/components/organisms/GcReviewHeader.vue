@@ -162,12 +162,9 @@ a { color: var(--gc-ac); font-size: var(--gc-size-12); }
 }
 .review-supporting-meta code { font-family: var(--gc-font-mono); }
 .review-issue-repository { display: flex; align-items: center; gap: var(--gc-size-4); color: var(--gc-tx3); }
-.review-issue-repository select {
+.review-issue-repository [role="combobox"] {
   max-width: var(--gc-size-180);
   background: var(--gc-bg);
-  color: var(--gc-tx);
-  border: var(--gc-size-1) solid var(--gc-bd);
-  border-radius: var(--gc-size-4);
 }
 .review-description { margin-top: var(--gc-size-8); color: var(--gc-tx2); font-size: var(--gc-size-12); }
 .review-description summary { cursor: pointer; color: var(--gc-tx3); }

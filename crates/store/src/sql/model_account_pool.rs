@@ -38,6 +38,7 @@ const REGISTRY_RECHECK_LIMIT: usize = 3;
 const REGISTRY_CHANGED_DURING_COMPARE: &str = "account registry changed during pool compare";
 pub const DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 1_000;
 pub const MAX_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 10_000;
+pub const MAX_POOL_BINDINGS_PER_RUN: u32 = 1_024;
 
 #[derive(Clone)]
 pub struct ModelPoolBindingLane {
@@ -423,6 +424,21 @@ fn trim_expired_capacity_samples(
     Ok(())
 }
 
+fn ensure_binding_capacity(connection: &mut diesel::SqliteConnection, run_id: &str) -> Result<()> {
+    let recorded: i64 = model_pool_bindings::table
+        .filter(model_pool_bindings::run_id.eq(run_id))
+        .count()
+        .get_result(connection)
+        .map_err(pool_backend_error)?;
+    let bindings = u64::try_from(recorded).map_err(|_| persistence())?;
+    if bindings >= u64::from(MAX_POOL_BINDINGS_PER_RUN) {
+        return Err(Error::AgentRun {
+            reason: AgentRunError::PoolBindingCapExceeded { run_id: run_id.to_owned(), bindings },
+        });
+    }
+    Ok(())
+}
+
 fn record_pool_transition(
     connection: &mut diesel::SqliteConnection,
     plan: &PoolTransitionPlan,
@@ -456,6 +472,7 @@ fn record_pool_transition(
     }
     for (run_id, generation, account_id) in &plan.acquired {
         let model = context.model.as_ref().ok_or_else(persistence)?;
+        ensure_binding_capacity(connection, run_id)?;
         diesel::insert_into(model_pool_bindings::table)
             .values((
                 model_pool_bindings::run_id.eq(run_id),

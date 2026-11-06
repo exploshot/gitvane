@@ -121,8 +121,8 @@ pub use sql::local_agent_reviews::{
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use sql::with_migration_lock_for_test;
 pub use sql::{
-    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane,
-    PoolTransitionContext,
+    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
+    ModelPoolBindingLane, PoolTransitionContext,
 };
 pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,

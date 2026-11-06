@@ -295,7 +295,7 @@ const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_du
 const CODEX_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const CODEX_STARTED_RECORD: &str =
     "{\"type\":\"thread.started\",\"thread_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
-const CODEX_REDACTED_STARTED_RECORD: &str = r#"{"thread_id":"[redacted]","type":"thread.started"}"#;
+const CODEX_REDACTED_STARTED_RECORD: &str = "{\"type\":\"thread.started\"}";
 const CODEX_LIMIT_RECORD: &str =
     "{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
 const CODEX_COMPLETED_RECORD: &str = "{\"type\":\"turn.completed\"}";
@@ -8974,12 +8974,16 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 .expect("transport cause artifact");
             assert!(!chunk.bytes.is_empty());
             assert!(chunk.eof);
-            assert_eq!(
-                chunk.bytes,
-                Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected }
-                    .to_string()
-                    .into_bytes()
-            );
+            let expected_cause = match send_failure.as_ref() {
+                Some(DoorbellFailure::HostBusFails(_, _)) => Error::MicroVmRefused {
+                    stage: MicroVmStage::Stream,
+                    reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
+                        exit_code: DOORBELL_RELAY_NOT_BOUND_EXIT_CODE,
+                    },
+                },
+                _ => Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected },
+            };
+            assert_eq!(chunk.bytes, expected_cause.to_string().into_bytes());
         }
         let serial_artifacts: Vec<_> = detail
             .artifacts

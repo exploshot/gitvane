@@ -26,13 +26,13 @@ import { useIssueTrackerStore } from '@/stores/issueTracker'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { relativeShort } from '@/composables/useRelativeTime'
-import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
 import { PROGRAMME_COPY, PROGRAMME_TAB } from '@/constants/programme'
 import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
   PR_INBOX_BUSY_FOLLOW_UP,
+  PR_INBOX_CREDENTIAL_TASK_IDENTITY,
   PR_INBOX_COPY as copy,
   PR_INBOX_EMPTY_STATES,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
@@ -78,12 +78,12 @@ const credentialStoreWaiting = computed(() => !credentialStoreBusy.value && (
   || (rows.value.length === 0 && inboxCredentialPending.value)
   || isCredentialPending(store.errorCode)
 ))
-useCredentialBusyRetry(() => credentialStoreBusy.value && !accountsLoading.value, () => store.retryLoad(), 'pull-request-inbox')
+useCredentialBusyRetry(() => credentialStoreBusy.value && !accountsLoading.value, () => store.retryLoad(), PR_INBOX_CREDENTIAL_TASK_IDENTITY)
 const backgroundTasks = useBackgroundTasksStore()
-const credentialBusyJobExists = computed(() => backgroundTasks.queued.some(task => task.subject === CREDENTIAL_STORE_COPY.busy))
+const credentialBusyJobExists = computed(() => backgroundTasks.queued.some(task => task.kind === 'credential-busy' && task.identityKey === PR_INBOX_CREDENTIAL_TASK_IDENTITY))
 useCredentialApprovalTask(() => credentialStoreWaiting.value && !accountsLoading.value && !providerCredentialUnavailable.value
   && !isCredentialPending(providerStore.accountLoadCode), () => null,
-  () => 'pull-request-inbox')
+  () => PR_INBOX_CREDENTIAL_TASK_IDENTITY)
 useCredentialStoreFocusRetry(() => credentialStoreWaiting.value && !accountsLoading.value, () => store.retryLoad())
 const selectedTab = computed(() => props.programmeSelected ? PROGRAMME_TAB : localSelected.value ? 'local' : bucket.value ?? 'all')
 const allCount = computed(() => {

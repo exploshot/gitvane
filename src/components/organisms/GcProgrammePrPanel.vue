@@ -7,6 +7,7 @@ import GcProgrammeReadMark from '@/components/atoms/GcProgrammeReadMark.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcProgrammeRepositoryUnavailable from '@/components/molecules/GcProgrammeRepositoryUnavailable.vue'
 import GcProgrammeQuestion from '@/components/molecules/GcProgrammeQuestion.vue'
 import GcProgrammeQuestionForm from '@/components/molecules/GcProgrammeQuestionForm.vue'
 import GcProgrammeVerifyCheck from '@/components/molecules/GcProgrammeVerifyCheck.vue'
@@ -17,6 +18,7 @@ import {
   PROGRAMME_PRESENTATION_COPY as copy, PROGRAMME_STATUS_PRESENTATION, programmeCurrentDecision,
   programmeGroupLabel, programmeOpenQuestionCount, programmeReadState,
 } from '@/constants/programmePresentation'
+import { programmeRepositoryLabel, programmeUnavailableKind } from '@/constants/programmeRepository'
 import type { ProgrammePr, ProgrammeSnapshot, ProgrammeSuggestionResolution } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -35,7 +37,7 @@ const active = ref(true)
 const confirmingApproval = ref(false)
 const approvalSummary = ref<HTMLElement | null>(null)
 const { onKeydown: trapKeydown } = useFocusTrap({ container: panel, active, onDismiss: () => emit('close') })
-const unavailable = computed(() => props.pr.repositoryState.kind === 'unavailable')
+const unavailable = computed(() => programmeUnavailableKind(props.pr.repositoryState) !== null)
 const questions = computed(() => props.snapshot.questions
   .filter(question => question.prId === props.pr.id && question.state !== 'withdrawn')
   .map(question => ({ question, decision: programmeCurrentDecision(props.snapshot, question) })))
@@ -92,10 +94,10 @@ async function requestApproval(): Promise<void> {
       </div>
       <h2 class="text-gc-16 font-semibold text-tx">{{ pr.title }}</h2>
       <div class="flex flex-wrap items-center gap-gc-6 text-gc-11 text-tx3">
-        <span>{{ pr.repositoryId }}</span><span>{{ programmeGroupLabel(snapshot, pr.groupId) }}</span>
+        <span v-if="programmeRepositoryLabel(pr) !== null">{{ programmeRepositoryLabel(pr) }}</span><span>{{ programmeGroupLabel(snapshot, pr.groupId) }}</span>
         <GcStatusPill v-bind="PROGRAMME_STATUS_PRESENTATION[pr.status]" />
         <GcStatusPill v-bind="PROGRAMME_CI_PRESENTATION[pr.ci]" />
-        <GcStatusPill v-if="unavailable" tone="warning" :label="copy.repositoryUnavailable" data-ui="programme.repository-unavailable" />
+        <GcProgrammeRepositoryUnavailable v-if="unavailable" :state="pr.repositoryState" />
       </div>
     </header>
     <div class="programme-panel-content">

@@ -2,15 +2,16 @@
 import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
-import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcProgrammeRepositoryUnavailable from '@/components/molecules/GcProgrammeRepositoryUnavailable.vue'
 import { PROGRAMME_COPY as copy } from '@/constants/programme'
+import { programmeRepositoryLabel, programmeUnavailableKind } from '@/constants/programmeRepository'
 import type { ProgrammePr, ProviderPrIdentity } from '@/types/generated/bindings'
 
 const props = defineProps<{ prs: ProgrammePr[]; pending: boolean; loaded: boolean }>()
 const emit = defineEmits<{ add: [identity: ProviderPrIdentity] }>()
 const query = ref('')
-const matches = computed(() => props.prs.filter(pr => [pr.key, pr.title, pr.repositoryId]
+const matches = computed(() => props.prs.filter(pr => [pr.key, pr.title, programmeRepositoryLabel(pr) ?? '']
   .some(value => value.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase()))))
 </script>
 
@@ -21,8 +22,8 @@ const matches = computed(() => props.prs.filter(pr => [pr.key, pr.title, pr.repo
     <GcEmptyState v-if="loaded && matches.length === 0" icon="pullRequests" :line="copy.nearbyEmpty" />
     <ul v-else>
       <li v-for="pr in matches" :key="pr.id" :data-nearby-id="pr.id">
-        <strong>{{ pr.key }}</strong><span>{{ pr.title }}</span><span>{{ pr.repositoryId }}</span>
-        <GcStatusPill v-if="pr.repositoryState.kind === 'unavailable'" tone="warning" :label="copy.unavailable" />
+        <strong>{{ pr.key }}</strong><span>{{ pr.title }}</span><span v-if="programmeRepositoryLabel(pr) !== null" data-ui="programme.nearby-repository">{{ programmeRepositoryLabel(pr) }}</span>
+        <GcProgrammeRepositoryUnavailable v-if="programmeUnavailableKind(pr.repositoryState) !== null" :state="pr.repositoryState" />
         <GcButton v-if="pr.source.kind === 'provider'" :disabled="pending" @click="emit('add', pr.source.identity)">{{ copy.add }}</GcButton>
       </li>
     </ul>

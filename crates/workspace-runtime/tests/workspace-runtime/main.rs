@@ -166,14 +166,14 @@ mod remote_watch;
 mod repository_admission_schedule;
 #[path = "../repository_admission_worktrees.rs"]
 mod repository_admission_worktrees;
+#[path = "../repository_command_options.rs"]
+mod repository_command_options;
 #[path = "../repository_insights.rs"]
 mod repository_insights;
 #[path = "../repository_lease_admin.rs"]
 mod repository_lease_admin;
 #[path = "../repository_leases.rs"]
 mod repository_leases;
-#[path = "../repository_command_options.rs"]
-mod repository_command_options;
 #[path = "../repository_scope.rs"]
 mod repository_scope;
 #[path = "../repository_settings.rs"]

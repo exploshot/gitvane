@@ -66,7 +66,7 @@ export const useRepositoryCommandOptionsStore = defineStore('repositoryCommandOp
       if (!current()) return false
       failure = toIpcError(reason, copy.optionsSaveFailed)
     }
-    if (!isNonFailureOperation(failure) && !isTransientBusy(failure)) {
+    if (!isNonFailureOperation(failure)) {
       useBackgroundTasksStore().recordFailure(key, copy.optionsSaveFailed, { available: current, run: retry }, true, failure.code)
     }
     return false

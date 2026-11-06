@@ -174,16 +174,16 @@ async function prefillOptions(kind: RememberedCommandKind): Promise<void> {
 }
 async function submitPull(): Promise<void> {
   if (pullPolicy.value === '') return
-  void actions.rememberOptions({ pullPolicy: pullPolicy.value })
+  await actions.rememberOptions({ pullPolicy: pullPolicy.value })
   await actions.pull(pullPolicy.value)
 }
 async function submitRemote(): Promise<void> {
   if (active.value === 'fetch') {
-    void actions.rememberOptions({ fetchRemote: remote.value, fetchPrune: prune.value, fetchTags: tags.value })
+    await actions.rememberOptions({ fetchRemote: remote.value, fetchPrune: prune.value, fetchTags: tags.value })
     await actions.fetch(remote.value, prune.value, tags.value)
     return
   }
-  void actions.rememberOptions({ pushRemote: remote.value })
+  await actions.rememberOptions({ pushRemote: remote.value })
   await actions.push(remote.value)
 }
 async function createBranch(): Promise<void> { if (await actions.createBranch(branchName.value, startPoint.value)) branchName.value = '' }

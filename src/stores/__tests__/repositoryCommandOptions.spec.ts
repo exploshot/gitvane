@@ -60,4 +60,12 @@ describe('repository command options store', () => {
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(store.byPath['/repo']).toEqual(stored)
   })
+
+  it('records a transient-busy save failure instead of dropping it', async () => {
+    commands.setRepositoryCommandOptions.mockResolvedValue({ status: 'error', error: { code: 'busy', message: 'busy' } })
+    const store = useRepositoryCommandOptionsStore()
+    await store.load('/repo', always)
+    expect(await store.save('/repo', { ...stored, fetchPrune: true }, always, vi.fn())).toBe(false)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  })
 })

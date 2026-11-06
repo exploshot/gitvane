@@ -1263,6 +1263,8 @@ struct ProcessProof {
     start_ticks: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     boot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    executable: Option<crate::process::ExecutableIdentity>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2163,12 +2165,13 @@ fn reap(
 }
 
 fn process_proof(pid: u32, session: &MicroVmSessionId) -> Result<ProcessProof> {
-    let identity =
-        crate::process::process_identity(pid).map_err(|_| failed(MicroVmStage::Boot, session))?;
+    let identity = crate::process::process_identity_with_executable(pid)
+        .map_err(|_| failed(MicroVmStage::Boot, session))?;
     Ok(ProcessProof {
         pid: identity.pid,
         start_ticks: identity.start_time,
         boot_id: Some(identity.boot_id),
+        executable: identity.executable,
     })
 }
 
@@ -2189,8 +2192,22 @@ fn read_start_ticks(pid: u32, session: &MicroVmSessionId) -> Result<Option<u64>>
 }
 
 fn process_proof_exited(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<bool> {
+    if let Some(executable) = &proof.executable {
+        executable.validate().map_err(|_| failed(MicroVmStage::Reconcile, session))?;
+    }
     if let Some(boot) = &proof.boot_id
         && read_boot_id(session)? != *boot
+    {
+        return Ok(true);
+    }
+    if read_start_ticks(proof.pid, session)? != Some(proof.start_ticks) {
+        return Ok(true);
+    }
+    if let Some(executable) = &proof.executable
+        && crate::process::process_executable_identity(proof.pid)
+            .map_err(|_| failed(MicroVmStage::Reconcile, session))?
+            .as_ref()
+            != Some(executable)
     {
         return Ok(true);
     }
@@ -2211,6 +2228,9 @@ fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<(
     }
     if process_proof_exited(proof, session)? {
         return Ok(());
+    }
+    if proof.executable.is_none() {
+        return Err(failed(MicroVmStage::Reconcile, session));
     }
     let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, PIDFD_FLAGS) };
     if descriptor < 0 {

@@ -13,15 +13,15 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 164),
-    'crates/store': ('store', 122),
+    'crates/store': ('store', 125),
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 57),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 97),
+    'crates/workspace-runtime': ('workspace-runtime', 100),
     'crates/cli': ('cli', 90),
 }
-EXPECTED_MIGRATION_DIRECTORIES = 127
-LATEST_MIGRATION_VERSION = 128
+EXPECTED_MIGRATION_DIRECTORIES = 128
+LATEST_MIGRATION_VERSION = 129
 RESERVED_MIGRATION_VERSIONS = {90}
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
@@ -30,7 +30,7 @@ MIN_PATH_MODULES = 500
 MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 24
 AGENTS_INTEGRATION_MODULE_FILES = 19
-EXPECTED_AGENT_ROOT_FILES = 18
+EXPECTED_AGENT_ROOT_FILES = 19
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')

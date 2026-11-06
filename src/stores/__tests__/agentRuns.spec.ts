@@ -193,29 +193,50 @@ describe('agent runs store', () => {
       expect(useMessagesStore().items[0].text).toContain(AGENT_RUN_COPY.runnerFailed)
     })
 
+    it('publishes a changed validation reason under the same failure code', async () => {
+      const store = useAgentRunsStore()
+      await store.open(AGENT_TEST_REPOSITORY)
+      const first: AgentRun['failure'] = { validation: { reason: 'first field' } }
+      const second: AgentRun['failure'] = { validation: { reason: 'second field' } }
+      mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5, failure: first }))
+      receiveEvent()(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+      await flushPromises()
+      expect(useMessagesStore().items).toMatchObject([{
+        failure: { kind: 'agent-run', code: 'validation' },
+        text: `${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.validation('first field')}`,
+      }])
+      mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 6, failure: second }))
+      receiveEvent()(agentEvent({ sequence: 2, state: 'failed', revision: 6 }))
+      await flushPromises()
+      expect(useMessagesStore().items).toMatchObject([{
+        count: 1, failure: { kind: 'agent-run', code: 'validation' },
+        text: `${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.validation('second field')}`,
+      }])
+    })
+
     it.each([
       [
         'agent CLI diagnostic',
-        { agentCliExited: { code: 1, diagnostic: 'first diagnostic', relayReason: 'eof' } },
-        { agentCliExited: { code: 1, diagnostic: 'later diagnostic', relayReason: 'eof' } },
+        { agentCliExited: { code: 1, diagnostic: 'first diagnostic', stderrTail: null, relayReason: 'eof' } },
+        { agentCliExited: { code: 1, diagnostic: 'later diagnostic', stderrTail: null, relayReason: 'eof' } },
       ],
       [
         'inbox relay cause',
         { inboxRelayExited: { reason: 'eof' } },
         { inboxRelayExited: { reason: 'writeError' } },
       ],
-    ])('republishes a changed %s in the same state', async (_, initial, changed) => {
+    ] satisfies [string, AgentRun['failure'], AgentRun['failure']][])('republishes a changed %s in the same state', async (_, initial, changed) => {
       const store = useAgentRunsStore()
       await store.open(AGENT_TEST_REPOSITORY)
       const messages = useMessagesStore()
       const add = vi.spyOn(messages, 'add')
       const receive = receiveEvent()
       mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5,
-        failure: initial as unknown as AgentRun['failure'] }))
+        failure: initial }))
       receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
       await flushPromises()
       mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 6,
-        failure: changed as unknown as AgentRun['failure'] }))
+        failure: changed }))
       receive(agentEvent({ sequence: 2, state: 'failed', revision: 6 }))
       await flushPromises()
       expect(messages.items).toHaveLength(1)

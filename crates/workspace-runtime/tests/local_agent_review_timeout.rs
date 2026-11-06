@@ -159,17 +159,14 @@ async fn account_waiting_review_deadline_requests_cancellation() {
 
 #[tokio::test(start_paused = true)]
 async fn running_review_deadline_requests_cancellation() {
-    let pending_output = Error::AgentRun {
-        reason: AgentRunError::ArtifactReferenceRequired { run_id: run_id().to_hex() },
-    };
     let port = Arc::new(ScriptedReviewPort::new(
         vec![Ok(run(RunState::Running, 4))],
         vec![Ok(run(RunState::Cancelled, 5))],
-        vec![Err(pending_output)],
+        Vec::new(),
     ));
     assert_eq!(expire(Arc::clone(&port)).await.expect("cancelled review"), None);
     assert_eq!(port.cancellations(), 1);
-    assert_eq!(port.output_reads(), 1);
+    assert_eq!(port.output_reads(), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -199,7 +196,7 @@ async fn completion_at_deadline_reads_validated_output_after_cancel_race() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn completion_at_deadline_uses_validated_running_output_once() {
+async fn completion_at_deadline_after_running_reads_output_once() {
     let port = Arc::new(ScriptedReviewPort::new(
         vec![Ok(run(RunState::Running, 1))],
         vec![Ok(run(RunState::Completed, 2))],
@@ -229,7 +226,7 @@ async fn idle_at_deadline_reads_validated_output_after_cancel_race() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn idle_at_deadline_uses_validated_running_output_once() {
+async fn idle_at_deadline_after_running_reads_output_once() {
     let port = Arc::new(ScriptedReviewPort::new(
         vec![Ok(run(RunState::Running, INITIAL_REVIEW_REVISION))],
         vec![Ok(run(RunState::Idle, FINISHED_REVIEW_REVISION))],
@@ -393,7 +390,7 @@ async fn idle_review_is_read_without_cancellation() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn idle_review_uses_validated_running_output_once() {
+async fn idle_review_after_running_reads_output_once() {
     let port = ScriptedReviewPort::new(
         vec![Ok(run(RunState::Running, 1)), Ok(run(RunState::Idle, 2))],
         Vec::new(),

@@ -1217,3 +1217,53 @@ fn release_preserves_repository_lease_error_codes() {
         );
     }
 }
+
+#[tokio::test]
+async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
+    const IGNORED_SECOND: &str = "second-owner.log";
+    const IGNORED_THIRD: &str = "first-owner.log";
+    const IDLE_MUTATION_BUDGET: Duration = Duration::from_secs(2);
+
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let idle_gate = Arc::new(LeaseMutationAdmission::new(
+        scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+    ));
+    let _idle_worktree = idle_gate.admit_worktree(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let _idle_backend =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap();
+    let second_gate = Arc::new(LeaseMutationAdmission::new(
+        scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+    ));
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    for (gate, file) in [(second_gate, IGNORED_SECOND), (idle_gate, IGNORED_THIRD)] {
+        let started = std::time::Instant::now();
+        execute_guarded_mutation(
+            scope.clone(),
+            &scheduler,
+            path.clone(),
+            MutationOperation::IgnoreFile { file: file.to_owned() },
+            None,
+            gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .unwrap();
+        assert!(started.elapsed() < IDLE_MUTATION_BUDGET);
+    }
+    let ignore = std::fs::read_to_string(path.join(".gitignore")).unwrap();
+    assert!(ignore.contains(IGNORED_SECOND));
+    assert!(ignore.contains(IGNORED_THIRD));
+}

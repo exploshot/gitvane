@@ -95,10 +95,14 @@ pub enum MutationOperation {
     ContinueMerge {
         expected: shared_types::MergeRecoveryToken,
         #[serde(default)]
+        resolution_paths: Vec<String>,
+        #[serde(default)]
         cleanup: bool,
     },
     AbortMerge {
         expected: shared_types::MergeRecoveryToken,
+        #[serde(default)]
+        discard: bool,
     },
     IntegrateBranches {
         request: BranchIntegrationRequest,
@@ -702,9 +706,15 @@ pub type MutationPublicationOperation<'operation> = dyn for<'checkpoint> FnMut(
     ) -> Result<(), Error>
     + 'operation;
 
+pub trait HeldPublication: Send {
+    fn checkpoint(&self) -> Result<(), Error>;
+    fn release(self: Box<Self>) -> Result<(), Error>;
+}
+
 pub trait MutationGuard: Send {
     fn checkpoint(&self) -> Result<(), Error>;
     fn release(self: Box<Self>) -> Result<(), Error>;
+    fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error>;
     fn execute_with_publication(
         self: Box<Self>,
         operation: &mut MutationPublicationOperation<'_>,
@@ -971,7 +981,7 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::StartMerge(outcome))
         }
-        MutationOperation::ContinueMerge { expected, cleanup } => {
+        MutationOperation::ContinueMerge { expected, resolution_paths, cleanup } => {
             let candidate = match git_engine::read_merge_cleanup_record(path)? {
                 Some(candidate) => Some(candidate),
                 None if cleanup => Some(git_engine::merge_cleanup_candidate(path)?),
@@ -980,6 +990,7 @@ fn dispatch_mutation(
             let mut outcome = git_engine::resume_merge(
                 path,
                 &expected,
+                &resolution_paths,
                 environment,
                 crate::repository_settings::policy_at(path)?,
             )?;
@@ -997,8 +1008,12 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::ContinueMerge(outcome))
         }
-        MutationOperation::AbortMerge { expected } => {
-            let outcome = git_engine::abort_merge_recovery(path, &expected, environment)?;
+        MutationOperation::AbortMerge { expected, discard } => {
+            let outcome = if discard {
+                git_engine::discard_merge_recovery(path, &expected, environment)?
+            } else {
+                git_engine::abort_merge_recovery(path, &expected, environment)?
+            };
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
         }
@@ -1352,15 +1367,8 @@ fn dispatch_mutation(
         MutationOperation::DropStash { request } => {
             git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
         }
-        MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads } => {
-            merge_local_pull_request_mutation(
-                path,
-                request,
-                checks,
-                unresolved_threads,
-                environment,
-            )
-            .map(MutationResult::MergeLocalPullRequest)
+        MutationOperation::MergeLocalPullRequest { .. } => {
+            Err(Error::Programme { reason: shared_errors::ProgrammeRejection::ApprovalRequired })
         }
     }
 }
@@ -1396,9 +1404,14 @@ pub fn merge_local_pull_request_mutation_on_target(
         expected_target_oid,
         checks,
         unresolved_threads,
-        environment,
+        LocalMergePolicy { environment, structural: crate::repository_settings::policy_at(path)? },
         || Ok(()),
     )
+}
+
+pub struct LocalMergePolicy {
+    pub environment: GitEnvironmentPolicy,
+    pub structural: git_engine::StructuralPolicy,
 }
 
 pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
@@ -1407,9 +1420,10 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
     expected_target_oid: Option<&str>,
     checks: LocalCheckVerdict,
     unresolved_threads: u64,
-    environment: GitEnvironmentPolicy,
+    policy: LocalMergePolicy,
     checkpoint: impl FnOnce() -> Result<(), Error>,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
+    let LocalMergePolicy { environment, structural } = policy;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     let strategy = match request.strategy {
         LocalMergeStrategy::Merge => git_engine::LocalMergeStrategy::Merge,
@@ -1439,14 +1453,14 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
             &gate,
             environment,
             checkpoint,
-            crate::repository_settings::policy_at(path)?,
+            structural,
         )?,
         None => git_engine::merge_local_pull_request(
             path,
             &engine_request,
             &gate,
             environment,
-            crate::repository_settings::policy_at(path)?,
+            structural,
         )?,
     };
     Ok(merge_outcome(outcome))

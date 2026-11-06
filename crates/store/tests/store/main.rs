@@ -71,6 +71,8 @@ mod remote_deployment_consent;
 mod sql_agent_bus;
 #[path = "../sql_agent_egress_host_approvals.rs"]
 mod sql_agent_egress_host_approvals;
+#[path = "../sql_agent_retention_sweep.rs"]
+mod sql_agent_retention_sweep;
 #[path = "../sql_agent_runs.rs"]
 mod sql_agent_runs;
 #[path = "../sql_backup.rs"]
@@ -89,6 +91,8 @@ mod sql_durable_row_bounds;
 mod sql_flows;
 #[path = "../sql_invariants.rs"]
 mod sql_invariants;
+#[path = "../sql_job_budget.rs"]
+mod sql_job_budget;
 #[path = "../sql_local_agent_reviews.rs"]
 mod sql_local_agent_reviews;
 #[path = "../sql_local_checks.rs"]
@@ -241,6 +245,8 @@ mod sql_types;
 mod sql_validation;
 #[path = "../sql_worker.rs"]
 mod sql_worker;
+#[path = "../sql_writer_actor.rs"]
+mod sql_writer_actor;
 #[path = "../store_busy_retry.rs"]
 mod store_busy_retry;
 #[path = "../worktree_view_state.rs"]

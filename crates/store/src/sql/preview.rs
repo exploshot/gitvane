@@ -546,7 +546,7 @@ impl SqlStore {
         if !layers.iter().any(|layer| layer.proposal == proposal) {
             return Err(invalid_input());
         }
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
                 let current = load_settings(connection, &identity)?;
                 if current.as_ref().map(|settings| settings.proposal_sha256.as_str())
@@ -586,7 +586,7 @@ impl SqlStore {
         authorization: PreviewLocalAuthorization,
     ) -> Result<()> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
                 let settings = load_settings(connection, &identity)?.ok_or_else(invalid_input)?;
                 authorization.validate(&settings.proposal).map_err(|_| invalid_input())?;
@@ -608,7 +608,7 @@ impl SqlStore {
 
     pub fn revoke_preview_authorization(&self, identity: PreviewIdentity) -> Result<()> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
                 let settings = load_settings(connection, &identity)?.ok_or_else(invalid_input)?;
                 let changed = diesel::update(
@@ -639,7 +639,7 @@ impl SqlStore {
         {
             return Err(invalid_input());
         }
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
                 let settings =
                     load_settings(connection, &identity)?.ok_or(Error::PreviewProposalStale)?;
@@ -670,14 +670,14 @@ impl SqlStore {
         &self,
         identity: PreviewIdentity,
     ) -> Result<Option<PreviewSettings>> {
-        self.call_blocking(move |connection| load_settings(connection, &identity))
+        self.read_blocking(move |connection| load_settings(connection, &identity))
     }
 
     pub fn get_preview_layers(
         &self,
         identity: PreviewIdentity,
     ) -> Result<Option<Vec<PreviewProposalLayer>>> {
-        self.call_blocking(move |connection| {
+        self.read_blocking(move |connection| {
             valid_identity(&identity)?;
             let row: Option<SettingsRow> = scoped!(preview_settings, identity)
                 .select(SettingsRow::as_select())
@@ -689,14 +689,14 @@ impl SqlStore {
     }
 
     pub fn get_preview_session(&self, identity: PreviewIdentity) -> Result<Option<PreviewSession>> {
-        self.call_blocking(move |connection| load_session(connection, &identity))
+        self.read_blocking(move |connection| load_session(connection, &identity))
     }
 
     pub fn get_durable_preview_session(
         &self,
         identity: PreviewIdentity,
     ) -> Result<Option<DurablePreviewSession>> {
-        self.call_blocking(move |connection| load_durable_session(connection, &identity))
+        self.read_blocking(move |connection| load_durable_session(connection, &identity))
     }
 
     pub fn request_preview_stop(
@@ -706,7 +706,7 @@ impl SqlStore {
         owner_process_identity: String,
     ) -> Result<bool> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 scoped!(preview_sessions, identity)
                     .filter(
@@ -737,7 +737,7 @@ impl SqlStore {
         if !std::path::Path::new(&repository_path).is_absolute() {
             return Err(invalid_input());
         }
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 scoped!(preview_sessions, identity).filter(
                     preview_sessions::generation
@@ -758,7 +758,7 @@ impl SqlStore {
         &self,
         session_id: String,
     ) -> Result<Option<DurablePreviewSession>> {
-        self.call_blocking(move |connection| {
+        self.read_blocking(move |connection| {
             let rows: Vec<SessionIdentityRow> = preview_sessions::table
                 .filter(preview_sessions::session_id.eq(session_id))
                 .limit(i64::try_from(MAX_SESSION_ID_MATCHES).map_err(|_| invalid_input())?)
@@ -787,7 +787,7 @@ impl SqlStore {
     }
 
     pub fn list_preview_sessions_for_recovery(&self) -> Result<Vec<DurablePreviewSession>> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let rows: Vec<SessionIdentityRow> = preview_sessions::table
                 .filter(
                     preview_sessions::phase
@@ -829,7 +829,7 @@ impl SqlStore {
         let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
         let adapter_json = encode(&adapter)?;
         let changed_paths_json = encode(&changed_paths)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, MAPPING_TABLE, |connection| {
                 let Some(session) = load_session(connection, &identity)? else {
                     return Ok(false);
@@ -875,7 +875,7 @@ impl SqlStore {
     pub fn clear_preview_mapping(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
         valid_identity(&identity)?;
         let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             diesel::delete(
                 scoped!(preview_mapping, identity)
                     .filter(preview_mapping::generation.eq(generation)),
@@ -890,7 +890,7 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StoredPreviewMapping>> {
-        self.call_blocking(move |connection| {
+        self.read_blocking(move |connection| {
             let rows: Vec<MappingRow> = preview_sessions::table
                 .left_join(
                     preview_mapping::table.on(preview_mapping::repository_identity
@@ -980,7 +980,7 @@ impl SqlStore {
     #[cfg(feature = "test-support")]
     pub fn begin_preview_session(&self, identity: PreviewIdentity) -> Result<PreviewSession> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
                 begin_on_connection(connection, identity, None)
             })
@@ -1000,7 +1000,7 @@ impl SqlStore {
         owner_process_identity: Option<String>,
     ) -> Result<Option<PreviewSession>> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
                 let revisions: Option<PreviewRevisionsRow> = pull_request::table
                     .filter(pull_request::id.eq(&identity.pull_request_id))
@@ -1032,7 +1032,7 @@ impl SqlStore {
         capacity: usize,
     ) -> Result<PreviewStartOutcome> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
                 let revisions: Option<PreviewRevisionsRow> = pull_request::table
                     .filter(pull_request::id.eq(&identity.pull_request_id))
@@ -1083,7 +1083,7 @@ impl SqlStore {
         stop_reason: Option<PreviewStopReason>,
         cleanup_error: bool,
     ) -> Result<PreviewSession> {
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
                 let mut session = load_session(connection, &identity)?
                     .ok_or_else(|| Error::Validation { reason: SESSION_MISSING.to_owned() })?;
@@ -1127,7 +1127,7 @@ impl SqlStore {
         if !valid_endpoint(&endpoint) {
             return Err(invalid_input());
         }
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 scoped!(preview_sessions, identity)
                     .filter(
@@ -1155,7 +1155,7 @@ impl SqlStore {
         generation: u64,
         next: PreviewConnection,
     ) -> Result<PreviewSession> {
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
                 let mut session = load_session(connection, &identity)?
                     .ok_or_else(|| Error::Validation { reason: SESSION_MISSING.to_owned() })?;
@@ -1178,7 +1178,7 @@ impl SqlStore {
         path: String,
     ) -> Result<()> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 scoped!(preview_sessions, identity)
                     .filter(
@@ -1211,7 +1211,7 @@ impl SqlStore {
         path: String,
     ) -> Result<()> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 scoped!(preview_sessions, identity)
                     .filter(
@@ -1242,7 +1242,7 @@ impl SqlStore {
         scratch_path: String,
     ) -> Result<()> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, VM_OWNERSHIP_TABLE, |connection| {
                 let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
                 let owner: Option<Option<String>> = scoped!(preview_sessions, identity)
@@ -1297,7 +1297,7 @@ impl SqlStore {
     ) -> Result<()> {
         valid_identity(&identity)?;
         let liveness_json = serde_json::to_string(&liveness).map_err(|_| invalid_input())?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 scoped!(preview_vm_ownership, identity)
                     .filter(
@@ -1325,7 +1325,7 @@ impl SqlStore {
         valid_identity(&identity)?;
         let liveness_json = serde_json::to_string(&GuestLiveness::ConfirmedStopped(at))
             .map_err(|_| invalid_input())?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             diesel::update(
                 scoped!(preview_vm_ownership, identity).filter(
                     preview_vm_ownership::generation
@@ -1340,7 +1340,7 @@ impl SqlStore {
     }
 
     pub fn list_preview_recovery_vms(&self) -> Result<Vec<PreviewRecoveryVm>> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let rows: Vec<VmRecoveryRow> = preview_vm_ownership::table
                 .select(VmRecoveryRow::as_select())
                 .load(connection)
@@ -1372,7 +1372,7 @@ impl SqlStore {
 
     pub fn clear_preview_vm(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             diesel::delete(
                 scoped!(preview_vm_ownership, identity).filter(
                     preview_vm_ownership::generation
@@ -1393,7 +1393,7 @@ impl SqlStore {
         next_owner: String,
     ) -> Result<bool> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
                 let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
                 let changed = diesel::update(
@@ -1458,7 +1458,7 @@ impl SqlStore {
             .checked_add(u64::try_from(logs.len()).map_err(|_| invalid_input())?)
             .ok_or_else(invalid_input)?;
         let next_total = i64::try_from(next_total).map_err(|_| invalid_input())?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let dropped = i64::try_from(dropped_log_bytes).map_err(|_| invalid_input())?;
             let prior_total = preview_sessions::dropped_log_bytes + length(preview_sessions::logs);
             let changed = diesel::update(
@@ -1493,7 +1493,7 @@ impl SqlStore {
         owner_process_identity: String,
     ) -> Result<bool> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let failed = enum_text(&PreviewPhase::Failed)?;
             let changed = diesel::update(
                 scoped!(preview_sessions, identity)
@@ -1530,7 +1530,7 @@ impl SqlStore {
     }
 
     pub fn list_preview_recovery_snapshots(&self) -> Result<Vec<PreviewRecoverySnapshot>> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let rows: Vec<SnapshotRecoveryRow> = preview_sessions::table
                 .filter(preview_sessions::snapshot_path.is_not_null())
                 .select((
@@ -1565,7 +1565,7 @@ impl SqlStore {
 
     pub fn clear_preview_snapshot(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 scoped!(preview_sessions, identity).filter(
                     preview_sessions::generation
@@ -1583,7 +1583,7 @@ impl SqlStore {
     }
 
     pub fn list_preview_recovery_workspaces(&self) -> Result<Vec<PreviewRecoveryWorkspace>> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let rows: Vec<RecoveryRow> = preview_sessions::table
                 .filter(preview_sessions::worktree_name.is_not_null())
                 .select((
@@ -1626,7 +1626,7 @@ impl SqlStore {
         generation: u64,
     ) -> Result<()> {
         valid_identity(&identity)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 scoped!(preview_sessions, identity).filter(
                     preview_sessions::generation
@@ -1648,7 +1648,7 @@ impl SqlStore {
     }
 
     pub fn recover_preview_sessions(&self) -> Result<usize> {
-        self.call_blocking(|connection| {
+        self.write_blocking(|connection| {
             diesel::update(
                 preview_sessions::table
                     .filter(preview_sessions::phase.ne_all([

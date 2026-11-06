@@ -29,6 +29,142 @@ fn sql_store(root: &std::path::Path) -> SqlStore {
 }
 
 #[test]
+fn tracker_preview_versions_follow_direct_peer_connection_and_binding_mutations() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let primary = sql_store(root.path());
+    let peer = open_peer_sql_store(root.path()).unwrap();
+    let original = tracker_preview_version(&primary, "work").unwrap().unwrap();
+    assert_eq!(tracker_preview_version(&peer, "work").unwrap(), Some(original));
+    put_tracker_connection(&peer, &connection("work")).unwrap();
+    assert_eq!(list_tracker_connections(&primary).unwrap().len(), 1);
+    let connected = tracker_preview_version(&primary, "work").unwrap().unwrap();
+    assert_ne!(connected, original);
+    put_repository_tracker_binding(&peer, &binding(&repository, "work", &["NGG"])).unwrap();
+    let configured = get_repository_tracker_bindings(&primary, &repository).unwrap();
+    assert_eq!(configured.len(), 1);
+    let bound = tracker_preview_version(&primary, "work").unwrap().unwrap();
+    assert_ne!(bound, connected);
+    remove_repository_tracker_binding(&peer, &repository, "work").unwrap();
+    let remaining = get_repository_tracker_bindings(&primary, &repository).unwrap();
+    assert_eq!(remaining.len() + 1, configured.len());
+    let unbound = tracker_preview_version(&primary, "work").unwrap().unwrap();
+    assert_ne!(unbound, bound);
+    remove_tracker_connection(&peer, "work").unwrap();
+    assert!(get_tracker_connection(&primary, "work").unwrap().is_none());
+    let removed = tracker_preview_version(&primary, "work").unwrap().unwrap();
+    assert_ne!(removed, unbound);
+    assert_eq!(tracker_preview_version(&peer, "work").unwrap(), Some(removed));
+    put_tracker_connection(&peer, &connection("other")).unwrap();
+    assert_ne!(tracker_preview_version(&primary, "work").unwrap(), Some(removed));
+}
+
+#[test]
+fn tracker_binding_ownership_changes_revoke_other_connection_versions() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let primary = sql_store(root.path());
+    let peer = open_peer_sql_store(root.path()).unwrap();
+    put_tracker_connection(&primary, &connection("automatic")).unwrap();
+    put_tracker_connection(&peer, &connection("configured")).unwrap();
+    let connections = list_tracker_connections(&primary).unwrap();
+    assert_eq!(connections.len(), 2);
+    let before = tracker_preview_version(&primary, "automatic").unwrap().unwrap();
+    put_repository_tracker_binding(&peer, &binding(&repository, "configured", &["NGG"])).unwrap();
+    let configured = get_repository_tracker_bindings(&primary, &repository).unwrap();
+    assert_eq!(configured.len(), 1);
+    assert_eq!(configured[0].connection_id, "configured");
+    assert_ne!(tracker_preview_version(&primary, "automatic").unwrap(), Some(before));
+}
+
+#[test]
+fn tracker_credential_update_fences_peers_without_nesting_data_locks() {
+    let root = tempfile::tempdir().unwrap();
+    let primary = sql_store(root.path());
+    let peer = open_peer_sql_store(root.path()).unwrap();
+    let initial = tracker_preview_version(&primary, "work").unwrap().unwrap();
+    let update = begin_tracker_credential_update(&primary, "work").unwrap();
+    assert!(tracker_preview_version(&primary, "work").unwrap().is_none());
+    assert!(tracker_preview_version(&peer, "work").unwrap().is_none());
+    put_tracker_connection(&peer, &connection("work")).unwrap();
+    assert_eq!(list_tracker_connections(&primary).unwrap().len(), 1);
+    assert!(tracker_preview_version(&peer, "work").unwrap().is_none());
+    drop(update);
+    let finished = tracker_preview_version(&peer, "work").unwrap().unwrap();
+    assert_ne!(finished, initial);
+    assert_eq!(tracker_preview_version(&primary, "work").unwrap(), Some(finished));
+    let failed = || -> shared_errors::Result<()> {
+        let _update = begin_tracker_credential_update(&peer, "work")?;
+        assert!(tracker_preview_version(&primary, "work")?.is_none());
+        Err(shared_errors::Error::Validation { reason: "fixture mutation failure".to_owned() })
+    };
+    assert!(failed().is_err());
+    let after_failure = tracker_preview_version(&primary, "work").unwrap().unwrap();
+    assert_ne!(after_failure, finished);
+}
+
+fn tracker_version_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let files: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.file_name().unwrap().to_str().unwrap().contains("-tracker-preview-"))
+        .collect();
+    assert_eq!(files.len(), 2);
+    files
+}
+
+#[test]
+fn tracker_preview_versions_reject_corrupt_overflow_and_linked_records() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let sql = sql_store(root.path());
+    tracker_preview_version(&sql, "work").unwrap().unwrap();
+    let files = tracker_version_files(root.path());
+    assert!(
+        files.iter().all(|path| path.metadata().unwrap().permissions().mode() & 0o777 == 0o600)
+    );
+    let credential_file = files
+        .iter()
+        .find(|path| path.file_name().unwrap().to_str().unwrap().contains("-credentials-v1-"))
+        .unwrap();
+    let mut nonzero = vec![1];
+    nonzero.extend_from_slice(&1_u64.to_le_bytes());
+    let mut future = nonzero.clone();
+    future[0] = 2;
+    let mut zero = vec![1];
+    zero.extend_from_slice(&0_u64.to_le_bytes());
+    let mut trailing = nonzero;
+    trailing.push(0);
+    let invalid = [vec![1], future, zero, trailing];
+    let mut rejected = 0;
+    for bytes in invalid {
+        std::fs::write(credential_file, bytes).unwrap();
+        assert!(tracker_preview_version(&sql, "work").is_err());
+        assert!(begin_tracker_credential_update(&sql, "work").is_err());
+        rejected += 1;
+    }
+    assert_eq!(rejected, 4);
+    let mut overflow = vec![1];
+    overflow.extend_from_slice(&u64::MAX.to_le_bytes());
+    std::fs::write(credential_file, overflow).unwrap();
+    assert!(tracker_preview_version(&sql, "work").unwrap().is_some());
+    assert!(begin_tracker_credential_update(&sql, "work").is_err());
+    std::fs::remove_file(credential_file).unwrap();
+    let target = root.path().join("target");
+    std::fs::write(&target, b"preserve").unwrap();
+    std::os::unix::fs::symlink(&target, credential_file).unwrap();
+    assert!(tracker_preview_version(&sql, "work").is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"preserve");
+    std::fs::remove_file(credential_file).unwrap();
+    std::fs::hard_link(&target, credential_file).unwrap();
+    assert!(tracker_preview_version(&sql, "work").is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"preserve");
+}
+
+#[test]
 fn jira_cloud_source_round_trips_without_credentials() {
     let root = tempfile::tempdir().unwrap();
     let sql = sql_store(root.path());

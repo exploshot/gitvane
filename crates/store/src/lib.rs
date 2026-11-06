@@ -86,11 +86,18 @@ mod repository_configuration;
 mod schema;
 mod secure_fs;
 mod store_busy;
+mod tracker_preview_version;
 pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
+pub use tracker_preview_version::{
+    TrackerCredentialUpdate, TrackerPreviewVersion, begin_tracker_credential_update,
+    tracker_preview_version,
+};
 #[cfg(test)]
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+#[cfg(feature = "test-support")]
+pub use sql::OverBudgetJob;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
 };
@@ -114,8 +121,8 @@ pub use sql::local_agent_reviews::{
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use sql::with_migration_lock_for_test;
 pub use sql::{
-    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane,
-    PoolTransitionContext,
+    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
+    ModelPoolBindingLane, PoolTransitionContext,
 };
 pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
@@ -125,6 +132,7 @@ pub use sql::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
+pub use sql::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(
     connection: &mut diesel::SqliteConnection,
@@ -248,8 +256,10 @@ pub use sql::network_mount::{
     require_local_macos_filesystem,
 };
 pub use sql::programme::{
-    delete_programme, list_programmes, load_programme, refresh_programme_content_hashes,
-    save_programme_at_revision, validate_programme_build_window,
+    delete_programme, list_programmes, load_programme, pr_content_hash,
+    programme_prs_for_repository, question_content_hash, refresh_programme_content_hashes,
+    save_programme_at_revision, validate_programme_build_window, with_programme_merge_guard,
+    with_programme_revision_guard,
 };
 pub use sql::review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,

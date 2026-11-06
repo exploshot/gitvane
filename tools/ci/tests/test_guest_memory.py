@@ -21,7 +21,8 @@ class GuestMemoryTests(unittest.TestCase):
         source = SERVICE.read_text()
         start = source.index('static int task_memory_ceiling(')
         end = source.index('static int execute(', start)
-        helper = source[start:end]
+        helper_end = source.index('static uint64_t ack_timeout_ms(', start, end)
+        helper = source[start:helper_end]
         definitions = '\n'.join(
             line for line in source.splitlines()
             if line.startswith('#define TASK_MEMORY_')

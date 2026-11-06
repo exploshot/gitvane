@@ -4,10 +4,12 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from textwrap import dedent
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
+IMAGE = ROOT / "nix/agent-guest-image.nix"
 VERIFIER = ROOT / "nix/verify-guest-kernel.py"
 SPEC = importlib.util.spec_from_file_location("verify_guest_kernel", VERIFIER)
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -15,6 +17,11 @@ SPEC.loader.exec_module(MODULE)
 GOOD_CONFIG = (b"CONFIG_IKCONFIG=y\nCONFIG_NAMESPACES=y\nCONFIG_PCI_MSI=y\n"
                b"CONFIG_SMP=y\nCONFIG_OVERLAY_FS=y\n"
                b"# CONFIG_MODULES is not set\n")
+SANDBOX_OPTIONS = (
+    "CONFIG_USER_NS", "CONFIG_PID_NS", "CONFIG_UTS_NS", "CONFIG_NET_NS",
+    "CONFIG_SYSVIPC", "CONFIG_POSIX_MQUEUE", "CONFIG_IPC_NS", "CONFIG_SECCOMP",
+    "CONFIG_SECCOMP_FILTER",
+)
 
 
 class GuestKernelTests(unittest.TestCase):
@@ -66,16 +73,29 @@ class GuestKernelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "CONFIG_OVERLAY_FS"):
                 MODULE.verify(*paths)
 
-    def test_export_rejects_missing_declared_namespace_suboption(self):
+    def test_guest_kernel_supports_the_agent_cli_sandbox(self):
+        fragment = IMAGE.read_text().split("kernelCommonConfig = pkgs.writeText ", 1)[1]
+        common = MODULE.options(dedent(fragment.split("''", 2)[1]).encode())
+        self.assertGreater(len(common), 0)
+        self.assertEqual({option: common[option] for option in SANDBOX_OPTIONS},
+                         dict.fromkeys(SANDBOX_OPTIONS, "y"))
+        required = MODULE.options(GOOD_CONFIG)
+        required.update(common)
+        config = "".join(f"{name}={value}\n" for name, value in required.items()).encode()
         with tempfile.TemporaryDirectory() as directory:
-            paths = self.artifacts(
-                Path(directory),
-                embedded=GOOD_CONFIG + b"# CONFIG_NET_NS is not set\n",
-                declared=GOOD_CONFIG + b"CONFIG_NET_NS=y\n",
-                required=GOOD_CONFIG + b"CONFIG_NET_NS=y\n",
-            )
-            with self.assertRaisesRegex(ValueError, "CONFIG_NET_NS"):
-                MODULE.verify(*paths)
+            MODULE.verify(*self.artifacts(Path(directory), embedded=config,
+                                          declared=config, required=config))
+            for option in SANDBOX_OPTIONS:
+                for artifact in ("embedded", "declared"):
+                    with self.subTest(option=option, artifact=artifact):
+                        configs = dict(embedded=config, declared=config, required=config)
+                        configs[artifact] = config.replace(
+                            f"{option}=y\n".encode(),
+                            f"# {option} is not set\n".encode(),
+                        )
+                        paths = self.artifacts(Path(directory), **configs)
+                        with self.assertRaisesRegex(ValueError, option):
+                            MODULE.verify(*paths)
 
     def test_export_ignores_toolchain_only_difference(self):
         with tempfile.TemporaryDirectory() as directory:

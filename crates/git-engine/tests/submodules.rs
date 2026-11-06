@@ -1304,7 +1304,7 @@ fn update_submodule_attempts_anonymous_https_before_requesting_credentials() {
         ALPHA_PATH,
         None,
         &credentials,
-        || Ok(()),
+        |_| Ok(()),
     );
     assert!(matches!(result, Err(Error::Transport { .. })), "got {result:?}");
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);

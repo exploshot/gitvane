@@ -7,7 +7,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_errors::AgentHistoryRejection;
-use shared_errors::{AgentRunError, AgentRunOutputInvalidCause, Error};
+use shared_errors::{AgentRunError, AgentRunOutputInvalidCause, Error, InvalidRequestSite};
 use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRetentionPolicy};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, CliExitDiagnostic, IsolationClass, RelayEndReason,
@@ -27,7 +27,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000128";
+const LATEST_VERSION: &str = "00000000000129";
 const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
@@ -2839,6 +2839,87 @@ fn agent_run_cas_rejects_stale_revision() {
 }
 
 #[test]
+fn agent_run_failure_site_and_legacy_code_round_trip() {
+    use store::sql_schema::agent_runs;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(31, REPOSITORY, 30);
+    AgentRunRepository::insert(&mut connection, &initial).expect("queued run");
+    let (mut failed, mut step) = advance(&initial, RunState::Failed, RunStepKind::Reconcile, 2);
+    let failure = RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge);
+    failed.run.failure = Some(failure.clone());
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    step.state = RunStepState::Failed;
+    step.failure = Some(failure.clone());
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &failed,
+        &step,
+    )
+    .expect("persist site-bearing failure");
+    drop(connection);
+
+    let mut reopened = open_in(directory.path());
+    let stored = AgentRunRepository::get(&mut reopened, initial.run.run_id).expect("failed run");
+    assert_eq!(stored.run.failure, Some(failure.clone()));
+    let steps = AgentRunRepository::steps_since(&mut reopened, initial.run.run_id, Some(0), 10)
+        .expect("failed run steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].failure, Some(failure));
+
+    diesel::update(agent_runs::table.filter(agent_runs::run_id.eq(initial.run.run_id.to_hex())))
+        .set(agent_runs::failure_code.eq(Some("invalidRequest")))
+        .execute(&mut reopened)
+        .expect("legacy failure row");
+    let legacy = AgentRunRepository::get(&mut reopened, initial.run.run_id).expect("legacy run");
+    assert_eq!(legacy.run.failure, Some(RunFailure::InvalidRequest));
+
+    diesel::update(agent_runs::table.filter(agent_runs::run_id.eq(initial.run.run_id.to_hex())))
+        .set(agent_runs::failure_code.eq(Some("{")))
+        .execute(&mut reopened)
+        .expect("malformed failure row");
+    assert!(matches!(
+        AgentRunRepository::get(&mut reopened, initial.run.run_id),
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
+}
+
+#[test]
+fn agent_run_validation_reason_survives_reopen_in_run_and_step() {
+    const REASON: &str = "worker profile contains an invalid environment name";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(32, REPOSITORY, 30);
+    AgentRunRepository::insert(&mut connection, &initial).expect("queued run");
+    let (mut failed, mut step) = advance(&initial, RunState::Failed, RunStepKind::Reconcile, 2);
+    let failure = RunFailure::Validation { reason: REASON.to_owned() };
+    failed.run.failure = Some(failure.clone());
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    step.state = RunStepState::Failed;
+    step.failure = Some(failure.clone());
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &failed,
+        &step,
+    )
+    .expect("persist validation reason");
+    drop(connection);
+
+    let mut reopened = open_in(directory.path());
+    let stored = AgentRunRepository::get(&mut reopened, initial.run.run_id).expect("failed run");
+    assert_eq!(stored.run.failure, Some(failure.clone()));
+    let steps = AgentRunRepository::steps_since(&mut reopened, initial.run.run_id, Some(0), 10)
+        .expect("failed run steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].failure, Some(failure));
+}
+
+#[test]
 fn cli_exit_failure_and_step_round_trip_through_run_store() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
@@ -2944,7 +3025,9 @@ fn agent_run_pages_and_reconcile_reads_have_population() {
             &same_attempt,
             &resume_step,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+        })
     ));
     let paused_id = AgentRunId::from_bytes([4; 16]);
     let mut pausing = AgentRunRepository::get(&mut connection, paused_id).expect("pause candidate");
@@ -3063,21 +3146,35 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
     invalid.owner_instance_id = Some("x".repeat(OVERSIZE_METADATA_BYTES));
     assert!(matches!(
         AgentRunRepository::insert(&mut connection, &invalid),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+        })
     ));
     invalid.owner_instance_id = None;
     invalid.run.repository_id = "\n".to_owned();
     assert!(matches!(
         AgentRunRepository::insert(&mut connection, &invalid),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentRunDtoValidation
+            }
+        })
     ));
     assert!(matches!(
         AgentRunRepository::list(&mut connection, "\n", None, 1),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentRunDtoValidation
+            }
+        })
     ));
     assert!(matches!(
         AgentRunRepository::events_since(&mut connection, "\n", 0, 1),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentRunDtoValidation
+            }
+        })
     ));
     assert!(matches!(
         AgentRunRepository::list(
@@ -3086,7 +3183,9 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
             Some(&"x".repeat(OVERSIZE_CURSOR_BYTES)),
             1,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+        })
     ));
     assert!(matches!(
         AgentRunRepository::list(
@@ -3095,7 +3194,9 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
             Some(&format!("+1:{}", AgentRunId::from_bytes([8; 16]))),
             1,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+        })
     ));
 }
 
@@ -3132,7 +3233,9 @@ fn agent_run_rejects_illegal_state_and_terminal_mutation() {
             &wrong_worktree,
             &step,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+        })
     ));
 
     let (cancelling, stop_step) = advance(&initial, RunState::Cancelling, RunStepKind::Stop, 2);
@@ -3165,7 +3268,9 @@ fn agent_run_rejects_illegal_state_and_terminal_mutation() {
             &changed,
             &cleanup_step,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+        })
     ));
     let steps = AgentRunRepository::steps_since(&mut connection, initial.run.run_id, Some(0), 10)
         .expect("steps read");

@@ -19,7 +19,9 @@ OUTPUT_UPDATES = int(re.search(
 PROCESS_CAP = 64
 MAX_REQUEST_BYTES = 524288
 SHA256_BYTES = 32
-MAX_STAGED_CONFLICT_BUNDLE_BYTES = 32 * 1024 * 1024
+MAX_STAGED_CONFLICT_BUNDLE_BYTES = 65 * 1024 * 1024 * 1024
+MAX_SHARED_BLOB_BYTES = 64 * 1024 * 1024
+MAX_ENCODED_SHARED_BLOB_BYTES = (MAX_SHARED_BLOB_BYTES + 2) // 3 * 4
 WORKSPACE_NONE = 0
 WORKSPACE_PREVIEW = 1
 WORKSPACE_SETUP = 2
@@ -146,6 +148,22 @@ def check_guest_cli_resume(test_case):
                         test_case.assertEqual(parsed.returncode, 2, parsed.stderr)
         test_case.assertGreater(checked, 0)
         test_case.assertEqual(checked, len(cases) * len(workspaces))
+        shared_limit = cli_request(
+            paths.index('/bin/codex') + 1, ['exec', '-'],
+            (MAX_ENCODED_SHARED_BLOB_BYTES, digest), WORKSPACE_AGENT_GIT,
+        )
+        accepted = subprocess.run([str(program)], input=shared_limit,
+                                  capture_output=True, check=False)
+        test_case.assertEqual(accepted.returncode, 0, accepted.stderr)
+        test_case.assertIn(f'bundle={MAX_ENCODED_SHARED_BLOB_BYTES}',
+                           accepted.stdout.decode().splitlines())
+        at_cap = cli_request(
+            paths.index('/bin/codex') + 1, ['exec', '-'],
+            (MAX_STAGED_CONFLICT_BUNDLE_BYTES, digest), WORKSPACE_AGENT_GIT,
+        )
+        accepted = subprocess.run([str(program)], input=at_cap,
+                                  capture_output=True, check=False)
+        test_case.assertEqual(accepted.returncode, 0, accepted.stderr)
         oversized = cli_request(
             paths.index('/bin/codex') + 1, ['exec', '-'],
             (MAX_STAGED_CONFLICT_BUNDLE_BYTES + 1, digest), WORKSPACE_AGENT_GIT,

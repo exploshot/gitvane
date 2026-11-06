@@ -135,6 +135,16 @@ pub struct FlowPackage {
     pub brief: String,
     pub target_branch: String,
     pub plan: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub programme_approval: Option<ProgrammeFlowApproval>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeFlowApproval {
+    pub programme_id: String,
+    pub pr_id: String,
+    pub approved_content_hash: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

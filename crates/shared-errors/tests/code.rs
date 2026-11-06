@@ -66,6 +66,14 @@ fn error_codes_are_unique_and_cover_every_variant() {
 }
 
 #[test]
+fn programme_timestamp_failure_has_an_unavailable_code() {
+    let error = Error::Programme { reason: ProgrammeRejection::TimestampUnavailable };
+    assert_eq!(error.code(), "programme_timestamp_unavailable");
+    assert_eq!(error.class(), ErrorClass::Unavailable);
+    assert_eq!(shared_errors::error_class_for_code(error.code()), Some(error.class()));
+}
+
+#[test]
 fn clone_destination_refusal_has_a_distinct_registered_code_and_class() {
     let refusal = Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination };
     // see NGG-1974
@@ -501,6 +509,13 @@ fn representative_variants_carry_their_code_and_class() {
         (
             Error::AgentRun { reason: AgentRunError::PoolNoAccounts },
             "agent_run_pool_no_accounts",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::AgentRun {
+                reason: AgentRunError::PoolBindingCapExceeded { run_id: "run".into(), bindings: 1 },
+            },
+            "agent_run_pool_binding_cap_exceeded",
             ErrorClass::Refused,
         ),
         (

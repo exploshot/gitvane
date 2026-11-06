@@ -370,7 +370,7 @@ impl SqlStore {
         node_id: ReviewNodeId,
         content_anchor: Option<String>,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             set_review_mark(connection, &scope, &node_id, content_anchor.as_deref())
         })
         .await
@@ -382,7 +382,7 @@ impl SqlStore {
         node_id: ReviewNodeId,
         content_anchor: Option<String>,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(move |connection| {
             set_review_mark_for_current_scope(
                 connection,
                 &scope,
@@ -398,14 +398,14 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         node_id: ReviewNodeId,
     ) -> Result<()> {
-        self.call(move |connection| clear_review_mark(connection, &scope, &node_id)).await
+        self.write(move |connection| clear_review_mark(connection, &scope, &node_id)).await
     }
 
     pub async fn list_review_marks(&self, scope: ReviewAnalysisScope) -> Result<ReviewMarkSet> {
-        self.call(move |connection| list_review_marks(connection, &scope)).await
+        self.write(move |connection| list_review_marks(connection, &scope)).await
     }
 
     pub async fn prune_review_marks(&self, scope: ReviewAnalysisScope) -> Result<usize> {
-        self.call(move |connection| prune_review_marks(connection, &scope)).await
+        self.maintenance(move |connection| prune_review_marks(connection, &scope)).await
     }
 }

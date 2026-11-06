@@ -306,6 +306,48 @@ async fn connected_service_provisions_missing_resources_only_for_its_live_sessio
     foreign.shutdown().await.unwrap();
     fixture.joined().await;
 }
+fn staging_job_registrations(events: &crate::remote_connections::tests::Collected) -> Vec<u64> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event["event"]["type"] == "stagingJobRegistered")
+        .map(|event| event["event"]["job"]["sequence"].as_u64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn retried_staging_of_a_published_session_emits_only_the_retry_job() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination()).await;
+    let service = RemoteConnectionService::with_connector_and_config(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+    );
+    let (owner, events) = window();
+    let registered = service.insert(service.scope("main".into(), owner)).await.unwrap();
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    let endpoint = catalog.repositories()[0].endpoint();
+    let connect_job = staging_job(&catalog);
+    let connect_sequence = u64::from(connect_job.sequence);
+    assert!(staging_job_registrations(&events).is_empty());
+    assert_eq!(
+        service.provision_worker_resources(&registered, endpoint).await.unwrap(),
+        ResourceBundleStatus::Missing
+    );
+    assert!(staging_job_registrations(&events).is_empty());
+    assert_eq!(
+        service.provision_worker_resources(&registered, endpoint).await.unwrap(),
+        ResourceBundleStatus::Missing
+    );
+    assert_eq!(staging_job_registrations(&events), vec![connect_sequence + 1]);
+    service.shutdown().await.unwrap();
+    fixture.joined().await;
+}
+
 fn destination() -> shared_types::remote_consent::RemoteDeploymentTarget {
     shared_types::remote_consent::RemoteDeploymentTarget::new(
         intent().host().to_owned(),

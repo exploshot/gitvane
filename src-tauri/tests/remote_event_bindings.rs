@@ -40,5 +40,6 @@ fn remote_event_export_preserves_decimal_counters_and_catalog_identity() {
     }
     assert!(kind.contains("reconnecting"));
     assert!(kind.contains("reconnected"));
+    assert!(kind.contains("stagingJobRegistered"));
     assert!(kind.contains("catalog: RemoteConnectionCatalog"));
 }

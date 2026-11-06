@@ -75,7 +75,7 @@ export interface RemoteConnectionRecord {
   incarnation: string
   daemonVersion: string
   resourceBundleStatus: ResourceBundleStatus
-  stagingJob?: JobId
+  stagingJob: JobId
   health: RemoteConnectionHealth
 }
 

@@ -8,6 +8,7 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { REMOTE_CONSENT_COPY, REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY, REMOTE_CONSENT_MESSAGE_IDENTITY, REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { commands } from '@/api/ipcCommands'
 import { cancelResourceStaging } from '@/composables/remoteResourceStaging'
@@ -53,8 +54,13 @@ function connected(endpoint: string) {
     ? connection : null
 }
 function cancelLiveStaging(endpoint: string): void {
-  const job = useRemoteConnectionsStore().recordFor(endpoint)?.stagingJob
-  if (job !== undefined) cancelResourceStaging(job)
+  const record = useRemoteConnectionsStore().recordFor(endpoint)
+  if (record === null) {
+    useMessagesStore().add({ key: `remote-worker:staging-job-missing:${endpoint}`, severity: 'error',
+      source: REMOTE_CONNECT_COPY.stagingResources, text: REMOTE_CONNECT_COPY.stagingJobMissing })
+    return
+  }
+  cancelResourceStaging(record.stagingJob)
 }
 export const useRemoteWorkersStore = defineStore('remoteWorkers', {
   state: () => ({

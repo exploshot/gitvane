@@ -67,6 +67,9 @@ describe('remote invalidation in the existing tab controller', () => {
     const job = { queryKey: `remote-resource-staging:${SESSION}:${INCARNATION}`, sequence: 2 }
     expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job } })).toBe(true)
     expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job: { ...job, sequence: -1 } } })).toBe(false)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job: { ...job, sequence: 4294967295 } } })).toBe(true)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job: { ...job, sequence: 4294967296 } } })).toBe(false)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job: { ...job, sequence: 1.5 } } })).toBe(false)
     expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered' } })).toBe(false)
     expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job, extra: true } })).toBe(false)
   })

@@ -38,7 +38,7 @@ function connectedRecord(): RemoteConnectionRecord {
   return {
     endpoint: ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
     sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
-    health: { status: 'connected' },
+    stagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, health: { status: 'connected' },
   }
 }
 

@@ -10,7 +10,7 @@ import { WORKER_COPY, WORKER_LIMITS, workerOutcomeLabel } from '@/constants/remo
 import type { RemoteWorkerOutcome, RemoteWorkerOutputEvent } from '@/types/generated/bindings'
 
 const fixture = vi.hoisted(() => ({
-  connection: { host: 'fixture-host', user: null, port: 22, sessionId: 'session-123456789', incarnation: 'incarnation-123456', resourceBundleStatus: 'available', health: { status: 'connected' } } as { host: string; user: string | null; port: number; sessionId: string; incarnation: string; resourceBundleStatus: string; health: { status: string }; stagingJob?: { queryKey: string; sequence: number } } | null,
+  connection: { host: 'fixture-host', user: null, port: 22, sessionId: 'session-123456789', incarnation: 'incarnation-123456', resourceBundleStatus: 'available', health: { status: 'connected' }, stagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 } } as { host: string; user: string | null; port: number; sessionId: string; incarnation: string; resourceBundleStatus: string; health: { status: string }; stagingJob: { queryKey: string; sequence: number } } | null,
   state: { repoPath: 'remote://repo', agentWorktreeLeasesUnavailable: false, agentWorktreeLeases: [] as { worktreePath: string; status: string }[], worktreeRows: [{ worktree: { path: '/host/repo' }, state: { isCurrent: true } }] },
   profiles: vi.fn(), provision: vi.fn(), launch: vi.fn(), leases: vi.fn(), cancel: vi.fn(),
 }))
@@ -37,7 +37,7 @@ beforeEach(() => {
 
 it('loads configured profiles with a missing bundle and reports a typed unavailable launch', async () => {
   fixture.connection = { host: 'fixture-host', user: null, port: 22, sessionId: origin.sessionId, incarnation: origin.incarnation,
-    resourceBundleStatus: 'missing', health: { status: 'connected' } }
+    resourceBundleStatus: 'missing', health: { status: 'connected' }, stagingJob: stagingJobAt(1) }
   const store = useRemoteWorkersStore()
   store.subscriptionReady()
   await store.loadProfiles(origin.endpoint)

@@ -16,6 +16,7 @@ export const REMOTE_REFRESH_COPY = {
   unavailable: 'Remote repository notifications unavailable.',
 } as const
 const MAX_U64 = 18446744073709551615n
+const MAX_U32 = 4294967295
 const IDENTIFIER = /^[A-Za-z0-9_-]{16,128}$/
 const DECIMAL = /^[1-9][0-9]{0,19}$/
 const REMOTE_REPOSITORY_COUNT = 1
@@ -30,7 +31,8 @@ function counter(value: unknown): value is string {
 }
 function stagingJob(value: unknown): boolean {
   return record(value) && keys(value, ['queryKey', 'sequence']) && typeof value.queryKey === 'string'
-    && value.queryKey.length > 0 && Number.isSafeInteger(value.sequence)
+    && value.queryKey.length > 0
+    && typeof value.sequence === 'number' && Number.isInteger(value.sequence) && value.sequence >= 0 && value.sequence <= MAX_U32
 }
 function catalog(value: unknown): boolean {
   if (!record(value) || !keys(value, ['schemaVersion', 'sessionId', 'incarnation', 'daemonVersion', 'repositories', 'resourceBundleStatus', 'resourceStagingJob'])

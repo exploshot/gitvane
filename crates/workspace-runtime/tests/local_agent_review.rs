@@ -141,7 +141,11 @@ async fn generated_review_prompt_passes_agent_run_input_validation() {
     .await
     .expect("review input is valid");
     assert!(matches!(outcome, LocalAgentReviewOutcome::Available(_)));
-    assert_eq!(fake.requests.lock().expect("requests").len(), 1);
+    let requests = fake.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 1);
+    let instructions = requests[0].input.instructions().as_str();
+    assert!(instructions.contains("base-tail"));
+    assert!(instructions.contains("head-tail"));
 }
 
 #[tokio::test]

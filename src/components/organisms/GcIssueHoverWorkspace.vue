@@ -14,6 +14,7 @@ import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference, IssueHoverTarget } from '@/composables/useIssueHovercard'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY, ISSUE_PREFETCH_ROOT_SELECTOR } from '@/constants/issueHover'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { trackerConnectionHost } from '@/utils/trackerHost'
 import { useProvidersStore } from '@/stores/providers'
 import { useIssueHoverStore } from '@/stores/issueHover'
 import { useIssueHoverScopesStore } from '@/stores/issueHoverScopes'
@@ -484,7 +485,8 @@ const avatarIssue = computed(() => {
   const outcome = hover.outcome.value
   return outcome?.kind === 'found' ? outcome.issue : null
 })
-const { urls: avatarUrls, imageFailed: avatarImageFailed } = useIssueAvatarAssets(avatarIssue, assetContext, loadAsset)
+const { urls: avatarUrls, imageFailed: avatarImageFailed, imageLoaded: avatarImageLoaded } = useIssueAvatarAssets(avatarIssue,
+  assetContext, loadAsset, connectionId => trackerConnectionHost(tracker.connections, connectionId))
 provide(ISSUE_HOVER_CONTEXT, {
   loadAsset,
   register,
@@ -540,7 +542,7 @@ async function open(reference: IssueHoverReference): Promise<void> {
   <div class="issue-workspace">
     <div ref="content" class="issue-workspace-content" @scroll.capture.passive="schedulePrefetch"><slot /></div>
     <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
-      :loading="hover.loading.value" :outcome="hover.outcome.value" :pinned="hover.pinned.value" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" @element="hover.card.value = $event"
+      :loading="hover.loading.value" :outcome="hover.outcome.value" :pinned="hover.pinned.value" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" @avatar-load="avatarImageLoaded" @element="hover.card.value = $event"
       @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />
   </div>
 </template>

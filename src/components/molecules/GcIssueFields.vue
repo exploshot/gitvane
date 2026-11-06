@@ -13,7 +13,7 @@ import type { ProviderIssue, TrackerColor, TrackerIssuePreview } from '@/types/g
 import { computed } from 'vue'
 
 const props = defineProps<{ issue: TrackerIssuePreview | ProviderIssue; avatarUrls?: Readonly<Record<string, string>> }>()
-const emit = defineEmits<{ avatarError: [assetId: string] }>()
+const emit = defineEmits<{ avatarError: [assetId: string]; avatarLoad: [assetId: string] }>()
 const tracker = computed(() => 'issueId' in props.issue ? props.issue : null)
 const provider = computed(() => 'number' in props.issue ? props.issue : null)
 const fields = computed(() => tracker.value === null ? [] : [
@@ -47,7 +47,7 @@ function linkedReference(issueId: string, connectionId: string): IssueReference 
         </template>
       </dl>
       <div><p class="mb-gc-6 text-gc-10 text-tx3">{{ copy.assignees }}</p><p v-if="tracker.assignees.length === 0" class="text-tx2">{{ copy.unassigned }}</p>
-        <ul v-else class="flex flex-wrap gap-gc-8"><li v-for="(assignee, index) in tracker.assignees" :key="assignee.login" class="flex items-center gap-gc-5"><span aria-hidden="true" class="flex h-6 w-6 items-center justify-center rounded-full bg-elev text-gc-10 text-ac2"><GcIssueTrackerAvatar :url="index < ISSUE_ASSETS.assigneeAvatars && assignee.avatar ? avatarUrls?.[assignee.avatar.assetId] : null" :label="assignee.name ?? assignee.login" @image-error="assignee.avatar && emit('avatarError', assignee.avatar.assetId)" /></span><span>{{ assignee.name ?? assignee.login }}</span></li></ul>
+        <ul v-else class="flex flex-wrap gap-gc-8"><li v-for="(assignee, index) in tracker.assignees" :key="assignee.login" class="flex items-center gap-gc-5"><span aria-hidden="true" class="flex h-6 w-6 items-center justify-center rounded-full bg-elev text-gc-10 text-ac2"><GcIssueTrackerAvatar :url="index < ISSUE_ASSETS.assigneeAvatars && assignee.avatar ? avatarUrls?.[assignee.avatar.assetId] : null" :label="assignee.name ?? assignee.login" @image-error="assignee.avatar && emit('avatarError', assignee.avatar.assetId)" @image-load="assignee.avatar && emit('avatarLoad', assignee.avatar.assetId)" /></span><span>{{ assignee.name ?? assignee.login }}</span></li></ul>
       </div>
       <dl v-if="tracker.dueDateMillis !== null || tracker.resolvedAtMillis !== null" class="flex flex-wrap gap-gc-12">
         <div v-if="tracker.dueDateMillis !== null"><dt class="text-tx3">{{ copy.due }}</dt><dd>{{ date(tracker.dueDateMillis) }}</dd></div>

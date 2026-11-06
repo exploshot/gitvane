@@ -173,9 +173,7 @@ fn rejected(reason: ProgrammeRejection) -> Error {
 
 fn repository_state(path: Option<&str>) -> ProgrammeRepositoryState {
     match path {
-        None => {
-            ProgrammeRepositoryState::Unavailable { reason: RepositoryUnavailableReason::Missing }
-        }
+        None => ProgrammeRepositoryState::NotOpenedLocally,
         Some(path) if !Path::new(path).is_absolute() => ProgrammeRepositoryState::Unavailable {
             reason: RepositoryUnavailableReason::InvalidRepository,
         },

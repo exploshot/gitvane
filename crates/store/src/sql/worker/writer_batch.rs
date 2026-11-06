@@ -1,13 +1,12 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use super::{
-    Job, SQL_DATABASE_SUBJECT, SQL_WRITER_BATCH_JOB_LIMIT, WRITER_LANE_COUNT, WorkerState,
-    contain_job_panic,
+    Job, SQL_DATABASE_SUBJECT, SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT,
+    WRITER_LANE_COUNT, WorkerState, contain_job_panic,
 };
 use crate::sql::error::map_backend_error;
 use crate::sql::job_budget::{JobBudgetLog, JobKind};
@@ -17,11 +16,22 @@ const GROUP_COMMIT_OPERATION: &str = "sql_store_group_commit";
 
 pub(super) type WriterQueue = LaneQueue<WriterJob, WRITER_LANE_COUNT>;
 
-type BatchedJob = Box<dyn FnOnce(Result<&mut SqliteConnection>) -> JobCompletion + Send>;
+type BatchedRun = Box<dyn FnOnce(Result<&mut SqliteConnection>) -> JobCompletion + Send>;
 
 pub(super) enum WriterJob {
     Exclusive(Job),
     Batched(BatchedJob),
+}
+
+pub(super) struct BatchedJob {
+    payload_bytes: usize,
+    run: BatchedRun,
+}
+
+impl BatchedJob {
+    fn run(self, connection: Result<&mut SqliteConnection>) -> JobCompletion {
+        (self.run)(connection)
+    }
 }
 
 struct JobCompletion {
@@ -32,6 +42,24 @@ struct JobCompletion {
 impl JobCompletion {
     fn settle(self, group_failure: Option<&Error>) {
         (self.deliver)(group_failure);
+    }
+}
+
+#[derive(Default)]
+struct GroupBudget {
+    jobs: usize,
+    payload_bytes: usize,
+}
+
+impl GroupBudget {
+    fn admits(&self, job: &BatchedJob) -> bool {
+        self.jobs < SQL_WRITER_BATCH_JOB_LIMIT
+            && self.payload_bytes.saturating_add(job.payload_bytes) <= SQL_WRITER_BATCH_BYTE_LIMIT
+    }
+
+    fn charge(&mut self, job: &BatchedJob) {
+        self.jobs += 1;
+        self.payload_bytes = self.payload_bytes.saturating_add(job.payload_bytes);
     }
 }
 
@@ -49,6 +77,7 @@ impl From<diesel::result::Error> for SavepointFailure {
 pub(super) fn batched_job<T, F, S>(
     kind: JobKind,
     operation: &'static str,
+    payload_bytes: usize,
     budget_log: Arc<JobBudgetLog>,
     work: F,
     respond: S,
@@ -58,25 +87,27 @@ where
     F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     S: FnOnce(Result<T>) + Send + 'static,
 {
-    WriterJob::Batched(Box::new(move |connection| {
-        let outcome =
-            budget_log.measure(kind, operation, || contain_job_panic(|| work(connection?)));
-        JobCompletion {
-            succeeded: outcome.is_ok(),
-            deliver: Box::new(move |group_failure| {
-                respond(match (outcome, group_failure) {
-                    (Err(own), _) => Err(own),
-                    (Ok(_), Some(failure)) => Err(failure.clone()),
-                    (Ok(value), None) => Ok(value),
-                });
-            }),
-        }
-    }))
+    WriterJob::Batched(BatchedJob {
+        payload_bytes,
+        run: Box::new(move |connection| {
+            let outcome =
+                budget_log.measure(kind, operation, || contain_job_panic(|| work(connection?)));
+            JobCompletion {
+                succeeded: outcome.is_ok(),
+                deliver: Box::new(move |group_failure| {
+                    respond(match (outcome, group_failure) {
+                        (Err(own), _) => Err(own),
+                        (Ok(_), Some(failure)) => Err(failure.clone()),
+                        (Ok(value), None) => Ok(value),
+                    });
+                }),
+            }
+        }),
+    })
 }
 
 pub(super) fn run_writer_loop(queue: &WriterQueue, state: &mut WorkerState) {
     while let Some((lane, job)) = queue.pop_with_lane() {
-        state.lifecycle.writer_batches.fetch_add(1, Ordering::SeqCst);
         match job {
             WriterJob::Exclusive(job) => job(state),
             WriterJob::Batched(first) => run_batched(queue, state, lane, first),
@@ -84,17 +115,24 @@ pub(super) fn run_writer_loop(queue: &WriterQueue, state: &mut WorkerState) {
     }
 }
 
-fn next_batched(queue: &WriterQueue, lane: usize) -> Option<BatchedJob> {
-    queue.pop_unpreempted(lane, |job| match job {
-        WriterJob::Batched(batched) => Ok(batched),
-        exclusive @ WriterJob::Exclusive(_) => Err(exclusive),
-    })
+fn next_batched(queue: &WriterQueue, lane: usize, budget: &mut GroupBudget) -> Option<BatchedJob> {
+    let admitted = queue.pop_unpreempted(lane, |job| match job {
+        WriterJob::Batched(batched) if budget.admits(&batched) => Ok(batched),
+        declined => Err(declined),
+    })?;
+    budget.charge(&admitted);
+    Some(admitted)
 }
 
 fn run_batched(queue: &WriterQueue, state: &mut WorkerState, lane: usize, first: BatchedJob) {
-    match next_batched(queue, lane) {
-        None => first(state.connection()).settle(None),
-        Some(second) => commit_group(queue, state, lane, VecDeque::from([first, second])),
+    let mut budget = GroupBudget::default();
+    budget.charge(&first);
+    match next_batched(queue, lane, &mut budget) {
+        None => first.run(state.connection()).settle(None),
+        Some(second) => {
+            state.lifecycle.record_grouped_writer_transaction();
+            commit_group(queue, state, lane, budget, VecDeque::from([first, second]));
+        }
     }
 }
 
@@ -102,17 +140,16 @@ fn commit_group(
     queue: &WriterQueue,
     state: &mut WorkerState,
     lane: usize,
+    mut budget: GroupBudget,
     mut carried: VecDeque<BatchedJob>,
 ) {
     let mut completions: Vec<JobCompletion> = Vec::new();
     let failure = match state.connection() {
         Ok(connection) => connection
             .immediate_transaction::<(), diesel::result::Error, _>(|connection| {
-                while completions.len() < SQL_WRITER_BATCH_JOB_LIMIT {
-                    let Some(job) = carried.pop_front().or_else(|| next_batched(queue, lane))
-                    else {
-                        break;
-                    };
+                while let Some(job) =
+                    carried.pop_front().or_else(|| next_batched(queue, lane, &mut budget))
+                {
                     run_in_savepoint(connection, job, &mut completions)?;
                 }
                 Ok(())
@@ -126,7 +163,7 @@ fn commit_group(
     }
     if let Some(failure) = failure {
         for job in carried {
-            job(Err(failure.clone())).settle(None);
+            job.run(Err(failure.clone())).settle(None);
         }
     }
 }
@@ -138,7 +175,7 @@ fn run_in_savepoint(
 ) -> core::result::Result<(), diesel::result::Error> {
     let mut finished = None;
     let scoped = connection.transaction::<(), SavepointFailure, _>(|connection| {
-        let completion = job(Ok(connection));
+        let completion = job.run(Ok(connection));
         let succeeded = completion.succeeded;
         finished = Some(completion);
         if succeeded { Ok(()) } else { Err(SavepointFailure::Rejected) }

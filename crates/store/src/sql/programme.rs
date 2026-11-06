@@ -1399,7 +1399,7 @@ where
         let (completed, completion) = std::sync::mpsc::sync_channel(0);
         let guard = std::thread::Builder::new()
             .spawn_scoped(scope, move || {
-                store.write_blocking(move |connection| {
+                store.exclusive_write_blocking(move |connection| {
                     write_transaction(connection, SAVE, PROGRAMME_TABLE, |connection| {
                         let current: Option<i64> = programme::table
                             .find(&programme_id)

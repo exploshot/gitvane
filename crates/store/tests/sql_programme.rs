@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
@@ -15,13 +16,13 @@ use shared_types::programme::{
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
-    MIGRATIONS, delete_programme, list_programmes, load_programme, open_app_sql_store,
+    MIGRATIONS, SqlStore, delete_programme, list_programmes, load_programme, open_app_sql_store,
     pr_content_hash, question_content_hash, refresh_programme_content_hashes,
     save_programme_at_revision, sql_schema, with_programme_revision_guard,
 };
 
 use crate::sql_support::{
-    applied_migration_versions, open_in, revert_after, scratch, user_table_names,
+    applied_migration_versions, open_in, repository, revert_after, scratch, user_table_names,
 };
 
 const PROGRAMME_ID: &str = "programme-1";
@@ -46,6 +47,10 @@ const HASH_LENGTH: usize = 64;
 const OVERSIZED_ID_BYTES: usize = 257;
 const OVERSIZED_TEXT_BYTES: usize = 65_537;
 const OVERSIZED_COMMON_DIRECTORY_BYTES: usize = 4_097;
+const GUARD_WRITER_HOLD: Duration = Duration::from_millis(600);
+const GUARD_HOLD_SETTLE: Duration = Duration::from_millis(150);
+const GUARD_REPLY_WAIT: Duration = Duration::from_secs(2);
+const GUARD_REPLY_POLL: Duration = Duration::from_millis(5);
 
 fn hash(character: char) -> String {
     character.to_string().repeat(HASH_LENGTH)
@@ -1844,4 +1849,66 @@ fn guarded_merge_work_never_runs_at_a_stale_revision() {
     )
     .expect("current revision");
     assert!(ran.load(Ordering::SeqCst));
+}
+
+async fn wait_for_dispatched(store: &SqlStore, expected: u64) {
+    while store.dispatched_round_trips() < expected {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_programme_guard_runs_outside_the_group_of_an_earlier_interactive_write() {
+    let directory = scratch();
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let snapshot = fixture();
+    let revision = snapshot.programme.revision;
+    let seeding = Arc::clone(&store);
+    tokio::task::spawn_blocking(move || save_programme_at_revision(&seeding, snapshot, None))
+        .await
+        .expect("save joined")
+        .expect("save");
+    let holder = {
+        let store = Arc::clone(&store);
+        tokio::spawn(async move { store.hold_interactive_lane(GUARD_WRITER_HOLD).await })
+    };
+    tokio::time::sleep(GUARD_HOLD_SETTLE).await;
+    let dispatched_before = store.dispatched_round_trips();
+
+    let replied = Arc::new(AtomicBool::new(false));
+    let earlier_write = {
+        let store = Arc::clone(&store);
+        let replied = Arc::clone(&replied);
+        tokio::spawn(async move {
+            store.upsert_repository(repository()).await?;
+            replied.store(true, Ordering::SeqCst);
+            Ok::<(), Error>(())
+        })
+    };
+    wait_for_dispatched(&store, dispatched_before + 1).await;
+    let guard = {
+        let store = Arc::clone(&store);
+        let replied = Arc::clone(&replied);
+        tokio::task::spawn_blocking(move || {
+            with_programme_revision_guard(&store, PROGRAMME_ID.to_owned(), revision, move || {
+                let deadline = Instant::now() + GUARD_REPLY_WAIT;
+                while !replied.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(GUARD_REPLY_POLL);
+                }
+                Ok(replied.load(Ordering::SeqCst))
+            })
+        })
+    };
+    wait_for_dispatched(&store, dispatched_before + 2).await;
+    holder.await.expect("holder joined").expect("hold completed");
+
+    let earlier_replied_inside_guard = guard.await.expect("guard joined").expect("guard completed");
+    earlier_write.await.expect("write joined").expect("write committed");
+    assert!(
+        earlier_replied_inside_guard,
+        "the earlier interactive write replied only after the guard released the writer"
+    );
+    let stored = store.list_repositories().await.expect("repositories listed");
+    assert!(!stored.is_empty());
+    assert!(stored.contains(&repository()));
 }

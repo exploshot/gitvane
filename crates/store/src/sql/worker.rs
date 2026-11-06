@@ -119,7 +119,7 @@ const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
 const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
-const READER_SLOT_POISONED: &str = "sql store reader slot lock is poisoned";
+pub const READER_SLOT_POISONED: &str = "sql store reader slot lock is poisoned";
 #[cfg(feature = "test-support")]
 const HOLD_LANE_OPERATION: &str = "sql_store_hold_lane";
 pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
@@ -184,16 +184,27 @@ impl PoolLifecycle {
         }
     }
 
-    fn quiesce_readers(&self) -> Result<Vec<MutexGuard<'_, Option<SqliteConnection>>>> {
-        self.reader_slots
-            .iter()
-            .map(|slot| {
-                let mut held = lock_reader_slot(slot)?;
-                *held = None;
-                Ok(held)
-            })
-            .collect()
+    fn quiesce_readers(&self) -> ReaderQuiescence<'_> {
+        let mut guards = Vec::with_capacity(self.reader_slots.len());
+        let mut poisoned = None;
+        for slot in &self.reader_slots {
+            match lock_reader_slot(slot) {
+                Ok(mut held) => {
+                    *held = None;
+                    guards.push(held);
+                }
+                Err(error) => {
+                    poisoned.get_or_insert(error);
+                }
+            }
+        }
+        ReaderQuiescence { guards, poisoned }
     }
+}
+
+struct ReaderQuiescence<'a> {
+    guards: Vec<MutexGuard<'a, Option<SqliteConnection>>>,
+    poisoned: Option<Error>,
 }
 
 fn lock_reader_slot(slot: &ReaderSlot) -> Result<MutexGuard<'_, Option<SqliteConnection>>> {
@@ -310,9 +321,9 @@ impl WorkerState {
 
     fn close(&mut self) -> Result<()> {
         let lifecycle = Arc::clone(&self.lifecycle);
-        let quiesced = lifecycle.quiesce_readers()?;
         lifecycle.closed.store(true, Ordering::SeqCst);
-        drop(quiesced);
+        let quiescence = lifecycle.quiesce_readers();
+        drop(quiescence.guards);
         let flushed = match self.connection.as_mut() {
             Some(connection) => checkpoint(connection),
             None => Ok(()),
@@ -320,7 +331,10 @@ impl WorkerState {
         self.connection = None;
         self.closed = true;
         self.gui_owner_lock = None;
-        flushed
+        match quiescence.poisoned {
+            Some(poisoned) => Err(poisoned),
+            None => flushed,
+        }
     }
 
     fn reopen(&mut self) -> Result<()> {
@@ -1857,6 +1871,23 @@ impl SqlStore {
             Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
         })
         .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn poison_reader_slots(&self) -> Result<()> {
+        self.lifecycle.reader_slots.iter().try_for_each(|slot| {
+            let slot = Arc::clone(slot);
+            std::thread::Builder::new()
+                .name(SQL_READER_THREAD_NAME.to_string())
+                .spawn(move || {
+                    let _held = lock_reader_slot(&slot);
+                    std::panic::resume_unwind(Box::new(READER_SLOT_POISONED));
+                })
+                .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))?
+                .join()
+                .map(drop)
+                .or_else(|_| Ok(()))
+        })
     }
 
     #[cfg(feature = "test-support")]

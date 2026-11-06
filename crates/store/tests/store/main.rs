@@ -205,6 +205,8 @@ mod sql_pull_request_sync;
 mod sql_pull_request_team_review;
 #[path = "../sql_reader_pool_lifecycle.rs"]
 mod sql_reader_pool_lifecycle;
+#[path = "../sql_reader_slot_poison.rs"]
+mod sql_reader_slot_poison;
 #[path = "../sql_recent_repositories.rs"]
 mod sql_recent_repositories;
 #[path = "../sql_repository_command_options.rs"]

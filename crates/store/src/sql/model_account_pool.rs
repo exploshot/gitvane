@@ -516,7 +516,7 @@ impl SqlStore {
             ModelLane::LocalInference => "local_inference",
         };
         let generation = i64::try_from(generation).map_err(|_| persistence())?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             let changed = diesel::update(
                 model_pool_bindings::table
                     .filter(model_pool_bindings::run_id.eq(run_id.to_hex()))
@@ -559,7 +559,7 @@ impl SqlStore {
     }
 
     pub fn load_configured_account_registry_revision(&self) -> Result<(AccountRegistry, String)> {
-        self.call_blocking(|connection| match registry_rows(connection)?.into_iter().next() {
+        self.read_blocking(|connection| match registry_rows(connection)?.into_iter().next() {
             Some(row) => Ok((account_registry::decode(&row.payload)?, revision(&row.payload))),
             None => Ok((AccountRegistry::empty(), revision(&[]))),
         })
@@ -570,7 +570,7 @@ impl SqlStore {
         expected_revision: String,
         mutation: AccountRegistryMutation,
     ) -> Result<(AccountRegistry, String)> {
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             write_transaction(
                 connection,
                 REGISTRY_MUTATION_OPERATION,
@@ -633,7 +633,7 @@ impl SqlStore {
     }
 
     pub fn load_model_account_pool_state(&self) -> Result<Option<String>> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let rows: Vec<PoolStateRow> = model_account_pool_state::table
                 .filter(model_account_pool_state::record_key.eq(RECORD_KEY))
                 .select(PoolStateRow::as_select())
@@ -720,7 +720,7 @@ impl SqlStore {
             .as_ref()
             .map(|context| prepare_pool_transition(prior.as_ref(), &proposed, context))
             .transpose()?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(move |connection| {
             if let Some(context) = &context {
                 trim_expired_capacity_samples(connection, context.max_capacity_samples)?;
             }

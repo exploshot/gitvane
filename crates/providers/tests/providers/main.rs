@@ -80,6 +80,8 @@ mod providers_stack_retarget;
 mod providers_viewer_teams;
 #[path = "../pull_request_start.rs"]
 mod pull_request_start;
+#[path = "../rate_limit_reset.rs"]
+mod rate_limit_reset;
 #[path = "../release_backoff.rs"]
 mod release_backoff;
 #[path = "../release_metadata.rs"]

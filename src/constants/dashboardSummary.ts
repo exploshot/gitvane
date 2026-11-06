@@ -12,6 +12,7 @@ export const DASHBOARD_SUMMARY_COPY = {
   partialStatus: (checked: number) => `of ${checked} checked`,
   cached: 'Saved results',
   partialCache: 'Count unavailable',
+  rateLimited: 'Rate limit reached',
   newestOnly: 'Newest results only',
   accessible: (value: string, label: string, detail: string) => `${label}: ${value}. ${detail}`,
 } as const

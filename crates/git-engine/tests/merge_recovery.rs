@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy};
@@ -17,6 +18,14 @@ const SOURCE: &str = "refs/heads/source";
 const LANE: &str = "refs/heads/lane";
 const ORIGINAL: &str = "ours\n";
 const USER_EDIT: &str = "user changes\n";
+const CUSTOM_MESSAGE: &str = "x";
+const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
+const BLANK_MESSAGE: &str = " \t\n ";
+const MULTILINE_MESSAGE: &str = "subject line\n\n# kept heading\nsecond body line\n";
+const REJECTING_HOOK: &str = "#!/bin/sh\nexit 1\n";
+const COMMIT_MSG_HOOK: &str = "commit-msg";
+const HOOKS_DIRECTORY: &str = "hooks";
+const HOOK_MODE: u32 = 0o755;
 const UNSTAGED_EDIT: &str = "later unstaged changes\n";
 const ENVIRONMENT: GitEnvironmentPolicy = GitEnvironmentPolicy::ScrubInherited;
 const POLICY: StructuralPolicy = StructuralPolicy::Disabled;
@@ -142,7 +151,7 @@ fn resolved_lane_merge_resumes_with_original_recovery_token() {
     ));
     assert_eq!(session, fixture.token());
     let outcome =
-        git_engine::resume_merge(fixture.path(), &session, &[], ENVIRONMENT, POLICY).unwrap();
+        git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY).unwrap();
     assert!(matches!(outcome.status, MergeStatus::Merged));
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     let parent_population = head.parent_count();
@@ -154,6 +163,121 @@ fn resolved_lane_merge_resumes_with_original_recovery_token() {
         git_engine::merge_recovery_state(fixture.path()).unwrap(),
         MergeRecoveryState::Idle
     ));
+}
+
+#[test]
+fn lane_merge_resume_with_a_message_sets_the_subject_and_keeps_both_parents() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    let outcome = git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[],
+        Some(CUSTOM_MESSAGE),
+        ENVIRONMENT,
+        POLICY,
+    )
+    .unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Merged));
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.summary(), Ok(Some(CUSTOM_MESSAGE)));
+    let parent_population = head.parent_count();
+    assert!(parent_population >= 2);
+    assert_eq!(parent_population, 2);
+    assert_eq!(head.parent_id(0).unwrap(), fixture.ours);
+    assert_eq!(head.parent_id(1).unwrap(), fixture.theirs);
+}
+
+#[test]
+fn lane_merge_resume_without_a_message_keeps_the_default_subject() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    let default_message =
+        std::fs::read_to_string(fixture.repo.path().join(MERGE_MESSAGE_FILE)).unwrap();
+    let default_subject = default_message.lines().next().unwrap().to_owned();
+    assert!(!default_subject.is_empty());
+    assert_ne!(default_subject, CUSTOM_MESSAGE);
+    git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY).unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.summary(), Ok(Some(default_subject.as_str())));
+}
+
+#[test]
+fn lane_merge_resume_rejects_a_message_containing_nul() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    let result =
+        git_engine::resume_merge(fixture.path(), &session, &[], Some("a\0b"), ENVIRONMENT, POLICY);
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+}
+
+#[test]
+fn lane_merge_resume_rejects_a_blank_message_and_keeps_the_merge_message() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    let message_path = fixture.repo.path().join(MERGE_MESSAGE_FILE);
+    let before = std::fs::read(&message_path).unwrap();
+    assert!(!before.is_empty());
+    let result = git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[],
+        Some(BLANK_MESSAGE),
+        ENVIRONMENT,
+        POLICY,
+    );
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    assert_eq!(std::fs::read(&message_path).unwrap(), before);
+}
+
+#[test]
+fn lane_merge_resume_restores_the_merge_message_when_a_commit_hook_rejects() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    let hooks = fixture.repo.commondir().join(HOOKS_DIRECTORY);
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join(COMMIT_MSG_HOOK);
+    std::fs::write(&hook, REJECTING_HOOK).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_MODE)).unwrap();
+    let message_path = fixture.repo.path().join(MERGE_MESSAGE_FILE);
+    let before = std::fs::read(&message_path).unwrap();
+    assert!(!before.is_empty());
+    let result = git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[],
+        Some(CUSTOM_MESSAGE),
+        ENVIRONMENT,
+        POLICY,
+    );
+    assert!(matches!(result, Err(Error::Git { .. })));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    assert_eq!(std::fs::read(&message_path).unwrap(), before);
+}
+
+#[test]
+fn lane_merge_resume_keeps_a_multiline_message_verbatim() {
+    let fixture = fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[],
+        Some(MULTILINE_MESSAGE),
+        ENVIRONMENT,
+        POLICY,
+    )
+    .unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.message(), Ok(MULTILINE_MESSAGE));
 }
 
 #[test]
@@ -178,7 +302,7 @@ fn lane_merge_resume_preserves_unrelated_unstaged_and_untracked_changes() {
     fixture.resolve();
     std::fs::write(fixture.path.join(KEEP), USER_EDIT).unwrap();
     std::fs::write(fixture.path.join(UNTRACKED), USER_EDIT).unwrap();
-    git_engine::resume_merge(fixture.path(), &session, &[], ENVIRONMENT, POLICY).unwrap();
+    git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY).unwrap();
     assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), USER_EDIT);
     assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED)).unwrap(), USER_EDIT);
 }
@@ -191,7 +315,7 @@ fn unrelated_staged_refusal(resume: bool) {
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
     assert!(!index_before.is_empty());
     let result = if resume {
-        git_engine::resume_merge(fixture.path(), &session, &[], ENVIRONMENT, POLICY)
+        git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY)
     } else {
         git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT)
     };
@@ -222,9 +346,15 @@ fn resume_refusal(fixture: &Fixture, resolution_paths: &[String]) -> MergeRecove
     let session = fixture.token();
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
     assert!(!index_before.is_empty());
-    let error =
-        git_engine::resume_merge(fixture.path(), &session, resolution_paths, ENVIRONMENT, POLICY)
-            .unwrap_err();
+    let error = git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        resolution_paths,
+        None,
+        ENVIRONMENT,
+        POLICY,
+    )
+    .unwrap_err();
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index_before);
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.ours));
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
@@ -268,6 +398,7 @@ fn lane_merge_resume_includes_selected_head_only_and_literal_resolution_paths() 
         fixture.path(),
         &session,
         &[HEAD_ONLY.to_owned(), LITERAL_PATH.to_owned()],
+        None,
         ENVIRONMENT,
         POLICY,
     )
@@ -319,6 +450,7 @@ fn lane_merge_resume_includes_a_selected_head_only_deletion() {
         fixture.path(),
         &session,
         &[HEAD_ONLY.to_owned()],
+        None,
         ENVIRONMENT,
         POLICY,
     )
@@ -378,11 +510,12 @@ fn assert_stale_both(fixture: &Fixture, session: &MergeRecoveryToken) {
     assert!(!index_before.is_empty());
     for result in [
         git_engine::abort_merge_recovery(fixture.path(), session, ENVIRONMENT),
-        git_engine::resume_merge(fixture.path(), session, &[], ENVIRONMENT, POLICY),
+        git_engine::resume_merge(fixture.path(), session, &[], None, ENVIRONMENT, POLICY),
         git_engine::resume_merge(
             fixture.path(),
             session,
             &[HEAD_ONLY.to_owned()],
+            None,
             ENVIRONMENT,
             POLICY,
         ),
@@ -477,7 +610,7 @@ fn lane_merge_recovery_refuses_foreign_operation_markers() {
         std::fs::write(&path, &bytes).unwrap();
         for resume in [false, true] {
             let result = if resume {
-                git_engine::resume_merge(fixture.path(), &session, &[], ENVIRONMENT, POLICY)
+                git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY)
             } else {
                 git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT)
             };

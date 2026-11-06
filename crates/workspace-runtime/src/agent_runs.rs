@@ -916,7 +916,7 @@ struct RunGrant {
 
 enum RunClaim {
     Granted(RunGrant),
-    Settled(AgentRun),
+    Settled(Box<AgentRun>),
 }
 
 struct RunWorktreeAuthority {
@@ -3599,7 +3599,7 @@ impl RunServices {
         }
         let grant = match self.claim_run_grant(&run).await? {
             RunClaim::Granted(grant) => grant,
-            RunClaim::Settled(settled) => return Ok(settled),
+            RunClaim::Settled(settled) => return Ok(*settled),
         };
         let session = record.resume_session_id.clone();
         let account = self.acquire_account(&record);
@@ -3790,13 +3790,15 @@ impl RunServices {
         let run_id = run.run_id;
         let record = self.store.get_agent_run(run_id).await?;
         if record.run.revision != run.revision || record.run.state != RunState::Queued {
-            return Ok(RunClaim::Settled(record.run));
+            return Ok(RunClaim::Settled(Box::new(record.run)));
         }
         let admission = match self.admit_source(&record) {
             Ok(admission) => Arc::new(admission),
             Err(_) => {
                 self.fail_queued(run_id, RunFailure::SourceUnavailable).await?;
-                return Ok(RunClaim::Settled(self.store.get_agent_run(run_id).await?.run));
+                return Ok(RunClaim::Settled(Box::new(
+                    self.store.get_agent_run(run_id).await?.run,
+                )));
             }
         };
         let path = admission.canonical().to_path_buf();

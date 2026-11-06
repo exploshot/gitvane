@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
-#[cfg(target_os = "macos")]
 use std::os::unix::fs::FileExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
@@ -37,7 +36,6 @@ const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
 const SESSION_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCRATCH_BYTES: u64 = 4096;
-#[cfg(target_os = "macos")]
 const TEMPLATE_COPY_BYTES: u64 = 4 * 1024 * 1024;
 const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
 const OVER_CEILING_BYTES: u64 = agents::microvm::backend::MAX_GUEST_DISK_BYTES + 1;
@@ -239,7 +237,6 @@ fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
     assert!(layer.discard().expect("discard layer").is_empty());
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn scratch_preallocation_prevents_host_block_growth() {
     use agents::microvm::backend::copy_sparse_preallocated_for_test;
@@ -252,6 +249,13 @@ fn scratch_preallocation_prevents_host_block_growth() {
     let layer = ScratchLayer::create(&session_id, &scratch_root, &image, copy_quota)
         .expect("preallocated scratch");
     let scratch = layer.scratch_device();
+    let initial = scratch.file().metadata().expect("initial allocation");
+    assert_eq!(initial.len(), TEMPLATE_COPY_BYTES);
+    assert!(initial.blocks() * STAT_BLOCK_BYTES >= TEMPLATE_COPY_BYTES);
+    let mut zeroes = vec![0_u8; TEMPLATE_COPY_BYTES as usize];
+    scratch.file().read_exact_at(&mut zeroes, 0).expect("blank allocated disk");
+    assert_eq!(zeroes.len() as u64, initial.len());
+    assert!(zeroes.iter().all(|byte| *byte == 0));
     let source = fs::OpenOptions::new()
         .read(true)
         .write(true)

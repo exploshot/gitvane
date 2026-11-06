@@ -18,6 +18,7 @@ pub enum IpcRefusal {
     AgentTooling {
         reason: IpcAgentToolingRefusal,
     },
+    FlowAgentRunFailed,
     Stash {
         reason: IpcStashRefusal,
     },
@@ -84,13 +85,12 @@ impl IpcRefusal {
             Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentBus { reason } => code == reason.code(),
             Self::AgentRun { reason, micro_vm_refusal } => {
-                (code == reason.code()
-                    || (*reason == IpcAgentRunRefusal::RunFailed
-                        && code == "flow_agent_run_failed"))
+                code == reason.code()
                     && (micro_vm_refusal.is_none()
                         || *reason == IpcAgentRunRefusal::IsolationUnavailable)
             }
             Self::AgentTooling { reason } => code == reason.code(),
+            Self::FlowAgentRunFailed => code == "flow_agent_run_failed",
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -1496,15 +1496,12 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
             reason: reason.into(),
             micro_vm_refusal: agent_run_micro_vm_refusal(reason),
         }),
-        shared_errors::Error::Flow {
-            reason: shared_errors::FlowRejection::AgentRunFailed { .. },
-        } => Some(IpcRefusal::AgentRun {
-            reason: IpcAgentRunRefusal::RunFailed,
-            micro_vm_refusal: None,
-        }),
         shared_errors::Error::AgentTooling { reason } => {
             Some(IpcRefusal::AgentTooling { reason: reason.into() })
         }
+        shared_errors::Error::Flow {
+            reason: shared_errors::FlowRejection::AgentRunFailed { .. },
+        } => Some(IpcRefusal::FlowAgentRunFailed),
         shared_errors::Error::Dispatch { source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {

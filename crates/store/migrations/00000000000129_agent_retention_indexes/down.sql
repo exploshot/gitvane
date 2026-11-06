@@ -1,0 +1,3 @@
+DROP INDEX agent_runs_retention_order;
+DROP INDEX model_pool_bindings_unreleased;
+DROP INDEX model_pool_bindings_released_order;

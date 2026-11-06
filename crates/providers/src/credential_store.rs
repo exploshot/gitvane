@@ -7,6 +7,8 @@ use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 
 pub const CREDENTIAL_STORE_DEADLINE: Duration = Duration::from_secs(3);
 pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
+pub const INITIAL_CREDENTIAL_MUTATION_REVISION: u64 = 0;
+const MUTATION_REVISION_ADVANCES: u64 = 2;
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
 const MACOS_INTERACTION_NOT_ALLOWED_STATUS: &str = "-25308";
 const MACOS_USER_CANCELED_STATUS: &str = "-128";
@@ -39,6 +41,8 @@ enum AccessKind {
 
 struct Gate {
     generation: u64,
+    mutation_revision: u64,
+    mutation_pending: bool,
     workers: usize,
     pending: bool,
     deadline_at: Instant,
@@ -49,6 +53,8 @@ struct Gate {
 
 static GATES: OnceLock<Mutex<HashMap<String, Gate>>> = OnceLock::new();
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+pub type CredentialMutationGuard = Arc<dyn Send + Sync>;
 
 pub trait Keychain: Send + Sync {
     fn read(
@@ -116,8 +122,38 @@ fn unavailable(reason: CredentialStoreUnavailableReason) -> Error {
     Error::CredentialStoreUnavailable { reason }
 }
 
+fn cooldown(reason: CredentialStoreUnavailableReason) -> Duration {
+    match reason {
+        CredentialStoreUnavailableReason::Slow => Duration::ZERO,
+        _ => CREDENTIAL_STORE_COOLDOWN,
+    }
+}
+
 fn key(service: &str, account: &str) -> String {
     format!("{service}\u{0}{account}")
+}
+
+pub fn mutation_revision(service: &str, account: &str) -> Result<Option<u64>> {
+    let state =
+        gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+    match state.get(&key(service, account)) {
+        Some(gate) if gate.mutation_pending => Ok(None),
+        Some(gate) => Ok(Some(gate.mutation_revision)),
+        None => Ok(Some(INITIAL_CREDENTIAL_MUTATION_REVISION)),
+    }
+}
+
+fn finish_mutation(gate: &mut Gate, kind: AccessKind) -> Result<()> {
+    if kind == AccessKind::Mutation {
+        let next = gate
+            .mutation_revision
+            .checked_add(1)
+            .ok_or_else(|| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+        gate.mutation_revision = next;
+        gate.mutation_pending = false;
+        gate.cached = None;
+    }
+    Ok(())
 }
 
 fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
@@ -202,10 +238,40 @@ pub fn write_with(
     bytes: &[u8],
     keychain: Arc<dyn Keychain>,
 ) -> Result<()> {
+    write_kind(service, account, bytes, keychain, None)
+}
+
+pub fn write_guarded(
+    service: &str,
+    account: &str,
+    bytes: &[u8],
+    guard: CredentialMutationGuard,
+) -> Result<()> {
+    write_guarded_with(service, account, bytes, Arc::new(SystemKeychain), guard)
+}
+
+pub fn write_guarded_with(
+    service: &str,
+    account: &str,
+    bytes: &[u8],
+    keychain: Arc<dyn Keychain>,
+    guard: CredentialMutationGuard,
+) -> Result<()> {
+    write_kind(service, account, bytes, keychain, Some(guard))
+}
+
+fn write_kind(
+    service: &str,
+    account: &str,
+    bytes: &[u8],
+    keychain: Arc<dyn Keychain>,
+    guard: Option<CredentialMutationGuard>,
+) -> Result<()> {
     let service_for_call = service.to_owned();
     let account_for_call = account.to_owned();
     let bytes = bytes.to_vec();
     access(service, account, AccessKind::Mutation, move || {
+        let _guard = guard;
         keychain.write(&service_for_call, &account_for_call, &bytes)?;
         Ok(None)
     })?;
@@ -217,9 +283,32 @@ pub fn delete(service: &str, account: &str) -> Result<()> {
 }
 
 pub fn delete_with(service: &str, account: &str, keychain: Arc<dyn Keychain>) -> Result<()> {
+    delete_kind(service, account, keychain, None)
+}
+
+pub fn delete_guarded(service: &str, account: &str, guard: CredentialMutationGuard) -> Result<()> {
+    delete_guarded_with(service, account, Arc::new(SystemKeychain), guard)
+}
+
+pub fn delete_guarded_with(
+    service: &str,
+    account: &str,
+    keychain: Arc<dyn Keychain>,
+    guard: CredentialMutationGuard,
+) -> Result<()> {
+    delete_kind(service, account, keychain, Some(guard))
+}
+
+fn delete_kind(
+    service: &str,
+    account: &str,
+    keychain: Arc<dyn Keychain>,
+    guard: Option<CredentialMutationGuard>,
+) -> Result<()> {
     let service_for_call = service.to_owned();
     let account_for_call = account.to_owned();
     access(service, account, AccessKind::Mutation, move || {
+        let _guard = guard;
         keychain.delete(&service_for_call, &account_for_call)?;
         Ok(None)
     })?;
@@ -236,7 +325,10 @@ where
         let mut state = gates()
             .lock()
             .map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
-        let workers = if let Some(gate) = state.get_mut(&account_key) {
+        let (workers, mutation_revision) = if let Some(gate) = state.get_mut(&account_key) {
+            if gate.mutation_pending {
+                return Err(unavailable(CredentialStoreUnavailableReason::Slow));
+            }
             if kind == AccessKind::Mutation {
                 gate.cached = None;
             } else if kind == AccessKind::Read
@@ -250,18 +342,28 @@ where
             {
                 return Err(unavailable(gate.reason));
             }
-            gate.workers
+            (gate.workers, gate.mutation_revision)
         } else {
-            0
+            (0, INITIAL_CREDENTIAL_MUTATION_REVISION)
+        };
+        let mutation_revision = if kind == AccessKind::Mutation {
+            mutation_revision
+                .checked_add(MUTATION_REVISION_ADVANCES)
+                .ok_or_else(|| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+            mutation_revision + 1
+        } else {
+            mutation_revision
         };
         state.insert(
             account_key.clone(),
             Gate {
                 generation,
+                mutation_revision,
+                mutation_pending: kind == AccessKind::Mutation,
                 workers: workers + 1,
                 pending: true,
                 deadline_at: Instant::now() + CREDENTIAL_STORE_DEADLINE,
-                reason: CredentialStoreUnavailableReason::PromptPending,
+                reason: CredentialStoreUnavailableReason::Slow,
                 retry_at: Instant::now(),
                 cached: None,
             },
@@ -285,6 +387,10 @@ where
             Ok(mut state) => {
                 if let Some(gate) = state.get_mut(&worker_key) {
                     gate.workers -= 1;
+                    if let Err(error) = finish_mutation(gate, kind) {
+                        drop(sender.send(Err(error)));
+                        return;
+                    }
                     if gate.generation != generation {
                         return;
                     }
@@ -300,15 +406,17 @@ where
         let mut state = gates()
             .lock()
             .map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
-        if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation)
-        {
+        if let Some(gate) = state.get_mut(&account_key) {
             gate.workers -= 1;
-            gate.pending = false;
-            gate.retry_at = Instant::now();
+            finish_mutation(gate, kind)?;
+            if gate.generation == generation {
+                gate.pending = false;
+                gate.retry_at = Instant::now();
+            }
         }
         return Err(unavailable(CredentialStoreUnavailableReason::Unrecognised));
     }
-    let result = match receiver.recv_timeout(CREDENTIAL_STORE_DEADLINE) {
+    let reason = match receiver.recv_timeout(CREDENTIAL_STORE_DEADLINE) {
         Ok(Ok(bytes)) => {
             let mut state = gates()
                 .lock()
@@ -326,14 +434,14 @@ where
         Ok(Err(error)) => return Err(error),
         Err(_) => {
             drop(receiver);
-            CredentialStoreUnavailableReason::PromptPending
+            CredentialStoreUnavailableReason::Slow
         }
     };
     let mut state =
         gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
     if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation) {
-        gate.reason = result;
-        gate.retry_at = Instant::now() + CREDENTIAL_STORE_COOLDOWN;
+        gate.reason = reason;
+        gate.retry_at = Instant::now() + cooldown(reason);
     }
-    Err(unavailable(result))
+    Err(unavailable(reason))
 }

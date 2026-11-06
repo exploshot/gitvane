@@ -14,7 +14,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 
-use agents::conflict_delivery::STAGED_CONFLICT_BUNDLE_FILE;
+use agents::conflict_delivery::{
+    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, STAGED_CONFLICT_BUNDLE_PATH_ENV,
+    conflict_bundle_scratch_bytes, describe_conflict_bundle, guest_stdin_bytes,
+};
 use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
 };
@@ -35,14 +38,15 @@ use agents::microvm::session::{
     MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits,
     SelectedCliProfile, SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity,
     SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
-    await_guest_task_close_bounded, clear_idle_read_timeout, connect_session_stream,
-    forward_worker_events, guest_subscription_command, read_handshake_frame_bounded,
-    read_output_ready_bounded, validate_preview_snapshot_mount, validate_worker_mount,
+    await_guest_task_close_bounded, clear_idle_read_timeout, cli_ack_timeout,
+    connect_session_stream, forward_worker_events, guest_subscription_command,
+    read_handshake_frame_bounded, read_output_ready_bounded, validate_preview_snapshot_mount,
+    validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
 use agents::ContainedVmLaunch;
-use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
+use agents::microvm::task_protocol::{GuestTaskProtocol, MAX_INPUT_BYTES, write_request};
 use agents::{
     AccountLease, AgentCliDriver, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,
     AgentResumeRequest, AgentRunner, CodexDriver, ContainedFuture, ContainedWorkerBackend,
@@ -83,6 +87,10 @@ use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate, WorkerStre
 use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
     McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+};
+use shared_types::{
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
+    ConflictBlob, StackId, StackOperationId,
 };
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
@@ -1329,6 +1337,7 @@ const GUEST_REQUEST_SETUP_MODE: u8 = 2;
 const GUEST_REQUEST_AGENT_OVERLAY_MODE: u8 = 3;
 const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
 const GUEST_CLI_REQUEST_MAGIC: &[u8] = b"GVT2";
+const GUEST_BUNDLE_REQUEST_MAGIC: &[u8] = b"GVT3";
 const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"printf x";
 const GUEST_IO_SCRIPT: &[u8] = include_bytes!("../../../../tools/benchmarks/microvm/guest_io.py");
 const GUEST_ACK_FRAME_BYTES: usize = 8;
@@ -2799,8 +2808,9 @@ impl Read for FakeDoorbellStream {
 
 impl Write for FakeDoorbellStream {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.cli_request = bytes.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX)
-            == Some(GUEST_CLI_REQUEST_MAGIC);
+        let command = bytes.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX);
+        self.cli_request =
+            command == Some(GUEST_CLI_REQUEST_MAGIC) || command == Some(GUEST_BUNDLE_REQUEST_MAGIC);
         if self.fail_cancel_write.load(Ordering::Acquire) && bytes == b"\0\0\0\x04CAN1" {
             return Err(std::io::Error::other("cancellation send refused"));
         }
@@ -4411,6 +4421,32 @@ fn session_handle_is_send_and_static() {
 
 #[test]
 fn resource_limits_refuse_zero_and_out_of_envelope_values() {
+    let ordinary_limit = agents::microvm::backend::MAX_SCRATCH_BYTES;
+    assert!(
+        ResourceLimits::new(VCPUS, MEMORY_BYTES, ordinary_limit, OUTPUT_BYTES, RUNTIME).is_ok()
+    );
+    assert!(matches!(
+        ResourceLimits::new(VCPUS, MEMORY_BYTES, ordinary_limit + 1, OUTPUT_BYTES, RUNTIME),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::DiskLimit, .. })
+    ));
+    let base_ack = cli_ack_timeout(None, RUNTIME).expect("ordinary deadline");
+    let reference = ConflictBundleFile {
+        path: String::new(),
+        sha256: String::new(),
+        bytes: agents::conflict_delivery::BUNDLE_SNAPSHOT_BYTES_PER_SECOND as usize + 1,
+    };
+    let runtime = Duration::from_secs(24 * 60 * 60);
+    let snapshot_ack = cli_ack_timeout(Some(&reference), runtime).expect("snapshot deadline");
+    assert_eq!(
+        snapshot_ack,
+        cli_ack_timeout(None, runtime).expect("ordinary") + Duration::from_secs(2)
+    );
+    assert_eq!(cli_ack_timeout(Some(&reference), base_ack).expect("runtime cap"), base_ack);
+    let maximum = ConflictBundleFile {
+        bytes: agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES,
+        ..reference
+    };
+    assert!(cli_ack_timeout(Some(&maximum), runtime).expect("maximum deadline") > snapshot_ack);
     let rejected = [
         ResourceLimits::new(0, MEMORY_BYTES, SCRATCH_BYTES, OUTPUT_BYTES, RUNTIME),
         ResourceLimits::new(VCPUS, MEMORY_BYTES - 1, SCRATCH_BYTES, OUTPUT_BYTES, RUNTIME),
@@ -6416,6 +6452,11 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
 }
 
 fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> GuestCommandSpec {
+    let input = AgentRunInput::new(
+        BoundedText::new(CONTAINED_TASK.to_owned()).expect("task text"),
+        Vec::new(),
+    )
+    .expect("task input");
     GuestCommandSpec {
         program,
         arguments: vec!["exec".to_owned()],
@@ -6423,13 +6464,9 @@ fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> 
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect(),
-        stdin: Vec::new(),
+        stdin: guest_stdin_bytes(&input).expect("guest stdin"),
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
-        input: AgentRunInput::new(
-            BoundedText::new(CONTAINED_TASK.to_owned()).expect("task text"),
-            Vec::new(),
-        )
-        .expect("task input"),
+        input,
         resume_session: None,
     }
 }
@@ -6533,6 +6570,9 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let fixture = Fixture::new(None);
     const LAYER_BYTES: &[u8] = b"subscription codex layer";
     const TOOLCHAIN_BYTES: &[u8] = b"subscription rust layer";
+    const CONFLICT_BLOB_BYTE: u8 = b'x';
+    const STAGED_BUNDLE_MODE: u32 = 0o444;
+    const FILE_PERMISSION_MASK: u32 = 0o777;
     let layer_path = fixture._root.path().join("codex-layer");
     fs::write(&layer_path, LAYER_BYTES).expect("codex layer");
     let toolchain_path = fixture._root.path().join("rust-layer");
@@ -6570,7 +6610,32 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
         Vec::new(),
     )
-    .expect("task input");
+    .expect("task input")
+    .with_conflict_bundle(
+        ConflictAgentBundle::seal(
+            ConflictAgentNodeIdentity {
+                stack_id: StackId::new("stack-2074".to_owned()),
+                operation_id: StackOperationId::new("operation-2074".to_owned()),
+                branch_name: "feature/conflict".to_owned(),
+            },
+            vec![ConflictAgentPath {
+                path: "src/lib.rs".to_owned(),
+                stages: ConflictAgentStages {
+                    ancestor: Some(ConflictBlob {
+                        oid: "ancestor".to_owned(),
+                        mode: 0o100644,
+                        content: vec![CONFLICT_BLOB_BYTE; MAX_INPUT_BYTES + 1],
+                    }),
+                    ours: None,
+                    theirs: None,
+                },
+            }],
+        )
+        .expect("conflict bundle"),
+    );
+    let bundle_reference =
+        describe_conflict_bundle(input.conflict_bundle().expect("bundle")).expect("reference");
+    assert!(bundle_reference.bytes > MAX_INPUT_BYTES);
     let session_id =
         CliSessionId::new("550e8400-e29b-41d4-a716-446655440000".to_owned()).expect("CLI session");
     let request = AgentLaunchRequest::new(
@@ -6587,6 +6652,13 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         .await
         .expect("resume command");
     assert_eq!(guest_command.stdin_mode, GuestStdinMode::ClosedAfterPayload);
+    let bounded_stdin = guest_command.stdin.clone();
+    assert!(bounded_stdin.len() < MAX_INPUT_BYTES);
+    let launched_stdin: serde_json::Value =
+        serde_json::from_slice(&bounded_stdin).expect("guest stdin json");
+    let launched_reference: ConflictBundleFile =
+        serde_json::from_value(launched_stdin["conflictBundleFile"].clone())
+            .expect("launched bundle reference");
     let expected_command = GuestCommandSpec {
         program: "/bin/codex",
         arguments: vec![
@@ -6630,6 +6702,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
         environment: vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            (STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), launched_reference.path.clone()),
             (
                 "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
                 format!(
@@ -6640,8 +6713,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],
-        stdin: b"{\"instructions\":\"contained-task\",\"contextRefs\":[],\"providerModel\":null,\"accountPin\":null}"
-            .to_vec(),
+        stdin: bounded_stdin.clone(),
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: input.clone(),
         resume_session: Some(session_id),
@@ -6754,6 +6826,27 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         Box::pin(async move { Ok(layer) })
     }));
     let handle = runner.start(context).await.expect("run start");
+    let staged_name = Path::new(&launched_reference.path).file_name().expect("staged name");
+    let physical_capacity = conflict_bundle_scratch_bytes(SCRATCH_BYTES, bundle_reference.bytes)
+        .expect("snapshot capacity");
+    {
+        let records = fixture.records.lock().expect("session records");
+        assert_eq!(records.len(), 1);
+        let physical_bytes =
+            fs::metadata(&records[0].scratch_path).expect("physical scratch").len();
+        assert_eq!(physical_bytes, physical_capacity);
+        assert!(physical_bytes > SCRATCH_BYTES + bundle_reference.bytes as u64);
+    }
+    assert!(staged_name.to_string_lossy().starts_with(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
+    let staged_bundle = fixture.worktree.canonical_path.join(staged_name);
+    let staged_bytes = fs::read(&staged_bundle).expect("staged bundle from launch");
+    assert_eq!(staged_bytes.len(), bundle_reference.bytes);
+    assert_eq!(format!("{:x}", sha2::Sha256::digest(&staged_bytes)), bundle_reference.sha256);
+    assert_eq!(
+        fs::metadata(&staged_bundle).expect("staged metadata").permissions().mode()
+            & FILE_PERMISSION_MASK,
+        STAGED_BUNDLE_MODE
+    );
     assert_eq!(layer_loads.load(Ordering::SeqCst), 1);
     {
         let profiles = fixture.profile_frames.lock().expect("profile frames");
@@ -6791,7 +6884,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
     )
     .expect("guest key")
-    .with_scratch_capacity(SCRATCH_BYTES)
+    .with_scratch_capacity(physical_capacity)
     .snapshot_key;
     assert!(cache.setup_recorded(&key).expect("setup key"));
     assert_eq!(cache.last_setup_skipped(&key).expect("setup decision"), Some(false));
@@ -6835,6 +6928,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         assert!(closed < read);
     }
     runner.stop(&handle).await.expect("stop");
+    assert!(!staged_bundle.exists());
 }
 
 #[tokio::test]
@@ -10136,6 +10230,38 @@ fn recovery_identity(
 }
 
 #[cfg(target_os = "linux")]
+fn proven_recovery_identity(
+    session: &MicroVmSessionId,
+    vm_pid: u32,
+    sidecar_pid: u32,
+    path: &Path,
+) -> String {
+    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+        session,
+        vm_pid,
+        proc_start_ticks(vm_pid),
+        sidecar_pid,
+        proc_start_ticks(sidecar_pid),
+        path,
+    ))
+    .expect("session identity");
+    let mut backend: serde_json::Value =
+        serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+            .expect("backend proof");
+    for (role, pid) in [("vm", vm_pid), ("virtiofsd", sidecar_pid)] {
+        let process: serde_json::Value = serde_json::from_str(
+            &agents::process_identity_json_for_test(pid).expect("live process identity"),
+        )
+        .expect("process identity");
+        assert!(process["executable"].is_object());
+        backend[role]["executable"] = process["executable"].clone();
+        backend[role]["boot_id"] = process["boot_id"].clone();
+    }
+    identity["backend"] = serde_json::json!(backend.to_string());
+    identity.to_string()
+}
+
+#[cfg(target_os = "linux")]
 enum RecoveryDirectoryFormat {
     Short,
     Full,
@@ -10173,14 +10299,7 @@ fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
         session: description,
         run_fence: FENCE,
         sidecar_digest: None,
-        process_identity: recovery_identity(
-            &id,
-            vm.id(),
-            proc_start_ticks(vm.id()),
-            sidecar.id(),
-            proc_start_ticks(sidecar.id()),
-            &runtime,
-        ),
+        process_identity: proven_recovery_identity(&id, vm.id(), sidecar.id(), &runtime),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
         worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
@@ -10216,91 +10335,98 @@ fn recovery_reaps_proven_processes_from_legacy_full_session_directory() {
 }
 
 #[cfg(target_os = "linux")]
+fn assert_unrelated_processes_survive_blank_scratch_recovery(previous_boot: bool) {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let runtime_root = fixture._root.path().join("runtime");
+    fs::create_dir(&runtime_root).expect("runtime root");
+    let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
+    fs::create_dir(&runtime).expect("runtime session");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut unrelated =
+        std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
+    let mut other = std::process::Command::new("sleep").arg("30").spawn().expect("second child");
+    let pid = unrelated.id();
+    let other_pid = other.id();
+    let start_ticks = proc_start_ticks(pid);
+    let other_start_ticks = proc_start_ticks(other_pid);
+    assert!(start_ticks > 0);
+    assert!(other_start_ticks > 0);
+    let (recorded_start, other_recorded_start) = if previous_boot {
+        (start_ticks, other_start_ticks)
+    } else {
+        (start_ticks + 1, other_start_ticks + 1)
+    };
+    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+        &id,
+        pid,
+        recorded_start,
+        other_pid,
+        other_recorded_start,
+        &runtime,
+    ))
+    .expect("identity");
+    if previous_boot {
+        let mut backend: serde_json::Value =
+            serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+                .expect("backend proof");
+        backend["boot_id"] = serde_json::json!("different-boot-id");
+        identity["backend"] = serde_json::json!(backend.to_string());
+    }
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Ready;
+    let record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: identity.to_string(),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(runtime.is_dir());
+    assert!(scratch_path.is_file());
+    let report =
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("blank scratch recovery");
+    assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
+    assert!(report.guest_stopped);
+    assert!(report.sidecars_reaped);
+    assert!(report.mounts_released);
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+    assert!(!runtime.exists());
+    assert!(!scratch_path.exists());
+    assert_eq!(proc_start_ticks(pid), start_ticks);
+    assert_eq!(proc_start_ticks(other_pid), other_start_ticks);
+    assert!(unrelated.try_wait().expect("child status").is_none());
+    assert!(other.try_wait().expect("second child status").is_none());
+    unrelated.kill().expect("kill unrelated child");
+    other.kill().expect("kill second child");
+    unrelated.wait().expect("reap unrelated child");
+    other.wait().expect("reap second child");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn reused_pid_remains_running_while_blank_scratch_reconciles() {
-    for previous_boot in [false, true] {
-        let fixture = Fixture::new(None);
-        let id = fixture.spec.description().session_id.clone();
-        let runtime_root = fixture._root.path().join("runtime");
-        fs::create_dir(&runtime_root).expect("runtime root");
-        let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
-        fs::create_dir(&runtime).expect("runtime session");
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
-        let scratch = ScratchLayer::create(
-            &id,
-            &fixture.scratch_root,
-            &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
-            ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
-        )
-        .expect("scratch");
-        let scratch_path = scratch.scratch_path();
-        let mut unrelated =
-            std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
-        let mut other =
-            std::process::Command::new("sleep").arg("30").spawn().expect("second child");
-        let pid = unrelated.id();
-        let other_pid = other.id();
-        let start_ticks = proc_start_ticks(pid);
-        let other_start_ticks = proc_start_ticks(other_pid);
-        assert!(start_ticks > 0);
-        assert!(other_start_ticks > 0);
-        let (recorded_start, other_recorded_start) = if previous_boot {
-            (start_ticks, other_start_ticks)
-        } else {
-            (start_ticks + 1, other_start_ticks + 1)
-        };
-        let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
-            &id,
-            pid,
-            recorded_start,
-            other_pid,
-            other_recorded_start,
-            &runtime,
-        ))
-        .expect("identity");
-        if previous_boot {
-            let mut backend: serde_json::Value =
-                serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
-                    .expect("backend proof");
-            backend["boot_id"] = serde_json::json!("different-boot-id");
-            identity["backend"] = serde_json::json!(backend.to_string());
-        }
-        let mut description = fixture.spec.description().clone();
-        description.state = MicroVmState::Ready;
-        let record = MicroVmRecord {
-            session: description,
-            run_fence: FENCE,
-            sidecar_digest: None,
-            process_identity: identity.to_string(),
-            scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-            worktree_identity: persisted_worktree_identity(&fixture.worktree),
-            created_at_ms: 0,
-            updated_at_ms: 0,
-            oauth_revoked_at_ms: None,
-            residue: Vec::new(),
-        };
-        assert!(runtime.is_dir());
-        assert!(scratch_path.is_file());
-        let report = NativeSessionBackend
-            .recover(&record, RunAttempt::new(1))
-            .expect("blank scratch recovery");
-        assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
-        assert!(report.guest_stopped);
-        assert!(report.sidecars_reaped);
-        assert!(report.mounts_released);
-        assert!(report.overlay_removed);
-        assert!(report.residue.is_empty());
-        assert!(!runtime.exists());
-        assert!(!scratch_path.exists());
-        assert_eq!(proc_start_ticks(pid), start_ticks);
-        assert_eq!(proc_start_ticks(other_pid), other_start_ticks);
-        assert!(unrelated.try_wait().expect("child status").is_none());
-        assert!(other.try_wait().expect("second child status").is_none());
-        unrelated.kill().expect("kill unrelated child");
-        other.kill().expect("kill second child");
-        unrelated.wait().expect("reap unrelated child");
-        other.wait().expect("reap second child");
-    }
+    assert_unrelated_processes_survive_blank_scratch_recovery(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn previous_boot_processes_remain_running_while_blank_scratch_reconciles() {
+    assert_unrelated_processes_survive_blank_scratch_recovery(true);
 }
 
 #[tokio::test]
@@ -12022,13 +12148,20 @@ async fn assert_live_guest_agent_cannot_change_staged_conflict_bundle(environmen
     const SETUP_STAGE_ENVIRONMENT: &str = "GITVANE_SETUP_STAGE";
     const SHADOW_CONTENT: &str = "shadow bundle";
     const AGENT_EDIT: &str = "agent-edit.txt";
+    const BUNDLE_NONCE: &str = "ab";
+    const BUNDLE_NONCE_REPEAT: usize = 32;
+    const BUNDLE_SUFFIX: &str = ".json";
+    let staged_name = format!(
+        "{STAGED_CONFLICT_BUNDLE_FILE_PREFIX}{}{BUNDLE_SUFFIX}",
+        BUNDLE_NONCE.repeat(BUNDLE_NONCE_REPEAT)
+    );
+    let guest_bundle_path = format!("{SHARE_MOUNT_POINT}/{staged_name}");
     let agent_script = format!("from pathlib import Path; Path('{AGENT_EDIT}').write_text('run')");
     let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
         start_live_acceptance_session(None).await;
     fs::create_dir(worktree.join(SETUP_STAGE)).expect("setup stage");
-    let setup_script = format!(
-        "from pathlib import Path; Path('{STAGED_CONFLICT_BUNDLE_FILE}').write_text('{SHADOW_CONTENT}')"
-    );
+    let setup_script =
+        format!("from pathlib import Path; Path('{staged_name}').write_text('{SHADOW_CONTENT}')");
     let setup_profile = WorkerProcessProfile::new(
         PathBuf::from(MEASURED_IO_PROGRAM),
         vec![LIVE_PYTHON_COMMAND_OPTION.into(), setup_script.into()],
@@ -12049,12 +12182,27 @@ async fn assert_live_guest_agent_cannot_change_staged_conflict_bundle(environmen
     .for_environment_setup();
     let setup_result = session.run_guest_task(&setup).await.expect("setup execution");
     assert_eq!(setup_result.exit_code, 0);
-    let staged = worktree.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let staged = worktree.join(&staged_name);
     fs::write(&staged, BUNDLE_CONTENT).expect("staged bundle");
     fs::set_permissions(&staged, fs::Permissions::from_mode(BUNDLE_MODE))
         .expect("staged bundle mode");
-    let task =
-        live_acceptance_task(MEASURED_IO_PROGRAM, &[LIVE_PYTHON_COMMAND_OPTION, &agent_script]);
+    let agent_profile = WorkerProcessProfile::new(
+        PathBuf::from(MEASURED_IO_PROGRAM),
+        vec![LIVE_PYTHON_COMMAND_OPTION.into(), agent_script.into()],
+        vec![(STAGED_CONFLICT_BUNDLE_PATH_ENV.into(), guest_bundle_path.into())],
+    )
+    .expect("agent profile");
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(agent_profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: LIVE_TASK_RUNTIME,
+            termination_grace: STOP_GRACE,
+            drain_deadline: LIVE_TASK_RUNTIME,
+            output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .expect("agent task");
     let task =
         if environment_overlay { task.for_environment_agent() } else { task.for_agent_git() };
     assert!(matches!(

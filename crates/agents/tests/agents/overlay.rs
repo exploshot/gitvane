@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
-#[cfg(target_os = "macos")]
 use std::os::unix::fs::FileExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
@@ -37,10 +36,10 @@ const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
 const SESSION_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCRATCH_BYTES: u64 = 4096;
-#[cfg(target_os = "macos")]
+const MATERIALIZED_SCRATCH_BYTES: u64 = 4 * 1024 * 1024 + 1;
 const TEMPLATE_COPY_BYTES: u64 = 4 * 1024 * 1024;
 const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
-const OVER_CEILING_BYTES: u64 = 65 * 1024 * 1024 * 1024;
+const OVER_CEILING_BYTES: u64 = agents::microvm::backend::MAX_GUEST_DISK_BYTES + 1;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
 const STAT_BLOCK_BYTES: u64 = 512;
 const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
@@ -239,7 +238,6 @@ fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
     assert!(layer.discard().expect("discard layer").is_empty());
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn scratch_preallocation_prevents_host_block_growth() {
     use agents::microvm::backend::copy_sparse_preallocated_for_test;
@@ -252,6 +250,13 @@ fn scratch_preallocation_prevents_host_block_growth() {
     let layer = ScratchLayer::create(&session_id, &scratch_root, &image, copy_quota)
         .expect("preallocated scratch");
     let scratch = layer.scratch_device();
+    let initial = scratch.file().metadata().expect("initial allocation");
+    assert_eq!(initial.len(), TEMPLATE_COPY_BYTES);
+    assert!(initial.blocks() * STAT_BLOCK_BYTES >= TEMPLATE_COPY_BYTES);
+    let mut zeroes = vec![0_u8; TEMPLATE_COPY_BYTES as usize];
+    scratch.file().read_exact_at(&mut zeroes, 0).expect("blank allocated disk");
+    assert_eq!(zeroes.len() as u64, initial.len());
+    assert!(zeroes.iter().all(|byte| *byte == 0));
     let source = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -393,6 +398,60 @@ fn create_discard_round_trip() {
     assert!(layer.discard().expect("discard").is_empty());
     assert!(!temp.path().join("scratch").join(SESSION_A).exists());
     assert!(second.discard().expect("second discard").is_empty());
+}
+
+#[test]
+fn sparse_scratch_allocation_preserves_contents_and_refuses_read_only_files() {
+    use agents::microvm::overlay::ensure_scratch_allocation_for_test;
+    use shared_errors::MicroVmStage;
+    use std::io::{Seek, SeekFrom};
+
+    let temporary = temp();
+    let path = temporary.path().join("scratch.raw");
+    let mut scratch = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .expect("scratch file");
+    scratch.set_len(MATERIALIZED_SCRATCH_BYTES).expect("sparse length");
+    scratch.write_all_at(BASE_BYTES, 0).expect("first extent");
+    scratch
+        .write_all_at(BASE_BYTES, MATERIALIZED_SCRATCH_BYTES - BASE_BYTES.len() as u64)
+        .expect("last extent");
+    scratch.sync_all().expect("sync sparse file");
+    let before = fs::read(&path).expect("contents before allocation");
+    assert_eq!(before.len() as u64, MATERIALIZED_SCRATCH_BYTES);
+    assert!(
+        scratch.metadata().expect("sparse metadata").blocks() * STAT_BLOCK_BYTES
+            < MATERIALIZED_SCRATCH_BYTES
+    );
+    let cursor = scratch.seek(SeekFrom::Start(BASE_BYTES.len() as u64)).expect("set cursor");
+    ensure_scratch_allocation_for_test(&scratch, MATERIALIZED_SCRATCH_BYTES, MicroVmStage::Boot)
+        .expect("materialize allocation");
+    let after = scratch.metadata().expect("allocated metadata");
+    assert_eq!(after.len(), MATERIALIZED_SCRATCH_BYTES);
+    assert!(after.blocks() * STAT_BLOCK_BYTES >= MATERIALIZED_SCRATCH_BYTES);
+    assert_eq!(fs::read(&path).expect("contents after allocation"), before);
+    assert_eq!(scratch.stream_position().expect("cursor after allocation"), cursor);
+
+    scratch.set_len(0).expect("release blocks");
+    scratch.set_len(MATERIALIZED_SCRATCH_BYTES).expect("reset sparse length");
+    scratch.sync_all().expect("sync sparse reset");
+    let unallocated = scratch.metadata().expect("reset allocation");
+    assert!(unallocated.blocks() * STAT_BLOCK_BYTES < MATERIALIZED_SCRATCH_BYTES);
+    let read_only = fs::File::open(&path).expect("read-only sparse file");
+    assert!(matches!(
+        ensure_scratch_allocation_for_test(
+            &read_only,
+            MATERIALIZED_SCRATCH_BYTES,
+            MicroVmStage::Boot
+        ),
+        Err(Error::MicroVmRefused { stage: MicroVmStage::Boot, reason: MicroVmRefusal::DiskLimit })
+    ));
+    let rejected = read_only.metadata().expect("rejected allocation");
+    assert_eq!(rejected.len(), unallocated.len());
+    assert_eq!(rejected.blocks(), unallocated.blocks());
 }
 
 #[test]

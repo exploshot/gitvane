@@ -2063,6 +2063,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.connections",
         "issue.tracker.bindings",
         "issue.tracker.preview",
+        "issue.tracker.previews",
         "issue.tracker.asset",
         "issue.tracker.assigned",
         "issue.tracker.open",
@@ -2154,6 +2155,7 @@ fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
     for name in [
         "issue.tracker.bindings",
         "issue.tracker.preview",
+        "issue.tracker.previews",
         "issue.tracker.asset",
         "issue.tracker.assigned",
         "issue.tracker.open",

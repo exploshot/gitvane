@@ -1,13 +1,43 @@
 use shared_errors::{AgentRunError, Error, FlowRejection};
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal};
 use shared_types::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use workspace_runtime::flow_live::{
-    failed_run_error, persisted_failed_run_error, plan_review_error,
+    failed_run_error, idle_without_result, persisted_failed_run_error, plan_review_error,
 };
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
+const IDLE_WITHOUT_RESULT: &str = "idleWithoutResult";
+
+#[test]
+fn idle_author_without_result_has_a_typed_refusal_and_keeps_its_run_identity() {
+    let run_id = AgentRunId::try_from(RUN_HEX.to_owned()).expect("run id");
+    let error = idle_without_result(run_id);
+    assert_eq!(error.code(), "agent_run_failed");
+    let Error::AgentRun { reason } = &error else {
+        panic!("expected an agent run error, got {error:?}");
+    };
+    assert_eq!(
+        reason,
+        &AgentRunError::RunFailed {
+            run_id: RUN_HEX.to_owned(),
+            failure: IDLE_WITHOUT_RESULT.to_owned(),
+        }
+    );
+    let typed_refusal = shared_types::ipc_refusal::refusal(&error);
+    assert_eq!(
+        typed_refusal,
+        Some(IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
+    assert!(typed_refusal.is_some_and(|refusal| refusal.matches_code(error.code())));
+    assert!(error.to_string().contains(RUN_HEX));
+    assert!(error.to_string().contains(IDLE_WITHOUT_RESULT));
+}
 
 fn failed_run(failure: Option<RunFailure>) -> AgentRun {
     AgentRun {
@@ -171,7 +201,14 @@ async fn flow_refusal_preserves_legacy_runner_loss_step_and_retained_guest_tail(
     let error = persisted_failed_run_error(&store, Some(directory.path()), &run)
         .await
         .expect("flow failure");
-    assert!(matches!(error, Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }));
+    assert!(matches!(error, Error::AgentRun { reason: AgentRunError::RunFailed { .. } }));
+    assert_eq!(
+        shared_types::ipc_refusal::refusal(&error),
+        Some(shared_types::ipc_refusal::IpcRefusal::AgentRun {
+            reason: shared_types::ipc_refusal::IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
     let message = error.to_string();
     assert!(message.contains("runnerLost; failedStep=reconcile"));
     assert!(message.contains(

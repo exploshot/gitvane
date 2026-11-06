@@ -2,19 +2,21 @@
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
+import type { IssueHoverScope } from '@/composables/useIssueHovercard'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_DEFAULT, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
 import { PR_INBOX_CI_FAILURE_STATES, PR_INBOX_COPY as copy } from '@/constants/pullRequestInbox'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import type { LocalPullRequestRecord, PrInboxRow } from '@/types/generated/bindings'
 
-defineProps<{ provider?: PrInboxRow; local?: LocalPullRequestRecord; updatedLabel?: string }>()
+defineProps<{ provider?: PrInboxRow; local?: LocalPullRequestRecord; updatedLabel?: string; issueScope?: IssueHoverScope | null }>()
 defineEmits<{ open: [] }>()
 </script>
 
 <template>
-  <GcListRow :full-title="provider?.pullRequest.title ?? local?.title ?? ''" data-ui="pr-inbox.row" density="compact" @click="$emit('open')">
+  <GcListRow :full-title="provider?.pullRequest.title ?? local?.title ?? ''" as="div" role="button" data-ui="pr-inbox.row" density="compact" @click="$emit('open')">
     <template #leading><span class="pr-number">{{ provider ? `#${provider.pullRequest.number}` : '' }}</span></template>
-    <template #title><span class="pr-title">{{ provider?.pullRequest.title ?? local?.title }}</span></template>
+    <template #title><span class="pr-title"><GcIssueText :text="provider?.pullRequest.title ?? local?.title ?? ''" :scope="issueScope" /></span></template>
     <template #subtitle><span class="pr-meta">
         <template v-if="provider">
           <span data-ui="pr-inbox.repository">{{ provider.repositoryFullPath }}</span>

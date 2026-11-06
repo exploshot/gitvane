@@ -1,8 +1,9 @@
 use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use shared_errors::{Error, Result};
+use shared_errors::{Error, ProgrammeRejection, Result};
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, GetLatestLocalCheckRunRequest, LocalCheckRun,
     LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid, LocalMergeProjection,
@@ -22,6 +23,9 @@ use crate::local_checks::{
     run_flow_check_suite_contained, run_flow_check_suite_contained_with_gate,
     run_local_check_suite_contained, run_review_check_suite_contained_with_checkpoint,
     run_review_check_suite_contained_with_gate,
+};
+use crate::mutations::{
+    LocalMergePolicy, merge_local_pull_request_mutation_on_target_with_checkpoint as merge_mutation,
 };
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
@@ -646,14 +650,14 @@ pub async fn merge_on_target_with_checkpoint(
 
 pub struct ScopedMergeTarget<'a> {
     pub expected_target_oid: &'a str,
-    pub scope: &'a RepositoryScope,
+    pub scope: Arc<RepositoryScope>,
     pub admission: Option<&'a RepositoryAdmission>,
 }
 
 struct MergeExecution<'a> {
     expected_target_oid: Option<&'a str>,
     environment: git_engine::GitEnvironmentPolicy,
-    scope: Option<&'a RepositoryScope>,
+    scope: Option<Arc<RepositoryScope>>,
     admission: Option<&'a RepositoryAdmission>,
 }
 
@@ -712,8 +716,11 @@ async fn merge_with_target(
     let MergeExecution { expected_target_oid, environment, scope, admission } = execution;
     let worktree = path_str(path)?;
     let common = path_str(common)?;
+    let programme_guard =
+        crate::programme::merge_guard(store, worktree, request.id.as_str(), &request.target_branch)
+            .await?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
-    let unresolved = admitted(scope, admission, path, || {
+    let unresolved = admitted(scope.as_deref(), admission, path, || {
         git_engine::unresolved_local_review_thread_count(worktree, &id)
     })?;
     let Ok(unresolved) = u64::try_from(unresolved) else {
@@ -733,20 +740,57 @@ async fn merge_with_target(
             reason: LocalMergeRefusal::CheckStateUnavailable,
         });
     };
+    let structural = crate::repository_settings::policy(store, Path::new(common))?;
     checkpoint()?;
-    let outcome = admitted(scope, admission, path, || {
-        crate::mutations::merge_local_pull_request_mutation_on_target_with_checkpoint(
-            worktree,
-            request,
-            expected_target_oid,
-            checks,
-            unresolved,
-            environment,
-            checkpoint,
-        )
-    })?;
+    let mutation_scope = scope.clone();
+    let outcome = match &programme_guard {
+        Some(guard) => {
+            let worktree = worktree.to_owned();
+            let target_oid = expected_target_oid.map(str::to_owned);
+            store::with_programme_merge_guard(
+                store,
+                guard.programme_id.clone(),
+                guard.revision,
+                guard.execution_id.clone(),
+                crate::unix_millis::now().map_err(|_| Error::Programme {
+                    reason: ProgrammeRejection::TimestampUnavailable,
+                })?,
+                move || {
+                    let outcome = admitted(
+                        mutation_scope.as_deref(),
+                        admission,
+                        Path::new(&worktree),
+                        || {
+                            merge_mutation(
+                                &worktree,
+                                request,
+                                target_oid.as_deref(),
+                                checks,
+                                unresolved,
+                                LocalMergePolicy { environment, structural },
+                                checkpoint,
+                            )
+                        },
+                    )?;
+                    let merged = matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. });
+                    Ok((outcome, merged))
+                },
+            )?
+        }
+        None => admitted(scope.as_deref(), admission, path, || {
+            merge_mutation(
+                worktree,
+                request,
+                expected_target_oid,
+                checks,
+                unresolved,
+                LocalMergePolicy { environment, structural },
+                checkpoint,
+            )
+        })?,
+    };
     if matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. }) {
-        let projection_result = match admitted(scope, admission, path, || {
+        let projection_result = match admitted(scope.as_deref(), admission, path, || {
             git_engine::open_local_pull_request(worktree, &id)
         }) {
             Ok(git_engine::OpenLocalPullRequestOutcome::Found(value)) => {

@@ -321,6 +321,7 @@ pub enum IpcErrorCode {
     RemoteClone,
     RemoteConnect,
     RemoteDaemonArtifactUnavailable,
+    RemoteDaemonArtifactIncompatible,
     RemoteGrantRevoked,
     SshConfig,
     RemoteDirectory,
@@ -621,6 +622,9 @@ define_ipc_error_codes! {
     shared_errors::Error::RemoteClone { .. } => RemoteClone,
     shared_errors::Error::AccountRegistry { .. } => AccountRegistry,
     shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable,
+    shared_errors::Error::RemoteDaemonArtifactIncompatible { .. } => {
+        RemoteDaemonArtifactIncompatible
+    }
     shared_errors::Error::RemoteGrantRevoked => RemoteGrantRevoked,
     shared_errors::Error::Repo { .. } => Repo,
     shared_errors::Error::CliOutputClosed => CliOutputClosed,

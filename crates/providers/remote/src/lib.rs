@@ -33,7 +33,8 @@ pub use ssh_probe::{DaemonProbeState, SshProbeConfig, SshProbeResult, probe_daem
 mod daemon_artifact;
 mod resource_bundle;
 pub use daemon_artifact::{
-    DAEMON_ARTIFACT_TARGETS, VerifiedDaemonArtifact, load_daemon_artifact_catalog,
+    DAEMON_ARTIFACT_TARGETS, DaemonArtifactCatalog, RejectedDaemonArtifact, VerifiedDaemonArtifact,
+    daemon_artifact_unavailability, load_daemon_artifact_catalog,
     load_daemon_artifact_catalog_for_targets, verify_daemon_artifact_bundle,
 };
 pub use resource_bundle::VerifiedResourceBundle;

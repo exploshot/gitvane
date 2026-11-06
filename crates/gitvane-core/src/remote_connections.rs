@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use providers_remote::{
     ClientCloneProgress, ClientWorkerOutput, DaemonDeploymentConsent, OwnedRemoteConnection,
-    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, SshConnectConfig,
-    SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_deployment_consent_request,
-    discover_ssh_host_for_consent, resolve_ssh_deployment_target, stage_remote_resources,
+    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact,
+    SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_artifact_unavailability,
+    daemon_deployment_consent_request, discover_ssh_host_for_consent,
+    resolve_ssh_deployment_target, stage_remote_resources,
 };
 use shared_errors::{
     Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
@@ -46,6 +47,7 @@ const REMOTE_RESULT_MISMATCH: &str = "remote result mismatch";
 pub struct RemoteTransportConfig {
     pub known_hosts: PathBuf,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
     pub resource_dir: Option<PathBuf>,
     pub client_version: ProtocolText,
     pub limits: TransportLimits,
@@ -55,7 +57,7 @@ pub struct RemoteTransportConfig {
 impl RemoteTransportConfig {
     pub fn resolve(&self) -> Result<SshConnectConfig, RemoteConnectError> {
         if self.artifacts.is_empty() {
-            return Err(Error::RemoteDaemonArtifactUnavailable.into());
+            return Err(daemon_artifact_unavailability(&self.rejected_artifacts).into());
         }
         Ok(SshConnectConfig {
             ssh_binary: discover_ssh_binary()?,

@@ -587,10 +587,8 @@ async fn connect(
     let artifacts = providers_remote::load_daemon_artifact_catalog(
         &connection.artifact_dir,
         env!("CARGO_PKG_VERSION"),
-    );
-    if artifacts.is_empty() {
-        return Err(Error::RemoteDaemonArtifactUnavailable);
-    }
+    )
+    .require_artifacts()?;
     let consent = Arc::new(DeploymentConsentService::new(
         database,
         artifacts.clone(),

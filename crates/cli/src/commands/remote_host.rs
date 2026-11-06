@@ -331,10 +331,8 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
     let artifacts = providers_remote::load_daemon_artifact_catalog(
         &args.artifact_dir,
         env!("CARGO_PKG_VERSION"),
-    );
-    if artifacts.is_empty() {
-        return Err(Error::RemoteDaemonArtifactUnavailable.into());
-    }
+    )
+    .require_artifacts()?;
     let consent = Arc::new(DeploymentConsentService::new(
         database,
         artifacts.clone(),
@@ -451,14 +449,8 @@ fn consent_service(
     let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let artifacts = match artifact_dir {
         Some(directory) => {
-            let artifacts = providers_remote::load_daemon_artifact_catalog(
-                &directory,
-                env!("CARGO_PKG_VERSION"),
-            );
-            if artifacts.is_empty() {
-                return Err(Error::RemoteDaemonArtifactUnavailable.into());
-            }
-            artifacts
+            providers_remote::load_daemon_artifact_catalog(&directory, env!("CARGO_PKG_VERSION"))
+                .require_artifacts()?
         }
         None => Vec::new(),
     };

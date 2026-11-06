@@ -1880,6 +1880,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "remote_clone" | "remote_clone_invalid_destination" => Ok(IpcErrorCode::RemoteClone),
         "account_registry" => Ok(IpcErrorCode::AccountRegistry),
         "remote_daemon_artifact_unavailable" => Ok(IpcErrorCode::RemoteDaemonArtifactUnavailable),
+        "remote_daemon_artifact_incompatible" => Ok(IpcErrorCode::RemoteDaemonArtifactIncompatible),
         "repo" => Ok(IpcErrorCode::Repo),
         "cli_output_closed" => Ok(IpcErrorCode::CliOutputClosed),
         "repository_not_found" => Ok(IpcErrorCode::RepositoryNotFound),

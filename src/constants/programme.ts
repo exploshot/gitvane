@@ -11,8 +11,6 @@ export const PROGRAMME_TAB = 'programme'
 export const PROGRAMME_SECTIONS = ['programme', 'dependencies'] as const
 export const PROGRAMME_COPY = {
   control: 'Programme approval',
-  programme: 'Programme',
-  selectProgramme: 'Select a programme',
   selectPr: 'Select a PR',
   listAction: 'Load programmes',
   loadAction: 'Load programme approval',

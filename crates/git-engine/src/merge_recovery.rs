@@ -53,6 +53,7 @@ pub fn resume_merge(
     repo_path: &str,
     expected: &MergeRecoveryToken,
     resolution_paths: &[String],
+    message: Option<&str>,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
@@ -63,7 +64,7 @@ pub fn resume_merge(
     }
     refuse_unrelated_staged(&repo, expected, resolution_paths)?;
     require_session(repo_path, expected)?;
-    let outcome = crate::continue_merge(repo_path, environment, policy)?;
+    let outcome = crate::continue_merge(repo_path, message, environment, policy)?;
     let after = open_repository(repo_path)?;
     require_completed(&after, expected)?;
     let commit = after.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?;

@@ -424,6 +424,7 @@ define_error_codes! {
     Error::RemoteClone { .. } => "remote_clone", Transport,
     Error::AccountRegistry { .. } => "account_registry", Refused,
     Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,
+    Error::RemoteDaemonArtifactIncompatible { .. } => "remote_daemon_artifact_incompatible", Transport,
     Error::Repo { .. } => "repo", Internal,
     Error::CliOutputClosed => "cli_output_closed", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,

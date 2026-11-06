@@ -7,3 +7,7 @@ export function prInboxAccountMessageKey(connectionId: string, bucket: PrInboxBu
 export function prInboxAccountFailureMessageKey(connectionId: string, bucket: PrInboxBucket | null): string {
   return JSON.stringify([connectionId, bucket, 'failed'])
 }
+
+export function prInboxAccountRateLimitMessageKey(connectionId: string): string {
+  return JSON.stringify([connectionId, 'rate-limited'])
+}

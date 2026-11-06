@@ -10,12 +10,13 @@ export interface PullRequestChipInput {
   available: number
   truncated: boolean
   incomplete: boolean
+  rateLimited: boolean
 }
 
-export function pullRequestChip({ loaded, available, truncated, incomplete }: PullRequestChipInput): SummaryChip {
+export function pullRequestChip({ loaded, available, truncated, incomplete, rateLimited }: PullRequestChipInput): SummaryChip {
   const hiddenByLimit = available > loaded
   const value = incomplete || available < loaded || (truncated && !hiddenByLimit) ? copy.unknown : String(available)
-  const detail = incomplete ? copy.partialCache : hiddenByLimit || truncated ? copy.newestOnly : copy.cached
+  const detail = rateLimited ? copy.rateLimited : incomplete ? copy.partialCache : hiddenByLimit || truncated ? copy.newestOnly : copy.cached
   return { value, detail }
 }
 

@@ -204,6 +204,9 @@ async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
         "PermitLocalCommand=no",
         "RemoteCommand=none",
         "ForkAfterAuthentication=no",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=3",
     ] {
         assert!(args.windows(2).any(|pair| pair == ["-o", option]), "{option}");
     }

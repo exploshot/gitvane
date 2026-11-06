@@ -153,6 +153,9 @@ async fn explicit_arguments_private_socket_and_owned_shutdown() {
         "ControlPath=none",
         "PermitLocalCommand=no",
         "StreamLocalBindUnlink=no",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=3",
     ] {
         assert!(args.windows(2).any(|pair| pair == ["-o", option]));
     }

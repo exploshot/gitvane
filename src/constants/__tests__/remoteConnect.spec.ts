@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, isBrowsableRemotePath, isRemotePort, isRemoteProtocolText,
   isRemoteRepositoryPath, isRemoteSshLabel, joinRemoteDirectoryChild, parentOfRemoteDirectoryPath,
-  REMOTE_CONNECT_DURATION_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PHASE_COPY,
-  remoteConnectFailureCleanupDetail, remoteConnectFailureDetails, remoteConnectFailureMessage, resolvedSshConfigHost,
+  REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY, REMOTE_CONNECT_DURATION_COPY, REMOTE_CONNECT_FAILURE_COPY,
+  REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PHASE_COPY, REMOTE_DAEMON_REBUILD_HINT, remoteConnectFailureCleanupDetail,
+  remoteConnectFailureDetails, remoteConnectFailureMessage, resolvedSshConfigHost,
   splitRemoteDirectoryPath,
 } from '@/constants/remoteConnect'
 import type { RemoteConnectFailure, SshConfigHost } from '@/types/generated/bindings'
@@ -250,5 +251,45 @@ describe('remoteConnectFailureDetails', () => {
   it('formats sub-second durations in milliseconds and longer ones in seconds', () => {
     expect(REMOTE_CONNECT_DURATION_COPY(250)).toBe('250 ms')
     expect(REMOTE_CONNECT_DURATION_COPY(30_017)).toBe('30 s')
+  })
+})
+
+// see NGG-2210
+describe('remote daemon artifact failure copy', () => {
+  const target = 'x86_64-unknown-linux-musl'
+  const failure = (overrides: Partial<RemoteConnectFailure>): RemoteConnectFailure => ({
+    schemaVersion: 3, code: 'artifactUnavailable', phase: null, exitCode: null,
+    cleanupCode: null, stagingPath: null, host: null, elapsedMs: null, budgetMs: null, ...overrides,
+  })
+
+  it('names the target and both protocols for a rejected stale bundle', () => {
+    const message = remoteConnectFailureDetails(failure({
+      code: 'artifactIncompatible', artifactTarget: target, serverVersion: 3, clientVersion: 5,
+    }))
+    expect(message).toBe(REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.protocolMismatch(target, 3, 5))
+    expect(message).toContain(target)
+    expect(message).toContain('protocol 3, expected 5')
+    expect(message.endsWith(REMOTE_DAEMON_REBUILD_HINT)).toBe(true)
+    expect(message).not.toContain('has no remote daemon binary')
+  })
+
+  it('names only the target when the bundle was rejected without a protocol mismatch', () => {
+    const message = remoteConnectFailureDetails(failure({ code: 'artifactIncompatible', artifactTarget: target }))
+    expect(message).toBe(REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.rejected(target))
+    expect(message).toContain(target)
+    expect(message).not.toContain('protocol')
+  })
+
+  it('keeps a missing bundle on its own copy', () => {
+    const missing = remoteConnectFailureDetails(failure({ code: 'artifactUnavailable' }))
+    expect(missing).toBe(REMOTE_CONNECT_FAILURE_COPY.artifactUnavailable)
+    expect(missing).toContain('has no remote daemon binary')
+    expect(REMOTE_CONNECT_FAILURE_COPY.artifactIncompatible).not.toBe(REMOTE_CONNECT_FAILURE_COPY.artifactUnavailable)
+    expect(REMOTE_CONNECT_FAILURE_COPY.artifactIncompatible).not.toContain('has no remote daemon binary')
+  })
+
+  it('falls back to the generic incompatible copy when the target is absent', () => {
+    expect(remoteConnectFailureDetails(failure({ code: 'artifactIncompatible' })))
+      .toBe(REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.generic)
   })
 })

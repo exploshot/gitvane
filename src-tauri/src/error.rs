@@ -321,6 +321,7 @@ pub enum IpcErrorCode {
     RemoteClone,
     RemoteConnect,
     RemoteDaemonArtifactUnavailable,
+    RemoteDaemonArtifactIncompatible,
     RemoteGrantRevoked,
     SshConfig,
     RemoteDirectory,
@@ -621,6 +622,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RemoteClone { .. } => RemoteClone,
     shared_errors::Error::AccountRegistry { .. } => AccountRegistry,
     shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable,
+    shared_errors::Error::RemoteDaemonArtifactIncompatible { .. } => RemoteDaemonArtifactIncompatible,
     shared_errors::Error::RemoteGrantRevoked => RemoteGrantRevoked,
     shared_errors::Error::Repo { .. } => Repo,
     shared_errors::Error::CliOutputClosed => CliOutputClosed,
@@ -781,7 +783,7 @@ pub struct IpcError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<IpcRefusal>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
+    pub remote_connect: Option<Box<shared_types::remote_connect::RemoteConnectFailure>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_clone: Option<shared_types::remote_clone::RemoteCloneFailure>,
     #[serde(skip)]

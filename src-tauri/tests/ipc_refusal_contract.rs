@@ -608,8 +608,11 @@ fn borrowed_errors_preserve_the_owned_wire_contract() {
 
 #[test]
 fn provider_rate_limit_status_error_maps_to_provider_ipc_error() {
-    let error =
-        Error::RateLimited { provider: "gitlab".to_owned(), detail: "rate limited".to_owned() };
+    let error = Error::RateLimited {
+        provider: "gitlab".to_owned(),
+        detail: "rate limited".to_owned(),
+        reset_at: None,
+    };
     let ipc = IpcError::from(&error);
     assert_eq!(ipc.code, IpcErrorCode::Provider);
     assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "provider");

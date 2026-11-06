@@ -787,3 +787,50 @@ fn diagnosed_failures_carry_host_elapsed_and_budget_through_every_wrapper() {
         assert_eq!(wire["schemaVersion"], REMOTE_CONNECT_FAILURE_SCHEMA_VERSION);
     }
 }
+
+#[test]
+fn incompatible_artifact_failure_names_the_target_and_protocol_mismatch() {
+    const TARGET: &str = "x86_64-unknown-linux-musl";
+    let found = REMOTE_PROTOCOL_VERSION - 1;
+    let with_mismatch = RemoteConnectFailure::from_error(&RemoteConnectError::Protocol(
+        shared_errors::Error::RemoteDaemonArtifactIncompatible {
+            target: TARGET.to_owned(),
+            protocol_mismatch: Some(shared_errors::DaemonArtifactProtocolMismatch {
+                found,
+                expected: REMOTE_PROTOCOL_VERSION,
+            }),
+        },
+    ));
+    assert_eq!(with_mismatch.code(), RemoteConnectFailureCode::ArtifactIncompatible);
+    assert_eq!(with_mismatch.artifact_target(), Some(TARGET));
+    assert_eq!(with_mismatch.server_version(), Some(found));
+    assert_eq!(with_mismatch.client_version(), Some(REMOTE_PROTOCOL_VERSION));
+    let value = serde_json::to_value(&with_mismatch).unwrap();
+    assert_eq!(value["code"], "artifactIncompatible");
+    assert_eq!(value["artifactTarget"], TARGET);
+    assert_eq!(value["serverVersion"], serde_json::json!(found));
+    assert_eq!(value["clientVersion"], serde_json::json!(REMOTE_PROTOCOL_VERSION));
+
+    let without_mismatch = RemoteConnectFailure::from_error(&RemoteConnectError::Protocol(
+        shared_errors::Error::RemoteDaemonArtifactIncompatible {
+            target: TARGET.to_owned(),
+            protocol_mismatch: None,
+        },
+    ));
+    assert_eq!(without_mismatch.code(), RemoteConnectFailureCode::ArtifactIncompatible);
+    assert_eq!(without_mismatch.artifact_target(), Some(TARGET));
+    assert_eq!(without_mismatch.server_version(), None);
+    assert_eq!(without_mismatch.client_version(), None);
+}
+
+#[test]
+fn missing_artifact_failure_stays_distinct_from_incompatible() {
+    let missing = RemoteConnectFailure::from_error(&RemoteConnectError::Protocol(
+        shared_errors::Error::RemoteDaemonArtifactUnavailable,
+    ));
+    assert_eq!(missing.code(), RemoteConnectFailureCode::ArtifactUnavailable);
+    assert_ne!(missing.code(), RemoteConnectFailureCode::ArtifactIncompatible);
+    assert_eq!(missing.artifact_target(), None);
+    let value = serde_json::to_value(&missing).unwrap();
+    assert!(value.get("artifactTarget").is_none());
+}

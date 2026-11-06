@@ -401,6 +401,7 @@ pub enum RemoteConnectFailureCode {
     InvalidSshPort,
     ArtifactRejected,
     ArtifactUnavailable,
+    ArtifactIncompatible,
     ResourceBundleUnavailable,
     ResourceBundleFailedVerification,
     PreparationFailed,
@@ -475,6 +476,9 @@ pub struct RemoteConnectFailure {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     client_version: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    artifact_target: Option<String>,
 }
 impl RemoteConnectFailure {
     pub fn from_error(error: &Error) -> Self {
@@ -512,6 +516,10 @@ impl RemoteConnectFailure {
             // see NGG-269
             Error::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {
                 (Code::ArtifactUnavailable, None)
+            }
+            // see NGG-2210
+            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible { .. }) => {
+                (Code::ArtifactIncompatible, None)
             }
             Error::Protocol(shared_errors::Error::RemoteProtocolVersionMismatch { .. }) => {
                 (Code::ProtocolVersionMismatch, None)
@@ -563,7 +571,18 @@ impl RemoteConnectFailure {
                 server_version,
                 client_version,
             }) => (Some(*server_version), Some(*client_version)),
+            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible {
+                protocol_mismatch: Some(mismatch),
+                ..
+            }) => (Some(mismatch.found), Some(mismatch.expected)),
             _ => (None, None),
+        };
+        let artifact_target = match error {
+            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible {
+                target,
+                ..
+            }) => Some(target.clone()),
+            _ => None,
         };
         Self {
             schema_version: REMOTE_CONNECT_FAILURE_SCHEMA_VERSION,
@@ -577,6 +596,7 @@ impl RemoteConnectFailure {
             budget_ms: None,
             server_version,
             client_version,
+            artifact_target,
         }
     }
     pub fn code(&self) -> RemoteConnectFailureCode {
@@ -608,6 +628,9 @@ impl RemoteConnectFailure {
     }
     pub fn client_version(&self) -> Option<u16> {
         self.client_version
+    }
+    pub fn artifact_target(&self) -> Option<&str> {
+        self.artifact_target.as_deref()
     }
 }
 

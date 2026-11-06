@@ -219,7 +219,7 @@ export const useMessagesStore = defineStore('messages', () => {
 
   function add(rawInput: MessageInput, options: {
     toast?: boolean; update?: boolean; renewExact?: boolean; replace?: boolean; continueExact?: boolean;
-    exhaustedTransient?: boolean
+    exhaustedTransient?: boolean; stable?: boolean
   } = {}): number {
     const input = rawInput.detail === rawInput.text ? { ...rawInput, detail: undefined } : rawInput
     if (isNonFailureOperation(input.failure)
@@ -235,19 +235,21 @@ export const useMessagesStore = defineStore('messages', () => {
           || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
         : item.ownerKey === input.key))
         && timestamp >= item.timestamp
-        && (coded || options.continueExact
+        && (coded || options.continueExact || options.stable
         || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
         && item.severity === input.severity
         && item.source === input.source
-        && (options.replace || coded || item.text === input.text)
-        && (options.update || options.renewExact || options.replace || options.continueExact
+        && (options.replace || options.stable || coded || item.text === input.text)
+        && (options.update || options.renewExact || options.replace || options.continueExact || options.stable
           ? sameOperationAction(item.action, input.action)
           : sameMessageAction(item.action, input.action))
     })
     if (previous !== undefined) {
-      previous.count += 1
+      if (options.stable !== true) {
+        previous.count += 1
+        previous.read = false
+      }
       previous.timestamp = timestamp
-      previous.read = false
       previous.text = input.text
       previous.detail = input.detail
       previous.failure = input.failure
@@ -256,7 +258,10 @@ export const useMessagesStore = defineStore('messages', () => {
       previous.owners = withOwner(previous.owners, input, identity, timestamp)
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]
-      if (options.toast !== false) {
+      if (options.stable === true) {
+        const shown = toasts.items.find(entry => entry.key === previous.key)
+        if (shown !== undefined) toasts.update({ ...shown, message: input.text, details: input.detail })
+      } else if (options.toast !== false) {
         const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
           message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: previous.action,
           journaled: true }

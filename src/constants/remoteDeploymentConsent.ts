@@ -1,5 +1,5 @@
 import type { IpcError, RemoteDeploymentTarget } from '@/types/generated/bindings'
-import { remoteConnectFailureMessage } from '@/constants/remoteConnect'
+import { remoteConnectFailurePrimaryMessage } from '@/constants/remoteConnect'
 import { pluralize, pluralNoun } from '@/utils/pluralize'
 
 // see NGG-277: mirrors crates/shared-types/src/remote_consent.rs
@@ -119,7 +119,7 @@ export function remoteConsentPrepareErrorMessage(error: IpcError): string {
     if (failure.phase === 'capability' && failure.code === 'unsupportedHost') {
       return REMOTE_CONSENT_COPY.unexpectedCapabilityOutput
     }
-    return remoteConnectFailureMessage(failure.code)
+    return remoteConnectFailurePrimaryMessage(failure)
   }
   return error.message
 }

@@ -1983,6 +1983,7 @@ impl RunServices {
                 | RunFailure::RunnerHostRejected { .. }
                 | RunFailure::RunnerExitCode { .. }
                 | RunFailure::RunnerFailed
+                | RunFailure::OutputInvalid { .. }
                 | RunFailure::EgressSocketStalled
                 | RunFailure::OutputInvalid { .. }
                 | RunFailure::InboxProtocolRejected),

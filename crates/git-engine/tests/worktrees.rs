@@ -60,6 +60,30 @@ fn guest_setup_merge_rejects_entry_added_before_delete_walk() {
     assert!(error.to_string().contains(&unexpected.display().to_string()));
     assert!(unexpected.is_file());
     assert!(stage.is_dir());
+    let building = stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING);
+    assert!(building.is_file());
+    std::fs::remove_file(&unexpected).expect("remove early entry");
+    let error = git_engine::staged_directory_removal::remove_staged_directory_tree_no_follow_with(
+        &stage,
+        (metadata.dev(), metadata.ino()),
+        |path| {
+            if path == building {
+                std::fs::write(&unexpected, b"retained")?;
+            }
+            Ok(())
+        },
+    )
+    .expect_err("late entry must retain the recovery marker");
+    assert!(error.to_string().contains(&unexpected.display().to_string()));
+    assert!(building.is_file());
+    assert_eq!(std::fs::read(&unexpected).expect("late entry retained"), b"retained");
+    std::fs::remove_file(&unexpected).expect("remove late entry");
+    git_engine::staged_directory_removal::remove_staged_directory_tree_no_follow(
+        &stage,
+        (metadata.dev(), metadata.ino()),
+    )
+    .expect("retry stage removal");
+    assert!(!stage.exists());
 }
 
 #[cfg(unix)]
@@ -91,6 +115,13 @@ fn guest_setup_merge_rejects_nested_entry_vanishing_before_unlink() {
     .expect_err("vanished nested entry must stop recovery");
     assert!(error.to_string().contains(&nested.display().to_string()));
     assert!(stage.is_dir());
+    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING).is_file());
+    git_engine::staged_directory_removal::remove_staged_directory_tree_no_follow(
+        &stage,
+        (metadata.dev(), metadata.ino()),
+    )
+    .expect("retry after vanished entry");
+    assert!(!stage.exists());
 }
 
 #[path = "../src/staged_admin_removal.rs"]

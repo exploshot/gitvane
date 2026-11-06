@@ -144,7 +144,10 @@ async fn generated_review_prompt_passes_agent_run_input_validation() {
     let requests = fake.requests.lock().expect("requests");
     assert_eq!(requests.len(), 1);
     requests[0].input.validate().expect("review input validation");
-    let diff = requests[0].input.instructions().as_str().lines().last().expect("prompt diff");
+    let instructions = requests[0].input.instructions().as_str();
+    assert!(instructions.contains("base-tail"));
+    assert!(instructions.contains("head-tail"));
+    let diff = instructions.lines().last().expect("prompt diff");
     let files: Vec<serde_json::Value> = serde_json::from_str(diff).expect("structured prompt diff");
     assert_eq!(files.len(), 1);
     let lines = files[0]["lines"].as_array().expect("diff lines");

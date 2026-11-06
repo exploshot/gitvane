@@ -71,6 +71,8 @@ mod remote_deployment_consent;
 mod sql_agent_bus;
 #[path = "../sql_agent_egress_host_approvals.rs"]
 mod sql_agent_egress_host_approvals;
+#[path = "../sql_agent_retention_sweep.rs"]
+mod sql_agent_retention_sweep;
 #[path = "../sql_agent_runs.rs"]
 mod sql_agent_runs;
 #[path = "../sql_backup.rs"]

@@ -14,12 +14,15 @@ import { useMessagesStore } from '@/stores/messages'
 import { GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import { graphData } from '@/tests/support/graphData'
-import type { CommitNode } from '@/types/generated/bindings'
+import type { CommitNode, WorktreeViewState } from '@/types/generated/bindings'
 
 const OFFSET_PX = 11
 const VISIBLE_HEIGHT_PX = 280
 const RELOAD_CYCLES = 3
 const REVEAL_REPOSITORY_KEY = '/reveal-repo'
+const SAVED_REPOSITORY_PATH = '/saved-repo'
+const INDEX_SNAPSHOT = 'saved-commit-index'
+const OUT_OF_WINDOW_POSITION = 5000
 
 function commit(index: number): CommitNode {
   return {
@@ -88,10 +91,58 @@ function mountRevealedList() {
   return { base, wrapper, add: vi.spyOn(messages, 'add') }
 }
 
+function savedView(sha: string): WorktreeViewState {
+  return {
+    worktreePath: SAVED_REPOSITORY_PATH, surface: 'history', search: '', explorerQuery: '', graphReveal: null,
+    selectedSha: sha, workingPath: null, workingRowKey: null, workingComparison: 'workdirToIndex', inspection: null,
+    graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0, explorerSections: {},
+    layout: { explorerWidth: 220, inspectorWidth: 360, diffHeight: 360, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+  }
+}
+
+function restoreSavedCommit(saved: CommitNode, position: number | null) {
+  vi.spyOn(commands, 'getWorktreeViewState').mockResolvedValue({ status: 'ok', data: { state: savedView(saved.sha), recovery: null } })
+  vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
+    status: 'ok', data: { snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: OUT_OF_WINDOW_POSITION + 1, totalCount: OUT_OF_WINDOW_POSITION + 1, isComplete: true },
+  })
+  vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: position })
+  const range = vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, { snapshot, start }) => ({
+    status: 'ok', data: { snapshot, start, nodes: [saved], layout: [], indexedCount: OUT_OF_WINDOW_POSITION + 1, isComplete: true, layoutPending: false },
+  }))
+  const state = mountState()
+  const selectCommit = vi.spyOn(state.base.repository, 'selectCommit').mockResolvedValue()
+  state.base.repository.$patch({
+    repoPath: SAVED_REPOSITORY_PATH, loadState: 'ready', worktreeLoadState: 'ready', commitGraph: [commit(1), commit(2)],
+  })
+  return { ...state, selectCommit, range }
+}
+
 describe('useRepositoryViewState', () => {
+  it('resolves a saved comparison commit outside the loaded window through the index and selects it (NGG-2213)', async () => {
+    const saved = commit(OUT_OF_WINDOW_POSITION)
+    const state = restoreSavedCommit(saved, OUT_OF_WINDOW_POSITION)
+    await vi.waitFor(() => expect(state.selectCommit).toHaveBeenCalledWith(saved.sha, expect.anything()))
+    expect(state.range).toHaveBeenCalledTimes(1)
+    expect(state.base.repository.indexedCommits.map(node => node.sha)).toEqual([saved.sha])
+    expect(state.base.graphReveal.value).toEqual({ kind: 'commit', sha: saved.sha })
+    expect(state.persistence.viewPersistence.notice.value).toBeNull()
+    state.wrapper.unmount()
+  })
+
+  it('reports a saved commit that no longer exists as one message and selects nothing (NGG-2213)', async () => {
+    const saved = commit(OUT_OF_WINDOW_POSITION)
+    const state = restoreSavedCommit(saved, null)
+    await vi.waitFor(() => expect(state.persistence.viewPersistence.notice.value).toBe(VIEW_STATE_COPY.commitUnavailable(saved.sha)))
+    expect(state.selectCommit).not.toHaveBeenCalled()
+    expect(state.range).not.toHaveBeenCalled()
+    expect(state.base.repository.selectedSha).toBeNull()
+    expect(state.base.repository.indexedCommits).toHaveLength(0)
+    state.wrapper.unmount()
+  })
+
   it('dismisses a saved-view notice after switching tabs or repository surfaces', async () => {
     const state = mountState()
-    const notice = VIEW_STATE_COPY.commitNotLoaded(commit(2).sha)
+    const notice = VIEW_STATE_COPY.commitUnavailable(commit(2).sha)
     const toasts = useToastStore(state.pinia)
     state.persistence.viewPersistence.notice.value = notice
     await nextTick()

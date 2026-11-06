@@ -23,7 +23,6 @@ use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
-#[cfg(target_os = "macos")]
 const STAT_BLOCK_BYTES: u64 = 512;
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
@@ -588,6 +587,9 @@ fn initialize(
 }
 
 pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+    if file.metadata().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?.len() != 0 {
+        return Err(refused(stage, MicroVmRefusal::DiskLimit));
+    }
     #[cfg(target_os = "macos")]
     {
         let length =
@@ -600,20 +602,35 @@ pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> 
             return Err(refused(stage, MicroVmRefusal::DiskLimit));
         }
         file.set_len(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
-        let allocated = file
-            .metadata()
-            .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?
-            .blocks()
-            .checked_mul(STAT_BLOCK_BYTES)
-            .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))?;
-        if allocated < bytes {
-            return Err(refused(stage, MicroVmRefusal::DiskLimit));
-        }
     }
     #[cfg(not(target_os = "macos"))]
-    fallocate(file, FallocateFlags::empty(), 0, bytes)
-        .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    {
+        fallocate(file, FallocateFlags::empty(), 0, bytes)
+            .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        if allocated_scratch_bytes(file, stage)? < bytes {
+            let zeroes = [0_u8; HASH_BUFFER_BYTES];
+            let mut offset = 0;
+            while offset < bytes {
+                let length = (bytes - offset).min(HASH_BUFFER_BYTES as u64) as usize;
+                file.write_all_at(&zeroes[..length], offset)
+                    .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+                offset += length as u64;
+            }
+            file.sync_all().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        }
+    }
+    if allocated_scratch_bytes(file, stage)? < bytes {
+        return Err(refused(stage, MicroVmRefusal::DiskLimit));
+    }
     Ok(())
+}
+
+fn allocated_scratch_bytes(file: &File, stage: MicroVmStage) -> Result<u64> {
+    file.metadata()
+        .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?
+        .blocks()
+        .checked_mul(STAT_BLOCK_BYTES)
+        .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))
 }
 
 fn discard_directory(

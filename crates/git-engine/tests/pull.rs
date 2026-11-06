@@ -1357,7 +1357,7 @@ fn caller_pull_remote_name_rejects_oversized_config_output() {
 
 fn branch_reflog_messages(fixture: &BareRemoteFixture) -> Vec<String> {
     let reflog = fixture.local.reflog(MAIN_REF).unwrap();
-    reflog.iter().map(|entry| entry.message().unwrap().to_owned()).collect()
+    reflog.iter().map(|entry| entry.message().unwrap().unwrap().to_owned()).collect()
 }
 
 fn assert_no_ticket_ids(messages: &[String]) {

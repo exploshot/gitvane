@@ -1828,7 +1828,10 @@ fn staged_unrelated_file_blocks_a_conflicting_merge_but_unstaged_does_not() {
 
 fn reflog_messages(repository: &Repository, reference: &str) -> Vec<String> {
     let reflog = repository.reflog(reference).expect("reflog");
-    reflog.iter().map(|entry| entry.message().expect("message").to_owned()).collect()
+    reflog
+        .iter()
+        .map(|entry| entry.message().expect("message").expect("utf8 message").to_owned())
+        .collect()
 }
 
 #[test]

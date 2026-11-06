@@ -5432,7 +5432,9 @@ impl RunServices {
         }
         let owner = self.store.get_flow_execution_for_run(current.run.run_id.to_hex()).await?;
         if owner.as_ref().is_none_or(|owner| owner.id != parent.id) {
-            return Err(run_error(AgentRunError::InvalidRequest));
+            return Err(run_error(AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::RunRequestMismatch,
+            }));
         }
         let result = self.terminal_transition(&current, RunTransition::ParentFlowEnded).await;
         drop(live);

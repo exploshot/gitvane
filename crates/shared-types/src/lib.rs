@@ -185,9 +185,11 @@ pub use team_membership::{
 };
 pub mod recovery;
 
+pub mod repository_command_options;
 pub mod repository_configuration;
 pub mod repository_settings;
 
+pub use repository_command_options::RepositoryCommandOptions;
 pub use repository_settings::RepositorySettings;
 
 pub use repository_configuration::{

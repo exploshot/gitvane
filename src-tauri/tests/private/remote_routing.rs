@@ -2373,6 +2373,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_clone_invalid_destination", IpcErrorCode::RemoteClone),
         ("account_registry", IpcErrorCode::AccountRegistry),
         ("remote_daemon_artifact_unavailable", IpcErrorCode::RemoteDaemonArtifactUnavailable),
+        ("remote_daemon_artifact_incompatible", IpcErrorCode::RemoteDaemonArtifactIncompatible),
         ("repo", IpcErrorCode::Repo),
         ("repository_not_found", IpcErrorCode::RepositoryNotFound),
         ("merge_cleanup_validation", IpcErrorCode::MergeCleanupValidation),

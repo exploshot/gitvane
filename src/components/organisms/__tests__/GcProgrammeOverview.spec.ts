@@ -41,7 +41,7 @@ describe('GcProgrammeOverview', () => {
 
   it('filters only the work queue by key, title, repository and group', async () => {
     const analysis = programmeAnalysis()
-    analysis.snapshot.prs.push(programmePr({ id: 'other-pr', key: 'acme/web#2', title: 'Renderer', repositoryId: 'web-repo', groupId: 'web-group', source: { kind: 'provider', identity: { providerAccountId: 'account-1', repositoryRemoteId: 'remote-1', remotePullRequestId: '2' } } }))
+    analysis.snapshot.prs.push(programmePr({ id: 'other-pr', key: 'acme/web#2', title: 'Renderer', repositoryId: 'web-repo', repository: { owner: 'acme', name: 'web', localPath: null }, groupId: 'web-group', source: { kind: 'provider', identity: { providerAccountId: 'account-1', repositoryRemoteId: 'remote-1', remotePullRequestId: '2' } } }))
     analysis.snapshot.groups.push({ id: 'web-group', programmeId: 'programme-1', label: 'Interface', order: 1 })
     analysis.board[0]!.prIds.push('other-pr')
     const wrapper = mount(GcProgrammeOverview, { global: { plugins: [createPinia()] }, props: { analysis } })

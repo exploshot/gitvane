@@ -21,6 +21,11 @@ const CALLER_PULL_REBASE_CASE: &str = "GITVANE_CALLER_PULL_REBASE_CASE";
 const CALLER_PULL_UPSTREAM_CASE: &str = "GITVANE_CALLER_PULL_UPSTREAM_CASE";
 const CALLER_PULL_REMOTE_CONFIG: &str = "branch.main.remote";
 const PULL_CONFIG_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
+const FAST_FORWARD_REFLOG: &str = "pull: Fast-forward";
+const PULL_REBASE_FINISH_REFLOG_PREFIX: &str = "pull --rebase (finish)";
+const TICKET_ID_MARKER: &str = "NGG-";
+const UNTRACKED_FILE: &str = "untracked-note.txt";
+const UNTRACKED_CONTENT: &str = "untracked\n";
 
 #[test]
 fn caller_pull_upstream_and_refspec_match_stock_git() {
@@ -1348,4 +1353,59 @@ fn caller_pull_remote_name_rejects_oversized_config_output() {
             limit: PULL_CONFIG_OUTPUT_LIMIT_BYTES,
         }
     ));
+}
+
+fn branch_reflog_messages(fixture: &BareRemoteFixture) -> Vec<String> {
+    let reflog = fixture.local.reflog(MAIN_REF).unwrap();
+    reflog.iter().map(|entry| entry.message().unwrap().unwrap().to_owned()).collect()
+}
+
+fn assert_no_ticket_ids(messages: &[String]) {
+    assert!(!messages.is_empty());
+    assert!(messages.iter().all(|message| !message.contains(TICKET_ID_MARKER)), "{messages:?}");
+}
+
+#[test]
+fn clean_fast_forward_pull_writes_git_compatible_reflog_message() {
+    let fixture = BareRemoteFixture::new("pull-reflog-fast-forward");
+    let entries_before = branch_reflog_messages(&fixture).len();
+    fixture.advance_remote();
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages.len() > entries_before);
+    assert_eq!(messages[0], FAST_FORWARD_REFLOG);
+    assert_no_ticket_ids(&messages);
+}
+
+#[test]
+fn dirty_fast_forward_pull_writes_git_compatible_reflog_message() {
+    let fixture = BareRemoteFixture::new("pull-reflog-dirty-fast-forward");
+    let entries_before = branch_reflog_messages(&fixture).len();
+    write_file(fixture.local.workdir().unwrap(), UNTRACKED_FILE, UNTRACKED_CONTENT);
+    fixture.advance_remote();
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages.len() > entries_before);
+    assert_eq!(messages[0], FAST_FORWARD_REFLOG);
+    assert_no_ticket_ids(&messages);
+}
+
+#[test]
+fn rebase_pull_writes_git_style_pull_rebase_finish_reflog_message() {
+    let fixture = BareRemoteFixture::new("pull-reflog-rebase");
+    configure_committer(&fixture.local);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    write_file(fixture.local.workdir().unwrap(), "local.txt", "local\n");
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new("local.txt")).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, "local", Some(before));
+    let entries_before = branch_reflog_messages(&fixture).len();
+    fixture.advance_remote();
+    assert_eq!(pull(&fixture, PullPolicy::Rebase).status, PullStatus::Rebased);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages.len() > entries_before);
+    assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
+    assert_no_ticket_ids(&messages);
 }

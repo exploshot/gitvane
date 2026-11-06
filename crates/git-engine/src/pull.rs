@@ -9,7 +9,7 @@ use crate::{
     credentials::CredentialSource,
     git_environment::configured_pull_value,
     merge::{abort_merge, fast_forward_merge, start_merge},
-    native_rebase::{abort_native_rebase, run_native_rebase, run_native_rebase_autostash},
+    native_rebase::{abort_native_rebase, run_native_pull_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
@@ -417,11 +417,11 @@ fn pull_branch_with_conflict_policy(
         };
         return Ok(outcome);
     }
-    let rebase = if has_local_changes { run_native_rebase_autostash } else { run_native_rebase };
-    let execution = match rebase(
+    let execution = match run_native_pull_rebase(
         repo_path,
         &target.id().to_string(),
         &previous.to_string(),
+        has_local_changes,
         environment,
         policy,
     ) {

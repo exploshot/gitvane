@@ -5,6 +5,7 @@ export const TRANSIENT_ERROR_CODE = {
   repositoryScopeBusy: 'repository_scope_busy',
   schedulerSaturated: 'scheduler_saturated',
   credentialStorePending: 'credential_store_pending',
+  credentialStoreBusy: 'credential_store_busy',
   providerLeaseBusy: 'worktree_occupied_by_agent',
   jobCancelled: 'job_cancelled',
   jobSuperseded: 'job_superseded',
@@ -37,6 +38,7 @@ export const TRANSIENT_BUSY_CODES: ReadonlySet<string> = new Set([
   'worktree_locked_by_agent',
   'provider_account_in_use',
   TRANSIENT_ERROR_CODE.schedulerSaturated,
+  TRANSIENT_ERROR_CODE.credentialStoreBusy,
   'review_precompute_capacity_busy',
   'store_busy',
   'remote_request_capacity_busy',
@@ -80,6 +82,10 @@ export function isRetryableTransient(reason: unknown): boolean {
 
 export function isCredentialPending(reason: unknown): boolean {
   return codeOf(reason) === TRANSIENT_ERROR_CODE.credentialStorePending
+}
+
+export function isCredentialBusy(reason: unknown): boolean {
+  return codeOf(reason) === TRANSIENT_ERROR_CODE.credentialStoreBusy
 }
 
 export function isSchedulerSaturated(reason: unknown): boolean {

@@ -55,7 +55,7 @@ pub fn record_authorized_repository(
     };
     let value = encode_grant(&grant)?;
     let identity = identity.to_owned();
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         write_transaction(
             connection,
             VALIDATION_OPERATION,
@@ -112,7 +112,7 @@ pub fn rekey_authorized_repository(
     let recorded_identity = recorded_identity.to_owned();
     let identity = identity.to_owned();
     let canonical_path = canonical_path.to_owned();
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         write_transaction(
             connection,
             VALIDATION_OPERATION,
@@ -187,7 +187,7 @@ pub fn load_authorized_repositories(
     store: &SqlStore,
     grantee: DurableGrantee,
 ) -> Result<AuthorizedRepositoryLoad> {
-    store.call_blocking(move |connection| {
+    store.read_blocking(move |connection| {
         let rows = durable_records::security_list(
             connection,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
@@ -214,7 +214,7 @@ pub fn remove_authorized_repository(
 ) -> Result<bool> {
     validate_identity(identity)?;
     let identity = identity.to_owned();
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         durable_records::security_remove(
             connection,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,

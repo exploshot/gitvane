@@ -23,8 +23,8 @@ use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
-const SCRATCH_ALLOCATION_BUFFER_BYTES: usize = 64 * 1024;
 const STAT_BLOCK_BYTES: u64 = 512;
+const ALLOCATION_BUFFER_BYTES: usize = 64 * 1024;
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
@@ -605,32 +605,7 @@ fn allocate_scratch_with(
         return Err(insufficient());
     }
     reserve(file, bytes, stage)?;
-    file.sync_all().map_err(|_| insufficient())?;
-    if scratch_is_allocated(file, bytes, stage)? {
-        return Ok(());
-    }
-    let zeroes = [0_u8; SCRATCH_ALLOCATION_BUFFER_BYTES];
-    let mut offset = 0;
-    while offset < bytes {
-        let count = (bytes - offset).min(zeroes.len() as u64) as usize;
-        file.write_all_at(&zeroes[..count], offset).map_err(|_| insufficient())?;
-        offset += count as u64;
-    }
-    file.sync_all().map_err(|_| insufficient())?;
-    if !scratch_is_allocated(file, bytes, stage)? {
-        return Err(insufficient());
-    }
-    Ok(())
-}
-
-fn scratch_is_allocated(file: &File, bytes: u64, stage: MicroVmStage) -> Result<bool> {
-    let insufficient = || refused(stage, MicroVmRefusal::DiskLimit);
-    let metadata = file.metadata().map_err(|_| insufficient())?;
-    if metadata.len() != bytes {
-        return Err(insufficient());
-    }
-    let allocated = metadata.blocks().checked_mul(STAT_BLOCK_BYTES).ok_or_else(insufficient)?;
-    Ok(allocated >= bytes)
+    ensure_scratch_allocation(file, bytes, stage)
 }
 
 #[cfg(feature = "test-support")]
@@ -661,6 +636,49 @@ fn reserve_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
     fallocate(file, FallocateFlags::empty(), 0, bytes)
         .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
     Ok(())
+}
+
+fn scratch_allocation_complete(file: &File, bytes: u64, stage: MicroVmStage) -> Result<bool> {
+    let metadata = file.metadata().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    if metadata.len() != bytes {
+        return Err(refused(stage, MicroVmRefusal::DiskLimit));
+    }
+    let allocated = metadata
+        .blocks()
+        .checked_mul(STAT_BLOCK_BYTES)
+        .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))?;
+    Ok(allocated >= bytes)
+}
+
+fn ensure_scratch_allocation(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+    file.sync_all().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    if scratch_allocation_complete(file, bytes, stage)? {
+        return Ok(());
+    }
+    let mut buffer = [0_u8; ALLOCATION_BUFFER_BYTES];
+    let mut offset = 0;
+    while offset < bytes {
+        let count = (bytes - offset).min(buffer.len() as u64) as usize;
+        file.read_exact_at(&mut buffer[..count], offset)
+            .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        file.write_all_at(&buffer[..count], offset)
+            .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        offset += count as u64;
+    }
+    file.sync_all().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    if !scratch_allocation_complete(file, bytes, stage)? {
+        return Err(refused(stage, MicroVmRefusal::DiskLimit));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub fn ensure_scratch_allocation_for_test(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+) -> Result<()> {
+    ensure_scratch_allocation(file, bytes, stage)
 }
 
 fn discard_directory(

@@ -19,12 +19,10 @@ const WAIT_MARGIN: Duration = Duration::from_millis(500);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 static RETRY_TESTS: Mutex<()> = Mutex::new(());
 
-fn prompt_pending(result: shared_errors::Result<Option<Vec<u8>>>) {
+fn slow(result: shared_errors::Result<Option<Vec<u8>>>) {
     assert!(matches!(
         result,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending,
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
 }
 
@@ -54,7 +52,7 @@ fn retry_replaces_a_timed_out_pending_call() {
     let _serial = RETRY_TESTS.lock().unwrap();
     let (release, held) = mpsc::channel::<()>();
     let started = Instant::now();
-    prompt_pending(read_with(SERVICE, RETRY_ACCOUNT, move || {
+    slow(read_with(SERVICE, RETRY_ACCOUNT, move || {
         held.recv().expect("release first read");
         Ok(Some(vec![1]))
     }));
@@ -70,7 +68,7 @@ fn retry_replaces_a_timed_out_pending_call() {
 fn late_success_is_cached_and_served_once() {
     let _serial = RETRY_TESTS.lock().unwrap();
     let (release, held) = mpsc::channel::<()>();
-    prompt_pending(read_with(SERVICE, LATE_ACCOUNT, move || {
+    slow(read_with(SERVICE, LATE_ACCOUNT, move || {
         held.recv().expect("release late read");
         Ok(Some(vec![3]))
     }));
@@ -92,7 +90,7 @@ fn late_success_is_cached_and_served_once() {
 fn stale_generation_cannot_clear_or_cache_over_the_new_gate() {
     let _serial = RETRY_TESTS.lock().unwrap();
     let (release_old, held_old) = mpsc::channel::<()>();
-    prompt_pending(read_with(SERVICE, STALE_ACCOUNT, move || {
+    slow(read_with(SERVICE, STALE_ACCOUNT, move || {
         held_old.recv().expect("release old read");
         Ok(Some(vec![1]))
     }));
@@ -111,7 +109,7 @@ fn stale_generation_cannot_clear_or_cache_over_the_new_gate() {
     std::thread::sleep(WAIT_MARGIN);
     let old_calls = Arc::new(AtomicUsize::new(0));
     let old_calls_for_read = Arc::clone(&old_calls);
-    prompt_pending(read_with(SERVICE, STALE_ACCOUNT, move || {
+    slow(read_with(SERVICE, STALE_ACCOUNT, move || {
         old_calls_for_read.fetch_add(1, Ordering::Relaxed);
         Ok(Some(vec![9]))
     }));
@@ -140,20 +138,20 @@ fn repeated_retry_does_not_spawn_unbounded_keyring_workers() {
     let _serial = RETRY_TESTS.lock().unwrap();
     const BOUNDED_ACCOUNT: &str = "bounded-account";
     let (release_old, held_old) = mpsc::channel::<()>();
-    prompt_pending(read_with(SERVICE, BOUNDED_ACCOUNT, move || {
+    slow(read_with(SERVICE, BOUNDED_ACCOUNT, move || {
         held_old.recv().expect("release old worker");
         Ok(Some(vec![1]))
     }));
     retry_all().expect("retry old worker");
     let (release_new, held_new) = mpsc::channel::<()>();
-    prompt_pending(read_with(SERVICE, BOUNDED_ACCOUNT, move || {
+    slow(read_with(SERVICE, BOUNDED_ACCOUNT, move || {
         held_new.recv().expect("release new worker");
         Ok(Some(vec![2]))
     }));
     retry_all().expect("retry new worker");
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_for_read = Arc::clone(&calls);
-    prompt_pending(read_with(SERVICE, BOUNDED_ACCOUNT, move || {
+    slow(read_with(SERVICE, BOUNDED_ACCOUNT, move || {
         calls_for_read.fetch_add(1, Ordering::Relaxed);
         Ok(Some(vec![3]))
     }));
@@ -338,9 +336,7 @@ fn timed_out_mutation_keeps_revision_unavailable_until_worker_finishes() {
     let held_guard = Arc::downgrade(&guard);
     assert!(matches!(
         write_guarded_with(SERVICE, ACCOUNT, &[1], keychain.clone(), guard),
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
     entered.recv_timeout(WAIT_MARGIN).expect("mutation entered");
     assert!(held_guard.upgrade().is_some());
@@ -419,4 +415,46 @@ fn jira_peer_mutations_change_revision_without_keychain_reads() {
     assert!(primary.mutation_revision(&connection).expect("deleted revision") > saved);
     assert_eq!(keychain.reads.load(Ordering::SeqCst), 1);
     assert_eq!(keychain.mutations.load(Ordering::SeqCst), 2);
+}
+
+const SLOW_KEYCHAIN_ACCOUNT: &str = "slow-keychain-account";
+const SLOW_NO_COOLDOWN_ACCOUNT: &str = "slow-no-cooldown-account";
+const PROMPT_REQUIRED_ACCOUNT: &str = "prompt-required-account";
+const PROMPT_REQUIRED_MESSAGE: &str = "user interaction is required";
+const SLOW_READ_LATENCY: Duration = CREDENTIAL_STORE_DEADLINE.saturating_add(WAIT_MARGIN);
+const SLOW_READ_SETTLE: Duration = Duration::from_millis(1_000);
+
+#[test]
+fn keyring_call_slower_than_the_deadline_is_slow_not_a_prompt() {
+    let _serial = RETRY_TESTS.lock().unwrap();
+    let started = Instant::now();
+    let reason = reason_of(read_with(SERVICE, SLOW_KEYCHAIN_ACCOUNT, || {
+        std::thread::sleep(SLOW_READ_LATENCY);
+        Ok(Some(vec![7]))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::Slow);
+    assert_ne!(reason, CredentialStoreUnavailableReason::PromptPending);
+    assert!(started.elapsed() < SLOW_READ_LATENCY);
+}
+
+#[test]
+fn slow_keyring_call_opens_no_cooldown_window() {
+    let _serial = RETRY_TESTS.lock().unwrap();
+    slow(read_with(SERVICE, SLOW_NO_COOLDOWN_ACCOUNT, || {
+        std::thread::sleep(SLOW_READ_LATENCY);
+        Ok(Some(vec![7]))
+    }));
+    std::thread::sleep(SLOW_READ_SETTLE);
+    let retried = read_with(SERVICE, SLOW_NO_COOLDOWN_ACCOUNT, || Ok(Some(vec![8])))
+        .expect("retry after a slow read is not refused");
+    assert_eq!(retried, Some(vec![8]));
+}
+
+#[test]
+fn platform_interaction_error_is_still_a_prompt() {
+    let failure = std::io::Error::other(PROMPT_REQUIRED_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, PROMPT_REQUIRED_ACCOUNT, move || {
+        Err(keyring::Error::PlatformFailure(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::PromptPending);
 }

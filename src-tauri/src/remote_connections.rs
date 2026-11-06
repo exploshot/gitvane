@@ -1683,6 +1683,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_limit_attempts_exhausted" => Ok(IpcErrorCode::AgentRunLimitAttemptsExhausted),
         "agent_run_pool_cooling" => Ok(IpcErrorCode::AgentRunPoolCooling),
         "agent_run_pool_no_accounts" => Ok(IpcErrorCode::AgentRunPoolNoAccounts),
+        "agent_run_pool_binding_cap_exceeded" => Ok(IpcErrorCode::AgentRunPoolBindingCapExceeded),
         "agent_run_isolation_unavailable" => Ok(IpcErrorCode::AgentRunIsolationUnavailable),
         "agent_run_filtered_worktree_unavailable" => {
             Ok(IpcErrorCode::AgentRunFilteredWorktreeUnavailable)
@@ -1942,6 +1943,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "job_not_found" => Ok(IpcErrorCode::JobNotFound),
         "process_state_unavailable" => Ok(IpcErrorCode::Refused),
         "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
+        "job_queue_deadline_exceeded" => Ok(IpcErrorCode::JobQueueDeadlineExceeded),
+        "job_run_deadline_exceeded" => Ok(IpcErrorCode::JobRunDeadlineExceeded),
         "review_precompute_failed" => Ok(IpcErrorCode::ReviewPrecomputeFailed),
         "history_pin_retirement_overflow" => Ok(IpcErrorCode::HistoryPinRetirementOverflow),
         "remote_request_capacity_busy" => Ok(IpcErrorCode::RemoteRequestCapacityBusy),

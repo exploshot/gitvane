@@ -987,7 +987,12 @@ pub async fn add_detached_worktree(
     run_repository_mutation(
         route(&window, &remote, &windows),
         repo_path,
-        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid },
+        MutationOperation::AddDetachedWorktree {
+            name,
+            worktree_path,
+            commit_oid,
+            placement: WorktreePlacement::UserChosenPath,
+        },
         None,
     )
     .await?

@@ -77,7 +77,7 @@ fn stale_programme_revision_keeps_a_typed_conflict_code() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 32;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 33;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 const MERGE_CLEANUP_PATH: &str = "/fixture/merge-cleanup-journal.json";
@@ -192,6 +192,7 @@ fn credential_store_unavailable_preserves_its_reason_in_the_ipc_code() {
             shared_errors::CredentialStoreUnavailableReason::PromptPending,
             IpcErrorCode::CredentialStorePending,
         ),
+        (shared_errors::CredentialStoreUnavailableReason::Slow, IpcErrorCode::CredentialStoreBusy),
         (
             shared_errors::CredentialStoreUnavailableReason::Locked,
             IpcErrorCode::CredentialStoreLocked,
@@ -293,6 +294,13 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
                 attempts: LIMIT_ATTEMPTS,
             },
             IpcErrorCode::AgentRunLimitAttemptsExhausted,
+        ),
+        (
+            AgentRunError::PoolBindingCapExceeded {
+                run_id: "run".into(),
+                bindings: LIMIT_ATTEMPTS,
+            },
+            IpcErrorCode::AgentRunPoolBindingCapExceeded,
         ),
         (
             AgentRunError::IsolationUnavailable {

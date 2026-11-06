@@ -96,6 +96,9 @@ use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
+#[path = "contained_output.rs"]
+mod contained_output;
+
 struct AllowRunStartFence;
 
 impl RunStartFence for AllowRunStartFence {
@@ -10230,6 +10233,38 @@ fn recovery_identity(
 }
 
 #[cfg(target_os = "linux")]
+fn proven_recovery_identity(
+    session: &MicroVmSessionId,
+    vm_pid: u32,
+    sidecar_pid: u32,
+    path: &Path,
+) -> String {
+    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+        session,
+        vm_pid,
+        proc_start_ticks(vm_pid),
+        sidecar_pid,
+        proc_start_ticks(sidecar_pid),
+        path,
+    ))
+    .expect("session identity");
+    let mut backend: serde_json::Value =
+        serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+            .expect("backend proof");
+    for (role, pid) in [("vm", vm_pid), ("virtiofsd", sidecar_pid)] {
+        let process: serde_json::Value = serde_json::from_str(
+            &agents::process_identity_json_for_test(pid).expect("live process identity"),
+        )
+        .expect("process identity");
+        assert!(process["executable"].is_object());
+        backend[role]["executable"] = process["executable"].clone();
+        backend[role]["boot_id"] = process["boot_id"].clone();
+    }
+    identity["backend"] = serde_json::json!(backend.to_string());
+    identity.to_string()
+}
+
+#[cfg(target_os = "linux")]
 enum RecoveryDirectoryFormat {
     Short,
     Full,
@@ -10267,14 +10302,7 @@ fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
         session: description,
         run_fence: FENCE,
         sidecar_digest: None,
-        process_identity: recovery_identity(
-            &id,
-            vm.id(),
-            proc_start_ticks(vm.id()),
-            sidecar.id(),
-            proc_start_ticks(sidecar.id()),
-            &runtime,
-        ),
+        process_identity: proven_recovery_identity(&id, vm.id(), sidecar.id(), &runtime),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
         worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
@@ -10310,91 +10338,98 @@ fn recovery_reaps_proven_processes_from_legacy_full_session_directory() {
 }
 
 #[cfg(target_os = "linux")]
+fn assert_unrelated_processes_survive_blank_scratch_recovery(previous_boot: bool) {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let runtime_root = fixture._root.path().join("runtime");
+    fs::create_dir(&runtime_root).expect("runtime root");
+    let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
+    fs::create_dir(&runtime).expect("runtime session");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut unrelated =
+        std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
+    let mut other = std::process::Command::new("sleep").arg("30").spawn().expect("second child");
+    let pid = unrelated.id();
+    let other_pid = other.id();
+    let start_ticks = proc_start_ticks(pid);
+    let other_start_ticks = proc_start_ticks(other_pid);
+    assert!(start_ticks > 0);
+    assert!(other_start_ticks > 0);
+    let (recorded_start, other_recorded_start) = if previous_boot {
+        (start_ticks, other_start_ticks)
+    } else {
+        (start_ticks + 1, other_start_ticks + 1)
+    };
+    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+        &id,
+        pid,
+        recorded_start,
+        other_pid,
+        other_recorded_start,
+        &runtime,
+    ))
+    .expect("identity");
+    if previous_boot {
+        let mut backend: serde_json::Value =
+            serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+                .expect("backend proof");
+        backend["boot_id"] = serde_json::json!("different-boot-id");
+        identity["backend"] = serde_json::json!(backend.to_string());
+    }
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Ready;
+    let record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: identity.to_string(),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(runtime.is_dir());
+    assert!(scratch_path.is_file());
+    let report =
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("blank scratch recovery");
+    assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
+    assert!(report.guest_stopped);
+    assert!(report.sidecars_reaped);
+    assert!(report.mounts_released);
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+    assert!(!runtime.exists());
+    assert!(!scratch_path.exists());
+    assert_eq!(proc_start_ticks(pid), start_ticks);
+    assert_eq!(proc_start_ticks(other_pid), other_start_ticks);
+    assert!(unrelated.try_wait().expect("child status").is_none());
+    assert!(other.try_wait().expect("second child status").is_none());
+    unrelated.kill().expect("kill unrelated child");
+    other.kill().expect("kill second child");
+    unrelated.wait().expect("reap unrelated child");
+    other.wait().expect("reap second child");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn reused_pid_remains_running_while_blank_scratch_reconciles() {
-    for previous_boot in [false, true] {
-        let fixture = Fixture::new(None);
-        let id = fixture.spec.description().session_id.clone();
-        let runtime_root = fixture._root.path().join("runtime");
-        fs::create_dir(&runtime_root).expect("runtime root");
-        let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
-        fs::create_dir(&runtime).expect("runtime session");
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
-        let scratch = ScratchLayer::create(
-            &id,
-            &fixture.scratch_root,
-            &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
-            ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
-        )
-        .expect("scratch");
-        let scratch_path = scratch.scratch_path();
-        let mut unrelated =
-            std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
-        let mut other =
-            std::process::Command::new("sleep").arg("30").spawn().expect("second child");
-        let pid = unrelated.id();
-        let other_pid = other.id();
-        let start_ticks = proc_start_ticks(pid);
-        let other_start_ticks = proc_start_ticks(other_pid);
-        assert!(start_ticks > 0);
-        assert!(other_start_ticks > 0);
-        let (recorded_start, other_recorded_start) = if previous_boot {
-            (start_ticks, other_start_ticks)
-        } else {
-            (start_ticks + 1, other_start_ticks + 1)
-        };
-        let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
-            &id,
-            pid,
-            recorded_start,
-            other_pid,
-            other_recorded_start,
-            &runtime,
-        ))
-        .expect("identity");
-        if previous_boot {
-            let mut backend: serde_json::Value =
-                serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
-                    .expect("backend proof");
-            backend["boot_id"] = serde_json::json!("different-boot-id");
-            identity["backend"] = serde_json::json!(backend.to_string());
-        }
-        let mut description = fixture.spec.description().clone();
-        description.state = MicroVmState::Ready;
-        let record = MicroVmRecord {
-            session: description,
-            run_fence: FENCE,
-            sidecar_digest: None,
-            process_identity: identity.to_string(),
-            scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-            worktree_identity: persisted_worktree_identity(&fixture.worktree),
-            created_at_ms: 0,
-            updated_at_ms: 0,
-            oauth_revoked_at_ms: None,
-            residue: Vec::new(),
-        };
-        assert!(runtime.is_dir());
-        assert!(scratch_path.is_file());
-        let report = NativeSessionBackend
-            .recover(&record, RunAttempt::new(1))
-            .expect("blank scratch recovery");
-        assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
-        assert!(report.guest_stopped);
-        assert!(report.sidecars_reaped);
-        assert!(report.mounts_released);
-        assert!(report.overlay_removed);
-        assert!(report.residue.is_empty());
-        assert!(!runtime.exists());
-        assert!(!scratch_path.exists());
-        assert_eq!(proc_start_ticks(pid), start_ticks);
-        assert_eq!(proc_start_ticks(other_pid), other_start_ticks);
-        assert!(unrelated.try_wait().expect("child status").is_none());
-        assert!(other.try_wait().expect("second child status").is_none());
-        unrelated.kill().expect("kill unrelated child");
-        other.kill().expect("kill second child");
-        unrelated.wait().expect("reap unrelated child");
-        other.wait().expect("reap second child");
-    }
+    assert_unrelated_processes_survive_blank_scratch_recovery(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn previous_boot_processes_remain_running_while_blank_scratch_reconciles() {
+    assert_unrelated_processes_survive_blank_scratch_recovery(true);
 }
 
 #[tokio::test]

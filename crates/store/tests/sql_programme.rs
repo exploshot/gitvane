@@ -395,6 +395,7 @@ fn programme_migration_up_and_down_restores_the_table_set() {
         after_up.iter().filter(|name| TABLES.contains(&name.as_str())).collect();
     assert!(!programme_tables_before.is_empty());
     assert_eq!(programme_tables_before.len(), TABLES.len());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let contract_reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(contract_reverted.to_string(), CONTRACT_VERSION);
     let read_reverted = connection.revert_last_migration(MIGRATIONS).expect("revert read marks");
@@ -434,6 +435,7 @@ fn programme_contract_migration_preserves_approval_bindings() {
     save_programme_at_revision(&store, expected.clone(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(reverted.to_string(), CONTRACT_VERSION);
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply contract");
@@ -500,7 +502,7 @@ fn programme_contract_migrates_existing_phase4_rows() {
     );
     let migrated = connection.run_pending_migrations(MIGRATIONS).expect("pending migrations");
     assert!(!migrated.is_empty());
-    assert_eq!(migrated.last().expect("contract migration").to_string(), CONTRACT_VERSION);
+    assert!(migrated.iter().any(|version| version.to_string() == CONTRACT_VERSION));
     drop(connection);
     let store = open_app_sql_store(directory.path()).expect("upgraded store");
     let loaded = load_programme(&store, PROGRAMME_ID).expect("load").expect("programme");
@@ -530,6 +532,7 @@ fn programme_contract_migration_invalidates_missing_approval_decisions() {
     save_programme_at_revision(&store, fixture(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(reverted.to_string(), CONTRACT_VERSION);
     let deleted = diesel::delete(sql_schema::programme_decision::table)
@@ -574,6 +577,7 @@ fn programme_contract_migration_invalidates_a_decision_changed_after_approval() 
     save_programme_at_revision(&store, fixture(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(reverted.to_string(), CONTRACT_VERSION);
     let changed = diesel::update(sql_schema::programme_decision::table)
@@ -960,7 +964,8 @@ fn fresh_migrations_preserve_read_mark_and_allow_two_users() {
     let mut connection = open_in(directory.path());
     let applied = crate::sql_support::applied_migration_versions(&mut connection);
     assert_eq!(applied.len(), crate::sql_support::EMBEDDED_MIGRATION_COUNT);
-    assert_eq!(applied.last().map(String::as_str), Some(CONTRACT_VERSION));
+    assert!(applied.iter().any(|version| version == CONTRACT_VERSION));
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let contract = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(contract.to_string(), CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert key migration");
@@ -999,6 +1004,7 @@ fn read_mark_down_migration_rejects_multiple_users_without_data_loss() {
     save_programme_at_revision(&store, snapshot.clone(), None).expect("save both users");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let contract = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(contract.to_string(), CONTRACT_VERSION);
     let before: i64 = sql_schema::programme_read_mark::table
@@ -1166,6 +1172,7 @@ fn programme_contract_migration_preserves_recoverable_bindings_and_invalidation_
     save_programme_at_revision(&store, snapshot.clone(), None).expect("save");
     drop(store);
     let mut connection = open_in(directory.path());
+    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
     assert_eq!(reverted.to_string(), CONTRACT_VERSION);
     let changed = diesel::update(sql_schema::programme_decision::table.find("question-1"))

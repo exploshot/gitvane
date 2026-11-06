@@ -241,11 +241,12 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         else warnStaleAgentSuggestions({ repoPath: identity.repositoryPath,
           localPullRequestId: identity.localPullRequestId }, [result.data], revision)
         return result
-      } catch {
-        if (!current()) return null
+      } catch (error) {
         const reason = 'runtimeUnavailable'
-        this.reportAgentUnavailable(tabId, { repoPath: identity.repositoryPath,
-          localPullRequestId: identity.localPullRequestId }, 'run', reason, retry)
+        useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: identity.repositoryPath,
+          subject: LOCAL_AGENT_REVIEW_COPY.running, identityKey: JSON.stringify([identity.localPullRequestId, 'run']) },
+        errorMessage(error, LOCAL_AGENT_REVIEW_COPY.unavailable[reason]), null, true, ipcErrorCode(error))
+        if (!current()) return null
         return { kind: 'unavailable', data: reason }
       }
     },

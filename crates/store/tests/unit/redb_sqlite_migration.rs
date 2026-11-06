@@ -143,7 +143,7 @@ fn producer_panic_after_a_row_rolls_back_rows_and_completion_marker() {
             .unwrap();
         panic!("producer stopped after sending a row");
     });
-    let imported = store.call_blocking(move |connection| {
+    let imported = store.write_blocking(move |connection| {
         import_legacy_rows(connection, &source, receiver).map(drop)
     });
     assert!(producer.join().is_err());
@@ -174,7 +174,8 @@ fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
     let (sender, receiver) = sync_channel(LEGACY_ROW_CHANNEL_CAPACITY);
     std::thread::scope(|scope| {
         let importer = scope.spawn(|| {
-            store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
+            store
+                .write_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
         for index in 0..SLOW_STREAM_ROW_COUNT - 1 {
             sender
@@ -239,7 +240,8 @@ fn interrupted_import_rolls_back_partial_batch_and_resumes() {
     let (sender, receiver) = sync_channel(LEGACY_ROW_CHANNEL_CAPACITY);
     std::thread::scope(|scope| {
         let importer = scope.spawn(|| {
-            store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
+            store
+                .write_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
         for index in 0..=FAILED_BATCH_ROW_INDEX {
             sender
@@ -273,7 +275,8 @@ fn interrupted_import_rolls_back_partial_batch_and_resumes() {
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
     std::thread::scope(|scope| {
         let importer = scope.spawn(|| {
-            store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
+            store
+                .write_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
         for index in 0..=FAILED_BATCH_ROW_INDEX {
             sender
@@ -318,7 +321,8 @@ fn failed_completion_marker_keeps_imported_rows_for_resume() {
     let (sender, receiver) = sync_channel(LEGACY_ROW_CHANNEL_CAPACITY);
     std::thread::scope(|scope| {
         let importer = scope.spawn(|| {
-            store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
+            store
+                .write_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
         sender
             .send(LegacyRowMessage::Row(LegacyRow {
@@ -346,7 +350,8 @@ fn failed_completion_marker_keeps_imported_rows_for_resume() {
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
     std::thread::scope(|scope| {
         let importer = scope.spawn(|| {
-            store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
+            store
+                .write_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
         sender
             .send(LegacyRowMessage::Row(LegacyRow {
@@ -380,7 +385,8 @@ fn legacy_import_many_rows_completes() {
     let (sender, receiver) = sync_channel(LEGACY_ROW_CHANNEL_CAPACITY);
     std::thread::scope(|scope| {
         let importer = scope.spawn(|| {
-            store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
+            store
+                .write_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
         for index in 0..LARGE_IMPORT_ROW_COUNT {
             sender

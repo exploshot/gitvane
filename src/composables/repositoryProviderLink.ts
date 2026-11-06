@@ -1,4 +1,4 @@
-import { isCredentialPending, isTransientBusy } from '@/utils/transientErrors'
+import { isCredentialBusy, isCredentialPending, isTransientBusy } from '@/utils/transientErrors'
 import { onScopeDispose, ref, watch } from 'vue'
 
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
@@ -7,7 +7,7 @@ import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_BUSY_CODE, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
@@ -36,6 +36,11 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
     return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable,
       code: CREDENTIAL_STORE_PENDING_CODE, publishedBy: 'providers' }
   }
+  if (isCredentialBusy(providers.accountLoadCode)
+    || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+      && account.credentialStoreReason === 'slow')) {
+    return { kind: 'error', message: CREDENTIAL_STORE_COPY.busy, code: CREDENTIAL_STORE_BUSY_CODE, publishedBy: 'providers' }
+  }
   if (!providers.accountsLoaded && providers.accountLoadDetails !== null) {
     return { kind: 'error', message: providers.accountLoadDetails, publishedBy: 'providers' }
   }
@@ -48,6 +53,9 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
 }
 
 function unavailableForCode(code: string): RepositoryProviderLink | null {
+  if (isCredentialBusy(code)) {
+    return { kind: 'error', message: CREDENTIAL_STORE_COPY.busy, code, publishedBy: 'providers' }
+  }
   if (isCredentialPending(code)) {
     return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code }
   }
@@ -171,6 +179,11 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
         waitForLease(path, owner, attempt, CREDENTIAL_STORE_COPY.unavailable)
         return
       }
+      if (link.kind === 'error' && isCredentialBusy(link.code)) {
+        credentialPending = true
+        waitForLease(path, owner, attempt, CREDENTIAL_STORE_COPY.busy)
+        return
+      }
       credentialPending = false
       if (link.kind === 'error' && isTransientBusy(link.code)) {
         waitForLease(path, owner, attempt)
@@ -195,6 +208,11 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
           return
         }
         if (isNonFailureOperation(reason)) { clearLease(); return }
+        if (isCredentialBusy(reason)) {
+          credentialPending = true
+          waitForLease(path, owner, attempt, CREDENTIAL_STORE_COPY.busy)
+          return
+        }
         if (isTransientBusy(ipcErrorCode(reason))) {
           waitForLease(path, owner, attempt)
           return

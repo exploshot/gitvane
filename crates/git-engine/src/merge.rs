@@ -22,8 +22,8 @@ const FF_ONLY: &str = "--ff-only";
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
-const CONFIG_FLAG: &str = "-c";
-const PRESERVE_MESSAGE_CONFIG: &str = "commit.cleanup=whitespace";
+const COMMIT: &str = "commit";
+const PRESERVE_MESSAGE_CLEANUP: &str = "--cleanup=whitespace";
 const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
 const MERGE_MESSAGE_PARENT: &str = "merge message path has no parent directory";
 const MERGE_FAILURE_SEPARATOR: &str = "; ";
@@ -162,13 +162,15 @@ pub fn continue_merge(
     }
     let mut command = command(&repo, environment)?;
     let mut backup = None;
+    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
     if let Some(message) = message {
         let message_backup = MergeMessageBackup::capture(repo.path().join(MERGE_MESSAGE_FILE))?;
         write_file_atomically(&message_backup.path, message.as_bytes())?;
         backup = Some(message_backup);
-        command.arg(CONFIG_FLAG).arg(PRESERVE_MESSAGE_CONFIG);
+        command.arg(COMMIT).arg(NO_EDIT).arg(PRESERVE_MESSAGE_CLEANUP);
+    } else {
+        command.arg(MERGE).arg(CONTINUE);
     }
-    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR).arg(MERGE).arg(CONTINUE);
     let captured =
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES);
     let succeeded = captured.as_ref().is_ok_and(|output| output.status.success());

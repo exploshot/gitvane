@@ -155,6 +155,7 @@ fn flow_package(fixture: &Fixture) -> FlowPackage {
         brief: FLOW_TEST_BRIEF.to_owned(),
         target_branch: FLOW_TARGET_BRANCH.to_owned(),
         plan: None,
+        programme_approval: None,
     }
 }
 

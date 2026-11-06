@@ -38,6 +38,7 @@ pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
 const CREDENTIAL_FLAG_MARKERS: &[&str] =
     &["AUTHORIZATION", "PASSPHRASE", "PAT", "JWT", "CERT", "PEM"];
 const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
+const CREDENTIAL_SHORT_FLAG_BYTES: usize = "-t".len();
 const AUTHORITY_KEY: &str = "AUTHORITY";
 const JSON_ESCAPE_HEX_DIGITS: usize = 4;
 const JSON_UNICODE_ESCAPE_BYTES: usize = r"\u0000".len();
@@ -312,8 +313,12 @@ pub fn is_tool_credential_key(value: &str) -> bool {
 }
 
 pub(crate) fn is_credential_flag(value: &str) -> bool {
+    credential_flag_matches(value, true)
+}
+
+fn credential_flag_matches(value: &str, allow_attached_short: bool) -> bool {
     let token = value.trim_matches(['\'', '"', '`']);
-    let name = token.split_once('=').map_or(token, |(name, _)| name);
+    let name = token.split_once([':', '=']).map_or(token, |(name, _)| name);
     let name = name.trim_matches(['\'', '"', '`']);
     let (flag, short) = if let Some(flag) = name.strip_prefix("--") {
         (flag, false)
@@ -322,7 +327,7 @@ pub(crate) fn is_credential_flag(value: &str) -> bool {
     } else {
         return false;
     };
-    if (short || flag.len() == 1)
+    if (short && allow_attached_short || flag.len() == 1)
         && flag
             .bytes()
             .next()
@@ -419,7 +424,11 @@ fn credential_flag_cut(line: &str, require_boundary: bool) -> Option<usize> {
         starts
             .iter()
             .zip(ends)
-            .find(|&(&start, end)| is_credential_flag(&token[start..end]))
+            .find(|&(&start, end)| {
+                let allow_attached_short =
+                    token[..start].chars().next_back().is_none_or(|ch| !ch.is_alphanumeric());
+                credential_flag_matches(&token[start..end], allow_attached_short)
+            })
             .map(|(&start, _)| offset + start)
     })
 }
@@ -509,6 +518,7 @@ pub fn redact_tool_text_credentials(line: &str) -> String {
 pub struct ToolTextCredentialPrefix {
     pending: String,
     sensitive: bool,
+    line_started: bool,
 }
 
 impl ToolTextCredentialPrefix {
@@ -519,21 +529,56 @@ impl ToolTextCredentialPrefix {
             .map(|marker| marker.len())
             .fold(0, usize::max)
             + "--".len();
+        let mut normalized_pending = String::with_capacity(capacity);
         for &byte in bytes {
+            self.line_started = byte != b'\n';
             if byte == b'\n' {
                 self.pending.clear();
                 self.sensitive = false;
+            } else if byte == b'\\' {
+                self.sensitive = true;
             } else if !self.sensitive && (byte.is_ascii_alphanumeric() || byte == b'-') {
+                if self.pending.len() == capacity
+                    && self.pending.bytes().all(|pending| pending == byte)
+                {
+                    continue;
+                }
                 self.pending.push(char::from(byte));
                 if self.pending.len() > capacity {
                     self.pending.remove(0);
                 }
-                self.sensitive = tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
+                normalized_pending.clear();
+                normalized_pending.extend(
+                    self.pending
+                        .bytes()
+                        .filter(u8::is_ascii_alphanumeric)
+                        .map(|byte| char::from(byte.to_ascii_uppercase())),
+                );
+                let marker = CREDENTIAL_MARKERS
+                    .iter()
+                    .chain(CREDENTIAL_FLAG_MARKERS.iter())
+                    .any(|marker| normalized_pending.contains(*marker));
+                let short_flag =
+                    self.pending.as_bytes().windows(CREDENTIAL_SHORT_FLAG_BYTES).any(|pair| {
+                        pair[0] == b'-'
+                            && CREDENTIAL_SHORT_FLAGS.contains(&pair[1].to_ascii_lowercase())
+                    });
+                if marker || short_flag {
+                    self.sensitive =
+                        tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
+                }
             }
         }
     }
 
+    pub fn has_partial_line(&self) -> bool {
+        self.line_started
+    }
+
     pub fn sensitive(&self, remainder: &[u8]) -> bool {
+        if !self.has_partial_line() {
+            return false;
+        }
         let mut probe = self.clone();
         let end = remainder.iter().take_while(|byte| **byte != b'\n').count();
         probe.observe(&remainder[..end]);

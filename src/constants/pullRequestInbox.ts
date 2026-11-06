@@ -60,7 +60,9 @@ export function providerFailureCopy(failure: PrInboxProviderFailure): string {
     : `sync failed (${failure.code}, HTTP ${failure.statusCode}): ${failure.message}`
 }
 
-export type PrInboxEmptyKind = 'credentialPending' | 'noPullRequests'
+export type PrInboxEmptyKind = 'credentialPending' | 'credentialBusy' | 'noPullRequests'
+
+export const PR_INBOX_BUSY_FOLLOW_UP = `Follow the request in ${BACKGROUND_TASK_COPY.heading}.`
 
 export const PR_INBOX_EMPTY_STATES: Record<PrInboxEmptyKind, { icon: IconName; line: string; detail: string; dataUi: string }> = {
   credentialPending: {
@@ -68,6 +70,12 @@ export const PR_INBOX_EMPTY_STATES: Record<PrInboxEmptyKind, { icon: IconName; l
     line: CREDENTIAL_STORE_COPY.unavailable,
     detail: `${CREDENTIAL_STORE_COPY.detail} Follow the request in ${BACKGROUND_TASK_COPY.heading}.`,
     dataUi: 'pr-inbox.approval-pending',
+  },
+  credentialBusy: {
+    icon: 'key',
+    line: CREDENTIAL_STORE_COPY.busy,
+    detail: 'Pull requests load as soon as the keychain answers.',
+    dataUi: 'pr-inbox.keychain-busy',
   },
   noPullRequests: {
     icon: 'pullRequests',

@@ -110,7 +110,7 @@ pub async fn save_local_agent_review(
         return Err(invalid(SAVE));
     }
     store
-        .call(move |connection| {
+        .write(move |connection| {
             write_transaction(connection, SAVE, TABLE, |connection| {
                 diesel::delete(reports::table.filter(reports::expires_at_ms.le(created_at_ms)))
                     .execute(connection)
@@ -162,7 +162,7 @@ pub async fn list_local_agent_reviews(
     now_ms: i64,
 ) -> Result<Vec<LocalAgentReviewReport>> {
     store
-        .call(move |connection| {
+        .write(move |connection| {
             diesel::delete(reports::table.filter(reports::expires_at_ms.le(now_ms)))
                 .execute(connection)
                 .map_err(sql_err(LIST, TABLE))?;
@@ -214,7 +214,7 @@ pub async fn get_local_agent_suggestion(
     now_ms: i64,
 ) -> Result<Option<LocalAgentSuggestion>> {
     store
-        .call(move |connection| {
+        .read(move |connection| {
             let rows: Vec<ReportRow> = reports::table
                 .inner_join(suggestions::table)
                 .filter(reports::repository_identity.eq(repository_identity))
@@ -248,7 +248,7 @@ pub async fn settle_local_agent_suggestion(
     accepted: bool,
 ) -> Result<bool> {
     store
-        .call(move |connection| {
+        .write(move |connection| {
             let next = if accepted { ACCEPTED } else { REJECTED };
             let changed = diesel::update(
                 suggestions::table
@@ -272,7 +272,7 @@ pub async fn settle_and_carry_local_agent_suggestion(
     stale_suggestion_ids: Vec<String>,
 ) -> Result<bool> {
     store
-        .call(move |connection| {
+        .write(move |connection| {
             write_transaction(connection, CARRY, TABLE, |connection| {
                 let run_id = run_id.to_hex();
                 let accepted = diesel::update(

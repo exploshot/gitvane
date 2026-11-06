@@ -18,6 +18,7 @@ pub enum IpcRefusal {
     AgentTooling {
         reason: IpcAgentToolingRefusal,
     },
+    FlowAgentRunFailed,
     Stash {
         reason: IpcStashRefusal,
     },
@@ -89,6 +90,7 @@ impl IpcRefusal {
                         || *reason == IpcAgentRunRefusal::IsolationUnavailable)
             }
             Self::AgentTooling { reason } => code == reason.code(),
+            Self::FlowAgentRunFailed => code == "flow_agent_run_failed",
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -271,6 +273,7 @@ pub enum IpcAgentRunRefusal {
     AccountCredentialUnavailable,
     SubscriptionRefreshFailed,
     LimitAttemptsExhausted,
+    PoolBindingCapExceeded,
     IsolationUnavailable,
     FilteredWorktreeUnavailable,
     SessionUnavailable,
@@ -321,6 +324,7 @@ impl IpcAgentRunRefusal {
             Self::AccountCredentialUnavailable => "agent_run_account_credential_unavailable",
             Self::SubscriptionRefreshFailed => "agent_run_subscription_refresh_failed",
             Self::LimitAttemptsExhausted => "agent_run_limit_attempts_exhausted",
+            Self::PoolBindingCapExceeded => "agent_run_pool_binding_cap_exceeded",
             Self::IsolationUnavailable => "agent_run_isolation_unavailable",
             Self::FilteredWorktreeUnavailable => "agent_run_filtered_worktree_unavailable",
             Self::SessionUnavailable => "agent_run_session_unavailable",
@@ -396,6 +400,9 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             }
             shared_errors::AgentRunError::LimitAttemptsExhausted { .. } => {
                 Self::LimitAttemptsExhausted
+            }
+            shared_errors::AgentRunError::PoolBindingCapExceeded { .. } => {
+                Self::PoolBindingCapExceeded
             }
             shared_errors::AgentRunError::IsolationUnavailable { .. } => Self::IsolationUnavailable,
             shared_errors::AgentRunError::FilteredWorktreeUnavailable { .. } => {
@@ -1497,6 +1504,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::AgentTooling { reason } => {
             Some(IpcRefusal::AgentTooling { reason: reason.into() })
         }
+        shared_errors::Error::Flow {
+            reason: shared_errors::FlowRejection::AgentRunFailed { .. },
+        } => Some(IpcRefusal::FlowAgentRunFailed),
         shared_errors::Error::Dispatch { source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {

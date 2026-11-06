@@ -101,6 +101,8 @@ pub enum MutationOperation {
     },
     AbortMerge {
         expected: shared_types::MergeRecoveryToken,
+        #[serde(default)]
+        discard: bool,
     },
     IntegrateBranches {
         request: BranchIntegrationRequest,
@@ -704,9 +706,15 @@ pub type MutationPublicationOperation<'operation> = dyn for<'checkpoint> FnMut(
     ) -> Result<(), Error>
     + 'operation;
 
+pub trait HeldPublication: Send {
+    fn checkpoint(&self) -> Result<(), Error>;
+    fn release(self: Box<Self>) -> Result<(), Error>;
+}
+
 pub trait MutationGuard: Send {
     fn checkpoint(&self) -> Result<(), Error>;
     fn release(self: Box<Self>) -> Result<(), Error>;
+    fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error>;
     fn execute_with_publication(
         self: Box<Self>,
         operation: &mut MutationPublicationOperation<'_>,
@@ -1000,8 +1008,12 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::ContinueMerge(outcome))
         }
-        MutationOperation::AbortMerge { expected } => {
-            let outcome = git_engine::abort_merge_recovery(path, &expected, environment)?;
+        MutationOperation::AbortMerge { expected, discard } => {
+            let outcome = if discard {
+                git_engine::discard_merge_recovery(path, &expected, environment)?
+            } else {
+                git_engine::abort_merge_recovery(path, &expected, environment)?
+            };
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
         }

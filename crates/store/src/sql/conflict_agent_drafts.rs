@@ -57,7 +57,7 @@ pub async fn record_conflict_agent_run(
     let operation_id = bundle.node().operation_id.as_str().to_owned();
     let branch_name = bundle.node().branch_name.clone();
     store
-        .call(move |connection| {
+        .write(move |connection| {
             diesel::insert_into(conflict_agent_drafts::table)
                 .values((
                     conflict_agent_drafts::run_id.eq(run_id.to_hex()),
@@ -84,7 +84,7 @@ pub async fn save_conflict_agent_draft(
     let bundle_json = serde_json::to_string(&bundle).map_err(|_| invalid(SAVE))?;
     let proposal_json = serde_json::to_string(&proposal).map_err(|_| invalid(SAVE))?;
     store
-        .call(move |connection| {
+        .write(move |connection| {
             let row: DraftRow = conflict_agent_drafts::table
                 .filter(conflict_agent_drafts::run_id.eq(run_id.to_hex()))
                 .filter(conflict_agent_drafts::repository_identity.eq(repository_identity))
@@ -118,7 +118,7 @@ pub async fn get_conflict_agent_draft(
     run_id: AgentRunId,
 ) -> Result<Option<StoredConflictAgentDraft>> {
     store
-        .call(move |connection| {
+        .read(move |connection| {
             conflict_agent_drafts::table
                 .filter(conflict_agent_drafts::run_id.eq(run_id.to_hex()))
                 .filter(conflict_agent_drafts::state.eq(PENDING))
@@ -139,7 +139,7 @@ pub async fn latest_conflict_agent_draft(
     branch_name: String,
 ) -> Result<Option<StoredConflictAgentDraft>> {
     store
-        .call(move |connection| {
+        .read(move |connection| {
             // see NGG-1951
             conflict_agent_drafts::table
                 .filter(conflict_agent_drafts::repository_identity.eq(repository_identity))
@@ -163,7 +163,7 @@ pub async fn settle_conflict_agent_draft(
     accepted: bool,
 ) -> Result<bool> {
     store
-        .call(move |connection| {
+        .write(move |connection| {
             let state = if accepted { ACCEPTED } else { DISCARDED };
             diesel::update(
                 conflict_agent_drafts::table

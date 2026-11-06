@@ -25,6 +25,7 @@ fn merge_start_rejects_a_successful_abort_response() {
         head_oid: String::new(),
         structurally_resolved_paths: Vec::new(),
         cleanup: shared_types::MergeCleanup::default(),
+        discard_backup: None,
     };
     let result = MutationResult::AbortMerge(outcome);
 

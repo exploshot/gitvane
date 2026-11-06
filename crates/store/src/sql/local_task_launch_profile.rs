@@ -51,7 +51,7 @@ fn invalid_profile() -> Error {
 pub fn load_local_task_launch_override(
     store: &SqlStore,
 ) -> Result<Option<LocalTaskLaunchOverride>> {
-    store.call_blocking(|connection| {
+    store.read_blocking(|connection| {
         let row: Option<ProfileRow> = local_task_launch_profile::table
             .select(ProfileRow::as_select())
             .first(connection)
@@ -78,7 +78,7 @@ pub fn put_local_task_launch_override(
     if payload.len() > DURABLE_RECORD_BUDGET_BYTES {
         return Err(invalid_profile());
     }
-    store.call_blocking(move |connection| {
+    store.write_blocking(move |connection| {
         diesel::replace_into(local_task_launch_profile::table)
             .values(NewProfileRow { singleton: SINGLETON, version: VERSION, payload })
             .execute(connection)
@@ -88,7 +88,7 @@ pub fn put_local_task_launch_override(
 }
 
 pub fn clear_local_task_launch_override(store: &SqlStore) -> Result<()> {
-    store.call_blocking(|connection| {
+    store.write_blocking(|connection| {
         diesel::delete(local_task_launch_profile::table)
             .execute(connection)
             .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;

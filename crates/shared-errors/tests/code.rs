@@ -512,6 +512,13 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (
+            Error::AgentRun {
+                reason: AgentRunError::PoolBindingCapExceeded { run_id: "run".into(), bindings: 1 },
+            },
+            "agent_run_pool_binding_cap_exceeded",
+            ErrorClass::Refused,
+        ),
+        (
             Error::ReviewRepository { reason: ReviewRepositoryRejection::PreparationPanicked },
             "review_repository",
             ErrorClass::Refused,

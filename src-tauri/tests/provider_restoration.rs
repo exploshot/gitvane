@@ -225,7 +225,7 @@ async fn stalled_keychain_does_not_delay_cached_account_or_inbox_listing() {
     assert_eq!(accounts.unavailable.len(), population);
     assert_eq!(
         accounts.unavailable[0].credential_store_reason,
-        Some(shared_errors::CredentialStoreUnavailableReason::PromptPending)
+        Some(shared_errors::CredentialStoreUnavailableReason::Slow)
     );
     let (cached, reconnect) =
         tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_inbox_accounts())

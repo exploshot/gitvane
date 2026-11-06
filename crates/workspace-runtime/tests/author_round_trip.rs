@@ -113,7 +113,9 @@ const FLOW_EXPECTED_FAILED_AUTHORS: usize = 1;
 const FLOW_AUTHOR_ATTEMPT: u32 = 1;
 const FLOW_DEFINITION_VERSION: u32 = 1;
 const FAILED_PLAN_TASK: &str = "- plan-from-a-failed-run";
-const FLOW_AGENT_RUN_FAILED_CODE: &str = "flow_agent_run_failed";
+const AGENT_RUN_FAILED_CODE: &str = "agent_run_failed";
+const FLOW_FAILURE_TAG: &str = "runnerExitCode";
+const FLOW_FAILURE_STEP: &str = "worktreeCleanup";
 const PROGRAMME_FLOW_ID: &str = "approved-with-supplied-plan";
 const PROGRAMME_ID: &str = "programme-author-round-trip";
 const PROGRAMME_PR_ID: &str = "approved-pr";
@@ -180,18 +182,25 @@ async fn assert_waiting_review(review: &FlowExecution, store: &store::SqlStore) 
 }
 
 fn assert_agent_run_failed(error: &Error, run: &AgentRun) {
-    assert_eq!(error.code(), FLOW_AGENT_RUN_FAILED_CODE);
+    assert_eq!(error.code(), AGENT_RUN_FAILED_CODE);
     assert_eq!(run.failure, Some(RunFailure::RunnerExitCode { code: FLOW_FAILURE_CODE }));
-    let expected_failure =
-        format!("runnerExitCode: {FLOW_FAILURE_CODE}; failedStep=worktreeCleanup");
+    let expected =
+        format!("{FLOW_FAILURE_TAG}: {FLOW_FAILURE_CODE}; failedStep={FLOW_FAILURE_STEP}");
     match error {
-        Error::Flow { reason: FlowRejection::AgentRunFailed { run_id, failure } } => {
+        Error::AgentRun { reason: AgentRunError::RunFailed { run_id, failure } } => {
             assert_eq!(run_id, &run.run_id.to_hex());
-            assert_eq!(failure, &expected_failure);
+            assert_eq!(failure, &expected);
         }
         other => panic!("expected a failed agent run, got {other:?}"),
     }
-    assert!(error.to_string().contains(&expected_failure));
+    assert_eq!(
+        shared_types::ipc_refusal::refusal(error),
+        Some(shared_types::ipc_refusal::IpcRefusal::AgentRun {
+            reason: shared_types::ipc_refusal::IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
+    assert!(error.to_string().contains(&expected));
 }
 
 struct UncancelledFlowProgress;

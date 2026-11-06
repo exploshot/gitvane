@@ -183,7 +183,7 @@ impl SqlStore {
         &self,
         profile: RecentRepositoryProfile,
     ) -> Result<Vec<RecentRepositoryEntry>> {
-        self.call(move |connection| list_recent_repositories(connection, profile)).await
+        self.read(move |connection| list_recent_repositories(connection, profile)).await
     }
 
     pub async fn load_recent_repositories(
@@ -191,7 +191,7 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
         legacy_entries: Vec<RecentRepositoryEntry>,
     ) -> Result<Vec<RecentRepositoryEntry>> {
-        self.call(move |connection| load_recent_repositories(connection, profile, &legacy_entries))
+        self.write(move |connection| load_recent_repositories(connection, profile, &legacy_entries))
             .await
     }
 
@@ -200,7 +200,7 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
         entries: Vec<RecentRepositoryEntry>,
     ) -> Result<()> {
-        self.call(move |connection| replace_recent_repositories(connection, profile, &entries))
+        self.write(move |connection| replace_recent_repositories(connection, profile, &entries))
             .await
     }
 }

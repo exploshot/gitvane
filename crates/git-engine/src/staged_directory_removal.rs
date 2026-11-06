@@ -960,19 +960,37 @@ pub fn remove_staged_directory_tree_no_follow_with(
                 return Err(io::ErrorKind::InvalidData.into());
             }
             before_entry(path)?;
-            let building_present = validate_guest_stage_precommit(&directory, path)?;
-            if building_present {
-                let mut building_seen = false;
-                remove_directory_entries_no_follow(
-                    &directory,
-                    path,
-                    0,
-                    &mut building_seen,
-                    &mut before_entry,
-                )?;
-                if !building_seen {
-                    return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
+            if let Some(building) = validate_guest_stage_precommit(&directory, path)? {
+                remove_directory_entries_no_follow(&directory, path, 0, &mut before_entry)?;
+                let building_name = OsStr::new(crate::agent_worktrees::GUEST_SETUP_MERGE_BUILDING);
+                let building_path = path.join(building_name);
+                before_entry(&building_path)?;
+                for entry in Dir::read_from(&directory).map_err(io::Error::from)? {
+                    let entry = entry.map_err(io::Error::from)?;
+                    let name = OsStr::from_bytes(entry.file_name().to_bytes());
+                    if name.as_bytes() != CURRENT_DIRECTORY_ENTRY
+                        && name.as_bytes() != PARENT_DIRECTORY_ENTRY
+                        && name != building_name
+                    {
+                        return Err(guest_stage_error(
+                            &path.join(name),
+                            io::ErrorKind::InvalidData.into(),
+                        ));
+                    }
                 }
+                let bound = snapshot_stat(&directory, building_name)
+                    .map_err(|error| guest_stage_error(&building_path, error))?;
+                if stat_identity(&bound)? != stat_identity(&building)?
+                    || !FileType::from_raw_mode(bound.st_mode).is_file()
+                    || bound.st_size != 0
+                {
+                    return Err(guest_stage_error(
+                        &building_path,
+                        io::ErrorKind::InvalidData.into(),
+                    ));
+                }
+                unlinkat(&directory, building_name, AtFlags::empty())
+                    .map_err(|error| guest_stage_error(&building_path, error.into()))?;
             }
             let bound = snapshot_stat(&parent, name)?;
             if stat_identity(&bound)? != expected_identity {
@@ -998,7 +1016,7 @@ pub fn remove_staged_directory_tree_no_follow_with(
 }
 
 #[cfg(unix)]
-fn validate_guest_stage_precommit(directory: &OwnedFd, path: &Path) -> io::Result<bool> {
+fn validate_guest_stage_precommit(directory: &OwnedFd, path: &Path) -> io::Result<Option<Stat>> {
     use crate::agent_worktrees::{
         GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE, GUEST_SETUP_MERGE_INSTALL,
         GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD, GUEST_SETUP_MERGE_READY,
@@ -1012,7 +1030,7 @@ fn validate_guest_stage_precommit(directory: &OwnedFd, path: &Path) -> io::Resul
             Err(error) => return Err(guest_stage_error(path, error.into())),
         }
     }
-    let mut building_present = false;
+    let mut building = None;
     let mut entries_present = false;
     for entry in Dir::read_from(directory).map_err(io::Error::from)? {
         let entry = entry.map_err(io::Error::from)?;
@@ -1027,7 +1045,7 @@ fn validate_guest_stage_precommit(directory: &OwnedFd, path: &Path) -> io::Resul
         let kind = FileType::from_raw_mode(metadata.st_mode);
         match name.to_str() {
             Some(GUEST_SETUP_MERGE_BUILDING) if kind.is_file() && metadata.st_size == 0 => {
-                building_present = true;
+                building = Some(metadata);
             }
             Some(GUEST_SETUP_MERGE_NEXT) if kind.is_dir() => {}
             Some(GUEST_SETUP_MERGE_INSTALL | GUEST_SETUP_MERGE_DELETE) if kind.is_dir() => {
@@ -1083,10 +1101,10 @@ fn validate_guest_stage_precommit(directory: &OwnedFd, path: &Path) -> io::Resul
             _ => return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into())),
         }
     }
-    if !building_present && entries_present {
+    if building.is_none() && entries_present {
         return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
     }
-    Ok(building_present)
+    Ok(building)
 }
 
 #[cfg(unix)]
@@ -1136,7 +1154,6 @@ fn remove_directory_entries_no_follow(
     directory: &OwnedFd,
     path: &Path,
     depth: usize,
-    building_seen: &mut bool,
     before_entry: &mut impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     if depth >= MAX_STAGED_TREE_DEPTH {
@@ -1158,7 +1175,7 @@ fn remove_directory_entries_no_follow(
                 Some(crate::agent_worktrees::GUEST_SETUP_MERGE_BUILDING)
                     if kind.is_file() && metadata.st_size == 0 =>
                 {
-                    *building_seen = true
+                    continue;
                 }
                 Some(crate::agent_worktrees::GUEST_SETUP_MERGE_NEXT)
                 | Some(crate::agent_worktrees::GUEST_SETUP_MERGE_OLD)
@@ -1198,13 +1215,7 @@ fn remove_directory_entries_no_follow(
             if stat_identity(&opened)? != stat_identity(&metadata)? {
                 return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
             }
-            remove_directory_entries_no_follow(
-                &child,
-                &entry_path,
-                depth + 1,
-                building_seen,
-                before_entry,
-            )?;
+            remove_directory_entries_no_follow(&child, &entry_path, depth + 1, before_entry)?;
             before_entry(&entry_path)?;
             let bound = snapshot_stat(directory, name)
                 .map_err(|error| guest_stage_error(&entry_path, error))?;
@@ -1217,11 +1228,7 @@ fn remove_directory_entries_no_follow(
             before_entry(&entry_path)?;
             let bound = snapshot_stat(directory, name)
                 .map_err(|error| guest_stage_error(&entry_path, error))?;
-            if stat_identity(&bound)? != stat_identity(&metadata)?
-                || (depth == 0
-                    && name == OsStr::new(crate::agent_worktrees::GUEST_SETUP_MERGE_BUILDING)
-                    && bound.st_size != 0)
-            {
+            if stat_identity(&bound)? != stat_identity(&metadata)? {
                 return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
             }
             unlinkat(directory, name, AtFlags::empty())

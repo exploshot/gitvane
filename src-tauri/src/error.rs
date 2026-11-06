@@ -783,7 +783,7 @@ pub struct IpcError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<IpcRefusal>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
+    pub remote_connect: Option<Box<shared_types::remote_connect::RemoteConnectFailure>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_clone: Option<shared_types::remote_clone::RemoteCloneFailure>,
     #[serde(skip)]

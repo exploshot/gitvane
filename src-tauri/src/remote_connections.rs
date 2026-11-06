@@ -1229,7 +1229,7 @@ fn refused(reason: &'static str) -> ConnectError {
 }
 
 pub(crate) fn ipc_error(error: ConnectError) -> IpcError {
-    let remote_connect = Some(RemoteConnectFailure::from_error(&error));
+    let remote_connect = Some(Box::new(RemoteConnectFailure::from_error(&error)));
     match error {
         ConnectError::Protocol(source) => IpcError { remote_connect, ..IpcError::from(source) },
         other => IpcError {

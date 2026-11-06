@@ -121,6 +121,7 @@ const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
+pub const MAX_RECOVERY_ERROR_CAUSES_PER_RUN: usize = 16;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_MAX_RETRY_INTERVAL: std::time::Duration =
@@ -992,17 +993,16 @@ struct PendingRecoveryProof {
 }
 
 async fn record_recovery_error_cause_once(
-    logged: &AsyncMutex<HashMap<AgentRunId, String>>,
+    logged: &AsyncMutex<HashMap<AgentRunId, HashSet<String>>>,
     run_id: AgentRunId,
     error: &Error,
 ) -> bool {
-    let cause = error.to_string();
     let mut logged = logged.lock().await;
-    if logged.get(&run_id) == Some(&cause) {
+    let causes = logged.entry(run_id).or_insert_with(HashSet::new);
+    if causes.len() >= MAX_RECOVERY_ERROR_CAUSES_PER_RUN {
         return false;
     }
-    logged.insert(run_id, cause);
-    true
+    causes.insert(error.to_string())
 }
 
 #[derive(Clone)]
@@ -1040,8 +1040,8 @@ pub struct RunServices {
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     terminal_recovery: Arc<AsyncMutex<HashMap<AgentRunId, RunFailure>>>,
     terminal_recovery_errors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
-    microvm_recovery_errors: Arc<AsyncMutex<HashMap<AgentRunId, String>>>,
-    recovery_completion_errors: Arc<AsyncMutex<HashMap<AgentRunId, String>>>,
+    microvm_recovery_errors: Arc<AsyncMutex<HashMap<AgentRunId, HashSet<String>>>>,
+    recovery_completion_errors: Arc<AsyncMutex<HashMap<AgentRunId, HashSet<String>>>>,
     pending_terminal_settlements: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, PendingRecoveryProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
@@ -1782,12 +1782,19 @@ impl RunServices {
         &self,
         current: &AgentRunRecord,
         entry: &LiveRun,
-        failure: RunFailure,
+        mut failure: RunFailure,
     ) -> Result<AgentRunRecord> {
-        let mut output_invalid_cause = None;
         let intent = if current.run.state == RunState::RecoveryBlocked {
             if current.run.failure.as_ref() != Some(&failure) {
-                return Err(persistence());
+                match current.run.failure.as_ref() {
+                    Some(
+                        recorded @ (RunFailure::OutputInvalid { .. }
+                        | RunFailure::RunnerHostRejected { .. }),
+                    ) => {
+                        failure = recorded.clone();
+                    }
+                    _ => return Err(persistence()),
+                }
             }
             current.clone()
         } else {
@@ -1802,7 +1809,11 @@ impl RunServices {
                 {
                     Ok(artifacts) => artifacts,
                     Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
-                        output_invalid_cause = Some(cause);
+                        failure = match failure {
+                            existing @ (RunFailure::OutputInvalid { .. }
+                            | RunFailure::RunnerHostRejected { .. }) => existing,
+                            _ => RunFailure::OutputInvalid { cause },
+                        };
                         None
                     }
                     Err(error) => return Err(error),
@@ -1873,7 +1884,9 @@ impl RunServices {
         })?;
         let failure = if matches!(
             failure,
-            RunFailure::InboxRelayExited { .. } | RunFailure::InboxRelayUnavailable
+            RunFailure::InboxRelayExited { .. }
+                | RunFailure::InboxRelayUnavailable
+                | RunFailure::OutputInvalid { .. }
         ) {
             match entry.handle.inspect_micro_vm().await? {
                 RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::HostRejected {
@@ -1883,15 +1896,6 @@ impl RunServices {
             }
         } else {
             failure
-        };
-        let failure = match (failure, output_invalid_cause) {
-            (
-                failure
-                @ (RunFailure::RunnerHostRejected { .. } | RunFailure::OutputInvalid { .. }),
-                _,
-            ) => failure,
-            (_, Some(cause)) => RunFailure::OutputInvalid { cause },
-            (failure, None) => failure,
         };
         self.retry_terminal_failure_transition(&intent, entry, failure).await?;
         self.store.get_agent_run(intent.run.run_id).await
@@ -2049,6 +2053,7 @@ impl RunServices {
                     | RunFailure::RunnerExitCode { .. }
                     | RunFailure::RunnerFailed
                     | RunFailure::EgressSocketStalled
+                    | RunFailure::OutputInvalid { .. }
                     | RunFailure::InboxProtocolRejected
             ) {
                 let Some(entry) = entries.get_mut(&run_id) else {
@@ -6539,6 +6544,7 @@ impl RunServices {
                                     | RunFailure::RunnerExitCode { .. }
                                     | RunFailure::RunnerFailed
                                     | RunFailure::EgressSocketStalled
+                                    | RunFailure::OutputInvalid { .. }
                                     | RunFailure::InboxProtocolRejected
                             )
                         ))
@@ -6596,6 +6602,7 @@ impl RunServices {
                                 | RunFailure::RunnerExitCode { .. }
                                 | RunFailure::RunnerFailed
                                 | RunFailure::EgressSocketStalled
+                                | RunFailure::OutputInvalid { .. }
                                 | RunFailure::InboxProtocolRejected),
                             ) = record.run.failure.as_ref()
                             {
@@ -6623,6 +6630,7 @@ impl RunServices {
                                         | RunFailure::RunnerExitCode { .. }
                                         | RunFailure::RunnerFailed
                                         | RunFailure::EgressSocketStalled
+                                        | RunFailure::OutputInvalid { .. }
                                         | RunFailure::InboxProtocolRejected
                                 )
                             ) =>

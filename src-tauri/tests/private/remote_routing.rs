@@ -2697,6 +2697,7 @@ fn typed_daemon_refusals_round_trip_each_payload_kind() {
             serde_json::json!({"kind": "agentRun", "reason": "invalidRequest"}),
         ),
         ("agent_tooling_denied", serde_json::json!({"kind": "agentTooling", "reason": "denied"})),
+        ("flow_agent_run_failed", serde_json::json!({"kind": "flowAgentRunFailed"})),
         ("stash_mutation_refused", serde_json::json!({"kind": "stash", "reason": "entryMoved"})),
         (
             "submodule_url_unusable",

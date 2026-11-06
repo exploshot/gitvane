@@ -80,6 +80,7 @@ const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
 const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
 const PROCESS_IDENTITY_JSON_MAX_BYTES: usize = 512;
+const EXECUTABLE_UUID_BYTES: usize = 16;
 #[cfg(target_os = "linux")]
 const PROCESS_START_FIELD_INDEX: usize = 19;
 #[cfg(target_os = "macos")]
@@ -90,6 +91,27 @@ pub(crate) struct ProcessIdentity {
     pub(crate) pid: u32,
     pub(crate) start_time: u64,
     pub(crate) boot_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) executable: Option<ExecutableIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum ExecutableIdentity {
+    MachO { uuid: [u8; EXECUTABLE_UUID_BYTES] },
+    File { device: u64, inode: u64 },
+}
+
+impl ExecutableIdentity {
+    pub(crate) fn validate(&self) -> WorkerResult<()> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::MachO { uuid } if *uuid != [0; EXECUTABLE_UUID_BYTES] => Ok(()),
+            #[cfg(target_os = "linux")]
+            Self::File { inode, .. } if *inode != 0 => Ok(()),
+            _ => Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED)),
+        }
+    }
 }
 
 pub(crate) type ProcessIdentityRecorder =
@@ -204,11 +226,65 @@ pub(crate) fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
     let start_time = process_start_time(pid)?
         .filter(|start| *start > 0)
         .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
-    Ok(ProcessIdentity { pid, start_time, boot_id })
+    Ok(ProcessIdentity { pid, start_time, boot_id, executable: None })
+}
+
+pub(crate) fn process_executable_identity(pid: u32) -> WorkerResult<Option<ExecutableIdentity>> {
+    #[cfg(target_os = "linux")]
+    {
+        match std::fs::metadata(format!("/proc/{pid}/exe")) {
+            Ok(metadata) => {
+                Ok(Some(ExecutableIdentity::File { device: metadata.dev(), inode: metadata.ino() }))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                if process_start_time(pid)?.is_none() {
+                    return Ok(None);
+                }
+                Err(fault(WORKER_PROCESS_WAIT_OPERATION, error))
+            }
+            Err(error) => Err(fault(WORKER_PROCESS_WAIT_OPERATION, error)),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let raw_pid =
+            i32::try_from(pid).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let mut info = unsafe { std::mem::zeroed::<libc::rusage_info_v0>() };
+        let result = unsafe {
+            libc::proc_pid_rusage(
+                raw_pid,
+                libc::RUSAGE_INFO_V0,
+                (&mut info as *mut libc::rusage_info_v0).cast(),
+            )
+        };
+        if result != 0 {
+            let error = std::io::Error::last_os_error();
+            if process_start_time(pid)?.is_none() {
+                return Ok(None);
+            }
+            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, error));
+        }
+        if info.ri_uuid == [0; EXECUTABLE_UUID_BYTES] {
+            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        }
+        Ok(Some(ExecutableIdentity::MachO { uuid: info.ri_uuid }))
+    }
+}
+
+pub(crate) fn process_identity_with_executable(pid: u32) -> WorkerResult<ProcessIdentity> {
+    let mut identity = process_identity(pid)?;
+    identity.executable = Some(
+        process_executable_identity(pid)?
+            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?,
+    );
+    if process_start_time(pid)? != Some(identity.start_time) {
+        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+    }
+    Ok(identity)
 }
 
 pub fn current_process_identity_json() -> WorkerResult<String> {
-    serde_json::to_string(&process_identity(std::process::id())?)
+    serde_json::to_string(&process_identity_with_executable(std::process::id())?)
         .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
 }
 
@@ -221,13 +297,25 @@ pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
     if identity.pid == 0 || identity.start_time == 0 || identity.boot_id.is_empty() {
         return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
     }
-    Ok(process_boot_id()? == identity.boot_id
-        && process_start_time(identity.pid)? == Some(identity.start_time))
+    if let Some(executable) = &identity.executable {
+        executable.validate()?;
+    }
+    if process_boot_id()? != identity.boot_id
+        || process_start_time(identity.pid)? != Some(identity.start_time)
+    {
+        return Ok(false);
+    }
+    if let Some(executable) = identity.executable
+        && process_executable_identity(identity.pid)? != Some(executable)
+    {
+        return Ok(false);
+    }
+    Ok(process_start_time(identity.pid)? == Some(identity.start_time))
 }
 
 #[cfg(feature = "test-support")]
 pub fn process_identity_json_for_test(pid: u32) -> WorkerResult<String> {
-    serde_json::to_string(&process_identity(pid)?)
+    serde_json::to_string(&process_identity_with_executable(pid)?)
         .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
 }
 

@@ -5222,8 +5222,6 @@ async fn oversized_guest_serial_failure(retry_terminal: bool) {
     let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
-    let stop_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
-    let failures = Arc::new(AtomicUsize::new(0));
     let services = fixture
         .services
         .with_mcp_host(Arc::new(RecordingMcpHost::default()))

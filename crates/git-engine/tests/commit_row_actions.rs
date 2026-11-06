@@ -216,6 +216,7 @@ fn failed_partial_worktree_add_removes_filter_created_content() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &commit.to_string(),
+        git_engine::WorktreePlacement::ContainedInRepository,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("required smudge filter must fail");
@@ -237,6 +238,7 @@ fn failed_worktree_rollback_preserves_original_and_cleanup_errors() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &commit.to_string(),
+        git_engine::WorktreePlacement::ContainedInRepository,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("required smudge filter must fail");
@@ -263,6 +265,7 @@ fn oversized_worktree_gitlink_is_refused_during_failed_add_rollback() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &commit.to_string(),
+        git_engine::WorktreePlacement::ContainedInRepository,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("required smudge filter must fail");
@@ -343,6 +346,7 @@ fn arbitrary_commit_worktree_is_detached_and_creates_no_branch() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &fixture.first.to_string(),
+        git_engine::WorktreePlacement::ContainedInRepository,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("detached worktree");
@@ -385,6 +389,7 @@ fn failed_worktree_checkout_removes_directory_registration_and_branch() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &overlong_commit.to_string(),
+        git_engine::WorktreePlacement::ContainedInRepository,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("checkout must reject an overlong filename");
@@ -406,6 +411,7 @@ fn failed_worktree_checkout_removes_directory_registration_and_branch() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &fixture.first.to_string(),
+        git_engine::WorktreePlacement::ContainedInRepository,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("same-name retry must succeed");
@@ -427,6 +433,7 @@ fn preexisting_worktree_target_is_preserved() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &fixture.first.to_string(),
+        git_engine::WorktreePlacement::ContainedInRepository,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("existing target must be refused");
@@ -454,6 +461,7 @@ fn preexisting_worktree_admin_directory_is_preserved() {
         WORKTREE_NAME,
         WORKTREE_PATH,
         &fixture.first.to_string(),
+        git_engine::WorktreePlacement::ContainedInRepository,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("existing admin must be refused");

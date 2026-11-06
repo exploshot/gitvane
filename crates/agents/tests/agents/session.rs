@@ -96,6 +96,9 @@ use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
+#[path = "contained_output.rs"]
+mod contained_output;
+
 struct AllowRunStartFence;
 
 impl RunStartFence for AllowRunStartFence {

@@ -235,6 +235,44 @@ fn redact_lines(value: &str) -> String {
 }
 
 #[test]
+fn hyphenated_prose_preserves_text_without_accepting_credential_flags() {
+    let safe = ["base-tail", "head-tail", "foo_bar-tail", "round-trip", "é-tail"];
+    let mut accepted = 0;
+    for text in safe {
+        for record in [text.to_owned(), json!({"content": text}).to_string()] {
+            let input_wire = json!({"instructions": record, "contextRefs": []});
+            assert!(serde_json::from_value::<AgentRunInput>(input_wire).is_ok(), "{record}");
+            let mut output_wire = serde_json::to_value(output()).unwrap();
+            output_wire["text"] = json!(record);
+            assert!(serde_json::from_value::<AgentRunOutput>(output_wire).is_ok(), "{record}");
+            assert_eq!(redact_lines(&record), record);
+            accepted += 1;
+        }
+    }
+    assert!(accepted > safe.len());
+    let secret = "opaque123";
+    let rejected = [
+        format!("run -t{secret}"),
+        format!("run '--api-key' {secret}"),
+        format!("foo,--token {secret}"),
+        format!("x;-t{secret}"),
+        format!("abc-t:{secret}"),
+        format!("é-t={secret}"),
+        format!("--foo-t = {secret}"),
+        json!({"content": format!("run -t{secret}")}).to_string(),
+    ];
+    let mut refused = 0;
+    for text in rejected {
+        assert!(BoundedText::new(text.clone()).is_err(), "{text}");
+        let redacted = redact_lines(&text);
+        assert!(!redacted.contains(secret), "{text}");
+        assert!(BoundedText::new(redacted).is_ok(), "{text}");
+        refused += 1;
+    }
+    assert!(refused > 0);
+}
+
+#[test]
 fn authorization_redaction_masks_all_schemes_through_line_end() {
     let cases = [
         ("fatal Authorization: Digest opaque123 extra", "fatal [redacted]"),

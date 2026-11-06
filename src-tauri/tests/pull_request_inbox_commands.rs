@@ -996,6 +996,43 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
 }
 
 #[tokio::test]
+async fn rate_limited_poll_never_schedules_below_a_longer_provider_interval() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let sink = RecordingSink::default();
+    let provider_account_id = register_account(&store, "3002").await;
+    let source = FakeSource::new("3002");
+    source.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(
+        SLOW_PROVIDER_POLL_SECONDS,
+    ))));
+    source.script_page(
+        PrInboxBucket::Authored,
+        Err(Error::RateLimited {
+            provider: "github".into(),
+            detail: "secondary".into(),
+            reset_at: Some(INBOX_RATE_LIMIT_RESET_AT),
+        }),
+    );
+    let accounts =
+        vec![InboxAccount { id: account_id("slow", &provider_account_id), source: Ok(source) }];
+
+    let outcome =
+        poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+
+    assert_eq!(outcome.account_poll_intervals.len(), accounts.len());
+    assert!(INBOX_RATE_LIMIT_WAIT_SECONDS < SLOW_PROVIDER_POLL_SECONDS as u32);
+    assert!(
+        outcome
+            .account_poll_intervals
+            .iter()
+            .all(|interval| interval.seconds == SLOW_PROVIDER_POLL_SECONDS as u32)
+    );
+    assert!(outcome.next_poll_after_seconds >= SLOW_PROVIDER_POLL_SECONDS as u32);
+}
+
+#[tokio::test]
 async fn provider_failure_cause_round_trips_verbatim_and_bounded() {
     let directory = TempDir::new().unwrap();
     let store = sql_store(&directory);

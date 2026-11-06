@@ -83,9 +83,9 @@ pub fn reset_at(headers: &HeaderMap, now: &Timestamp) -> Result<Option<i64>> {
     else {
         return Ok(None);
     };
-    let earliest = now.epoch_seconds().unsigned_abs();
-    let latest = now.plus_seconds(MAX_RATE_LIMIT_RESET_HORIZON_SECONDS)?.epoch_seconds();
-    let bounded = reset.clamp(earliest, latest.unsigned_abs());
+    let earliest = now.seconds_since_epoch();
+    let latest = now.plus_seconds(MAX_RATE_LIMIT_RESET_HORIZON_SECONDS)?.seconds_since_epoch();
+    let bounded = reset.max(earliest).min(latest);
     let bounded = i64::try_from(bounded).map_err(|_| invalid(UNREPRESENTABLE_RESET))?;
     Ok(Some(bounded))
 }

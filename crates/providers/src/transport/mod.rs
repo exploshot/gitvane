@@ -1514,12 +1514,11 @@ impl ApiClient {
                 let rate_limit =
                     RateLimit::from_headers(&attempted.response.headers, || self.clock.now())?;
                 let value = self.decode_response(&attempted.response, &checked_url, operation)?;
-                let header_reset = self.response_reset_at(&attempted.response.headers)?;
                 validate_graphql_envelope(
                     &value,
                     operation,
                     self.scope().instance().kind(),
-                    header_reset,
+                    || self.response_reset_at(&attempted.response.headers),
                 )?;
                 Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
             }
@@ -1801,13 +1800,12 @@ impl ApiClient {
     }
 
     fn check_status(&self, url: &Url, response: &HttpResponse) -> Result<()> {
-        let reset_at = self.response_reset_at(&response.headers)?;
         status_error(
             self.scope().instance().kind().label(),
             self.credential_source,
             url,
             response,
-            reset_at,
+            || self.response_reset_at(&response.headers),
         )
     }
 
@@ -1821,17 +1819,13 @@ impl ApiClient {
         response: &HttpResponse,
         failure: ConnectionFailure,
     ) -> Error {
-        let reset_at = match self.response_reset_at(&response.headers) {
-            Ok(reset_at) => reset_at,
-            Err(error) => return error,
-        };
         failure_error(
             self.scope().instance().kind().label(),
             self.credential_source,
             url,
             response.status.as_u16(),
             failure,
-            reset_at,
+            || self.response_reset_at(&response.headers),
         )
     }
 }
@@ -1841,7 +1835,7 @@ fn status_error(
     source: CredentialSource,
     url: &Url,
     response: &HttpResponse,
-    reset_at: Option<i64>,
+    reset_at: impl FnOnce() -> Result<Option<i64>>,
 ) -> Result<()> {
     if provider == ProviderKind::GitHub.label()
         && response.status == StatusCode::UNPROCESSABLE_ENTITY
@@ -1889,15 +1883,18 @@ fn failure_error(
     url: &Url,
     status_code: u16,
     failure: ConnectionFailure,
-    reset_at: Option<i64>,
+    reset_at: impl FnOnce() -> Result<Option<i64>>,
 ) -> Error {
     match failure {
-        ConnectionFailure::RateLimited => rate_limited_refusal(
-            provider,
-            REST_OPERATION,
-            ConnectionFailure::RateLimited.detail().to_string(),
-            reset_at,
-        ),
+        ConnectionFailure::RateLimited => match reset_at() {
+            Ok(reset_at) => rate_limited_refusal(
+                provider,
+                REST_OPERATION,
+                ConnectionFailure::RateLimited.detail().to_string(),
+                reset_at,
+            ),
+            Err(error) => error,
+        },
         failure => {
             let resource = match failure {
                 ConnectionFailure::Moved => repository_noun(url),
@@ -2119,7 +2116,7 @@ fn validate_graphql_envelope(
     value: &Value,
     operation: &'static str,
     provider: ProviderKind,
-    header_reset: Option<i64>,
+    header_reset: impl FnOnce() -> Result<Option<i64>>,
 ) -> Result<()> {
     if !value.is_object() {
         return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
@@ -2131,7 +2128,10 @@ fn validate_graphql_envelope(
                 .iter()
                 .any(|error| graphql_error_category(error) == GRAPHQL_ERROR_RATE_LIMITED)
             {
-                let reset_at = graphql_reset_at(value)?.or(header_reset);
+                let reset_at = match graphql_reset_at(value)? {
+                    Some(reset) => Some(reset),
+                    None => header_reset()?,
+                };
                 return Err(rate_limited_refusal(
                     provider.label(),
                     operation,

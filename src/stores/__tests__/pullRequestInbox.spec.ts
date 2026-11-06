@@ -402,6 +402,24 @@ describe('pull request inbox store', () => {
     expect(toasts.items[0]?.message).toBe(messages.items[0]?.text)
   })
 
+  it('raises one message and one toast when both buckets of an account are rate limited', async () => {
+    const RESET_SECONDS = 1_700_000_000
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [inboxAccountStatus({ bucket: request.bucket,
+        state: { kind: 'failed', reason: { rateLimited: { resetAt: RESET_SECONDS } } } })])))
+    const store = usePullRequestInboxStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    await store.loadDashboard()
+    await store.loadDashboard()
+    const bucketsReported = new Set(mockCommands.listPullRequestInbox.mock.calls
+      .map(([request]) => request.bucket))
+    expect(bucketsReported.size).toBe(PR_INBOX_BUCKETS.length)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.text).toBe(rateLimitFailureCopy('Provider', RESET_SECONDS))
+    expect(toasts.items).toHaveLength(1)
+  })
+
   it('words the rate-limit message with the reset clock time', () => {
     const RESET_SECONDS = 1_700_000_000
     const time = PR_INBOX_RATE_LIMIT_COPY.clock(RESET_SECONDS)

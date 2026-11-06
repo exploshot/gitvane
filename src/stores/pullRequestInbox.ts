@@ -20,7 +20,7 @@ import {
   PR_INBOX_CHANGED_EVENT,
 } from '@/api/pullRequestInbox'
 import { retryCredentialStore } from '@/api/credentialStore'
-import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
+import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey, prInboxAccountRateLimitMessageKey } from '@/constants/pullRequestInboxMessages'
 import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import {
   DASHBOARD_PR_COPY,
@@ -74,11 +74,21 @@ import type {
   SavedPrInboxFilterDto,
 } from '@/types/generated/bindings'
 
+function isRateLimitedStatus(status: PrInboxAccountStatus): boolean {
+  return status.state.kind === 'failed' && typeof status.state.reason === 'object'
+    && 'rateLimited' in status.state.reason
+}
+
 function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   const messages = useMessagesStore()
   const providers = useProvidersStore()
   const seenFailures = new Set<string>()
-  for (const status of pages.flatMap(page => page.accounts)) {
+  const statuses = pages.flatMap(page => page.accounts)
+  const rateLimitedConnections = new Set(statuses.filter(isRateLimitedStatus).map(status => status.connectionId))
+  for (const connectionId of new Set(statuses.map(status => status.connectionId))) {
+    if (!rateLimitedConnections.has(connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(connectionId))
+  }
+  for (const status of statuses) {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
     const failureSubject = prInboxAccountFailureMessageKey(status.connectionId, status.bucket)
     const teamSubject = `${subject}:team-membership`
@@ -94,17 +104,17 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
         && providers.accountStates.some(state => state.account.connectionId === status.connectionId
           && state.kind === 'credentialPending'))) {
       if (status.state.kind === 'failed') {
-        if (!seenFailures.has(failureSubject)) {
-          seenFailures.add(failureSubject)
-          const reason = status.state.reason
-          const rateLimited = typeof reason === 'object' && 'rateLimited' in reason
+        const reason = status.state.reason
+        const rateLimited = typeof reason === 'object' && 'rateLimited' in reason
+        const failureKey = rateLimited ? prInboxAccountRateLimitMessageKey(status.connectionId) : failureSubject
+        if (!seenFailures.has(failureKey)) {
+          seenFailures.add(failureKey)
           const account = providers.accounts.find(candidate => candidate.connectionId === status.connectionId)
           const text = rateLimited
             ? rateLimitFailureCopy(rateLimitProviderLabel(account?.kind), reason.rateLimited.resetAt)
             : PR_INBOX_COPY.failed(typeof reason === 'string'
               ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider))
-          const identitySubject = rateLimited ? `${failureSubject}:rate-limited` : failureSubject
-          messages.add({ key: failureSubject, identity: { kind: 'pr-inbox-account', subject: identitySubject },
+          messages.add({ key: failureKey, identity: { kind: 'pr-inbox-account', subject: failureKey },
             failure: { kind: 'pr-inbox-account', provider: status.connectionId },
             severity: 'error', source: PR_INBOX_COPY.tabs, text }, { stable: rateLimited })
         }

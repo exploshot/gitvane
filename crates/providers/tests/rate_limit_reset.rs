@@ -155,6 +155,8 @@ const GRAPHQL_RESET_AT: &str = "2023-11-14T22:43:20Z";
 const GRAPHQL_RESET_EPOCH: i64 = 1_700_001_800;
 const HEADER_RESET_OFFSET_SECONDS: i64 = 1_200;
 const RETRY_AFTER_SECONDS: i64 = 120;
+const MALFORMED_RETRY_AFTER: &str = "not-a-retry-after";
+const VIEWER_LOGIN: &str = "octocat";
 
 fn graphql_rate_limited_reply(
     rate_limit: Option<Value>,
@@ -321,4 +323,41 @@ fn reset_at_is_absent_without_retry_or_reset_headers() {
     let headers = header_map(&[("x-ratelimit-remaining", "0")]);
 
     assert_eq!(reset_at(&headers, &now()).unwrap(), None);
+}
+
+fn empty_search_reply(headers: &[(&str, &str)]) -> TransportResult {
+    let body = json!({
+        "data": {
+            "viewer": { "databaseId": ACCOUNT.parse::<u64>().unwrap(), "login": VIEWER_LOGIN },
+            "search": { "nodes": [], "pageInfo": { "hasNextPage": false, "endCursor": null } }
+        }
+    });
+    raw_reply(StatusCode::OK, serde_json::to_vec(&body).unwrap(), headers)
+}
+
+#[tokio::test]
+async fn successful_response_with_a_malformed_retry_after_still_succeeds() {
+    let transport =
+        ScriptedTransport::new(vec![empty_search_reply(&[("retry-after", MALFORMED_RETRY_AFTER)])]);
+    let adapter = adapter(&cloud_scope(), transport.clone());
+
+    let page = fetch_first(&adapter, PrInboxBucket::Authored).await;
+
+    assert!(page.is_ok(), "{page:?}");
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn not_found_response_with_a_malformed_retry_after_keeps_its_provider_error() {
+    let transport = ScriptedTransport::new(vec![raw_reply(
+        StatusCode::NOT_FOUND,
+        Vec::new(),
+        &[("retry-after", MALFORMED_RETRY_AFTER)],
+    )]);
+    let adapter = adapter(&cloud_scope(), transport.clone());
+
+    let result = fetch_first(&adapter, PrInboxBucket::Authored).await;
+
+    assert!(matches!(result, Err(Error::ProviderResponse { .. })), "{result:?}");
+    transport.assert_exhausted(1);
 }

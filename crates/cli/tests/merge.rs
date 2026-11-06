@@ -11,6 +11,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const OURS: &str = "ours";
 const THEIRS: &str = "theirs";
+const CUSTOM_MESSAGE: &str = "x";
 
 #[test]
 fn merge_start_rejects_a_successful_abort_response() {
@@ -463,6 +464,23 @@ fn gv_merge_conflict_resolve_continue_records_both_parents_and_default_message()
     assert_eq!(commit.parent_id(0).unwrap(), ours);
     assert_eq!(commit.parent_id(1).unwrap(), theirs);
     assert_eq!(commit.message().unwrap().lines().next(), merge_message.lines().next());
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+}
+
+#[test]
+fn gv_merge_continue_message_sets_the_merge_commit_subject_and_keeps_both_parents() {
+    let (fixture, ours, theirs) = conflicting();
+    let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 5, "{started}");
+    let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
+    assert_eq!(exit, 0, "{resolved}");
+    let (exit, continued) = json_in(&fixture.path, ["merge", "continue", "-m", CUSTOM_MESSAGE]);
+    assert_eq!(exit, 0, "{continued}");
+    let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.summary(), Some(CUSTOM_MESSAGE));
+    assert_eq!(commit.parent_count(), 2);
+    assert_eq!(commit.parent_id(0).unwrap(), ours);
+    assert_eq!(commit.parent_id(1).unwrap(), theirs);
     assert_eq!(fixture.repo.state(), RepositoryState::Clean);
 }
 

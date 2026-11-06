@@ -21,6 +21,9 @@ const FF_ONLY: &str = "--ff-only";
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
+const CONFIG_FLAG: &str = "-c";
+const PRESERVE_MESSAGE_CONFIG: &str = "commit.cleanup=whitespace";
+const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
 const ARGUMENT_TERMINATOR: &str = "--";
 const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
@@ -131,14 +134,23 @@ pub(crate) fn fast_forward_merge(
 
 pub fn continue_merge(
     repo_path: &str,
+    message: Option<&str>,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
+    if message.is_some_and(|value| value.contains('\0')) {
+        return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
+    }
     let repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
     let mut command = command(&repo, environment)?;
+    if let Some(message) = message {
+        std::fs::write(repo.path().join(MERGE_MESSAGE_FILE), message)
+            .map_err(|error| process_error(error.to_string()))?;
+        command.arg(CONFIG_FLAG).arg(PRESERVE_MESSAGE_CONFIG);
+    }
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR).arg(MERGE).arg(CONTINUE);
     let output =
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;

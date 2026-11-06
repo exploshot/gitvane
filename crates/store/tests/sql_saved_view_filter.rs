@@ -24,6 +24,9 @@ const FIRST_REPOSITORY_SEED: &str = "d4";
 const SECOND_REPOSITORY_SEED: &str = "d5";
 const SECOND_REMOTE_REPOSITORY_ID: &str = "99002";
 const SECOND_REPOSITORY_DISPLAY_NAME: &str = "exploshot/other";
+const THIRD_REPOSITORY_SEED: &str = "d6";
+const THIRD_REMOTE_REPOSITORY_ID: &str = "99003";
+const THIRD_REPOSITORY_DISPLAY_NAME: &str = "exploshot/unlisted";
 const MATCHING_REPOSITORY_PATTERN: &str = "exploshot/";
 const NARROWED_REPOSITORY_PATTERN: &str = "exploshot/other";
 const BROKEN_VIEW_SEED: &str = "29";
@@ -64,6 +67,15 @@ fn second_repository() -> ProviderRepositoryRecord {
     record.remote_repository_id = SECOND_REMOTE_REPOSITORY_ID.to_string();
     record.display_name = SECOND_REPOSITORY_DISPLAY_NAME.to_string();
     record.full_path = SECOND_REPOSITORY_DISPLAY_NAME.to_string();
+    record
+}
+
+fn third_repository() -> ProviderRepositoryRecord {
+    let mut record = provider_repository();
+    record.id = seeded_id(THIRD_REPOSITORY_SEED);
+    record.remote_repository_id = THIRD_REMOTE_REPOSITORY_ID.to_string();
+    record.display_name = THIRD_REPOSITORY_DISPLAY_NAME.to_string();
+    record.full_path = THIRD_REPOSITORY_DISPLAY_NAME.to_string();
     record
 }
 
@@ -2032,6 +2044,42 @@ fn a_legacy_provider_repository_equals_view_matches_its_repository() {
     assert_eq!(matches.pull_requests.len(), 1);
     assert_eq!(matches.pull_requests[0].id, pr1.id);
     assert_eq!(matches.pull_requests[0].provider_repository_id, repo1.id);
+}
+
+#[test]
+fn an_or_of_repository_ids_returns_pull_requests_from_each_listed_repository_only() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    upsert_provider_account_for_schema(&mut connection, &provider_account()).expect("account");
+
+    let listed_first = provider_repository();
+    let listed_second = second_repository();
+    let unlisted = third_repository();
+    for repository in [&listed_first, &listed_second, &unlisted] {
+        store::upsert_provider_repository(&mut connection, repository).expect("repository");
+    }
+
+    let first = pull_request_for("d1", 1, None, None, PullRequestState::Open, &listed_first.id);
+    let second = pull_request_for("d2", 2, None, None, PullRequestState::Open, &listed_second.id);
+    let outside = pull_request_for("d3", 3, None, None, PullRequestState::Open, &unlisted.id);
+    for record in [&first, &second, &outside] {
+        write(&mut connection, record);
+    }
+
+    let all = matching(&mut connection, &PrQuery::State(PrQueryState::Open));
+    assert_eq!(all.len(), 3);
+
+    let filter = PrQuery::Or(vec![
+        PrQuery::RepoIdEquals(listed_first.id.as_str().to_string()),
+        PrQuery::RepoIdEquals(listed_second.id.as_str().to_string()),
+    ]);
+    let mut matched_ids: Vec<RecordId> =
+        matching(&mut connection, &filter).into_iter().map(|record| record.id).collect();
+    matched_ids.sort();
+    let mut expected_ids = vec![first.id.clone(), second.id.clone()];
+    expected_ids.sort();
+    assert_eq!(matched_ids, expected_ids);
+    assert!(!matched_ids.contains(&outside.id));
 }
 
 #[test]

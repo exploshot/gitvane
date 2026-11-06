@@ -138,6 +138,8 @@ mod release_lease;
 mod remote;
 #[path = "../remote_invalidation.rs"]
 mod remote_invalidation;
+#[path = "../remote_repository_open.rs"]
+mod remote_repository_open;
 #[path = "../remote_repository_settings.rs"]
 mod remote_repository_settings;
 #[path = "../remote_workflows.rs"]

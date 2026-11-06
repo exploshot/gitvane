@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -507,10 +507,14 @@ fn released_overflow(
         .count()
         .get_result::<i64>(connection)
         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+    let mut generations_by_run: HashMap<&str, Vec<i64>> = HashMap::new();
     for (run_id, generation) in excluded {
+        generations_by_run.entry(run_id.as_str()).or_default().push(*generation);
+    }
+    for (run_id, generations) in generations_by_run {
         let present = model_pool_bindings::table
             .filter(model_pool_bindings::run_id.eq(run_id))
-            .filter(model_pool_bindings::generation.eq(*generation))
+            .filter(model_pool_bindings::generation.eq_any(generations))
             .filter(model_pool_bindings::released_at_ms.is_not_null())
             .count()
             .get_result::<i64>(connection)

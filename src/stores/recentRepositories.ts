@@ -31,7 +31,7 @@ const MISSING_MUTATION_INDEX = -1
 
 const RECENT_REPOSITORY_AVAILABILITY: Record<RecentRepositoryAvailability, true> = {
   available: true, missing: true, invalidRepository: true, permissionDenied: true, identityChanged: true,
-  remoteSessionExpired: true,
+  remoteSessionExpired: true, remoteHostUnreachable: true,
 }
 
 function isRecentRemoteRepository(value: unknown): value is RecentRemoteRepository {
@@ -107,6 +107,11 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   const storageUnavailable = ref(false)
   const initialLoadPending = ref(true)
   const displayRepositories = computed<DisplayRecentRepository[]>(() => repositories.value.map((entry) => {
+    const connections = useRemoteConnectionsStore()
+    const live = isRemoteRepository(entry.path) ? connections.recordFor(connections.endpointForRecent(entry.path)) : null
+    if (live?.health.status === 'connected') {
+      return { ...entry, displayPath: remoteDisplayPath(live.host, live.port, live.path), displayName: live.label }
+    }
     if (entry.availability === 'remoteSessionExpired') {
       return { ...entry, displayPath: REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired,
         displayName: WORKSPACE_COPY.remoteSessionExpiredName }

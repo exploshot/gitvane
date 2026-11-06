@@ -22,6 +22,7 @@ use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
 use workspace_runtime::operational_settings;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::recent_repositories::RemoteSessions;
 use workspace_runtime::repository_scope::{RepositoryScope, repository_identity_from_directory};
 use workspace_runtime::repository_watch::{
     RepositoryWatchEvent, RepositoryWatchService, RepositoryWatchSubscription,
@@ -889,7 +890,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 workspace_runtime::recent_repositories::classify(
                     &mut entries,
                     &recorded,
-                    &std::collections::HashSet::new(),
+                    &RemoteSessions::process_without_sessions(),
                 )?;
                 let text = entries
                     .iter()

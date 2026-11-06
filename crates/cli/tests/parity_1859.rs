@@ -19,6 +19,7 @@ const REMOTE_HOST: &str = "build-host";
 const REMOTE_PORT: u16 = 2222;
 const REMOTE_PATH: &str = "/home/dev/projects/sample-workspace";
 const SESSION_IDENTIFIER_LENGTH: usize = 64;
+const REMOTE_GRANT_LENGTH: usize = 32;
 const REMOTE_SESSION_EXPIRED_DESCRIPTION: &str =
     "The remote session ended. Reconnect to identify this repository.";
 const STUB_TIMEOUT: Duration = Duration::from_secs(5);
@@ -60,8 +61,10 @@ fn recent_list_describes_remote_entries_with_port_and_expired_sessions() {
     let data = tempfile::tempdir().expect("data directory");
     let session = "e".repeat(SESSION_IDENTIFIER_LENGTH);
     let incarnation = "3".repeat(SESSION_IDENTIFIER_LENGTH);
-    let expired =
-        format!("remote://{SESSION_IDENTIFIER_LENGTH}-{session}-{incarnation}/{}", "a".repeat(32));
+    let expired = format!(
+        "remote://{SESSION_IDENTIFIER_LENGTH}-{session}-{incarnation}/{}",
+        "a".repeat(REMOTE_GRANT_LENGTH)
+    );
     let entries = json!([
         {"path": format!("remote://{REMOTE_HOST}{REMOTE_PATH}?user=&port={REMOTE_PORT}&label=sample"), "openedAt": 3},
         {"path": format!("remote://{REMOTE_HOST}{REMOTE_PATH}?user=&port=0&label=sample"), "openedAt": 2},

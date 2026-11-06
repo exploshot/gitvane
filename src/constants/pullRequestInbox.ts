@@ -4,14 +4,20 @@ import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { PROVIDER_POLL } from '@/constants/providerPoll'
 import type { IconName } from '@/constants/shell'
+import { SAVED_PR_VIEW_CLAUSE_FIELDS } from '@/constants/savedPrViews'
+import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { pluralize } from '@/utils/pluralize'
+
+const PR_INBOX_CLAUSE_FIELD_IDS: readonly SavedPrViewClauseField[] = [
+  'repositories', 'label', 'ciStatus', 'state', 'author', 'reviewRequested', 'titleContains', 'repoPattern',
+]
+export const PR_INBOX_CLAUSE_FIELDS = SAVED_PR_VIEW_CLAUSE_FIELDS.filter(field => PR_INBOX_CLAUSE_FIELD_IDS.includes(field.id))
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
 export const PR_INBOX_COUNT_ONLY_LIMIT = 1
 export const PR_INBOX_ROW_HEIGHT_PX = 60
 export const PR_INBOX_OVERSCAN_ROWS = 6
-export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
 export const PR_INBOX_FILTER_NAME_MAX_LENGTH = 120
 export const PR_INBOX_FAILURE_CODE_MAX_LENGTH = 64
 export const PR_INBOX_FAILURE_MESSAGE_MAX_LENGTH = 240
@@ -96,8 +102,7 @@ export const PR_INBOX_COPY = {
   syncing: 'Syncing pull requests…',
   refresh: 'Refresh',
   filters: 'Filters',
-  titleFilterChip: (value: string) => `Title: ${value}`,
-  repositoryFilterChip: (value: string) => `Repository: ${value}`,
+  clauseFilterChip: (field: string, value: string, negated: boolean) => `${negated ? 'Not ' : ''}${field}: ${value}`,
   draftsExcludedFilterChip: 'Drafts excluded',
   unsupportedFilterChip: 'Other filter conditions',
   removeFilter: (label: string) => `Remove ${label} filter`,
@@ -120,8 +125,6 @@ export const PR_INBOX_COPY = {
   changeSize: (additions: number, deletions: number) => `+${additions} −${deletions}`,
   fileCount: (count: number) => `${pluralize(count, 'file')} changed`,
   changeSizeTooLarge: 'Change size unavailable: too large to calculate',
-  filterTitle: 'Title contains',
-  filterRepository: 'Repository contains',
   includeDrafts: 'Include drafts',
   applyFilter: 'Apply filter',
   clearFilter: 'Clear filter',

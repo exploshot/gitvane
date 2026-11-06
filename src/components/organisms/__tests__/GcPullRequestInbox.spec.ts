@@ -7,16 +7,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { prInboxClauseChipLabel } from '@/composables/prInboxFilterChips'
+import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
 import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_EMPTY_STATES, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
-import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import { inboxAccountStatus, inboxPage, inboxRow, textFilter } from '@/tests/support/pullRequestInboxFixtures'
 import type { PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
@@ -69,6 +72,19 @@ beforeEach(() => {
   mockCommands.upsertSavedPrInboxFilter.mockImplementation(async (input: SavedPrInboxFilterInput) =>
     ok({ id: 'saved-1', name: input.name, filter: input.filter, sortOrder: input.sortOrder, updatedAt: 5, origin: 'custom' }))
 })
+
+const FILTER = 'pr-inbox.filter'
+const titleClause: SavedPrViewDraftClause = { field: 'titleContains', value: 'widget', negated: false }
+const repoPatternClause: SavedPrViewDraftClause = { field: 'repoPattern', value: 'next-git-gui', negated: false }
+
+async function addFilterClause(wrapper: Awaited<ReturnType<typeof mountInbox>>, field: string, value?: string) {
+  await wrapper.get(`[data-ui="${FILTER}.add-clause"]`).trigger('click')
+  const fields = wrapper.findAll(`[data-ui="${FILTER}.clause.field"]`)
+  await fields[fields.length - 1]!.setValue(field)
+  if (value === undefined) return
+  const values = wrapper.findAll(`[data-ui="${FILTER}.clause.value"]`)
+  await values[values.length - 1]!.setValue(value)
+}
 
 async function mountInbox(attachTo?: Element, openFilters = false) {
   const wrapper = mount(GcPullRequestInbox, attachTo === undefined ? {} : { attachTo })
@@ -195,7 +211,7 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.find('[data-ui="pr-inbox.approval-pending"]').exists()).toBe(false)
   })
   it('waits for saved filter restoration before showing an empty inbox result', async () => {
-    const restoredFilter = prInboxFilterFromFields({ title: 'restored', repository: '' }, true)
+    const restoredFilter = textFilter('restored', '', true)
     let releaseRestore!: (value: unknown) => void
     mockCommands.getPrInboxLastUsedFilter.mockImplementationOnce(() => new Promise(resolve => { releaseRestore = resolve }))
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [])))
@@ -277,7 +293,10 @@ describe('GcPullRequestInbox', () => {
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-ui="pr-inbox.filter"]').isVisible()).toBe(true)
     expect(wrapper.get('[data-ui="pr-inbox.filter"]').classes()).toContain('gc-surface--island')
-    expect(wrapper.get('[data-ui="pr-inbox.filter-title"]').classes()).toContain('gc-text-input-surface')
+    expect(wrapper.get(`[data-ui="${FILTER}.conditions"]`).isVisible()).toBe(true)
+    expect(wrapper.get(`[data-ui="${FILTER}.add-clause"]`).text()).toBe(SAVED_PR_VIEW_COPY.addCondition)
+    expect(wrapper.find('[data-ui="pr-inbox.filter-title"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="pr-inbox.filter-repository"]').exists()).toBe(false)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick()
     expect(wrapper.find('[data-ui="pr-inbox.filter"]').exists()).toBe(false)
@@ -471,25 +490,76 @@ describe('GcPullRequestInbox', () => {
 
   it('renders removable chips for every editable active filter', async () => {
     const wrapper = await mountInbox(undefined, true)
-    await wrapper.get('[data-ui="pr-inbox.filter-title"]').setValue('widget')
-    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
+    await addFilterClause(wrapper, 'titleContains', 'widget')
+    await addFilterClause(wrapper, 'repoPattern', 'next-git-gui')
     await wrapper.get('[data-ui="pr-inbox.filter-drafts"]').setValue(false)
     await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
     await flushPromises()
 
+    const titleChip = PR_INBOX_COPY.removeFilter(prInboxClauseChipLabel(titleClause, {}))
     const chips = wrapper.findAll('[data-ui="pr-inbox.filter-chip"]')
     expect(chips).toHaveLength(3)
     expect(chips.map((chip) => chip.attributes('aria-label'))).toEqual([
-      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.titleFilterChip('widget')),
-      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.repositoryFilterChip('next-git-gui')),
+      titleChip,
+      PR_INBOX_COPY.removeFilter(prInboxClauseChipLabel(repoPatternClause, {})),
       PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.draftsExcludedFilterChip),
     ])
     await chips[1]?.trigger('click')
     await flushPromises()
     expect(wrapper.findAll('[data-ui="pr-inbox.filter-chip"]').map((chip) => chip.attributes('aria-label'))).toEqual([
-      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.titleFilterChip('widget')),
+      titleChip,
       PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.draftsExcludedFilterChip),
     ])
+  })
+
+  it('filters rows to either of two selected repositories as an OR', async () => {
+    const repositoryRows = [
+      ['repo-widgets', 'acme/widgets'],
+      ['repo-gadgets', 'acme/gadgets'],
+      ['repo-tools', 'group/tools'],
+    ].map(([id, path], index) => {
+      const row = inboxRow(40 + index, { repositoryFullPath: path, repositoryRemoteId: `remote-${id}` })
+      return { ...row, pullRequest: { ...row.pullRequest, providerRepositoryId: id } }
+    })
+    expect(repositoryRows.length).toBe(3)
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored'; filter: { query: { or?: { repoIdEquals: string }[] } | null } }) => {
+      const selected = request.filter.query?.or?.map(clause => clause.repoIdEquals)
+      const matching = selected === undefined ? repositoryRows : repositoryRows.filter(row => selected.includes(row.pullRequest.providerRepositoryId))
+      return ok(inboxPage(request.bucket, matching, statuses))
+    })
+    const wrapper = await mountInbox(undefined, true)
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(repositoryRows.length)
+
+    await addFilterClause(wrapper, 'repositories')
+    const choices = wrapper.findAll(`[data-ui="${FILTER}.clause.repository"]`)
+    expect(choices.map(choice => choice.attributes('data-value'))).toEqual(['repo-gadgets', 'repo-tools', 'repo-widgets'])
+    await wrapper.get(`[data-ui="${FILTER}.clause.repository"][data-value="repo-widgets"]`).setValue(true)
+    await wrapper.get(`[data-ui="${FILTER}.clause.repository"][data-value="repo-tools"]`).setValue(true)
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith(expect.objectContaining({
+      filter: { query: { or: [{ repoIdEquals: 'repo-widgets' }, { repoIdEquals: 'repo-tools' }] }, includeDrafts: true },
+    }))
+    const rendered = wrapper.findAll('[data-ui="pr-inbox.row"]')
+    expect(rendered).toHaveLength(2)
+    expect(rendered.map(row => row.text()).join(' ')).not.toContain('acme/gadgets')
+    expect(wrapper.findAll('[data-ui="pr-inbox.filter-chip"]').map(chip => chip.attributes('aria-label'))).toEqual([
+      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.clauseFilterChip('Repository', 'acme/widgets, group/tools', false)),
+    ])
+  })
+
+  it('loads a persisted legacy substring filter into the clause builder', async () => {
+    const legacy = { query: { and: [{ titleContains: 'widget' }, { repoPattern: 'acme' }] }, includeDrafts: false }
+    mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok({ bucket: 'authored', filter: legacy, savedFilterId: null, updatedAt: 3 }))
+    const wrapper = await mountInbox(undefined, true)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith(expect.objectContaining({ filter: legacy }))
+    const clauseFields = wrapper.findAll(`[data-ui="${FILTER}.clause.field"]`)
+    expect(clauseFields.map(select => (select.element as HTMLSelectElement).value)).toEqual(['titleContains', 'repoPattern'])
+    expect(wrapper.findAll(`[data-ui="${FILTER}.clause.value"]`).map(input => (input.element as HTMLInputElement).value)).toEqual(['widget', 'acme'])
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith(expect.objectContaining({ filter: legacy }))
   })
 
   it('reports the number of rows hidden by an active filter', async () => {
@@ -501,7 +571,7 @@ describe('GcPullRequestInbox', () => {
       return ok({ ...inboxPage(request.bucket as 'authored', rows, statuses), authoredCount: rows.length, reviewRequestedCount: 0 })
     })
     const wrapper = await mountInbox(undefined, true)
-    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
+    await addFilterClause(wrapper, 'repoPattern', 'next-git-gui')
     await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
     await flushPromises()
 
@@ -516,7 +586,7 @@ describe('GcPullRequestInbox', () => {
       return { status: 'error', error: { code: 'provider', message: 'Count failed' } }
     })
 
-    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
+    await addFilterClause(wrapper, 'repoPattern', 'next-git-gui')
     await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
     await flushPromises()
 
@@ -649,12 +719,12 @@ describe('GcPullRequestInbox', () => {
 
   it('applies and saves a custom filter that becomes the last used filter', async () => {
     const wrapper = await mountInbox(undefined, true)
-    await wrapper.get('[data-ui="pr-inbox.filter-title"]').setValue('widget')
-    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('acme')
+    await addFilterClause(wrapper, 'titleContains', 'widget')
+    await addFilterClause(wrapper, 'repoPattern', 'acme')
     await wrapper.get('[data-ui="pr-inbox.filter-drafts"]').setValue(false)
     await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
     await flushPromises()
-    const filter = prInboxFilterFromFields({ title: 'widget', repository: 'acme' }, false)
+    const filter = textFilter('widget', 'acme', false)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith(expect.objectContaining({ filter }))
     await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Acme widgets')
     await wrapper.get('[data-ui="pr-inbox.filter-save"]').trigger('click')
@@ -675,7 +745,7 @@ describe('GcPullRequestInbox', () => {
     await button.trigger('click')
 
     expect(button.attributes('disabled')).toBeDefined()
-    resolveSave(ok({ id: 'saved-1', name: 'Pending', filter: prInboxFilterFromFields({ title: '', repository: '' }, true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
+    resolveSave(ok({ id: 'saved-1', name: 'Pending', filter: textFilter('', '', true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
     await flushPromises()
     await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Another')
     expect(button.attributes('disabled')).toBeUndefined()
@@ -691,7 +761,7 @@ describe('GcPullRequestInbox', () => {
     expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledTimes(1)
 
     await name.setValue('Next')
-    resolveSave(ok({ id: 'saved-1', name: 'Earlier', filter: prInboxFilterFromFields({ title: '', repository: '' }, true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
+    resolveSave(ok({ id: 'saved-1', name: 'Earlier', filter: textFilter('', '', true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
     await flushPromises()
 
     expect((name.element as HTMLInputElement).value).toBe('Next')
@@ -707,7 +777,7 @@ describe('GcPullRequestInbox', () => {
     expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledTimes(1)
 
     await wrapper.get('[data-bucket="reviewRequested"]').trigger('click')
-    resolveSave(ok({ id: 'saved-1', name: 'Earlier', filter: prInboxFilterFromFields({ title: '', repository: '' }, true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
+    resolveSave(ok({ id: 'saved-1', name: 'Earlier', filter: textFilter('', '', true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
     await flushPromises()
 
     expect((name.element as HTMLInputElement).value).toBe('Earlier')

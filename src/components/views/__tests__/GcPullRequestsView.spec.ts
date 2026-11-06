@@ -343,7 +343,7 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.get('[data-ui="programme.select"]').element.tagName).toBe('SELECT')
     expect(wrapper.find('[data-ui="pr-inbox.filters-toggle"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Repository path')
-    expect(wrapper.find('[data-ui="pr-inbox.filter-repository"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="pr-inbox.filter.conditions"]').exists()).toBe(false)
   })
 
   it('opens an inbox row in the review workspace', async () => {

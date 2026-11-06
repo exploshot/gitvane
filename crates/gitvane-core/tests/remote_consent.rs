@@ -415,7 +415,7 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
     assert!(!resource_preview.resources().is_empty());
     service.grant(resource_preview).unwrap();
     assert_eq!(
-        provision_remote_resources(&config, &intent, &target()).await.unwrap().status,
+        provision_remote_resources(&config, &intent, &target()).await.unwrap(),
         ResourceBundleStatus::Available
     );
     assert_eq!(fs::read(staged_guest.join("kernel")).unwrap(), KERNEL_BYTES);

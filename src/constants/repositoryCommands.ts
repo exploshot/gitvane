@@ -66,9 +66,9 @@ export const REPOSITORY_COMMAND_COPY = {
   prune: 'Prune deleted remote references', tags: 'Download tags',
   pushHint: 'Push the current local branch to the same branch name on this remote. Force push is disabled.',
   detached: 'Check out a local branch before pushing.', working: 'Working…',
-  refreshFailed: 'Operation completed, but refreshing repository state failed. Refresh before continuing.',
+  refreshFailed: 'The command succeeded, but refreshing repository state failed. Refresh before continuing.',
   invalid: 'The command returned invalid data.', invalidInput: 'Complete the required fields before continuing.',
-  unavailable: 'The repository is busy or unavailable.', completed: 'Operation completed.',
+  unavailable: 'The repository is busy or unavailable.',
   error: 'Repository operation failed.', retry: 'Retry',
   pullPolicy: 'Integration policy', choosePullPolicy: 'Choose how to integrate',
   fastForwardOnly: 'Fast-forward only', merge: 'Merge upstream changes', rebase: 'Rebase local commits',
@@ -77,6 +77,23 @@ export const REPOSITORY_COMMAND_COPY = {
   rebaseHint: 'Replay local commits on the upstream. A conflict restores your original branch.',
   pullCurrent: 'Current branch', pullUpstream: 'Upstream reference', pullPrevious: 'Previous commit', pullTarget: 'Fetched commit',
   cancelPull: 'Cancel pull', cancellingPull: 'Cancellation requested. Integration already started may finish.',
+} as const
+
+export const REPOSITORY_COMPLETION_COPY = {
+  committed: (shortSha: string, branch: string | null) =>
+    branch === null ? `Committed ${shortSha}` : `Committed ${shortSha} on ${branch}`,
+  amended: (shortSha: string, branch: string | null) =>
+    branch === null ? `Amended to ${shortSha}` : `Amended to ${shortSha} on ${branch}`,
+  createdBranch: (name: string) => `Created branch ${name}`,
+  deletedBranch: (name: string) => `Deleted branch ${name}`,
+  fetched: (remote: string, detail: string) => `Fetched ${remote}: ${detail}`,
+  pushed: (branch: string, remote: string, detail: string | null) =>
+    detail === null ? `Pushed ${branch} to ${remote}` : `Pushed ${branch} to ${remote}: ${detail}`,
+  noChanges: 'no changes',
+  updatedRefs: (count: number) => pluralize(count, 'updated reference'),
+  ahead: (count: number) => `${count} ahead`,
+  behind: (count: number) => `${count} behind`,
+  deltaSeparator: ', ',
 } as const
 
 export const PULL_STATUS_COPY = {

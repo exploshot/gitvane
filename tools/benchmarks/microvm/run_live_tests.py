@@ -21,6 +21,8 @@ LIVE_TESTS = (
     'session::live_guest_agent_reads_file_written_by_setup_overlay',
     'session::live_guest_agent_with_environment_overlay_cannot_change_staged_conflict_bundle',
     'session::live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle',
+    'session::live_guest_bundle_verification_has_bounded_memory',
+    'session::live_guest_bundle_memory_controls_reject_retained_content',
     'share::live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_removal',
     'share::live_guest_share_transfer_times_real_repository_fixture',
     'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',

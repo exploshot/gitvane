@@ -21,13 +21,11 @@ const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
-pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = 65 * 1024 * 1024 * 1024;
 const SNAPSHOT_FILESYSTEM_HEADROOM_DIVISOR: u64 = 8;
 const SNAPSHOT_FILESYSTEM_BLOCK_BYTES: u64 = 4096;
 pub const BUNDLE_SNAPSHOT_BYTES_PER_SECOND: u64 = 1024 * 1024;
 
 pub fn conflict_bundle_scratch_bytes(scratch_bytes: u64, bundle_bytes: usize) -> Result<u64> {
-    checked_size(bundle_bytes, MAX_STAGED_CONFLICT_BUNDLE_BYTES)?;
     let invalid = || Error::MicroVmRefused {
         stage: MicroVmStage::Preflight,
         reason: MicroVmRefusal::DiskLimit,
@@ -123,22 +121,6 @@ impl<'a> From<&'a ConflictAgentBundle> for GuestBundle<'a> {
     }
 }
 
-#[derive(Default)]
-struct CountingWriter {
-    bytes: usize,
-}
-
-impl Write for CountingWriter {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.bytes = self.bytes.saturating_add(buffer.len());
-        Ok(buffer.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 struct DigestWriter<W: Write> {
     inner: W,
     digest: Sha256,
@@ -228,39 +210,15 @@ fn staged_name(descriptor: &ConflictBundleFile) -> Result<&str> {
         .ok_or_else(protocol_rejected)
 }
 
-fn checked_size(bytes: usize, limit_bytes: usize) -> Result<()> {
-    if bytes > limit_bytes {
-        return Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes: bytes, limit_bytes },
-        });
-    }
-    Ok(())
-}
-
 pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
-    describe_conflict_bundle_within(bundle, MAX_STAGED_CONFLICT_BUNDLE_BYTES)
-}
-
-pub fn describe_conflict_bundle_within(
-    bundle: &ConflictAgentBundle,
-    limit_bytes: usize,
-) -> Result<ConflictBundleFile> {
-    let (sha256, bytes) = bundle_digest(bundle, limit_bytes)?;
+    let (sha256, bytes) = bundle_digest(bundle)?;
     Ok(ConflictBundleFile { path: guest_path()?, sha256, bytes })
 }
 
-fn bundle_digest(bundle: &ConflictAgentBundle, limit_bytes: usize) -> Result<(String, usize)> {
-    let mut counter = CountingWriter::default();
-    serialize_guest_bundle(bundle, &mut counter).map_err(|_| protocol_rejected())?;
-    checked_size(counter.bytes, limit_bytes)?;
+fn bundle_digest(bundle: &ConflictAgentBundle) -> Result<(String, usize)> {
     let mut digest = DigestWriter::new(io::sink());
     serialize_guest_bundle(bundle, &mut digest).map_err(|_| protocol_rejected())?;
-    let (sha256, bytes) = digest.finish().map_err(|_| protocol_rejected())?;
-    if bytes != counter.bytes {
-        return Err(protocol_rejected());
-    }
-    Ok((sha256, bytes))
+    digest.finish().map_err(|_| protocol_rejected())
 }
 
 pub fn guest_stdin_bytes(input: &AgentRunInput) -> Result<Vec<u8>> {
@@ -286,7 +244,6 @@ pub fn launch_descriptor(
     {
         return Err(protocol_rejected());
     }
-    checked_size(descriptor.bytes, MAX_STAGED_CONFLICT_BUNDLE_BYTES)?;
     Ok(Some(descriptor))
 }
 
@@ -296,7 +253,7 @@ pub fn stage_conflict_bundle(
     expected: &ConflictBundleFile,
 ) -> Result<()> {
     let name = staged_name(expected)?;
-    let (sha256, bytes) = bundle_digest(bundle, MAX_STAGED_CONFLICT_BUNDLE_BYTES)?;
+    let (sha256, bytes) = bundle_digest(bundle)?;
     matches_descriptor(expected, sha256, bytes)?;
     if share.has_staged_file(name) {
         return read_staged_conflict_bundle(share, expected);

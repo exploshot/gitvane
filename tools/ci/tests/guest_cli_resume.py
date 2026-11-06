@@ -19,7 +19,7 @@ OUTPUT_UPDATES = int(re.search(
 PROCESS_CAP = 64
 MAX_REQUEST_BYTES = 524288
 SHA256_BYTES = 32
-MAX_STAGED_CONFLICT_BUNDLE_BYTES = 65 * 1024 * 1024 * 1024
+OLD_STAGED_CONFLICT_BUNDLE_BYTES = 32 * 1024 * 1024
 MAX_SHARED_BLOB_BYTES = 64 * 1024 * 1024
 MAX_ENCODED_SHARED_BLOB_BYTES = (MAX_SHARED_BLOB_BYTES + 2) // 3 * 4
 WORKSPACE_NONE = 0
@@ -115,13 +115,17 @@ def check_guest_cli_resume(test_case):
             ('/bin/codex', ['exec', '-'], ['exec', 'resume', SESSION.decode(), '-']),
             ('/bin/claude', ['-p'], ['-p', '--resume', SESSION.decode()]),
         ]
-        test_case.assertEqual(len(cases), 2)
+        checked_cli = 0
         for path, original, rewritten in cases:
             with test_case.subTest(path=path):
                 request = cli_request(paths.index(path) + 1, original)
                 parsed = subprocess.run([str(program)], input=request, capture_output=True, check=False)
                 test_case.assertEqual(parsed.returncode, 0, parsed.stderr)
-                test_case.assertEqual(parsed.stdout.decode().splitlines(), [path, *rewritten])
+                output = parsed.stdout.decode().splitlines()
+                test_case.assertGreaterEqual(len(output), 4)
+                test_case.assertEqual(output, [path, *rewritten])
+                checked_cli += 1
+        test_case.assertGreaterEqual(checked_cli, 2)
         digest = bytes(range(SHA256_BYTES))
         workspaces = (
             WORKSPACE_NONE, WORKSPACE_PREVIEW, WORKSPACE_SETUP,
@@ -146,8 +150,19 @@ def check_guest_cli_resume(test_case):
                         ])
                     else:
                         test_case.assertEqual(parsed.returncode, 2, parsed.stderr)
-        test_case.assertGreater(checked, 0)
+        test_case.assertGreaterEqual(checked, 12)
         test_case.assertEqual(checked, len(cases) * len(workspaces))
+        large_bundle = cli_request(
+            paths.index('/bin/codex') + 1, ['exec', '-'],
+            (OLD_STAGED_CONFLICT_BUNDLE_BYTES + 1, digest), WORKSPACE_AGENT_GIT,
+        )
+        accepted = subprocess.run([str(program)], input=large_bundle, capture_output=True, check=False)
+        test_case.assertEqual(accepted.returncode, 0, accepted.stderr)
+        test_case.assertEqual(accepted.stdout.decode().splitlines(), [
+            '/bin/codex', 'exec', 'resume', SESSION.decode(), '-',
+            f'bundle={OLD_STAGED_CONFLICT_BUNDLE_BYTES + 1}', digest.hex(),
+        ])
+
         shared_limit = cli_request(
             paths.index('/bin/codex') + 1, ['exec', '-'],
             (MAX_ENCODED_SHARED_BLOB_BYTES, digest), WORKSPACE_AGENT_GIT,
@@ -157,16 +172,3 @@ def check_guest_cli_resume(test_case):
         test_case.assertEqual(accepted.returncode, 0, accepted.stderr)
         test_case.assertIn(f'bundle={MAX_ENCODED_SHARED_BLOB_BYTES}',
                            accepted.stdout.decode().splitlines())
-        at_cap = cli_request(
-            paths.index('/bin/codex') + 1, ['exec', '-'],
-            (MAX_STAGED_CONFLICT_BUNDLE_BYTES, digest), WORKSPACE_AGENT_GIT,
-        )
-        accepted = subprocess.run([str(program)], input=at_cap,
-                                  capture_output=True, check=False)
-        test_case.assertEqual(accepted.returncode, 0, accepted.stderr)
-        oversized = cli_request(
-            paths.index('/bin/codex') + 1, ['exec', '-'],
-            (MAX_STAGED_CONFLICT_BUNDLE_BYTES + 1, digest), WORKSPACE_AGENT_GIT,
-        )
-        rejected = subprocess.run([str(program)], input=oversized, capture_output=True, check=False)
-        test_case.assertEqual(rejected.returncode, 2, rejected.stderr)

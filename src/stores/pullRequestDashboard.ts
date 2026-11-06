@@ -303,10 +303,10 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         const wasRateLimited = this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited'
         this.items = page === 0 ? response.items : [...this.items, ...response.items]
         this.freshness = response.freshness
-        if (page === 0 && response.freshness.kind === 'stale') {
+        if (page === 0 && response.freshness.kind === 'stale' && response.freshness.reason !== 'refreshInProgress') {
           useBackgroundTasksStore().warn({ kind: 'pr-sync', repoPath: this.repoPath,
             subject: repository.fullPath, identityKey: repositoryKey(repository) },
-          PR_DASHBOARD_COPY.staleUnknown(PR_STALE_REASON_COPY[response.freshness.reason]))
+          PR_DASHBOARD_COPY.staleUnknown(repository.fullPath, PR_STALE_REASON_COPY[response.freshness.reason]))
         } else if (page === 0 && response.freshness.kind === 'offline') {
           useBackgroundTasksStore().warn({ kind: 'pr-sync', repoPath: this.repoPath,
             subject: repository.fullPath, identityKey: repositoryKey(repository) }, PR_DASHBOARD_COPY.offline)

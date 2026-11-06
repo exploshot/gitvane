@@ -308,7 +308,12 @@ mod ipc {
     ) -> Result<(), IpcError> {
         mutate(
             repo_path,
-            MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid },
+            MutationOperation::AddDetachedWorktree {
+                name,
+                worktree_path,
+                commit_oid,
+                placement: git_engine::WorktreePlacement::UserChosenPath,
+            },
         )
         .await
     }

@@ -10,7 +10,7 @@ use shared_types::flow::{
 use shared_types::programme::{
     Programme, ProgrammeBuildState, ProgrammeCiStatus, ProgrammeDependency,
     ProgrammeDependencyKind, ProgrammeGroup, ProgrammePr, ProgrammePrSource, ProgrammePrStatus,
-    ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot,
+    ProgrammeRepository, ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot,
 };
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_service::FlowService;
@@ -73,6 +73,7 @@ impl Fixture {
                     key: id.to_owned(),
                     source: ProgrammePrSource::Local { branch_ref: format!("refs/heads/{id}") },
                     repository_id: REPOSITORY.to_owned(),
+                    repository: ProgrammeRepository::unresolved(REPOSITORY),
                     repository_state: ProgrammeRepositoryState::Available,
                     group_id: "group".to_owned(),
                     title: id.to_owned(),

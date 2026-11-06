@@ -1,5 +1,6 @@
 use crate::GlobalArgs;
 use crate::data_dir;
+use crate::live_client;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -9,6 +10,7 @@ use shared_errors::Error;
 use shared_types::agent_tooling::ModelField;
 use shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use shared_types::remote_protocol::ProtocolText;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
@@ -16,6 +18,7 @@ use shared_types::{
 };
 use std::path::PathBuf;
 use std::time::Duration;
+use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
 use workspace_runtime::operational_settings;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -68,7 +71,7 @@ const SETTINGS_APP_KEY_ALIASES: &[&str] =
 const SETTINGS_KEYBOARD_PREFIX: &str = "keyboard.";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
 const PATH_PROBE_COMMAND: &str = "repo.path.probe";
-const OPEN_ABOUT: &str = "Open and grant a local repository";
+const OPEN_ABOUT: &str = "Open and grant a repository, locally or on a running daemon";
 const IDENTITY_ABOUT: &str = "Show repository and commit identity";
 const STORE_ABOUT: &str = "Show the application store identity";
 const STATE_ABOUT: &str = "Read one or more worktree states";
@@ -92,6 +95,8 @@ const WATCH_MISSING: &str = "unavailable (missing repository)";
 const WATCH_INVALID: &str = "unavailable (invalid repository)";
 const WATCH_PERMISSION: &str = "unavailable (permission denied)";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const REMOTE_GRANT_REQUIRED: &str = "a remote repository open needs a grant label";
+const REMOTE_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 
@@ -826,9 +831,37 @@ pub fn global(command: &RepoCommand) -> bool {
     )
 }
 
+async fn open_remote(path: PathBuf, global: &GlobalArgs) -> Result<Output, Failure> {
+    let label = global
+        .grant
+        .clone()
+        .ok_or_else(|| Error::Validation { reason: REMOTE_GRANT_REQUIRED.to_owned() })?;
+    let repository_path = path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: REMOTE_PATH_NOT_UTF8.to_owned() })?
+        .to_owned();
+    let operation = LiveOperation::RegisterRepository {
+        label: ProtocolText::try_from(label)?,
+        repository_path,
+    };
+    let (result, warning) = live_client::request(global, operation).await?;
+    let LiveResult::RepositoryRegistered(registered) = result else {
+        return Err(result_mismatch(OPEN_COMMAND));
+    };
+    let text = format!(
+        "{}\n{}\n",
+        views::sanitize(registered.label.as_str()),
+        views::sanitize(&registered.repository_path)
+    );
+    Ok(Output::new(OPEN_COMMAND, &registered, text)?.with_warning(warning))
+}
+
 pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     if global.remote.is_some() {
-        return Err(Error::Validation { reason: REMOTE_GLOBAL_UNSUPPORTED.to_owned() }.into());
+        return match command {
+            RepoCommand::Open { path } => open_remote(path, global).await,
+            _ => Err(Error::Validation { reason: REMOTE_GLOBAL_UNSUPPORTED.to_owned() }.into()),
+        };
     }
     if let RepoCommand::Path { command } = command {
         return match command {

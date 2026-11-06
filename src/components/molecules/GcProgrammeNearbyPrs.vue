@@ -3,15 +3,18 @@ import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcProgrammeRepositoryLabel from '@/components/molecules/GcProgrammeRepositoryLabel.vue'
 import GcProgrammeRepositoryUnavailable from '@/components/molecules/GcProgrammeRepositoryUnavailable.vue'
+import { useProgrammeRepositoryKind } from '@/composables/useProgrammeRepositoryKind'
 import { PROGRAMME_COPY as copy } from '@/constants/programme'
-import { programmeRepositoryLabel, programmeUnavailableKind } from '@/constants/programmeRepository'
+import { programmeRepositoryLabel } from '@/constants/programmeRepository'
 import type { ProgrammePr, ProviderPrIdentity } from '@/types/generated/bindings'
 
 const props = defineProps<{ prs: ProgrammePr[]; pending: boolean; loaded: boolean }>()
 const emit = defineEmits<{ add: [identity: ProviderPrIdentity] }>()
 const query = ref('')
-const matches = computed(() => props.prs.filter(pr => [pr.key, pr.title, programmeRepositoryLabel(pr) ?? '']
+const { kindFor } = useProgrammeRepositoryKind()
+const matches = computed(() => props.prs.filter(pr => [pr.key, pr.title, programmeRepositoryLabel(pr), pr.repository.localPath ?? '']
   .some(value => value.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase()))))
 </script>
 
@@ -22,8 +25,8 @@ const matches = computed(() => props.prs.filter(pr => [pr.key, pr.title, program
     <GcEmptyState v-if="loaded && matches.length === 0" icon="pullRequests" :line="copy.nearbyEmpty" />
     <ul v-else>
       <li v-for="pr in matches" :key="pr.id" :data-nearby-id="pr.id">
-        <strong>{{ pr.key }}</strong><span>{{ pr.title }}</span><span v-if="programmeRepositoryLabel(pr) !== null" data-ui="programme.nearby-repository">{{ programmeRepositoryLabel(pr) }}</span>
-        <GcProgrammeRepositoryUnavailable v-if="programmeUnavailableKind(pr.repositoryState) !== null" :state="pr.repositoryState" />
+        <strong>{{ pr.key }}</strong><span>{{ pr.title }}</span><GcProgrammeRepositoryLabel :pr="pr" data-ui="programme.nearby-repository" />
+        <GcProgrammeRepositoryUnavailable v-if="kindFor(pr) !== null" :pr="pr" />
         <GcButton v-if="pr.source.kind === 'provider'" :disabled="pending" @click="emit('add', pr.source.identity)">{{ copy.add }}</GcButton>
       </li>
     </ul>

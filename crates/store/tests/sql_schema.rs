@@ -24,12 +24,12 @@ use store::sql_schema::{
     provider_repository, pull_request, pull_request_cache_revision, pull_request_inbox_entry,
     pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
-    repository_provider_link, repository_settings, review_analysis, review_analysis_chunk,
-    review_analysis_configured_teammate, review_analysis_file_index,
-    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
-    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    recent_repository, recent_repository_import, repository, repository_command_options,
+    repository_configuration_legacy_keys, repository_provider_link, repository_settings,
+    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
+    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
+    review_analysis_settings, review_draft, review_mark, review_mark_head, saved_pr_inbox_filter,
+    saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
     stack_operation_step, stack_provider_binding, stack_recorded_resolution, stack_revision,
     worktree,
@@ -1034,6 +1034,21 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, bool)>(&mut connection)
         .expect("repository settings projection");
     assert!(repository_setting_rows.is_empty());
+    covered += 1;
+
+    let command_option_rows = repository_command_options::table
+        .select((
+            repository_command_options::repository_identity,
+            repository_command_options::fetch_remote,
+            repository_command_options::fetch_prune,
+            repository_command_options::fetch_tags,
+            repository_command_options::pull_policy,
+            repository_command_options::push_remote,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, Option<String>, bool, bool, String, Option<String>)>(&mut connection)
+        .expect("repository command options projection");
+    assert!(command_option_rows.is_empty());
     covered += 1;
 
     let pull_request_reviewers = pull_request_reviewer::table

@@ -25,7 +25,7 @@ const matching = computed(() => groups.value.reduce((count, group) => count + gr
 
 function matches(pr: ProgrammePr): boolean {
   const search = query.value.trim().toLocaleLowerCase()
-  return [pr.key, pr.title, programmeRepositoryLabel(pr) ?? '', programmeGroupLabel(props.analysis.snapshot, pr.groupId)]
+  return [pr.key, pr.title, programmeRepositoryLabel(pr), pr.repository.localPath ?? '', programmeGroupLabel(props.analysis.snapshot, pr.groupId)]
     .some(value => value.toLocaleLowerCase().includes(search))
 }
 

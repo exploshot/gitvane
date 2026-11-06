@@ -1,30 +1,25 @@
 <script setup lang="ts">
 import GcFormField from '@/components/molecules/GcFormField.vue'
-import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
+import GcPrQueryClauseBuilder from '@/components/molecules/GcPrQueryClauseBuilder.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
-import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import { savedPrViewDefaultClause, savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import {
   SAVED_PR_VIEW_CLAUSE_FIELDS,
-  SAVED_PR_VIEW_BOOLEAN_OPTIONS,
   SAVED_PR_VIEW_COPY,
-  SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD,
-  SAVED_PR_VIEW_DEFAULT_BOOLEAN,
-  SAVED_PR_VIEW_DEFAULT_STATE,
   SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS,
   SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS,
-  SAVED_PR_VIEW_STATE_OPTIONS,
 } from '@/constants/savedPrViews'
-import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
 import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
@@ -44,6 +39,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useSavedPrViewsStore()
+const { repositoryOptions } = storeToRefs(usePullRequestInboxStore())
 const name = ref('')
 const clauses = ref<SavedPrViewDraftClause[]>([])
 const operator = ref<'and' | 'or'>('and')
@@ -57,10 +53,6 @@ useStoreStatusTask({ kind: 'component-progress', active: () => previewing.value,
   subject: () => SAVED_PR_VIEW_COPY.previewPending, identityKey: () => props.savedId ?? props.namespace,
   failure: () => previewError.value, publishMessage: false })
 let previewGeneration = 0
-
-function defaultClause(): SavedPrViewDraftClause {
-  return { field: SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD, value: SAVED_PR_VIEW_DEFAULT_STATE }
-}
 
 const title = computed(() => (props.entry === null ? SAVED_PR_VIEW_COPY.createTitle : SAVED_PR_VIEW_COPY.editTitle))
 const query = computed<PrQuery | null>(() => {
@@ -115,7 +107,7 @@ function reset(): void {
   const entry = props.entry
   if (entry === null) {
     name.value = ''
-    clauses.value = [defaultClause()]
+    clauses.value = [savedPrViewDefaultClause()]
     operator.value = 'and'
     rawMode.value = false
     rawQuery.value = ''
@@ -154,43 +146,9 @@ watch([() => props.open, query, () => store.providerAccountId], ([open, next, ac
   debouncedPreview.run(next, generation)
 }, { immediate: true })
 
-function addClause(): void {
-  clauses.value = [...clauses.value, defaultClause()]
-}
-
-function removeClause(index: number): void {
-  clauses.value = clauses.value.filter((_, position) => position !== index)
-}
-
 function removeRejectedClause(index: number): void {
   rejectedClauses.value = rejectedClauses.value.filter((_, position) => position !== index)
-  if (clauses.value.length === 0 && !rawMode.value) clauses.value = [defaultClause()]
-}
-
-function setField(index: number, field: SavedPrViewClauseField): void {
-  clauses.value = clauses.value.map((clause, position) => (
-    position === index
-      ? { field, negated: clause.negated, value: field === 'state' ? SAVED_PR_VIEW_DEFAULT_STATE
-        : field === 'hasConflict' || field === 'isStacked' ? SAVED_PR_VIEW_DEFAULT_BOOLEAN : '' }
-      : clause
-  ))
-}
-
-function setValue(index: number, value: string): void {
-  clauses.value = clauses.value.map((clause, position) => (
-    position === index ? { ...clause, value } : clause
-  ))
-}
-
-function setNegated(index: number, negated: boolean): void {
-  clauses.value = clauses.value.map((clause, position) => (
-    position === index ? { ...clause, negated } : clause
-  ))
-}
-
-function onOperatorChange(event: Event): void {
-  const target = event.target
-  if (target instanceof HTMLSelectElement && (target.value === 'and' || target.value === 'or')) operator.value = target.value
+  if (clauses.value.length === 0 && !rawMode.value) clauses.value = [savedPrViewDefaultClause()]
 }
 
 function onRawQueryInput(event: Event): void {
@@ -198,18 +156,6 @@ function onRawQueryInput(event: Event): void {
   if (!(target instanceof HTMLTextAreaElement)) return
   target.value = target.value.slice(0, SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS)
   rawQuery.value = target.value
-}
-
-function onFieldChange(index: number, event: Event): void {
-  const target = event.target
-  if (!(target instanceof HTMLSelectElement)) return
-  const option = SAVED_PR_VIEW_CLAUSE_FIELDS.find(candidate => candidate.id === target.value)
-  if (option !== undefined) setField(index, option.id)
-}
-
-function onValueChange(index: number, event: Event): void {
-  const target = event.target
-  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) setValue(index, target.value)
 }
 
 function submit(): void {
@@ -251,48 +197,14 @@ function submit(): void {
         <GcButton size="micro" variant="ghost" type="button" :data-ui="`${namespace}.invalid-clause.remove`" @click="removeRejectedClause(index)">{{ SAVED_PR_VIEW_COPY.removeCondition }}</GcButton>
       </div>
 
-      <fieldset v-if="!rawMode" class="saved-view-conditions">
-        <legend>{{ SAVED_PR_VIEW_COPY.conditionsLabel }}</legend>
-        <GcSelect :data-ui="`${namespace}.operator`" :value="operator" @change="onOperatorChange">
-          <option value="and">{{ SAVED_PR_VIEW_COPY.allConditions }}</option>
-          <option value="or">{{ SAVED_PR_VIEW_COPY.anyCondition }}</option>
-        </GcSelect>
-        <div v-for="(clause, index) in clauses" :key="index" :data-ui="`${namespace}.clause`" class="saved-view-clause">
-          <GcFormField visually-hidden class="saved-view-clause-control" :label="SAVED_PR_VIEW_COPY.conditionFieldLabel">
-
-            <GcSelect :data-ui="`${namespace}.clause.field`" :value="clause.field" @change="onFieldChange(index, $event)">
-              <option v-for="field in SAVED_PR_VIEW_CLAUSE_FIELDS" :key="field.id" :value="field.id">{{ field.label }}</option>
-            </GcSelect>
-          </GcFormField>
-          <GcFormField visually-hidden class="saved-view-clause-control" :label="clause.field === 'state' ? SAVED_PR_VIEW_COPY.conditionStateLabel : SAVED_PR_VIEW_COPY.conditionValueLabel">
-            <GcSelect v-if="clause.field === 'state'" :data-ui="`${namespace}.clause.state`" :value="clause.value" @change="onValueChange(index, $event)">
-              <option v-for="option in SAVED_PR_VIEW_STATE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
-            </GcSelect>
-            <GcSelect v-else-if="clause.field === 'hasConflict' || clause.field === 'isStacked'" :data-ui="`${namespace}.clause.boolean`" :value="clause.value" @change="onValueChange(index, $event)">
-              <option v-for="option in SAVED_PR_VIEW_BOOLEAN_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
-            </GcSelect>
-            <GcTextInput
-              v-else
-              type="text"
-              :data-ui="`${namespace}.clause.value`"
-              :value="clause.value"
-              :placeholder="SAVED_PR_VIEW_COPY.conditionValuePlaceholder"
-              @input="onValueChange(index, $event)"
-            />
-          </GcFormField>
-          <GcFormField class="saved-view-clause-negated" :label="SAVED_PR_VIEW_COPY.negateCondition" inline>
-            <GcCheckbox :label="SAVED_PR_VIEW_COPY.negateCondition" :data-ui="`${namespace}.clause.negated`" :model-value="clause.negated === true" @update:model-value="setNegated(index, $event)" />
-
-          </GcFormField>
-          <GcButton size="micro" variant="ghost"
-            type="button"
-            :data-ui="`${namespace}.clause.remove`"
-            :aria-label="SAVED_PR_VIEW_COPY.removeCondition"
-            @click="removeClause(index)"
-          >{{ SAVED_PR_VIEW_COPY.removeCondition }}</GcButton>
-        </div>
-        <GcButton :data-ui="`${namespace}.add-clause`" @click="addClause">{{ SAVED_PR_VIEW_COPY.addCondition }}</GcButton>
-      </fieldset>
+      <GcPrQueryClauseBuilder
+        v-if="!rawMode"
+        v-model:operator="operator"
+        v-model:clauses="clauses"
+        :namespace="namespace"
+        :fields="SAVED_PR_VIEW_CLAUSE_FIELDS"
+        :repositories="repositoryOptions"
+      />
 
       <p role="status" :data-ui="`${namespace}.preview`" class="saved-view-editor-preview">{{ previewLabel }}</p>
 
@@ -309,13 +221,6 @@ function submit(): void {
 .saved-view-field { display: flex; flex-direction: column; gap: var(--gc-size-4); font-size: var(--gc-size-11); }
 .saved-view-field input { border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); }
 .saved-view-field textarea { border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); font-family: monospace; }
-.saved-view-conditions { display: flex; flex-direction: column; gap: var(--gc-size-6); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-8); }
-.saved-view-conditions legend { font-size: var(--gc-size-10); color: var(--gc-tx2); }
-.saved-view-clause { display: flex; align-items: center; gap: var(--gc-size-6); }
-.saved-view-clause-control { flex: 1; min-width: 0; }
-.saved-view-clause-negated { display: flex; align-items: center; gap: var(--gc-size-4); font-size: var(--gc-size-10); }
-.saved-view-clause-control input { width: 100%; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); font-size: var(--gc-size-11); }
-.saved-view-clause-control [role="combobox"] { width: 100%; background: var(--gc-bg); font-size: var(--gc-size-11); }
 .saved-view-editor-preview { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-editor-note { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-invalid-clause { display: flex; justify-content: space-between; gap: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); }

@@ -8,7 +8,8 @@ import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_KINDS } from '@/constants/r
 import { REPOSITORY_HEADER_COPY as copy } from '@/constants/repositoryHeader'
 import { useRepositoryStore } from '@/stores/repository'
 
-const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn() }))
+import { mockRepositoryCommandOptions } from '@/tests/support/repositoryCommandOptions'
+const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn(), getRepositoryCommandOptions: vi.fn(), setRepositoryCommandOptions: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
@@ -30,7 +31,7 @@ function menuItem(dataUi: string): HTMLButtonElement {
   return item
 }
 
-beforeEach(() => { vi.resetAllMocks() })
+beforeEach(() => { vi.resetAllMocks(); mockRepositoryCommandOptions(commands) })
 
 describe('branch toolbar menu', () => {
   it('lists new, rebase, compare and delete entries in order', async () => {
@@ -118,7 +119,7 @@ describe('narrow-width overflow', () => {
     const trigger = wrapper.get<HTMLButtonElement>('[data-ui="repo.command.overflow"] button')
     await trigger.trigger('click')
     await flushPromises()
-    menuItem('repo.overflow.pull').click()
+    menuItem('repo.overflow.options.pull').click()
     await flushPromises()
     expect(wrapper.find('.command-panel').exists()).toBe(true)
     await wrapper.get('.command-panel header button').trigger('click')

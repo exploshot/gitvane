@@ -21,9 +21,10 @@ import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { registerRepositoryCommandAvailability, registerRepositorySurface, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 
+import { mockRepositoryCommandOptions } from '@/tests/support/repositoryCommandOptions'
 const commands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  listRemotes: vi.fn(), fetchRemote: vi.fn(),
+  listRemotes: vi.fn(), fetchRemote: vi.fn(), getRepositoryCommandOptions: vi.fn(), setRepositoryCommandOptions: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
@@ -37,6 +38,7 @@ afterEach(() => { document.body.innerHTML = '' })
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  mockRepositoryCommandOptions(commands)
   localStorage.clear()
 })
 
@@ -343,7 +345,7 @@ describe('GcGlobalSearch', () => {
     const stopSurface = registerRepositorySurface(shell, () => true)
     const controls = mount(GcRepositoryCommands, { attachTo: document.body })
     const wrapper = mountSearch()
-    await controls.get('[data-ui="repo.command.fetch"]').trigger('click')
+    await controls.get('[data-ui="repo.options.fetch"]').trigger('click')
     await flushPromises()
     await controls.get('.command-panel form').trigger('submit')
     await flushPromises()

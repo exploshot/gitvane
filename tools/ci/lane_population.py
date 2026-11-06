@@ -234,8 +234,8 @@ ADDITIONAL_TESTS = (
     ('review-analysis', 'ordering', 76),
     ('agents', 'conflict_delivery', 11),
 )
-TOOLS_CI_TEST_COUNT = 836
-TOOLS_CI_TEST_DIGEST = '4bcd1da2f2d9981b93836cd6f9ae24a5fb356c2da91f176d37349f56cf883796'
+TOOLS_CI_TEST_COUNT = 854
+TOOLS_CI_TEST_DIGEST = '91a53fa573ffb523c49e509004c7925401d91a29de5f2520f704ec52d4165c4f'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

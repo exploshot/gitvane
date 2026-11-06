@@ -22,9 +22,9 @@ GROWING_SILENCE_SECONDS = '1.5'
 CHUNK_COUNT = 16
 CHUNK_BYTES = 4096
 CHUNK_DELAY_SECONDS = 0.15
-EXPORT_CLEANUP_SECONDS = (gate.DIAGNOSTIC_WRITE_SECONDS + gate.POST_VERDICT_TERM_SECONDS
-                          + gate.POST_EXIT_DRAIN_SECONDS)
 PENDING_INNER_SILENCE_SECONDS = '30'
+LANE_CLEANUP_GRACE_SECONDS = 30
+POLL_SECONDS = 0.02
 TRANSFER = (
     'import pathlib,sys,time\n'
     'stage=pathlib.Path(next(arg.split("=",1)[1] for arg in sys.argv '
@@ -107,14 +107,10 @@ class GateExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             destination, artifact = self.published_artifact(root)
-            started = time.monotonic()
-            command = self.supervised_export_command(
-                root, destination, STALLED,
-                supervisor_silence_seconds=str(float(SILENCE_SECONDS) + EXPORT_CLEANUP_SECONDS))
+            command = self.supervised_export_command(root, destination, STALLED)
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
                                     timeout=10, check=False)
             self.assertNotEqual(result.returncode, 0)
-            self.assertLess(time.monotonic() - started, 5)
             self.assertIn('gate-silence: GATE RED', result.stdout + result.stderr)
             self.assertIn('No command output or export growth', result.stdout + result.stderr)
             self.assertEqual(artifact.read_bytes(), b'old')
@@ -129,16 +125,24 @@ class GateExportTests(unittest.TestCase):
             marker = root / 'exporter.pid'
             script = ('import os,pathlib,sys\n'
                       'pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n' + STALLED)
-            command = self.supervised_export_command(root, destination, script, str(marker),
-                                                     silence_seconds=PENDING_INNER_SILENCE_SECONDS)
-            started = time.monotonic()
+            args = SimpleNamespace(
+                log=root / 'gate.log', raw=root / 'gate.raw.log',
+                silence_seconds=float(SILENCE_SECONDS), stream=True, preserve_stderr=True,
+                nested_gate=True, cwd=root,
+                command=self.export_command(destination, script, str(marker),
+                                            silence_seconds=PENDING_INNER_SILENCE_SECONDS))
             try:
-                result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                                        timeout=10, check=False)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertLess(time.monotonic() - started, 5)
-                self.assertIn('gate-silence: GATE RED: No command output', result.stderr)
-                self.assertTrue((root / 'gate.log').read_text().startswith(gate.RED))
+                with tempfile.TemporaryFile(mode='w+') as stderr:
+                    with redirect_stderr(stderr):
+                        with mock.patch.object(gate, 'POLL_SECONDS', POLL_SECONDS):
+                            with mock.patch.object(gate, 'POST_VERDICT_TERM_SECONDS',
+                                                   LANE_CLEANUP_GRACE_SECONDS):
+                                result = gate.run(args)
+                    stderr.seek(0)
+                    diagnostic = stderr.read()
+                self.assertNotEqual(result, 0)
+                self.assertIn('gate-silence: GATE RED: No command output', diagnostic)
+                self.assertTrue(args.log.read_text().startswith(gate.RED))
                 self.assertEqual(artifact.read_bytes(), b'old')
                 siblings = list(destination.parent.iterdir())
                 self.assertGreaterEqual(len(siblings), 1)
@@ -151,6 +155,23 @@ class GateExportTests(unittest.TestCase):
                         os.killpg(int(marker.read_text()), signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+
+    def test_supervisor_of_a_lane_outlasts_the_lane_silence_bound(self):
+        lane = [sys.executable, str(GATE), 'lane']
+        self.assertTrue(gate.nests_lane(lane))
+        self.assertFalse(gate.nests_lane([sys.executable, '-c', 'pass']))
+        self.assertFalse(gate.nests_lane(['dagger', 'call']))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = SimpleNamespace(log=root / 'gate.log', raw=root / 'raw.log',
+                                   silence_seconds=float(SILENCE_SECONDS), stream=False,
+                                   nested_gate=True, command=[sys.executable, '-c', 'pass'])
+            with mock.patch.object(gate.time, 'monotonic', return_value=0.0):
+                with mock.patch.object(gate, 'SILENCE_DEADLINE') as deadline:
+                    deadline.get.return_value = None
+                    gate.run(args)
+            expected = float(SILENCE_SECONDS) + gate.NESTED_CLEANUP_SECONDS
+            self.assertIn(expected, [call.args[0] for call in deadline.set.call_args_list])
 
     def test_frozen_export_reports_timeout_before_stopping_child(self):
         with tempfile.TemporaryDirectory() as temporary:

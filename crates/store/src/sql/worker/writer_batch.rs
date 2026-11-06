@@ -18,6 +18,8 @@ pub(super) type WriterQueue = LaneQueue<WriterJob, WRITER_LANE_COUNT>;
 
 type BatchedRun = Box<dyn FnOnce(Result<&mut SqliteConnection>) -> JobCompletion + Send>;
 
+type CompletionDelivery = Box<dyn FnOnce(Option<&Error>) + Send>;
+
 pub(super) enum WriterJob {
     Exclusive(Job),
     Batched(BatchedJob),
@@ -36,7 +38,7 @@ impl BatchedJob {
 
 struct JobCompletion {
     succeeded: bool,
-    deliver: Box<dyn FnOnce(Option<&Error>) + Send>,
+    deliver: CompletionDelivery,
 }
 
 impl JobCompletion {

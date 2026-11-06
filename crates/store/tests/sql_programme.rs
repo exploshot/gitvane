@@ -51,6 +51,7 @@ const GUARD_WRITER_HOLD: Duration = Duration::from_millis(600);
 const GUARD_HOLD_SETTLE: Duration = Duration::from_millis(150);
 const GUARD_REPLY_WAIT: Duration = Duration::from_secs(2);
 const GUARD_REPLY_POLL: Duration = Duration::from_millis(5);
+const DISPATCH_BOUND: Duration = Duration::from_secs(30);
 
 fn hash(character: char) -> String {
     character.to_string().repeat(HASH_LENGTH)
@@ -1852,9 +1853,13 @@ fn guarded_merge_work_never_runs_at_a_stale_revision() {
 }
 
 async fn wait_for_dispatched(store: &SqlStore, expected: u64) {
-    while store.dispatched_round_trips() < expected {
-        tokio::task::yield_now().await;
-    }
+    tokio::time::timeout(DISPATCH_BOUND, async {
+        while store.dispatched_round_trips() < expected {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("writes dispatched");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

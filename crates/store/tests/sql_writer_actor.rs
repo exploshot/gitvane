@@ -44,6 +44,7 @@ const STREAM_PRODUCERS: usize = 4;
 const STREAM_FRAME_BYTES: usize = 64 * 1024;
 const STREAM_POLL: Duration = Duration::from_millis(5);
 const STREAM_WARMUP_BOUND: Duration = Duration::from_secs(30);
+const DISPATCH_BOUND: Duration = Duration::from_secs(30);
 const _: () = assert!(OUTPUT_FRAMES < SQL_WRITER_BATCH_JOB_LIMIT);
 const _: () = assert!(GROUP_START_SETTLE.as_millis() < PREEMPTED_JOB_HOLD.as_millis());
 
@@ -147,9 +148,13 @@ fn orphan_worktree(index: usize) -> WorktreeRecord {
 }
 
 async fn wait_for_dispatched(store: &SqlStore, expected: u64) {
-    while store.dispatched_round_trips() < expected {
-        tokio::task::yield_now().await;
-    }
+    tokio::time::timeout(DISPATCH_BOUND, async {
+        while store.dispatched_round_trips() < expected {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("writes dispatched");
 }
 
 #[tokio::test]

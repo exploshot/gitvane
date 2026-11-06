@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::sql::error::{
-    SqlTransactionError, sql_err, sql_failure, unwrap_transaction, write_transaction,
+    SqlTransactionError, immediate_transaction, sql_err, sql_failure, unwrap_transaction,
+    write_transaction,
 };
 use crate::sql::schema::{
     agent_runs, bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes, bus_messages,
@@ -1733,7 +1734,7 @@ fn clock_transaction<T>(
     operation: &'static str,
     action: impl FnOnce(&mut SqliteConnection) -> core::result::Result<T, SqlTransactionError>,
 ) -> Result<T> {
-    let outcome = connection.immediate_transaction::<_, SqlTransactionError, _>(|connection| {
+    let outcome = immediate_transaction::<_, SqlTransactionError, _>(connection, |connection| {
         advance_clock(connection, now_ms)?;
         match connection.transaction::<T, SqlTransactionError, _>(action) {
             Ok(value) => Ok(Ok(value)),

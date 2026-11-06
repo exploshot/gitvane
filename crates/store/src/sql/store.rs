@@ -8,7 +8,9 @@ use shared_types::{
     SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest,
 };
 
-use crate::sql::error::{SqlTransactionError, unwrap_transaction, write_transaction};
+use crate::sql::error::{
+    SqlTransactionError, immediate_transaction, unwrap_transaction, write_transaction,
+};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::presets;
@@ -528,7 +530,7 @@ pub fn upsert_provider_repository(
     unwrap_transaction(
         UPSERT_PROVIDER_REPOSITORY_OPERATION,
         PROVIDER_REPOSITORY_TABLE,
-        connection.immediate_transaction::<(), SqlTransactionError, _>(|connection| {
+        immediate_transaction::<(), SqlTransactionError, _>(connection, |connection| {
             ProviderRepositoryRepository::upsert(connection, record)?;
             Ok(())
         }),
@@ -544,7 +546,8 @@ pub fn cache_provider_repository(
     unwrap_transaction(
         CACHE_PROVIDER_REPOSITORY_OPERATION,
         PROVIDER_REPOSITORY_TABLE,
-        connection.immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+        immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+            connection,
             |connection| {
                 if let Some(cached) =
                     ProviderRepositoryRepository::find_by_account_and_remote_repository_id(
@@ -586,7 +589,8 @@ pub fn rename_provider_repository(
     unwrap_transaction(
         RENAME_PROVIDER_REPOSITORY_OPERATION,
         PROVIDER_REPOSITORY_TABLE,
-        connection.immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+        immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+            connection,
             |connection| {
                 Ok(ProviderRepositoryRepository::rename(
                     connection,
@@ -608,7 +612,8 @@ pub fn supersede_provider_repository_path(
     unwrap_transaction(
         SUPERSEDE_PROVIDER_REPOSITORY_OPERATION,
         PROVIDER_REPOSITORY_TABLE,
-        connection.immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+        immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+            connection,
             |connection| {
                 let current = ProviderRepositoryRepository::find(connection, &cached.id)?;
                 if current.as_ref() != Some(cached)
@@ -817,7 +822,8 @@ fn write_repository_provider_link(
     unwrap_transaction(
         operation,
         REPOSITORY_PROVIDER_LINK_TABLE,
-        connection.immediate_transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
+        immediate_transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
+            connection,
             |connection| {
                 if let Some(expected) = expected_link {
                     let current = RepositoryProviderLinkRepository::find_by_provider_repository(
@@ -998,7 +1004,7 @@ pub fn insert_review_pull_request_if_missing(
     unwrap_transaction(
         UPSERT_PULL_REQUEST_OPERATION,
         PULL_REQUEST_TABLE,
-        connection.immediate_transaction::<RecordId, SqlTransactionError, _>(|connection| {
+        immediate_transaction::<RecordId, SqlTransactionError, _>(connection, |connection| {
             if let Some(existing) = PullRequestRepository::find_by_provider_repository_and_number(
                 connection,
                 &record.provider_repository_id,

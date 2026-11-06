@@ -1,7 +1,9 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result, StackRejection};
 
-use crate::sql::error::{SqlTransactionError, map_backend_error, unwrap_transaction};
+use crate::sql::error::{
+    SqlTransactionError, immediate_transaction, map_backend_error, unwrap_transaction,
+};
 use crate::sql::repositories::stack::StackRepository;
 use crate::sql::repositories::stack_operation::StackOperationRepository;
 use crate::sql::stack_records::{
@@ -71,7 +73,7 @@ pub fn write_stack(connection: &mut SqliteConnection, record: &StackRecord) -> R
     unwrap_transaction(
         WRITE_STACK_OPERATION,
         STACK_TABLE,
-        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
+        immediate_transaction::<(), SqlTransactionError, _>(connection, |conn| {
             if StackOperationRepository::has_incomplete_for_stack(
                 conn,
                 &record.id,
@@ -110,7 +112,7 @@ pub fn write_stack_at_revision(
     unwrap_transaction(
         WRITE_STACK_AT_REVISION_OPERATION,
         STACK_TABLE,
-        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
+        immediate_transaction::<(), SqlTransactionError, _>(connection, |conn| {
             if stack_revision(conn, &record.repository_identity)? != expected_revision {
                 return Err(Error::Stack {
                     reason: StackRejection::StackRecoveryPreviewStale {
@@ -153,9 +155,12 @@ pub fn record_submission_binding(
     unwrap_transaction(
         WRITE_STACK_OPERATION,
         STACK_TABLE,
-        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
-            let operation = StackOperationRepository::find_scoped(conn, operation_id, repository_identity)?
-                .ok_or_else(|| Error::Validation { reason: SUBMISSION_BINDING_MISMATCH.to_owned() })?;
+        immediate_transaction::<(), SqlTransactionError, _>(connection, |conn| {
+            let operation =
+                StackOperationRepository::find_scoped(conn, operation_id, repository_identity)?
+                    .ok_or_else(|| Error::Validation {
+                        reason: SUBMISSION_BINDING_MISMATCH.to_owned(),
+                    })?;
             let valid_state = matches!(
                 operation.state.tag(),
                 StoredStackOperationStateTag::Running | StoredStackOperationStateTag::Failed
@@ -187,18 +192,31 @@ pub fn record_submission_binding(
                     )
             });
             if operation.kind != StoredStackOperationKind::Submit || !valid_state || !valid_step {
-                return Err(Error::Validation { reason: SUBMISSION_BINDING_MISMATCH.to_owned() }.into());
+                return Err(
+                    Error::Validation { reason: SUBMISSION_BINDING_MISMATCH.to_owned() }.into()
+                );
             }
-            let mut stored = load_stack_with_import(conn, &operation.stack_id, repository_identity)?
-                .ok_or_else(|| Error::Validation { reason: SUBMISSION_BINDING_MISMATCH.to_owned() })?;
-            let node = stored.stack.nodes.iter_mut().find(|node| node.branch_name == branch_name)
-                .ok_or_else(|| Error::Validation { reason: SUBMISSION_BINDING_MISMATCH.to_owned() })?;
+            let mut stored =
+                load_stack_with_import(conn, &operation.stack_id, repository_identity)?
+                    .ok_or_else(|| Error::Validation {
+                        reason: SUBMISSION_BINDING_MISMATCH.to_owned(),
+                    })?;
+            let node = stored
+                .stack
+                .nodes
+                .iter_mut()
+                .find(|node| node.branch_name == branch_name)
+                .ok_or_else(|| Error::Validation {
+                reason: SUBMISSION_BINDING_MISMATCH.to_owned(),
+            })?;
             if binding.source_repository_id.is_some()
                 || binding.state != crate::sql::types::StoredProviderRequestState::Open
                 || node.tip_oid != binding.last_seen_head_oid
                 || node.provider_binding.as_ref().is_some_and(|current| current != binding)
             {
-                return Err(Error::Validation { reason: SUBMISSION_BINDING_MISMATCH.to_owned() }.into());
+                return Err(
+                    Error::Validation { reason: SUBMISSION_BINDING_MISMATCH.to_owned() }.into()
+                );
             }
             node.provider_binding = Some(binding.clone());
             stored.stack.updated_at_unix_ms = updated_at;
@@ -226,7 +244,7 @@ pub fn create_stack(
     unwrap_transaction(
         CREATE_STACK_OPERATION,
         STACK_TABLE,
-        connection.immediate_transaction::<bool, SqlTransactionError, _>(|conn| {
+        immediate_transaction::<bool, SqlTransactionError, _>(connection, |conn| {
             if !StackRepository::insert_only(conn, stack)? {
                 return Ok(false);
             }
@@ -249,7 +267,7 @@ pub fn import_stack(
     unwrap_transaction(
         IMPORT_STACK_OPERATION,
         STACK_IMPORT_TABLE,
-        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
+        immediate_transaction::<(), SqlTransactionError, _>(connection, |conn| {
             if StackOperationRepository::has_incomplete_for_stack(
                 conn,
                 &stack.id,
@@ -303,7 +321,7 @@ pub fn replace_stack_if_unchanged(
     unwrap_transaction(
         REPLACE_STACK_IF_UNCHANGED_OPERATION,
         STACK_TABLE,
-        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
+        immediate_transaction::<(), SqlTransactionError, _>(connection, |conn| {
             let current = load_stack_with_import(
                 conn,
                 &expected.stack.id,
@@ -352,7 +370,7 @@ pub fn rename_stack(
     unwrap_transaction(
         RENAME_STACK_OPERATION,
         STACK_TABLE,
-        connection.immediate_transaction::<StackWithImport, SqlTransactionError, _>(|conn| {
+        immediate_transaction::<StackWithImport, SqlTransactionError, _>(connection, |conn| {
             let mut current = load_stack_with_import(conn, stack_id, repository_identity)?
                 .ok_or_else(|| Error::RecordNotFound {
                     table: STACK_TABLE,
@@ -444,7 +462,7 @@ pub fn apply_stack_import(
     unwrap_transaction(
         APPLY_STACK_IMPORT_OPERATION,
         STACK_IMPORT_TABLE,
-        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
+        immediate_transaction::<(), SqlTransactionError, _>(connection, |conn| {
             if stack_revision(conn, identity)? != application.expected_revision {
                 return Err(Error::Validation { reason: IMPORT_REVISION_CHANGED.to_owned() }.into());
             }

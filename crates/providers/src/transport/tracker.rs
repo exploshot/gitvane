@@ -44,7 +44,7 @@ pub async fn send(
     retryable: bool,
 ) -> Result<Response> {
     let ledger = ledger()?;
-    if let RateLimitStatus::Limited { retry_in_seconds, .. } =
+    if let RateLimitStatus::Limited { until, retry_in_seconds, .. } =
         ledger.verdict_key(key, &SystemClock.now()?)?.status
     {
         return Err(Error::RateLimited {
@@ -52,6 +52,7 @@ pub async fn send(
             detail: format!(
                 "{RATE_LIMIT_DETAIL_PREFIX}{retry_in_seconds}{RATE_LIMIT_DETAIL_SUFFIX}"
             ),
+            reset_at: Some(until.epoch_seconds()),
         });
     }
     let retry = if retryable { request.try_clone() } else { None };

@@ -797,7 +797,7 @@ async fn a_failed_refresh_reports_the_recorded_failure_as_the_stale_reason() {
     let failures = [
         PullRequestSyncFailure::Offline,
         PullRequestSyncFailure::Authentication,
-        PullRequestSyncFailure::RateLimited,
+        PullRequestSyncFailure::RateLimited { reset_at: None },
         provider_failure(),
         PullRequestSyncFailure::InvalidPage,
         PullRequestSyncFailure::PageCap,
@@ -831,7 +831,7 @@ async fn a_failed_refresh_reports_the_recorded_failure_as_the_stale_reason() {
                     }
                 );
             }
-            PullRequestSyncFailure::RateLimited => {
+            PullRequestSyncFailure::RateLimited { .. } => {
                 assert_eq!(
                     res.freshness,
                     PrCacheFreshness::Stale {
@@ -1224,6 +1224,7 @@ fn rate_limited() -> Error {
     Error::RateLimited {
         provider: "github".to_string(),
         detail: "secondary rate limit".to_string(),
+        reset_at: None,
     }
 }
 

@@ -43,18 +43,22 @@ const MISSING_FAILURE_DETAIL: &str =
     "failed stack operation row is missing its failure_detail column";
 const MISSING_FAILURE_CAUSE: &str =
     "provider sync failure row is missing its failure cause columns";
+const INVALID_FAILURE_RESET_AT: &str = "provider sync rate limit reset is not a unix timestamp";
 const INVALID_FAILURE_STATUS: &str = "provider sync failure status is outside the supported range";
 
 pub(crate) fn failure_columns(
     failure: &Option<PullRequestSyncFailure>,
 ) -> (Option<String>, Option<i32>, Option<String>) {
-    match failure.as_ref().and_then(PullRequestSyncFailure::provider_cause) {
-        Some(cause) => (
+    match failure {
+        Some(PullRequestSyncFailure::Provider(cause)) => (
             Some(cause.code().to_owned()),
             cause.status_code().map(i32::from),
             Some(cause.message().to_owned()),
         ),
-        None => (None, None, None),
+        Some(PullRequestSyncFailure::RateLimited { reset_at: Some(reset_at) }) => {
+            (None, None, Some(reset_at.to_string()))
+        }
+        _ => (None, None, None),
     }
 }
 
@@ -74,6 +78,12 @@ pub(crate) fn failure_from_columns(
         }
         (Some(PullRequestSyncFailure::Provider(_)), _, _) => {
             Err(Error::Validation { reason: MISSING_FAILURE_CAUSE.to_string() })
+        }
+        (Some(PullRequestSyncFailure::RateLimited { .. }), _, Some(reset_at)) => {
+            let reset_at = reset_at
+                .parse::<i64>()
+                .map_err(|_| Error::Validation { reason: INVALID_FAILURE_RESET_AT.to_string() })?;
+            Ok(Some(PullRequestSyncFailure::RateLimited { reset_at: Some(reset_at) }))
         }
         (Some(other), _, _) => Ok(Some(other)),
         (None, _, _) => Ok(None),

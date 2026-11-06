@@ -958,14 +958,19 @@ fn a_failed_sweep_records_its_failure_and_keeps_the_last_complete_time() {
     let finished = store::finish_pull_request_inbox_sweep(
         &mut connection,
         &begun,
-        PullRequestInboxSweepOutcome::Failed(PullRequestSyncFailure::RateLimited),
+        PullRequestInboxSweepOutcome::Failed(PullRequestSyncFailure::RateLimited {
+            reset_at: None,
+        }),
         BASE_TIMESTAMP + 2 * STEP,
     )
     .expect("failed sweep finished");
 
     assert_eq!(finished.evicted, 0);
     assert_eq!(finished.state.status, PullRequestInboxStatus::Failed);
-    assert_eq!(finished.state.failure, Some(PullRequestSyncFailure::RateLimited));
+    assert_eq!(
+        finished.state.failure,
+        Some(PullRequestSyncFailure::RateLimited { reset_at: None })
+    );
     assert_eq!(finished.state.last_complete_at, Some(BASE_TIMESTAMP + 2));
     let listed = list(
         &mut connection,

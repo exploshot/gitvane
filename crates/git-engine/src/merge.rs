@@ -34,6 +34,8 @@ const BLANK_MESSAGE: &str = "merge message is blank";
 const INVALID_STATE: &str = "repository is not in a merge";
 const MERGE_ALREADY_ACTIVE: &str = "repository already has an operation in progress";
 const GIT_EDITOR: &str = "GIT_EDITOR";
+const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
+const PULL_REFLOG_ACTION: &str = "pull";
 const NONINTERACTIVE_EDITOR: &str = ":";
 const STRUCTURAL_MERGE_RECORD: &str = "gitvane-structural-merge.json";
 const MERGE_HEAD: &str = "MERGE_HEAD";
@@ -122,7 +124,12 @@ pub(crate) fn fast_forward_merge(
         return Ok(false);
     }
     let mut command = command(&repo, environment)?;
-    command.arg(MERGE).arg(FF_ONLY).arg(ARGUMENT_TERMINATOR).arg(target.to_string());
+    command
+        .env(GIT_REFLOG_ACTION, PULL_REFLOG_ACTION)
+        .arg(MERGE)
+        .arg(FF_ONLY)
+        .arg(ARGUMENT_TERMINATOR)
+        .arg(target.to_string());
     let output =
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     if !output.status.success() {

@@ -78,7 +78,7 @@ pub struct PrInboxProviderFailure {
 pub enum PrInboxStaleReason {
     RefreshStalled,
     Authentication,
-    RateLimited,
+    RateLimited { reset_at: Option<i64> },
     Offline,
     Provider(PrInboxProviderFailure),
     InvalidPage,

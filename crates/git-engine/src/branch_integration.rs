@@ -29,7 +29,7 @@ use crate::{
 };
 
 const OPERATION: &str = "branch_integration";
-const REFLOG_MESSAGE: &str = "GitVane branch integration [NGG-366]";
+const REFLOG_MESSAGE: &str = "gitvane: branch integration";
 const MAX_TARGETS: usize = 1024;
 const MAX_BRANCH_REF_BYTES: usize = 1024;
 const MAX_WORKTREES: usize = 1024;

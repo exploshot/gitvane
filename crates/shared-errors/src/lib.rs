@@ -573,7 +573,7 @@ pub enum Error {
     ProviderRepositoryIdentityChanged { full_path: String },
 
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
-    RateLimited { provider: String, detail: String },
+    RateLimited { provider: String, detail: String, reset_at: Option<i64> },
 
     #[error("YouTrack issue rate limit exceeded; retry after {retry_after_seconds} seconds")]
     YouTrackRateLimited { retry_after_seconds: u64 },

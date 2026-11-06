@@ -1104,8 +1104,12 @@ fn provider_refusals_and_unknown_delivery_have_distinct_receipts() {
             detail: "refused".to_string(),
         }
         .with_dispatch_phase(DispatchPhase::PostSend),
-        Error::RateLimited { provider: "github".to_string(), detail: "limited".to_string() }
-            .with_dispatch_phase(DispatchPhase::PostSend),
+        Error::RateLimited {
+            provider: "github".to_string(),
+            detail: "limited".to_string(),
+            reset_at: None,
+        }
+        .with_dispatch_phase(DispatchPhase::PostSend),
         Error::Validation { reason: "preflight".to_string() }
             .with_dispatch_phase(DispatchPhase::PreSend),
     ];

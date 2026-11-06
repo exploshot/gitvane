@@ -44,6 +44,7 @@ use crate::sql::dropped_entity_change;
 use crate::sql::durable_records;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::job_budget::{JobBudgetLog, JobKind};
 use crate::sql::lane_queue::{LaneQueue, LaneRefusal};
 use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, apply_peer_migrations};
@@ -144,6 +145,15 @@ type ReadJob = Box<dyn FnOnce(&mut ReaderState) + Send>;
 enum WriterLane {
     Interactive = 0,
     Maintenance = 1,
+}
+
+impl WriterLane {
+    const fn job_kind(self) -> JobKind {
+        match self {
+            Self::Interactive => JobKind::Write,
+            Self::Maintenance => JobKind::Maintenance,
+        }
+    }
 }
 
 struct PoolLifecycle {
@@ -312,6 +322,7 @@ pub struct SqlStore {
     readers: Vec<std::thread::JoinHandle<()>>,
     #[cfg(feature = "test-support")]
     lifecycle: Arc<PoolLifecycle>,
+    job_budget_log: Arc<JobBudgetLog>,
     recovery_watcher: Option<RecoveryWatcher>,
     bus_enabled: bool,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
@@ -1092,6 +1103,7 @@ fn start_store(
         readers,
         #[cfg(feature = "test-support")]
         lifecycle,
+        job_budget_log: Arc::new(JobBudgetLog::default()),
         recovery_watcher: None,
         bus_enabled,
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
@@ -1761,6 +1773,11 @@ impl SqlStore {
     #[cfg(feature = "test-support")]
     pub fn dispatched_round_trips(&self) -> u64 {
         self.dispatched_round_trips.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn over_budget_jobs(&self) -> Vec<crate::sql::job_budget::OverBudgetJob> {
+        self.job_budget_log.snapshot()
     }
 
     #[cfg(feature = "test-support")]
@@ -3629,8 +3646,11 @@ impl SqlStore {
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
         let (responder, response) = oneshot::channel::<Result<T>>();
+        let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_read(Box::new(move |state| {
-            let outcome = contain_job_panic(|| run_read_transaction(state.connection()?, work));
+            let outcome = budget_log.measure(JobKind::Read, std::any::type_name::<F>(), || {
+                contain_job_panic(|| run_read_transaction(state.connection()?, work))
+            });
             drop(responder.send(outcome));
         }))?;
         Self::await_response(response).await
@@ -3641,7 +3661,10 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        self.run_writer(WriterLane::Interactive, move |state| work(state.connection()?)).await
+        self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), move |state| {
+            work(state.connection()?)
+        })
+        .await
     }
 
     pub(crate) async fn maintenance<T, F>(&self, work: F) -> Result<T>
@@ -3649,7 +3672,10 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
     {
-        self.run_writer(WriterLane::Maintenance, move |state| work(state.connection()?)).await
+        self.run_writer(WriterLane::Maintenance, std::any::type_name::<F>(), move |state| {
+            work(state.connection()?)
+        })
+        .await
     }
 
     pub(crate) fn read_blocking<T, F>(&self, work: F) -> Result<T>
@@ -3659,8 +3685,11 @@ impl SqlStore {
     {
         forbid_worker_reentry()?;
         let (responder, response) = std::sync::mpsc::sync_channel(1);
+        let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_read(Box::new(move |state| {
-            let outcome = contain_job_panic(|| run_read_transaction(state.connection()?, work));
+            let outcome = budget_log.measure(JobKind::Read, std::any::type_name::<F>(), || {
+                contain_job_panic(|| run_read_transaction(state.connection()?, work))
+            });
             drop(responder.send(outcome));
         }))?;
         Self::receive_blocking(&response)
@@ -3689,10 +3718,14 @@ impl SqlStore {
     {
         forbid_worker_reentry()?;
         let (responder, response) = std::sync::mpsc::sync_channel(1);
+        let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_write(
             lane,
             Box::new(move |state| {
-                let outcome = contain_job_panic(|| work(state.connection()?));
+                let outcome =
+                    budget_log.measure(lane.job_kind(), std::any::type_name::<F>(), || {
+                        contain_job_panic(|| work(state.connection()?))
+                    });
                 drop(responder.send(outcome));
             }),
         )?;
@@ -3710,19 +3743,26 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
     {
-        self.run_writer(WriterLane::Interactive, work).await
+        self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), work).await
     }
 
-    async fn run_writer<T, F>(&self, lane: WriterLane, work: F) -> Result<T>
+    async fn run_writer<T, F>(
+        &self,
+        lane: WriterLane,
+        operation: &'static str,
+        work: F,
+    ) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
     {
         let (responder, response) = oneshot::channel::<Result<T>>();
+        let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_write(
             lane,
             Box::new(move |state| {
-                let outcome = contain_job_panic(|| work(state));
+                let outcome = budget_log
+                    .measure(lane.job_kind(), operation, || contain_job_panic(|| work(state)));
                 drop(responder.send(outcome));
             }),
         )?;

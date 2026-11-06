@@ -15,6 +15,7 @@ pub(crate) mod error;
 mod filter;
 pub mod flow_executions;
 pub mod flows;
+mod job_budget;
 mod lane_queue;
 mod limits;
 pub mod local_agent_reviews;
@@ -90,6 +91,9 @@ pub use filter::{
     UnsupportedPredicate, parse_persisted_filter, unsupported_predicate,
     unsupported_predicate_error, validate_supported,
 };
+#[cfg(feature = "test-support")]
+pub use job_budget::OverBudgetJob;
+pub use job_budget::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 pub use limits::{
     DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT, MAX_CONFIGURED_REVIEW_TEAMMATES,
     MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,

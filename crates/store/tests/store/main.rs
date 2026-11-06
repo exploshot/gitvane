@@ -89,6 +89,8 @@ mod sql_durable_row_bounds;
 mod sql_flows;
 #[path = "../sql_invariants.rs"]
 mod sql_invariants;
+#[path = "../sql_job_budget.rs"]
+mod sql_job_budget;
 #[path = "../sql_local_agent_reviews.rs"]
 mod sql_local_agent_reviews;
 #[path = "../sql_local_checks.rs"]

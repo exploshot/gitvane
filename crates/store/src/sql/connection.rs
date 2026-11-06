@@ -14,7 +14,7 @@ pub const SQL_READER_POOL_SIZE: usize = 4;
 // see NGG-1951
 const JOURNAL_MODE_PRAGMA: &str = "PRAGMA journal_mode = WAL;";
 // see NGG-1951
-const SYNCHRONOUS_PRAGMA: &str = "PRAGMA synchronous = NORMAL;";
+const SYNCHRONOUS_PRAGMA: &str = "PRAGMA synchronous = FULL;";
 // see NGG-1951, NGG-2199
 const QUERY_ONLY_PRAGMA: &str = "PRAGMA query_only = ON;";
 // see NGG-1951

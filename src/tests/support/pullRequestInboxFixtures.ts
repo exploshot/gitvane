@@ -1,5 +1,7 @@
 import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
-import type { PrInboxAccountStatus, PrInboxBucket, PrInboxPage, PrInboxRow } from '@/types/generated/bindings'
+import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
+import { prInboxFilterFromDraft } from '@/stores/pullRequestInbox'
+import type { PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxPage, PrInboxRow } from '@/types/generated/bindings'
 
 export function inboxRow(number: number, overrides: Partial<Omit<PrInboxRow, 'pullRequest'>> = {}, title = `Change ${number}`): PrInboxRow {
   return {
@@ -44,4 +46,12 @@ export function inboxAccountStatus(overrides: Partial<PrInboxAccountStatus> = {}
     teamMembership: null,
     ...overrides,
   }
+}
+
+export function textFilter(title: string, repository: string, includeDrafts: boolean): PrInboxFilter {
+  const clauses: SavedPrViewDraftClause[] = [
+    { field: 'titleContains', value: title },
+    { field: 'repoPattern', value: repository },
+  ]
+  return prInboxFilterFromDraft({ operator: 'and', clauses }, includeDrafts)
 }

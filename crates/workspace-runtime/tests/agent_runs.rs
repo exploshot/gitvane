@@ -741,6 +741,14 @@ struct DoorbellGuest {
     recorded_exit: Arc<Mutex<Option<GuestExit>>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputReference {
+    Persisted,
+    Hidden,
+}
+
+const HIDDEN_OUTPUT_ARTIFACT_KIND: &str = "test-hidden-run-output";
+
 #[derive(Clone)]
 enum DoorbellFailure {
     BindsAfterAndCompletes(
@@ -793,7 +801,7 @@ enum DoorbellFailure {
     StderrDuringStop(Arc<AtomicUsize>),
     PartialOutputStreamError(Arc<AtomicUsize>),
     TamperedArtifact(Arc<AtomicUsize>),
-    ReadBeforeStop(Arc<AtomicUsize>),
+    ReadBeforeStop(Arc<AtomicUsize>, OutputReference),
     PermanentAndExit(Arc<AtomicUsize>),
     PermanentWithOverlayResidue(Arc<AtomicUsize>, Arc<AtomicBool>, bool),
     PermanentStopOnce(Arc<AtomicUsize>, Arc<AtomicUsize>),
@@ -1565,7 +1573,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     )));
                     return Ok(());
                 }
-                Some(DoorbellFailure::ReadBeforeStop(attempts)) => {
+                Some(DoorbellFailure::ReadBeforeStop(attempts, _)) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
                     events
                         .send(SessionEvent::Stdout {
@@ -7417,7 +7425,20 @@ async fn failed_guest_persists_serial_after_output_is_read_before_stop() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     queued_guest_mail_reaches_guest(
-        Some(DoorbellFailure::ReadBeforeStop(Arc::clone(&attempts))),
+        Some(DoorbellFailure::ReadBeforeStop(Arc::clone(&attempts), OutputReference::Persisted)),
+        None,
+        Some(gate),
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn recovery_blocked_output_without_persisted_reference_is_read_and_consumed() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::ReadBeforeStop(Arc::clone(&attempts), OutputReference::Hidden)),
         None,
         Some(gate),
     )
@@ -8164,8 +8185,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     );
     let tamper_output_artifact =
         matches!(send_failure.as_ref(), Some(DoorbellFailure::TamperedArtifact(_)));
-    let read_before_stop =
-        matches!(send_failure.as_ref(), Some(DoorbellFailure::ReadBeforeStop(_)));
+    let read_before_stop = match send_failure.as_ref() {
+        Some(DoorbellFailure::ReadBeforeStop(_, reference)) => Some(*reference),
+        _ => None,
+    };
     let artifact_blocked = matches!(
         send_failure.as_ref(),
         Some(
@@ -8189,7 +8212,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::StderrDuringStop(_)
             | DoorbellFailure::PartialOutputStreamError(_)
             | DoorbellFailure::TamperedArtifact(_)
-            | DoorbellFailure::ReadBeforeStop(_)
+            | DoorbellFailure::ReadBeforeStop(_, _)
             | DoorbellFailure::PermanentAndExit(_)
             | DoorbellFailure::PermanentStopOnce(_, _),
         ) => Some(RunFailure::InboxDeliveryFailed),
@@ -8755,10 +8778,59 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             }
         }
-        if read_before_stop {
+        if let Some(reference) = read_before_stop {
+            let history = AgentHistoryService::new(
+                Arc::clone(&fixture.store),
+                fixture._scratch.path().to_path_buf(),
+            );
+            let mut connection =
+                store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+                    .expect("artifact metadata connection");
+            use store::sql_schema::agent_artifacts;
+            let output_kind = format!("run-output-{}", running.attempt.value());
+            if reference == OutputReference::Hidden {
+                let hidden = diesel::update(
+                    agent_artifacts::table.filter(agent_artifacts::kind.eq(&output_kind)),
+                )
+                .set(agent_artifacts::kind.eq(HIDDEN_OUTPUT_ARTIFACT_KIND))
+                .execute(&mut connection)
+                .expect("hide output reference");
+                assert_eq!(hidden, 1);
+                assert!(
+                    history
+                        .run_output_text(running.run_id)
+                        .await
+                        .expect("missing output reference")
+                        .is_none()
+                );
+            }
+            assert!(
+                fixture
+                    .store
+                    .agent_run_has_unread_output(running.run_id)
+                    .await
+                    .expect("unread before pre-stop read")
+            );
             let output =
                 services.read_validated_output(running.run_id).await.expect("pre-stop output");
             assert_eq!(output.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert!(
+                !fixture
+                    .store
+                    .agent_run_has_unread_output(running.run_id)
+                    .await
+                    .expect("unread after pre-stop read")
+            );
+            if reference == OutputReference::Hidden {
+                let restored = diesel::update(
+                    agent_artifacts::table
+                        .filter(agent_artifacts::kind.eq(HIDDEN_OUTPUT_ARTIFACT_KIND)),
+                )
+                .set(agent_artifacts::kind.eq(&output_kind))
+                .execute(&mut connection)
+                .expect("restore output reference");
+                assert_eq!(restored, 1);
+            }
         }
         if let Some(failures) = failure_injection {
             failures.store(FAILED_TERMINAL_TRANSITIONS, Ordering::Release);
@@ -8985,7 +9057,6 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
                         .expect("artifact metadata connection");
                 use store::sql_schema::agent_artifacts;
-                const HIDDEN_OUTPUT_ARTIFACT_KIND: &str = "test-hidden-run-output";
                 let hidden = diesel::update(
                     agent_artifacts::table.filter(agent_artifacts::id.eq(&artifacts[0].id)),
                 )

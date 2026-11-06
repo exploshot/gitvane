@@ -29,6 +29,7 @@ const SUBSCRIPTION_MISSING: &str = "live worker subscription is unavailable";
 const CURSOR_EXPIRED: &str = "live clone progress cursor expired";
 const PROGRESS_FAILED: &str = "live clone progress is unavailable";
 const STORE_UNAVAILABLE: &str = "live job durable store is unavailable";
+const REGISTRATION_NOT_ROUTED: &str = "repository registration is handled by the daemon binding";
 const RANDOM_EXHAUSTED: &str = "worker subscription ids are exhausted";
 const CONTROLLER_OWNER: &str = "the running gitvane-daemon process";
 const SUBSCRIPTION_ATTEMPTS: usize = 8;
@@ -240,6 +241,7 @@ impl LiveJobController {
             LiveOperation::Flow { .. } => {
                 Err(Error::Flow { reason: shared_errors::FlowRejection::Checkpoint })
             }
+            LiveOperation::RegisterRepository { .. } => Err(unavailable(REGISTRATION_NOT_ROUTED)),
         }
     }
 

@@ -5934,14 +5934,23 @@ impl RunServices {
                 }
             }
             if !retained
-                && current_state == RunState::Failed
-                && matches!(value.as_ref(), Some(Ok(output)) if output.terminal() == RunTerminal::Failed)
+                && let Some(Ok(output)) = value.as_ref()
+                && output.terminal() == RunTerminal::Failed
                 && let Some(root) = &slot.artifact_root
+                && matches!(current_state, RunState::Failed | RunState::RecoveryBlocked)
             {
                 let history = AgentHistoryService::new(Arc::clone(&self.store), root.clone());
-                history.run_output_text(run_id).await?.ok_or_else(|| {
-                    run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
-                })?;
+                match history.run_output_text(run_id).await? {
+                    Some(persisted) if persisted != output.text().as_str() => {
+                        return Err(persistence());
+                    }
+                    None if current_state == RunState::Failed => {
+                        return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                            run_id: run_id.to_hex(),
+                        }));
+                    }
+                    _ => {}
+                }
             }
             if !retained {
                 self.store.consume_agent_run_unread_output(run_id).await?;
@@ -6009,10 +6018,9 @@ impl RunServices {
             }));
         };
         let history = AgentHistoryService::new(Arc::clone(&self.store), root);
-        let stderr_kind = format!("{CLI_STDERR_ARTIFACT_KIND}-{}", run.attempt.value());
         let kinds = [
             format!("{RUN_OUTPUT_ARTIFACT_KIND}-{}", run.attempt.value()),
-            stderr_kind.clone(),
+            format!("{CLI_STDERR_ARTIFACT_KIND}-{}", run.attempt.value()),
             format!("{RELAY_TRANSPORT_ARTIFACT_KIND}-{}", run.attempt.value()),
             format!("{GUEST_OUTPUT_CAUSE_ARTIFACT_KIND}-{}", run.attempt.value()),
         ];
@@ -6031,8 +6039,10 @@ impl RunServices {
                 return Err(persistence());
             }
             let cause = String::from_utf8(chunk.bytes).map_err(|_| persistence())?;
-            let included_stderr = artifact.kind == stderr_kind && text.ends_with(&cause);
-            if !cause.is_empty() && !included_stderr {
+            let already_retained = text
+                .strip_suffix(&cause)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('\n'));
+            if !cause.is_empty() && !already_retained {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }

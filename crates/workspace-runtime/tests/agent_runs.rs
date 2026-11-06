@@ -4997,6 +4997,7 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let stop_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     let services = fixture
         .services
         .with_mcp_host(Arc::new(RecordingMcpHost::default()))
@@ -5007,7 +5008,8 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
             control: Some(control),
         }))
         .with_history_root(fixture._scratch.path().to_path_buf())
-        .with_output_before_finish_for_test(Arc::clone(&gate));
+        .with_output_before_finish_for_test(Arc::clone(&gate))
+        .with_before_inbox_stop_for_test(Arc::clone(&stop_gate));
     let mut request = request(&fixture.path);
     request.kind = RunKind::Reviewer;
     request.required_isolation = IsolationClass::MicroVm;
@@ -5056,6 +5058,7 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     pending_kinds.sort_unstable();
     assert_eq!(pending_kinds, ["cli-stderr-tail-1", "guest-serial-tail-1"]);
     gate.release.notify_one();
+    stop_gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, expected_failure);
     let history =
@@ -8075,6 +8078,10 @@ async fn subscription_cleanup_failure_retries_and_completes_running_guest() {
     assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
 }
 
+fn canonical_output_record(record: &str) -> String {
+    format!("{}\n", serde_json::from_str::<serde_json::Value>(record).expect("fixture JSON"))
+}
+
 async fn queued_guest_mail_reaches_guest(
     send_failure: Option<DoorbellFailure>,
     transition_failures: Option<Arc<AtomicUsize>>,
@@ -8810,11 +8817,9 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
                 ) {
                     format!(
-                        "{}\n{}\n{GUEST_STDERR_OUTPUT}",
-                        serde_json::from_str::<serde_json::Value>(GUEST_TURN_FAILED_OUTPUT)
-                            .expect("first guest diagnostic"),
-                        serde_json::from_str::<serde_json::Value>(GUEST_LAST_TURN_FAILED_OUTPUT)
-                            .expect("last guest diagnostic"),
+                        "{}{}{GUEST_STDERR_OUTPUT}",
+                        canonical_output_record(GUEST_TURN_FAILED_OUTPUT),
+                        canonical_output_record(GUEST_LAST_TURN_FAILED_OUTPUT),
                     )
                 } else if matches!(
                     send_failure.as_ref(),
@@ -8823,9 +8828,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     GUEST_STDERR_OUTPUT.to_owned()
                 } else {
                     format!(
-                        "{}\n{GUEST_STDERR_OUTPUT}",
-                        serde_json::from_str::<serde_json::Value>(GUEST_TURN_FAILED_OUTPUT)
-                            .expect("guest diagnostic"),
+                        "{}{GUEST_STDERR_OUTPUT}",
+                        canonical_output_record(GUEST_TURN_FAILED_OUTPUT)
                     )
                 };
                 assert_eq!(output.text().as_str(), canonical_output_records(&expected_output));
@@ -8943,6 +8947,92 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     })
                 ));
                 std::fs::write(&path, original).expect("restored artifact bytes");
+                assert!(
+                    fixture
+                        .store
+                        .agent_run_has_unread_output(running.run_id)
+                        .await
+                        .expect("unread after digest refusal")
+                );
+                let mut connection =
+                    store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+                        .expect("artifact metadata connection");
+                use store::sql_schema::agent_artifacts;
+                const HIDDEN_OUTPUT_ARTIFACT_KIND: &str = "test-hidden-run-output";
+                let hidden = diesel::update(
+                    agent_artifacts::table.filter(agent_artifacts::id.eq(&artifacts[0].id)),
+                )
+                .set(agent_artifacts::kind.eq(HIDDEN_OUTPUT_ARTIFACT_KIND))
+                .execute(&mut connection)
+                .expect("hide output reference");
+                assert_eq!(hidden, 1);
+                assert!(
+                    history
+                        .run_output_text(running.run_id)
+                        .await
+                        .expect("missing output reference")
+                        .is_none()
+                );
+                assert!(matches!(
+                    read_services.read_validated_output(running.run_id).await,
+                    Err(Error::AgentRun {
+                        reason: AgentRunError::ArtifactReferenceRequired { run_id }
+                    }) if run_id == running.run_id.to_hex()
+                ));
+                assert!(
+                    fixture
+                        .store
+                        .agent_run_has_unread_output(running.run_id)
+                        .await
+                        .expect("unread after missing reference")
+                );
+                assert_ne!(GUEST_STDERR_OUTPUT, GUEST_PARTIAL_OUTPUT);
+                let replacement = history
+                    .record_artifact(
+                        running.run_id,
+                        None,
+                        artifacts[0].kind.clone(),
+                        GUEST_STDERR_OUTPUT.as_bytes().to_vec(),
+                        failed.updated_at_ms,
+                    )
+                    .await
+                    .expect("valid differing artifact");
+                assert_eq!(
+                    history
+                        .run_output_text(running.run_id)
+                        .await
+                        .expect("verified differing output")
+                        .as_deref(),
+                    Some(GUEST_STDERR_OUTPUT)
+                );
+                assert!(matches!(
+                    read_services.read_validated_output(running.run_id).await,
+                    Err(Error::AgentRun { reason: AgentRunError::Persistence })
+                ));
+                assert!(
+                    fixture
+                        .store
+                        .agent_run_has_unread_output(running.run_id)
+                        .await
+                        .expect("unread after differing artifact")
+                );
+                let removed = diesel::delete(
+                    agent_artifacts::table.filter(agent_artifacts::id.eq(&replacement.id)),
+                )
+                .execute(&mut connection)
+                .expect("remove differing artifact reference");
+                assert_eq!(removed, 1);
+                std::fs::remove_file(
+                    fixture._scratch.path().join("agent-artifacts").join(&replacement.id),
+                )
+                .expect("remove differing artifact bytes");
+                let restored = diesel::update(
+                    agent_artifacts::table.filter(agent_artifacts::id.eq(&artifacts[0].id)),
+                )
+                .set(agent_artifacts::kind.eq(&artifacts[0].kind))
+                .execute(&mut connection)
+                .expect("restore output reference");
+                assert_eq!(restored, 1);
                 Some((path, artifacts[0].id.clone()))
             } else {
                 None
@@ -14893,6 +14983,18 @@ async fn startup_preserves_runner_lost_after_interrupted_cancel() {
 
 #[tokio::test]
 async fn restart_preserves_persisted_inbox_refusal_after_runner_stop() {
+    assert_restart_preserves_refusal_after_runner_stop(RunFailure::InboxDeliveryFailed).await;
+}
+
+#[tokio::test]
+async fn restart_preserves_output_invalid_after_runner_stop() {
+    assert_restart_preserves_refusal_after_runner_stop(RunFailure::OutputInvalid {
+        cause: Box::new(AgentRunOutputInvalidCause::GuestSerialTailTooLarge),
+    })
+    .await;
+}
+
+async fn assert_restart_preserves_refusal_after_runner_stop(failure: RunFailure) {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
     let identity = create_agent_worktree(
@@ -14925,7 +15027,7 @@ async fn restart_preserves_persisted_inbox_refusal_after_runner_stop() {
         .expect("persist running");
     let (blocked, step) = apply_run_transition(
         &running,
-        &RunTransition::RecoveryBlocked(RunFailure::InboxDeliveryFailed),
+        &RunTransition::RecoveryBlocked(failure.clone()),
         running.run.updated_at_ms,
     )
     .expect("inbox refusal transition");
@@ -14940,7 +15042,7 @@ async fn restart_preserves_persisted_inbox_refusal_after_runner_stop() {
     assert_eq!(report.settled, 1);
     let settled = store.get_agent_run(blocked.run.run_id).await.expect("settled row");
     assert_eq!(settled.run.state, RunState::Failed);
-    assert_eq!(settled.run.failure, Some(RunFailure::InboxDeliveryFailed));
+    assert_eq!(settled.run.failure, Some(failure));
 }
 
 #[tokio::test]
@@ -16125,30 +16227,71 @@ async fn cancelled_runs_holding_unread_output_do_not_block_next_queued_run() {
 
 #[tokio::test]
 async fn restarted_reconciliation_releases_unread_output_of_cancelled_runs() {
+    assert_restarted_reconciliation_releases_terminal_output(
+        RunTransition::Cancelled,
+        RunState::Cancelled,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn restarted_reconciliation_releases_unread_output_of_failed_runs() {
+    assert_restarted_reconciliation_releases_terminal_output(
+        RunTransition::Failed(RunFailure::RunnerLost),
+        RunState::Failed,
+    )
+    .await;
+}
+
+async fn assert_restarted_reconciliation_releases_terminal_output(
+    transition: RunTransition,
+    terminal_state: RunState,
+) {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = live_fixture().await;
         let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
         let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
             .expect("incumbent lease");
         let queued = admit_held_queued_runs(&fixture).await;
-        let mut cancelled = Vec::new();
+        seed_unread_outputs(&fixture, &queued);
+        assert_eq!(
+            fixture.store.unread_agent_run_output_count().await.expect("unread outputs"),
+            queued.len()
+        );
+        let mut terminal = Vec::new();
         for run in &queued {
-            cancelled.push(
-                fixture.services.cancel(run.run_id, run.revision).await.expect("cancel queued"),
+            let record = fixture.store.get_agent_run(run.run_id).await.expect("queued record");
+            let (settled, step) =
+                apply_run_transition(&record, &transition, record.run.updated_at_ms)
+                    .expect("terminal transition");
+            terminal.push(
+                fixture
+                    .store
+                    .transition_agent_run(run.run_id, run.revision, settled, step)
+                    .await
+                    .expect("persist terminal run"),
             );
         }
-        assert!(cancelled.iter().all(|run| run.state == RunState::Cancelled));
-        seed_unread_outputs(&fixture, &cancelled);
+        assert_eq!(terminal.len(), MAX_RETAINED_RUN_OUTPUTS);
+        assert!(terminal.iter().all(|run| run.state == terminal_state));
         assert_eq!(
             fixture.store.unread_agent_run_output_count().await.expect("orphaned outputs"),
-            cancelled.len()
+            terminal.len()
         );
         hold.release().expect("release incumbent lease");
+        let Fixture { _scratch: scratch, path, scope: _, services, scheduler, store } = fixture;
+        drop(services);
+        drop(store);
+        let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+        assert_eq!(
+            reopened.unread_agent_run_output_count().await.expect("persisted orphaned outputs"),
+            terminal.len()
+        );
         let scope = Arc::new(RepositoryScope::default());
         scope
             .grant_repository_identity(
-                repository_identity_from_directory(&fixture.path).expect("repository identity"),
-                &fixture.path,
+                repository_identity_from_directory(&path).expect("repository identity"),
+                &path,
                 GrantSource::HostConfiguration,
             )
             .expect("restarted grant");
@@ -16158,8 +16301,8 @@ async fn restarted_reconciliation_releases_unread_output_of_cancelled_runs() {
         );
         let restarted = RunServices::new(
             scope,
-            Arc::clone(&fixture.store),
-            fixture.scheduler.clone(),
+            Arc::clone(&reopened),
+            scheduler,
             leases,
             DEFAULT_RUN_CAPACITY,
             process_config(PROCESS_ARGUMENT),
@@ -16167,8 +16310,8 @@ async fn restarted_reconciliation_releases_unread_output_of_cancelled_runs() {
         .expect("restarted services")
         .with_granted_scope();
         restarted.reconcile().await.expect("restarted reconciliation");
-        assert_eq!(fixture.store.unread_agent_run_output_count().await.expect("released"), 0);
-        let next = restarted.submit(request(&fixture.path)).await.expect("next run");
+        assert_eq!(reopened.unread_agent_run_output_count().await.expect("released"), 0);
+        let next = restarted.submit(request(&path)).await.expect("next run");
         assert_eq!(next.state, RunState::Running);
         restarted.cancel(next.run_id, next.revision).await.expect("cancel next run");
     })

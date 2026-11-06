@@ -159,7 +159,7 @@ function focusTrigger(): void {
     </select>
     <GcPopover
       :open="isOpen" :anchor="triggerElement" :label="listboxLabel ?? ''" placement="belowStart" surface-variant="menu" role="group"
-      class="gc-select-popup" :style="{ minWidth: `${popupMinWidth}px`, zIndex: SELECT_GEOMETRY.layer }" @close="onPopoverClose"
+      class="gc-select-popup" :layer="SELECT_GEOMETRY.layer" :style="{ minWidth: `${popupMinWidth}px` }" @close="onPopoverClose"
     >
       <GcListbox :id="listboxId" :label="listboxLabel" :options="choices" :selected-index="selectedIndex" :active-index="activeIndex" @choose="choose" @hover="activeIndex = $event" />
     </GcPopover>

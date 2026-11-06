@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -170,8 +170,7 @@ describe('GcSelect listbox', () => {
     const trigger = document.body.querySelector<HTMLElement>('[role="combobox"]')
     expect(trigger).not.toBeNull()
     trigger?.click()
-    await nextTick()
-    await nextTick()
+    await flushPromises()
     const popup = selectPopup()
     expect(popup).not.toBeNull()
     expect(popup?.style.zIndex).toBe(String(SELECT_GEOMETRY.layer))

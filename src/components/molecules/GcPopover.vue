@@ -14,7 +14,8 @@ const props = withDefaults(defineProps<{
   placement?: 'belowEnd' | 'belowStart'
   inline?: boolean
   surfaceVariant?: 'island' | 'menu'
-}>(), { open: true, anchor: null, focusOnOpen: false, restoreFocus: true, inline: false, surfaceVariant: 'island' })
+  layer?: number
+}>(), { open: true, anchor: null, focusOnOpen: false, restoreFocus: true, inline: false, surfaceVariant: 'island', layer: CONTEXT_MENU_GEOMETRY.layer })
 const emit = defineEmits<{ close: [restoreFocus: boolean]; element: [element: HTMLElement | null] }>()
 const panel = ref<InstanceType<typeof GcSurface> | null>(null)
 const panelElement = computed(() => panel.value?.getElement() ?? null)
@@ -31,7 +32,7 @@ function place(): void {
     position: 'fixed',
     left: `${Math.max(margin, Math.min(left, window.innerWidth - width - margin))}px`,
     top: `${Math.max(margin, Math.min(rect.bottom + CONTEXT_MENU_GEOMETRY.triggerGap, window.innerHeight - panelElement.value.offsetHeight - margin))}px`,
-    zIndex: String(CONTEXT_MENU_GEOMETRY.layer),
+    zIndex: String(props.layer),
   }
 }
 

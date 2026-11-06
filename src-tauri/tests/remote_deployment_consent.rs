@@ -313,6 +313,7 @@ async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
     let config = RemoteTransportConfig {
         known_hosts,
         artifacts: vec![Arc::clone(&harness.digest_a)],
+        rejected_artifacts: Vec::new(),
         resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned()).unwrap(),
         limits: TransportLimits::default(),

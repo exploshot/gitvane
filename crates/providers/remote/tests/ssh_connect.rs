@@ -196,6 +196,7 @@ fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
         ssh_binary: fixture.config.ssh_binary.clone(),
         known_hosts: fixture.config.known_hosts.clone(),
         artifacts: vec![artifact],
+        rejected_artifacts: Vec::new(),
         client_version: ProtocolText::try_from("coordinator-test".to_owned()).unwrap(),
         limits: TransportLimits::default(),
         consent: Arc::new(FixtureDeploymentConsent),

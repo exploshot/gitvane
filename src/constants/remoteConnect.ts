@@ -315,6 +315,20 @@ export function remoteDirectoryCurrentPathLabel(path: string | null): string {
   return path === null ? 'Not connected yet' : `Directory contents of ${path}`
 }
 
+// see NGG-2210
+export const REMOTE_DAEMON_REBUILD_HINT = import.meta.env.DEV
+  ? 'Rebuild it with `make build-daemon`.'
+  : 'Update GitVane to get a matching one.'
+
+// see NGG-2210
+export const REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY = {
+  generic: `The bundled remote daemon is incompatible with this build of GitVane. ${REMOTE_DAEMON_REBUILD_HINT}`,
+  rejected: (target: string): string =>
+    `The bundled remote daemon for ${target} failed verification and cannot be used. ${REMOTE_DAEMON_REBUILD_HINT}`,
+  protocolMismatch: (target: string, foundProtocol: number, expectedProtocol: number): string =>
+    `The bundled remote daemon for ${target} is from an older build (protocol ${foundProtocol}, expected ${expectedProtocol}). ${REMOTE_DAEMON_REBUILD_HINT}`,
+} as const
+
 export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, string> = {
   invalidIntent: 'The connection details were rejected by the host.',
   inputTooLarge: 'The connection request was too large.',
@@ -331,6 +345,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   artifactUnavailable: import.meta.env.DEV
     ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make build-daemon` to build one for local development."
     : "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host.",
+  artifactIncompatible: REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.generic,
   resourceBundleUnavailable: 'The guest resource bundle is missing, so contained tasks cannot run on this host.',
   resourceBundleFailedVerification: 'The guest resource bundle failed verification. Contained tasks are blocked on this host.',
   preparationFailed: 'Preparing the remote daemon failed.',
@@ -362,11 +377,20 @@ export function remoteConnectFailureMessage(code: string): string {
   return known ?? REMOTE_CONNECT_FAILURE_FALLBACK_COPY(code)
 }
 
+export function remoteConnectFailurePrimaryMessage(failure: RemoteConnectFailure): string {
+  if (failure.code === 'protocolVersionMismatch' && failure.serverVersion != null && failure.clientVersion != null) {
+    return REMOTE_CONNECT_VERSION_MISMATCH_COPY(failure.serverVersion, failure.clientVersion)
+  }
+  if (failure.code === 'artifactIncompatible' && failure.artifactTarget != null) {
+    return failure.serverVersion != null && failure.clientVersion != null
+      ? REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.protocolMismatch(failure.artifactTarget, failure.serverVersion, failure.clientVersion)
+      : REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.rejected(failure.artifactTarget)
+  }
+  return remoteConnectFailureMessage(failure.code)
+}
+
 export function remoteConnectFailureDetails(failure: RemoteConnectFailure): string {
-  const primary = failure.code === 'protocolVersionMismatch'
-    && failure.serverVersion != null && failure.clientVersion != null
-    ? REMOTE_CONNECT_VERSION_MISMATCH_COPY(failure.serverVersion, failure.clientVersion)
-    : remoteConnectFailureMessage(failure.code)
+  const primary = remoteConnectFailurePrimaryMessage(failure)
   if (failure.cleanupCode === null && failure.stagingPath === null) return primary
   const cleanup = failure.cleanupCode === null
     ? REMOTE_CONNECT_FAILURE_COPY.cleanupFailed

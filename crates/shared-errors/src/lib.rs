@@ -395,6 +395,11 @@ pub enum Error {
     AccountRegistry { reason: AccountRegistryRejection },
     #[error("no gitvane daemon artifact is packaged for this build")]
     RemoteDaemonArtifactUnavailable,
+    #[error("the packaged gitvane daemon artifact for {target} is incompatible with this build")]
+    RemoteDaemonArtifactIncompatible {
+        target: String,
+        protocol_mismatch: Option<DaemonArtifactProtocolMismatch>,
+    },
     #[error("remote watcher failed after {attempts} attempts: {reason}")]
     RemoteWatchRetriesExhausted { attempts: u32, reason: String },
     #[error("remote cleanup mutex is poisoned")]
@@ -1049,7 +1054,7 @@ mod ssh_probe;
 pub use ssh_probe::SshProbeError;
 
 mod daemon_artifact;
-pub use daemon_artifact::DaemonArtifactError;
+pub use daemon_artifact::{DaemonArtifactError, DaemonArtifactProtocolMismatch};
 
 mod daemon_bootstrap;
 pub use daemon_bootstrap::DaemonBootstrapError;

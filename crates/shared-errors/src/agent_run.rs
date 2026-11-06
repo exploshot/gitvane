@@ -56,6 +56,8 @@ pub enum AgentRunError {
     SubscriptionRefreshFailed,
     #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]
     LimitAttemptsExhausted { run_id: String, attempts: u64 },
+    #[error("agent run {run_id} reached the model pool binding cap with {bindings} bindings")]
+    PoolBindingCapExceeded { run_id: String, bindings: u64 },
     #[error(
         "required agent run isolation {required} is unavailable{}",
         IsolationRefusalReason(.micro_vm_refusal)

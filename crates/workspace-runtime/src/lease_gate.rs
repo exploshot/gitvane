@@ -1,4 +1,4 @@
-use crate::mutations::{MutationAdmission, MutationGuard, MutationOperation};
+use crate::mutations::{HeldPublication, MutationAdmission, MutationGuard, MutationOperation};
 use crate::repository_leases::{
     HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseAcquisitionBarrier,
     RepositoryLeaseHandoff, RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
@@ -183,6 +183,10 @@ impl MutationGuard for CleanupMutationGuard {
         directory.and(lease)
     }
 
+    fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error> {
+        Ok(Box::new(HeldCleanupGuard(self)))
+    }
+
     fn execute_with_publication(
         self: Box<Self>,
         operation: &mut super::mutations::MutationPublicationOperation<'_>,
@@ -193,6 +197,46 @@ impl MutationGuard for CleanupMutationGuard {
             (Ok(()), Ok(())) => Ok(()),
             (Err(primary), Ok(())) => Err(primary),
             (Ok(()), Err(cleanup)) => Err(cleanup),
+            (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
+                operation: "repository_mutation",
+                primary: Box::new(primary),
+                cleanup: Box::new(cleanup),
+            }),
+        }
+    }
+}
+struct HeldCleanupGuard(Box<CleanupMutationGuard>);
+impl HeldPublication for HeldCleanupGuard {
+    fn checkpoint(&self) -> Result<(), Error> {
+        MutationGuard::checkpoint(self.0.as_ref())
+    }
+
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        MutationGuard::release(self.0)
+    }
+}
+struct HeldGuard {
+    admission: Arc<RepositoryAdmission>,
+    reservation: RepositoryMutationPermit,
+    permit: RepositoryLocalLeasePermit,
+}
+impl HeldPublication for HeldGuard {
+    fn checkpoint(&self) -> Result<(), Error> {
+        self.reservation.checkpoint().map_err(|error| map_lease_error(&self.admission, error))?;
+        self.permit
+            .held_publication_checkpoint()
+            .map_err(|error| map_lease_error(&self.admission, error))
+    }
+
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        let HeldGuard { admission, reservation, permit } = *self;
+        let publication =
+            permit.release_held_publication().map_err(|error| map_lease_error(&admission, error));
+        let lease = permit.release().map_err(|error| map_lease_error(&admission, error));
+        drop(reservation);
+        match (publication, lease) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
             (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
                 operation: "repository_mutation",
                 primary: Box::new(primary),
@@ -223,6 +267,25 @@ pub fn lease_panic_payload_is<T: Any>(payload: &(dyn Any + Send)) -> bool {
 impl MutationGuard for Guard {
     fn checkpoint(&self) -> Result<(), Error> {
         self.reservation.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
+    }
+    fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error> {
+        let Guard { admission, reservation, permit } = *self;
+        match permit.enter_held_publication() {
+            Ok(()) => Ok(Box::new(HeldGuard { admission, reservation, permit })),
+            Err(entry) => {
+                let released = permit.release().map_err(|error| map_lease_error(&admission, error));
+                drop(reservation);
+                let primary = map_lease_error(&admission, entry);
+                match released {
+                    Ok(()) => Err(primary),
+                    Err(cleanup) => Err(Error::LeaseSettlement {
+                        operation: "repository_mutation",
+                        primary: Box::new(primary),
+                        cleanup: Box::new(cleanup),
+                    }),
+                }
+            }
+        }
     }
     fn release(self: Box<Self>) -> Result<(), Error> {
         let Guard { admission, reservation, permit } = *self;

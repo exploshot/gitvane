@@ -607,6 +607,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::AccountCredentialUnavailable,
         AgentRunError::SubscriptionRefreshFailed,
         AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
+        AgentRunError::PoolBindingCapExceeded { run_id: RUN_HEX.into(), bindings: LIMIT_ATTEMPTS },
         AgentRunError::IsolationUnavailable { required: "microVm".into(), micro_vm_refusal: None },
         AgentRunError::FilteredWorktreeUnavailable { driver: "filter".into(), path_count: 1 },
         AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
@@ -815,6 +816,13 @@ fn pool_refusals_match_their_error_codes() {
     let cases = [
         (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),
         (shared_errors::AgentRunError::PoolNoAccounts, IpcAgentRunRefusal::PoolNoAccounts),
+        (
+            shared_errors::AgentRunError::PoolBindingCapExceeded {
+                run_id: RUN_HEX.into(),
+                bindings: LIMIT_ATTEMPTS,
+            },
+            IpcAgentRunRefusal::PoolBindingCapExceeded,
+        ),
         (
             shared_errors::AgentRunError::AccountCredentialUnavailable,
             IpcAgentRunRefusal::AccountCredentialUnavailable,

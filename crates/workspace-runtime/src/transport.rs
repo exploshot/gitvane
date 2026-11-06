@@ -1,5 +1,5 @@
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
-use crate::mutations::MutationAdmission;
+use crate::mutations::{HeldPublication, MutationAdmission};
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
 };
@@ -16,7 +16,7 @@ mod wire;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository transport response does not match its operation";
-const PUBLICATION_MISSING_RESULT: &str = "repository transport publication returned no result";
+const SETTLEMENT_OPERATION: &str = "repository_mutation";
 #[derive(Debug, Clone)]
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
@@ -149,39 +149,82 @@ where
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
             external_checkpoint(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
-            let guard = gate.acquire(Arc::clone(&admission))?;
             let path = admission
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
-            let mut result = None;
-            guard.execute_with_publication(&mut |publication| {
-                let checkpoint = |phase| {
-                    scope.validate_repository_admission(&admission)?;
-                    context.checkpoint()?;
-                    external_checkpoint(phase)?;
-                    publication()
-                };
-                result = Some(git_engine::with_repository_binding(
-                    admission.canonical(),
-                    admission.metadata(),
-                    || {
-                        dispatch_transport(
-                            path,
-                            operation.clone(),
-                            credentials.as_ref(),
-                            &context,
-                            environment,
-                            &checkpoint,
-                        )
-                    },
-                )?);
-                Ok(())
-            })?;
-            result
-                .ok_or_else(|| Error::Validation { reason: PUBLICATION_MISSING_RESULT.to_owned() })
+            let publication = LazyPublication::new(gate.as_ref(), Arc::clone(&admission));
+            let checkpoint = |phase| {
+                scope.validate_repository_admission(&admission)?;
+                context.checkpoint()?;
+                publication.enter_for(phase)?;
+                external_checkpoint(phase)?;
+                publication.checkpoint()
+            };
+            let dispatched = git_engine::with_repository_binding(
+                admission.canonical(),
+                admission.metadata(),
+                || {
+                    dispatch_transport(
+                        path,
+                        operation.clone(),
+                        credentials.as_ref(),
+                        &context,
+                        environment,
+                        &checkpoint,
+                    )
+                },
+            );
+            match (dispatched, publication.finish()) {
+                (Ok(result), Ok(())) => Ok(result),
+                (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+                (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
+                    operation: SETTLEMENT_OPERATION,
+                    primary: Box::new(primary),
+                    cleanup: Box::new(cleanup),
+                }),
+            }
         })
         .await
+}
+
+struct LazyPublication<'a> {
+    gate: &'a dyn MutationAdmission,
+    admission: Arc<RepositoryAdmission>,
+    held: std::cell::RefCell<Option<Box<dyn HeldPublication>>>,
+}
+impl<'a> LazyPublication<'a> {
+    fn new(gate: &'a dyn MutationAdmission, admission: Arc<RepositoryAdmission>) -> Self {
+        Self { gate, admission, held: std::cell::RefCell::new(None) }
+    }
+
+    fn enter_for(&self, phase: git_engine::TransportCheckpointPhase) -> Result<(), Error> {
+        let acquiring = matches!(
+            phase,
+            git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
+                | git_engine::TransportCheckpointPhase::PushBeforeUpload
+        );
+        let mut held = self.held.borrow_mut();
+        if acquiring && held.is_none() {
+            let guard = self.gate.acquire(Arc::clone(&self.admission))?;
+            *held = Some(guard.enter_publication()?);
+        }
+        Ok(())
+    }
+
+    fn checkpoint(&self) -> Result<(), Error> {
+        match self.held.borrow().as_ref() {
+            Some(held) => held.checkpoint(),
+            None => Ok(()),
+        }
+    }
+
+    fn finish(self) -> Result<(), Error> {
+        match self.held.into_inner() {
+            Some(held) => held.release(),
+            None => Ok(()),
+        }
+    }
 }
 
 fn dispatch_transport(
@@ -213,7 +256,7 @@ fn dispatch_transport(
                 &submodule_path,
                 None,
                 credentials,
-                || authority(git_engine::TransportCheckpointPhase::BeforeDispatch),
+                authority,
             )
             .map(TransportResult::UpdateSubmodule)
         }
@@ -261,20 +304,22 @@ fn dispatch_transport(
                 }
             };
             let result = if abort_conflicts {
-                git_engine::pull_branch_aborting_conflicts(
+                git_engine::pull_branch_aborting_conflicts_with_checkpoint(
                     path,
                     &request,
                     credentials,
                     &cancelled,
+                    authority,
                     environment,
                     crate::repository_settings::policy_at(path)?,
                 )
             } else {
-                git_engine::pull_branch(
+                git_engine::pull_branch_with_checkpoint(
                     path,
                     &request,
                     credentials,
                     &cancelled,
+                    authority,
                     environment,
                     crate::repository_settings::policy_at(path)?,
                 )

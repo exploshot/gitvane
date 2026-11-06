@@ -351,6 +351,42 @@ fn unfinished_or_malformed_author_run_never_exposes_an_artifact() {
     assert_eq!(git.head_reads.get(), 1);
 }
 
+#[test]
+fn idle_author_without_result_reports_changed_or_missing_worktree() {
+    let git = FakeGit::new();
+    let mut run = record(format!("author:{BASE}:Review"), RunState::Idle);
+    run.run.disposition = WorktreeDisposition::Active;
+    git.head_unavailable.set(true);
+    assert_eq!(
+        author_artifact(REPOSITORY, &run, &git).expect("idle author without a committed head"),
+        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeChanged }
+    );
+    assert_eq!(git.head_reads.get(), 1);
+    run.run.worktree_path = None;
+    assert_eq!(
+        author_artifact(REPOSITORY, &run, &git).expect("idle author without a worktree path"),
+        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeMissing }
+    );
+    assert_eq!(git.head_reads.get(), 1);
+}
+
+#[test]
+fn idle_author_with_delivery_exposes_new_and_revised_committed_heads() {
+    let git = FakeGit::new();
+    let mut run = record(format!("author:{BASE}:Review"), RunState::Idle);
+    run.run.disposition = WorktreeDisposition::Active;
+    let artifact = author_artifact(REPOSITORY, &run, &git).expect("idle new author artifact");
+    assert!(matches!(artifact, AuthorArtifact::New { base_oid, head_oid, .. }
+        if base_oid == BASE && head_oid == NEXT_REVISION));
+    assert_eq!(git.head_base.borrow().as_deref(), Some(BASE));
+    run.task_ref = format!("local-pr:{ID}:{REVISION}:{HEAD}");
+    let artifact = author_artifact(REPOSITORY, &run, &git).expect("idle revised author artifact");
+    assert!(matches!(artifact, AuthorArtifact::Revision { id, expected_revision_oid, head_oid }
+        if id == ID && expected_revision_oid == REVISION && head_oid == NEXT_REVISION));
+    assert_eq!(git.head_base.borrow().as_deref(), Some(HEAD));
+    assert_eq!(git.head_reads.get(), 2);
+}
+
 fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
     let blob = repository.blob(content.as_bytes()).expect("blob");
     let mut builder = repository.treebuilder(None).expect("tree builder");

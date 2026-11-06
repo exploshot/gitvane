@@ -486,6 +486,10 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
         .write_all(b"dirty")
         .expect("dirty scratch");
     scratch.reset_environment().expect("restore fallback reset");
+    let reset = fs::metadata(scratch.scratch_path()).expect("reset allocation");
+    assert_eq!(reset.len(), PREALLOCATED_SCRATCH_BYTES);
+    assert!(reset.blocks() * STAT_BLOCK_BYTES >= PREALLOCATED_SCRATCH_BYTES);
+    assert_eq!(fs::read(scratch.scratch_path()).expect("reset contents"), zeroes);
     fs::OpenOptions::new()
         .write(true)
         .open(scratch.scratch_path())

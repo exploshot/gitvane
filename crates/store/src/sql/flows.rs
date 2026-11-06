@@ -386,19 +386,19 @@ pub fn record_flow_simulation(
 
 impl SqlStore {
     pub async fn list_flows(&self) -> Result<Vec<FlowSummary>> {
-        self.call(list_flows).await
+        self.read(list_flows).await
     }
 
     pub async fn get_flow(&self, id: String) -> Result<FlowRecord> {
-        self.call(move |connection| get_flow(connection, &id)).await
+        self.read(move |connection| get_flow(connection, &id)).await
     }
 
     pub async fn create_flow(&self, definition: FlowDefinition) -> Result<FlowRecord> {
-        self.call(move |connection| create_flow(connection, &definition)).await
+        self.write(move |connection| create_flow(connection, &definition)).await
     }
 
     pub async fn save_flow_draft(&self, definition: FlowDefinition) -> Result<FlowRecord> {
-        self.call(move |connection| save_flow_draft(connection, &definition)).await
+        self.write(move |connection| save_flow_draft(connection, &definition)).await
     }
 
     pub async fn save_flow_version(
@@ -406,11 +406,11 @@ impl SqlStore {
         id: String,
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowVersion> {
-        self.call(move |connection| save_flow_version(connection, &id, validate)).await
+        self.write(move |connection| save_flow_version(connection, &id, validate)).await
     }
 
     pub async fn set_flow_archived(&self, id: String, archived: bool) -> Result<FlowSummary> {
-        self.call(move |connection| set_flow_archived(connection, &id, archived)).await
+        self.write(move |connection| set_flow_archived(connection, &id, archived)).await
     }
 
     pub async fn record_flow_simulation(
@@ -418,6 +418,6 @@ impl SqlStore {
         id: String,
         simulation: FlowSimulation,
     ) -> Result<FlowSimulation> {
-        self.call(move |connection| record_flow_simulation(connection, &id, &simulation)).await
+        self.write(move |connection| record_flow_simulation(connection, &id, &simulation)).await
     }
 }

@@ -2,11 +2,11 @@ import { ref } from 'vue'
 
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_BUSY_CODE, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { commands } from '@/types/generated/bindings'
 import type { LinkedProviderRepository, MappedProviderRepository } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode, isNonFailureOperation, retryTransientRead } from '@/utils/ipcError'
-import { isCredentialPending, isTransientBusy } from '@/utils/transientErrors'
+import { isCredentialBusy, isCredentialPending, isTransientBusy } from '@/utils/transientErrors'
 
 export const PROVIDER_REPOSITORY_REVALIDATION_TTL_MS = 60_000
 
@@ -120,12 +120,16 @@ export function revalidateProviderMapping(
         ? { kind: 'resolved', mapped: result.data }
         : isCredentialPending(result.error)
           ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
+        : isCredentialBusy(result.error)
+          ? { kind: 'unavailable', scope: 'provider', message: CREDENTIAL_STORE_COPY.busy, code: CREDENTIAL_STORE_BUSY_CODE }
         : classifyProviderRepositoryError(result.error) === 'unavailable'
           ? { kind: 'notLinked', reason: 'unavailable' }
           : { kind: 'unavailable', scope: 'provider', message: result.error.message, code: result.error.code }
     } catch (reason: unknown) {
       value = isCredentialPending(reason)
         ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
+        : isCredentialBusy(reason)
+        ? { kind: 'unavailable', scope: 'provider', message: CREDENTIAL_STORE_COPY.busy, code: CREDENTIAL_STORE_BUSY_CODE }
         : classifyProviderRepositoryError(reason) === 'unavailable'
         ? { kind: 'notLinked', reason: 'unavailable' }
         : { kind: 'unavailable', scope: 'provider', message: errorMessage(reason, REPOSITORY_PULL_REQUESTS_PANEL_COPY.unavailableHeading), code: ipcErrorCode(reason) }

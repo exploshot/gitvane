@@ -529,7 +529,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
                 status,
                 head_oid: "b".repeat(40),
                 structurally_resolved_paths: Vec::new(),
-                cleanup: shared_types::MergeCleanup::default()
+                cleanup: shared_types::MergeCleanup::default(),
+                discard_backup: None
             },
             ["cleanup", "headOid", "status", "structurallyResolvedPaths"]
         );

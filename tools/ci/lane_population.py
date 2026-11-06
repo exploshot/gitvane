@@ -141,6 +141,7 @@ SERIAL_BUDGET_TESTS = {
         'jira_peer_rotation_after_timed_out_read_is_observed_without_sync',
     ),
     'providers/providers_integration': (
+        'credential_store::keyring_call_slower_than_the_deadline_is_slow_not_a_prompt',
         'credential_store::retry_replaces_a_timed_out_pending_call',
     ),
     'providers-remote/clone_progress': (

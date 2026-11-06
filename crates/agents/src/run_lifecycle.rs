@@ -1169,8 +1169,10 @@ impl AgentRunner for DirectProcessRunner {
                 })
                 .await
                 .map_err(|_| crate::os_sandbox::unavailable())??;
-                launch.profile =
-                    Arc::new(launch.profile.as_ref().clone().with_os_sandbox(worktree));
+                let denied_paths = crate::os_sandbox::profile_lock_sidecars(store.database_path());
+                launch.profile = Arc::new(
+                    launch.profile.as_ref().clone().with_os_sandbox(worktree, denied_paths),
+                );
             }
             let input = serde_json::to_string(&context.input).map_err(|_| {
                 run_error(AgentRunError::InvalidRequest {

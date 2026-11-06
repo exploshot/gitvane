@@ -40,13 +40,46 @@ pub fn available() -> bool {
     std::fs::metadata(SANDBOX_PROGRAM).is_ok_and(|metadata| metadata.is_file())
 }
 
-pub fn command(worktree: &Path, executable: &Path, arguments: &[OsString]) -> Result<Command> {
+pub fn profile_lock_sidecars(database_path: &Path) -> Vec<PathBuf> {
+    [store::WRITER_LOCK_SUFFIX, store::PEER_PRESENCE_LOCK_SUFFIX]
+        .iter()
+        .map(|suffix| store::sidecar_path(database_path, suffix))
+        .collect()
+}
+
+fn resolve_denied_path(path: &Path) -> Result<PathBuf> {
+    if !path.is_absolute() {
+        return Err(unavailable());
+    }
+    let parent = path.parent().ok_or_else(unavailable)?;
+    let name = path.file_name().ok_or_else(unavailable)?;
+    let parent = std::fs::canonicalize(parent).map_err(|_| unavailable())?;
+    Ok(parent.join(name))
+}
+
+#[cfg(target_os = "linux")]
+fn refuse_denied_inside_worktree(worktree: &Path, denied: &[PathBuf]) -> Result<()> {
+    if denied.iter().any(|path| path.starts_with(worktree)) {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
+pub fn command(
+    worktree: &Path,
+    executable: &Path,
+    arguments: &[OsString],
+    denied_paths: &[PathBuf],
+) -> Result<Command> {
     let canonical = std::fs::canonicalize(worktree).map_err(|_| unavailable())?;
     if canonical != worktree || !canonical.is_dir() || !executable.is_absolute() {
         return Err(unavailable());
     }
+    let denied =
+        denied_paths.iter().map(|path| resolve_denied_path(path)).collect::<Result<Vec<_>>>()?;
     #[cfg(target_os = "linux")]
     if linux::available() {
+        refuse_denied_inside_worktree(worktree, &denied)?;
         let policy = linux::Policy::new(worktree, executable)?;
         let mut command = Command::new(executable);
         command.args(arguments).env("HOME", worktree).env("TMPDIR", worktree);
@@ -55,7 +88,7 @@ pub fn command(worktree: &Path, executable: &Path, arguments: &[OsString]) -> Re
         }
         return Ok(command);
     }
-    let (program, arguments) = launcher(worktree, executable, arguments)?;
+    let (program, arguments) = launcher(worktree, executable, arguments, &denied)?;
     let mut command = Command::new(program);
     command.args(arguments);
     #[cfg(target_os = "macos")]
@@ -67,6 +100,7 @@ fn launcher(
     worktree: &Path,
     executable: &Path,
     arguments: &[OsString],
+    denied: &[PathBuf],
 ) -> Result<(PathBuf, Vec<OsString>)> {
     if !available() || !worktree.is_absolute() || !executable.is_absolute() {
         return Err(unavailable());
@@ -93,6 +127,13 @@ fn launcher(
         profile.push(')');
         profile.push_str(&format!("(deny file-read* (subpath \"{}\"))", scheme_string(ssh)));
         profile.push_str(&format!("(allow file-write* (subpath \"{}\"))", scheme_string(worktree)));
+        for path in denied {
+            let path = path.to_str().ok_or_else(unavailable)?;
+            if path.chars().any(char::is_control) {
+                return Err(unavailable());
+            }
+            profile.push_str(&format!("(deny file* (literal \"{}\"))", scheme_string(path)));
+        }
         let mut wrapped =
             vec![OsString::from("-p"), OsString::from(profile), executable.as_os_str().to_owned()];
         wrapped.extend_from_slice(arguments);
@@ -100,6 +141,7 @@ fn launcher(
     }
     #[cfg(target_os = "linux")]
     {
+        refuse_denied_inside_worktree(worktree, denied)?;
         let mut wrapped: Vec<OsString> = vec![
             "--die-with-parent".into(),
             "--unshare-all".into(),
@@ -150,6 +192,6 @@ fn scheme_string(value: &str) -> String {
 
 pub fn probe(worktree: &Path) -> Result<()> {
     let executable = Path::new("/usr/bin/true");
-    let status = command(worktree, executable, &[])?.status().map_err(|_| unavailable())?;
+    let status = command(worktree, executable, &[], &[])?.status().map_err(|_| unavailable())?;
     if status.success() { Ok(()) } else { Err(unavailable()) }
 }

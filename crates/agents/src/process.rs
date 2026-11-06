@@ -1089,6 +1089,7 @@ pub struct WorkerProcessProfile {
     environment: Vec<(OsString, OsString)>,
     working_directory: Option<Arc<File>>,
     os_sandbox_worktree: Option<PathBuf>,
+    os_sandbox_denied_paths: Vec<PathBuf>,
 }
 impl WorkerProcessProfile {
     pub fn executable(&self) -> &Path {
@@ -1127,6 +1128,7 @@ impl WorkerProcessProfile {
             environment,
             working_directory: None,
             os_sandbox_worktree: None,
+            os_sandbox_denied_paths: Vec::new(),
         })
     }
 
@@ -1135,8 +1137,9 @@ impl WorkerProcessProfile {
         self
     }
 
-    pub fn with_os_sandbox(mut self, worktree: PathBuf) -> Self {
+    pub fn with_os_sandbox(mut self, worktree: PathBuf, denied_paths: Vec<PathBuf>) -> Self {
         self.os_sandbox_worktree = Some(worktree);
+        self.os_sandbox_denied_paths = denied_paths;
         self
     }
 }
@@ -1848,8 +1851,13 @@ fn spawn(
         {
             return Err(WorkerError::Operation(crate::os_sandbox::unavailable()));
         }
-        crate::os_sandbox::command(worktree, &profile.executable, &profile.arguments)
-            .map_err(WorkerError::Operation)?
+        crate::os_sandbox::command(
+            worktree,
+            &profile.executable,
+            &profile.arguments,
+            &profile.os_sandbox_denied_paths,
+        )
+        .map_err(WorkerError::Operation)?
     } else {
         let mut command = Command::new(&profile.executable);
         command.args(&profile.arguments);

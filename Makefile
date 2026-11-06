@@ -632,6 +632,7 @@ BUILD_TAURI_TARGET = $(if $(filter undefined,$(TAURI_TARGET_ORIGIN)),$(TAURI_HOS
 TAURI_TARGET ?= $(TAURI_LINUX_AARCH64_TARGET)
 TAURI_QA_MCP ?= false
 export TAURI_TARGET TAURI_QA_MCP
+BUILD_DAEMON_TARGET = $(if $(filter command line environment,$(firstword $(origin DAEMON_TARGET))),$(DAEMON_TARGET),$(if $(filter $(TAURI_MACOS_EXPERIMENTAL_TARGET),$(BUILD_TAURI_TARGET)),$(DAEMON_TARGET_MACOS),$(if $(filter $(TAURI_LINUX_X86_64_TARGET),$(BUILD_TAURI_TARGET)),$(DAEMON_TARGET_X86_64),$(if $(filter $(TAURI_LINUX_AARCH64_TARGET),$(BUILD_TAURI_TARGET)),$(DAEMON_TARGET_AARCH64),))))
 BUILD_TAURI_GOAL = $(if $(filter 1,$(words $(BUILD_TAURI_TARGET))),$(if $(filter $(TAURI_MACOS_EXPERIMENTAL_TARGET),$(BUILD_TAURI_TARGET)),_tauri-macos-experimental-build,$(if $(filter $(TAURI_LINUX_TARGETS),$(BUILD_TAURI_TARGET)),_tauri-build,)),)
 .PHONY: build
 build:
@@ -646,6 +647,7 @@ build:
 		else \
 			$(TAURI_MACOS_SCRIPT); \
 		fi
+	@$(MAKE) --no-print-directory build-daemon DAEMON_TARGET="$(BUILD_DAEMON_TARGET)" DAEMON_HOST_ARCH="$(CLI_HOST_ARCH)"
 
 .PHONY: tauri-build
 tauri-build:

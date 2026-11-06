@@ -142,7 +142,7 @@ export const PR_DASHBOARD_COPY = {
   updated: (time: string) => `Updated ${time}`,
   fresh: (relative: string) => `Synced ${relative}`,
   stale: (relative: string, reason: string) => `Stale since ${relative} (${reason})`,
-  staleUnknown: (reason: string) => `Stale: ${reason}`,
+  staleUnknown: (repository: string, reason: string) => `Stale: ${repository} (${reason})`,
   truncated: 'Only the most recently cached pull requests are shown.',
   loadMore: 'Load more',
   draft: 'Draft',

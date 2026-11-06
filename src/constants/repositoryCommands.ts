@@ -79,6 +79,17 @@ export const REPOSITORY_COMMAND_COPY = {
   cancelPull: 'Cancel pull', cancellingPull: 'Cancellation requested. Integration already started may finish.',
 } as const
 
+export const REPOSITORY_COMPLETION_COPY = {
+  fetched: (remote: string, detail: string) => `Fetched ${remote}: ${detail}`,
+  pushed: (branch: string, remote: string, detail: string | null) =>
+    detail === null ? `Pushed ${branch} to ${remote}` : `Pushed ${branch} to ${remote}: ${detail}`,
+  noChanges: 'no changes',
+  updatedRefs: (count: number) => pluralize(count, 'updated reference'),
+  ahead: (count: number) => `${count} ahead`,
+  behind: (count: number) => `${count} behind`,
+  deltaSeparator: ', ',
+} as const
+
 export const PULL_STATUS_COPY = {
   upToDate: 'Already up to date.', fastForwarded: 'Pulled with a fast-forward.',
   merged: 'Pulled and merged upstream changes.', rebased: 'Pulled and rebased local commits.', paused: 'Pull stopped at conflicts.',

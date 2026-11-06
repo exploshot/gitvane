@@ -51,7 +51,6 @@
 #define BUNDLE_REFUSAL_FRAME "BND1"
 #define BUNDLE_REFUSAL_BYTES (sizeof(BUNDLE_REFUSAL_FRAME) - 1 + BUNDLE_LENGTH_BYTES + MOUNT_SHA256_BYTES)
 #define BUNDLE_COPY_BYTES 65536
-#define MAX_STAGED_CONFLICT_BUNDLE_BYTES (65ULL * 1024ULL * 1024ULL * 1024ULL)
 #define REQUEST_MAGIC "GVT1"
 #define CLI_REQUEST_MAGIC "GVT2"
 #define BUNDLE_REQUEST_MAGIC "GVT3"
@@ -837,7 +836,6 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
         task->bundle_expected_bytes =
             ((uint64_t)number32(bytes + CLI_HEADER_BYTES) << 32)
             | number32(bytes + CLI_HEADER_BYTES + sizeof(uint32_t));
-        if (task->bundle_expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES) { return -1; }
         memcpy(task->bundle_expected_sha256,
             bytes + CLI_HEADER_BYTES + BUNDLE_LENGTH_BYTES,
             MOUNT_SHA256_BYTES);
@@ -1331,7 +1329,10 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
         if (read_bytes == 0) { break; }
         mount_sha256_update(&hash, buffer, (size_t)read_bytes);
         *actual_bytes += (uint64_t)read_bytes;
-        if (*actual_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES) { continue; }
+        if (posix_fadvise(file, 0, 0, POSIX_FADV_DONTNEED) != 0) {
+            close(file); close(snapshot); return -1;
+        }
+        if (*actual_bytes > task->bundle_expected_bytes) { continue; }
         size_t offset = 0;
         while (offset < (size_t)read_bytes) {
             ssize_t written = write(snapshot, buffer + offset, (size_t)read_bytes - offset);
@@ -1339,13 +1340,16 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
             if (written <= 0) { close(file); close(snapshot); return -1; }
             offset += (size_t)written;
         }
+        if (fdatasync(snapshot) != 0
+            || posix_fadvise(snapshot, 0, 0, POSIX_FADV_DONTNEED) != 0) {
+            close(file); close(snapshot); return -1;
+        }
     }
     if (close(file) != 0) {
         close(snapshot); return -1;
     }
     mount_sha256_finish(&hash, actual_sha256);
-    if (*actual_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES
-        || task->bundle_expected_bytes != *actual_bytes
+    if (task->bundle_expected_bytes != *actual_bytes
         || memcmp(task->bundle_expected_sha256, actual_sha256,
             MOUNT_SHA256_BYTES) != 0) {
         close(snapshot); return STAGED_BUNDLE_MISMATCH;
@@ -2413,6 +2417,10 @@ static uint64_t ack_timeout_ms(const struct task *task)
     if (task->bundle_present) {
         uint64_t seconds = task->bundle_expected_bytes / BUNDLE_SNAPSHOT_BYTES_PER_SECOND
             + (task->bundle_expected_bytes % BUNDLE_SNAPSHOT_BYTES_PER_SECOND != 0);
+        if (timeout >= task->runtime_ms
+            || seconds > (task->runtime_ms - timeout) / MILLISECONDS_PER_SECOND) {
+            return task->runtime_ms;
+        }
         timeout += seconds * MILLISECONDS_PER_SECOND;
     }
     return task->runtime_ms < timeout ? task->runtime_ms : timeout;
@@ -2491,6 +2499,25 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (!task->agent_overlay) { close(channel); }
         close(input_channel);
         close(input[1]); close(standard[0]); close(error[0]);
+        struct rlimit process_limit = {
+            .rlim_cur = task->max_processes, .rlim_max = task->max_processes
+        };
+        char membership[TASK_CGROUP_PATH_BYTES];
+        int membership_length = snprintf(membership, sizeof(membership),
+            "%s/cgroup.procs", cgroup);
+        int member = membership_length > 0
+            && (size_t)membership_length < sizeof(membership)
+            ? open(membership, O_WRONLY | O_CLOEXEC) : -1;
+        char pid_text[32];
+        int pid_length = snprintf(pid_text, sizeof(pid_text), "%ld", (long)getpid());
+        int joined = member >= 0 && pid_length > 0
+            && (size_t)pid_length < sizeof(pid_text)
+            && write(member, pid_text, (size_t)pid_length) == pid_length;
+        if (member >= 0) { close(member); }
+        if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0) {
+            dprintf(diagnostic, "gitvane-service: task process setup errno %d\n", errno);
+            _exit(126);
+        }
         const char *bundle_path = NULL;
         int bundle_file = !task->agent_overlay ? STAGED_BUNDLE_MISSING
             : conflict_bundle_path(task, &bundle_path) != 0 ? STAGED_BUNDLE_OPEN_FAILED
@@ -2529,25 +2556,6 @@ static int execute(int channel, const struct task *task, int input_channel)
                     ack_started_ms + ack_timeout_ms(task));
                 close(channel);
             }
-            _exit(126);
-        }
-        struct rlimit process_limit = {
-            .rlim_cur = task->max_processes, .rlim_max = task->max_processes
-        };
-        char membership[TASK_CGROUP_PATH_BYTES];
-        int membership_length = snprintf(membership, sizeof(membership),
-            "%s/cgroup.procs", cgroup);
-        int member = membership_length > 0
-            && (size_t)membership_length < sizeof(membership)
-            ? open(membership, O_WRONLY | O_CLOEXEC) : -1;
-        char pid_text[32];
-        int pid_length = snprintf(pid_text, sizeof(pid_text), "%ld", (long)getpid());
-        int joined = member >= 0 && pid_length > 0
-            && (size_t)pid_length < sizeof(pid_text)
-            && write(member, pid_text, (size_t)pid_length) == pid_length;
-        if (member >= 0) { close(member); }
-        if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0) {
-            dprintf(diagnostic, "gitvane-service: task process setup errno %d\n", errno);
             _exit(126);
         }
         if (task->preview && prepare_preview_workspace() != 0) { _exit(126); }

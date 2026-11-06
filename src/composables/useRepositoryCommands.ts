@@ -16,6 +16,7 @@ import { commands } from '@/api/ipcCommands'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
 import { ephemeralJobId, issueJobId } from '@/utils/jobId'
 import { isFetchOutcome } from '@/composables/fetchOutcome'
+import { fetchCompletionText, pushCompletionText } from '@/composables/repositoryCompletionText'
 import { FULL_OID_PATTERN } from '@/constants/oid'
 
 const FETCH_JOB_PREFIX = 'fetch:'
@@ -66,7 +67,7 @@ export function useRepositoryCommands() {
 
   function clearFeedback(): void { error.value = null; errorCode.value = null; notice.value = null; pullOutcome.value = null }
 
-  async function execute(action: (path: string, current: () => boolean) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
+  async function execute(action: (path: string, current: () => boolean) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void, completionText: () => string = () => copy.completed): Promise<boolean> {
     if (busy.value) return false
     const scope = repository.activeTabId
     const original = repository.resolveTab(scope)
@@ -123,7 +124,7 @@ export function useRepositoryCommands() {
       })
       const revision = repository.refreshRevision
       const completion = await repository.completeCommand(scope, path, revision, releaseLock,
-        () => epoch === requestEpoch && current() !== null, pullOutcome.value === null)
+        () => epoch === requestEpoch && current() !== null, pullOutcome.value === null ? completionText : null)
       releaseLock()
       if (epoch !== requestEpoch || current() === null || completion === REPOSITORY_COMMAND_COMPLETION.abandoned) return false
       if (completion === REPOSITORY_COMMAND_COMPLETION.refreshFailed) {
@@ -131,7 +132,7 @@ export function useRepositoryCommands() {
         return true
       }
       messages.dismissKey(REPOSITORY_COMMAND_MESSAGE_IDENTITY.refreshFailed(path))
-      notice.value = copy.completed
+      notice.value = completionText()
       return true
     } catch (reason: unknown) {
       if (epoch === requestEpoch && !isJobSuperseded(reason)) {
@@ -195,14 +196,16 @@ export function useRepositoryCommands() {
     const requestEpoch = epoch
     const repoPath = repository.repoPath
     fetchOutcome.value = null
+    let fetched: FetchOutcome | null = null
     const job = await ephemeralJobId(FETCH_JOB_PREFIX, [repoPath, remoteName, prune, downloadTags])
     return execute(path => repository.fetchRepositoryRemote(path, remoteName, prune, downloadTags, job,
       { available: () => repository.repoPath === path && !busy.value,
         run: () => { void fetch(remoteName, prune, downloadTags) } }), data => {
       if (!isFetchOutcome(data, remoteName)) return false
+      fetched = data
       if (requestEpoch === epoch) fetchOutcome.value = data
       return true
-    }).then(success => {
+    }, undefined, () => fetched === null ? copy.completed : fetchCompletionText(fetched, repository.currentBranch)).then(success => {
       if (success && repoPath !== null) usePullRequestDashboardStore().onRemoteTransport(repoPath, remote.sanitizedUrl)
       return success
     })
@@ -215,17 +218,19 @@ export function useRepositoryCommands() {
     const repoPath = repository.repoPath
     pushOutcome.value = null
     pushWarnings.value = []
+    let pushed: PushOutcome | null = null
     const job = await ephemeralJobId(PUSH_JOB_PREFIX, [repoPath, remoteName, branchName])
     return execute((path, current) => repository.pushRepositoryBranch(path, remoteName, branchName, job, current,
       { available: () => repository.repoPath === path && !busy.value, run: () => { void push(remoteName) } }), data => {
       const warnings = pushWarningMessages(data)
       if (!isPushOutcome(data, remoteName, branchName) || warnings === null) return false
+      pushed = data
       if (requestEpoch === epoch) {
         pushOutcome.value = data
         pushWarnings.value = warnings
       }
       return true
-    }).then(success => {
+    }, undefined, () => pushed === null ? copy.completed : pushCompletionText(pushed, repository.currentBranch)).then(success => {
       if (success && repoPath !== null) usePullRequestDashboardStore().onRemoteTransport(repoPath, remote.sanitizedUrl)
       return success
     })

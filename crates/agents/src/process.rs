@@ -911,8 +911,10 @@ fn contained_events(
             SessionEvent::EgressAllowed { .. } => {}
         }
     })();
-    output.finish()?;
-    result
+    let finished = output.finish();
+    let outcome = result?;
+    finished?;
+    Ok(outcome)
 }
 
 #[derive(Default)]

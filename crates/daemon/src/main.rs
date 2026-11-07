@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
-use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_bus::{BusReconcileReport, BusService};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
@@ -58,6 +58,7 @@ const APP_DATA_MODE_BITS: u32 = 0o7777;
 const FAILED: &str = "GitVane daemon refused startup or shutdown";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const BUS_RECONCILER_UNAVAILABLE: &str = "agent bus cross-process reconciler unavailable";
+const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
@@ -444,7 +445,9 @@ async fn reconcile_peer_commits(host: &AgentRunHost) -> Result<()> {
         reason: RunHostUnavailableReason::InitializationFailed,
     })?;
     let (_stop, stopped) = tokio::sync::watch::channel(false);
-    bus.run_cross_process_reconciler(stopped).await
+    let report: BusReconcileReport =
+        Arc::new(|error: &Error| eprintln!("{BUS_RECONCILE_RETRYING}: {error}"));
+    bus.run_cross_process_reconciler(stopped, &report).await
 }
 
 async fn initialize_agent_runs(

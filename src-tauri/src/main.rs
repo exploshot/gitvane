@@ -118,6 +118,7 @@ const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
 const ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 const BUS_RETENTION_ALREADY_MANAGED: &str = "agent bus retention task is already managed";
 const BUS_RECONCILER_ALREADY_MANAGED: &str = "agent bus reconciler task is already managed";
+const BUS_RECONCILE_EVENT_UNAVAILABLE: &str = "agent bus reconcile failure could not reach the UI";
 const AGENT_HISTORY_RETENTION_ALREADY_MANAGED: &str =
     "agent history retention task is already managed";
 const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already managed";
@@ -631,9 +632,22 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         ))),
         BUS_RETENTION_ALREADY_MANAGED,
     )?;
+    let reconcile_app = app.handle().clone();
+    let bus_reconcile_report: workspace_runtime::agent_bus::BusReconcileReport =
+        Arc::new(move |error: &shared_errors::Error| {
+            if let Err(emit_error) = reconcile_app.emit(
+                workspace_runtime::agent_bus::AGENT_BUS_RECONCILE_FAILED_EVENT,
+                error.to_string(),
+            ) {
+                eprintln!("{BUS_RECONCILE_EVENT_UNAVAILABLE}: {error}: {emit_error}");
+            }
+        });
     let bus_reconciler_task = tauri::async_runtime::spawn(async move {
-        if let Err(error) = bus_reconciler.run_cross_process_reconciler(reconciler_stopped).await {
-            eprintln!("agent bus cross-process reconciler unavailable: {error}");
+        if let Err(error) = bus_reconciler
+            .run_cross_process_reconciler(reconciler_stopped, &bus_reconcile_report)
+            .await
+        {
+            bus_reconcile_report(&error);
         }
     });
     manage_once(

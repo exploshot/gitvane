@@ -1358,12 +1358,20 @@ impl GuiBusStore {
         self.store.profile_changes.status()
     }
 
-    pub fn activate_profile_changes(&self) -> Result<()> {
-        self.store.profile_changes.activate()
+    pub fn activate_profile_changes(&self) {
+        self.store.profile_changes.activate();
     }
 
-    pub fn deactivate_profile_changes(&self) -> Result<()> {
-        self.store.profile_changes.deactivate()
+    pub fn deactivate_profile_changes(&self) {
+        self.store.profile_changes.deactivate();
+    }
+
+    pub fn ensure_profile_changes(&self) {
+        self.store.profile_changes.ensure_running();
+    }
+
+    pub fn profile_changes_open(&self) -> Result<bool> {
+        self.store.profile_changes.is_open()
     }
 
     pub async fn gui_receipt_states(&self, human_id: String) -> Result<Vec<StoredBusReceiptState>> {
@@ -1804,6 +1812,20 @@ impl SqlStore {
 
     pub fn profile_changes(&self) -> watch::Receiver<u64> {
         self.profile_changes.changes()
+    }
+
+    pub fn profile_change_status(&self) -> watch::Receiver<Result<()>> {
+        self.profile_changes.status()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_profile_change_polls_for_test(&self, count: u32) {
+        self.profile_changes.fail_next_polls_for_test(count);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn profile_change_polls_for_test(&self) -> watch::Receiver<u64> {
+        self.profile_changes.polls_for_test()
     }
 
     pub(crate) fn notify_bus_receipt_changes(&self) -> Result<()> {

@@ -457,20 +457,35 @@ pub async fn serve(
     );
     let mut receipts = PreviewReceipts::default();
     let conflict_host = OnceCell::new();
-    while let Some(frame) = read_frame(&mut input)? {
-        let response = match frame {
-            Ok(bytes) => {
-                process(&bytes, global, &tools, &mut receipts, &conflict_host, host_network_allowed)
+    let served = async {
+        while let Some(frame) = read_frame(&mut input)? {
+            let response = match frame {
+                Ok(bytes) => {
+                    process(
+                        &bytes,
+                        global,
+                        &tools,
+                        &mut receipts,
+                        &conflict_host,
+                        host_network_allowed,
+                    )
                     .await?
+                }
+                Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
+                Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
+            };
+            if let Some(response) = response {
+                write_frame(&mut output, &response)?;
             }
-            Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
-            Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
-        };
-        if let Some(response) = response {
-            write_frame(&mut output, &response)?;
         }
+        Ok::<(), Error>(())
     }
-    Ok(())
+    .await;
+    let stopped = match conflict_host.into_inner() {
+        Some(host) => host.shutdown().await,
+        None => Ok(()),
+    };
+    served.and(stopped)
 }
 
 fn tools(

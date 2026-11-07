@@ -38,6 +38,10 @@ pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 pub const BUS_MAX_ID_BYTES: usize = 256;
 pub const OVERLAP_GENERATION_CHANGED_EVENT: &str = "worktree-overlap-generation-changed";
+pub const AGENT_BUS_RECONCILE_FAILED_EVENT: &str = "agent-bus-reconcile-failed";
+pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
+pub const BUS_RECONCILE_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(8);
+const BUS_RECONCILE_RETRY_GROWTH: u32 = 2;
 const BUS_ID_BYTES: usize = 16;
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INITIAL_REVISION: u64 = 0;
@@ -59,6 +63,8 @@ struct SubscriptionSignal {
     recipient: String,
     stop: watch::Sender<bool>,
 }
+
+pub type BusReconcileReport = Arc<dyn Fn(&Error) + Send + Sync>;
 
 pub struct BusReconciler {
     stop: watch::Sender<bool>,
@@ -107,6 +113,8 @@ pub struct BusService {
     pending_delivery_read_failure: Arc<AtomicBool>,
     #[cfg(feature = "test-support")]
     subscription_finish_failure: Arc<AtomicBool>,
+    #[cfg(feature = "test-support")]
+    reconciled_profile_revision: watch::Sender<u64>,
 }
 
 impl BusService {
@@ -137,6 +145,8 @@ impl BusService {
             pending_delivery_read_failure: Arc::new(AtomicBool::new(false)),
             #[cfg(feature = "test-support")]
             subscription_finish_failure: Arc::new(AtomicBool::new(false)),
+            #[cfg(feature = "test-support")]
+            reconciled_profile_revision: watch::channel(INITIAL_REVISION).0,
         }
     }
 
@@ -149,6 +159,19 @@ impl BusService {
     pub fn fail_next_subscription_finish_for_test(&self) {
         self.subscription_finish_failure.store(true, Ordering::Release);
     }
+
+    #[cfg(feature = "test-support")]
+    pub fn reconciled_profile_revisions_for_test(&self) -> watch::Receiver<u64> {
+        self.reconciled_profile_revision.subscribe()
+    }
+
+    #[cfg(feature = "test-support")]
+    fn record_reconciled(&self, revision: u64) {
+        self.reconciled_profile_revision.send_replace(revision);
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    fn record_reconciled(&self, _revision: u64) {}
 
     pub async fn register_gui_human(&self) -> Result<BusPrincipalId> {
         let id = BusPrincipalId(self.store.register_gui_human().await?);
@@ -622,23 +645,39 @@ impl BusService {
     pub async fn run_cross_process_reconciler(
         &self,
         mut stopped: watch::Receiver<bool>,
+        report: &BusReconcileReport,
     ) -> Result<()> {
         let mut changes = self.store.profile_changes();
         let mut status = self.store.profile_change_status();
         let mut observed = HashMap::new();
+        let mut revive = BUS_RECONCILE_RETRY_INITIAL_BACKOFF;
         changes.mark_changed();
+        status.mark_changed();
         loop {
             if *stopped.borrow() {
                 return Ok(());
             }
-            status.borrow_and_update().clone()?;
+            let watcher_failed = status.borrow().is_err();
             tokio::select! {
                 changed = changes.changed() => {
                     changed.map_err(|_| storage_error())?;
-                    self.reconcile_peer_commits(&mut observed).await?;
+                    let revision = *changes.borrow_and_update();
+                    if !self.reconcile_until_settled(&mut observed, &mut stopped, report).await? {
+                        return Ok(());
+                    }
+                    self.record_reconciled(revision);
                 }
                 changed = status.changed() => {
                     changed.map_err(|_| storage_error())?;
+                    let current = status.borrow_and_update().clone();
+                    match current {
+                        Ok(()) => revive = BUS_RECONCILE_RETRY_INITIAL_BACKOFF,
+                        Err(error) => report(&error),
+                    }
+                }
+                () = tokio::time::sleep(revive), if watcher_failed => {
+                    self.store.ensure_profile_changes();
+                    revive = next_retry_backoff(revive);
                 }
                 changed = stopped.changed() => {
                     changed.map_err(|_| storage_error())?;
@@ -647,12 +686,48 @@ impl BusService {
         }
     }
 
-    pub fn spawn_cross_process_reconciler(&self) -> Result<BusReconciler> {
+    async fn reconcile_until_settled(
+        &self,
+        observed: &mut HashMap<String, ObservedRecipient>,
+        stopped: &mut watch::Receiver<bool>,
+        report: &BusReconcileReport,
+    ) -> Result<bool> {
+        let mut backoff = BUS_RECONCILE_RETRY_INITIAL_BACKOFF;
+        loop {
+            let Err(error) = self.reconcile_peer_commits(observed).await else {
+                return Ok(true);
+            };
+            if !self.store.profile_changes_open()? {
+                return Err(error);
+            }
+            report(&error);
+            tokio::select! {
+                () = tokio::time::sleep(backoff) => {}
+                changed = stopped.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                }
+            }
+            if *stopped.borrow() {
+                return Ok(false);
+            }
+            backoff = next_retry_backoff(backoff);
+        }
+    }
+
+    pub fn spawn_cross_process_reconciler(
+        &self,
+        report: BusReconcileReport,
+    ) -> Result<BusReconciler> {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| storage_error())?;
         let (stop, stopped) = watch::channel(false);
         let service = self.clone();
-        let task =
-            runtime.spawn(async move { service.run_cross_process_reconciler(stopped).await });
+        let task = runtime.spawn(async move {
+            let finished = service.run_cross_process_reconciler(stopped, &report).await;
+            if let Err(error) = &finished {
+                report(error);
+            }
+            finished
+        });
         Ok(BusReconciler { stop, task: Some(task) })
     }
 
@@ -726,10 +801,8 @@ impl BusService {
         signals
             .subscriptions
             .insert(subscription_id, SubscriptionSignal { recipient: recipient.0.clone(), stop });
-        if first_subscription && let Err(error) = self.store.activate_profile_changes() {
-            signals.subscriptions.remove(&subscription_id);
-            signals.release_recipient(&recipient.0)?;
-            return Err(error);
+        if first_subscription {
+            self.store.activate_profile_changes();
         }
         Ok((BusSubscription { subscription_id, initial_seq: after_seq }, changes, stopped))
     }
@@ -797,7 +870,8 @@ impl BusService {
             .ok_or_else(|| reject(AgentBusRejection::InvalidReference))?;
         subscription.stop.send_replace(true);
         signals.release_recipient(&subscription.recipient)?;
-        self.park_profile_changes_when_idle(&signals)
+        self.park_profile_changes_when_idle(&signals);
+        Ok(())
     }
 
     pub fn finish_subscription(&self, subscription_id: u64) -> Result<()> {
@@ -808,16 +882,15 @@ impl BusService {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if let Some(subscription) = signals.subscriptions.remove(&subscription_id) {
             signals.release_recipient(&subscription.recipient)?;
-            self.park_profile_changes_when_idle(&signals)?;
+            self.park_profile_changes_when_idle(&signals);
         }
         Ok(())
     }
 
-    fn park_profile_changes_when_idle(&self, signals: &BusSignals) -> Result<()> {
+    fn park_profile_changes_when_idle(&self, signals: &BusSignals) {
         if signals.subscriptions.is_empty() {
-            self.store.deactivate_profile_changes()?;
+            self.store.deactivate_profile_changes();
         }
-        Ok(())
     }
 
     fn notify(&self, recipient: &str) -> Result<()> {
@@ -1155,6 +1228,10 @@ fn new_id() -> Result<String> {
 
 fn reject(reason: AgentBusRejection) -> Error {
     Error::AgentBus { reason }
+}
+
+fn next_retry_backoff(backoff: Duration) -> Duration {
+    backoff.saturating_mul(BUS_RECONCILE_RETRY_GROWTH).min(BUS_RECONCILE_RETRY_MAX_BACKOFF)
 }
 
 fn storage_error() -> Error {

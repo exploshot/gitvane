@@ -211,6 +211,7 @@ SERIAL_BUDGET_TESTS = {
         'non_cooperative_job_keeps_quarantined_lease_until_thread_finishes',
     ),
     'gitvane-daemon/process': (
+        'bus_receipts::peer_process_receipts_keep_waking_after_transient_watcher_and_reconcile_faults',
         'bus_receipts::peer_process_receipts_wake_the_subscribed_gui_recipient_within_the_bound',
         'bus_receipts::peer_process_repository_writes_never_wake_the_subscribed_gui_recipient',
         'profile_writers::child_processes_commit_every_profile_write_beside_the_daemon_without_busy',

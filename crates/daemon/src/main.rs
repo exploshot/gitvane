@@ -26,7 +26,7 @@ use shared_types::daemon_probe::{
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId};
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -61,8 +61,6 @@ const BUS_RECONCILER_UNAVAILABLE: &str = "agent bus cross-process reconciler una
 const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
-const APP_DATA_DIRECTORY: &str = "gitvane-data";
-const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
 const MICRO_VM_ISOLATION_UNAVAILABLE: &str = "agent run microVM isolation unavailable";
 #[cfg(feature = "test-support")]
@@ -103,16 +101,7 @@ fn runtime_data_directory(config_directory: &Path) -> Result<PathBuf> {
         stage: shared_errors::MicroVmStage::Artifact,
         reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
     })?;
-    let data = parent.join(APP_DATA_DIRECTORY);
-    match std::fs::DirBuilder::new().mode(APP_DATA_MODE).create(&data) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => {
-            return Err(shared_errors::Error::Ipc {
-                detail: format!("{APP_DATA_CREATE_FAILED} {}: {error}", data.display()),
-            });
-        }
-    }
+    let data = parent.join(store::OWNED_REMOTE_DATA_DIRECTORY);
     let metadata = std::fs::symlink_metadata(&data).map_err(|error| shared_errors::Error::Ipc {
         detail: format!("{APP_DATA_METADATA_FAILED} {}: {error}", data.display()),
     })?;
@@ -249,6 +238,7 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
         if owned { Some(owner_channel::OwnerChannel::retain(std::io::stdin())?) } else { None };
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
     let startup = (|| -> owned_runtime::Result<_> {
+        runtime.claim_data()?;
         let credentials = Arc::new(host_transport::prepare()?);
         let workers = worker_catalog::host()?
             .with_contained_backend(worker_backend(&runtime.config.path, owned));
@@ -579,6 +569,7 @@ async fn serve_listener(
     };
     output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
     output.flush().map_err(|error| owned_runtime::io("ready", error))?;
+    runtime.published()?;
     let outcome = loop {
         tokio::select! {
             result = stop.ended() => break result,

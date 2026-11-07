@@ -2005,6 +2005,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
             Ok(IpcErrorCode::RepositoryCheckoutCoordinationBusy)
         }
         "repository_lease_busy" => Ok(IpcErrorCode::Busy),
+        "owned_remote_data_busy" => Ok(IpcErrorCode::Busy),
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "agent_lease_advisory_busy" => Ok(IpcErrorCode::AgentLeaseAdvisoryBusy),

@@ -620,6 +620,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RemoteProtocolVersionMismatch { .. } => RemoteProtocolVersionMismatch,
     shared_errors::Error::RemoteWatchRetriesExhausted { .. } => RemoteProtocol,
     shared_errors::Error::RemoteCleanupLockPoisoned => RemoteProtocol,
+    shared_errors::Error::RemoteReopenGuardPoisoned => RemoteProtocol,
     shared_errors::Error::RemoteClone { .. } => RemoteClone,
     shared_errors::Error::AccountRegistry { .. } => AccountRegistry,
     shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable,

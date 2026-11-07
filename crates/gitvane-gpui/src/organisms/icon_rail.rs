@@ -1,11 +1,10 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
-use crate::atoms::rail_item;
+use crate::atoms::{IconName, rail_item};
 use crate::element_ids::RAIL_DASHBOARD_ID;
 use crate::theme;
 
-const DASHBOARD_GLYPH: &str = "▦";
 const RAIL_PADDING_PX: f32 = 8.0;
 
 pub fn icon_rail() -> Div {
@@ -20,5 +19,5 @@ pub fn icon_rail() -> Div {
         .border_r_1()
         .border_color(rgb(theme::BORDER))
         .bg(rgb(theme::SURFACE))
-        .child(rail_item(RAIL_DASHBOARD_ID, DASHBOARD_GLYPH, true))
+        .child(rail_item(RAIL_DASHBOARD_ID, IconName::House, true))
 }

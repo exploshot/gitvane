@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{ElementId, SharedString, Stateful, div, rgb};
 
-use crate::atoms::{Icon, icon};
+use crate::atoms::{IconName, icon};
 use crate::theme;
 
 pub fn search_field(
@@ -29,6 +29,6 @@ pub fn search_field(
         .border_color(rgb(border))
         .bg(rgb(theme::SURFACE))
         .text_sm()
-        .child(icon(Icon::Search, theme::TEXT_MUTED))
+        .child(icon(IconName::Search, theme::TEXT_MUTED))
         .child(shown)
 }

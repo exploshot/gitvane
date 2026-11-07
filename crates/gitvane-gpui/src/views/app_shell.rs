@@ -21,18 +21,19 @@ impl Render for AppShell {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
+            .flex_col()
             .size_full()
             .bg(rgb(theme::BACKGROUND))
             .text_color(rgb(theme::TEXT))
-            .child(icon_rail())
+            .child(tab_strip())
             .child(
                 div()
                     .flex()
-                    .flex_col()
                     .flex_1()
-                    .child(tab_strip())
-                    .child(div().flex_1().child(self.dashboard.clone()))
-                    .child(self.messages.clone()),
+                    .min_h_0()
+                    .child(icon_rail())
+                    .child(div().flex_1().min_w_0().child(self.dashboard.clone())),
             )
+            .child(self.messages.clone())
     }
 }

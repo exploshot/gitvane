@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 use workspace_runtime::dashboard::AttentionKind;
 
-use crate::atoms::{Icon, muted_text, panel, text_action};
+use crate::atoms::{IconName, muted_text, panel, text_action};
 use crate::copy;
 use crate::element_ids::{
     ATTENTION_FOOTER_ID, ATTENTION_FOOTER_SELECTOR, ATTENTION_PANEL_SELECTOR,
@@ -12,12 +12,12 @@ use crate::molecules::{attention_row, panel_header};
 use crate::organisms::CardActionHandler;
 use crate::theme;
 
-fn glyph_of(kind: AttentionKind) -> Icon {
+fn glyph_of(kind: AttentionKind) -> IconName {
     match kind {
-        AttentionKind::Conflicts => Icon::Conflict,
-        AttentionKind::Changes => Icon::Changes,
-        AttentionKind::Branches => Icon::Branch,
-        AttentionKind::Unavailable => Icon::Unavailable,
+        AttentionKind::Conflicts => IconName::TriangleAlert,
+        AttentionKind::Changes => IconName::File,
+        AttentionKind::Branches => IconName::GitBranch,
+        AttentionKind::Unavailable => IconName::CircleX,
     }
 }
 

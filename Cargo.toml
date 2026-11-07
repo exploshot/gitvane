@@ -58,6 +58,7 @@ git2 = { version = "=0.21.0", features = ["ssh", "https"] }
 gpui = { package = "gpui-pre", version = "=0.3.11", path = "vendor/gpui-pre" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", path = "vendor/gpui-pre-platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 gpui-component = { version = "=0.9.0", path = "vendor/gpui-component" }
+gpui-kit-assets = { version = "=0.9.0", path = "vendor/gpui-kit-assets" }
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "=2.2.2"

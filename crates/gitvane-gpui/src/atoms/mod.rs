@@ -11,7 +11,7 @@ mod tab_pill;
 
 pub use badge::{BadgeTone, badge};
 pub use button::{action_button, text_action};
-pub use icon::{Icon, icon};
+pub use icon::{IconAssets, IconName, icon};
 pub use label::{heading, muted_text, section_title};
 pub use panel::panel;
 pub use pressable::pressable;

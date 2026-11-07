@@ -9,7 +9,10 @@ pub const DANGER: u32 = 0xe5646e;
 pub const SUCCESS: u32 = 0x4fb477;
 
 pub const RAIL_WIDTH_PX: f32 = 56.0;
-pub const TAB_STRIP_HEIGHT_PX: f32 = 36.0;
+pub const TITLEBAR_HEIGHT_PX: f32 = 52.0;
+pub const TITLEBAR_INSET_PX: f32 = if cfg!(target_os = "macos") { 72.0 } else { 12.0 };
+pub const TRAFFIC_LIGHT_X_PX: f32 = 10.0;
+pub const TRAFFIC_LIGHT_Y_PX: f32 = 24.0;
 pub const PANEL_BACKGROUND: u32 = 0x12141b;
 pub const PANEL_BORDER: u32 = 0x1a1e27;
 pub const TEXT_SECONDARY: u32 = 0x98a1b1;

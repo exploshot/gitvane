@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, MouseDownEvent, SharedString, Window, deferred, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
-use crate::atoms::{Icon, action_button, icon, muted_text, status_dot};
+use crate::atoms::{IconName, action_button, icon, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::{
     repository_action_id, repository_action_selector, repository_card_selector, repository_menu_id,
@@ -131,7 +131,7 @@ fn overflow_menu(
             .rounded_md()
             .cursor_pointer()
             .on_click(move |event, window, cx| toggle_menu(event, window, cx))
-            .child(icon(Icon::More, theme::TEXT_SECONDARY)),
+            .child(icon(IconName::Ellipsis, theme::TEXT_SECONDARY)),
     );
     div()
         .relative()
@@ -145,9 +145,7 @@ pub fn repository_row(
     row: &RowView,
     reopening: bool,
     menu_open: bool,
-    remove: CardActionHandler,
-    toggle_menu: CardActionHandler,
-    dismiss_menu: DismissHandler,
+    handlers: RepositoryRowHandlers,
 ) -> Div {
     let selector = repository_card_selector(&row.path);
     let RepositoryRowHandlers { primary, remove, toggle_menu, dismiss_menu } = handlers;
@@ -177,7 +175,7 @@ pub fn repository_row(
         .py(px(theme::ROW_PADDING_Y_PX))
         .border_t_1()
         .border_color(rgb(theme::PANEL_BORDER))
-        .child(icon(Icon::Folder, theme::TEXT_SECONDARY))
+        .child(icon(IconName::Folder, theme::TEXT_SECONDARY))
         .child(status_dot(status_color(row.status)))
         .child(
             div()

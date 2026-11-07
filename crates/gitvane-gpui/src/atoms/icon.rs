@@ -1,29 +1,13 @@
 use gpui::prelude::*;
-use gpui::{Div, div, rgb};
+use gpui::{Svg, px, rgb, svg};
+pub use gpui_kit_assets::IconName;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Icon {
-    Search,
-    Folder,
-    Conflict,
-    Changes,
-    Branch,
-    Unavailable,
-    More,
-}
+const ICON_SIZE_PX: f32 = 14.0;
 
-fn glyph(icon: Icon) -> &'static str {
-    match icon {
-        Icon::Search => "⌕",
-        Icon::Folder => "▤",
-        Icon::Conflict => "⚠",
-        Icon::Changes => "✎",
-        Icon::Branch => "⑂",
-        Icon::Unavailable => "⊘",
-        Icon::More => "⋯",
-    }
-}
+gpui_kit_assets::icon_assets!(pub IconAssets, [
+    CircleX, Ellipsis, File, Folder, GitBranch, House, Search, TriangleAlert,
+]);
 
-pub fn icon(icon: Icon, color: u32) -> Div {
-    div().flex_none().text_sm().text_color(rgb(color)).child(glyph(icon))
+pub fn icon(name: IconName, color: u32) -> Svg {
+    svg().path(name.path()).flex_none().size(px(ICON_SIZE_PX)).text_color(rgb(color))
 }

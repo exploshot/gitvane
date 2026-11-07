@@ -2,14 +2,18 @@ use std::fmt::Display;
 use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::DashboardRuntime;
+use gitvane_gpui::theme::{TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size,
+};
 use gpui_platform::application;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
@@ -82,7 +86,7 @@ fn main() {
     let runtime = DashboardRuntime::from_session(handle, session);
     runtime.activate();
     let lifecycle = runtime.clone();
-    application().run(move |cx: &mut App| {
+    application().with_assets(IconAssets).run(move |cx: &mut App| {
         let quitting = Arc::clone(&remote);
         cx.on_app_quit(move |_| {
             let shutdown = quitting.shutdown();
@@ -98,7 +102,8 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some(WINDOW_TITLE.into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(TRAFFIC_LIGHT_X_PX), px(TRAFFIC_LIGHT_Y_PX))),
             }),
             ..Default::default()
         };

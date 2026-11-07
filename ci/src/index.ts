@@ -3,7 +3,7 @@ import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe
 import { guestImage } from './guest_image.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -206,6 +206,9 @@ const DAEMON_ARTIFACT_TEST = 'daemon_artifact'
 const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
+const APP_PACKAGE = 'ngg'
+const APP_GENERATE_TYPES_FEATURE = `${APP_PACKAGE}/generate-types`
+const PRODUCTION_PACKAGES = [APP_PACKAGE, CLI_PACKAGE, DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
@@ -1525,6 +1528,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
+  private async productionCheck(source: Directory, runId: string, cargoJobs: number): Promise<string> {
+    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId)
+      .withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...PRODUCTION_PACKAGES.flatMap(name => ['-p', name]), '--features', APP_GENERATE_TYPES_FEATURE])
+      .stdout()
+  }
+
   @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory): Promise<string> {
     await this.fetchCargoRegistry(source)
@@ -1535,8 +1544,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const capacity = await this.engineCapacity(source, runId)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
-      : VERIFY_LANE_NAMES.slice(0, 1)
-    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'> = macosSdk === undefined
+      : FAST_VERIFY_LANE_NAMES
+    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | 'macosClippy'> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, 'macosClippy']
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
@@ -1623,10 +1632,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const macosClippyRunner = macosSdk === undefined
       ? undefined
       : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs)
+    const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)
     const lanes = laneNames.map(name => ({ name, run: async () => {
       const started = Date.now()
       try {
-        const runner = name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
+        const runner = name === PRODUCTION_CHECK_LANE ? productionCheckRunner : name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
         if (runner === undefined) throw new Error('macOS Clippy requires a macOS SDK')
         const output = await runner()
         return `${laneTiming(name, started)}\n${output}`

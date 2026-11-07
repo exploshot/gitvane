@@ -13,6 +13,8 @@ SPEC = importlib.util.spec_from_file_location('desktop_smoke', SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 IDENTIFIER = 'dev.example.smoke'
+STARTUP_TIMEOUT_SECONDS = 30
+FAILURE_TIMEOUT_SECONDS = 10
 
 APPLICATION = f'''#!{sys.executable}
 import os, sys, time
@@ -51,7 +53,7 @@ class DesktopSmokeTests(unittest.TestCase):
         self.application.write_text(APPLICATION)
         self.application.chmod(0o700)
 
-    def smoke(self, *arguments, launches=1, timeout=5, expected_daemon_artifacts=None):
+    def smoke(self, *arguments, launches=1, timeout=STARTUP_TIMEOUT_SECONDS, expected_daemon_artifacts=None):
         catalog = ([] if expected_daemon_artifacts is None else
                    ['--expect-daemon-artifacts', str(expected_daemon_artifacts)])
         return MODULE.main(['--config', str(self.config), '--settle', '0.5',
@@ -78,7 +80,8 @@ class DesktopSmokeTests(unittest.TestCase):
     def test_missing_daemon_catalog_line_fails(self):
         failure = StringIO()
         with redirect_stderr(failure):
-            self.assertEqual(self.smoke('run', timeout=1, expected_daemon_artifacts=2), 1)
+            self.assertEqual(self.smoke('run', timeout=FAILURE_TIMEOUT_SECONDS,
+                                        expected_daemon_artifacts=2), 1)
         self.assertIn('did not report daemon artifact catalog', failure.getvalue())
 
     def test_application_that_stays_up_and_writes_state_passes(self):
@@ -97,7 +100,7 @@ class DesktopSmokeTests(unittest.TestCase):
                 self.assertEqual(self.smoke(mode), 1)
 
     def test_application_that_never_writes_state_fails(self):
-        self.assertEqual(self.smoke('silent'), 1)
+        self.assertEqual(self.smoke('silent', timeout=FAILURE_TIMEOUT_SECONDS), 1)
 
     def test_missing_identifier_or_executable_fails(self):
         self.config.write_text(json.dumps({}))

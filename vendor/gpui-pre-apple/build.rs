@@ -2,8 +2,13 @@
 #![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
 
 fn main() {
-    let target_os = std::env::var("CARGO_CFG_TARGET_OS")
-        .expect("Cargo sets CARGO_CFG_TARGET_OS for build scripts");
+    let target_os = match std::env::var("CARGO_CFG_TARGET_OS") {
+        Ok(value) => value,
+        Err(error) => {
+            println!("cargo::error=CARGO_CFG_TARGET_OS unavailable: {error}");
+            std::process::exit(1);
+        }
+    };
     if matches!(target_os.as_str(), "macos" | "ios") {
         apple_build::run();
     }
@@ -137,10 +142,20 @@ mod apple_build {
         // Build scripts run on the host, so the target platform must come from
         // Cargo's environment rather than `cfg!`. The target environment, not the
         // target name, identifies simulators: `x86_64-apple-ios` has no `-sim` suffix.
-        let target_os = env::var("CARGO_CFG_TARGET_OS")
-            .expect("Cargo sets CARGO_CFG_TARGET_OS for build scripts");
-        let target_env = env::var("CARGO_CFG_TARGET_ENV")
-            .expect("Cargo sets CARGO_CFG_TARGET_ENV for build scripts");
+        let target_os = match env::var("CARGO_CFG_TARGET_OS") {
+            Ok(value) => value,
+            Err(error) => {
+                println!("cargo::error=CARGO_CFG_TARGET_OS unavailable: {error}");
+                process::exit(1);
+            }
+        };
+        let target_env = match env::var("CARGO_CFG_TARGET_ENV") {
+            Ok(value) => value,
+            Err(error) => {
+                println!("cargo::error=CARGO_CFG_TARGET_ENV unavailable: {error}");
+                process::exit(1);
+            }
+        };
         let (sdk, minimum_version_argument) = match (target_os.as_str(), target_env.as_str()) {
             ("macos", _) => ("macosx", "-mmacosx-version-min=12.0"),
             ("ios", "sim") => ("iphonesimulator", "-mios-simulator-version-min=15.0"),

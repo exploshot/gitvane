@@ -1056,6 +1056,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             staged_path_outcomes: vec![StagedPathOutcome {
                 path: "/tmp/recovered".into(),
                 status: StagedPathStatus::Completed,
+                reason: None,
             }],
         },
         [
@@ -1086,10 +1087,12 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         StagedPathOutcome,
         StagedPathOutcome {
             path: "/tmp/attention".into(),
-            status: StagedPathStatus::RequiresAttention
+            status: StagedPathStatus::RequiresAttention,
+            reason: Some(StagedPathReason::StagedTreeDepth),
         },
-        ["path", "status"]
+        ["path", "reason", "status"]
     );
+    check!(StagedPathReason, StagedPathReason::StagedTreeDepth, []);
     check!(StagedPathStatus, StagedPathStatus::Completed, []);
     check!(
         ConflictEditorHunk,

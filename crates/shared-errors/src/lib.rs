@@ -74,6 +74,12 @@ pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StagedDeletionCause {
+    StagedTreeDepth,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobCancellationCause {
     RequestedByUser,
     SupersededByNewerRequest,
@@ -871,7 +877,11 @@ pub enum Error {
     WorktreeRemoveSymlink { worktree_path: String },
 
     #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
-    WorktreeStagedDeletionFailed { staging_path: PathBuf, detail: String },
+    WorktreeStagedDeletionFailed {
+        staging_path: PathBuf,
+        detail: String,
+        cause: StagedDeletionCause,
+    },
 
     #[error("branch '{branch_name}' is already checked out in worktree '{worktree_path}'")]
     WorktreeBranchCheckedOut { branch_name: String, worktree_path: String },

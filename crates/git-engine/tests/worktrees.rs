@@ -231,11 +231,7 @@ const STAGED_TREE_DEPTH_DETAIL_TEXT: &str = "staged tree reaches the maximum dep
 #[cfg(unix)]
 const MERGE_CLEANUP_WORDING: &str = "merge cleanup";
 #[cfg(unix)]
-const STAGED_DELETION_ERROR_CODE: &str = "worktree_staged_deletion_failed";
-#[cfg(unix)]
-const MINIMUM_DEPTH_ATTENTION_POPULATION: usize = 1;
-#[cfg(unix)]
-const EXPECTED_DEPTH_ATTENTION_COUNT: usize = 1;
+const EXPECTED_DEPTH_CAPPED_COUNT: usize = 1;
 #[cfg(unix)]
 const TEST_QUARANTINE_RECORD_FILE: &str = "quarantine-record";
 #[cfg(unix)]
@@ -960,6 +956,7 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
         vec![git_engine::StagedPathOutcome {
             path: root.to_str().unwrap().to_owned(),
             status: git_engine::StagedPathStatus::Completed,
+            reason: None,
         }]
     );
     assert!(result.unrecovered_staged_paths.is_empty());
@@ -981,6 +978,7 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
         vec![git_engine::StagedPathOutcome {
             path: root.to_str().unwrap().to_owned(),
             status: git_engine::StagedPathStatus::Completed,
+            reason: None,
         }]
     );
 }
@@ -1056,6 +1054,7 @@ fn prune_reports_exhausted_legacy_root_removal() {
         vec![git_engine::StagedPathOutcome {
             path: root.to_str().unwrap().to_owned(),
             status: git_engine::StagedPathStatus::RequiresAttention,
+            reason: None,
         }]
     );
 }
@@ -1097,6 +1096,7 @@ fn prune_reports_only_owned_children_of_a_legacy_staging_root() {
         vec![git_engine::StagedPathOutcome {
             path: owned.to_str().unwrap().to_owned(),
             status: git_engine::StagedPathStatus::RequiresAttention,
+            reason: None,
         }]
     );
 }
@@ -6221,29 +6221,17 @@ fn assert_depth_capped_entry_needs_attention(
     result: &git_engine::WorktreePruneResult,
     removal: &RecordedRemoval,
 ) {
-    let attention = result
-        .cleanup_recovery
-        .iter()
-        .filter(|outcome| outcome.status == git_engine::StagedPathStatus::RequiresAttention)
-        .collect::<Vec<_>>();
-    assert!(attention.len() >= MINIMUM_DEPTH_ATTENTION_POPULATION, "{result:?}");
-    assert_eq!(attention.len(), EXPECTED_DEPTH_ATTENTION_COUNT, "{result:?}");
-    let outcome = attention[0];
-    assert_eq!(outcome.error_code.as_deref(), Some(STAGED_DELETION_ERROR_CODE));
-    let detail = outcome.detail.as_deref().expect("depth refusal must carry a detail");
-    assert!(detail.contains(STAGED_TREE_DEPTH_DETAIL_TEXT), "{detail}");
-    assert!(!detail.contains(MERGE_CLEANUP_WORDING), "{detail}");
-    assert!(
-        Path::new(&outcome.path).starts_with(removal.staging.parent().expect("staging parent")),
-        "{outcome:?}"
-    );
+    assert!(result.cleanup_recovery.is_empty(), "{result:?}");
     let marker = removal.marker.to_string_lossy().into_owned();
+    let capped = result
+        .staged_path_outcomes
+        .iter()
+        .filter(|staged| staged.reason == Some(git_engine::StagedPathReason::StagedTreeDepth))
+        .collect::<Vec<_>>();
+    assert_eq!(capped.len(), EXPECTED_DEPTH_CAPPED_COUNT, "{result:?}");
+    assert_eq!(capped[0].path, marker, "{result:?}");
+    assert_eq!(capped[0].status, git_engine::StagedPathStatus::RequiresAttention, "{result:?}");
     assert!(result.unrecovered_staged_paths.contains(&marker), "{result:?}");
-    assert!(
-        result.staged_path_outcomes.iter().any(|staged| staged.path == marker
-            && staged.status == git_engine::StagedPathStatus::RequiresAttention),
-        "{result:?}"
-    );
     assert!(result.recovered_staged_paths.is_empty(), "{result:?}");
 }
 
@@ -6292,9 +6280,10 @@ fn remove_worktree_refuses_a_staged_tree_at_the_depth_cap_naming_the_depth() {
         panic!("a tree at the depth cap must be refused");
     };
 
-    let Error::WorktreeStagedDeletionFailed { staging_path, detail } = &error else {
+    let Error::WorktreeStagedDeletionFailed { staging_path, detail, cause } = &error else {
         panic!("expected a staged deletion refusal, got {error:?}");
     };
+    assert_eq!(*cause, shared_errors::StagedDeletionCause::StagedTreeDepth);
     assert!(detail.contains(STAGED_TREE_DEPTH_DETAIL_TEXT), "{detail}");
     assert!(!detail.contains(MERGE_CLEANUP_WORDING), "{detail}");
     assert!(staging_path.starts_with(checkout.parent().expect("checkout parent")), "{error:?}");

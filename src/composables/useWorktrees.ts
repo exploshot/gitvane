@@ -205,7 +205,9 @@ export function isWorktreePruneResult(value: unknown): value is WorktreePruneRes
   if (!paths.every(path => typeof path === 'string' && path.trim().length > 0)) return false
   if (!value.stagedPathOutcomes.every(outcome => isRecord(outcome)
     && typeof outcome.path === 'string' && outcome.path.trim().length > 0
-    && (outcome.status === 'completed' || outcome.status === 'requiresAttention'))) return false
+    && (outcome.status === 'completed' || outcome.status === 'requiresAttention')
+    && (outcome.reason === undefined
+      || typeof outcome.reason === 'string' && Object.hasOwn(WORKTREE_COPY.stagedPathReasons, outcome.reason)))) return false
   const outcomes = new Map(value.stagedPathOutcomes.map(outcome => [outcome.path, outcome.status]))
   return outcomes.size === value.stagedPathOutcomes.length
     && value.unrecoveredStagedPaths.every(path => outcomes.get(path) === 'requiresAttention')
@@ -216,7 +218,8 @@ export function worktreePruneAttention(result: WorktreePruneResult): IpcError | 
   const cleanup = worktreeCleanupAttention(result.cleanupRecovery)
   const paths = result.stagedPathOutcomes
     .filter(outcome => outcome.status === 'requiresAttention')
-    .map(outcome => visibleRecoveryText(outcome.path))
+    .map(outcome => WORKTREE_COPY.stagedPathAttention(visibleRecoveryText(outcome.path),
+      outcome.reason === undefined ? null : WORKTREE_COPY.stagedPathReasons[outcome.reason]))
   if (paths.length === 0) return cleanup
   return {
     code: 'worktree_prune_requires_attention',

@@ -880,6 +880,15 @@ pub struct MergeCleanupRecoveryOutcome {
 pub struct StagedPathOutcome {
     pub path: String,
     pub status: StagedPathStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub reason: Option<StagedPathReason>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StagedPathReason {
+    StagedTreeDepth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

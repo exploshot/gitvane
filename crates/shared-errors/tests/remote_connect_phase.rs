@@ -241,3 +241,37 @@ fn tunnel_and_preparation_failures_keep_their_own_phases() {
     assert_eq!(tunnel.phase(), RemoteConnectPhase::Tunnel);
     assert_eq!(preparation.phase(), RemoteConnectPhase::Preparation);
 }
+
+#[test]
+fn staging_failure_display_renders_its_own_phase_field() {
+    let wrapped = RemoteConnectError::ResourceStagingFailed {
+        host: HOST.to_owned(),
+        phase: RemoteConnectPhase::Tunnel,
+        source: std::sync::Arc::new(RemoteConnectError::Cancelled),
+    };
+    assert_ne!(RemoteConnectError::Cancelled.phase(), RemoteConnectPhase::Tunnel);
+    assert_eq!(
+        wrapped.to_string(),
+        format!(
+            "resource staging on {HOST} failed in the tunnel phase: {}",
+            RemoteConnectError::Cancelled
+        )
+    );
+}
+
+#[test]
+fn cancellation_is_recognised_through_every_wrapper() {
+    let cancelled = || Box::new(RemoteConnectError::Cancelled);
+    let wrapped = [
+        RemoteConnectError::Cancelled,
+        RemoteConnectError::StagingCleanup { path: STAGING_PATH.to_owned(), source: cancelled() },
+        RemoteConnectError::CleanupFailed {
+            primary: cancelled(),
+            cleanup: Box::new(RemoteConnectError::LauncherExited),
+        },
+        RemoteConnectError::Cancelled.diagnosed(diagnostics()),
+    ];
+    assert_eq!(wrapped.len(), 4);
+    assert!(wrapped.iter().all(RemoteConnectError::is_cancelled));
+    assert!(!RemoteConnectError::LauncherExited.is_cancelled());
+}

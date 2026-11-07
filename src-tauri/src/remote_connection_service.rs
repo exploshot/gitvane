@@ -725,10 +725,11 @@ impl RemoteConnectionService {
         let PreparedStaging { host, config, intent, destination, registration } = prepared;
         let stager = Arc::clone(&self.0.stager);
         let progress = Arc::clone(&registration);
-        let sink: ResourceStagingSink = Arc::new(move |event| {
-            if let ResourceStagingEvent::Progress(files) = event {
-                progress.report(files);
-            }
+        let sink: ResourceStagingSink = Arc::new(move |event| match event {
+            ResourceStagingEvent::Progress(files) => progress.report(files),
+            ResourceStagingEvent::Completed(_)
+            | ResourceStagingEvent::Failed { .. }
+            | ResourceStagingEvent::Cancelled => {}
         });
         let settled_host = host.clone();
         let job = ResourceStagingJob::spawn(&self.0.runtime, host, sink, move |observer| {

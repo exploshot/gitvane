@@ -29,6 +29,9 @@ export const BACKGROUND_TASK_JOB_POLL_MS = 40
 export const BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS = 4
 export const BACKGROUND_TASK_JOB_FAILED_CODE = 'job_failed'
 export const BACKGROUND_TASK_JOB_NOT_FOUND_CODE = 'job_not_found'
+export const BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS: Partial<Record<BackgroundTaskKind, number>> = {
+  'remote-resource-staging': 25,
+}
 export const BACKGROUND_TASK_UNSCHEDULED_PHASE = 'running' as const
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
 export const BACKGROUND_TASK_DEADLINE_MS = 240 * MILLISECONDS_PER_SECOND
@@ -121,6 +124,7 @@ export const BACKGROUND_TASK_COPY = {
   dismiss: 'Dismiss',
   unknownFailure: 'The background task failed.',
   deadlineExceeded: (label: string) => `${label} made no progress in time. Retry it.`,
+  jobLost: (label: string) => `${label} stopped reporting progress before it finished. Retry it.`,
   deadlineCancelled: (label: string) => `${label} made no progress in time and cancellation was requested. Retry it.`,
   credentialDeadlineExceeded: 'The keychain approval request timed out. Approve the keychain prompt and retry.',
   cancelTask: (label: string) => `Cancel ${label}`,

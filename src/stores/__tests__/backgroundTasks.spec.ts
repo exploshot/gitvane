@@ -2,7 +2,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_EXPIRY_CANCEL_REASON, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_EXPIRY_CANCEL_REASON, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS } from '@/constants/backgroundTasks'
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -1337,5 +1339,55 @@ describe('background task deadlines', () => {
 
     expect(tasks.tasks).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(1)
+  })
+
+  it('settles a remote staging row as failed once after a bounded job_not_found streak', async () => {
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    const limit = BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS['remote-resource-staging']
+    if (limit === undefined) throw new Error('remote-resource-staging has no not-found streak limit')
+    expect(limit).toBeGreaterThan(1)
+    getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: BACKGROUND_TASK_JOB_NOT_FOUND_CODE, message: 'Job is not registered',
+    } })
+    const id = tasks.begin({ phase: 'running', kind: 'remote-resource-staging', job: REMOTE_STAGING_JOB_FIXTURE,
+      subject: REMOTE_CONNECT_COPY.stagingResources, identityKey: 'fixture-host' })
+    tasks.submitted(id, REMOTE_STAGING_JOB_FIXTURE, () => undefined)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * (limit - 1))
+    expect(getJobProgress).toHaveBeenCalledTimes(limit - 1)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.kind).toBe('remote-resource-staging')
+    expect(messages.items).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ kind: 'remote-resource-staging',
+      message: BACKGROUND_TASK_COPY.jobLost(REMOTE_CONNECT_COPY.stagingResources) })
+    expect(messages.items).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * limit)
+    expect(getJobProgress).toHaveBeenCalledTimes(limit)
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+  })
+
+  it('keeps tolerating job_not_found for a guest-layer row', async () => {
+    const tasks = useBackgroundTasksStore()
+    const limit = BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS['remote-resource-staging']
+    if (limit === undefined) throw new Error('remote-resource-staging has no not-found streak limit')
+    expect(BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS['guest-layer']).toBeUndefined()
+    const job = { queryKey: 'guest-layer-not-found', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: BACKGROUND_TASK_JOB_NOT_FOUND_CODE, message: 'Job is not registered',
+    } })
+    const id = tasks.begin({ phase: 'running', kind: 'guest-layer', job })
+    tasks.submitted(id, job, () => undefined)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * limit * 2)
+    expect(getJobProgress).toHaveBeenCalledTimes(limit * 2)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
   })
 })

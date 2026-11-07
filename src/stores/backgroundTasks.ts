@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { isCredentialPending, isRetryableTransient, isSchedulerSaturated } from '@/utils/transientErrors'
-import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_EXPIRY_CANCEL_REASON, BACKGROUND_TASK_UNBOUNDED_KINDS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_EXPIRY_CANCEL_REASON, BACKGROUND_TASK_UNBOUNDED_KINDS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -293,6 +293,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const busyRetryTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const busyRetries = new Map<BackgroundTaskId, () => void>()
   const busyPolls = new Map<BackgroundTaskId, { attempts: number; nextAt: number }>()
+  const notFoundStreaks = new Map<BackgroundTaskId, number>()
   const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
   const trackedOwners = new Set<BackgroundTaskId>()
   const failedRows = new Set<BackgroundTaskId>()
@@ -332,6 +333,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     busyRetryTimers.delete(id)
     busyRetries.delete(id)
     busyPolls.delete(id)
+    notFoundStreaks.delete(id)
     for (const [owner, value] of owners) {
       if (value.rowId === id) {
         owners.delete(owner)
@@ -376,7 +378,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         if ((current.kind === 'diff' || current.kind === 'review-file-diff'
           || current.kind === 'component-progress' || current.kind === 'guest-layer'
           || current.kind === 'remote-resource-staging')
-          && result.error.code === BACKGROUND_TASK_JOB_NOT_FOUND_CODE) return
+          && result.error.code === BACKGROUND_TASK_JOB_NOT_FOUND_CODE) {
+          if (notFoundTolerated(current)) return
+          failJobPoll(id, sequence, job,
+            { message: BACKGROUND_TASK_COPY.jobLost(BACKGROUND_TASK_COPY.label(current.kind, current.subject)) },
+            BACKGROUND_TASK_JOB_NOT_FOUND_CODE)
+          return
+        }
         failJobPoll(id, sequence, job, result.error, result.error.code)
         return
       }
@@ -421,6 +429,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         return
       }
       busyPolls.delete(id)
+      notFoundStreaks.delete(id)
       current.appliedPollSequence = sequence
       if (result.data.phase.kind === 'succeeded') {
         if ([...trackedOwners].some(owner => owners.get(owner)?.rowId === current.id)) {
@@ -462,6 +471,14 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task === undefined || !jobTimers.has(id) || sequence <= task.appliedPollSequence
       || task.job?.queryKey !== job.queryKey || task.job?.sequence !== job.sequence) return undefined
     return task
+  }
+
+  function notFoundTolerated(task: BackgroundTask): boolean {
+    const limit = BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS[task.kind]
+    if (limit === undefined) return true
+    const streak = (notFoundStreaks.get(task.id) ?? 0) + 1
+    notFoundStreaks.set(task.id, streak)
+    return streak < limit
   }
 
   function failJobPoll(id: BackgroundTaskId, sequence: number, job: JobId, reason: unknown, code?: string): void {

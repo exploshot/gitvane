@@ -165,3 +165,28 @@ async fn a_failing_stage_emits_one_failed_terminal_event_with_host_and_phase() {
         ]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_stage_emits_one_cancelled_terminal_event_and_never_failed() {
+    let (sink, recorded) = recording_sink();
+    let job = ResourceStagingJob::spawn(
+        &Handle::current(),
+        HOST.to_owned(),
+        sink,
+        |observer| async move {
+            observer(StagedFiles { staged: 1, total: TOTAL_FILES });
+            Err(RemoteConnectError::Cancelled)
+        },
+    );
+    job.wait().await.unwrap_err();
+
+    let events = recorded.lock().unwrap().clone();
+    assert_eq!(
+        events,
+        vec![
+            ResourceStagingEvent::Progress(StagedFiles { staged: 1, total: TOTAL_FILES }),
+            ResourceStagingEvent::Cancelled,
+        ]
+    );
+    assert!(!events.iter().any(|event| matches!(event, ResourceStagingEvent::Failed { .. })));
+}

@@ -102,7 +102,7 @@ impl DashboardView {
             primary: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.run_row_action(action, primary_path.clone(), cx)
             })),
-            remove: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            remove: Box::new(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                 this.run_row_action(RecentAction::Remove, remove_path.clone(), cx)
             })),
             toggle_menu: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {

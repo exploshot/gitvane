@@ -1,5 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, MouseDownEvent, SharedString, Window, deferred, div, px, rgb};
+use gpui::{
+    App, ClickEvent, Div, MouseButton, MouseDownEvent, SharedString, Window, deferred, div, px, rgb,
+};
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{IconName, action_button, icon, muted_text, status_dot};
@@ -13,13 +15,13 @@ use crate::molecules::row_cells;
 use crate::theme;
 
 pub type CardActionHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-pub type DismissHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 pub struct RepositoryRowHandlers {
     pub primary: CardActionHandler,
-    pub remove: CardActionHandler,
+    pub remove: MouseDownHandler,
     pub toggle_menu: CardActionHandler,
-    pub dismiss_menu: DismissHandler,
+    pub dismiss_menu: MouseDownHandler,
 }
 
 fn status_color(tone: StatusTone) -> u32 {
@@ -88,7 +90,7 @@ fn primary_button(
     ))
 }
 
-fn menu_item(path: &str, handler: CardActionHandler) -> Div {
+fn menu_item(path: &str, handler: MouseDownHandler) -> Div {
     let selector = repository_action_selector(path, RecentAction::Remove);
     div()
         .debug_selector(move || selector)
@@ -111,7 +113,9 @@ fn menu_item(path: &str, handler: CardActionHandler) -> Div {
                 .text_sm()
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::PANEL_BACKGROUND)))
-                .on_click(move |event, window, cx| handler(event, window, cx))
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    handler(event, window, cx)
+                })
                 .child(copy::REMOVE_RECENT),
         )
 }
@@ -119,9 +123,9 @@ fn menu_item(path: &str, handler: CardActionHandler) -> Div {
 fn overflow_menu(
     row: &RowView,
     menu_open: bool,
-    remove: CardActionHandler,
+    remove: MouseDownHandler,
     toggle_menu: CardActionHandler,
-    dismiss_menu: DismissHandler,
+    dismiss_menu: MouseDownHandler,
 ) -> Div {
     let trigger_selector = repository_menu_selector(&row.path);
     let trigger = div().debug_selector(move || trigger_selector).child(

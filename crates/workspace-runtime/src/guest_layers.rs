@@ -487,7 +487,7 @@ pub async fn fetch_with_pin_and_probe(
         {
             let pin = pinned_artifact(architecture, name)?;
             let staging = staging_off_runtime(data_dir, pin.oci_digest()).await?;
-            let result = async {
+            let result: Result<()> = async {
                 let manifest_bytes = fetcher.fetch(&pin, name, &staging).await?;
                 validate_layer_manifest(
                     layer,

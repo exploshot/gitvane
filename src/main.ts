@@ -8,6 +8,7 @@ import { queryHostPlatform } from '@/api/hostPlatform'
 import { provideHostPlatform } from '@/composables/usePlatform'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
+import { useProfileWriterStore } from '@/stores/profileWriter'
 import { errorMessage } from '@/utils/ipcError'
 import './styles/tailwind.css'
 
@@ -31,5 +32,6 @@ if (isTauri()) void listen<unknown>(LEASE_REINITIALIZED_EVENT, event => {
 async function bootstrap(): Promise<void> {
   provideHostPlatform(app, await queryHostPlatform())
   app.mount('#app')
+  useProfileWriterStore(pinia).start()
 }
 void bootstrap().catch(reportFailure)

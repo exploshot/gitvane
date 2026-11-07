@@ -58,8 +58,11 @@ fn resolve_denied_path(path: &Path) -> Result<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn refuse_denied_inside_worktree(worktree: &Path, denied: &[PathBuf]) -> Result<()> {
-    if denied.iter().any(|path| path.starts_with(worktree)) {
+fn refuse_denied_inside_readable_roots(worktree: &Path, denied: &[PathBuf]) -> Result<()> {
+    let readable = |path: &PathBuf| {
+        path.starts_with(worktree) || LINUX_READ_ROOTS.iter().any(|root| path.starts_with(root))
+    };
+    if denied.iter().any(readable) {
         return Err(unavailable());
     }
     Ok(())
@@ -79,7 +82,7 @@ pub fn command(
         denied_paths.iter().map(|path| resolve_denied_path(path)).collect::<Result<Vec<_>>>()?;
     #[cfg(target_os = "linux")]
     if linux::available() {
-        refuse_denied_inside_worktree(worktree, &denied)?;
+        refuse_denied_inside_readable_roots(worktree, &denied)?;
         let policy = linux::Policy::new(worktree, executable)?;
         let mut command = Command::new(executable);
         command.args(arguments).env("HOME", worktree).env("TMPDIR", worktree);
@@ -141,7 +144,7 @@ fn launcher(
     }
     #[cfg(target_os = "linux")]
     {
-        refuse_denied_inside_worktree(worktree, denied)?;
+        refuse_denied_inside_readable_roots(worktree, denied)?;
         let mut wrapped: Vec<OsString> = vec![
             "--die-with-parent".into(),
             "--unshare-all".into(),

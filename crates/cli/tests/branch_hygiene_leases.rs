@@ -52,6 +52,7 @@ const GUI_PROCESS_TEXT: &str = "GitVane GUI process";
 const NOT_PRIVATE_TEXT: &str = "not private";
 const IN_USE_SKIP: &str = "inUse";
 const BUSY_SKIP: &str = "busy";
+const BASE_SKIP: &str = "base";
 const PAIR_BRANCHES: [&str; 2] = [BRANCHES[0], BRANCHES[1]];
 const FRESH_GRACE_OFF: &str = "0s";
 const DAEMON_SOCKET_NAME: &str = "gitvane.sock";
@@ -400,18 +401,27 @@ fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed
 
     let counts = &reply["result"]["counts"];
     let skipped = reply["result"]["skipped"].as_array().unwrap();
+    let pair_skips: Vec<&Value> = skipped
+        .iter()
+        .filter(|skip| PAIR_BRANCHES.contains(&skip["branchName"].as_str().unwrap()))
+        .collect();
+    let base_skips = skipped.iter().filter(|skip| skip["skipReason"] == BASE_SKIP).count();
     let removed = removed_branches(&reply);
-    let evaluated = removed.len() + skipped.len();
+    let pair_removed: Vec<&str> =
+        removed.iter().map(String::as_str).filter(|name| PAIR_BRANCHES.contains(name)).collect();
+    let evaluated = pair_removed.len() + pair_skips.len();
     assert!(evaluated >= MINIMUM_BRANCH_POPULATION, "{reply}");
     assert_eq!(evaluated, PAIR_BRANCHES.len(), "{reply}");
-    assert_eq!(removed, [PAIR_BRANCHES[idle_index]], "{reply}");
-    assert_eq!(skipped.len(), 1, "{reply}");
-    assert_eq!(skipped[0]["branchName"], PAIR_BRANCHES[leased_index], "{reply}");
-    assert_eq!(skipped[0]["skipReason"], BUSY_SKIP, "{reply}");
-    let reported = Path::new(skipped[0]["worktreePath"].as_str().unwrap());
+    assert_eq!(pair_removed, [PAIR_BRANCHES[idle_index]], "{reply}");
+    assert_eq!(pair_skips.len(), 1, "{reply}");
+    assert_eq!(pair_skips[0]["branchName"], PAIR_BRANCHES[leased_index], "{reply}");
+    assert_eq!(pair_skips[0]["skipReason"], BUSY_SKIP, "{reply}");
+    let reported = Path::new(pair_skips[0]["worktreePath"].as_str().unwrap());
     assert_eq!(reported.canonicalize().unwrap(), leased_path, "{reply}");
-    assert_eq!(counts["removed"], 1, "{reply}");
-    assert_eq!(counts["skipped"], 1, "{reply}");
+    assert_eq!(base_skips, 1, "{reply}");
+    assert_eq!(skipped.len(), pair_skips.len() + base_skips, "{reply}");
+    assert_eq!(counts["removed"], removed.len(), "{reply}");
+    assert_eq!(counts["skipped"], skipped.len(), "{reply}");
     assert_eq!(counts["failed"], 0, "{reply}");
     assert!(reply["result"]["failures"].as_array().unwrap().is_empty(), "{reply}");
     assert_eq!(exit, i32::from(EXIT_BUSY), "{reply}");

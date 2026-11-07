@@ -387,15 +387,7 @@ impl MutationAdmission for LeaseMutationAdmission {
             Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
             Ok(_) => {}
         }
-        let started = Instant::now();
-        loop {
-            match self.acquire_worktree_cleanup(Arc::clone(&admission), path) {
-                Err(Error::RepositoryLeaseBusy) if started.elapsed() < MUTATION_LEASE_WAIT => {
-                    std::thread::sleep(MUTATION_LEASE_RETRY);
-                }
-                outcome => return outcome,
-            }
-        }
+        self.acquire_worktree_cleanup(admission, path)
     }
 
     fn acquire(

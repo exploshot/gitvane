@@ -63,9 +63,10 @@ const CLEANUP_EMPTY: &str = "No branches to clean up\n";
 const CLEANUP_LOGICAL_BYTES: &str = "logical bytes estimated";
 const CLEANUP_MEASUREMENT_FAILED: &str = "Worktree measurement failed";
 const CLEANUP_REPORT_UNAVAILABLE: &str = "Post-cleanup report unavailable";
-const CLEANUP_SUMMARY_REMOVED: &str = "Removed";
-const CLEANUP_SUMMARY_SKIPPED: &str = "skipped";
 const CLEANUP_SUMMARY_FAILED: &str = "failed";
+const BLOCKER_WORKTREE_LOCKED: &str = "worktree locked by an agent";
+const BLOCKER_REPOSITORY_MUTATION_LEASE: &str =
+    "repository mutation lease held by another operation";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -150,14 +151,12 @@ impl HygieneCleanupResult {
         actions: Vec<BranchCleanupAction>,
         cleanup_recovery: Vec<shared_types::MergeCleanupRecoveryOutcome>,
         failures: Vec<CleanupFailure>,
-        busy: Vec<CleanupSkip>,
-        leased_worktrees: &std::collections::HashMap<String, String>,
         worktree_bytes: &std::collections::HashMap<String, u64>,
     ) -> Self {
         let mut result = Self {
             counts: CleanupCounts { removed: 0, skipped: 0, failed: 0 },
             removed: Vec::new(),
-            skipped: busy,
+            skipped: Vec::new(),
             planned: Vec::new(),
             failures,
             measurement_errors: std::collections::HashMap::new(),
@@ -174,19 +173,13 @@ impl HygieneCleanupResult {
                         ) => Some(paths.clone()),
                         _ => None,
                     };
-                    let worktree_path = match &reason {
-                        workspace_runtime::branch_hygiene::BranchCleanupSkipReason::InUse => {
-                            leased_worktrees.get(&branch_name).cloned()
-                        }
-                        _ => None,
-                    };
                     result.skipped.push(CleanupSkip {
                         branch_name,
                         code: reason.code(),
                         reason: reason.to_string(),
                         skip_reason: reason,
                         ignored_paths,
-                        worktree_path,
+                        worktree_path: None,
                         blocker: None,
                     })
                 }
@@ -217,6 +210,22 @@ impl HygieneCleanupResult {
             failed: result.failures.len(),
         };
         result
+    }
+
+    fn with_leased_skips(
+        mut self,
+        leased_worktrees: &std::collections::HashMap<String, String>,
+        busy: Vec<CleanupSkip>,
+    ) -> Self {
+        for skip in &mut self.skipped {
+            if skip.skip_reason == workspace_runtime::branch_hygiene::BranchCleanupSkipReason::InUse
+            {
+                skip.worktree_path = leased_worktrees.get(&skip.branch_name).cloned();
+            }
+        }
+        self.skipped.extend(busy);
+        self.counts.skipped = self.skipped.len();
+        self
     }
 
     fn text(&self) -> String {
@@ -282,7 +291,7 @@ impl HygieneCleanupResult {
             CLEANUP_EMPTY.to_owned()
         } else {
             lines.push(format!(
-                "{CLEANUP_SUMMARY_REMOVED} {}, {CLEANUP_SUMMARY_SKIPPED} {}, {CLEANUP_SUMMARY_FAILED} {}",
+                "{CLEANUP_REMOVED} {}, {CLEANUP_SKIPPED} {}, {CLEANUP_SUMMARY_FAILED} {}",
                 self.counts.removed, self.counts.skipped, self.counts.failed
             ));
             format!("{}\n", lines.join("\n"))
@@ -608,6 +617,25 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
     }
 }
 
+fn lease_blocker(
+    failed: &workspace_runtime::branch_hygiene::BranchCleanupFailure<Failure>,
+) -> Option<String> {
+    match &failed.error {
+        Failure::Local(shared_errors::Error::WorktreeOccupiedByAgent { worktree_path, .. })
+            if failed.worktree_path.as_ref() == Some(worktree_path) =>
+        {
+            Some(failed.error.message())
+        }
+        Failure::Local(shared_errors::Error::RepositoryLeaseBusy) => {
+            Some(BLOCKER_REPOSITORY_MUTATION_LEASE.to_owned())
+        }
+        Failure::Local(shared_errors::Error::WorktreeLockedByAgent { .. }) => {
+            Some(BLOCKER_WORKTREE_LOCKED.to_owned())
+        }
+        _ => None,
+    }
+}
+
 async fn cleanup_branches(
     target: &Target,
     base_ref: String,
@@ -661,13 +689,17 @@ async fn cleanup_branches(
                 .map(|worktree| (entry.branch_name.clone(), worktree.path.clone()))
         })
         .collect::<std::collections::HashMap<_, _>>();
-    let (busy_failures, run_failures): (Vec<_>, Vec<_>) = run
-        .failures
-        .into_iter()
-        .partition(|failed| failed.error.class() == shared_errors::ErrorClass::Busy);
+    let mut busy_failures = Vec::new();
+    let mut run_failures = Vec::new();
+    for failed in run.failures {
+        match lease_blocker(&failed) {
+            Some(blocker) => busy_failures.push((failed, blocker)),
+            None => run_failures.push(failed),
+        }
+    }
     let mut first_busy = None;
     let mut busy = Vec::new();
-    for failed in busy_failures {
+    for (failed, blocker) in busy_failures {
         busy.push(CleanupSkip {
             branch_name: failed.branch_name,
             code: workspace_runtime::branch_hygiene::BranchCleanupSkipReason::Busy.code(),
@@ -675,7 +707,7 @@ async fn cleanup_branches(
             skip_reason: workspace_runtime::branch_hygiene::BranchCleanupSkipReason::Busy,
             ignored_paths: None,
             worktree_path: failed.worktree_path,
-            blocker: Some(failed.error.message()),
+            blocker: Some(blocker),
         });
         if first_busy.is_none() {
             first_busy = Some(failed.error);
@@ -769,10 +801,9 @@ async fn cleanup_branches(
         run.actions,
         run.cleanup_recovery,
         failures,
-        busy,
-        &leased_worktrees,
         &run.worktree_logical_bytes,
-    );
+    )
+    .with_leased_skips(&leased_worktrees, busy);
     result.measurement_errors = preparation.measurement_errors;
     let text = result.text();
     let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;

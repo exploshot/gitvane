@@ -476,8 +476,8 @@ impl From<shared_errors::RemoteConnectPhase> for RemoteConnectFailurePhase {
         }
     }
 }
-pub const MILLIS_PER_SECOND: u64 = 1000;
-fn duration_ms(value: std::time::Duration) -> u64 {
+const MILLIS_PER_SECOND: u64 = 1000;
+pub fn duration_ms(value: std::time::Duration) -> u64 {
     value
         .as_secs()
         .saturating_mul(MILLIS_PER_SECOND)
@@ -551,7 +551,7 @@ impl RemoteConnectFailure {
             Error::InvalidCatalog => (Code::InvalidCatalog, Some(Phase::Catalog)),
             Error::InvalidEvent => (Code::InvalidEvent, None),
             Error::Io { phase, .. } => (Code::IoFailed, Some((*phase).into())),
-            Error::Timeout { phase } => (Code::TimedOut, Some((*phase).into())),
+            Error::Timeout { phase, .. } => (Code::TimedOut, Some((*phase).into())),
             Error::OutputTooLarge { phase } => (Code::OutputTooLarge, Some((*phase).into())),
             Error::Exited { phase, .. } => (Code::ProcessExited, Some((*phase).into())),
             Error::LauncherExited => (Code::ProcessExited, Some(Phase::Launch)),

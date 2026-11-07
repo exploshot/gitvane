@@ -82,7 +82,7 @@ pub enum RemoteConnectError {
     #[error("remote connection {phase} operation {operation} failed: {source}")]
     Io { phase: RemoteConnectPhase, operation: &'static str, source: std::io::Error },
     #[error("remote connection {phase} exceeded its deadline")]
-    Timeout { phase: RemoteConnectPhase },
+    Timeout { phase: RemoteConnectPhase, budget: std::time::Duration },
     #[error("remote connection {phase} output exceeded its byte limit")]
     OutputTooLarge { phase: RemoteConnectPhase },
     #[error("remote connection {phase} process exited with status {code:?}")]
@@ -150,7 +150,7 @@ impl RemoteConnectError {
         match self {
             Self::ResourceStagingFailed { phase, .. }
             | Self::Io { phase, .. }
-            | Self::Timeout { phase }
+            | Self::Timeout { phase, .. }
             | Self::OutputTooLarge { phase }
             | Self::Exited { phase, .. }
             | Self::HostKeyChanged { phase }

@@ -6,6 +6,7 @@ use shared_types::remote_consent::ResourceBundleStatus;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const HOST: &str = "staging.example.test";
 const WAITING_LIMIT: Duration = Duration::from_millis(50);
 
@@ -34,7 +35,10 @@ async fn a_run_started_during_staging_waits_then_sees_the_staged_status() {
 #[tokio::test(start_paused = true)]
 async fn staging_failure_fails_the_run_with_host_and_phase() {
     let job = ResourceStagingJob::spawn(&Handle::current(), HOST.to_owned(), async {
-        Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Capability })
+        Err(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Capability,
+            budget: TIMEOUT_BUDGET,
+        })
     });
     let error = job.wait().await.unwrap_err();
     match &error {

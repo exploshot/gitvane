@@ -7,7 +7,7 @@ import {
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_MESSAGE_PREFIX, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY,
   SSH_CONFIG_PORT,
-  remoteConnectFailureCleanupDetail,
+  remoteConnectFailureDetail,
   remoteConnectFailureDetails, remoteDisconnectMessageKey, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
@@ -430,7 +430,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
           this.failureMessage = message
           const detail = this.connectFailure === null || this.connectFailure.code === 'resourceDirectoryUnavailable'
-            ? null : remoteConnectFailureCleanupDetail(this.connectFailure)
+            ? null : remoteConnectFailureDetail(this.connectFailure)
           this.failureDetail = detail
           if (!captureDraftFailure(this, draft, message, this.connectFailure?.code ?? result.error.code, detail)) {
             const code = this.connectFailure?.code

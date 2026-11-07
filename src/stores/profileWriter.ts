@@ -18,6 +18,7 @@ export const useProfileWriterStore = defineStore('profileWriter', () => {
   const state = ref<ProfileWriterState | null>(null)
   const messages = useMessagesStore()
   let timer: ReturnType<typeof setInterval> | undefined
+  let inFlight: Promise<void> | undefined
 
   function publishTransition(next: ProfileWriterState): void {
     messages.add({
@@ -28,7 +29,12 @@ export const useProfileWriterStore = defineStore('profileWriter', () => {
     })
   }
 
-  async function refresh(): Promise<void> {
+  function refresh(): Promise<void> {
+    inFlight ??= performRefresh().finally(() => { inFlight = undefined })
+    return inFlight
+  }
+
+  async function performRefresh(): Promise<void> {
     try {
       const next = await queryProfileWriterState()
       const previous = state.value

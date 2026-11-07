@@ -60,7 +60,7 @@ impl OwnedRemoteData {
         }
         let exclusive = daemon_entries(&directory)?.is_empty();
         if exclusive {
-            File::from(
+            drop(
                 openat(
                     &directory,
                     LAUNCH_PENDING_FILE,

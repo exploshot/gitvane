@@ -24,6 +24,170 @@ const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const VALID_FENCE: u64 = 1;
 const VALID_EXPIRES_AT_MS: i64 = 1_700_000_000_000;
 
+fn production_credential_markers() -> Vec<String> {
+    let syntax = syn::parse_file(include_str!("../src/agent_tooling.rs")).unwrap();
+    let constants: Vec<_> = syntax
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            syn::Item::Const(item)
+                if matches!(
+                    item.ident.to_string().as_str(),
+                    "CREDENTIAL_MARKERS" | "CREDENTIAL_FLAG_MARKERS"
+                ) =>
+            {
+                Some(item)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(constants.len(), 2);
+    let markers: Vec<_> = constants
+        .into_iter()
+        .flat_map(|item| {
+            let syn::Expr::Reference(reference) = *item.expr else {
+                panic!("credential marker reference");
+            };
+            let syn::Expr::Array(array) = *reference.expr else {
+                panic!("credential marker array");
+            };
+            array.elems.into_iter().map(|element| {
+                let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(value), .. }) = element else {
+                    panic!("credential marker string");
+                };
+                value.value()
+            })
+        })
+        .collect();
+    assert!(markers.len() >= 19);
+    markers
+}
+
+fn assert_credential_prefix_splits(text: &str) -> usize {
+    use shared_types::agent_tooling::{ToolTextCredentialPrefix, tool_text_credential_cut};
+
+    assert!(tool_text_credential_cut(text).is_some(), "credential fixture: {text}");
+    assert!(!text.is_empty());
+    let mut checked_splits = 0;
+    for split in 0..=text.len() {
+        let mut prefix = ToolTextCredentialPrefix::default();
+        prefix.observe(&text.as_bytes()[..split]);
+        assert!(prefix.sensitive(&text.as_bytes()[split..]), "split {split}: {text}");
+        prefix.observe(&text.as_bytes()[split..]);
+        assert!(prefix.sensitive(b""), "observed split {split}: {text}");
+        checked_splits += 1;
+    }
+    assert!(checked_splits > 0);
+    let mut prefix = ToolTextCredentialPrefix::default();
+    let mut observed_bytes = 0;
+    for byte in text.bytes() {
+        prefix.observe(&[byte]);
+        observed_bytes += 1;
+    }
+    assert!(observed_bytes > 0);
+    assert!(prefix.sensitive(b""), "bytewise fixture: {text}");
+    checked_splits
+}
+
+#[test]
+fn credential_prefix_decodes_every_production_marker_at_every_escape_split() {
+    for marker in production_credential_markers() {
+        let escaped: String = marker
+            .to_ascii_lowercase()
+            .chars()
+            .map(|character| format!(r"\u{:04x}", u32::from(character)))
+            .collect();
+        assert_credential_prefix_splits(&format!("--{escaped}=opaque123"));
+    }
+}
+
+#[test]
+fn credential_prefix_preserves_literal_and_malformed_escape_detection() {
+    let cases = [
+        r"\token=opaque123",
+        r"\\token=opaque123",
+        r"\u0074oken=opaque123",
+        r"\uD800\u0074oken=opaque123",
+        r"\uD83D\uDE00\u0074oken=opaque123",
+        r"\qtoken=opaque123",
+        r"\u00token=opaque123",
+        r"--\u0074 opaque123",
+    ];
+    let mut checked = 0;
+    let mut checked_splits = 0;
+    for text in cases {
+        checked_splits += assert_credential_prefix_splits(text);
+        checked += 1;
+    }
+    assert_eq!(checked, 8);
+    assert!(checked_splits > 0);
+}
+
+#[test]
+fn credential_prefix_retains_decoded_markers_across_long_ignored_separators() {
+    use shared_types::agent_tooling::{MAX_TOOL_TEXT_BYTES, ToolTextCredentialPrefix};
+
+    let separators = "_".repeat(MAX_TOOL_TEXT_BYTES);
+    let text = format!(r"\u0074{separators}\u006fken=opaque123");
+    let mut prefix = ToolTextCredentialPrefix::default();
+    prefix.observe(text.as_bytes());
+    assert!(prefix.sensitive(b""));
+    prefix.observe(&vec![b'x'; MAX_TOOL_TEXT_BYTES]);
+    assert!(prefix.sensitive(b"opaque123"));
+    prefix.observe(b"\nordinary output");
+    assert!(!prefix.sensitive(b""));
+}
+
+#[test]
+fn credential_prefix_resets_only_on_actual_newlines() {
+    use shared_types::agent_tooling::ToolTextCredentialPrefix;
+
+    let cases = [r"\u0074\noken=opaque123", r"\u0074\u000aoken=opaque123"];
+    let mut checked = 0;
+    let mut checked_splits = 0;
+    for text in cases {
+        checked_splits += assert_credential_prefix_splits(text);
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+    assert!(checked_splits > 0);
+    let mut prefix = ToolTextCredentialPrefix::default();
+    prefix.observe(br"\u0074");
+    prefix.observe(b"\noken=opaque123");
+    assert!(!prefix.sensitive(b""));
+    prefix.observe(b"\n");
+    prefix.observe(br"\u00");
+    prefix.observe(b"\n74oken=opaque123");
+    assert!(!prefix.sensitive(b""));
+    prefix.observe(b"\ntoken=opaque123");
+    assert!(prefix.sensitive(b""));
+    prefix.observe(b"\nordinary output");
+    assert!(!prefix.sensitive(b""));
+}
+
+#[test]
+fn credential_prefix_preserves_benign_prefixes() {
+    use shared_types::agent_tooling::ToolTextCredentialPrefix;
+
+    let cases = ["build failed", "/worktree/src/main.rs", "alpha", "plain-text 12345"];
+    let mut checked = 0;
+    let mut checked_prefixes = 0;
+    for text in cases {
+        let mut prefix = ToolTextCredentialPrefix::default();
+        let mut checked_bytes = 0;
+        for byte in text.bytes() {
+            prefix.observe(&[byte]);
+            assert!(!prefix.sensitive(b""), "benign prefix of {text}");
+            checked_bytes += 1;
+        }
+        assert!(checked_bytes > 0, "empty benign fixture");
+        checked_prefixes += checked_bytes;
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
+    assert!(checked_prefixes > 0);
+}
+
 fn reviewer_template() -> Value {
     json!({"role": "reviewer", "tools": ["repository_status", "commit_diff", "review_suggestion_draft"]})
 }
@@ -859,4 +1023,21 @@ fn policy_decision_sets_reject_duplicates_and_oversized_sequences() {
 fn integration_harness_registers_agent_tooling_tests() {
     assert!(include_str!("shared-types/main.rs").contains("mod agent_tooling;"));
     assert!(!include_str!("../src/lib.rs").contains("mod agent_tooling_tests;"));
+}
+
+#[test]
+fn credential_prefix_marks_every_backslash_prefix_sensitive() {
+    use shared_types::agent_tooling::ToolTextCredentialPrefix;
+
+    let cases = [r"\u0061lpha", r"\uD800xplain", r"\u00", r#"{"msg":"\\u0074oken="#];
+    let mut checked = 0;
+    for text in cases {
+        let mut prefix = ToolTextCredentialPrefix::default();
+        prefix.observe(text.as_bytes());
+        assert!(prefix.sensitive(b"S3CR3TVALUE\"}"), "{text}");
+        prefix.observe(b"\n");
+        assert!(!prefix.sensitive(b"S3CR3TVALUE"), "reset after {text}");
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
 }

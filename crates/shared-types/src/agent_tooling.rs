@@ -520,56 +520,66 @@ pub fn redact_tool_text_credentials(line: &str) -> String {
 
 #[derive(Clone, Default)]
 pub struct ToolTextCredentialPrefix {
-    pending: String,
-    sensitive: bool,
+    literal: CredentialPrefix,
     line_started: bool,
 }
 
-impl ToolTextCredentialPrefix {
-    pub fn observe(&mut self, bytes: &[u8]) {
+#[derive(Clone, Default)]
+struct CredentialPrefix {
+    pending: String,
+    sensitive: bool,
+}
+
+impl CredentialPrefix {
+    fn observe(&mut self, character: char) {
+        if self.sensitive || !(character.is_ascii_alphanumeric() || character == '-') {
+            return;
+        }
         let capacity = CREDENTIAL_MARKERS
             .iter()
             .chain(CREDENTIAL_FLAG_MARKERS.iter())
             .map(|marker| marker.len())
             .fold(0, usize::max)
             + "--".len();
-        let mut normalized_pending = String::with_capacity(capacity);
+        if self.pending.len() == capacity
+            && self.pending.chars().all(|pending| pending == character)
+        {
+            return;
+        }
+        self.pending.push(character);
+        if self.pending.len() > capacity {
+            self.pending.remove(0);
+        }
+        let normalized: String = self
+            .pending
+            .bytes()
+            .filter(u8::is_ascii_alphanumeric)
+            .map(|byte| char::from(byte.to_ascii_uppercase()))
+            .collect();
+        let marker = CREDENTIAL_MARKERS
+            .iter()
+            .chain(CREDENTIAL_FLAG_MARKERS.iter())
+            .any(|marker| normalized.contains(*marker));
+        let short_flag = self.pending.as_bytes().windows(CREDENTIAL_SHORT_FLAG_BYTES).any(|pair| {
+            pair[0] == b'-' && CREDENTIAL_SHORT_FLAGS.contains(&pair[1].to_ascii_lowercase())
+        });
+        if marker || short_flag {
+            self.sensitive = tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
+        }
+    }
+}
+
+impl ToolTextCredentialPrefix {
+    pub fn observe(&mut self, bytes: &[u8]) {
         for &byte in bytes {
-            self.line_started = byte != b'\n';
             if byte == b'\n' {
-                self.pending.clear();
-                self.sensitive = false;
-            } else if byte == b'\\' {
-                self.sensitive = true;
-            } else if !self.sensitive && (byte.is_ascii_alphanumeric() || byte == b'-') {
-                if self.pending.len() == capacity
-                    && self.pending.bytes().all(|pending| pending == byte)
-                {
-                    continue;
-                }
-                self.pending.push(char::from(byte));
-                if self.pending.len() > capacity {
-                    self.pending.remove(0);
-                }
-                normalized_pending.clear();
-                normalized_pending.extend(
-                    self.pending
-                        .bytes()
-                        .filter(u8::is_ascii_alphanumeric)
-                        .map(|byte| char::from(byte.to_ascii_uppercase())),
-                );
-                let marker = CREDENTIAL_MARKERS
-                    .iter()
-                    .chain(CREDENTIAL_FLAG_MARKERS.iter())
-                    .any(|marker| normalized_pending.contains(*marker));
-                let short_flag =
-                    self.pending.as_bytes().windows(CREDENTIAL_SHORT_FLAG_BYTES).any(|pair| {
-                        pair[0] == b'-'
-                            && CREDENTIAL_SHORT_FLAGS.contains(&pair[1].to_ascii_lowercase())
-                    });
-                if marker || short_flag {
-                    self.sensitive =
-                        tool_text_credential_cut(&format!("{}=", self.pending)).is_some();
+                *self = Self::default();
+            } else {
+                self.line_started = true;
+                if byte == b'\\' {
+                    self.literal.sensitive = true;
+                } else {
+                    self.literal.observe(char::from(byte));
                 }
             }
         }
@@ -586,7 +596,7 @@ impl ToolTextCredentialPrefix {
         let mut probe = self.clone();
         let end = remainder.iter().take_while(|byte| **byte != b'\n').count();
         probe.observe(&remainder[..end]);
-        probe.sensitive
+        probe.literal.sensitive
     }
 }
 

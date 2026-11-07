@@ -310,7 +310,7 @@ impl Poller {
     }
 
     fn report(&self, error: shared_errors::Error) {
-        self.status.send_replace(Err(error));
+        self.status.send_modify(|status| *status = Err(error));
     }
 
     fn recover(&self) {

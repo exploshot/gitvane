@@ -567,11 +567,11 @@ impl ProviderService {
     }
 
     pub async fn restore_once(&self) -> Result<ProviderRestoreOutcome, Error> {
-        if !self.begin_restore() {
+        let Some(claim) = self.restore_gate.claim() else {
             return Ok(ProviderRestoreOutcome::AlreadyClaimed);
-        }
+        };
         let restored = self.restore().await;
-        self.finish_restore(restored.is_ok());
+        claim.settle(restored.is_ok());
         restored.map(ProviderRestoreOutcome::Restored)
     }
 

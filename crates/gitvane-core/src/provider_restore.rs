@@ -24,6 +24,10 @@ impl Default for ProviderRestoreGate {
 }
 
 impl ProviderRestoreGate {
+    pub fn claim(&self) -> Option<ProviderRestoreClaim<'_>> {
+        self.begin().then_some(ProviderRestoreClaim { gate: self, settled: false })
+    }
+
     pub fn begin(&self) -> bool {
         self.transition(RESTORE_NOT_STARTED, RESTORE_RUNNING)
     }
@@ -39,5 +43,26 @@ impl ProviderRestoreGate {
 
     fn transition(&self, from: u8, to: u8) -> bool {
         self.state.compare_exchange(from, to, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+}
+
+#[derive(Debug)]
+pub struct ProviderRestoreClaim<'a> {
+    gate: &'a ProviderRestoreGate,
+    settled: bool,
+}
+
+impl ProviderRestoreClaim<'_> {
+    pub fn settle(mut self, succeeded: bool) {
+        self.gate.finish(succeeded);
+        self.settled = true;
+    }
+}
+
+impl Drop for ProviderRestoreClaim<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.gate.finish(false);
+        }
     }
 }

@@ -902,11 +902,36 @@ pub async fn list_pull_request_inbox_service_scoped(
     list_pull_request_inbox_with(store, &connected, &reconnect, request, clock).await
 }
 
-pub async fn enqueue_fact_refreshes_for_connected_accounts(
+async fn enqueue_fact_refreshes_for_connected_accounts(
     provider: &ProviderService,
     emit: FactRefreshEmitter,
 ) -> Result<(), Error> {
     let accounts = connected_accounts(provider, None).await?;
     enqueue_fact_refreshes(provider, &accounts, emit).await;
     Ok(())
+}
+
+pub async fn sweep_pull_request_inbox_refreshing_facts(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    clock: &dyn Clock,
+    emit: FactRefreshEmitter,
+) -> Result<PrInboxSyncSummary, Error> {
+    let summary = sweep_pull_request_inbox_service(provider, store, gate, clock).await?;
+    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    Ok(summary)
+}
+
+pub async fn poll_pull_request_inbox_refreshing_facts<K: PrInboxChangeSink>(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    sink: &K,
+    clock: &dyn Clock,
+    emit: FactRefreshEmitter,
+) -> Result<PrInboxPollOutcome, Error> {
+    let outcome = poll_pull_request_inbox_service(provider, store, gate, sink, clock).await?;
+    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    Ok(outcome)
 }

@@ -16,8 +16,8 @@ use crate::provider_commands::change_request_browser_url;
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_restore::ProviderRestoreOutcome;
 use crate::pull_request_inbox::{
-    enqueue_fact_refreshes_for_connected_accounts, list_pull_request_inbox_service,
-    poll_pull_request_inbox_service, sweep_pull_request_inbox_service,
+    list_pull_request_inbox_service, poll_pull_request_inbox_refreshing_facts,
+    sweep_pull_request_inbox_refreshing_facts,
 };
 use crate::pull_request_inbox_watch::PrInboxWatchSink;
 
@@ -212,15 +212,14 @@ pub async fn sweep_dashboard_pull_requests(
     environment: &ProviderEnvironment,
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxSyncSummary, Error> {
-    let summary = sweep_pull_request_inbox_service(
+    sweep_pull_request_inbox_refreshing_facts(
         environment.provider(),
         environment.store(),
         environment.inbox_gate(),
         &SystemClock,
+        emit,
     )
-    .await?;
-    enqueue_fact_refreshes_for_connected_accounts(environment.provider(), emit).await?;
-    Ok(summary)
+    .await
 }
 
 pub async fn poll_dashboard_pull_requests(
@@ -228,16 +227,15 @@ pub async fn poll_dashboard_pull_requests(
     sink: &PrInboxWatchSink,
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxPollOutcome, Error> {
-    let outcome = poll_pull_request_inbox_service(
+    poll_pull_request_inbox_refreshing_facts(
         environment.provider(),
         environment.store(),
         environment.inbox_gate(),
         sink,
         &SystemClock,
+        emit,
     )
-    .await?;
-    enqueue_fact_refreshes_for_connected_accounts(environment.provider(), emit).await?;
-    Ok(outcome)
+    .await
 }
 
 struct DirectoryAccount {

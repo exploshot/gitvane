@@ -1,5 +1,6 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use gitvane_core::dashboard_pull_requests::{
     restore_dashboard_accounts, sweep_dashboard_pull_requests,
@@ -21,6 +22,30 @@ struct CountingCredentials(AtomicUsize);
 impl ApiCredentialStore for CountingCredentials {
     fn load(&self, _: &AccountScope) -> Result<ApiToken, Error> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        ApiToken::new("fixture-token")
+    }
+
+    fn save(&self, _: &AccountScope, _: &ApiToken) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+struct BlockingCredentials {
+    entered: Mutex<Option<Sender<()>>>,
+    release: Mutex<Receiver<()>>,
+}
+
+impl ApiCredentialStore for BlockingCredentials {
+    fn load(&self, _: &AccountScope) -> Result<ApiToken, Error> {
+        let first = self.entered.lock().expect("entered lock").take();
+        if let Some(entered) = first {
+            entered.send(()).expect("signal entered");
+            self.release.lock().expect("release lock").recv().expect("release");
+        }
         ApiToken::new("fixture-token")
     }
 
@@ -67,6 +92,63 @@ fn restore_gate_claims_once_and_rearms_after_failure_or_retry() {
     assert!(!gate.begin());
     assert!(gate.allow_retry());
     assert!(gate.begin());
+}
+
+#[test]
+fn restore_claim_rearms_the_gate_when_dropped_unsettled() {
+    let gate = ProviderRestoreGate::default();
+    let claim = gate.claim().expect("first claim");
+    assert!(gate.claim().is_none());
+    drop(claim);
+    gate.claim().expect("claim after drop").settle(true);
+    assert!(gate.claim().is_none());
+    assert!(gate.allow_retry());
+    gate.claim().expect("claim after retry").settle(false);
+    assert!(gate.claim().is_some());
+}
+
+#[tokio::test]
+async fn restore_once_rearms_when_cancelled_mid_restore() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let database = Arc::new(
+        store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("store"),
+    );
+    store::put_provider_profile(&database, &profile()).expect("profile stored");
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    let credentials = Arc::new(BlockingCredentials {
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(release_rx),
+    });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(
+            Arc::clone(&database),
+            database,
+            credentials as Arc<dyn ApiCredentialStore>,
+        )
+        .expect("provider service"),
+    );
+
+    let pending = tokio::spawn({
+        let service = Arc::clone(&service);
+        async move { service.restore_once().await }
+    });
+    tokio::task::spawn_blocking(move || entered_rx.recv())
+        .await
+        .expect("entered join")
+        .expect("restore reached credentials");
+    pending.abort();
+    assert!(pending.await.expect_err("restore cancelled").is_cancelled());
+    release_tx.send(()).expect("release blocked load");
+
+    assert!(matches!(
+        service.restore_once().await.expect("restore after cancel"),
+        ProviderRestoreOutcome::Restored(_)
+    ));
+    assert!(matches!(
+        service.restore_once().await.expect("restore after success"),
+        ProviderRestoreOutcome::AlreadyClaimed
+    ));
 }
 
 #[tokio::test]

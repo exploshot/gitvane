@@ -1,5 +1,5 @@
 use crate::guarded_mutation_execution::execute_mutation;
-use shared_errors::{Error, ProgrammeRejection};
+use shared_errors::{Error, MultiplanRejection};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
     DiffTarget, JobId, JobPhase, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
@@ -54,7 +54,7 @@ async fn generic_mutation_cannot_merge_a_local_pull_request() {
     .await;
     assert!(matches!(
         result,
-        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+        Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
     ));
 }
 

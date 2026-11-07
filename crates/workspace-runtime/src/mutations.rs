@@ -1387,7 +1387,7 @@ fn dispatch_mutation(
             git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
         }
         MutationOperation::MergeLocalPullRequest { .. } => {
-            Err(Error::Programme { reason: shared_errors::ProgrammeRejection::ApprovalRequired })
+            Err(Error::Multiplan { reason: shared_errors::MultiplanRejection::ApprovalRequired })
         }
     }
 }

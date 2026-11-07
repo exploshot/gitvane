@@ -5,13 +5,13 @@ mod branch_upstream;
 mod conflict_agent;
 mod flow;
 mod insight_unavailability;
-mod programme;
+mod multiplan;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
 pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
-pub use programme::ProgrammeRejection;
+pub use multiplan::MultiplanRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
@@ -262,10 +262,10 @@ pub enum Error {
     #[error("preview proposal changed since it was reviewed")]
     PreviewProposalStale,
     #[error(
-        "programme {programme_id} changed since revision {expected_revision:?}; current revision {actual_revision:?}"
+        "multiplan {multiplan_id} changed since revision {expected_revision:?}; current revision {actual_revision:?}"
     )]
-    ProgrammeRevisionStale {
-        programme_id: String,
+    MultiplanRevisionStale {
+        multiplan_id: String,
         expected_revision: Option<i64>,
         actual_revision: Option<i64>,
     },
@@ -289,8 +289,8 @@ pub enum Error {
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
-    #[error("programme refused: {reason}")]
-    Programme { reason: ProgrammeRejection },
+    #[error("multiplan refused: {reason}")]
+    Multiplan { reason: MultiplanRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]

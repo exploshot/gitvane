@@ -1,6 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use shared_types::programme::ProgrammeBuildState;
+use shared_types::multiplan::MultiplanBuildState;
 use shared_types::repository_insights::CouplingReport;
 use shared_types::repository_insights::RepositoryActivity;
 use shared_types::{
@@ -19,14 +19,14 @@ fn round_trip<T: DeserializeOwned + Serialize>(value: Value) {
 }
 
 #[test]
-fn programme_build_queue_uses_camel_case_waiting_details() {
-    round_trip::<ProgrammeBuildState>(json!({
+fn multiplan_build_queue_uses_camel_case_waiting_details() {
+    round_trip::<MultiplanBuildState>(json!({
         "kind": "queued",
         "waitingOnPrIds": ["pr-1"],
         "waitingOnChecks": true
     }));
     assert!(
-        serde_json::from_value::<ProgrammeBuildState>(json!({
+        serde_json::from_value::<MultiplanBuildState>(json!({
             "kind": "queued",
             "waiting_on_pr_ids": ["pr-1"],
             "waiting_on_checks": true

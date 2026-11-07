@@ -51,7 +51,7 @@ const ROLE_LABEL: &str = "\nRole: ";
 const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const DEFAULT_PROVIDER: &str = "auto";
-const PROGRAMME_FLOW_TASK_COUNT: usize = 1;
+const MULTIPLAN_FLOW_TASK_COUNT: usize = 1;
 const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
@@ -159,9 +159,9 @@ fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound>
         return Err(unavailable());
     }
     let mut latest = vec![None; count];
-    if execution.package.programme_approval.is_some() {
+    if execution.package.multiplan_approval.is_some() {
         for id in execution.nodes.iter().flat_map(|entry| &entry.local_pull_request_ids) {
-            crate::programme::require_flow_merge_identity(execution, id)?;
+            crate::multiplan::require_flow_merge_identity(execution, id)?;
             *latest.first_mut().ok_or_else(unavailable)? = Some(id.clone());
         }
     }
@@ -925,11 +925,11 @@ impl LiveFlowRunner {
         if concurrency == 0 || execution.plan.is_empty() {
             return Err(unavailable());
         }
-        if execution.package.programme_approval.is_some()
-            && execution.plan.len() != PROGRAMME_FLOW_TASK_COUNT
+        if execution.package.multiplan_approval.is_some()
+            && execution.plan.len() != MULTIPLAN_FLOW_TASK_COUNT
         {
-            return Err(shared_errors::Error::Programme {
-                reason: shared_errors::ProgrammeRejection::ApprovalRequired,
+            return Err(shared_errors::Error::Multiplan {
+                reason: shared_errors::MultiplanRejection::ApprovalRequired,
             });
         }
         let base = self.with_repository(execution, || {
@@ -970,12 +970,12 @@ impl LiveFlowRunner {
                     prior.revision_oid,
                     prior.head_oid
                 ),
-                None => match &execution.package.programme_approval {
+                None => match &execution.package.multiplan_approval {
                     Some(_) => format!(
                         "{}{id}:{base}:{}",
-                        crate::agent_author::PROGRAMME_AUTHOR_PREFIX,
+                        crate::agent_author::MULTIPLAN_AUTHOR_PREFIX,
                         execution.package.title,
-                        id = crate::programme::programme_build_local_pr_id(execution)?,
+                        id = crate::multiplan::multiplan_build_local_pr_id(execution)?,
                     ),
                     None => format!("author:{base}:{}", execution.package.title),
                 },
@@ -1074,11 +1074,11 @@ impl LiveFlowRunner {
             self.release_idle_author(run_id).await?;
             return Ok(AuthorOutcome::IdleWithoutResult { run_id });
         }
-        if execution.package.programme_approval.is_some() {
+        if execution.package.multiplan_approval.is_some() {
             match &artifact {
                 RuntimeAuthorArtifact::New { id, .. }
                 | RuntimeAuthorArtifact::Revision { id, .. } => {
-                    crate::programme::require_flow_merge_identity(execution, id)?;
+                    crate::multiplan::require_flow_merge_identity(execution, id)?;
                 }
                 RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             }
@@ -1106,8 +1106,8 @@ impl LiveFlowRunner {
                 id
             }
             RuntimeAuthorArtifact::Revision { id, expected_revision_oid, head_oid } => {
-                if execution.package.programme_approval.is_some() {
-                    crate::programme::require_flow_merge_identity(execution, &id)?;
+                if execution.package.multiplan_approval.is_some() {
+                    crate::multiplan::require_flow_merge_identity(execution, &id)?;
                 }
                 let request = AdvanceLocalPullRequestHeadRequest {
                     id: git_engine::LocalPullRequestId::parse(&id)?,
@@ -1312,13 +1312,13 @@ impl LiveFlowRunner {
             git_engine::repository_identity(&execution.package.repository_path)
         })?;
         let pull_requests = self.pull_requests(execution)?;
-        if execution.package.programme_approval.is_some() {
-            if pull_requests.len() != PROGRAMME_FLOW_TASK_COUNT {
-                return Err(shared_errors::Error::Programme {
-                    reason: shared_errors::ProgrammeRejection::ApprovalRequired,
+        if execution.package.multiplan_approval.is_some() {
+            if pull_requests.len() != MULTIPLAN_FLOW_TASK_COUNT {
+                return Err(shared_errors::Error::Multiplan {
+                    reason: shared_errors::MultiplanRejection::ApprovalRequired,
                 });
             }
-            crate::programme::require_flow_merge_identity(execution, pull_requests[0].id.as_str())?;
+            crate::multiplan::require_flow_merge_identity(execution, pull_requests[0].id.as_str())?;
         }
         let first = pull_requests.first().ok_or_else(unavailable)?;
         let mut expected_start = first.base_oid.clone();
@@ -1346,8 +1346,8 @@ impl LiveFlowRunner {
             if pull_request.state == git_engine::LocalPullRequestState::Merged {
                 continue;
             }
-            if let Some(gate) = &execution.package.programme_approval {
-                crate::programme::require_current_approval(
+            if let Some(gate) = &execution.package.multiplan_approval {
+                crate::multiplan::require_current_approval(
                     self.store.as_ref(),
                     gate,
                     &execution.package.repository_path,

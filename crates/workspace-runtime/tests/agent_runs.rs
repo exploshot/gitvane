@@ -91,7 +91,7 @@ use std::time::Duration;
 use store::{AccountRegistryMutation, AgentRunRepository, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{
-    AuthorArtifact, NEW_AUTHOR_PREFIX, PROGRAMME_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX,
+    AuthorArtifact, MULTIPLAN_AUTHOR_PREFIX, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX,
 };
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_environment::{AGENT_CONFIG_PATH, agent_environment_at_revision};
@@ -195,7 +195,7 @@ const CLAUDE_GUEST_PROGRAM: &str = "claude";
 const AUTHOR_TITLE: &str = "Agent change";
 const AUTHOR_SHORT_BASE_OID: &str = "57de10aaa";
 const AUTHOR_NON_HEX_BASE_OID: &str = "gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const PROGRAMME_AUTHOR_ID: &str = "local-programme-author";
+const MULTIPLAN_AUTHOR_ID: &str = "local-multiplan-author";
 const AUTHOR_CHANGE_FILE: &str = "author-change.txt";
 const REPOSITORY_STATUS_TOOL: &str = "repository_status";
 const DEFINITION_REPOSITORY_IDENTITY: &str = "directory:1:2";
@@ -3232,7 +3232,7 @@ async fn flow_author_uses_available_os_sandbox_runner() {
                 brief: "Plan the fixture task".to_owned(),
                 target_branch: FLOW_TARGET_BRANCH.to_owned(),
                 plan: Some(vec!["Implement the fixture task".to_owned()]),
-                programme_approval: None,
+                multiplan_approval: None,
             },
         ),
     )
@@ -3287,7 +3287,7 @@ async fn flow_author_uses_author_cli_without_host_cli() {
                 brief: "Plan the fixture task".to_owned(),
                 target_branch: FLOW_TARGET_BRANCH.to_owned(),
                 plan: Some(vec!["Implement the fixture task".to_owned()]),
-                programme_approval: None,
+                multiplan_approval: None,
             },
         ),
     )
@@ -3355,7 +3355,7 @@ async fn live_flow_plan_reads_valid_output_only_after_run_completed() {
             brief: "Plan the fixture task".to_owned(),
             target_branch: FLOW_TARGET_BRANCH.to_owned(),
             plan: None,
-            programme_approval: None,
+            multiplan_approval: None,
         },
         1,
     )
@@ -3448,7 +3448,7 @@ async fn live_flow_plan_records_only_failed_event_for_oversized_serial_tail() {
                 brief: "Plan the fixture task".to_owned(),
                 target_branch: FLOW_TARGET_BRANCH.to_owned(),
                 plan: None,
-                programme_approval: None,
+                multiplan_approval: None,
             },
         )
         .await
@@ -5174,7 +5174,7 @@ async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
                     brief: "Plan the fixture task".to_owned(),
                     target_branch: FLOW_TARGET_BRANCH.to_owned(),
                     plan: None,
-                    programme_approval: None,
+                    multiplan_approval: None,
                 },
             ),
             async {
@@ -12391,39 +12391,39 @@ async fn author_admission_rejects_non_hex_base_oid_before_persistence() {
 }
 
 #[tokio::test]
-async fn programme_author_admission_rejects_short_base_oid_before_persistence() {
+async fn multiplan_author_admission_rejects_short_base_oid_before_persistence() {
     assert_author_admission_rejects_task_ref(format!(
-        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{AUTHOR_SHORT_BASE_OID}:{AUTHOR_TITLE}"
+        "{MULTIPLAN_AUTHOR_PREFIX}{MULTIPLAN_AUTHOR_ID}:{AUTHOR_SHORT_BASE_OID}:{AUTHOR_TITLE}"
     ))
     .await;
 }
 
 #[tokio::test]
-async fn programme_author_admission_rejects_non_hex_base_oid_before_persistence() {
+async fn multiplan_author_admission_rejects_non_hex_base_oid_before_persistence() {
     assert_author_admission_rejects_task_ref(format!(
-        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{AUTHOR_NON_HEX_BASE_OID}:{AUTHOR_TITLE}"
+        "{MULTIPLAN_AUTHOR_PREFIX}{MULTIPLAN_AUTHOR_ID}:{AUTHOR_NON_HEX_BASE_OID}:{AUTHOR_TITLE}"
     ))
     .await;
 }
 
 #[tokio::test]
-async fn programme_author_admission_rejects_invalid_id_before_persistence() {
+async fn multiplan_author_admission_rejects_invalid_id_before_persistence() {
     const INVALID_ID: &str = "../outside";
     assert_author_admission_rejects_task_ref(format!(
-        "{PROGRAMME_AUTHOR_PREFIX}{INVALID_ID}:{}:{AUTHOR_TITLE}",
+        "{MULTIPLAN_AUTHOR_PREFIX}{INVALID_ID}:{}:{AUTHOR_TITLE}",
         git2::Oid::ZERO_SHA1
     ))
     .await;
 }
 
 #[tokio::test]
-async fn programme_author_admission_rejects_missing_fields_before_persistence() {
+async fn multiplan_author_admission_rejects_missing_fields_before_persistence() {
     assert_author_admission_rejects_task_ref(format!(
-        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}"
+        "{MULTIPLAN_AUTHOR_PREFIX}{MULTIPLAN_AUTHOR_ID}"
     ))
     .await;
     assert_author_admission_rejects_task_ref(format!(
-        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:{}",
+        "{MULTIPLAN_AUTHOR_PREFIX}{MULTIPLAN_AUTHOR_ID}:{}",
         git2::Oid::ZERO_SHA1
     ))
     .await;
@@ -12479,9 +12479,9 @@ async fn author_admission_accepts_full_base_oid() {
 }
 
 #[tokio::test]
-async fn programme_author_admission_accepts_full_base_oid() {
+async fn multiplan_author_admission_accepts_full_base_oid() {
     assert_author_admission_accepts_task_prefix(&format!(
-        "{PROGRAMME_AUTHOR_PREFIX}{PROGRAMME_AUTHOR_ID}:"
+        "{MULTIPLAN_AUTHOR_PREFIX}{MULTIPLAN_AUTHOR_ID}:"
     ))
     .await;
 }
@@ -16189,7 +16189,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
                 brief: IDLE_FLOW_BRIEF.to_owned(),
                 target_branch: IDLE_FLOW_TARGET.to_owned(),
                 plan: Some(vec![IDLE_FLOW_TASK.to_owned()]),
-                programme_approval: None,
+                multiplan_approval: None,
             },
         ),
     )

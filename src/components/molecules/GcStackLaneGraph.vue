@@ -5,8 +5,8 @@ import type { Stack, StackProviderProjection, StackUnimportableItem } from '@/ty
 import { computeStackLaneLayout, isUnimportableEdge, isUnimportableBranch, type StackLaneEdge, type StackLaneRow } from '@/composables/stackLaneLayout'
 import { STACK_GRAPH, STACK_GRAPH_COPY, STACK_LANE_PALETTE } from '@/constants/stackGraph'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
-import type { GraphLayout, RoutedEdge } from '@/composables/programmeGraphLayout'
-import { PROGRAMME_GRAPH_MARKER } from '@/constants/programmeGraph'
+import type { GraphLayout, RoutedEdge } from '@/composables/multiplanGraphLayout'
+import { MULTIPLAN_GRAPH_MARKER } from '@/constants/multiplanGraph'
 
 const props = withDefaults(defineProps<{
   stack?: Stack
@@ -127,13 +127,13 @@ function toggle(branchName: string): void {
   <section v-if="spatial" class="stack-lane-graph is-spatial" :style="{ width: `${spatial.width}px`, height: `${spatial.height}px` }">
     <svg class="stack-lane-graph__spatial-lanes" :width="spatial.width" :height="spatial.height" aria-hidden="true">
       <defs>
-        <marker :id="`${markerId}-stack`" :viewBox="PROGRAMME_GRAPH_MARKER.viewBox" :refX="PROGRAMME_GRAPH_MARKER.refX" :refY="PROGRAMME_GRAPH_MARKER.refY" :markerWidth="PROGRAMME_GRAPH_MARKER.size" :markerHeight="PROGRAMME_GRAPH_MARKER.size" orient="auto"><path :d="PROGRAMME_GRAPH_MARKER.stackPath" fill="var(--gc-ac2)" /></marker>
-        <marker :id="`${markerId}-production`" :viewBox="PROGRAMME_GRAPH_MARKER.viewBox" :refX="PROGRAMME_GRAPH_MARKER.refX" :refY="PROGRAMME_GRAPH_MARKER.refY" :markerWidth="PROGRAMME_GRAPH_MARKER.size" :markerHeight="PROGRAMME_GRAPH_MARKER.size" orient="auto"><path :d="PROGRAMME_GRAPH_MARKER.productionPath" fill="var(--gc-amber)" /></marker>
+        <marker :id="`${markerId}-stack`" :viewBox="MULTIPLAN_GRAPH_MARKER.viewBox" :refX="MULTIPLAN_GRAPH_MARKER.refX" :refY="MULTIPLAN_GRAPH_MARKER.refY" :markerWidth="MULTIPLAN_GRAPH_MARKER.size" :markerHeight="MULTIPLAN_GRAPH_MARKER.size" orient="auto"><path :d="MULTIPLAN_GRAPH_MARKER.stackPath" fill="var(--gc-ac2)" /></marker>
+        <marker :id="`${markerId}-production`" :viewBox="MULTIPLAN_GRAPH_MARKER.viewBox" :refX="MULTIPLAN_GRAPH_MARKER.refX" :refY="MULTIPLAN_GRAPH_MARKER.refY" :markerWidth="MULTIPLAN_GRAPH_MARKER.size" :markerHeight="MULTIPLAN_GRAPH_MARKER.size" orient="auto"><path :d="MULTIPLAN_GRAPH_MARKER.productionPath" fill="var(--gc-amber)" /></marker>
       </defs>
-      <rect v-for="(band, index) in spatial.bands" :key="band.lane" :data-programme-lane="band.lane"
-        :x="band.x" :y="band.y" :width="band.width" :height="band.height" :rx="PROGRAMME_GRAPH_MARKER.bandRadius"
+      <rect v-for="(band, index) in spatial.bands" :key="band.lane" :data-multiplan-lane="band.lane"
+        :x="band.x" :y="band.y" :width="band.width" :height="band.height" :rx="MULTIPLAN_GRAPH_MARKER.bandRadius"
         class="stack-lane-graph__band" :style="{ '--band-color': STACK_LANE_PALETTE[index % STACK_LANE_PALETTE.length] }" />
-      <path v-for="edge in spatial.edges" :key="edge.id" :data-programme-edge="edge.id" :data-edge-kind="edge.kind"
+      <path v-for="edge in spatial.edges" :key="edge.id" :data-multiplan-edge="edge.id" :data-edge-kind="edge.kind"
         :d="spatialPath(edge)" class="stack-lane-graph__edge stack-lane-graph__spatial-edge"
         :class="[`is-${edge.kind}`, { 'is-critical': edge.critical, 'is-highlighted': highlightedEdge(edge), 'is-dimmed': highlightedNodes.size > 0 && !highlightedEdge(edge) }]"
         :marker-end="edge.kind === 'relates' ? undefined : `url(#${markerId}-${edge.kind})`" />
@@ -207,13 +207,13 @@ function toggle(branchName: string): void {
 .stack-lane-graph { min-width: 0; overflow: auto; }
 .stack-lane-graph.is-spatial { position: relative; overflow: visible; }
 .stack-lane-graph__spatial-lanes { position: absolute; inset: 0; pointer-events: none; }
-.stack-lane-graph__band { fill: color-mix(in srgb, var(--band-color) var(--gc-programme-band-fill-mix), var(--gc-panel)); stroke: color-mix(in srgb, var(--band-color) var(--gc-programme-band-stroke-mix), var(--gc-bd)); }
+.stack-lane-graph__band { fill: color-mix(in srgb, var(--band-color) var(--gc-multiplan-band-fill-mix), var(--gc-panel)); stroke: color-mix(in srgb, var(--band-color) var(--gc-multiplan-band-stroke-mix), var(--gc-bd)); }
 .stack-lane-graph__band-label { position: absolute; padding: var(--gc-size-10) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .stack-lane-graph__spatial-node { position: absolute; }
 .stack-lane-graph__spatial-edge.is-production { stroke: var(--gc-amber); }
-.stack-lane-graph__spatial-edge.is-relates { stroke: var(--gc-tx3); stroke-width: var(--gc-programme-relates-width); stroke-dasharray: var(--gc-programme-relates-dash); }
-.stack-lane-graph__spatial-edge.is-critical, .stack-lane-graph__spatial-edge.is-highlighted { stroke-width: var(--gc-programme-emphasis-width); }
-.stack-lane-graph__spatial-edge.is-dimmed { opacity: var(--gc-programme-edge-dimmed-opacity); }
+.stack-lane-graph__spatial-edge.is-relates { stroke: var(--gc-tx3); stroke-width: var(--gc-multiplan-relates-width); stroke-dasharray: var(--gc-multiplan-relates-dash); }
+.stack-lane-graph__spatial-edge.is-critical, .stack-lane-graph__spatial-edge.is-highlighted { stroke-width: var(--gc-multiplan-emphasis-width); }
+.stack-lane-graph__spatial-edge.is-dimmed { opacity: var(--gc-multiplan-edge-dimmed-opacity); }
 .stack-lane-graph__header { display: flex; align-items: center; gap: 8px; height: 28px; font-size: 10px; opacity: .6; border-bottom: 1px solid var(--gc-bd); }
 .stack-lane-graph__body { position: relative; }
 .stack-lane-graph__lanes { position: absolute; left: 28px; top: 0; pointer-events: none; }

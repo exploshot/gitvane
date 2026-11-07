@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
 use workspace_runtime::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishGit,
-    AuthorPublishOutcome, AuthorPublishRefusal, PROGRAMME_AUTHOR_PREFIX, author_artifact,
+    AuthorPublishOutcome, AuthorPublishRefusal, MULTIPLAN_AUTHOR_PREFIX, author_artifact,
     prepare_author_worktree, publish_author_artifact, publish_author_artifact_with_git,
     publish_author_run,
 };
@@ -267,9 +267,9 @@ fn new_author_run_positions_from_chosen_base_and_exposes_committed_head() {
 }
 
 #[test]
-fn programme_author_artifact_keeps_the_bound_identity_before_publication() {
+fn multiplan_author_artifact_keeps_the_bound_identity_before_publication() {
     let git = FakeGit::new();
-    let task_ref = format!("{PROGRAMME_AUTHOR_PREFIX}{ID}:{BASE}:Review");
+    let task_ref = format!("{MULTIPLAN_AUTHOR_PREFIX}{ID}:{BASE}:Review");
     prepare_author_worktree(REPOSITORY, &identity(), &task_ref, &git).expect("position");
     assert_eq!(git.positioned.borrow().as_deref(), Some(BASE));
     let artifact = author_artifact(REPOSITORY, &record(task_ref, RunState::Completed), &git)
@@ -280,7 +280,7 @@ fn programme_author_artifact_keeps_the_bound_identity_before_publication() {
         author_artifact(
             REPOSITORY,
             &record(
-                format!("{PROGRAMME_AUTHOR_PREFIX}../outside:{BASE}:Review"),
+                format!("{MULTIPLAN_AUTHOR_PREFIX}../outside:{BASE}:Review"),
                 RunState::Completed
             ),
             &git

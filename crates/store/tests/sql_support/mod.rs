@@ -20,9 +20,9 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 130;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 131;
 pub const RESERVED_MIGRATION_VERSIONS: [usize; 1] = [90];
-pub const LATEST_MIGRATION_VERSION: usize = 131;
+pub const LATEST_MIGRATION_VERSION: usize = 132;
 
 pub fn latest_migration_version() -> String {
     format!("{LATEST_MIGRATION_VERSION:014}")
@@ -806,4 +806,22 @@ pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
         .select(catalog::sqlite_master::name)
         .load::<String>(connection)
         .expect("catalog listing")
+}
+
+pub const LEGACY_FEATURE_NAME: &str = "programme";
+
+pub fn legacy_sql(sql: &str) -> String {
+    sql.replace("multiplan", LEGACY_FEATURE_NAME)
+}
+
+pub fn legacy_execute(connection: &mut SqliteConnection, sql: &str) -> usize {
+    diesel::sql_query(legacy_sql(sql)).execute(connection).expect("legacy statement")
+}
+
+pub fn legacy_count(connection: &mut SqliteConnection, table: &str) -> i64 {
+    diesel::dsl::sql::<diesel::sql_types::BigInt>(&legacy_sql(&format!(
+        "SELECT count(*) FROM {table}"
+    )))
+    .get_result(connection)
+    .expect("legacy count")
 }

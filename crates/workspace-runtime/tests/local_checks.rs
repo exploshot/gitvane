@@ -2028,7 +2028,7 @@ async fn failing_flow_gate(
             brief: FLOW_GATE_LABEL.to_owned(),
             target_branch: FLOW_GATE_TARGET.to_owned(),
             plan: None,
-            programme_approval: None,
+            multiplan_approval: None,
         },
         FLOW_GATE_TIME,
     )

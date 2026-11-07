@@ -115,7 +115,7 @@ async fn owned_daemon_reads_started_flow_from_its_runtime_store() {
                     brief: "Read the flow from its daemon".to_owned(),
                     target_branch: "main".to_owned(),
                     plan: Some(vec!["Read history".to_owned()]),
-                    programme_approval: None,
+                    multiplan_approval: None,
                 },
                 definition: Some(Box::new(definition)),
             }),

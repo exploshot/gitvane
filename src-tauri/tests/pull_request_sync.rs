@@ -200,7 +200,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         "AgentBus",
         "AgentHistory",
         "Flow",
-        "Programme",
+        "Multiplan",
     ];
     for variant in split_variants {
         assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
@@ -253,12 +253,12 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         enum_variants(include_str!("../../crates/shared-errors/src/flow.rs"), "FlowRejection")
             .len();
     assert!(flow_reason_count > 1);
-    let programme_reason_count = enum_variants(
-        include_str!("../../crates/shared-errors/src/programme.rs"),
-        "ProgrammeRejection",
+    let multiplan_reason_count = enum_variants(
+        include_str!("../../crates/shared-errors/src/multiplan.rs"),
+        "MultiplanRejection",
     )
     .len();
-    assert!(programme_reason_count > 1);
+    assert!(multiplan_reason_count > 1);
     assert_eq!(
         ERROR_CODES.len(),
         error_variant_count
@@ -280,7 +280,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             + agent_bus_reason_count
             + agent_history_reason_count
             + flow_reason_count
-            + programme_reason_count
+            + multiplan_reason_count
             + remote_connect_code_count
             + REMOTE_PROTOCOL_FAILURE_CODE_COUNT
     );

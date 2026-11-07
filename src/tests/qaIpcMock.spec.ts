@@ -137,9 +137,9 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
   })
 
   it.each([
-    'programme_show', 'programme_list', 'programme_create', 'programme_next',
-    'programme_approve', 'programme_mark_read', 'programme_window_get', 'programme_window_set',
-    'programme_create_from_stack', 'programme_nearby', 'programme_add_provider', 'put_local_check_definition',
+    'multiplan_show', 'multiplan_list', 'multiplan_create', 'multiplan_next',
+    'multiplan_approve', 'multiplan_mark_read', 'multiplan_window_get', 'multiplan_window_set',
+    'multiplan_create_from_stack', 'multiplan_nearby', 'multiplan_add_provider', 'put_local_check_definition',
     'list_local_check_definitions', 'remove_local_check_definition',
   ])('covers %s with a typed unavailable result without QA state', async command => {
     expect(registeredCommands()).toContain(command)

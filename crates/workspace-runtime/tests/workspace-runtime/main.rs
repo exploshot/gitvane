@@ -114,6 +114,16 @@ mod merge_recovery_protocol;
 mod message_insights;
 #[path = "../microvm_launch.rs"]
 mod microvm_launch;
+#[path = "../multiplan.rs"]
+mod multiplan;
+#[path = "../multiplan_actions.rs"]
+mod multiplan_actions;
+#[path = "../multiplan_flow_lifecycle.rs"]
+mod multiplan_flow_lifecycle;
+#[path = "../multiplan_imports.rs"]
+mod multiplan_imports;
+#[path = "../multiplan_questions.rs"]
+mod multiplan_questions;
 #[path = "../mutations.rs"]
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]
@@ -138,16 +148,6 @@ mod preview;
 mod preview_configuration;
 #[path = "../profile_writer.rs"]
 mod profile_writer;
-#[path = "../programme.rs"]
-mod programme;
-#[path = "../programme_actions.rs"]
-mod programme_actions;
-#[path = "../programme_flow_lifecycle.rs"]
-mod programme_flow_lifecycle;
-#[path = "../programme_imports.rs"]
-mod programme_imports;
-#[path = "../programme_questions.rs"]
-mod programme_questions;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../read_lane_isolation.rs"]

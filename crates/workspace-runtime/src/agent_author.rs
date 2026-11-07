@@ -13,7 +13,7 @@ use store::{AgentRunRecord, SqlStore};
 use crate::local_review_quality;
 
 pub const NEW_AUTHOR_PREFIX: &str = "author:";
-pub const PROGRAMME_AUTHOR_PREFIX: &str = "programme-author:";
+pub const MULTIPLAN_AUTHOR_PREFIX: &str = "multiplan-author:";
 pub const REVISION_AUTHOR_PREFIX: &str = "local-pr:";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const COMMIT_OID_BYTES: usize = 40;
@@ -182,7 +182,7 @@ impl AuthorPublishGit for GitAuthor {
 }
 
 pub fn parse_author_task(value: &str) -> Result<Option<AuthorTask>> {
-    let new_task = if let Some(bound) = value.strip_prefix(PROGRAMME_AUTHOR_PREFIX) {
+    let new_task = if let Some(bound) = value.strip_prefix(MULTIPLAN_AUTHOR_PREFIX) {
         let (id, task) = bound.split_once(':').ok_or_else(invalid_task_ref)?;
         let id = LocalPullRequestId::parse(id).map_err(|_| invalid_task_ref())?;
         Some((Some(id), task))

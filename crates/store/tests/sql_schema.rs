@@ -17,12 +17,12 @@ use store::sql_schema::{
     local_task_launch_profile, mcp_approval_boundaries, mcp_approval_policy_digests,
     mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
     microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
+    multiplan, multiplan_approval, multiplan_build_window, multiplan_decision,
+    multiplan_dependency, multiplan_group, multiplan_pr, multiplan_question, multiplan_read_mark,
     pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
-    preview_settings, preview_vm_ownership, programme, programme_approval, programme_build_window,
-    programme_decision, programme_dependency, programme_group, programme_pr, programme_question,
-    programme_read_mark, provider_account, provider_account_team, provider_account_team_refresh,
-    provider_repository, pull_request, pull_request_cache_revision, pull_request_inbox_entry,
-    pull_request_inbox_state, pull_request_review_comparison,
+    preview_settings, preview_vm_ownership, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     recent_repository, recent_repository_import, repository, repository_command_options,
     repository_configuration_legacy_keys, repository_provider_link, repository_settings,
@@ -1719,53 +1719,53 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(preview_vm_rows.is_empty());
     covered += 1;
 
-    let programme_rows = programme::table
-        .select(programme::id)
+    let multiplan_rows = multiplan::table
+        .select(multiplan::id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme projection");
-    let group_rows = programme_group::table
-        .select(programme_group::id)
+        .expect("multiplan projection");
+    let group_rows = multiplan_group::table
+        .select(multiplan_group::id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme group projection");
-    let pr_rows = programme_pr::table
-        .select(programme_pr::id)
+        .expect("multiplan group projection");
+    let pr_rows = multiplan_pr::table
+        .select(multiplan_pr::id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme PR projection");
-    let dependency_rows = programme_dependency::table
-        .select(programme_dependency::programme_id)
+        .expect("multiplan PR projection");
+    let dependency_rows = multiplan_dependency::table
+        .select(multiplan_dependency::multiplan_id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme dependency projection");
-    let question_rows = programme_question::table
-        .select(programme_question::id)
+        .expect("multiplan dependency projection");
+    let question_rows = multiplan_question::table
+        .select(multiplan_question::id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme question projection");
-    let decision_rows = programme_decision::table
-        .select(programme_decision::question_id)
+        .expect("multiplan question projection");
+    let decision_rows = multiplan_decision::table
+        .select(multiplan_decision::question_id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme decision projection");
-    let approval_rows = programme_approval::table
-        .select(programme_approval::pr_id)
+        .expect("multiplan decision projection");
+    let approval_rows = multiplan_approval::table
+        .select(multiplan_approval::pr_id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme approval projection");
-    let read_mark_rows = programme_read_mark::table
-        .select(programme_read_mark::pr_id)
+        .expect("multiplan approval projection");
+    let read_mark_rows = multiplan_read_mark::table
+        .select(multiplan_read_mark::pr_id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme read mark projection");
-    let window_rows = programme_build_window::table
-        .select(programme_build_window::programme_id)
+        .expect("multiplan read mark projection");
+    let window_rows = multiplan_build_window::table
+        .select(multiplan_build_window::multiplan_id)
         .limit(ZERO_ROWS)
         .load::<String>(&mut connection)
-        .expect("programme build window projection");
+        .expect("multiplan build window projection");
     let projected = [
-        programme_rows,
+        multiplan_rows,
         group_rows,
         pr_rows,
         dependency_rows,

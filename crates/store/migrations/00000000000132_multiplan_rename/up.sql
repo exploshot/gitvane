@@ -1,0 +1,16 @@
+ALTER TABLE programme RENAME TO multiplan;
+ALTER TABLE programme_group RENAME TO multiplan_group;
+ALTER TABLE programme_pr RENAME TO multiplan_pr;
+ALTER TABLE programme_dependency RENAME TO multiplan_dependency;
+ALTER TABLE programme_question RENAME TO multiplan_question;
+ALTER TABLE programme_decision RENAME TO multiplan_decision;
+ALTER TABLE programme_approval RENAME TO multiplan_approval;
+ALTER TABLE programme_read_mark RENAME TO multiplan_read_mark;
+ALTER TABLE programme_build_window RENAME TO multiplan_build_window;
+ALTER TABLE multiplan_group RENAME COLUMN programme_id TO multiplan_id;
+ALTER TABLE multiplan_pr RENAME COLUMN programme_id TO multiplan_id;
+ALTER TABLE multiplan_dependency RENAME COLUMN programme_id TO multiplan_id;
+ALTER TABLE multiplan_question RENAME COLUMN programme_id TO multiplan_id;
+ALTER TABLE multiplan_build_window RENAME COLUMN programme_id TO multiplan_id;
+DROP INDEX programme_dependency_id_unique;
+CREATE UNIQUE INDEX multiplan_dependency_id_unique ON multiplan_dependency(id);

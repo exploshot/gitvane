@@ -60,8 +60,8 @@ const NON_JOINABLE_FOREIGN_KEYS: [NonJoinableForeignKey; 5] = [
     NonJoinableForeignKey::SecondGrantPrincipal,
     NonJoinableForeignKey::ParentMessageSelfReference,
     NonJoinableForeignKey::MessageIdIsNotPrimaryKey,
-    NonJoinableForeignKey::ProgrammeDependencyFrom,
-    NonJoinableForeignKey::ProgrammeDependencyTo,
+    NonJoinableForeignKey::MultiplanDependencyFrom,
+    NonJoinableForeignKey::MultiplanDependencyTo,
 ];
 
 #[derive(Clone, Copy)]
@@ -69,8 +69,8 @@ enum NonJoinableForeignKey {
     SecondGrantPrincipal,
     ParentMessageSelfReference,
     MessageIdIsNotPrimaryKey,
-    ProgrammeDependencyFrom,
-    ProgrammeDependencyTo,
+    MultiplanDependencyFrom,
+    MultiplanDependencyTo,
 }
 
 impl NonJoinableForeignKey {
@@ -81,8 +81,8 @@ impl NonJoinableForeignKey {
                 ("bus_messages", "bus_messages", "parent_message_id")
             }
             Self::MessageIdIsNotPrimaryKey => ("bus_deliveries", "bus_messages", "message_id"),
-            Self::ProgrammeDependencyFrom => ("programme_dependency", "programme_pr", "from_pr_id"),
-            Self::ProgrammeDependencyTo => ("programme_dependency", "programme_pr", "to_pr_id"),
+            Self::MultiplanDependencyFrom => ("multiplan_dependency", "multiplan_pr", "from_pr_id"),
+            Self::MultiplanDependencyTo => ("multiplan_dependency", "multiplan_pr", "to_pr_id"),
         };
         JoinShape {
             child_table: child_table.to_owned(),

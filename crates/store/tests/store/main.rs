@@ -116,6 +116,8 @@ mod sql_migration_local_checks;
 mod sql_migration_lock;
 #[path = "../sql_migration_login_case.rs"]
 mod sql_migration_login_case;
+#[path = "../sql_migration_multiplan_rename.rs"]
+mod sql_migration_multiplan_rename;
 #[path = "../sql_migration_page_cap.rs"]
 mod sql_migration_page_cap;
 #[path = "../sql_migration_provider_account_git_host.rs"]
@@ -178,6 +180,8 @@ mod sql_migrations;
 mod sql_model_account_registry;
 #[path = "../sql_model_pool_history.rs"]
 mod sql_model_pool_history;
+#[path = "../sql_multiplan.rs"]
+mod sql_multiplan;
 #[path = "../sql_ngg_1160_regression.rs"]
 mod sql_ngg_1160_regression;
 #[path = "../sql_peer_migrations.rs"]
@@ -190,8 +194,6 @@ mod sql_pr_inbox_filters;
 mod sql_pr_query_account_scope;
 #[path = "../sql_preview.rs"]
 mod sql_preview;
-#[path = "../sql_programme.rs"]
-mod sql_programme;
 #[path = "../sql_provider_account_bounds.rs"]
 mod sql_provider_account_bounds;
 #[path = "../sql_provider_repository_keys.rs"]

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { IPC_ERROR_CODES, isIpcErrorCode } from '@/composables/useWorktrees'
 
 const IPC_ERROR_CODE_CASES = [
-  'programme_rejected',
-  'programme_invalid_dependency',
-  'programme_dependency_cycle',
-  'programme_revision_stale',
+  'multiplan_rejected',
+  'multiplan_invalid_dependency',
+  'multiplan_dependency_cycle',
+  'multiplan_revision_stale',
   'agent_lease_owner_stale',
   'agent_run_failed',
   'flow_agent_run_failed',
@@ -30,7 +30,7 @@ describe('worktree IPC error codes', () => {
     expect(isIpcErrorCode(code)).toBe(true)
   })
 
-  it('rejects the obsolete programme stale-revision code', () => {
-    expect(isIpcErrorCode('programme_stale_revision')).toBe(false)
+  it('rejects the obsolete multiplan stale-revision code', () => {
+    expect(isIpcErrorCode('multiplan_stale_revision')).toBe(false)
   })
 })

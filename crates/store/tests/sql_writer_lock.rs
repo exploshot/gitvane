@@ -35,6 +35,7 @@ const BACKUP_CHILD: &str = "backup";
 const BACKUP_FILE_NAME: &str = "backup.sqlite3";
 const REFUSED_BACKUP_FILE_NAME: &str = "refused.sqlite3";
 const WRITER_LOCK_OPERATION: &str = "sql_writer_lock";
+const WRITER_LOCK_VERSION: &str = "00000000000131";
 const RESTORE_OPERATION: &str = "sql_store_restore";
 const IDENTITY_OPERATION: &str = "sql_database_identity";
 const REPLACEMENT_SUFFIX: &str = "-replacement";
@@ -285,7 +286,7 @@ async fn a_restore_is_refused_while_a_peer_is_live_and_passes_after_it_leaves() 
 }
 
 #[test]
-fn the_latest_migration_marks_the_profile_writer_lock_and_changes_no_schema() {
+fn the_writer_lock_migration_marks_the_profile_and_changes_no_schema() {
     let directory = scratch();
     let path = sql_database_path(directory.path());
     let mut connection = open_migrated(&path).expect("migrated database");
@@ -294,14 +295,16 @@ fn the_latest_migration_marks_the_profile_writer_lock_and_changes_no_schema() {
     assert_eq!(embedded.len(), EMBEDDED_MIGRATION_COUNT);
     let applied = connection.applied_migrations().expect("applied migrations");
     assert_eq!(applied.len(), EMBEDDED_MIGRATION_COUNT);
+    let rename = connection.revert_last_migration(MIGRATIONS).expect("rename migration reverted");
+    assert_eq!(rename.to_string(), format!("{LATEST_MIGRATION_VERSION:014}"));
     let tables_before = user_table_names(&mut connection);
     assert!(!tables_before.is_empty());
 
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("latest migration reverted");
-    assert_eq!(reverted.to_string(), format!("{LATEST_MIGRATION_VERSION:014}"));
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("writer lock reverted");
+    assert_eq!(reverted.to_string(), WRITER_LOCK_VERSION);
     assert_eq!(
         connection.applied_migrations().expect("applied after revert").len(),
-        EMBEDDED_MIGRATION_COUNT - 1
+        EMBEDDED_MIGRATION_COUNT - 2
     );
     assert_eq!(user_table_names(&mut connection), tables_before);
 }

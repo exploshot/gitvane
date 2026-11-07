@@ -22,11 +22,11 @@ mod local_command_support;
 pub mod local_merge_commands;
 pub mod local_pull_request_commands;
 pub mod local_review_thread_commands;
+pub mod multiplan_commands;
 pub mod oauth_commands;
 pub mod platform_commands;
 pub mod preview_commands;
 pub mod profile_writer_commands;
-pub mod programme_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
@@ -159,27 +159,27 @@ pub fn specta_builder() -> StableSpectaBuilder {
             flow_commands::parse_flow_yaml,
             flow_commands::render_flow_yaml,
             flow_commands::simulate_flow,
-            programme_commands::programme_list,
-            programme_commands::programme_show,
-            programme_commands::programme_approve,
-            programme_commands::programme_queued_builds,
-            programme_commands::programme_approval_states,
-            programme_commands::programme_start_ready_build,
-            programme_commands::programme_list_questions,
-            programme_commands::programme_ask,
-            programme_commands::programme_answer,
-            programme_commands::programme_reopen,
-            programme_commands::programme_resolve_suggestion,
-            programme_commands::programme_set_agent_questions_enabled,
-            programme_commands::programme_list_for_repository,
-            programme_commands::programme_create,
-            programme_commands::programme_create_from_stack,
-            programme_commands::programme_nearby,
-            programme_commands::programme_add_provider,
-            programme_commands::programme_next,
-            programme_commands::programme_mark_read,
-            programme_commands::programme_window_get,
-            programme_commands::programme_window_set,
+            multiplan_commands::multiplan_list,
+            multiplan_commands::multiplan_show,
+            multiplan_commands::multiplan_approve,
+            multiplan_commands::multiplan_queued_builds,
+            multiplan_commands::multiplan_approval_states,
+            multiplan_commands::multiplan_start_ready_build,
+            multiplan_commands::multiplan_list_questions,
+            multiplan_commands::multiplan_ask,
+            multiplan_commands::multiplan_answer,
+            multiplan_commands::multiplan_reopen,
+            multiplan_commands::multiplan_resolve_suggestion,
+            multiplan_commands::multiplan_set_agent_questions_enabled,
+            multiplan_commands::multiplan_list_for_repository,
+            multiplan_commands::multiplan_create,
+            multiplan_commands::multiplan_create_from_stack,
+            multiplan_commands::multiplan_nearby,
+            multiplan_commands::multiplan_add_provider,
+            multiplan_commands::multiplan_next,
+            multiplan_commands::multiplan_mark_read,
+            multiplan_commands::multiplan_window_get,
+            multiplan_commands::multiplan_window_set,
             agent_bus_commands::send_bus_message,
             agent_bus_commands::get_gui_bus_principal,
             agent_bus_commands::get_bus_mailbox_mode,

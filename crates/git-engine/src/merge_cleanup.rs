@@ -79,6 +79,8 @@ const JOURNAL_SUFFIX: &str = ".json";
 const STAGING_NONCE_BYTES: usize = 16;
 #[cfg(unix)]
 const FINDER_FILE: &str = ".DS_Store";
+#[cfg(unix)]
+const MAX_FOREIGN_ENTRY_DEPTH: usize = 128;
 const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
 const WORKTREE_GIT_METADATA: &str = ".git";
@@ -464,33 +466,110 @@ fn remove_merge_cleanup_intent(
 }
 
 #[cfg(unix)]
-fn first_foreign_entry(
-    directories: &[&std::path::Path],
+struct ForeignEntrySearch<'a> {
+    roots: &'a [&'a std::path::Path],
+    snapshot: &'a [SnapshotEntry],
+    quarantine: Option<&'a std::path::Path>,
+}
+
+#[cfg(unix)]
+fn is_finder_metadata_file(directory: &std::path::Path, name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes() == FINDER_FILE.as_bytes()
+        && std::fs::symlink_metadata(directory.join(name))
+            .is_ok_and(|metadata| metadata.file_type().is_file())
+}
+
+#[cfg(unix)]
+fn sorted_directory_names(
+    directory: &std::path::Path,
+) -> std::io::Result<Option<Vec<std::ffi::OsString>>> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        names.push(entry?.file_name());
+    }
+    names.sort();
+    Ok(Some(names))
+}
+
+#[cfg(unix)]
+fn first_unrecorded_entry(
+    directory: &std::path::Path,
+    relative: &std::path::Path,
+    recorded: &std::collections::BTreeSet<&std::path::Path>,
+    depth: usize,
 ) -> std::io::Result<Option<std::path::PathBuf>> {
-    for directory in directories {
-        let entries = match std::fs::read_dir(directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        let mut names = Vec::new();
-        for entry in entries {
-            let name = entry?.file_name();
-            if name.as_encoded_bytes() != FINDER_FILE.as_bytes() {
-                names.push(name);
-            }
+    if depth >= MAX_FOREIGN_ENTRY_DEPTH {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let Some(names) = sorted_directory_names(directory)? else {
+        return Ok(None);
+    };
+    for name in names {
+        if is_finder_metadata_file(directory, &name) {
+            continue;
         }
-        names.sort();
-        if let Some(name) = names.into_iter().next() {
-            return Ok(Some(directory.join(name)));
+        let path = directory.join(&name);
+        let name_relative = relative.join(&name);
+        if !recorded.contains(name_relative.as_path()) {
+            return Ok(Some(path));
+        }
+        if std::fs::symlink_metadata(&path)?.file_type().is_dir()
+            && let Some(found) = first_unrecorded_entry(&path, &name_relative, recorded, depth + 1)?
+        {
+            return Ok(Some(found));
         }
     }
     Ok(None)
 }
 
 #[cfg(unix)]
+fn first_unrecorded_quarantine_entry(
+    quarantine: &std::path::Path,
+    snapshot: &[SnapshotEntry],
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    let Some(names) = sorted_directory_names(quarantine)? else {
+        return Ok(None);
+    };
+    let recorded_indices = (0..snapshot.len())
+        .map(|index| index.to_string())
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in names {
+        let recorded = name.to_str().is_some_and(|name| {
+            name == SNAPSHOT_ROOT_QUARANTINE_NAME || recorded_indices.contains(name)
+        });
+        if !recorded && !is_finder_metadata_file(quarantine, &name) {
+            return Ok(Some(quarantine.join(name)));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(unix)]
+fn first_foreign_entry(search: &ForeignEntrySearch) -> std::io::Result<Option<std::path::PathBuf>> {
+    let recorded = search
+        .snapshot
+        .iter()
+        .map(|entry| entry.relative.as_path())
+        .collect::<std::collections::BTreeSet<_>>();
+    for root in search.roots {
+        if let Some(found) = first_unrecorded_entry(root, std::path::Path::new(""), &recorded, 0)? {
+            return Ok(Some(found));
+        }
+    }
+    match search.quarantine {
+        Some(quarantine) => first_unrecorded_quarantine_entry(quarantine, search.snapshot),
+        None => Ok(None),
+    }
+}
+
+#[cfg(unix)]
 fn blocked_by_foreign_entry(
-    directories: &[&std::path::Path],
+    search: &ForeignEntrySearch,
     path: &std::path::Path,
     check: &'static str,
     source: std::io::Error,
@@ -498,7 +577,7 @@ fn blocked_by_foreign_entry(
     if source.kind() != std::io::ErrorKind::DirectoryNotEmpty {
         return cleanup_step(path, check, source);
     }
-    match first_foreign_entry(directories) {
+    match first_foreign_entry(search) {
         Ok(Some(entry)) => invalid_cleanup(&entry, cleanup_check::FOREIGN_ENTRY),
         Ok(None) => cleanup_step(path, check, source),
         Err(enumeration) => cleanup_step(path, cleanup_check::DIRECTORY_READ, enumeration),
@@ -510,17 +589,18 @@ fn remove_unrecorded_merge_cleanup_staging(
     staging: &std::path::Path,
     identity: (u64, u64),
 ) -> std::io::Result<()> {
-    let directories = [staging];
+    let roots = [staging];
+    let search = ForeignEntrySearch { roots: &roots, snapshot: &[], quarantine: None };
     if remove_staged_directory_until_done(|| {
         remove_staged_directory_without_checkout(staging, None, FINDER_FILE, identity)
     })
     .map_err(|error| {
-        blocked_by_foreign_entry(&directories, staging, cleanup_check::STAGING_REMOVAL, error)
+        blocked_by_foreign_entry(&search, staging, cleanup_check::STAGING_REMOVAL, error)
     })? {
         Ok(())
     } else {
         Err(blocked_by_foreign_entry(
-            &directories,
+            &search,
             staging,
             cleanup_check::STAGING_REMOVAL,
             std::io::ErrorKind::DirectoryNotEmpty.into(),
@@ -1940,8 +2020,13 @@ fn replay_merge_cleanup_record(
         )
         .map_err(|error| {
             let moved_root = quarantine.path.join(SNAPSHOT_ROOT_QUARANTINE_NAME);
+            let search = ForeignEntrySearch {
+                roots: &[recovery.as_path(), moved_root.as_path()],
+                snapshot,
+                quarantine: Some(quarantine.path.as_path()),
+            };
             blocked_by_foreign_entry(
-                &[recovery.as_path(), moved_root.as_path()],
+                &search,
                 &quarantine.path,
                 cleanup_check::QUARANTINE_REMOVED,
                 error,

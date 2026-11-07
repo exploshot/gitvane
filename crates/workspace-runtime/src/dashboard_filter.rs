@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::dashboard::{DashboardRow, DashboardSnapshot, RowState, attention_item};
+use crate::recent_repositories::describe;
 
 pub const RECENT_PREVIEW_LIMIT: usize = store::RECENT_REPOSITORY_LIMIT;
 
@@ -56,16 +57,6 @@ pub fn display_name(row: &DashboardRow) -> &str {
     }
 }
 
-pub fn display_path(row: &DashboardRow) -> String {
-    match &row.entry.remote {
-        Some(remote) => match remote.port {
-            Some(port) => format!("{}:{port}:{}", remote.host, remote.remote_path),
-            None => format!("{}:{}", remote.host, remote.remote_path),
-        },
-        None => row.entry.path.clone(),
-    }
-}
-
 fn in_scope(row: &DashboardRow, scope: RecentScope) -> bool {
     match scope {
         RecentScope::All => true,
@@ -77,7 +68,7 @@ fn in_scope(row: &DashboardRow, scope: RecentScope) -> bool {
 fn matches_query(row: &DashboardRow, needle: &str) -> bool {
     needle.is_empty()
         || display_name(row).to_lowercase().contains(needle)
-        || display_path(row).to_lowercase().contains(needle)
+        || describe(&row.entry).to_lowercase().contains(needle)
 }
 
 fn empty_reason(

@@ -138,7 +138,7 @@ pub fn repository_card(
                     row.needs_attention.then(|| badge(copy::ATTENTION_BADGE, BadgeTone::Warning)),
                 ),
         )
-        .child(muted_text(SharedString::from(row.path.clone())))
+        .child(muted_text(SharedString::from(row.display_path.clone())))
         .child(muted_text(SharedString::from(opened_line(row.opened_at.as_deref()))))
         .child(body_element(&row.body, &row.path))
         .child(actions)

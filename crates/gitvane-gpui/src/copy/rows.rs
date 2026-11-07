@@ -1,5 +1,6 @@
 pub const RECENT_TITLE: &str = "Recent repositories";
-pub const RECENT_EMPTY: &str = "Open a repository to see local changes and conflicts.";
+pub const RECENT_EMPTY: &str = "No recent repositories";
+pub const RECENT_EMPTY_DETAIL: &str = "Open a local repository to get started.";
 pub const OPEN: &str = "Open";
 pub const REOPEN: &str = "Reopen";
 pub const REOPENING: &str = "Opening…";
@@ -55,12 +56,10 @@ pub const SEARCH_PLACEHOLDER: &str = "Filter repositories by name or path";
 pub const COLUMN_BRANCH: &str = "Branch";
 pub const COLUMN_CHANGES: &str = "Changes";
 pub const COLUMN_SYNC: &str = "Sync";
-pub const PILL_STATUS_ISSUES: &str = "Status issues";
-pub const PILL_ATTENTION_ONLY: &str = "Needs attention";
+pub const PILL_STATUS_ISSUES: &str = "Repository status";
+pub const PILL_ATTENTION_ONLY: &str = "Needs your attention";
 pub const EMPTY_NO_MATCHES: &str = "No repositories match your search.";
-pub const EMPTY_LOADING: &str = "Loading recent repositories…";
 pub const EMPTY_STATUS_CLEAR: &str = "No repositories to show.";
-pub const EMPTY_ATTENTION_CHECKING: &str = "Checking repositories…";
 pub const EMPTY_ATTENTION_CLEAR: &str = "No local changes or conflicts need attention.";
 pub const EMPTY_ATTENTION_PARTIAL: &str = "No changes or conflicts in the repositories we checked.";
 pub const EMPTY_ATTENTION_UNAVAILABLE: &str =
@@ -70,6 +69,10 @@ pub const OPENED_FORMAT: &str = "%b %-d";
 pub const CHECKED_FORMAT: &str = "%-I:%M %p";
 
 pub const OPENED_UNAVAILABLE: &str = "Last opened date unavailable";
+
+pub fn pill_label(label: &str, count: usize) -> String {
+    format!("{label}{SEPARATOR}{count}")
+}
 
 pub fn opened_at(date: &str) -> String {
     format!("Last opened {date}")

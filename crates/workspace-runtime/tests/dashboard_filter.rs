@@ -1,13 +1,16 @@
 use std::time::SystemTime;
 
 use shared_types::RepositoryStatus;
-use shared_types::recent_repositories::{RecentRemoteRepository, RecentRepositoryEntry};
+use shared_types::recent_repositories::{
+    RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
+};
 use workspace_runtime::dashboard::{
     BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState, UnavailableReason,
 };
 use workspace_runtime::dashboard_filter::{
     EmptyReason, RECENT_PREVIEW_LIMIT, RecentFilter, RecentScope, select_recents,
 };
+use workspace_runtime::recent_repositories::describe;
 
 const ROW_COUNT: usize = RECENT_PREVIEW_LIMIT + 4;
 const UNAVAILABLE_STRIDE: usize = 3;
@@ -174,4 +177,25 @@ fn attention_scope_reports_each_empty_reason() {
     let mut checking = all_ready();
     checking.refreshing = true;
     assert_eq!(attention_selection(&checking), Some(EmptyReason::AttentionChecking));
+}
+
+#[test]
+fn expired_session_matches_its_description_and_never_its_hex() {
+    let expired = RecentRepositoryEntry {
+        path: "ssh://session-0123456789abcdef/srv/work".to_owned(),
+        opened_at: 1,
+        availability: Some(RecentRepositoryAvailability::RemoteSessionExpired),
+        remote: None,
+    };
+    let snapshot = DashboardSnapshot {
+        generation: 1,
+        rows: vec![DashboardRow { entry: expired.clone(), state: RowState::Ready(report()) }],
+        ..DashboardSnapshot::default()
+    };
+    let select = |query: &str| {
+        let filter = RecentFilter { query: query.to_owned(), ..RecentFilter::default() };
+        select_recents(&snapshot, &filter).rows.len()
+    };
+    assert_eq!(select(&describe(&expired)), 1);
+    assert_eq!(select("0123456789abcdef"), 0);
 }

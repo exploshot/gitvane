@@ -17,8 +17,9 @@ use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::RowBody;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
+use gitvane_gpui::theme::TOAST_SUCCESS_DURATION;
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, BackgroundExecutor, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::recent_repositories::{RecentRemoteRepository, RecentRepositoryEntry};
 use shared_types::{BranchRef, RepositoryStatus};
@@ -218,10 +219,12 @@ struct Mounted<'a> {
     messages: Entity<MessageCentre>,
     cx: &'a mut VisualTestContext,
     startup_events: Rc<RefCell<Vec<Duration>>>,
+    executor: BackgroundExecutor,
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'a> {
-    cx.executor().allow_parking();
+    let executor = cx.executor();
+    executor.allow_parking();
     let startup_events = Rc::new(RefCell::new(Vec::new()));
     let sink_events = Rc::clone(&startup_events);
     let sink: StartupSink = Rc::new(move |elapsed| sink_events.borrow_mut().push(elapsed));
@@ -232,7 +235,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'
     let shell_messages = messages.clone();
     let (_shell, window_cx) =
         cx.add_window_view(move |_, _| AppShell::new(shell_dashboard, shell_messages));
-    Mounted { dashboard, messages, cx: window_cx, startup_events }
+    Mounted { dashboard, messages, cx: window_cx, startup_events, executor }
 }
 
 impl Mounted<'_> {
@@ -291,6 +294,12 @@ impl Mounted<'_> {
     fn row_failure(&mut self, path: &str) -> Option<RowFailureSource> {
         self.dashboard
             .read_with(&*self.cx, |view, _| view.model().row(path).and_then(|row| row.failure))
+    }
+
+    fn toast_summaries(&mut self) -> Vec<String> {
+        self.messages.read_with(&*self.cx, |messages, _| {
+            messages.toast_summaries().iter().map(|summary| summary.to_string()).collect()
+        })
     }
 
     fn message_summaries(&mut self) -> Vec<String> {
@@ -525,10 +534,7 @@ fn remove_then_undo_restores_the_removed_entry() {
     mounted.wait_until("undo action on the toast", |mounted| {
         mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_some()
     });
-    let toast = mounted.messages.read_with(&*mounted.cx, |messages, _| {
-        messages.toast_summary().map(|summary| summary.to_string())
-    });
-    assert_eq!(toast.as_deref(), Some(copy::REMOVED_FROM_RECENTS));
+    assert_eq!(mounted.toast_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
     assert!(mounted.message_summaries().is_empty());
     mounted.click(TOAST_ACTION_SELECTOR.to_owned());
     mounted.wait_until("entry restored", |mounted| {
@@ -538,6 +544,33 @@ fn remove_then_undo_restores_the_removed_entry() {
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].path, PRESENT);
     assert!(mounted.message_summaries().is_empty());
+    assert!(mounted.toast_summaries().is_empty());
+}
+
+#[test]
+fn removed_toast_expires_and_survives_a_later_failure_until_then() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
+    mounted.wait_until("undo action on the toast", |mounted| {
+        mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_some()
+    });
+    mounted
+        .messages
+        .update(&mut *mounted.cx, |messages, cx| messages.push(copy::OPEN_FAILED, None, cx));
+    mounted.redraw();
+    assert_eq!(
+        mounted.toast_summaries(),
+        vec![copy::REMOVED_FROM_RECENTS.to_owned(), copy::OPEN_FAILED.to_owned()]
+    );
+    assert!(mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_some());
+    mounted.executor.advance_clock(TOAST_SUCCESS_DURATION);
+    mounted.redraw();
+    assert_eq!(mounted.toast_summaries(), vec![copy::OPEN_FAILED.to_owned()]);
+    assert!(mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_none());
 }
 
 #[test]
@@ -588,7 +621,9 @@ fn search_and_pills_narrow_the_recent_list() {
     mounted.click(PILL_STATUS_ISSUES_SELECTOR.to_owned());
     mounted.wait_until("scope cleared", |mounted| mounted.row_paths().len() == 3);
     mounted.click(PILL_ATTENTION_SELECTOR.to_owned());
-    mounted.wait_until("attention scope", |mounted| mounted.row_paths().is_empty());
-    assert_eq!(mounted.empty_reason(), Some(EmptyReason::AttentionPartiallyClear));
+    mounted.wait_until("attention scope settled", |mounted| {
+        mounted.empty_reason() == Some(EmptyReason::AttentionPartiallyClear)
+    });
+    assert!(mounted.row_paths().is_empty());
     assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
 }

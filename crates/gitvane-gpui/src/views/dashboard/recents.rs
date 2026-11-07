@@ -12,17 +12,20 @@ use crate::molecules::{empty_state, filter_pill};
 use crate::organisms::{CardActionHandler, repository_card};
 use crate::views::DashboardView;
 
-fn empty_copy(reason: EmptyReason) -> &'static str {
-    match reason {
-        EmptyReason::Loading => copy::EMPTY_LOADING,
-        EmptyReason::NoRepositories => copy::RECENT_EMPTY,
-        EmptyReason::AttentionChecking => copy::EMPTY_ATTENTION_CHECKING,
-        EmptyReason::StatusFilterClear => copy::EMPTY_STATUS_CLEAR,
-        EmptyReason::AttentionClear => copy::EMPTY_ATTENTION_CLEAR,
-        EmptyReason::AttentionPartiallyClear => copy::EMPTY_ATTENTION_PARTIAL,
-        EmptyReason::AttentionUnavailable => copy::EMPTY_ATTENTION_UNAVAILABLE,
-        EmptyReason::NoMatches => copy::EMPTY_NO_MATCHES,
-    }
+type EmptyLine = (&'static str, Option<&'static str>);
+
+fn empty_copy(reason: EmptyReason) -> Option<EmptyLine> {
+    let line = match reason {
+        EmptyReason::Loading => (copy::CHECKING, None),
+        EmptyReason::NoRepositories => (copy::RECENT_EMPTY, Some(copy::RECENT_EMPTY_DETAIL)),
+        EmptyReason::AttentionChecking => return None,
+        EmptyReason::StatusFilterClear => (copy::EMPTY_STATUS_CLEAR, None),
+        EmptyReason::AttentionClear => (copy::EMPTY_ATTENTION_CLEAR, None),
+        EmptyReason::AttentionPartiallyClear => (copy::EMPTY_ATTENTION_PARTIAL, None),
+        EmptyReason::AttentionUnavailable => (copy::EMPTY_ATTENTION_UNAVAILABLE, None),
+        EmptyReason::NoMatches => (copy::EMPTY_NO_MATCHES, None),
+    };
+    Some(line)
 }
 
 impl DashboardView {
@@ -49,7 +52,7 @@ impl DashboardView {
         let issues =
             div().debug_selector(|| PILL_STATUS_ISSUES_SELECTOR.to_owned()).child(filter_pill(
                 PILL_STATUS_ISSUES_ID,
-                copy::PILL_STATUS_ISSUES,
+                copy::pill_label(copy::PILL_STATUS_ISSUES, self.model.status_issue_count),
                 scope == RecentScope::StatusIssues,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.toggle_scope(RecentScope::StatusIssues, cx)
@@ -58,7 +61,7 @@ impl DashboardView {
         let attention =
             div().debug_selector(|| PILL_ATTENTION_SELECTOR.to_owned()).child(filter_pill(
                 PILL_ATTENTION_ID,
-                copy::PILL_ATTENTION_ONLY,
+                copy::pill_label(copy::PILL_ATTENTION_ONLY, self.model.attention_count),
                 scope == RecentScope::AttentionOnly,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.toggle_scope(RecentScope::AttentionOnly, cx)
@@ -93,7 +96,10 @@ impl DashboardView {
             .children(
                 self.model
                     .empty
-                    .map(|reason| empty_state(empty_copy(reason), RECENTS_EMPTY_SELECTOR)),
+                    .map(|reason| match empty_copy(reason) {
+                        Some((line, detail)) => empty_state(line, detail, RECENTS_EMPTY_SELECTOR),
+                        None => div(),
+                    }),
             )
             .child(
                 div()

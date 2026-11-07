@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    App, AsyncApp, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, rgb,
 };
 
 use crate::atoms::action_button;
@@ -50,21 +50,27 @@ struct Toast {
 
 pub struct MessageCentre {
     entries: Vec<Message>,
-    toast: Option<Toast>,
+    toasts: Vec<Toast>,
     next_id: u64,
 }
 
 impl MessageCentre {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), toast: None, next_id: 0 }
+        Self { entries: Vec::new(), toasts: Vec::new(), next_id: 0 }
     }
 
     pub fn entries(&self) -> &[Message] {
         &self.entries
     }
 
-    pub fn toast_summary(&self) -> Option<&SharedString> {
-        self.toast.as_ref().map(|toast| &toast.summary)
+    pub fn toast_summaries(&self) -> Vec<SharedString> {
+        self.toasts.iter().map(|toast| toast.summary.clone()).collect()
+    }
+
+    fn show(&mut self, toast: Toast) {
+        self.toasts.push(toast);
+        let overflow = self.toasts.len().saturating_sub(theme::TOAST_VISIBLE_LIMIT);
+        self.toasts.drain(..overflow);
     }
 
     fn next_toast_id(&mut self) -> u64 {
@@ -86,7 +92,7 @@ impl MessageCentre {
             summary: summary.clone(),
             detail: detail.map(SharedString::from),
         });
-        self.toast = Some(Toast { id, summary, tone: ToastTone::Failure, action: None });
+        self.show(Toast { id, summary, tone: ToastTone::Failure, action: None });
         cx.notify();
     }
 
@@ -97,17 +103,24 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let id = self.next_toast_id();
-        self.toast = Some(Toast {
+        self.show(Toast {
             id,
             summary: summary.into(),
             tone: ToastTone::Success,
             action: Some(action),
         });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::TOAST_SUCCESS_DURATION).await;
+            if let Some(centre) = this.upgrade() {
+                centre.update(cx, |centre, cx| centre.dismiss_toast(id, cx));
+            }
+        })
+        .detach();
         cx.notify();
     }
 
-    pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
-        self.toast = None;
+    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.toasts.retain(|toast| toast.id != id);
         cx.notify();
     }
 
@@ -120,12 +133,12 @@ impl MessageCentre {
         let action = toast.action.map(|action| {
             let handler = action.handler.clone();
             div().debug_selector(|| TOAST_ACTION_SELECTOR.to_owned()).child(action_button(
-                TOAST_ACTION_ID,
+                (TOAST_ACTION_ID, id as usize),
                 action.label,
                 true,
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
                     handler(window, cx);
-                    this.dismiss_toast(cx);
+                    this.dismiss_toast(id, cx);
                 }),
             ))
         });
@@ -146,7 +159,7 @@ impl MessageCentre {
                 toast_dismiss_id(id),
                 copy::DISMISS,
                 true,
-                cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_toast(cx)),
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.dismiss_toast(id, cx)),
             )))
     }
 
@@ -174,14 +187,14 @@ impl Default for MessageCentre {
 
 impl Render for MessageCentre {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let toast = self.toast.clone();
+        let toasts = self.toasts.clone();
         let list = self.entries.iter().rev().map(Self::entry_row).collect::<Vec<_>>();
         let empty = list.is_empty();
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .children(toast.map(|toast| Self::toast_card(toast, cx)))
+            .children(toasts.into_iter().map(|toast| Self::toast_card(toast, cx)))
             .child(
                 div()
                     .id(MESSAGE_LIST_ID)

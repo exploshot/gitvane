@@ -7,6 +7,7 @@ use workspace_runtime::dashboard::{
 };
 use workspace_runtime::dashboard_actions::{RecentActions, recent_actions};
 use workspace_runtime::dashboard_filter::display_name;
+use workspace_runtime::recent_repositories::describe;
 
 use crate::copy;
 use crate::model::times;
@@ -53,6 +54,7 @@ pub enum RowBody {
 pub struct RowView {
     pub path: String,
     pub title: String,
+    pub display_path: String,
     pub status: StatusTone,
     pub opened_at: Option<String>,
     pub body: RowBody,
@@ -154,6 +156,7 @@ where
     RowView {
         path: row.entry.path.clone(),
         title: title_of(row),
+        display_path: describe(&row.entry),
         status,
         opened_at: times::opened_label(row.entry.opened_at, zone),
         body,

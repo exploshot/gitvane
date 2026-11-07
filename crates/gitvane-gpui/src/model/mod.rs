@@ -5,7 +5,7 @@ pub mod times;
 use std::fmt::Display;
 
 use chrono::TimeZone;
-use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase};
+use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, attention_item};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
@@ -21,6 +21,8 @@ pub struct DashboardModel {
     pub rows_loaded: bool,
     pub empty: Option<EmptyReason>,
     pub total_rows: usize,
+    pub status_issue_count: usize,
+    pub attention_count: usize,
 }
 
 impl DashboardModel {
@@ -34,6 +36,8 @@ impl DashboardModel {
             rows_loaded: false,
             empty: Some(EmptyReason::Loading),
             total_rows: 0,
+            status_issue_count: 0,
+            attention_count: 0,
         }
     }
 
@@ -74,6 +78,12 @@ impl DashboardModel {
             rows_loaded,
             empty: selection.empty,
             total_rows: selection.total,
+            status_issue_count: snapshot.status_issues().len(),
+            attention_count: snapshot
+                .rows
+                .iter()
+                .filter(|row| attention_item(row).is_some())
+                .count(),
         }
     }
 

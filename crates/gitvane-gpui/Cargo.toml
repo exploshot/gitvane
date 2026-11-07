@@ -21,6 +21,10 @@ name = "dashboard_flow"
 path = "tests/dashboard_flow.rs"
 
 [[test]]
+name = "recent_display"
+path = "tests/recent_display.rs"
+
+[[test]]
 name = "times"
 path = "tests/times.rs"
 

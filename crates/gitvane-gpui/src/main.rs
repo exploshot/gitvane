@@ -1,24 +1,57 @@
-use gpui::{
-    App, AppContext, Bounds, Context, IntoElement, Render, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, size,
-};
-use gpui_platform::application;
+use std::fmt::Display;
+use std::sync::Arc;
 
-const WINDOW_TITLE: &str = "GitVane";
+use gitvane_gpui::copy::WINDOW_TITLE;
+use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::runtime::DashboardRuntime;
+use gitvane_gpui::views::{AppShell, DashboardView};
+use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui_platform::application;
+use shared_types::recent_repositories::RecentRepositoryProfile;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+
 const WINDOW_WIDTH_PX: f32 = 1280.0;
 const WINDOW_HEIGHT_PX: f32 = 800.0;
-const EXIT_WINDOW_FAILURE: i32 = 1;
+const EXIT_STARTUP_FAILURE: i32 = 1;
+const STAGE_LOGGING: &str = "logging initialisation failed";
+const STAGE_RUNTIME: &str = "tokio runtime failed";
+const STAGE_SESSION: &str = "dashboard session failed";
+const STAGE_WINDOW: &str = "window creation failed";
 
-struct BlankView;
-
-impl Render for BlankView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+fn startup_profile() -> RecentRepositoryProfile {
+    if cfg!(debug_assertions) {
+        RecentRepositoryProfile::Development
+    } else {
+        RecentRepositoryProfile::Release
     }
 }
 
+fn fail(stage: &str, error: impl Display) -> ! {
+    eprintln!("{WINDOW_TITLE}: {stage}: {error}");
+    std::process::exit(EXIT_STARTUP_FAILURE)
+}
+
 fn main() {
-    application().run(|cx: &mut App| {
+    let clock = StartupClock::start();
+    if let Err(error) = gitvane_core::feedback_log::initialize() {
+        fail(STAGE_LOGGING, error);
+    }
+    let tokio_runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => fail(STAGE_RUNTIME, error),
+    };
+    let _entered = tokio_runtime.enter();
+    let session = match DashboardSession::open_in_app_data(
+        startup_profile(),
+        Arc::new(UnsupportedRemoteReopener),
+    ) {
+        Ok(session) => Arc::new(session),
+        Err(error) => fail(STAGE_SESSION, error),
+    };
+    let runtime = DashboardRuntime::from_session(tokio_runtime.handle().clone(), session);
+    runtime.activate();
+    application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -28,12 +61,15 @@ fn main() {
             }),
             ..Default::default()
         };
-        match cx.open_window(options, |_, cx| cx.new(|_| BlankView)) {
+        let opened = cx.open_window(options, |_, cx| {
+            let messages = cx.new(|_| MessageCentre::new());
+            let probe = FirstFrameProbe::new(clock, tracing_sink());
+            let dashboard = cx.new(|cx| DashboardView::new(runtime, messages.clone(), probe, cx));
+            cx.new(|_| AppShell::new(dashboard, messages))
+        });
+        match opened {
             Ok(_) => cx.activate(true),
-            Err(error) => {
-                eprintln!("{WINDOW_TITLE}: window creation failed: {error}");
-                std::process::exit(EXIT_WINDOW_FAILURE);
-            }
+            Err(error) => fail(STAGE_WINDOW, error),
         }
     });
 }

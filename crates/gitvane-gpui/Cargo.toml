@@ -5,11 +5,28 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "gitvane_gpui"
+path = "src/lib.rs"
+
 [[bin]]
 name = "gitvane-gpui"
 path = "src/main.rs"
 
+[[test]]
+name = "dashboard_flow"
+path = "tests/dashboard_flow.rs"
+
 [dependencies]
+gitvane-core = { workspace = true }
 gpui = { workspace = true }
 gpui-component = { workspace = true }
 gpui_platform = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+workspace-runtime = { workspace = true }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

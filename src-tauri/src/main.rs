@@ -10,8 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-#[cfg(not(debug_assertions))]
-use shared_types::daemon_artifact::DaemonArtifactTarget;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -100,16 +98,6 @@ const DAEMON_ARTIFACT_DEV_SUBDIR: &str = "dist/daemon-bundles";
 const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
 const DAEMON_ARTIFACT_BASE_UNAVAILABLE: &str = "unavailable";
 const REMOTE_RESOURCE_DIR_UNAVAILABLE: &str = "remote resource directory unavailable";
-#[cfg(all(not(debug_assertions), target_os = "linux"))]
-const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
-    &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
-#[cfg(all(not(debug_assertions), target_os = "macos"))]
-const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
-    &[DaemonArtifactTarget::Aarch64AppleDarwin];
-#[cfg(all(not(debug_assertions), not(any(target_os = "linux", target_os = "macos"))))]
-const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] = &[];
-#[cfg(not(debug_assertions))]
-const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
@@ -288,12 +276,14 @@ fn register_remote_transport(
             .join(DAEMON_ARTIFACT_DEV_SUBDIR),
     );
     #[cfg(not(debug_assertions))]
-    let daemon_artifact_base =
-        resource_dir.as_ref().map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR));
+    let daemon_artifact_base = resource_dir
+        .as_deref()
+        .map(gitvane_core::remote_connections::packaged_daemon_artifact_base);
     #[cfg(debug_assertions)]
     let daemon_artifact_targets = &providers_remote::DAEMON_ARTIFACT_TARGETS;
     #[cfg(not(debug_assertions))]
-    let daemon_artifact_targets = DAEMON_ARTIFACT_PACKAGED_TARGETS;
+    let daemon_artifact_targets =
+        gitvane_core::remote_connections::PACKAGED_DAEMON_ARTIFACT_TARGETS;
     let daemon_catalog = match daemon_artifact_base.as_deref() {
         Some(base) => providers_remote::load_daemon_artifact_catalog_for_targets(
             base,

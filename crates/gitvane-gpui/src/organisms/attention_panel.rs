@@ -1,17 +1,18 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
+use gpui::{Div, SharedString, div, rgb};
 
 use crate::atoms::{muted_text, section_title};
 use crate::copy;
 use crate::element_ids::ATTENTION_PANEL_SELECTOR;
 use crate::model::{AttentionGroupView, AttentionState, AttentionView};
 use crate::molecules::attention_row;
+use crate::organisms::CardActionHandler;
 use crate::theme;
 
 pub fn attention_panel(
     state: AttentionState,
     groups: &[AttentionGroupView],
-    on_item: impl Fn(&AttentionView) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    on_item: impl Fn(&AttentionView) -> CardActionHandler,
 ) -> Div {
     let body = match state {
         AttentionState::Empty => div().child(muted_text(copy::ATTENTION_EMPTY)),

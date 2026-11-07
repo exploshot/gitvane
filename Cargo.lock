@@ -3292,6 +3292,7 @@ dependencies = [
  "agent-mcp",
  "agents",
  "dependency-insights",
+ "futures-util",
  "getrandom 0.3.4",
  "git-engine",
  "git2",

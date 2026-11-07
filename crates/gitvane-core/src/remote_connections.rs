@@ -6,17 +6,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use providers_remote::{
-    ClientCloneProgress, ClientWorkerOutput, DaemonDeploymentConsent, OwnedRemoteConnection,
-    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact,
-    ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig,
-    SshStagingConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
-    daemon_artifact_unavailability, daemon_deployment_consent_request,
+    ClientCloneProgress, ClientWorkerOutput, DaemonArtifactCatalog, DaemonDeploymentConsent,
+    OwnedRemoteConnection, REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT,
+    RejectedDaemonArtifact, ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig,
+    SshHostSpecsConfig, SshStagingConfig, TransportLimits, VerifiedDaemonArtifact,
+    VerifiedResourceBundle, daemon_artifact_unavailability, daemon_deployment_consent_request,
     discover_ssh_host_for_consent, resolve_ssh_deployment_target, select_daemon_artifact,
     stage_remote_resources,
 };
 use shared_errors::{
     Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
 };
+use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing, RemoteDirectoryRequest,
@@ -86,6 +87,32 @@ pub struct ConsentedTransportInputs {
 pub struct ConsentedTransport {
     pub consent: Arc<DeploymentConsentService>,
     pub config: RemoteTransportConfig,
+}
+
+pub const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
+
+#[cfg(target_os = "linux")]
+pub const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] =
+    &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
+#[cfg(target_os = "macos")]
+pub const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] =
+    &[DaemonArtifactTarget::Aarch64AppleDarwin];
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] = &[];
+
+pub fn packaged_daemon_artifact_base(resource_dir: &Path) -> PathBuf {
+    resource_dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR)
+}
+
+pub fn load_packaged_daemon_catalog(resource_dir: Option<&Path>) -> DaemonArtifactCatalog {
+    match resource_dir {
+        Some(directory) => providers_remote::load_daemon_artifact_catalog_for_targets(
+            &packaged_daemon_artifact_base(directory),
+            env!("CARGO_PKG_VERSION"),
+            PACKAGED_DAEMON_ARTIFACT_TARGETS,
+        ),
+        None => DaemonArtifactCatalog::default(),
+    }
 }
 
 pub struct ReleaseTransportInputs {

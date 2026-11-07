@@ -140,8 +140,8 @@ impl DashboardView {
                 }
             }
             Ok(Ok(None)) => {}
-            Ok(Err(error)) => deliver(&messages, Notice::picker(error.to_string()), cx),
-            Err(error) => deliver(&messages, Notice::picker(error.to_string()), cx),
+            Ok(Err(error)) => Notice::picker(error.to_string()).deliver(&messages, cx),
+            Err(error) => Notice::picker(error.to_string()).deliver(&messages, cx),
         })
         .detach();
     }
@@ -153,7 +153,7 @@ impl DashboardView {
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = opening.await;
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
-                deliver(&messages, notice, cx);
+                notice.deliver(&messages, cx);
             }
         })
         .detach();
@@ -176,7 +176,7 @@ impl DashboardView {
                     None => false,
                 };
             if !consent_opened && let Some(notice) = finish_reopen(&runtime, outcome) {
-                deliver(&messages, notice, cx);
+                notice.deliver(&messages, cx);
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
@@ -231,9 +231,9 @@ impl DashboardView {
                     view.last_removed = Some(entry);
                     cx.notify();
                 }),
-                None => deliver(&messages, Notice::removed_without_undo(entry), cx),
+                None => Notice::removed_without_undo(entry).deliver(&messages, cx),
             },
-            Err(error) => deliver(&messages, Notice::failure(copy::REMOVE_FAILED, &error), cx),
+            Err(error) => Notice::failure(copy::REMOVE_FAILED, &error).deliver(&messages, cx),
         })
         .detach();
     }
@@ -253,7 +253,7 @@ impl DashboardView {
                     });
                 }
             }
-            Err(error) => deliver(&messages, Notice::failure(copy::RESTORE_FAILED, &error), cx),
+            Err(error) => Notice::failure(copy::RESTORE_FAILED, &error).deliver(&messages, cx),
         })
         .detach();
     }
@@ -310,10 +310,10 @@ impl Notice {
     fn reopen(summary: &'static str, detail: Option<String>) -> Self {
         Self { summary, detail }
     }
-}
 
-fn deliver(messages: &Entity<MessageCentre>, notice: Notice, cx: &mut AsyncApp) {
-    deliver_from_task(messages, notice.summary, notice.detail, cx);
+    fn deliver(self, messages: &Entity<MessageCentre>, cx: &mut AsyncApp) {
+        deliver_from_task(messages, self.summary, self.detail, cx);
+    }
 }
 
 async fn open_and_report(
@@ -324,7 +324,7 @@ async fn open_and_report(
 ) {
     match runtime.open_repository(path).await {
         Ok(_) => runtime.refresh(),
-        Err(error) => deliver(messages, Notice::failure(copy::OPEN_FAILED, &error), cx),
+        Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
     }
 }
 

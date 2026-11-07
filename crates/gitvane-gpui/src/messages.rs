@@ -25,6 +25,8 @@ pub struct Message {
     pub id: u64,
     pub summary: SharedString,
     pub detail: Option<SharedString>,
+    pub key: Option<SharedString>,
+    pub group: Option<SharedString>,
 }
 
 pub struct MessageCentre {
@@ -53,15 +55,48 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let id = self.insert(summary.into(), detail, None, None);
+        self.toast = Some(id);
+        cx.notify();
+    }
+
+    pub fn push_keyed(
+        &mut self,
+        group: &str,
+        key: String,
+        summary: impl Into<SharedString>,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.entries.iter().any(|message| message.key.as_deref() == Some(key.as_str())) {
+            return;
+        }
+        self.insert(summary.into(), detail, Some(key.into()), Some(group.to_owned().into()));
+        cx.notify();
+    }
+
+    pub fn dismiss_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        self.entries.retain(|message| message.group.as_deref() != Some(group));
+        cx.notify();
+    }
+
+    fn insert(
+        &mut self,
+        summary: SharedString,
+        detail: Option<String>,
+        key: Option<SharedString>,
+        group: Option<SharedString>,
+    ) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.entries.push(Message {
             id,
-            summary: summary.into(),
+            summary,
             detail: detail.map(SharedString::from),
+            key,
+            group,
         });
-        self.toast = Some(id);
-        cx.notify();
+        id
     }
 
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {

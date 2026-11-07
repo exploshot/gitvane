@@ -13,6 +13,9 @@ use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable};
 use crate::organisms::{CardActionHandler, PullRequestCardHandlers, pull_request_card};
 use crate::pull_requests::{PullRequestRuntime, now_seconds};
 
+const FACT_REFRESH_SYNC_FAILED: &str = "sync-failed";
+const FACT_REFRESH_TARGET_LISTING_FAILED: &str = "target-listing-failed";
+
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
     messages: Entity<MessageCentre>,
@@ -22,6 +25,7 @@ pub struct PullRequestPanel {
     state: PullRequestCardState,
     syncing: bool,
     generation: u64,
+    sweep_pending: bool,
 }
 
 impl PullRequestPanel {
@@ -39,6 +43,7 @@ impl PullRequestPanel {
             state: PullRequestCardState::Loading,
             syncing: false,
             generation: 0,
+            sweep_pending: false,
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -107,31 +112,33 @@ impl PullRequestPanel {
     }
 
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
-        match event.outcome {
-            PrFactRefreshOutcome::Succeeded => self.reload(false, cx),
+        let account = event.provider_account_id;
+        let (kind, code, summary) = match event.outcome {
+            PrFactRefreshOutcome::Succeeded => {
+                self.messages.update(cx, |messages, cx| messages.dismiss_group(&account, cx));
+                self.reload(false, cx);
+                return;
+            }
             PrFactRefreshOutcome::SyncFailed { error_code } => {
-                let detail = match error_code {
-                    Some(code) => format!("{}: {code}", event.provider_account_id),
-                    None => event.provider_account_id,
-                };
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::PR_SYNC_FAILED, Some(detail), cx)
-                });
+                (FACT_REFRESH_SYNC_FAILED, error_code, copy::PR_SYNC_FAILED)
             }
             PrFactRefreshOutcome::TargetListingFailed => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(
-                        copy::PR_TARGET_LISTING_FAILED,
-                        Some(event.provider_account_id),
-                        cx,
-                    )
-                });
+                (FACT_REFRESH_TARGET_LISTING_FAILED, None, copy::PR_TARGET_LISTING_FAILED)
             }
-        }
+        };
+        let detail = match &code {
+            Some(code) => format!("{account}: {code}"),
+            None => account.clone(),
+        };
+        let key = format!("{:?}", (&account, kind, &code));
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(&account, key, summary, Some(detail), cx)
+        });
     }
 
     fn reload(&mut self, sweep_when_needed: bool, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.sweep_pending |= sweep_when_needed;
         let generation = self.generation;
         let loading = self.runtime.load();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -139,9 +146,8 @@ impl PullRequestPanel {
             let Some(panel) = this.upgrade() else {
                 return;
             };
-            let needs_sweep = panel.update(cx, |panel, cx| {
-                panel.finish_reload(generation, outcome, sweep_when_needed, cx)
-            });
+            let needs_sweep =
+                panel.update(cx, |panel, cx| panel.finish_reload(generation, outcome, cx));
             if needs_sweep {
                 panel.update(cx, |panel, cx| panel.sweep(cx));
             }
@@ -153,15 +159,15 @@ impl PullRequestPanel {
         &mut self,
         generation: u64,
         outcome: Result<(DashboardPullRequests, i64)>,
-        sweep_when_needed: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         if generation != self.generation {
             return false;
         }
+        let sweep_requested = std::mem::take(&mut self.sweep_pending);
         match outcome {
             Ok((loaded, now)) => {
-                let needs_sweep = sweep_when_needed && loaded.needs_initial_sweep;
+                let needs_sweep = sweep_requested && loaded.needs_initial_sweep;
                 self.apply(loaded, now, cx);
                 needs_sweep
             }

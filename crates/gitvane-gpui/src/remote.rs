@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
-use gitvane_core::remote_connections::{ReleaseTransportInputs, consented_release_transport};
+use gitvane_core::remote_connections::{
+    ReleaseTransportInputs, consented_release_transport, load_packaged_daemon_catalog,
+};
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
 };
@@ -17,7 +19,7 @@ use crate::runtime::{RuntimeFuture, run_on};
 
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(150);
 const SHUTDOWN_TIMED_OUT: &str = "remote session shutdown exceeded its budget";
-const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
+const REMOTE_RESOURCE_DIR_UNAVAILABLE: &str = "remote resource directory unavailable";
 
 fn preview_failure(failure: ConsentPreviewFailure) -> Error {
     match failure {
@@ -36,14 +38,14 @@ pub struct RemoteRuntime {
 
 impl RemoteRuntime {
     pub fn build(handle: Handle, database: Arc<store::SqlStore>) -> Result<Self> {
-        let resource_dir = discover_daemon_resource_directory()?;
-        let catalog = match &resource_dir {
-            Some(directory) => providers_remote::load_daemon_artifact_catalog(
-                &directory.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR),
-                env!("CARGO_PKG_VERSION"),
-            ),
-            None => providers_remote::DaemonArtifactCatalog::default(),
+        let resource_dir = match discover_daemon_resource_directory() {
+            Ok(directory) => directory,
+            Err(error) => {
+                eprintln!("{REMOTE_RESOURCE_DIR_UNAVAILABLE}: {error}");
+                None
+            }
         };
+        let catalog = load_packaged_daemon_catalog(resource_dir.as_deref());
         let transport = consented_release_transport(ReleaseTransportInputs {
             database,
             artifacts: catalog.artifacts,

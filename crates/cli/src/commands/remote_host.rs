@@ -3,7 +3,7 @@ use crate::{GlobalArgs, data_dir, live_client};
 use clap::{Args, Subcommand};
 use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
 use gitvane_core::remote_connections::{
-    ConsentedTransportInputs, HeadlessRemoteConnection, RemoteWorkerFailure,
+    HeadlessRemoteConnection, ReleaseTransportInputs, RemoteWorkerFailure,
 };
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,6 @@ use shared_types::remote_consent::{
     RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
 };
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
-use shared_types::remote_protocol::ProtocolText;
 use std::path::PathBuf;
 use std::sync::Arc;
 use workspace_runtime::live_control::{LiveConnection, LiveOperation, LiveResult};
@@ -362,15 +361,13 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
     );
     let rejected_artifacts = catalog.rejected.clone();
     let artifacts = catalog.require_artifacts()?;
-    let transport = remote_connections::consented_transport(ConsentedTransportInputs {
+    let transport = remote_connections::consented_release_transport(ReleaseTransportInputs {
         database,
         artifacts,
         rejected_artifacts,
         resource_dir: args.resource_dir,
         grantee: store::DurableGrantee::Cli,
-        known_hosts: known_hosts()?,
-        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
-    });
+    })?;
     remote_connections::connect_headless_staged(&transport.config, intent)
         .await
         .map_err(connect_failure)

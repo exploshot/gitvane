@@ -1,37 +1,39 @@
 mod attention;
 mod rows;
 mod summary;
+pub mod times;
 
+use std::fmt::Display;
+
+use chrono::TimeZone;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase};
+use workspace_runtime::dashboard_filter::{
+    EmptyReason, RecentFilter, RecentScope, count_in_scope, select_recents,
+};
 use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
-pub use rows::{ReadySummary, RowBody, RowTitle, RowView};
+pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use summary::SummaryTabView;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RecentsState {
-    Populated,
-    NoRepositories,
-    FilterEmpty,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {
     pub tabs: Vec<SummaryTabView>,
-    pub recents: RecentsState,
     pub rows: Vec<RowView>,
     pub groups: Vec<AttentionGroupView>,
     pub attention: AttentionState,
     pub refreshing: bool,
     pub recent_failure: Option<String>,
     pub rows_loaded: bool,
+    pub empty: Option<EmptyReason>,
+    pub total_rows: usize,
+    pub status_issue_count: usize,
+    pub attention_count: usize,
 }
 
 impl DashboardModel {
     pub fn empty() -> Self {
         Self {
-            recents: RecentsState::NoRepositories,
             tabs: summary::summary_tabs(
                 &DashboardSummary::from_snapshot(&DashboardSnapshot::default()),
                 ViewFilter::default(),
@@ -42,20 +44,25 @@ impl DashboardModel {
             refreshing: false,
             recent_failure: None,
             rows_loaded: false,
+            empty: Some(EmptyReason::Loading),
+            total_rows: 0,
+            status_issue_count: 0,
+            attention_count: 0,
         }
     }
 
-    pub fn from_snapshot(snapshot: &DashboardSnapshot, filter: ViewFilter) -> Self {
-        let visible = filter.rows(snapshot);
-        let rows: Vec<RowView> = visible.iter().map(|row| rows::row_view(row, snapshot)).collect();
-        let groups: Vec<AttentionGroupView> = attention::group_views(&visible);
-        let recents = if !rows.is_empty() {
-            RecentsState::Populated
-        } else if snapshot.rows.is_empty() {
-            RecentsState::NoRepositories
-        } else {
-            RecentsState::FilterEmpty
-        };
+    pub fn from_snapshot<Tz: TimeZone>(
+        snapshot: &DashboardSnapshot,
+        filter: &RecentFilter,
+        zone: &Tz,
+    ) -> Self
+    where
+        Tz::Offset: Display,
+    {
+        let selection = select_recents(snapshot, filter);
+        let rows: Vec<RowView> =
+            selection.rows.iter().map(|row| rows::row_view(row, snapshot, zone)).collect();
+        let groups: Vec<AttentionGroupView> = attention::group_views(&filter.view.rows(snapshot));
         let attention = if !groups.is_empty() {
             AttentionState::Groups
         } else if snapshot.checking() {
@@ -70,8 +77,7 @@ impl DashboardModel {
             && local_rows.peek().is_some()
             && local_rows.all(|row| row.state.phase() != RowPhase::Loading);
         Self {
-            recents,
-            tabs: summary::summary_tabs(&DashboardSummary::from_snapshot(snapshot), filter),
+            tabs: summary::summary_tabs(&DashboardSummary::from_snapshot(snapshot), filter.view),
             rows,
             groups,
             attention,
@@ -81,6 +87,10 @@ impl DashboardModel {
                 .as_ref()
                 .map(|failure| format!("{}: {}", failure.code, failure.detail)),
             rows_loaded,
+            empty: selection.empty,
+            total_rows: selection.total,
+            status_issue_count: count_in_scope(snapshot, RecentScope::StatusIssues),
+            attention_count: count_in_scope(snapshot, RecentScope::AttentionOnly),
         }
     }
 

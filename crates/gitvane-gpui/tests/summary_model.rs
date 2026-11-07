@@ -1,12 +1,14 @@
 use std::time::SystemTime;
 
+use chrono::Utc;
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{DashboardModel, RecentsState};
+use gitvane_gpui::model::DashboardModel;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use workspace_runtime::dashboard::{
     BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState,
 };
+use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter};
 use workspace_runtime::dashboard_view::ViewFilter;
 
 const CLEAN: &str = "/work/clean";
@@ -30,6 +32,10 @@ fn ready(entries: Vec<StatusEntry>) -> RowState {
     ))
 }
 
+fn model_for(snapshot: &DashboardSnapshot, view: ViewFilter) -> DashboardModel {
+    DashboardModel::from_snapshot(snapshot, &RecentFilter { view, ..RecentFilter::default() }, &Utc)
+}
+
 fn snapshot() -> DashboardSnapshot {
     let modified = StatusEntry {
         path: "file.txt".to_owned(),
@@ -50,8 +56,8 @@ fn snapshot() -> DashboardSnapshot {
 #[test]
 fn attention_filter_narrows_recents_and_attention_and_selects_its_tab() {
     let snapshot = snapshot();
-    let everything = DashboardModel::from_snapshot(&snapshot, ViewFilter::Repositories);
-    let narrowed = DashboardModel::from_snapshot(&snapshot, ViewFilter::Attention);
+    let everything = model_for(&snapshot, ViewFilter::Repositories);
+    let narrowed = model_for(&snapshot, ViewFilter::Attention);
     assert_eq!(everything.rows.len(), snapshot.rows.len());
     let paths: Vec<&str> = narrowed.rows.iter().map(|row| row.path.as_str()).collect();
     assert_eq!(paths, vec![DIRTY]);
@@ -64,7 +70,7 @@ fn attention_filter_narrows_recents_and_attention_and_selects_its_tab() {
 
 #[test]
 fn tabs_cover_every_filter_with_counts_and_unknown_pull_request_chips() {
-    let model = DashboardModel::from_snapshot(&snapshot(), ViewFilter::Repositories);
+    let model = model_for(&snapshot(), ViewFilter::Repositories);
     let filters: Vec<ViewFilter> = model.tabs.iter().map(|tab| tab.filter).collect();
     assert_eq!(filters, ViewFilter::ALL.to_vec());
     let by = |filter: ViewFilter| model.tabs.iter().find(|tab| tab.filter == filter).cloned();
@@ -86,7 +92,7 @@ fn tabs_cover_every_filter_with_counts_and_unknown_pull_request_chips() {
 fn every_filter_selects_exactly_its_own_tab() {
     let snapshot = snapshot();
     for filter in ViewFilter::ALL {
-        let model = DashboardModel::from_snapshot(&snapshot, filter);
+        let model = model_for(&snapshot, filter);
         let selected: Vec<ViewFilter> =
             model.tabs.iter().filter(|tab| tab.selected).map(|tab| tab.filter).collect();
         assert_eq!(selected, vec![filter]);
@@ -97,11 +103,12 @@ fn every_filter_selects_exactly_its_own_tab() {
 fn filter_with_no_matching_rows_reports_filter_empty_not_no_repositories() {
     let mut clean = snapshot();
     clean.rows.retain(|row| row.path() == CLEAN);
-    let filtered = DashboardModel::from_snapshot(&clean, ViewFilter::Attention);
+    let filtered = model_for(&clean, ViewFilter::Attention);
     assert!(filtered.rows.is_empty());
-    assert_eq!(filtered.recents, RecentsState::FilterEmpty);
-    let everything = DashboardModel::from_snapshot(&clean, ViewFilter::Repositories);
-    assert_eq!(everything.recents, RecentsState::Populated);
-    let none = DashboardModel::from_snapshot(&DashboardSnapshot::default(), ViewFilter::Attention);
-    assert_eq!(none.recents, RecentsState::NoRepositories);
+    assert_eq!(filtered.empty, Some(EmptyReason::ViewEmpty));
+    let everything = model_for(&clean, ViewFilter::Repositories);
+    assert_eq!(everything.empty, None);
+    let settled = DashboardSnapshot { generation: 1, ..DashboardSnapshot::default() };
+    let none = model_for(&settled, ViewFilter::Attention);
+    assert_eq!(none.empty, Some(EmptyReason::NoRepositories));
 }

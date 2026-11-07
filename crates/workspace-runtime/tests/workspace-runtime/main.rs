@@ -46,6 +46,8 @@ mod credential_settlement;
 mod dashboard;
 #[path = "../dashboard_actions.rs"]
 mod dashboard_actions;
+#[path = "../dashboard_filter.rs"]
+mod dashboard_filter;
 #[path = "../dashboard_session.rs"]
 mod dashboard_session;
 #[path = "../dashboard_view.rs"]

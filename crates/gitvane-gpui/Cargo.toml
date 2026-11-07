@@ -24,7 +24,16 @@ path = "tests/dashboard_flow.rs"
 name = "summary_model"
 path = "tests/summary_model.rs"
 
+[[test]]
+name = "recent_display"
+path = "tests/recent_display.rs"
+
+[[test]]
+name = "times"
+path = "tests/times.rs"
+
 [dependencies]
+chrono = { workspace = true }
 gitvane-core = { workspace = true }
 gpui = { workspace = true }
 gpui-component = { workspace = true }

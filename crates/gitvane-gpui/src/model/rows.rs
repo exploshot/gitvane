@@ -1,18 +1,44 @@
-use std::path::Path;
+use std::fmt::Display;
 
+use chrono::TimeZone;
 use workspace_runtime::dashboard::{
-    DashboardRow, DashboardSnapshot, RepositorySummary, RowFailureSource, RowState, Tracking,
-    UnavailableReason,
+    DashboardRow, DashboardSnapshot, RepositoryReport, RepositorySummary, RowFailureSource,
+    RowState, Tracking, UnavailableReason,
 };
 use workspace_runtime::dashboard_actions::{RecentActions, recent_actions};
+use workspace_runtime::dashboard_filter::display_name;
+use workspace_runtime::recent_repositories::describe;
 
 use crate::copy;
+use crate::model::times;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadySummary {
     pub head: String,
-    pub changes: String,
+    pub dirty: Option<String>,
+    pub conflicts: Option<String>,
     pub sync: String,
+    pub checked_at: String,
+}
+
+impl ReadySummary {
+    pub fn changes(&self) -> String {
+        match (&self.conflicts, &self.dirty) {
+            (Some(conflicts), Some(dirty)) => format!("{conflicts}{}{dirty}", copy::SEPARATOR),
+            (Some(only), None) | (None, Some(only)) => only.clone(),
+            (None, None) => copy::CLEAN.to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusTone {
+    Clean,
+    Dirty,
+    Conflict,
+    Stale,
+    Unavailable,
+    Loading,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,37 +51,20 @@ pub enum RowBody {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RowTitle {
-    Remote(String),
-    Directory(String),
-    Unnamed(String),
-}
-
-impl RowTitle {
-    pub fn text(&self) -> &str {
-        match self {
-            Self::Remote(text) | Self::Directory(text) | Self::Unnamed(text) => text,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowView {
     pub path: String,
-    pub title: RowTitle,
+    pub title: String,
+    pub display_path: String,
+    pub status: StatusTone,
+    pub opened_at: Option<String>,
     pub body: RowBody,
     pub needs_attention: bool,
     pub actions: RecentActions,
     pub failure: Option<RowFailureSource>,
 }
 
-pub(crate) fn title_of(row: &DashboardRow) -> RowTitle {
-    match (&row.entry.remote, Path::new(&row.entry.path).file_name().and_then(|name| name.to_str()))
-    {
-        (Some(remote), _) => RowTitle::Remote(remote.label.clone()),
-        (None, Some(name)) => RowTitle::Directory(name.to_owned()),
-        (None, None) => RowTitle::Unnamed(row.entry.path.clone()),
-    }
+pub(crate) fn title_of(row: &DashboardRow) -> String {
+    display_name(row).to_owned()
 }
 
 fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
@@ -81,16 +90,6 @@ fn head_label(summary: &RepositorySummary) -> String {
     }
 }
 
-fn changes_label(summary: &RepositorySummary) -> String {
-    if summary.conflicts > 0 {
-        copy::conflict_files(summary.conflicts)
-    } else if summary.changed > 0 {
-        copy::changed_files(summary.changed)
-    } else {
-        copy::CLEAN.to_owned()
-    }
-}
-
 fn sync_label(summary: &RepositorySummary) -> String {
     match (summary.tracking, summary.ahead, summary.behind) {
         (Tracking::NoUpstream, _, _) => copy::NO_UPSTREAM.to_owned(),
@@ -104,31 +103,63 @@ fn sync_label(summary: &RepositorySummary) -> String {
     }
 }
 
-fn ready_summary(summary: &RepositorySummary) -> ReadySummary {
+fn ready_summary<Tz: TimeZone>(report: &RepositoryReport, zone: &Tz) -> ReadySummary
+where
+    Tz::Offset: Display,
+{
+    let summary = &report.summary;
     ReadySummary {
         head: head_label(summary),
-        changes: changes_label(summary),
+        dirty: (summary.changed > 0).then(|| copy::changed_files(summary.changed)),
+        conflicts: (summary.conflicts > 0).then(|| copy::conflict_files(summary.conflicts)),
         sync: sync_label(summary),
+        checked_at: times::checked_label(report.checked_at, zone),
     }
 }
 
-fn body_of(row: &DashboardRow) -> RowBody {
+fn status_of(body: &RowBody) -> StatusTone {
+    match body {
+        RowBody::Loading => StatusTone::Loading,
+        RowBody::Unavailable(_) | RowBody::RemoteClosed => StatusTone::Unavailable,
+        RowBody::Stale(_) => StatusTone::Stale,
+        RowBody::Ready(summary) if summary.conflicts.is_some() => StatusTone::Conflict,
+        RowBody::Ready(summary) if summary.dirty.is_some() => StatusTone::Dirty,
+        RowBody::Ready(_) => StatusTone::Clean,
+    }
+}
+
+fn body_of<Tz: TimeZone>(row: &DashboardRow, zone: &Tz) -> RowBody
+where
+    Tz::Offset: Display,
+{
     match &row.state {
         RowState::Loading { previous: None } => RowBody::Loading,
         RowState::Loading { previous: Some(report) } | RowState::Stale { report, .. } => {
-            RowBody::Stale(ready_summary(&report.summary))
+            RowBody::Stale(ready_summary(report, zone))
         }
-        RowState::Ready(report) => RowBody::Ready(ready_summary(&report.summary)),
+        RowState::Ready(report) => RowBody::Ready(ready_summary(report, zone)),
         RowState::Unavailable(reason) => RowBody::Unavailable(unavailable_copy(reason)),
         RowState::RemoteClosed => RowBody::RemoteClosed,
     }
 }
 
-pub(crate) fn row_view(row: &DashboardRow, snapshot: &DashboardSnapshot) -> RowView {
+pub(crate) fn row_view<Tz: TimeZone>(
+    row: &DashboardRow,
+    snapshot: &DashboardSnapshot,
+    zone: &Tz,
+) -> RowView
+where
+    Tz::Offset: Display,
+{
+    let body = body_of(row, zone);
+    let status = status_of(&body);
     RowView {
         path: row.entry.path.clone(),
         title: title_of(row),
-        body: body_of(row),
+        display_path: describe(&row.entry),
+        status,
+        opened_at: times::opened_label(row.entry.opened_at, zone),
+        body,
         needs_attention: workspace_runtime::dashboard::attention_item(row).is_some(),
         actions: recent_actions(row),
         failure: snapshot.row_failure(row.path()).map(|failure| failure.source),

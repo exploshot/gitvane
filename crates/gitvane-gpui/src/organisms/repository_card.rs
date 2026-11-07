@@ -3,28 +3,53 @@ use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
 
 use workspace_runtime::dashboard_actions::RecentAction;
 
-use crate::atoms::{BadgeTone, action_button, badge, muted_text, section_title};
+use crate::atoms::{BadgeTone, action_button, badge, muted_text, section_title, status_dot};
 use crate::copy;
 use crate::element_ids::{
     repository_action_id, repository_action_selector, repository_card_selector,
     unavailable_state_selector,
 };
-use crate::model::{RowBody, RowView};
-use crate::molecules::status_line;
+use crate::model::{ReadySummary, RowBody, RowView, StatusTone};
+use crate::molecules::row_columns;
 use crate::theme;
 
 pub type CardActionHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+fn ready_element(summary: &ReadySummary) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(row_columns(&summary.head, &summary.changes(), &summary.sync))
+        .child(muted_text(SharedString::from(copy::checked_at(&summary.checked_at))))
+}
+
+fn opened_line(opened_at: Option<&str>) -> String {
+    match opened_at {
+        Some(date) => copy::opened_at(date),
+        None => copy::OPENED_UNAVAILABLE.to_owned(),
+    }
+}
+
+fn status_color(tone: StatusTone) -> u32 {
+    match tone {
+        StatusTone::Clean => theme::SUCCESS,
+        StatusTone::Dirty | StatusTone::Stale => theme::WARNING,
+        StatusTone::Conflict | StatusTone::Unavailable => theme::DANGER,
+        StatusTone::Loading => theme::TEXT_MUTED,
+    }
+}
+
 fn body_element(body: &RowBody, path: &str) -> Div {
     match body {
         RowBody::Loading => div().child(muted_text(copy::LOADING)),
-        RowBody::Ready(summary) => status_line(&summary.head, &summary.changes, &summary.sync),
+        RowBody::Ready(summary) => ready_element(summary),
         RowBody::Stale(summary) => div()
             .flex()
             .flex_col()
             .gap_1()
             .child(muted_text(copy::STALE))
-            .child(status_line(&summary.head, &summary.changes, &summary.sync)),
+            .child(ready_element(summary)),
         RowBody::Unavailable(message) => {
             let selector = unavailable_state_selector(path);
             div()
@@ -101,12 +126,20 @@ pub fn repository_card(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(section_title(SharedString::from(row.title.text().to_owned())))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(status_dot(status_color(row.status)))
+                        .child(section_title(SharedString::from(row.title.clone()))),
+                )
                 .children(
                     row.needs_attention.then(|| badge(copy::ATTENTION_BADGE, BadgeTone::Warning)),
                 ),
         )
-        .child(muted_text(SharedString::from(row.path.clone())))
+        .child(muted_text(SharedString::from(row.display_path.clone())))
+        .child(muted_text(SharedString::from(opened_line(row.opened_at.as_deref()))))
         .child(body_element(&row.body, &row.path))
         .child(actions)
 }

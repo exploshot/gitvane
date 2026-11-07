@@ -12,26 +12,25 @@ use crate::views::DashboardView;
 impl DashboardView {
     pub(super) fn render_header(&self, cx: &Context<Self>) -> Div {
         let refreshing = self.model.refreshing;
+        let refresh = (self.model.total_rows > 0).then(|| {
+            div().debug_selector(|| REFRESH_ACTION_SELECTOR.to_owned()).child(action_button(
+                REFRESH_ACTION_ID,
+                if refreshing { copy::REFRESHING } else { copy::REFRESH },
+                !refreshing,
+                cx.listener(|this, _: &ClickEvent, _, _| this.runtime.refresh()),
+            ))
+        });
         div().flex().items_center().justify_between().child(heading(copy::WORKSPACE_TITLE)).child(
-            div()
-                .flex()
-                .gap_2()
-                .child(div().debug_selector(|| REFRESH_ACTION_SELECTOR.to_owned()).child(
-                    action_button(
-                        REFRESH_ACTION_ID,
-                        if refreshing { copy::REFRESHING } else { copy::REFRESH },
-                        !refreshing,
-                        cx.listener(|this, _: &ClickEvent, _, _| this.runtime.refresh()),
-                    ),
-                ))
-                .child(div().debug_selector(|| OPEN_REPOSITORY_ACTION_SELECTOR.to_owned()).child(
+            div().flex().gap_2().children(refresh).child(
+                div().debug_selector(|| OPEN_REPOSITORY_ACTION_SELECTOR.to_owned()).child(
                     action_button(
                         OPEN_REPOSITORY_ACTION_ID,
                         copy::OPEN_REPOSITORY,
                         true,
                         cx.listener(|this, _: &ClickEvent, _, cx| this.pick_and_open(cx)),
                     ),
-                )),
+                ),
+            ),
         )
     }
 }

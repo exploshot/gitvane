@@ -6,15 +6,17 @@ mod summary;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use chrono::Local;
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, Context, Entity, PathPromptOptions, Render, SharedString, Subscription, WeakEntity,
-    Window, div, px,
+    AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, Render, SharedString,
+    Subscription, WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
+use workspace_runtime::dashboard_filter::{RecentFilter, RecentScope};
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 use workspace_runtime::dashboard_view::ViewFilter;
 
@@ -23,7 +25,7 @@ use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
 };
 use crate::instrumentation::FirstFrameProbe;
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, ToastAction};
 use crate::model::DashboardModel;
 use crate::runtime::DashboardRuntime;
 use crate::theme;
@@ -33,12 +35,12 @@ pub struct DashboardView {
     messages: Entity<MessageCentre>,
     probe: FirstFrameProbe,
     snapshot: DashboardSnapshot,
-    filter: ViewFilter,
+    filter: RecentFilter,
     model: DashboardModel,
     activation: Option<Subscription>,
+    search_focus: FocusHandle,
     reopening: HashSet<String>,
     reported_failure: Option<String>,
-    last_removed: Option<RecentRepositoryEntry>,
 }
 
 impl DashboardView {
@@ -66,12 +68,12 @@ impl DashboardView {
             messages,
             probe,
             snapshot: DashboardSnapshot::default(),
-            filter: ViewFilter::default(),
+            filter: RecentFilter::default(),
             model: DashboardModel::empty(),
             activation: None,
+            search_focus: cx.focus_handle(),
             reopening: HashSet::new(),
             reported_failure: None,
-            last_removed: None,
         }
     }
 
@@ -83,19 +85,14 @@ impl DashboardView {
         self.reopening.contains(path)
     }
 
-    pub fn last_removed(&self) -> Option<&RecentRepositoryEntry> {
-        self.last_removed.as_ref()
-    }
-
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
         let summary = SharedString::from(summary.to_owned());
         self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
     }
 
-    pub fn select_filter(&mut self, filter: ViewFilter, cx: &mut Context<Self>) {
-        self.filter = filter;
-        self.model = DashboardModel::from_snapshot(&self.snapshot, filter);
-        cx.notify();
+    pub fn select_filter(&mut self, view: ViewFilter, cx: &mut Context<Self>) {
+        self.filter.view = view;
+        self.rebuild(cx);
     }
 
     fn observe_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -110,7 +107,7 @@ impl DashboardView {
     }
 
     fn apply(&mut self, snapshot: DashboardSnapshot, cx: &mut Context<Self>) {
-        let model = DashboardModel::from_snapshot(&snapshot, self.filter);
+        let model = DashboardModel::from_snapshot(&snapshot, &self.filter, &Local);
         self.snapshot = snapshot;
         if model.recent_failure != self.reported_failure {
             if let Some(failure) = &model.recent_failure {
@@ -120,6 +117,44 @@ impl DashboardView {
         }
         self.model = model;
         cx.notify();
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.model = DashboardModel::from_snapshot(&self.snapshot, &self.filter, &Local);
+        cx.notify();
+    }
+
+    pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
+        self.filter.query = query;
+        self.rebuild(cx);
+    }
+
+    pub fn toggle_scope(&mut self, scope: RecentScope, cx: &mut Context<Self>) {
+        self.filter.scope = if self.filter.scope == scope { RecentScope::All } else { scope };
+        self.rebuild(cx);
+    }
+
+    pub fn filter(&self) -> &RecentFilter {
+        &self.filter
+    }
+
+    fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.platform {
+            return;
+        }
+        let mut query = self.filter.query.clone();
+        match (keystroke.key.as_str(), &keystroke.key_char) {
+            (BACKSPACE_KEY, _) => {
+                query.pop();
+            }
+            (_, Some(text)) if text.chars().all(|character| !character.is_control()) => {
+                query.push_str(text);
+            }
+            _ => return,
+        }
+        self.set_query(query, cx);
     }
 
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -194,10 +229,12 @@ impl DashboardView {
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
             Ok(entry) => match this.upgrade() {
-                Some(view) => view.update(cx, |view, cx| {
-                    view.last_removed = Some(entry);
-                    cx.notify();
-                }),
+                Some(_) => {
+                    let action = undo_action(this.clone(), messages.clone(), entry);
+                    messages.update(cx, |messages, cx| {
+                        messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
+                    });
+                }
                 None => deliver(&messages, Notice::removed_without_undo(entry), cx),
             },
             Err(error) => deliver(&messages, Notice::failure(copy::REMOVE_FAILED, &error), cx),
@@ -205,22 +242,13 @@ impl DashboardView {
         .detach();
     }
 
-    pub fn restore_last_removed(&mut self, cx: &mut Context<Self>) {
-        let Some(entry) = self.last_removed.clone() else {
-            return;
-        };
+    pub fn restore_removed(&mut self, entry: RecentRepositoryEntry, cx: &mut Context<Self>) {
         let restoring = self.runtime.restore_recent(entry);
         let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match restoring.await {
-            Ok(()) => {
-                if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| {
-                        view.last_removed = None;
-                        cx.notify();
-                    });
-                }
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Err(error) = restoring.await {
+                deliver(&messages, Notice::failure(copy::RESTORE_FAILED, &error), cx);
             }
-            Err(error) => deliver(&messages, Notice::failure(copy::RESTORE_FAILED, &error), cx),
         })
         .detach();
     }
@@ -277,6 +305,24 @@ impl Notice {
     fn reopen(summary: &'static str, detail: Option<String>) -> Self {
         Self { summary, detail }
     }
+}
+
+const BACKSPACE_KEY: &str = "backspace";
+
+fn undo_action(
+    view: WeakEntity<DashboardView>,
+    messages: Entity<MessageCentre>,
+    removed: RecentRepositoryEntry,
+) -> ToastAction {
+    ToastAction::new(copy::UNDO_REMOVE, move |_, cx| {
+        let entry = removed.clone();
+        if view.update(cx, |view, cx| view.restore_removed(entry, cx)).is_err() {
+            let messages = messages.clone();
+            cx.defer(move |cx| {
+                messages.update(cx, |messages, cx| messages.push(copy::RESTORE_FAILED, None, cx))
+            });
+        }
+    })
 }
 
 fn deliver(messages: &Entity<MessageCentre>, notice: Notice, cx: &mut AsyncApp) {
@@ -339,6 +385,7 @@ fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> 
 impl Render for DashboardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_activation(window, cx);
+        let search_focused = self.search_focus.is_focused(window);
         if self.model.rows_loaded {
             self.probe.rows_rendered();
         }
@@ -363,7 +410,7 @@ impl Render for DashboardView {
                             .debug_selector(|| DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned())
                             .flex_1()
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
-                            .child(self.render_recents(cx)),
+                            .child(self.render_recents(search_focused, cx)),
                     )
                     .child(
                         div()

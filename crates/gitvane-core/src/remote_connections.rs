@@ -166,7 +166,7 @@ pub fn consented_release_transport(
         known_hosts: providers_remote::user_known_hosts()
             .map_err(ReleaseTransportError::KnownHosts)?,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())
-            .map_err(|error| ReleaseTransportError::ClientVersion(error.into()))?,
+            .map_err(ReleaseTransportError::ClientVersion)?,
     }))
 }
 

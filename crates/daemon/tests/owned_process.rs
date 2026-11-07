@@ -782,7 +782,8 @@ async fn failed_owned_launch_residue_is_reclaimed_by_the_next_successful_connect
     assert!(!data.exists());
     let crashed = store::OwnedRemoteData::claim(&fixture.root).unwrap();
     fs::write(data.join(FAILED_LAUNCH_SENTINEL), b"failed launch residue").unwrap();
-    assert_eq!(fs::read_dir(&data).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(&data).unwrap().count(), 3);
+    assert!(data.join(store::OWNED_REMOTE_DATA_LOCK_FILE).is_file());
     assert!(data.join(LAUNCH_PENDING_FILE).exists());
     drop(crashed);
     fixture.install_runtime();

@@ -78,7 +78,7 @@ impl Runtime {
             Some(data) => agents::microvm::inherited_lock::inherit_into_runtime_children(
                 data.runtime_child_lock().map_err(lifecycle)?,
             )
-            .map_err(claim_failure),
+            .map_err(lifecycle),
             None => Ok(()),
         }
     }

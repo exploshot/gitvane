@@ -12,7 +12,9 @@ pub use agent_environment_cache::{
 };
 pub use agent_stats_cache::{get_agent_run_stats_cache, put_agent_run_stats_cache};
 #[cfg(unix)]
-pub use owned_remote_data::{OWNED_REMOTE_DATA_DIRECTORY, OwnedRemoteData};
+pub use owned_remote_data::{
+    OWNED_REMOTE_DATA_DIRECTORY, OWNED_REMOTE_DATA_LOCK_FILE, OwnedRemoteData,
+};
 mod commit_index;
 #[cfg(feature = "test-support")]
 pub use commit_index::corrupt_commit_index_status_for_test;

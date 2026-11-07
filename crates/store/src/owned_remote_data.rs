@@ -13,6 +13,7 @@ use shared_errors::{Error, Result};
 use crate::error::{store_err, store_failure};
 
 pub const OWNED_REMOTE_DATA_DIRECTORY: &str = "gitvane-data";
+pub const OWNED_REMOTE_DATA_LOCK_FILE: &str = ".data-lock";
 const LAUNCH_PENDING_FILE: &str = ".launch-pending";
 const STAGED_GUEST_DIRECTORY: &str = "guest-image";
 const STAGED_RESOURCE_PREFIX: &str = ".resource-";
@@ -25,33 +26,43 @@ const OPERATION: &str = "owned_remote_data";
 const SUBJECT: &str = "owned_remote_data_directory";
 const NOT_PRIVATE: &str = "owned remote data directory is not private to this user";
 const REPLACED: &str = "owned remote data directory was replaced while claimed";
+const LOCK_NOT_REGULAR: &str = "owned remote data lock is not a regular file";
 
 struct Locked {
     directory: File,
+    lock: File,
     created: bool,
 }
 
 pub struct OwnedRemoteData {
     base: File,
     directory: File,
+    lock: File,
     created: bool,
     exclusive: bool,
 }
 
 impl OwnedRemoteData {
     pub fn claim(runtime_base: &Path) -> Result<Self> {
+        Self::claim_with_race_window(runtime_base, || {})
+    }
+
+    pub fn claim_with_race_window(
+        runtime_base: &Path,
+        mut between_create_and_open: impl FnMut(),
+    ) -> Result<Self> {
         let base = File::from(
             open(runtime_base, directory_flags(), Mode::empty())
                 .map_err(store_err(OPERATION, SUBJECT))?,
         );
         let mut locked = None;
         for _ in 0..CLAIM_ATTEMPTS {
-            locked = lock(&base)?;
+            locked = lock(&base, &mut between_create_and_open)?;
             if locked.is_some() {
                 break;
             }
         }
-        let Locked { directory, created } = locked.ok_or(Error::OwnedRemoteDataBusy)?;
+        let Locked { directory, lock, created } = locked.ok_or(Error::OwnedRemoteDataBusy)?;
         if present(&directory, LAUNCH_PENDING_FILE)? {
             remove_daemon_entries(&directory)?;
         }
@@ -72,11 +83,11 @@ impl OwnedRemoteData {
             );
             sync(&directory)?;
         }
-        Ok(Self { base, directory, created, exclusive })
+        Ok(Self { base, directory, lock, created, exclusive })
     }
 
     pub fn runtime_child_lock(&self) -> Result<OwnedFd> {
-        rustix::io::fcntl_dupfd_cloexec(&self.directory, 0).map_err(store_err(OPERATION, SUBJECT))
+        rustix::io::fcntl_dupfd_cloexec(&self.lock, 0).map_err(store_err(OPERATION, SUBJECT))
     }
 
     pub fn publish(&mut self) -> Result<()> {
@@ -97,10 +108,14 @@ impl OwnedRemoteData {
         self.verify_bound()?;
         remove_daemon_entries(&self.directory)?;
         sync(&self.directory)?;
-        if self.created && entries(&self.directory)?.is_empty() {
-            unlinkat(&self.base, OWNED_REMOTE_DATA_DIRECTORY, AtFlags::REMOVEDIR)
+        if self.created && directory_entries(&self.directory)?.is_empty() {
+            unlinkat(&self.directory, OWNED_REMOTE_DATA_LOCK_FILE, AtFlags::empty())
                 .map_err(store_err(OPERATION, SUBJECT))?;
-            sync(&self.base)?;
+            match unlinkat(&self.base, OWNED_REMOTE_DATA_DIRECTORY, AtFlags::REMOVEDIR) {
+                Ok(()) => sync(&self.base)?,
+                Err(Errno::NOTEMPTY | Errno::EXIST) => {}
+                Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
+            }
         }
         Ok(())
     }
@@ -114,12 +129,13 @@ impl OwnedRemoteData {
     }
 }
 
-fn lock(base: &File) -> Result<Option<Locked>> {
+fn lock(base: &File, between_create_and_open: &mut impl FnMut()) -> Result<Option<Locked>> {
     let created = match mkdirat(base, OWNED_REMOTE_DATA_DIRECTORY, PRIVATE_DIRECTORY) {
         Ok(()) => true,
         Err(Errno::EXIST) => false,
         Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
     };
+    between_create_and_open();
     let directory =
         match openat(base, OWNED_REMOTE_DATA_DIRECTORY, directory_flags(), Mode::empty()) {
             Ok(directory) => File::from(directory),
@@ -127,12 +143,45 @@ fn lock(base: &File) -> Result<Option<Locked>> {
             Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
         };
     let identity = private_identity(&directory)?;
-    match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
+    let Some(lock) = open_lock_file(&directory)? else {
+        return Ok(None);
+    };
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => {}
         Err(Errno::WOULDBLOCK) => return Err(Error::OwnedRemoteDataBusy),
         Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
     }
-    if bound(base, &identity)? { Ok(Some(Locked { directory, created })) } else { Ok(None) }
+    if bound(base, &identity)? && lock_bound(&directory, &lock)? {
+        Ok(Some(Locked { directory, lock, created }))
+    } else {
+        Ok(None)
+    }
+}
+
+fn open_lock_file(directory: &File) -> Result<Option<File>> {
+    let lock = match openat(
+        directory,
+        OWNED_REMOTE_DATA_LOCK_FILE,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        PRIVATE_FILE,
+    ) {
+        Ok(lock) => File::from(lock),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
+    };
+    if FileType::from_raw_mode(identity(&lock)?.st_mode) != FileType::RegularFile {
+        return Err(store_failure(OPERATION, SUBJECT, LOCK_NOT_REGULAR));
+    }
+    Ok(Some(lock))
+}
+
+fn lock_bound(directory: &File, lock: &File) -> Result<bool> {
+    let expected = identity(lock)?;
+    match statat(directory, OWNED_REMOTE_DATA_LOCK_FILE, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(current) => Ok(current.st_dev == expected.st_dev && current.st_ino == expected.st_ino),
+        Err(Errno::NOENT) => Ok(false),
+        Err(error) => Err(store_err(OPERATION, SUBJECT)(error)),
+    }
 }
 
 fn directory_flags() -> OFlags {
@@ -181,8 +230,15 @@ fn entries(directory: &File) -> Result<Vec<CString>> {
     Ok(names)
 }
 
+fn directory_entries(directory: &File) -> Result<Vec<CString>> {
+    Ok(entries(directory)?
+        .into_iter()
+        .filter(|name| name.to_bytes() != OWNED_REMOTE_DATA_LOCK_FILE.as_bytes())
+        .collect())
+}
+
 fn daemon_entries(directory: &File) -> Result<Vec<CString>> {
-    Ok(entries(directory)?.into_iter().filter(|name| !staged(name)).collect())
+    Ok(directory_entries(directory)?.into_iter().filter(|name| !staged(name)).collect())
 }
 
 fn staged(name: &CStr) -> bool {

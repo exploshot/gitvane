@@ -62,6 +62,7 @@ const VIRTIO_PID_LOCK: &str = "virtiofs.sock.pid";
 const PROBE_EXIT_DEADLINE: Duration = Duration::from_secs(2);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const CHILD_STDIO_DESCRIPTORS: usize = 3;
+const OWNED_DATA_LOCK_FILE: &str = ".data-lock";
 const SIGNAL_SUCCESS: i32 = 0;
 const CLOSE_RANGE_FAILURE: &str = "close_range";
 const HELD_SHARE_DIR: &str = "held-share";
@@ -258,6 +259,7 @@ struct FakeHost {
     missing_child_profile: Option<&'static [u8]>,
     apparmor_enabled: Option<bool>,
     parent_profile: &'static str,
+    runtime_child_lock: Option<fs::File>,
 }
 
 impl FakeHost {
@@ -269,6 +271,7 @@ impl FakeHost {
             missing_child_profile: None,
             apparmor_enabled: Some(true),
             parent_profile: ENFORCED_PARENT_PROFILE,
+            runtime_child_lock: None,
         }
     }
 
@@ -280,6 +283,7 @@ impl FakeHost {
             missing_child_profile: None,
             apparmor_enabled: Some(true),
             parent_profile: ENFORCED_PARENT_PROFILE,
+            runtime_child_lock: None,
         }
     }
 
@@ -291,11 +295,16 @@ impl FakeHost {
             missing_child_profile: Some(profile),
             apparmor_enabled: Some(true),
             parent_profile: ENFORCED_PARENT_PROFILE,
+            runtime_child_lock: None,
         }
     }
 
     fn with_parent_profile(parent_profile: &'static str) -> Self {
         Self { parent_profile, ..Self::new() }
+    }
+
+    fn with_runtime_child_lock(lock: fs::File) -> Self {
+        Self { runtime_child_lock: Some(lock), ..Self::new() }
     }
 }
 
@@ -355,6 +364,9 @@ impl LinuxHost for FakeHost {
     fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
         *self.profile_requests.lock().expect("profile requests") += 1;
         if self.missing_child_profile == Some(profile) { MISSING_CHILD_PROFILE } else { profile }
+    }
+    fn runtime_child_lock(&self) -> Option<&fs::File> {
+        self.runtime_child_lock.as_ref()
     }
 }
 
@@ -918,30 +930,42 @@ fn missing_vm_child_profile_reaps_virtiofsd_and_cleans_runtime() {
 }
 
 #[test]
-fn runtime_children_inherit_the_owned_data_lock() {
+fn owned_data_lock_reaches_only_the_vm_child_as_a_regular_file() {
     let fixture = fixture();
     let locked = tempfile::tempdir().expect("locked directory");
-    let lock = fs::File::open(locked.path()).expect("lock directory");
+    let lock_path = locked.path().join(OWNED_DATA_LOCK_FILE);
+    let lock = fs::File::create(&lock_path).expect("lock file");
     assert_eq!(
         unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
         SIGNAL_SUCCESS
     );
-    agents::microvm::inherited_lock::inherit_into_runtime_children(lock.into())
-        .expect("inherit lock");
+    let host = FakeHost::with_runtime_child_lock(lock);
     let plan = fixture.plan();
     let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("start");
-    let vm = pid(fixture.root.path(), "cloud-hypervisor");
-    let target = fs::canonicalize(locked.path()).expect("canonical lock directory");
-    let descriptors: Vec<PathBuf> = fs::read_dir(format!("/proc/{vm}/fd"))
-        .expect("child descriptors")
-        .filter_map(|entry| entry.ok().and_then(|entry| fs::read_link(entry.path()).ok()))
-        .collect();
-    assert!(descriptors.len() > CHILD_STDIO_DESCRIPTORS);
-    assert_eq!(descriptors.iter().filter(|path| **path == target).count(), 1);
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host).expect("start");
+    let target = fs::canonicalize(&lock_path).expect("canonical lock file");
+    let vm = descriptors_of(pid(fixture.root.path(), "cloud-hypervisor"));
+    let virtiofsd = descriptors_of(pid(fixture.root.path(), "virtiofsd"));
+    assert!(vm.len() > CHILD_STDIO_DESCRIPTORS);
+    assert!(virtiofsd.len() >= CHILD_STDIO_DESCRIPTORS);
+    let inherited: Vec<&(PathBuf, PathBuf)> =
+        vm.iter().filter(|(_, destination)| *destination == target).collect();
+    assert_eq!(inherited.len(), 1);
+    assert!(fs::metadata(&inherited[0].0).expect("inherited descriptor").is_file());
+    assert_eq!(virtiofsd.iter().filter(|(_, destination)| *destination == target).count(), 0);
     handle.stop(PROBE_EXIT_DEADLINE).expect("cleanup");
+}
+
+fn descriptors_of(pid: i32) -> Vec<(PathBuf, PathBuf)> {
+    fs::read_dir(format!("/proc/{pid}/fd"))
+        .expect("child descriptors")
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let destination = fs::read_link(&path).ok()?;
+            Some((path, destination))
+        })
+        .collect()
 }
 
 #[test]

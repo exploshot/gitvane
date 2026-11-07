@@ -1,10 +1,15 @@
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fs;
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
+use rustix::fs::{FileType, fstat};
+use rustix::io::FdFlags;
 use shared_errors::Error;
-use store::{OWNED_REMOTE_DATA_DIRECTORY, OwnedRemoteData};
+use store::{OWNED_REMOTE_DATA_DIRECTORY, OWNED_REMOTE_DATA_LOCK_FILE, OwnedRemoteData};
 
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const SHARED_DIRECTORY_MODE: u32 = 0o755;
@@ -19,8 +24,6 @@ const STAGED_RESOURCE: &str = ".resource-0123456789abcdef";
 const OUTSIDE_FILE: &str = "outside-target";
 const RUNTIME_CHILD_PROGRAM: &str = "sleep";
 const RUNTIME_CHILD_SECONDS: &str = "30";
-const RACE_ITERATIONS: usize = 200;
-const RACE_THREADS: usize = 2;
 
 fn private_base() -> (tempfile::TempDir, PathBuf) {
     let temporary = tempfile::tempdir().unwrap();
@@ -33,6 +36,7 @@ fn names(directory: &Path) -> BTreeSet<String> {
     fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != OWNED_REMOTE_DATA_LOCK_FILE)
         .collect()
 }
 
@@ -149,11 +153,17 @@ fn live_runtime_child_holding_the_inherited_lock_refuses_reclaim_and_deletes_not
     let planted = names(&data);
     assert_eq!(planted.len(), 6);
     let lock = crashed.runtime_child_lock().unwrap();
-    rustix::io::fcntl_setfd(&lock, rustix::io::FdFlags::empty()).unwrap();
-    let mut child = std::process::Command::new(RUNTIME_CHILD_PROGRAM)
-        .arg(RUNTIME_CHILD_SECONDS)
-        .spawn()
-        .unwrap();
+    assert_eq!(FileType::from_raw_mode(fstat(&lock).unwrap().st_mode), FileType::RegularFile);
+    let descriptor = lock.as_raw_fd();
+    let mut command = std::process::Command::new(RUNTIME_CHILD_PROGRAM);
+    command.arg(RUNTIME_CHILD_SECONDS);
+    unsafe {
+        command.pre_exec(move || {
+            rustix::io::fcntl_setfd(BorrowedFd::borrow_raw(descriptor), FdFlags::empty())
+                .map_err(std::io::Error::from)
+        });
+    }
+    let mut child = command.spawn().unwrap();
     drop(lock);
     drop(crashed);
     let refused = OwnedRemoteData::claim(&base);
@@ -170,34 +180,66 @@ fn live_runtime_child_holding_the_inherited_lock_refuses_reclaim_and_deletes_not
 }
 
 #[test]
-fn claims_racing_a_peer_release_rmdir_are_busy_or_succeed() {
+fn claim_creates_the_lock_file_on_a_profile_that_predates_it() {
     let (_temporary, base) = private_base();
-    let workers: Vec<_> = (0..RACE_THREADS)
-        .map(|_| {
-            let base = base.clone();
-            std::thread::spawn(move || {
-                let mut outcomes = (0, 0);
-                for _ in 0..RACE_ITERATIONS {
-                    match OwnedRemoteData::claim(&base) {
-                        Ok(claimed) => {
-                            claimed.release().unwrap();
-                            outcomes.0 += 1;
-                        }
-                        Err(Error::OwnedRemoteDataBusy) => outcomes.1 += 1,
-                        Err(error) => panic!("claim race surfaced {error}"),
-                    }
-                }
-                outcomes
-            })
-        })
-        .collect();
-    let outcomes: Vec<(usize, usize)> =
-        workers.into_iter().map(|worker| worker.join().unwrap()).collect();
-    assert_eq!(outcomes.len(), RACE_THREADS);
-    let claimed: usize = outcomes.iter().map(|outcome| outcome.0).sum();
-    let busy: usize = outcomes.iter().map(|outcome| outcome.1).sum();
-    assert_eq!(claimed + busy, RACE_THREADS * RACE_ITERATIONS);
-    assert!(claimed > 0);
     let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
-    assert!(!data.exists() || names(&data).is_empty());
+    fs::create_dir(&data).unwrap();
+    fs::set_permissions(&data, fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE)).unwrap();
+    fs::write(data.join(STAGED_RESOURCE), b"staging").unwrap();
+    assert!(!data.join(OWNED_REMOTE_DATA_LOCK_FILE).exists());
+    let claimed = OwnedRemoteData::claim(&base).unwrap();
+    assert!(fs::symlink_metadata(data.join(OWNED_REMOTE_DATA_LOCK_FILE)).unwrap().is_file());
+    claimed.release().unwrap();
+    assert!(data.join(OWNED_REMOTE_DATA_LOCK_FILE).is_file());
+    assert_eq!(names(&data).len(), 1);
+}
+
+#[test]
+fn a_symlinked_lock_file_is_refused() {
+    let (_temporary, base) = private_base();
+    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
+    fs::create_dir(&data).unwrap();
+    fs::set_permissions(&data, fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE)).unwrap();
+    fs::write(base.join(OUTSIDE_FILE), b"outside").unwrap();
+    symlink(base.join(OUTSIDE_FILE), data.join(OWNED_REMOTE_DATA_LOCK_FILE)).unwrap();
+    assert!(matches!(OwnedRemoteData::claim(&base), Err(Error::Store { .. })));
+    assert_eq!(fs::read(base.join(OUTSIDE_FILE)).unwrap(), b"outside");
+}
+
+#[test]
+fn a_claim_whose_directory_is_removed_between_create_and_open_retries_once() {
+    let (_temporary, base) = private_base();
+    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
+    let windows = Cell::new(0_usize);
+    let removed = Cell::new(0_usize);
+    let claimed = OwnedRemoteData::claim_with_race_window(&base, || {
+        windows.set(windows.get() + 1);
+        if windows.get() == 1 {
+            fs::remove_dir(&data).unwrap();
+            removed.set(removed.get() + 1);
+        }
+    })
+    .unwrap();
+    assert_eq!(removed.get(), 1);
+    assert_eq!(windows.get(), removed.get() + 1);
+    assert!(data.is_dir());
+    claimed.release().unwrap();
+    assert!(!data.exists());
+}
+
+#[test]
+fn a_claim_whose_directory_keeps_vanishing_is_the_retryable_busy_error() {
+    let (_temporary, base) = private_base();
+    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
+    let windows = Cell::new(0_usize);
+    let removed = Cell::new(0_usize);
+    let refused = OwnedRemoteData::claim_with_race_window(&base, || {
+        windows.set(windows.get() + 1);
+        fs::remove_dir(&data).unwrap();
+        removed.set(removed.get() + 1);
+    });
+    assert!(matches!(refused, Err(Error::OwnedRemoteDataBusy)));
+    assert!(removed.get() > 0);
+    assert_eq!(windows.get(), removed.get());
+    assert!(!data.exists());
 }

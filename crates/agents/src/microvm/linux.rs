@@ -473,6 +473,9 @@ pub trait LinuxHost: Send + Sync {
     fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
         profile
     }
+    fn runtime_child_lock(&self) -> Option<&File> {
+        None
+    }
 }
 
 pub struct RealLinuxHost;
@@ -527,6 +530,10 @@ impl LinuxHost for RealLinuxHost {
 
     fn require_apparmor_profile(&self, _profile: &'static [u8]) -> Result<bool> {
         Ok(true)
+    }
+
+    fn runtime_child_lock(&self) -> Option<&File> {
+        super::inherited_lock::runtime_child_lock()
     }
 }
 
@@ -1471,6 +1478,7 @@ impl LinuxDriver {
         vm.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut inherited = vec![&vm_executable, kernel, base, scratch];
         inherited.extend(plan.layer_files().iter());
+        inherited.extend(host.runtime_child_lock());
         prepare_child(
             &mut vm,
             &inherited,
@@ -2033,8 +2041,7 @@ fn prepare_child(
     close_range: ChildCloseRange,
 ) {
     command.env_clear().env("PATH", CHILD_PATH);
-    let mut descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
-    descriptors.extend(super::inherited_lock::runtime_child_lock().map(|lock| lock.as_raw_fd()));
+    let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
     let directory_descriptor = working_directory.map(|file| file.as_raw_fd());
     let uid = unsafe { libc::geteuid() };
     let gid = unsafe { libc::getegid() };

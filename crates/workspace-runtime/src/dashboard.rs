@@ -79,7 +79,7 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T>>,
 {
-    let mut retry = 0;
+    let mut retry: u32 = 0;
     loop {
         match operation().await {
             Err(error) if is_transient(&error) && retry.saturating_add(1) < policy.attempts => {

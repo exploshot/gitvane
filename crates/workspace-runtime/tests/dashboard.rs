@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use shared_errors::{Error, RemoteConnectError, Result};
+use shared_errors::{CredentialStoreUnavailableReason, Error, RemoteConnectError, Result};
 use shared_types::recent_repositories::{
     RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
 };
@@ -14,7 +14,7 @@ use workspace_runtime::dashboard::{
     AccessFailure, AttentionAction, AttentionKind, BranchState, DashboardFuture, DashboardPolicy,
     DashboardRow, DashboardService, DashboardSnapshot, DashboardSource, RefreshRequest,
     RepositoryReport, RetryPolicy, RowPhase, RowState, StaleCause, Tracking, UnavailableReason,
-    attention_groups, summarize,
+    attention_groups, is_transient, summarize,
 };
 use workspace_runtime::dashboard_reopen::{
     ConnectFuture, ConsentRequirement, RemoteReopen, RemoteReopener, ReopenOutcome,
@@ -657,6 +657,23 @@ fn retry_delay_doubles_and_is_capped_at_the_last_attempt() {
     );
 }
 
+#[test]
+fn identity_metadata_and_pending_credential_prompts_are_transient() {
+    let transient = [
+        Error::RepositoryIdentityChanged { path: PathBuf::from(REMOTE) },
+        Error::RepositoryMetadataChanged { role: "fake", path: PathBuf::from(REMOTE) },
+        Error::CredentialStoreUnavailable {
+            reason: CredentialStoreUnavailableReason::PromptPending,
+        },
+    ];
+    assert_eq!(transient.len(), 3);
+    assert!(transient.iter().all(is_transient));
+    assert!(!is_transient(&Error::CredentialStoreUnavailable {
+        reason: CredentialStoreUnavailableReason::Denied
+    }));
+    assert!(!is_transient(&error_for(REMOTE, "fake")));
+}
+
 enum Connect {
     Endpoint,
     ConsentMissing,
@@ -728,7 +745,7 @@ async fn reopen_retries_a_transient_open_and_returns_the_endpoint() {
         ReopenOutcome::Reopened { endpoint: ENDPOINT.to_owned() }
     );
     assert_eq!(reopener.opens.load(Ordering::SeqCst), 2);
-    assert!(!service.is_reopening(REMOTE));
+    assert!(!service.is_reopening(REMOTE).unwrap());
 }
 
 #[tokio::test(start_paused = true)]
@@ -773,9 +790,9 @@ async fn a_second_reopen_of_the_same_path_is_refused_while_one_is_in_flight() {
         async move { service.reopen(REMOTE).await }
     });
     tokio::task::yield_now().await;
-    assert!(service.is_reopening(REMOTE));
+    assert!(service.is_reopening(REMOTE).unwrap());
     assert_eq!(service.reopen(REMOTE).await, ReopenOutcome::AlreadyReopening);
     hold.notify_one();
     assert!(matches!(first.await.unwrap(), ReopenOutcome::Reopened { .. }));
-    assert!(!service.is_reopening(REMOTE));
+    assert!(!service.is_reopening(REMOTE).unwrap());
 }

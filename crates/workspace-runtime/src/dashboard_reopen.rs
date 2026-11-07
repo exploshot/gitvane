@@ -3,7 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use shared_errors::{Error, RemoteConnectError};
+use shared_errors::{Error, RemoteConnectError, Result};
 
 use crate::dashboard::{
     DashboardFailure, DashboardFuture, RetryPolicy, is_transient, retry_transient,
@@ -65,27 +65,24 @@ pub struct ReopenClaim<'a> {
 }
 
 impl ReopenGuard {
-    fn paths(&self) -> MutexGuard<'_, HashSet<String>> {
-        match self.in_flight.lock() {
-            Ok(paths) => paths,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+    fn paths(&self) -> Result<MutexGuard<'_, HashSet<String>>> {
+        self.in_flight.lock().map_err(|_| Error::RemoteReopenGuardPoisoned)
     }
 
-    pub fn claim(&self, path: &str) -> Option<ReopenClaim<'_>> {
-        self.paths()
-            .insert(path.to_owned())
-            .then(|| ReopenClaim { guard: self, path: path.to_owned() })
+    pub fn claim(&self, path: &str) -> Result<Option<ReopenClaim<'_>>> {
+        let inserted = self.paths()?.insert(path.to_owned());
+        Ok(inserted.then(|| ReopenClaim { guard: self, path: path.to_owned() }))
     }
 
-    pub fn is_reopening(&self, path: &str) -> bool {
-        self.paths().contains(path)
+    pub fn is_reopening(&self, path: &str) -> Result<bool> {
+        Ok(self.paths()?.contains(path))
     }
 }
 
-impl Drop for ReopenClaim<'_> {
-    fn drop(&mut self) {
-        self.guard.paths().remove(&self.path);
+impl ReopenClaim<'_> {
+    pub fn release(self) -> Result<()> {
+        self.guard.paths()?.remove(&self.path);
+        Ok(())
     }
 }
 
@@ -100,12 +97,12 @@ impl RemoteReopen {
         Self { reopener, policy, guard: ReopenGuard::default() }
     }
 
-    pub fn is_reopening(&self, path: &str) -> bool {
+    pub fn is_reopening(&self, path: &str) -> Result<bool> {
         self.guard.is_reopening(path)
     }
 
     async fn connect(&self, path: &str) -> std::result::Result<String, RemoteConnectError> {
-        let mut retry = 0;
+        let mut retry: u32 = 0;
         loop {
             match self.reopener.connect(path.to_owned()).await {
                 Err(error)
@@ -120,9 +117,19 @@ impl RemoteReopen {
     }
 
     pub async fn reopen(&self, path: &str) -> ReopenOutcome {
-        let Some(_claim) = self.guard.claim(path) else {
-            return ReopenOutcome::AlreadyReopening;
+        let claim = match self.guard.claim(path) {
+            Ok(Some(claim)) => claim,
+            Ok(None) => return ReopenOutcome::AlreadyReopening,
+            Err(error) => return ReopenOutcome::Failed((&error).into()),
         };
+        let outcome = self.reopen_claimed(path).await;
+        match claim.release() {
+            Ok(()) => outcome,
+            Err(error) => ReopenOutcome::Failed((&error).into()),
+        }
+    }
+
+    async fn reopen_claimed(&self, path: &str) -> ReopenOutcome {
         let endpoint = match self.connect(path).await {
             Ok(endpoint) => endpoint,
             Err(error) if error.is_cancelled() => {

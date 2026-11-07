@@ -136,7 +136,7 @@ fn only_active_states_keep_polling() {
         assert!(matches!(sign_in_step(&sign_in(state, None)), SignInStep::Poll(_)));
     }
     for state in ended {
-        assert_eq!(sign_in_step(&sign_in(state, None)), SignInStep::Ended);
+        assert!(matches!(sign_in_step(&sign_in(state, None)), SignInStep::Ended));
     }
 }
 

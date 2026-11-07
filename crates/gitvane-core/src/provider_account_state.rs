@@ -89,20 +89,20 @@ pub fn sign_in_active(state: ProviderSignInState) -> bool {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum SignInStep {
     Poll(Duration),
-    Connected,
+    Connected(ProviderAccountView),
     Ended,
 }
 
 pub fn sign_in_step(status: &ProviderSignInStatus) -> SignInStep {
     if sign_in_active(status.state) {
-        SignInStep::Poll(sign_in_poll_delay(status))
-    } else if status.state == ProviderSignInState::Connected && status.account.is_some() {
-        SignInStep::Connected
-    } else {
-        SignInStep::Ended
+        return SignInStep::Poll(sign_in_poll_delay(status));
+    }
+    match (&status.account, status.state) {
+        (Some(account), ProviderSignInState::Connected) => SignInStep::Connected(account.clone()),
+        _ => SignInStep::Ended,
     }
 }
 
@@ -131,12 +131,7 @@ where
                 tokio::time::sleep(delay).await;
                 status = poll(attempt_id.clone()).await?;
             }
-            SignInStep::Connected => {
-                return match status.account.take() {
-                    Some(account) => Ok(SignInOutcome::Connected(account)),
-                    None => Ok(SignInOutcome::Ended(status)),
-                };
-            }
+            SignInStep::Connected(account) => return Ok(SignInOutcome::Connected(account)),
             SignInStep::Ended => return Ok(SignInOutcome::Ended(status)),
         }
     }

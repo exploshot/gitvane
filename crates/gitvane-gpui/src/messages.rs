@@ -20,10 +20,12 @@ pub struct Message {
     pub detail: Option<SharedString>,
 }
 
+type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
 #[derive(Clone)]
 pub struct ToastAction {
     label: &'static str,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: ToastHandler,
 }
 
 impl ToastAction {

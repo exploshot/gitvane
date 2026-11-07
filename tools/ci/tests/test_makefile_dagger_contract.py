@@ -5,10 +5,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from process_bounds import PROCESS_START_SECONDS
 
 
 ROOT = Path(__file__).resolve().parents[3]
-MAKE_FIXTURE_TIMEOUT_SECONDS = 15
 
 
 def dagger_function_name(name):
@@ -169,5 +169,5 @@ class MakefileDaggerContractTests(unittest.TestCase):
                  f'GATE_RAW_LOG={temporary}/gate.log', 'DAGGER_CALL=echo',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234', *variables),
                 cwd=root, env=environment, capture_output=True, text=True, check=False,
-                timeout=MAKE_FIXTURE_TIMEOUT_SECONDS,
+                timeout=PROCESS_START_SECONDS,
             )

@@ -12,11 +12,11 @@ import tempfile
 import time
 import tomllib
 import unittest
+from process_bounds import PROCESS_START_SECONDS
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
 REPO_ROOT = SCRIPT.parents[2]
 INVALID_FUTURE_MTIME_OFFSET_NS = 24 * 60 * 60 * 1_000_000_000
-PROCESS_START_TIMEOUT_SECONDS = 10
 SILENCE_SAMPLE_SECONDS = 0.5
 PIPE_READ_BYTES = 4096
 POLL_INTERVAL_SECONDS = 0.05
@@ -205,7 +205,7 @@ class CargoSnapshotTests(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         observed = b''
         try:
-            deadline = time.monotonic() + PROCESS_START_TIMEOUT_SECONDS
+            deadline = time.monotonic() + PROCESS_START_SECONDS
             while b'fake test started\n' not in observed and time.monotonic() < deadline:
                 ready, _, _ = select.select([process.stdout], [], [], 0.1)
                 chunk = os.read(process.stdout.fileno(), PIPE_READ_BYTES) if ready else None
@@ -223,7 +223,7 @@ class CargoSnapshotTests(unittest.TestCase):
                     os.killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-            stdout, stderr = process.communicate(timeout=5)
+            stdout, stderr = process.communicate(timeout=PROCESS_START_SECONDS)
         self.assertEqual(stdout, b'')
         tests = [call for call in self.calls() if call[0] == 'test']
         self.assertEqual(tests, [['test', '--workspace', '--', '--skip', 'root-only']])
@@ -876,7 +876,7 @@ class CargoSnapshotTests(unittest.TestCase):
             env=dict(self.env, HANG_TEST='1'), stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True)
         try:
-            deadline = time.monotonic() + PROCESS_START_TIMEOUT_SECONDS
+            deadline = time.monotonic() + PROCESS_START_SECONDS
             while not (self.root / 'test-started').exists() and time.monotonic() < deadline:
                 self.assertIsNone(process.poll())
                 time.sleep(POLL_INTERVAL_SECONDS)

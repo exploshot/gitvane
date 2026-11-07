@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 import test_guest_profile_control as profile
+from process_bounds import PROCESS_START_SECONDS
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -152,7 +153,7 @@ class GuestMcpProtocolTests(unittest.TestCase):
                     finally:
                         if guest.poll() is None:
                             os.killpg(guest.pid, signal.SIGTERM)
-                        guest.communicate(timeout=SOCKET_TIMEOUT_SECONDS)
+                        guest.communicate(timeout=PROCESS_START_SECONDS)
 
     def exercise_protocol(self, root, relay_program, guest, finish):
         hello = {
@@ -193,7 +194,7 @@ class GuestMcpProtocolTests(unittest.TestCase):
                     [str(relay_program)], stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 ) as rogue:
-                    rogue_output, _ = rogue.communicate(timeout=SOCKET_TIMEOUT_SECONDS)
+                    rogue_output, _ = rogue.communicate(timeout=PROCESS_START_SECONDS)
                     self.assertEqual(rogue.returncode, 1)
                     self.assertEqual(rogue_output, b'')
                 control.sendall(profile.record(profile.frame(b'\x01', 5, STDIN_CHANNEL)))
@@ -244,7 +245,7 @@ class GuestMcpProtocolTests(unittest.TestCase):
             peer.sendall(struct.pack('>I', len(hello)) + hello)
             self.assertEqual(read_socket_line(peer), hello + b'\n')
             relay.stdin.close()
-            self.assertEqual(relay.wait(timeout=SOCKET_TIMEOUT_SECONDS), 0)
+            self.assertEqual(relay.wait(timeout=PROCESS_START_SECONDS), 0)
             self.assertEqual(peer.recv(1), b'')
 
 

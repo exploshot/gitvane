@@ -18,6 +18,7 @@ pub mod live_jobs;
 pub mod model_providers;
 pub mod oauth;
 pub mod pr_fact_refresh;
+pub mod provider_account_state;
 pub mod provider_accounts;
 pub mod provider_adapter;
 pub mod provider_commands;

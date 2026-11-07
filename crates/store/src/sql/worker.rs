@@ -979,6 +979,8 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     let (mut connection, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
     let deferred_recovery = match acquire_review_submission_lock(&path, true) {
         Ok(_submission_lock) => {
+            let _writer_lock =
+                acquire_writer_lock_until(&path, writer_lock_deadline(Instant::now()))?;
             store::recover_interrupted_review_draft_submissions(
                 &mut connection,
                 recovery_timestamp()?,
@@ -1116,7 +1118,7 @@ fn open_peer_sql_store_with_mode(
         restrict_existing_sqlite_file(&path)?;
         let mut connection = establish(&path)?;
         restrict_sidecars(&path)?;
-        apply_peer_migrations(&mut connection)?;
+        apply_peer_migrations(&mut connection, &path)?;
         restrict_sidecars(&path)?;
         ensure_peer_durable_ready(&mut connection, &path)?;
         Ok((connection, register_peer_presence(&path)?))

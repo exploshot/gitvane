@@ -13,7 +13,7 @@ use crate::sql::connection::establish;
 use crate::sql::error::sql_err;
 #[cfg(not(unix))]
 use crate::sql::error::sql_failure;
-use crate::sql::migrate::apply_migrations;
+use crate::sql::migrate::apply_migrations_under_writer_lock;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 
 pub const SQL_DATABASE_FILE_NAME: &str = "state.sqlite3";
@@ -123,7 +123,7 @@ pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
     let mut connection = establish(path)?;
     restrict_existing_sqlite_file(path)?;
     restrict_sidecars(path)?;
-    apply_migrations(&mut connection)?;
+    apply_migrations_under_writer_lock(&mut connection, path)?;
     restrict_sidecars(path)?;
     Ok(connection)
 }

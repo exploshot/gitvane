@@ -5,6 +5,7 @@ use shared_errors::{
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const ALL_PHASES: [(RemoteConnectPhase, &str); 8] = [
     (RemoteConnectPhase::Capability, "capability"),
     (RemoteConnectPhase::Upload, "upload"),
@@ -126,7 +127,10 @@ fn leaf_cases() -> Vec<(RemoteConnectError, RemoteConnectPhase)> {
             },
             Phase::Capability,
         ),
-        (RemoteConnectError::Timeout { phase: Phase::Launch }, Phase::Launch),
+        (
+            RemoteConnectError::Timeout { phase: Phase::Launch, budget: TIMEOUT_BUDGET },
+            Phase::Launch,
+        ),
         (RemoteConnectError::OutputTooLarge { phase: Phase::Catalog }, Phase::Catalog),
         (
             RemoteConnectError::Exited { phase: Phase::Shutdown, code: Some(EXIT_CODE) },
@@ -156,7 +160,10 @@ fn wrapped_cases() -> Vec<(RemoteConnectError, RemoteConnectPhase)> {
         (
             RemoteConnectError::CleanupFailed {
                 primary: Box::new(RemoteConnectError::Tunnel(SshTunnelError::NoRuntime)),
-                cleanup: Box::new(RemoteConnectError::Timeout { phase: Phase::Shutdown }),
+                cleanup: Box::new(RemoteConnectError::Timeout {
+                    phase: Phase::Shutdown,
+                    budget: TIMEOUT_BUDGET,
+                }),
             },
             Phase::Tunnel,
         ),

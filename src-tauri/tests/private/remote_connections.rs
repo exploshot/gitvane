@@ -18,6 +18,7 @@ use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const WAIT: Duration = Duration::from_secs(15);
 const SHUTDOWN_RETRY_TEST_DEADLINE: Duration = Duration::from_millis(20);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
@@ -54,7 +55,10 @@ async fn second_client_shutdown_attempt_expires_at_its_deadline() {
         SHUTDOWN_RETRY_TEST_DEADLINE,
     )
     .await;
-    assert!(matches!(result, Err(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown })));
+    assert!(matches!(
+        result,
+        Err(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown, .. })
+    ));
 }
 
 pub(super) fn window() -> (RemoteWindow, Collected) {
@@ -2069,7 +2073,10 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             FailureCode::IoFailed,
         ),
         (
-            ConnectError::Timeout { phase: RemoteConnectPhase::Authentication },
+            ConnectError::Timeout {
+                phase: RemoteConnectPhase::Authentication,
+                budget: TIMEOUT_BUDGET,
+            },
             IpcErrorCode::RemoteConnect,
             FailureCode::TimedOut,
         ),
@@ -2126,7 +2133,10 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         (
             ConnectError::StagingCleanup {
                 path: "/home/fixture/.gitvane-stage-abc".to_owned(),
-                source: Box::new(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+                source: Box::new(ConnectError::Timeout {
+                    phase: RemoteConnectPhase::Shutdown,
+                    budget: TIMEOUT_BUDGET,
+                }),
             },
             IpcErrorCode::RemoteConnect,
             FailureCode::TimedOut,

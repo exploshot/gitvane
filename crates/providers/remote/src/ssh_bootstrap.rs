@@ -49,7 +49,7 @@ impl OwnedRemoteDaemon {
     async fn wait_ready(&mut self) -> Result<()> {
         tokio::time::timeout(READY_LIMIT, self.launcher.wait_ready())
             .await
-            .map_err(|_| Error::Timeout { phase: Phase::Launch })?
+            .map_err(|_| Error::Timeout { phase: Phase::Launch, budget: READY_LIMIT })?
     }
     pub async fn shutdown(self) -> Result<SshLauncherExit> {
         let Self { launcher, receipt, secret, expected_version } = self;
@@ -104,7 +104,7 @@ async fn prepare_and_launch_inner(
         .await
         .map_err(|_| {
             combine(
-                Error::Timeout { phase: Phase::Preparation },
+                Error::Timeout { phase: Phase::Preparation, budget: OBSERVER_LIMIT },
                 uncertain("preparation_supervisor_unconfirmed"),
             )
         })?

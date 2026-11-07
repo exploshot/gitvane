@@ -344,7 +344,7 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(store.recordFor(ENDPOINT)).toBeNull()
   })
 
-  it('names host, phase and duration in the message and renders the cleanup outcome as separate detail', async () => {
+  it('names host and phase in the message and renders elapsed time and the cleanup outcome as separate detail', async () => {
     const host = 'build-host'
     const stagingPath = '/home/fixture/.gitvane-stage-abc'
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
@@ -365,15 +365,38 @@ describe('useRemoteConnectionsStore connect', () => {
     const entry = entries[0]
     expect(entry?.text).toContain(host)
     expect(entry?.text).toContain(REMOTE_CONNECT_PHASE_COPY.tunnel)
-    expect(entry?.text).toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
+    expect(entry?.text).not.toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
     expect(entry?.text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
     expect(entry?.text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
     expect(entry?.text).not.toContain(stagingPath)
+    expect(entry?.detail).toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
     expect(entry?.detail).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
     expect(entry?.detail).toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
     expect(entry?.detail).toContain(stagingPath)
     expect(store.failureMessage).toBe(entry?.text)
     expect(store.failureDetail).toBe(entry?.detail)
+  })
+
+  it('collapses identical failures with different elapsed times into one entry counted twice', async () => {
+    const failureWith = (elapsedMs: number) => ({
+      status: 'error' as const,
+      error: {
+        code: 'remote_connect', message: 'raw transport detail',
+        remoteConnect: {
+          schemaVersion: 3, code: 'timedOut', phase: 'tunnel', exitCode: null, cleanupCode: null,
+          stagingPath: null, host: 'build-host', elapsedMs, budgetMs: 30_000,
+        },
+      },
+    })
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValueOnce(failureWith(30_017)).mockResolvedValueOnce(failureWith(31_482))
+    const store = useRemoteConnectionsStore()
+    expect(await store.connect(DRAFT)).toBeNull()
+    expect(await store.connect(DRAFT)).toBeNull()
+    const entries = useMessagesStore().items
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(2)
+    expect(entries[0]?.detail).toContain(REMOTE_CONNECT_DURATION_COPY(31_482))
   })
 
   it.each(['cloud-hypervisor', 'virtiofsd', 'manifest.json'])('names missing packaged %s in the message centre', async (name) => {

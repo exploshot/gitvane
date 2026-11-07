@@ -207,7 +207,7 @@ fn receipt_with_paths(managed_home: &str, runtime_base: &str) -> DaemonBootstrap
 }
 fn shutdown_timeout(error: &Error) -> bool {
     match error {
-        Error::Timeout { phase: Phase::Shutdown } => true,
+        Error::Timeout { phase: Phase::Shutdown, .. } => true,
         Error::CleanupFailed { primary, cleanup } => {
             shutdown_timeout(primary) || shutdown_timeout(cleanup)
         }

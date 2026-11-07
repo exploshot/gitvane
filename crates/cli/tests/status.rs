@@ -3,9 +3,12 @@ use crate::common;
 use common::{TRACKED, assert_failure, assert_success, gv_in, json_in};
 use git2::build::CheckoutBuilder;
 use gitvane_cli::target::PathDisplay;
+use shared_types::profile_writer::ProfileWriterState;
 use shared_types::{MergeState, RepositoryStatus};
 use std::process::{Command, Stdio};
+use workspace_runtime::reads::ReadResult;
 
+const PROFILE_WRITER_FIELD: &str = "profileWriter";
 const UNTRACKED: &str = "new file.txt";
 const NESTED_UNTRACKED_ONE: &str = "untracked/one.txt";
 const NESTED_UNTRACKED_TWO: &str = "untracked/two.txt";
@@ -481,4 +484,16 @@ fn git_ceiling_directories_stops_repository_discovery() {
     assert_ne!(output.status.code(), Some(0));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["status"], "failure");
+}
+
+#[test]
+fn status_json_carries_a_typed_profile_writer_beside_the_read_result() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["status"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "status", "status");
+    let mut result = reply["result"].clone();
+    let field = result.as_object_mut().unwrap().remove(PROFILE_WRITER_FIELD);
+    serde_json::from_value::<ProfileWriterState>(field.unwrap()).unwrap();
+    assert!(matches!(serde_json::from_value::<ReadResult>(result).unwrap(), ReadResult::Status(_)));
 }

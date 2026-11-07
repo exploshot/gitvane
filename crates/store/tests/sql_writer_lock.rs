@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use diesel::connection::SimpleConnection;
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
@@ -49,6 +50,8 @@ const BUSY_INDEX: usize = 0x10;
 const AFTER_RELEASE_INDEX: usize = 0x11;
 const SEED_INDEX: usize = 0x12;
 const EXPECTED_LOCK_FILE_MODE: u32 = 0o600;
+const RELEASE_DELAY: Duration = Duration::from_millis(500);
+const PENDING_BACKFILL_RESET: &str = "PRAGMA user_version = 0";
 
 fn indexed_repository(index: usize) -> RepositoryRecord {
     let seed = format!("{index:04x}");
@@ -327,4 +330,64 @@ async fn a_binary_one_migration_behind_the_latest_refuses_the_profile() {
         }
         Err(other) => panic!("wrong refusal for the peer open: {other:?}"),
     }
+}
+
+fn store_with_pending_backfill(path: &Path) {
+    let mut connection = open_migrated(path).expect("migrated database");
+    connection.batch_execute(PENDING_BACKFILL_RESET).expect("backfill marked pending");
+}
+
+#[test]
+fn an_open_that_needs_a_backfill_is_refused_while_a_peer_holds_the_writer_lock() {
+    let directory = scratch();
+    let path = sql_database_path(directory.path());
+    store_with_pending_backfill(&path);
+    let held = hold_writer_lock_for_test(&path, WRITER_LOCK_WAIT).expect("writer lock held");
+
+    let started = Instant::now();
+    let refused = open_migrated(&path);
+    let waited = started.elapsed();
+    drop(held);
+
+    assert!(matches!(refused, Err(Error::StoreBusy { operation: WRITER_LOCK_OPERATION, .. })));
+    assert!(waited >= WRITER_LOCK_WAIT, "waited {waited:?}");
+    assert!(waited <= WRITER_LOCK_WAIT + BUSY_SLACK, "waited {waited:?}");
+    open_migrated(&path).expect("open after the peer released");
+}
+
+#[test]
+fn an_open_that_needs_a_backfill_waits_for_the_peer_and_proceeds_once_it_releases() {
+    let directory = scratch();
+    let path = sql_database_path(directory.path());
+    store_with_pending_backfill(&path);
+    let held = hold_writer_lock_for_test(&path, WRITER_LOCK_WAIT).expect("writer lock held");
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(RELEASE_DELAY);
+        drop(held);
+    });
+
+    let started = Instant::now();
+    let opened = open_migrated(&path);
+    let waited = started.elapsed();
+    releaser.join().expect("releaser joined");
+
+    opened.expect("open proceeded after the peer released");
+    assert!(waited >= RELEASE_DELAY, "waited {waited:?}");
+    assert!(waited < WRITER_LOCK_WAIT, "waited {waited:?}");
+}
+
+#[test]
+fn an_open_with_no_pending_work_does_not_contend_for_the_writer_lock() {
+    let directory = scratch();
+    let path = sql_database_path(directory.path());
+    drop(open_migrated(&path).expect("migrated database"));
+    let held = hold_writer_lock_for_test(&path, WRITER_LOCK_WAIT).expect("writer lock held");
+
+    let started = Instant::now();
+    let opened = open_migrated(&path);
+    let waited = started.elapsed();
+    drop(held);
+
+    opened.expect("read-only open while a peer commits");
+    assert!(waited < WRITER_LOCK_WAIT, "waited {waited:?}");
 }

@@ -185,7 +185,7 @@ impl Mounted<'_> {
             }
             std::thread::sleep(POLL_INTERVAL);
         }
-        assert!(false, "timed out waiting for {description}");
+        panic!("timed out waiting for {description}");
     }
 
     fn rows_loaded(&mut self) -> bool {

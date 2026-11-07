@@ -1,5 +1,5 @@
 use gpui::{
-    ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
@@ -62,7 +62,7 @@ impl MessageCentre {
         cx.notify();
     }
 
-    fn toast_card(&self, message: &Message, cx: &mut Context<Self>) -> impl IntoElement {
+    fn toast_card(message: &Message, cx: &mut Context<Self>) -> Div {
         let id = message.id;
         div()
             .debug_selector(|| MESSAGE_TOAST_SELECTOR.to_owned())
@@ -85,7 +85,7 @@ impl MessageCentre {
             ))
     }
 
-    fn entry_row(message: &Message) -> impl IntoElement {
+    fn entry_row(message: &Message) -> Div {
         let selector = format!("{MESSAGE_ENTRY_SELECTOR_PREFIX}{}", message.id);
         let detail = message.detail.clone();
         div()
@@ -120,7 +120,7 @@ impl Render for MessageCentre {
             .flex()
             .flex_col()
             .gap_2()
-            .children(toast.map(|message| self.toast_card(&message, cx)))
+            .children(toast.map(|message| Self::toast_card(&message, cx)))
             .child(
                 div()
                     .id("message-list")

@@ -1,0 +1,83 @@
+use std::time::SystemTime;
+
+use gitvane_gpui::copy;
+use gitvane_gpui::model::DashboardModel;
+use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+use workspace_runtime::dashboard::{
+    BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState,
+};
+use workspace_runtime::dashboard_view::ViewFilter;
+
+const CLEAN: &str = "/work/clean";
+const DIRTY: &str = "/work/dirty";
+
+fn entry(path: &str) -> RecentRepositoryEntry {
+    RecentRepositoryEntry { path: path.to_owned(), opened_at: 1, availability: None, remote: None }
+}
+
+fn ready(entries: Vec<StatusEntry>) -> RowState {
+    RowState::Ready(RepositoryReport::new(
+        RepositoryStatus {
+            head: Some("main".to_owned()),
+            head_sha: Some("a".repeat(40)),
+            detached: false,
+            merge_state: None,
+            entries,
+        },
+        BranchState::Loaded(Vec::new()),
+        SystemTime::UNIX_EPOCH,
+    ))
+}
+
+fn snapshot() -> DashboardSnapshot {
+    let modified = StatusEntry {
+        path: "file.txt".to_owned(),
+        index_status: WorkingTreeStatus::Unmodified,
+        worktree_status: WorkingTreeStatus::Modified,
+        orig_path: None,
+    };
+    DashboardSnapshot {
+        generation: 1,
+        rows: vec![
+            DashboardRow { entry: entry(CLEAN), state: ready(Vec::new()) },
+            DashboardRow { entry: entry(DIRTY), state: ready(vec![modified]) },
+        ],
+        ..DashboardSnapshot::default()
+    }
+}
+
+#[test]
+fn attention_filter_narrows_recents_and_attention_and_selects_its_tab() {
+    let snapshot = snapshot();
+    let everything = DashboardModel::from_snapshot(&snapshot, ViewFilter::Repositories);
+    let narrowed = DashboardModel::from_snapshot(&snapshot, ViewFilter::Attention);
+    assert_eq!(everything.rows.len(), snapshot.rows.len());
+    let paths: Vec<&str> = narrowed.rows.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(paths, vec![DIRTY]);
+    let items: usize = narrowed.groups.iter().map(|group| group.items.len()).sum();
+    assert_eq!(items, 1);
+    let selected: Vec<ViewFilter> =
+        narrowed.tabs.iter().filter(|tab| tab.selected).map(|tab| tab.filter).collect();
+    assert_eq!(selected, vec![ViewFilter::Attention]);
+}
+
+#[test]
+fn tabs_cover_every_filter_with_counts_and_unknown_pull_request_chips() {
+    let model = DashboardModel::from_snapshot(&snapshot(), ViewFilter::Repositories);
+    let filters: Vec<ViewFilter> = model.tabs.iter().map(|tab| tab.filter).collect();
+    assert_eq!(filters, ViewFilter::ALL.to_vec());
+    let by = |filter: ViewFilter| model.tabs.iter().find(|tab| tab.filter == filter).cloned();
+    let repositories = by(ViewFilter::Repositories);
+    assert_eq!(repositories.as_ref().map(|tab| tab.count.as_str()), Some("2"));
+    assert_eq!(
+        repositories.as_ref().map(|tab| tab.detail.clone()),
+        Some(copy::repositories_checked(2, 2))
+    );
+    assert_eq!(by(ViewFilter::Attention).as_ref().map(|tab| tab.count.as_str()), Some("1"));
+    for filter in [ViewFilter::AwaitingReview, ViewFilter::Authored] {
+        let tab = by(filter);
+        assert_eq!(tab.as_ref().map(|tab| tab.count.as_str()), Some(copy::UNKNOWN));
+        assert_eq!(tab.as_ref().map(|tab| tab.detail.as_str()), Some(copy::UNKNOWN));
+    }
+}

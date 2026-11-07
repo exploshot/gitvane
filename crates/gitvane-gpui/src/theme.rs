@@ -14,3 +14,4 @@ pub const CONTENT_PADDING_PX: f32 = 24.0;
 pub const TOAST_WIDTH_PX: f32 = 360.0;
 pub const MESSAGE_LIST_MAX_HEIGHT_PX: f32 = 240.0;
 pub const DISABLED_OPACITY: f32 = 0.4;
+pub const COLUMN_MIN_WIDTH_PX: f32 = 392.0;

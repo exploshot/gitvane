@@ -1,5 +1,6 @@
 use gpui::SharedString;
 use workspace_runtime::dashboard_actions::RecentAction;
+use workspace_runtime::dashboard_view::ViewFilter;
 
 pub const DASHBOARD_ROOT_ID: &str = "dashboard";
 pub const DASHBOARD_ROWS_SELECTOR: &str = "dashboard-rows";
@@ -13,6 +14,10 @@ pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
 pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
 pub const MESSAGE_LIST_ID: &str = "message-list";
 pub const MESSAGE_LIST_SELECTOR: &str = "message-list";
+pub const SUMMARY_TABS_SELECTOR: &str = "summary-tabs";
+pub const PULL_REQUEST_CARD_SLOT_SELECTOR: &str = "pull-request-card-slot";
+pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
+pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
 
 const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
@@ -23,6 +28,7 @@ const REPOSITORY_REOPEN_PREFIX: &str = "repository-reopen-";
 const REPOSITORY_REMOVE_PREFIX: &str = "repository-remove-";
 const ATTENTION_ROW_PREFIX: &str = "attention-row-";
 const ATTENTION_ACTION_PREFIX: &str = "attention-action-";
+const SUMMARY_TAB_PREFIX: &str = "summary-tab-";
 const MESSAGE_ENTRY_PREFIX: &str = "message-entry-";
 const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
 
@@ -66,4 +72,18 @@ pub fn message_entry_selector(id: u64) -> String {
 
 pub fn toast_dismiss_id(id: u64) -> SharedString {
     SharedString::from(format!("{TOAST_DISMISS_PREFIX}{id}"))
+}
+
+pub fn summary_tab_selector(filter: ViewFilter) -> String {
+    let name = match filter {
+        ViewFilter::Repositories => "repositories",
+        ViewFilter::Attention => "attention",
+        ViewFilter::AwaitingReview => "awaiting-review",
+        ViewFilter::Authored => "authored",
+    };
+    format!("{SUMMARY_TAB_PREFIX}{name}")
+}
+
+pub fn summary_tab_id(filter: ViewFilter) -> SharedString {
+    SharedString::from(summary_tab_selector(filter))
 }

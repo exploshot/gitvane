@@ -1,25 +1,31 @@
 mod attention;
 mod header;
 mod recents;
+mod summary;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, Context, Entity, PathPromptOptions, Render, SharedString, WeakEntity, Window, div, px,
+    AsyncApp, Context, Entity, PathPromptOptions, Render, SharedString, Subscription, WeakEntity,
+    Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
-use workspace_runtime::dashboard::RowFailureSource;
+use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
+use workspace_runtime::dashboard_view::ViewFilter;
 
 use crate::copy;
-use crate::element_ids::DASHBOARD_ROOT_ID;
+use crate::element_ids::{
+    DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
+};
 use crate::instrumentation::FirstFrameProbe;
 use crate::messages::MessageCentre;
 use crate::model::DashboardModel;
+use crate::organisms::pull_request_card_slot;
 use crate::runtime::DashboardRuntime;
 use crate::theme;
 
@@ -27,7 +33,10 @@ pub struct DashboardView {
     runtime: DashboardRuntime,
     messages: Entity<MessageCentre>,
     probe: FirstFrameProbe,
+    snapshot: DashboardSnapshot,
+    filter: ViewFilter,
     model: DashboardModel,
+    activation: Option<Subscription>,
     reopening: HashSet<String>,
     reported_failure: Option<String>,
     last_removed: Option<RecentRepositoryEntry>,
@@ -43,8 +52,8 @@ impl DashboardView {
         let mut receiver = runtime.subscribe();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                let model = DashboardModel::from_snapshot(&receiver.borrow_and_update());
-                if this.update(cx, |view, cx| view.apply(model, cx)).is_err() {
+                let snapshot = receiver.borrow_and_update().clone();
+                if this.update(cx, |view, cx| view.apply(snapshot, cx)).is_err() {
                     break;
                 }
                 if receiver.changed().await.is_err() {
@@ -57,7 +66,10 @@ impl DashboardView {
             runtime,
             messages,
             probe,
+            snapshot: DashboardSnapshot::default(),
+            filter: ViewFilter::default(),
             model: DashboardModel::empty(),
+            activation: None,
             reopening: HashSet::new(),
             reported_failure: None,
             last_removed: None,
@@ -81,7 +93,30 @@ impl DashboardView {
         self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
     }
 
-    fn apply(&mut self, model: DashboardModel, cx: &mut Context<Self>) {
+    pub fn filter(&self) -> ViewFilter {
+        self.filter
+    }
+
+    pub fn select_filter(&mut self, filter: ViewFilter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        self.model = DashboardModel::from_snapshot(&self.snapshot, filter);
+        cx.notify();
+    }
+
+    fn observe_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.activation.is_some() {
+            return;
+        }
+        self.activation = Some(cx.observe_window_activation(window, |this, window, _| {
+            if window.is_window_active() {
+                this.runtime.refresh();
+            }
+        }));
+    }
+
+    fn apply(&mut self, snapshot: DashboardSnapshot, cx: &mut Context<Self>) {
+        let model = DashboardModel::from_snapshot(&snapshot, self.filter);
+        self.snapshot = snapshot;
         if model.recent_failure != self.reported_failure {
             if let Some(failure) = &model.recent_failure {
                 self.report(copy::RECENT_FAILED, Some(failure.clone()), cx);
@@ -222,6 +257,12 @@ impl DashboardView {
     }
 }
 
+impl Drop for DashboardView {
+    fn drop(&mut self) {
+        self.runtime.deactivate();
+    }
+}
+
 struct Notice {
     summary: &'static str,
     detail: Option<String>,
@@ -307,7 +348,8 @@ fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> 
 }
 
 impl Render for DashboardView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.observe_activation(window, cx);
         if self.model.rows_loaded {
             self.probe.rows_rendered();
         }
@@ -320,7 +362,31 @@ impl Render for DashboardView {
             .size_full()
             .overflow_y_scroll()
             .child(self.render_header(cx))
-            .child(self.render_attention(cx))
-            .child(self.render_recents(cx))
+            .child(self.render_summary(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_5()
+                    .child(
+                        div()
+                            .debug_selector(|| DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned())
+                            .flex_1()
+                            .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
+                            .child(self.render_recents(cx)),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| DASHBOARD_ASIDE_COLUMN_SELECTOR.to_owned())
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap_5()
+                            .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
+                            .child(self.render_attention(cx))
+                            .child(pull_request_card_slot()),
+                    ),
+            )
     }
 }

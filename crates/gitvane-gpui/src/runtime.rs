@@ -91,6 +91,13 @@ impl DashboardRuntime {
         });
     }
 
+    pub fn deactivate(&self) {
+        let service = self.service.clone();
+        self.handle.spawn(async move {
+            service.deactivate().await;
+        });
+    }
+
     pub fn refresh(&self) {
         let service = self.service.clone();
         self.handle.spawn(async move {

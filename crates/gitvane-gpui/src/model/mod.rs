@@ -1,13 +1,18 @@
 mod attention;
 mod rows;
+mod summary;
 
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase};
+use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use rows::{ReadySummary, RowBody, RowTitle, RowView};
+pub use summary::SummaryTabView;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {
+    pub filter: ViewFilter,
+    pub tabs: Vec<SummaryTabView>,
     pub rows: Vec<RowView>,
     pub groups: Vec<AttentionGroupView>,
     pub attention: AttentionState,
@@ -19,6 +24,11 @@ pub struct DashboardModel {
 impl DashboardModel {
     pub fn empty() -> Self {
         Self {
+            filter: ViewFilter::default(),
+            tabs: summary::summary_tabs(
+                &DashboardSummary::from_snapshot(&DashboardSnapshot::default()),
+                ViewFilter::default(),
+            ),
             rows: Vec::new(),
             groups: Vec::new(),
             attention: AttentionState::Empty,
@@ -28,15 +38,16 @@ impl DashboardModel {
         }
     }
 
-    pub fn from_snapshot(snapshot: &DashboardSnapshot) -> Self {
+    pub fn from_snapshot(snapshot: &DashboardSnapshot, filter: ViewFilter) -> Self {
+        let visible = filter.rows(snapshot);
         let rows: Vec<RowView> =
-            snapshot.rows.iter().map(|row| rows::row_view(row, snapshot)).collect();
-        let groups: Vec<AttentionGroupView> = attention::group_views(&snapshot.rows);
+            visible.iter().map(|row| rows::row_view(row, snapshot)).collect();
+        let groups: Vec<AttentionGroupView> = attention::group_views(snapshot, filter);
         let attention = if !groups.is_empty() {
             AttentionState::Groups
         } else if snapshot.checking() {
             AttentionState::Checking
-        } else if rows.is_empty() {
+        } else if snapshot.rows.is_empty() {
             AttentionState::Empty
         } else {
             AttentionState::Clear
@@ -46,6 +57,8 @@ impl DashboardModel {
             && local_rows.peek().is_some()
             && local_rows.all(|row| row.state.phase() != RowPhase::Loading);
         Self {
+            filter,
+            tabs: summary::summary_tabs(&DashboardSummary::from_snapshot(snapshot), filter),
             rows,
             groups,
             attention,

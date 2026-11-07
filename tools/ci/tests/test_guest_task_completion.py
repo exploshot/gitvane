@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from enum import IntEnum
 from pathlib import Path
+from process_bounds import PROCESS_START_SECONDS
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -135,7 +136,6 @@ def listener_proves_cleanup_before_close(source):
     )
 
 
-HARNESS_TIMEOUT_SECONDS = 10
 HARNESS_RESULT_FIELDS = 8
 CLEANUP_PHASES = 2
 DELAYED_POLLS = 2
@@ -378,7 +378,7 @@ class GuestTaskCleanupRuntimeTests(unittest.TestCase):
             [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
              '-x', 'c', '-', '-o', str(cls.program)],
             input=completion_harness_source(), text=True, capture_output=True,
-            timeout=HARNESS_TIMEOUT_SECONDS, check=False,
+            timeout=PROCESS_START_SECONDS, check=False,
         )
         if built.returncode != 0:
             raise RuntimeError(built.stderr)
@@ -386,7 +386,7 @@ class GuestTaskCleanupRuntimeTests(unittest.TestCase):
     def run_case(self, scenario, expected):
         result = subprocess.run([str(self.program), str(scenario.value)],
                                 text=True, capture_output=True, check=False,
-                                timeout=HARNESS_TIMEOUT_SECONDS)
+                                timeout=PROCESS_START_SECONDS)
         self.assertEqual(result.returncode, 0, result.stderr)
         fields = [int(value) for value in result.stdout.split()]
         self.assertEqual(len(fields), HARNESS_RESULT_FIELDS)

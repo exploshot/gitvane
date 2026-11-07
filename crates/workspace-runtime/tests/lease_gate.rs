@@ -6,6 +6,7 @@ use agents::{
 };
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
+use shared_types::{BranchHygieneVerdict, BranchRemovalRequest};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,6 +26,10 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
+const REF_ONLY_BRANCH: &str = "ref-only-target";
+const LEASED_SIBLING: &str = "agent-leased-sibling";
+const IDLE_OWN_WORKTREE_BRANCH: &str = "idle-own-worktree";
+const MINIMUM_WORKTREE_POPULATION: usize = 3;
 const INCUMBENT_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const INCUMBENT_OWNER: &str = "incumbent";
 const INCUMBENT_TASK: &str = "incumbent-task";
@@ -481,6 +486,120 @@ fn runtime_mutation_record_on_another_worktree_gives_neutral_cleanup_refusal() {
     assert!(matches!(refusal, Err(Error::RepositoryLeaseBusy)));
     mutation.release().unwrap();
     cleanup_gate.acquire_for_operation(main_admission, &operation).unwrap().release().unwrap();
+}
+
+struct AgentLeaseElsewhere {
+    _root: tempfile::TempDir,
+    scope: Arc<RepositoryScope>,
+    main: PathBuf,
+    tip: String,
+    gate: LeaseMutationAdmission,
+    leased_path: PathBuf,
+}
+
+fn agent_lease_elsewhere()
+-> (AgentLeaseElsewhere, workspace_runtime::repository_lease_admin::RepositoryLeaseHold) {
+    let root = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(root.path()).unwrap();
+    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("fixture")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tip =
+        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    repository.branch(REF_ONLY_BRANCH, &repository.find_commit(tip).unwrap(), false).unwrap();
+    let main = root.path().canonicalize().unwrap();
+    for name in [LEASED_SIBLING, IDLE_OWN_WORKTREE_BRANCH] {
+        git_engine::add_worktree(
+            main.to_str().unwrap(),
+            name,
+            name,
+            name,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+    }
+    let leased_path = main.join(LEASED_SIBLING).canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let idle_path = main.join(IDLE_OWN_WORKTREE_BRANCH).canonicalize().unwrap();
+    for path in [&main, &leased_path, &idle_path] {
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).unwrap(),
+                path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+    }
+    let worktrees = git_engine::list_worktrees(main.to_str().unwrap()).unwrap();
+    assert!(worktrees.len() >= MINIMUM_WORKTREE_POPULATION);
+    assert_eq!(
+        worktrees
+            .iter()
+            .filter(|worktree| worktree.branch_name.as_deref() == Some(REF_ONLY_BRANCH))
+            .count(),
+        0
+    );
+    let held = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&leased_path).unwrap()),
+        INCUMBENT_OWNER,
+        INCUMBENT_TASK,
+    )
+    .unwrap();
+    let gate = LeaseMutationAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap()),
+    );
+    (
+        AgentLeaseElsewhere { _root: root, scope, main, tip: tip.to_string(), gate, leased_path },
+        held,
+    )
+}
+
+#[test]
+fn non_runtime_agent_lease_on_another_worktree_never_fails_or_names_a_ref_only_branch() {
+    let (fixture, held) = agent_lease_elsewhere();
+    let admission = Arc::new(fixture.scope.admit(&fixture.main).unwrap());
+    let operation = MutationOperation::CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate {
+            branch_name: REF_ONLY_BRANCH.to_owned(),
+            tip_oid: fixture.tip.clone(),
+        },
+        condition: git_engine::BranchCleanupCondition::Head,
+    };
+    let refusal = fixture.gate.acquire_for_operation(admission, &operation);
+    assert!(!matches!(
+        &refusal,
+        Err(Error::WorktreeOccupiedByAgent { worktree_path, .. })
+            if *worktree_path == fixture.leased_path.display().to_string()
+    ));
+    assert!(matches!(refusal, Err(Error::RepositoryLeaseBusy)));
+    held.release().unwrap();
+}
+
+#[test]
+fn remove_branch_and_worktree_with_a_lease_on_another_worktree_does_not_name_it() {
+    let (fixture, held) = agent_lease_elsewhere();
+    let admission = Arc::new(fixture.scope.admit(&fixture.main).unwrap());
+    let removal = |branch: &str| MutationOperation::RemoveBranchAndWorktree {
+        base_ref: "HEAD".to_owned(),
+        request: BranchRemovalRequest {
+            branch_name: branch.to_owned(),
+            observed_tip_oid: fixture.tip.clone(),
+            observed_verdict: BranchHygieneVerdict::Fresh,
+        },
+    };
+    let ref_only =
+        fixture.gate.acquire_for_operation(Arc::clone(&admission), &removal(REF_ONLY_BRANCH));
+    assert!(!matches!(&ref_only, Err(Error::WorktreeOccupiedByAgent { .. })));
+    assert!(matches!(ref_only, Err(Error::RepositoryLeaseBusy)));
+    let idle =
+        fixture.gate.acquire_for_operation(admission, &removal(IDLE_OWN_WORKTREE_BRANCH)).unwrap();
+    idle.release().unwrap();
+    held.release().unwrap();
 }
 
 #[cfg(feature = "lease-test-support")]

@@ -363,26 +363,26 @@ impl MutationAdmission for LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         operation: &MutationOperation,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        let MutationOperation::CleanupBranch { candidate, .. } = operation else {
+        let Some(branch_name) = operation.cleanup_branch_name() else {
             return self.acquire(admission);
         };
         self.scope.validate_repository_admission(&admission)?;
         let repository = admission.canonical().to_str().ok_or_else(|| {
             Error::RepositoryPathUnavailable { path: admission.canonical().to_path_buf() }
         })?;
-        let mut matching = git_engine::list_worktrees(repository)?.into_iter().filter(|worktree| {
-            worktree.branch_name.as_deref() == Some(candidate.branch_name.as_str())
-        });
+        let mut matching = git_engine::list_worktrees(repository)?
+            .into_iter()
+            .filter(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
         let Some(worktree) = matching.next() else {
-            return self.acquire_ref_only_cleanup(admission);
+            return self.acquire_ref_only_cleanup(admission, None);
         };
         if matching.next().is_some() {
-            return self.acquire_ref_only_cleanup(admission);
+            return self.acquire_ref_only_cleanup(admission, None);
         }
         let path = Path::new(&worktree.path);
         match std::fs::symlink_metadata(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return self.acquire_ref_only_cleanup(admission);
+                return self.acquire_ref_only_cleanup(admission, Some(path));
             }
             Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
             Ok(_) => {}
@@ -401,10 +401,11 @@ impl LeaseMutationAdmission {
     fn acquire_ref_only_cleanup(
         &self,
         admission: Arc<RepositoryAdmission>,
+        own_worktree: Option<&Path>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.acquire_repository(admission).map_err(|error| match error {
-            Error::WorktreeOccupiedByAgent { owner, task_id, .. }
-                if owner == RUNTIME_LEASE_OWNER && task_id == RUNTIME_LEASE_TASK =>
+            Error::WorktreeOccupiedByAgent { worktree_path, .. }
+                if !own_worktree.is_some_and(|own| Path::new(&worktree_path) == own) =>
             {
                 Error::RepositoryLeaseBusy
             }

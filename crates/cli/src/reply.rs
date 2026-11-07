@@ -16,6 +16,7 @@ pub const EXIT_NOT_FOUND: u8 = 3;
 pub const EXIT_REFUSED: u8 = 4;
 pub const EXIT_CONFLICT: u8 = 5;
 pub const EXIT_BUSY: u8 = 6;
+pub const EXIT_PARTIAL_BUSY: u8 = 10;
 pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
 pub const EXIT_UNAVAILABLE: u8 = 9;

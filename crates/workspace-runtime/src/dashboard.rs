@@ -1,0 +1,820 @@
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::num::NonZeroUsize;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use futures_util::stream::{self, StreamExt};
+use shared_errors::{
+    CredentialStoreUnavailableReason, Error, ErrorClass, Result, is_repository_unavailable_code,
+};
+use shared_types::recent_repositories::{RecentRepositoryAvailability, RecentRepositoryEntry};
+use shared_types::{BranchRef, RefKind, RepositoryStatus, StatusEntry, WorkingTreeStatus};
+use tokio::sync::{Mutex, watch};
+use tokio::task::JoinHandle;
+
+use crate::operational_repository::RepositoryGrantList;
+
+pub const DASHBOARD_REFRESH_CONCURRENCY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
+pub const DASHBOARD_RETRY_ATTEMPTS: u32 = 3;
+pub const DASHBOARD_RETRY_INITIAL: Duration = Duration::from_millis(1_000);
+pub const DASHBOARD_RETRY_MULTIPLIER: u32 = 2;
+
+pub type DashboardFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
+
+pub trait DashboardSource: Send + Sync + 'static {
+    fn recent(&self) -> DashboardFuture<'_, Vec<RecentRepositoryEntry>>;
+    fn grants(&self) -> DashboardFuture<'_, RepositoryGrantList>;
+    fn probe(&self, path: String) -> DashboardFuture<'_, bool>;
+    fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus>;
+    fn branches(&self, path: String) -> DashboardFuture<'_, Vec<BranchRef>>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryPolicy {
+    pub attempts: u32,
+    pub initial: Duration,
+    pub multiplier: u32,
+}
+
+impl RetryPolicy {
+    pub const STANDARD: Self = Self {
+        attempts: DASHBOARD_RETRY_ATTEMPTS,
+        initial: DASHBOARD_RETRY_INITIAL,
+        multiplier: DASHBOARD_RETRY_MULTIPLIER,
+    };
+
+    pub fn delay(&self, retry: u32) -> Duration {
+        let exponent = retry.min(self.attempts.saturating_sub(1));
+        self.initial.saturating_mul(self.multiplier.saturating_pow(exponent))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DashboardPolicy {
+    pub concurrency: NonZeroUsize,
+    pub retry: RetryPolicy,
+}
+
+impl DashboardPolicy {
+    pub const STANDARD: Self =
+        Self { concurrency: DASHBOARD_REFRESH_CONCURRENCY, retry: RetryPolicy::STANDARD };
+}
+
+pub fn is_transient(error: &Error) -> bool {
+    matches!(error.class(), ErrorClass::Busy)
+        || matches!(
+            error,
+            Error::RepositoryIdentityChanged { .. }
+                | Error::RepositoryMetadataChanged { .. }
+                | Error::CredentialStoreUnavailable {
+                    reason: CredentialStoreUnavailableReason::PromptPending
+                }
+        )
+}
+
+pub async fn retry_transient<T, F, Fut>(policy: RetryPolicy, mut operation: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    let mut retry = 0;
+    loop {
+        match operation().await {
+            Err(error) if is_transient(&error) && retry.saturating_add(1) < policy.attempts => {
+                tokio::time::sleep(policy.delay(retry)).await;
+                retry += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadFailureKind {
+    Gone,
+    Transient,
+    Unavailable,
+    Other,
+}
+
+pub fn classify_read_failure(error: &Error) -> ReadFailureKind {
+    if matches!(error, Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) {
+        ReadFailureKind::Gone
+    } else if is_transient(error) {
+        ReadFailureKind::Transient
+    } else if is_repository_unavailable_code(error.code())
+        || matches!(error.class(), ErrorClass::Unavailable)
+    {
+        ReadFailureKind::Unavailable
+    } else {
+        ReadFailureKind::Other
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardFailure {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl From<&Error> for DashboardFailure {
+    fn from(error: &Error) -> Self {
+        Self { code: error.code(), detail: error.to_string() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccessFailure {
+    GrantsUnreadable,
+    GrantList(DashboardFailure),
+    Probe(DashboardFailure),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnavailableReason {
+    Missing,
+    InvalidRepository,
+    PermissionDenied,
+    IdentityChanged,
+    RemoteSessionExpired,
+    RemoteHostUnreachable,
+    AccessNeeded,
+    AccessUnavailable(AccessFailure),
+    StatusUnavailable(DashboardFailure),
+    NotChecked,
+}
+
+pub fn saved_unavailable(
+    availability: Option<RecentRepositoryAvailability>,
+) -> Option<UnavailableReason> {
+    match availability? {
+        RecentRepositoryAvailability::Available => None,
+        RecentRepositoryAvailability::Missing => Some(UnavailableReason::Missing),
+        RecentRepositoryAvailability::InvalidRepository => {
+            Some(UnavailableReason::InvalidRepository)
+        }
+        RecentRepositoryAvailability::PermissionDenied => Some(UnavailableReason::PermissionDenied),
+        RecentRepositoryAvailability::IdentityChanged => Some(UnavailableReason::IdentityChanged),
+        RecentRepositoryAvailability::RemoteSessionExpired => {
+            Some(UnavailableReason::RemoteSessionExpired)
+        }
+        RecentRepositoryAvailability::RemoteHostUnreachable => {
+            Some(UnavailableReason::RemoteHostUnreachable)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryAccess {
+    Granted,
+    NotGranted,
+    Unavailable(AccessFailure),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GrantIndex {
+    Listed { active: HashSet<String>, unreadable: bool },
+    Unavailable(DashboardFailure),
+}
+
+impl GrantIndex {
+    pub fn from_result(result: &Result<RepositoryGrantList>) -> Self {
+        match result {
+            Ok(list) => Self::Listed {
+                active: list
+                    .grants
+                    .iter()
+                    .filter(|grant| grant.active)
+                    .map(|grant| grant.canonical_path.clone())
+                    .collect(),
+                unreadable: list.unreadable_count > 0,
+            },
+            Err(error) => Self::Unavailable(error.into()),
+        }
+    }
+
+    pub fn access(&self, path: &str) -> RepositoryAccess {
+        match self {
+            Self::Listed { active, .. } if active.contains(path) => RepositoryAccess::Granted,
+            Self::Listed { unreadable: true, .. } => {
+                RepositoryAccess::Unavailable(AccessFailure::GrantsUnreadable)
+            }
+            Self::Listed { unreadable: false, .. } => RepositoryAccess::NotGranted,
+            Self::Unavailable(failure) => {
+                RepositoryAccess::Unavailable(AccessFailure::GrantList(failure.clone()))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tracking {
+    Upstream,
+    NoUpstream,
+    Unknown,
+    Detached,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositorySummary {
+    pub head: Option<String>,
+    pub detached: bool,
+    pub changed: usize,
+    pub conflicts: usize,
+    pub dirty: usize,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub tracking: Tracking,
+}
+
+fn is_conflicted(entry: &StatusEntry) -> bool {
+    matches!(entry.index_status, WorkingTreeStatus::Conflicted)
+        || matches!(entry.worktree_status, WorkingTreeStatus::Conflicted)
+}
+
+fn is_tracked_change(status: WorkingTreeStatus) -> bool {
+    !matches!(
+        status,
+        WorkingTreeStatus::Unmodified | WorkingTreeStatus::Ignored | WorkingTreeStatus::Untracked
+    )
+}
+
+fn is_changed(entry: &StatusEntry) -> bool {
+    is_tracked_change(entry.index_status)
+        || is_tracked_change(entry.worktree_status)
+        || matches!(entry.worktree_status, WorkingTreeStatus::Untracked)
+}
+
+pub fn summarize(status: &RepositoryStatus, branches: Option<&[BranchRef]>) -> RepositorySummary {
+    let conflicts: HashSet<&str> = status
+        .entries
+        .iter()
+        .filter(|entry| is_conflicted(entry))
+        .map(|entry| entry.path.as_str())
+        .collect();
+    let changed: HashSet<&str> = status
+        .entries
+        .iter()
+        .filter(|entry| !conflicts.contains(entry.path.as_str()) && is_changed(entry))
+        .map(|entry| entry.path.as_str())
+        .collect();
+    let head = branches.and_then(|branches| {
+        branches.iter().find(|branch| {
+            branch.is_head
+                && matches!(branch.kind, RefKind::LocalBranch)
+                && status.head.as_deref() == Some(branch.name.as_str())
+        })
+    });
+    let upstream = head.filter(|branch| {
+        !status.detached && branch.upstream.as_deref().is_some_and(|name| !name.is_empty())
+    });
+    let tracking = match (status.detached, head, upstream) {
+        (true, _, _) => Tracking::Detached,
+        (false, None, _) => Tracking::Unknown,
+        (false, Some(_), Some(_)) => Tracking::Upstream,
+        (false, Some(_), None) => Tracking::NoUpstream,
+    };
+    RepositorySummary {
+        head: status.head.clone(),
+        detached: status.detached,
+        changed: changed.len(),
+        conflicts: conflicts.len(),
+        dirty: changed.len() + conflicts.len(),
+        ahead: upstream.map(|branch| branch.ahead),
+        behind: upstream.map(|branch| branch.behind),
+        tracking,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum BranchState {
+    Loaded(Vec<BranchRef>),
+    Failed(DashboardFailure),
+}
+
+#[derive(Debug, Clone)]
+pub struct RepositoryReport {
+    pub status: RepositoryStatus,
+    pub branches: BranchState,
+    pub summary: RepositorySummary,
+    pub checked_at: SystemTime,
+}
+
+impl RepositoryReport {
+    pub fn new(status: RepositoryStatus, branches: BranchState, checked_at: SystemTime) -> Self {
+        let summary = match &branches {
+            BranchState::Loaded(loaded) => summarize(&status, Some(loaded.as_slice())),
+            BranchState::Failed(_) => summarize(&status, None),
+        };
+        Self { status, branches, summary, checked_at }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StaleCause {
+    Interrupted,
+    Failed(DashboardFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowPhase {
+    Loading,
+    Ready,
+    Stale,
+    Unavailable,
+    RemoteClosed,
+}
+
+#[derive(Debug, Clone)]
+pub enum RowState {
+    Loading { previous: Option<RepositoryReport> },
+    Ready(RepositoryReport),
+    Stale { report: RepositoryReport, cause: StaleCause },
+    Unavailable(UnavailableReason),
+    RemoteClosed,
+}
+
+impl RowState {
+    pub fn phase(&self) -> RowPhase {
+        match self {
+            Self::Loading { .. } => RowPhase::Loading,
+            Self::Ready(_) => RowPhase::Ready,
+            Self::Stale { .. } => RowPhase::Stale,
+            Self::Unavailable(_) => RowPhase::Unavailable,
+            Self::RemoteClosed => RowPhase::RemoteClosed,
+        }
+    }
+
+    pub fn report(&self) -> Option<&RepositoryReport> {
+        match self {
+            Self::Loading { previous } => previous.as_ref(),
+            Self::Ready(report) | Self::Stale { report, .. } => Some(report),
+            Self::Unavailable(_) | Self::RemoteClosed => None,
+        }
+    }
+
+    pub fn unavailable_reason(&self) -> Option<&UnavailableReason> {
+        match self {
+            Self::Unavailable(reason) => Some(reason),
+            Self::Loading { .. } | Self::Ready(_) | Self::Stale { .. } | Self::RemoteClosed => None,
+        }
+    }
+}
+
+pub fn remote_state(entry: &RecentRepositoryEntry) -> RowState {
+    match saved_unavailable(entry.availability) {
+        Some(reason) => RowState::Unavailable(reason),
+        None => RowState::RemoteClosed,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DashboardRow {
+    pub entry: RecentRepositoryEntry,
+    pub state: RowState,
+}
+
+impl DashboardRow {
+    pub fn path(&self) -> &str {
+        &self.entry.path
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.entry.remote.is_some()
+    }
+
+    pub fn summary(&self) -> Option<&RepositorySummary> {
+        self.state.report().map(|report| &report.summary)
+    }
+
+    pub fn needs_regrant(&self) -> bool {
+        !self.is_remote() && matches!(self.state, RowState::Unavailable(_))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AttentionKind {
+    Conflicts,
+    Changes,
+    Branches,
+}
+
+pub const ATTENTION_ORDER: [AttentionKind; 3] =
+    [AttentionKind::Conflicts, AttentionKind::Changes, AttentionKind::Branches];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttentionAction {
+    ResolveConflicts { files: usize },
+    ReviewChanges { files: usize },
+    InspectDetachedHead,
+}
+
+impl AttentionAction {
+    pub fn kind(&self) -> AttentionKind {
+        match self {
+            Self::ResolveConflicts { .. } => AttentionKind::Conflicts,
+            Self::ReviewChanges { .. } => AttentionKind::Changes,
+            Self::InspectDetachedHead => AttentionKind::Branches,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttentionItem {
+    pub path: String,
+    pub action: AttentionAction,
+    pub stale: bool,
+    pub checking: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttentionGroup {
+    pub kind: AttentionKind,
+    pub items: Vec<AttentionItem>,
+}
+
+pub fn attention_item(row: &DashboardRow) -> Option<AttentionItem> {
+    let summary = row.summary()?;
+    let action = if summary.conflicts > 0 {
+        AttentionAction::ResolveConflicts { files: summary.conflicts }
+    } else if summary.changed > 0 {
+        AttentionAction::ReviewChanges { files: summary.changed }
+    } else if summary.detached {
+        AttentionAction::InspectDetachedHead
+    } else {
+        return None;
+    };
+    let phase = row.state.phase();
+    Some(AttentionItem {
+        path: row.entry.path.clone(),
+        action,
+        stale: matches!(phase, RowPhase::Stale | RowPhase::Loading),
+        checking: matches!(phase, RowPhase::Loading),
+    })
+}
+
+pub fn attention_groups(rows: &[DashboardRow]) -> Vec<AttentionGroup> {
+    let items: Vec<AttentionItem> = rows.iter().filter_map(attention_item).collect();
+    ATTENTION_ORDER
+        .iter()
+        .map(|kind| AttentionGroup {
+            kind: *kind,
+            items: items.iter().filter(|item| item.action.kind() == *kind).cloned().collect(),
+        })
+        .filter(|group| !group.items.is_empty())
+        .collect()
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DashboardSnapshot {
+    pub generation: u64,
+    pub active: bool,
+    pub refreshing: bool,
+    pub rows: Vec<DashboardRow>,
+    pub recent_failure: Option<DashboardFailure>,
+}
+
+impl DashboardSnapshot {
+    pub fn row(&self, path: &str) -> Option<&DashboardRow> {
+        self.rows.iter().find(|row| row.entry.path == path)
+    }
+
+    pub fn status_issues(&self) -> Vec<&DashboardRow> {
+        self.rows.iter().filter(|row| matches!(row.state, RowState::Unavailable(_))).collect()
+    }
+
+    pub fn attention(&self) -> Vec<AttentionGroup> {
+        attention_groups(&self.rows)
+    }
+
+    pub fn valid(&self) -> bool {
+        !self.rows.is_empty()
+            && self
+                .rows
+                .iter()
+                .all(|row| matches!(row.state, RowState::Ready(_)) && row.summary().is_some())
+    }
+
+    pub fn checking(&self) -> bool {
+        self.refreshing || self.rows.iter().any(|row| matches!(row.state, RowState::Loading { .. }))
+    }
+}
+
+pub fn distinct_entries(entries: Vec<RecentRepositoryEntry>) -> Vec<RecentRepositoryEntry> {
+    let mut seen = HashSet::new();
+    entries.into_iter().filter(|entry| seen.insert(entry.path.clone())).collect()
+}
+
+fn settle_interrupted(state: &mut RowState) {
+    let settled = match state {
+        RowState::Loading { previous } => match previous.take() {
+            Some(report) => RowState::Stale { report, cause: StaleCause::Interrupted },
+            None => RowState::Unavailable(UnavailableReason::NotChecked),
+        },
+        RowState::Ready(_)
+        | RowState::Stale { .. }
+        | RowState::Unavailable(_)
+        | RowState::RemoteClosed => return,
+    };
+    *state = settled;
+}
+
+fn initial_state(entry: &RecentRepositoryEntry, previous: Option<&RowState>) -> RowState {
+    if entry.remote.is_some() {
+        return remote_state(entry);
+    }
+    RowState::Loading { previous: previous.and_then(RowState::report).cloned() }
+}
+
+async fn vanished(
+    source: &dyn DashboardSource,
+    policy: RetryPolicy,
+    path: &str,
+    error: &Error,
+) -> bool {
+    match classify_read_failure(error) {
+        ReadFailureKind::Gone => true,
+        ReadFailureKind::Transient | ReadFailureKind::Unavailable | ReadFailureKind::Other => {
+            matches!(
+                retry_transient(policy, move || source.probe(path.to_owned())).await,
+                Ok(false)
+            )
+        }
+    }
+}
+
+async fn status_failure(
+    source: &dyn DashboardSource,
+    policy: RetryPolicy,
+    path: &str,
+    error: &Error,
+    previous: Option<RepositoryReport>,
+) -> RowState {
+    if vanished(source, policy, path, error).await {
+        return RowState::Unavailable(UnavailableReason::Missing);
+    }
+    let failure = DashboardFailure::from(error);
+    match (classify_read_failure(error), previous) {
+        (ReadFailureKind::Unavailable, _) | (_, None) => {
+            RowState::Unavailable(UnavailableReason::StatusUnavailable(failure))
+        }
+        (_, Some(report)) => RowState::Stale { report, cause: StaleCause::Failed(failure) },
+    }
+}
+
+async fn read_repository(
+    source: &dyn DashboardSource,
+    policy: RetryPolicy,
+    path: &str,
+    previous: Option<RepositoryReport>,
+) -> RowState {
+    let status = match retry_transient(policy, move || source.status(path.to_owned())).await {
+        Ok(status) => status,
+        Err(error) => return status_failure(source, policy, path, &error, previous).await,
+    };
+    let branches = match retry_transient(policy, move || source.branches(path.to_owned())).await {
+        Ok(branches) => BranchState::Loaded(branches),
+        Err(error) => {
+            if vanished(source, policy, path, &error).await {
+                return RowState::Unavailable(UnavailableReason::Missing);
+            }
+            BranchState::Failed((&error).into())
+        }
+    };
+    RowState::Ready(RepositoryReport::new(status, branches, SystemTime::now()))
+}
+
+pub async fn evaluate_local(
+    source: &dyn DashboardSource,
+    policy: RetryPolicy,
+    entry: &RecentRepositoryEntry,
+    grants: &GrantIndex,
+    previous: Option<RepositoryReport>,
+) -> RowState {
+    let path = entry.path.as_str();
+    match retry_transient(policy, move || source.probe(path.to_owned())).await {
+        Ok(true) => {}
+        Ok(false) => return RowState::Unavailable(UnavailableReason::Missing),
+        Err(error) => {
+            return RowState::Unavailable(UnavailableReason::AccessUnavailable(
+                AccessFailure::Probe((&error).into()),
+            ));
+        }
+    }
+    if let Some(reason) = saved_unavailable(entry.availability) {
+        return RowState::Unavailable(reason);
+    }
+    match grants.access(path) {
+        RepositoryAccess::Granted => read_repository(source, policy, path, previous).await,
+        RepositoryAccess::NotGranted => RowState::Unavailable(UnavailableReason::AccessNeeded),
+        RepositoryAccess::Unavailable(failure) => {
+            RowState::Unavailable(UnavailableReason::AccessUnavailable(failure))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshRequest {
+    Started,
+    Coalesced,
+    Inactive,
+}
+
+#[derive(Default)]
+struct Control {
+    active: bool,
+    pending: bool,
+    generation: u64,
+    running: Option<JoinHandle<()>>,
+}
+
+struct ServiceInner {
+    source: Arc<dyn DashboardSource>,
+    policy: DashboardPolicy,
+    snapshot: watch::Sender<DashboardSnapshot>,
+    control: Mutex<Control>,
+}
+
+impl ServiceInner {
+    fn begin(&self, control: &mut Control) -> u64 {
+        control.generation += 1;
+        let generation = control.generation;
+        let active = control.active;
+        self.snapshot.send_modify(|snapshot| {
+            snapshot.generation = generation;
+            snapshot.active = active;
+            snapshot.refreshing = true;
+        });
+        generation
+    }
+
+    fn publish(&self, generation: u64, update: impl FnOnce(&mut DashboardSnapshot)) -> bool {
+        self.snapshot.send_if_modified(|snapshot| {
+            if snapshot.generation != generation {
+                return false;
+            }
+            update(snapshot);
+            true
+        })
+    }
+
+    async fn refresh_once(&self, generation: u64) {
+        let source = self.source.as_ref();
+        let retry = self.policy.retry;
+        let recent = match retry_transient(retry, move || source.recent()).await {
+            Ok(entries) => distinct_entries(entries),
+            Err(error) => {
+                self.publish(generation, |snapshot| {
+                    snapshot.recent_failure = Some((&error).into());
+                    snapshot.rows.iter_mut().for_each(|row| settle_interrupted(&mut row.state));
+                });
+                return;
+            }
+        };
+        let previous: HashMap<String, RowState> = self
+            .snapshot
+            .borrow()
+            .rows
+            .iter()
+            .map(|row| (row.entry.path.clone(), row.state.clone()))
+            .collect();
+        let rows: Vec<DashboardRow> = recent
+            .iter()
+            .map(|entry| DashboardRow {
+                entry: entry.clone(),
+                state: initial_state(entry, previous.get(&entry.path)),
+            })
+            .collect();
+        if !self.publish(generation, |snapshot| {
+            snapshot.rows = rows;
+            snapshot.recent_failure = None;
+        }) {
+            return;
+        }
+        let local: Vec<(RecentRepositoryEntry, Option<RepositoryReport>)> = recent
+            .into_iter()
+            .filter(|entry| entry.remote.is_none())
+            .map(|entry| {
+                let report = previous.get(&entry.path).and_then(RowState::report).cloned();
+                (entry, report)
+            })
+            .collect();
+        if local.is_empty() {
+            return;
+        }
+        let grants =
+            GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
+        let grants = &grants;
+        let mut evaluated = stream::iter(local)
+            .map(move |(entry, report)| async move {
+                let state = evaluate_local(source, retry, &entry, grants, report).await;
+                (entry.path, state)
+            })
+            .buffer_unordered(self.policy.concurrency.get());
+        while let Some((path, state)) = evaluated.next().await {
+            let applied = self.publish(generation, |snapshot| {
+                if let Some(row) = snapshot.rows.iter_mut().find(|row| row.entry.path == path) {
+                    row.state = state;
+                }
+            });
+            if !applied {
+                return;
+            }
+        }
+    }
+}
+
+async fn run_refreshes(inner: Arc<ServiceInner>, first: u64) {
+    let mut generation = first;
+    loop {
+        inner.refresh_once(generation).await;
+        let mut control = inner.control.lock().await;
+        if control.generation != generation {
+            return;
+        }
+        if control.pending && control.active {
+            control.pending = false;
+            generation = inner.begin(&mut control);
+            continue;
+        }
+        inner.publish(generation, |snapshot| snapshot.refreshing = false);
+        control.running = None;
+        return;
+    }
+}
+
+#[derive(Clone)]
+pub struct DashboardService {
+    inner: Arc<ServiceInner>,
+}
+
+impl DashboardService {
+    pub fn new(source: Arc<dyn DashboardSource>, policy: DashboardPolicy) -> Self {
+        let (snapshot, _) = watch::channel(DashboardSnapshot::default());
+        Self {
+            inner: Arc::new(ServiceInner {
+                source,
+                policy,
+                snapshot,
+                control: Mutex::new(Control::default()),
+            }),
+        }
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<DashboardSnapshot> {
+        self.inner.snapshot.subscribe()
+    }
+
+    pub fn snapshot(&self) -> DashboardSnapshot {
+        self.inner.snapshot.borrow().clone()
+    }
+
+    pub async fn activate(&self) -> RefreshRequest {
+        self.inner.control.lock().await.active = true;
+        self.refresh().await
+    }
+
+    pub async fn refresh(&self) -> RefreshRequest {
+        let mut control = self.inner.control.lock().await;
+        if !control.active {
+            return RefreshRequest::Inactive;
+        }
+        if control.running.as_ref().is_some_and(|task| !task.is_finished()) {
+            control.pending = true;
+            return RefreshRequest::Coalesced;
+        }
+        let generation = self.inner.begin(&mut control);
+        control.running = Some(tokio::spawn(run_refreshes(Arc::clone(&self.inner), generation)));
+        RefreshRequest::Started
+    }
+
+    pub async fn restart(&self) -> RefreshRequest {
+        {
+            let mut control = self.inner.control.lock().await;
+            control.pending = false;
+            if let Some(task) = control.running.take() {
+                task.abort();
+            }
+        }
+        self.refresh().await
+    }
+
+    pub async fn deactivate(&self) {
+        let mut control = self.inner.control.lock().await;
+        control.active = false;
+        control.pending = false;
+        control.generation += 1;
+        if let Some(task) = control.running.take() {
+            task.abort();
+        }
+        let generation = control.generation;
+        self.inner.snapshot.send_modify(|snapshot| {
+            snapshot.generation = generation;
+            snapshot.active = false;
+            snapshot.refreshing = false;
+            snapshot.rows.iter_mut().for_each(|row| settle_interrupted(&mut row.state));
+        });
+    }
+}

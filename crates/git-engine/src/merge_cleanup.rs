@@ -14,10 +14,10 @@ use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
-    QuarantineReconciliation, SNAPSHOT_ROOT_QUARANTINE_NAME, SnapshotRemovalPhase,
-    StagedQuarantineIdentity, reconcile_recorded_snapshot_quarantine,
+    MAX_STAGED_TREE_DEPTH, QuarantineReconciliation, SNAPSHOT_ROOT_QUARANTINE_NAME,
+    SnapshotRemovalPhase, StagedQuarantineIdentity, reconcile_recorded_snapshot_quarantine,
     record_staged_checkout_snapshot, remove_recorded_snapshot_directory,
-    remove_snapshot_directory_recorded_with,
+    remove_snapshot_directory_recorded_with, staged_tree_depth_error,
 };
 use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind};
 #[cfg(not(unix))]
@@ -79,8 +79,6 @@ const JOURNAL_SUFFIX: &str = ".json";
 const STAGING_NONCE_BYTES: usize = 16;
 #[cfg(unix)]
 const FINDER_FILE: &str = ".DS_Store";
-#[cfg(unix)]
-const MAX_FOREIGN_ENTRY_DEPTH: usize = 128;
 const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
 const WORKTREE_GIT_METADATA: &str = ".git";
@@ -473,10 +471,17 @@ struct ForeignEntrySearch<'a> {
 }
 
 #[cfg(unix)]
-fn is_finder_metadata_file(directory: &std::path::Path, name: &std::ffi::OsStr) -> bool {
-    name.as_encoded_bytes() == FINDER_FILE.as_bytes()
-        && std::fs::symlink_metadata(directory.join(name))
-            .is_ok_and(|metadata| metadata.file_type().is_file())
+fn is_finder_metadata_file(
+    directory: &std::path::Path,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<bool> {
+    if name.as_encoded_bytes() != FINDER_FILE.as_bytes() {
+        return Ok(false);
+    }
+    let path = directory.join(name);
+    let metadata = std::fs::symlink_metadata(&path)
+        .map_err(|error| cleanup_step(&path, cleanup_check::METADATA, error))?;
+    Ok(metadata.file_type().is_file())
 }
 
 #[cfg(unix)]
@@ -503,14 +508,14 @@ fn first_unrecorded_entry(
     recorded: &std::collections::BTreeSet<&std::path::Path>,
     depth: usize,
 ) -> std::io::Result<Option<std::path::PathBuf>> {
-    if depth >= MAX_FOREIGN_ENTRY_DEPTH {
-        return Err(std::io::ErrorKind::InvalidData.into());
+    if depth >= MAX_STAGED_TREE_DEPTH {
+        return Err(staged_tree_depth_error(directory));
     }
     let Some(names) = sorted_directory_names(directory)? else {
         return Ok(None);
     };
     for name in names {
-        if is_finder_metadata_file(directory, &name) {
+        if is_finder_metadata_file(directory, &name)? {
             continue;
         }
         let path = directory.join(&name);
@@ -531,19 +536,34 @@ fn first_unrecorded_entry(
 fn first_unrecorded_quarantine_entry(
     quarantine: &std::path::Path,
     snapshot: &[SnapshotEntry],
+    recorded: &std::collections::BTreeSet<&std::path::Path>,
 ) -> std::io::Result<Option<std::path::PathBuf>> {
     let Some(names) = sorted_directory_names(quarantine)? else {
         return Ok(None);
     };
-    let recorded_indices = (0..snapshot.len())
-        .map(|index| index.to_string())
-        .collect::<std::collections::BTreeSet<_>>();
+    let recorded_indices = snapshot
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (index.to_string(), entry))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for name in names {
-        let recorded = name.to_str().is_some_and(|name| {
-            name == SNAPSHOT_ROOT_QUARANTINE_NAME || recorded_indices.contains(name)
-        });
-        if !recorded && !is_finder_metadata_file(quarantine, &name) {
-            return Ok(Some(quarantine.join(name)));
+        let path = quarantine.join(&name);
+        let indexed = name.to_str().and_then(|name| recorded_indices.get(name));
+        if let Some(entry) = indexed {
+            if std::fs::symlink_metadata(&path)?.file_type().is_dir()
+                && let Some(found) = first_unrecorded_entry(
+                    &path,
+                    &entry.relative,
+                    recorded,
+                    entry.relative.components().count(),
+                )?
+            {
+                return Ok(Some(found));
+            }
+        } else if name.to_str() != Some(SNAPSHOT_ROOT_QUARANTINE_NAME)
+            && !is_finder_metadata_file(quarantine, &name)?
+        {
+            return Ok(Some(path));
         }
     }
     Ok(None)
@@ -562,7 +582,9 @@ fn first_foreign_entry(search: &ForeignEntrySearch) -> std::io::Result<Option<st
         }
     }
     match search.quarantine {
-        Some(quarantine) => first_unrecorded_quarantine_entry(quarantine, search.snapshot),
+        Some(quarantine) => {
+            first_unrecorded_quarantine_entry(quarantine, search.snapshot, &recorded)
+        }
         None => Ok(None),
     }
 }

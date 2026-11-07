@@ -39,7 +39,20 @@ const STAGED_DIRECTORY_CHANGED: &str = "staged directory changed during removal"
 #[cfg(unix)]
 pub(crate) const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
 #[cfg(unix)]
-const MAX_STAGED_TREE_DEPTH: usize = 128;
+pub(crate) const MAX_STAGED_TREE_DEPTH: usize = 128;
+#[cfg(unix)]
+const STAGED_TREE_DEPTH_CHECK: &str = "staged tree entry stays within the maximum depth";
+
+#[cfg(unix)]
+pub(crate) fn staged_tree_depth_error(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        shared_errors::Error::MergeCleanupValidation {
+            path: path.to_path_buf(),
+            check: STAGED_TREE_DEPTH_CHECK,
+        },
+    )
+}
 
 #[cfg(unix)]
 fn reserve_quarantine_path(parent: &Path) -> io::Result<std::path::PathBuf> {
@@ -351,6 +364,9 @@ pub fn record_staged_checkout_snapshot(
                 return Err(io::ErrorKind::InvalidData.into());
             };
             let relative = prefix.join(OsStr::from_bytes(name.as_bytes()));
+            if relative.components().count() >= MAX_STAGED_TREE_DEPTH {
+                return Err(staged_tree_depth_error(&staging.join(checkout_name).join(&relative)));
+            }
             if matches!(kind, SnapshotKind::Directory) {
                 let child =
                     openat(&directory, name, flags, Mode::empty()).map_err(io::Error::from)?;
@@ -2234,6 +2250,11 @@ pub(crate) fn reconcile_recorded_snapshot_quarantine(
             unlinkat(directory, entry_name, removal_flags).map_err(io::Error::from)?;
         }
         if let (true, Some(directory)) = (in_quarantine, &quarantine_directory) {
+            remove_lone_finder_metadata_in_recorded_directory(
+                directory,
+                OsStr::new(&quarantine_entry),
+                entry,
+            )?;
             unlinkat(directory, quarantine_entry.as_str(), removal_flags)
                 .map_err(io::Error::from)?;
         }

@@ -205,6 +205,7 @@ define_error_codes! {
     Error::ModelProviderLoginUnavailable => "model_provider_login_unavailable", Unavailable,
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
+    Error::OwnedRemoteDataBusy => "owned_remote_data_busy", Busy,
     Error::FileInspectionRefused { .. } => "file_inspection_refused", Refused,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerUnavailable, .. } => "microvm_guest_layer_unavailable", Unavailable,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::MissingGuestImage, .. } => "microvm_guest_image_missing", Unavailable,

@@ -19,6 +19,7 @@ pub const EXIT_BUSY: u8 = 6;
 pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
 pub const EXIT_UNAVAILABLE: u8 = 9;
+pub const EXIT_PARTIAL_BUSY: u8 = 10;
 pub const EXIT_GIT_PATHSPEC_UNMATCHED: u8 = 128;
 pub const EXIT_GIT_MAINLINE_REQUIRED: u8 = 128;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";

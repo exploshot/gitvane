@@ -427,6 +427,14 @@ impl shared_types::remote_protocol::RpcOperation for MutationOperation {
 }
 
 impl MutationOperation {
+    pub fn cleanup_branch_name(&self) -> Option<&str> {
+        match self {
+            Self::CleanupBranch { candidate, .. } => Some(candidate.branch_name.as_str()),
+            Self::RemoveBranchAndWorktree { request, .. } => Some(request.branch_name.as_str()),
+            _ => None,
+        }
+    }
+
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::SaveWorkingFile { .. } => "save_working_file",

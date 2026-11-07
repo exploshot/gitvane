@@ -807,10 +807,15 @@ async fn cleanup_branches(
     result.measurement_errors = preparation.measurement_errors;
     let text = result.text();
     let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;
-    let output = if first_error.is_some() {
-        output.with_exit_status(crate::reply::exit_code(shared_errors::ErrorClass::Internal))
-    } else {
-        output
+    let output = match (first_error.is_some(), first_busy.is_some()) {
+        (true, _) => {
+            output.with_exit_status(crate::reply::exit_code(shared_errors::ErrorClass::Internal))
+        }
+        (false, true) if result.counts.removed == 0 => {
+            output.with_exit_status(crate::reply::exit_code(shared_errors::ErrorClass::Busy))
+        }
+        (false, true) => output.with_exit_status(crate::reply::EXIT_PARTIAL_BUSY),
+        (false, false) => output,
     };
     match (first_error.or(first_busy), report_error) {
         (None, None) => Ok(output),

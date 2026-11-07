@@ -35,6 +35,7 @@ pub struct Runtime {
     socket: Option<Stat>,
     owned: bool,
     drained: bool,
+    data: Option<store::OwnedRemoteData>,
 }
 impl Runtime {
     pub fn claim(path: &Path, owned: bool) -> Result<Self> {
@@ -63,7 +64,20 @@ impl Runtime {
         if owned {
             verify_population(&config.directory, false)?;
         }
-        Ok(Self { config, parent, name, socket: None, owned, drained: true })
+        Ok(Self { config, parent, name, socket: None, owned, drained: true, data: None })
+    }
+    pub fn claim_data(&mut self) -> Result<()> {
+        if self.owned {
+            let base = self.config.path.parent().ok_or(Error::InvalidPath)?;
+            self.data = Some(store::OwnedRemoteData::claim(base).map_err(lifecycle)?);
+        }
+        Ok(())
+    }
+    pub fn published(&mut self) -> Result<()> {
+        match &mut self.data {
+            Some(data) => data.publish().map_err(lifecycle),
+            None => Ok(()),
+        }
     }
     pub fn work_started(&mut self) {
         self.drained = false;
@@ -84,14 +98,18 @@ impl Runtime {
         self.socket = Some(metadata);
         Ok(())
     }
-    pub fn finish(self, primary: Result<()>) -> Result<()> {
+    pub fn finish(mut self, primary: Result<()>) -> Result<()> {
         if !self.drained {
             return combine(
                 primary,
                 Err(io("runtime_not_drained", std::io::ErrorKind::Interrupted.into())),
             );
         }
-        combine(primary, self.cleanup())
+        let released = match self.data.take() {
+            Some(data) => data.release().map_err(lifecycle),
+            None => Ok(()),
+        };
+        combine(primary, combine(released, self.cleanup()))
     }
     fn cleanup(&self) -> Result<()> {
         config::verify_directory(&self.config).map_err(lifecycle)?;

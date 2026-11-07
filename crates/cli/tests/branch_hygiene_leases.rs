@@ -3,7 +3,7 @@
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::{LeaseClock, LeaseError, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::reply::{EXIT_BUSY, EXIT_UNAVAILABLE};
+use gitvane_cli::reply::{EXIT_BUSY, EXIT_PARTIAL_BUSY, EXIT_UNAVAILABLE};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
@@ -54,6 +54,9 @@ const IN_USE_SKIP: &str = "inUse";
 const BUSY_SKIP: &str = "busy";
 const BASE_SKIP: &str = "base";
 const PAIR_BRANCHES: [&str; 2] = [BRANCHES[0], BRANCHES[1]];
+const LEASED_INDEX: usize = 0;
+const IDLE_INDEX: usize = 1;
+const SINGLE_BRANCH: [&str; 1] = [BRANCHES[0]];
 const FRESH_GRACE_OFF: &str = "0s";
 const DAEMON_SOCKET_NAME: &str = "gitvane.sock";
 const RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
@@ -98,7 +101,7 @@ fn landed_branches(branches: &[&str]) -> Landed {
         assert_eq!(exit, 0, "{reply}");
         worktrees.push(path);
     }
-    assert!(worktrees.len() >= MINIMUM_BRANCH_POPULATION);
+    assert!(!worktrees.is_empty());
     assert_eq!(worktrees.len(), branches.len());
     Landed { fixture, worktrees }
 }
@@ -373,9 +376,20 @@ fn dead_daemon_owner_fails_closed_without_removing_anything() {
     assert_no_branches_cleaned(&landed);
 }
 
-#[test]
-fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed() {
-    let landed = landed_branches(&PAIR_BRANCHES);
+struct PairRun {
+    landed: Landed,
+    exit: i32,
+    reply: Value,
+    leased_path: PathBuf,
+    durable: workspace_runtime::repository_lease_admin::RepositoryLeaseHold,
+}
+
+fn run_pair_with_one_leased() -> PairRun {
+    run_with_first_leased(&PAIR_BRANCHES)
+}
+
+fn run_with_first_leased(branches: &[&str]) -> PairRun {
+    let landed = landed_branches(branches);
     let data_dir = directory(landed.fixture.temp.path(), "busy-gui-data", PRIVATE_MODE);
     let runtime_base = directory(landed.fixture.temp.path(), "busy-runtime-base", PRIVATE_MODE);
     let scope = Arc::new(RepositoryScope::default());
@@ -386,9 +400,7 @@ fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed
             GrantSource::HostConfiguration,
         )
         .unwrap();
-    let leased_index = 0;
-    let idle_index = 1;
-    let leased_path = landed.worktrees[leased_index].canonicalize().unwrap();
+    let leased_path = landed.worktrees[LEASED_INDEX].canonicalize().unwrap();
     let durable = hold_repository_lease(
         Arc::clone(&scope),
         Arc::new(scope.admit(&leased_path).unwrap()),
@@ -399,6 +411,14 @@ fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed
 
     let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &runtime_base, None));
 
+    PairRun { landed, exit, reply, leased_path, durable }
+}
+
+#[test]
+fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed() {
+    let PairRun { landed, exit, reply, leased_path, durable } = run_pair_with_one_leased();
+    let leased_index = LEASED_INDEX;
+    let idle_index = IDLE_INDEX;
     let counts = &reply["result"]["counts"];
     let skipped = reply["result"]["skipped"].as_array().unwrap();
     let pair_skips: Vec<&Value> = skipped
@@ -424,7 +444,8 @@ fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed
     assert_eq!(counts["skipped"], skipped.len(), "{reply}");
     assert_eq!(counts["failed"], 0, "{reply}");
     assert!(reply["result"]["failures"].as_array().unwrap().is_empty(), "{reply}");
-    assert_eq!(exit, i32::from(EXIT_BUSY), "{reply}");
+    assert_eq!(exit, i32::from(EXIT_PARTIAL_BUSY), "{reply}");
+    assert_ne!(exit, i32::from(EXIT_BUSY), "{reply}");
     assert!(landed.worktrees[leased_index].exists());
     assert!(
         landed
@@ -441,6 +462,24 @@ fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed
             .find_branch(PAIR_BRANCHES[idle_index], git2::BranchType::Local)
             .is_err()
     );
+    durable.release().unwrap();
+}
+
+#[test]
+fn hygiene_run_where_every_candidate_is_busy_exits_with_the_whole_run_busy_code() {
+    let PairRun { landed, exit, reply, durable, .. } = run_with_first_leased(&SINGLE_BRANCH);
+    let skipped_busy = reply["result"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|skip| skip["skipReason"] == BUSY_SKIP)
+        .count();
+    assert_eq!(landed.worktrees.len(), SINGLE_BRANCH.len());
+    assert_eq!(skipped_busy, SINGLE_BRANCH.len(), "{reply}");
+    assert!(removed_branches(&reply).is_empty(), "{reply}");
+    assert_eq!(reply["result"]["counts"]["removed"], 0, "{reply}");
+    assert_eq!(exit, i32::from(EXIT_BUSY), "{reply}");
+    assert_ne!(exit, i32::from(EXIT_PARTIAL_BUSY), "{reply}");
     durable.release().unwrap();
 }
 

@@ -376,11 +376,13 @@ async fn reachable_recent_reopens_once_and_reuses_the_session() {
     assert_eq!(reopen.reopen(&session_endpoint(0)).await, expected);
     assert_eq!(connector.connects(), 1);
     assert_eq!(connector.probes.load(Ordering::SeqCst), 3);
-    let intents = connector.intents.lock().unwrap();
-    assert_eq!(intents.len(), 1);
-    assert_eq!(intents[0].host(), HOST);
-    assert_eq!(intents[0].user(), Some(USER));
-    assert_eq!(intents[0].port(), PORT);
+    {
+        let intents = connector.intents.lock().unwrap();
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].host(), HOST);
+        assert_eq!(intents[0].user(), Some(USER));
+        assert_eq!(intents[0].port(), PORT);
+    }
     let sessions = reopener.sessions().unwrap();
     assert_eq!(sessions.live_endpoints.len(), 1);
     assert!(sessions.live_endpoints.contains(&session_endpoint(0)));

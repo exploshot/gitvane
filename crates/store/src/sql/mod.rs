@@ -33,6 +33,7 @@ pub mod network_mount;
 mod open;
 mod pool_history_retention;
 mod presets;
+mod profile_changes;
 pub mod programme;
 mod programme_flow_executions;
 pub mod provider_account_teams;
@@ -73,10 +74,10 @@ pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusConversationReceipt, StoredBusConversationRow,
     StoredBusDelivery, StoredBusExisting, StoredBusMailbox, StoredBusMailboxRevision,
-    StoredBusPageRow, StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind,
-    StoredBusRefusalReceipt, StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend,
-    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
-    SystemBusClock,
+    StoredBusPageRow, StoredBusReceiptState, StoredBusRecipient, StoredBusRecipientContext,
+    StoredBusRefusalKind, StoredBusRefusalReceipt, StoredBusRetentionOutcome,
+    StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
+    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use conditional_validators::{
     DELETE_CONDITIONAL_VALIDATOR_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
@@ -142,6 +143,7 @@ pub use presets::{
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PresetSeedOutcome, default_presets, preset_id,
 };
+pub use profile_changes::BUS_CROSS_PROCESS_POLL_INTERVAL;
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
     find_provider_account_team_refresh, replace_provider_account_teams,

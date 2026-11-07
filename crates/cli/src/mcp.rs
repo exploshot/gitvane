@@ -24,7 +24,6 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::OnceCell;
-use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
@@ -897,7 +896,7 @@ async fn process(
     global: &GlobalArgs,
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
-    conflict_host: &OnceCell<Arc<RunServices>>,
+    conflict_host: &OnceCell<agent_conflict::ConflictHost>,
     host_network_allowed: bool,
 ) -> Result<Option<Value>, Error> {
     let value: Value = match serde_json::from_slice(bytes) {
@@ -955,7 +954,7 @@ async fn call(
     global: &GlobalArgs,
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
-    conflict_host: &OnceCell<Arc<RunServices>>,
+    conflict_host: &OnceCell<agent_conflict::ConflictHost>,
     host_network_allowed: bool,
 ) -> Result<Value, Error> {
     let mut call: ToolCall = match params {
@@ -1684,7 +1683,7 @@ async fn run_tool(
     arguments: Vec<String>,
     global: &GlobalArgs,
     tools: &[Tool],
-    conflict_host: &OnceCell<Arc<RunServices>>,
+    conflict_host: &OnceCell<agent_conflict::ConflictHost>,
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     let cli = parse_tool(name, arguments, global)?;
@@ -1697,7 +1696,7 @@ async fn run_tool(
                         | agent_conflict::ConflictCommand::Dispatch { .. }),
                 },
         } => {
-            let services = conflict_host
+            let host = conflict_host
                 .get_or_try_init(|| agent_conflict::initialize_host(&cli.global))
                 .await?;
             let target = Target::open(&cli.global).await?;
@@ -1705,7 +1704,7 @@ async fn run_tool(
             agent_conflict::run_with_services(
                 command,
                 local,
-                Some(services.as_ref()),
+                Some(host.services()),
                 agent_conflict::DispatchResponse::Submitted,
             )
             .await

@@ -419,13 +419,13 @@ pub use sql::{
     validate_local_check_definition, validate_supported, validate_text_field,
 };
 pub use sql::{
-    BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
-    StoredBusAck, StoredBusClaim, StoredBusConversationReceipt, StoredBusConversationRow,
-    StoredBusDelivery, StoredBusExisting, StoredBusMailbox, StoredBusMailboxRevision,
-    StoredBusPageRow, StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind,
-    StoredBusRefusalReceipt, StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend,
-    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
-    SystemBusClock,
+    BUS_CROSS_PROCESS_POLL_INTERVAL, BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES,
+    BUS_RETENTION_BATCH_SIZE, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationReceipt,
+    StoredBusConversationRow, StoredBusDelivery, StoredBusExisting, StoredBusMailbox,
+    StoredBusMailboxRevision, StoredBusPageRow, StoredBusReceiptState, StoredBusRecipient,
+    StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, list_recent_repositories,

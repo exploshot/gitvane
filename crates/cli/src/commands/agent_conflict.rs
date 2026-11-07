@@ -15,7 +15,7 @@ use shared_types::agent_runtime::{AgentRun, AgentRunId, RunState};
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
-use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_bus::{BusReconciler, BusService};
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
@@ -184,14 +184,9 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
     };
     let local = target.local().map_err(|_| unavailable())?;
     if matches!(&command, ConflictCommand::Available) {
-        let services = initialize_host_for_local(local).await?;
-        return run_with_services(
-            command,
-            local,
-            Some(services.as_ref()),
-            DispatchResponse::Settled,
-        )
-        .await;
+        let host = initialize_host_for_local(local).await?;
+        return run_with_services(command, local, Some(host.services()), DispatchResponse::Settled)
+            .await;
     }
     run_with_services(command, local, None, DispatchResponse::Settled).await
 }
@@ -421,13 +416,24 @@ async fn available_lane(
     Ok(conflict_agent::eligible_conflict_lane(&snapshot, &family))
 }
 
-pub async fn initialize_host(global: &GlobalArgs) -> Result<Arc<RunServices>, Failure> {
+pub struct ConflictHost {
+    services: Arc<RunServices>,
+    _reconciler: BusReconciler,
+}
+
+impl ConflictHost {
+    pub fn services(&self) -> &RunServices {
+        self.services.as_ref()
+    }
+}
+
+pub async fn initialize_host(global: &GlobalArgs) -> Result<ConflictHost, Failure> {
     let target = Target::open(global).await.map_err(|_| unavailable())?;
     let local = target.local().map_err(|_| unavailable())?;
     initialize_host_for_local(local).await
 }
 
-async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Failure> {
+async fn initialize_host_for_local(local: &Local) -> Result<ConflictHost, Failure> {
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_cli_bus_sql_store(&root)?);
     let repository_id = local.common_directory().to_str().ok_or_else(host_unavailable)?;
@@ -441,6 +447,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         .map_err(|_| host_unavailable())?,
     );
     let bus = BusService::new(store.bus()?);
+    let reconciler = bus.spawn_cross_process_reconciler()?;
     let tooling = tooling_service(Arc::clone(&scope), Arc::clone(&store));
     let host = Arc::new(SharedMcpHost::new(
         tooling.tooling(),
@@ -468,7 +475,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         services.as_ref().clone().with_reconciliation_repository(repository_id.to_owned()),
     );
     services.reconcile().await.map_err(|_| host_unavailable())?;
-    Ok(services)
+    Ok(ConflictHost { services, _reconciler: reconciler })
 }
 
 fn host_unavailable() -> Failure {

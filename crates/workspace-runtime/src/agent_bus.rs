@@ -8,7 +8,7 @@ use shared_types::agent_bus::{
     DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use specta::Type;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,8 +16,9 @@ use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
     StoredBusConversationRow, StoredBusDelivery, StoredBusMailboxRevision, StoredBusPageRow,
-    StoredBusRecipient, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+    StoredBusReceiptState, StoredBusRecipient, StoredBusRunPrincipal, StoredBusSend,
+    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
+    SystemBusClock,
 };
 use tokio::sync::watch;
 
@@ -57,6 +58,34 @@ struct RecipientSignal {
 struct SubscriptionSignal {
     recipient: String,
     stop: watch::Sender<bool>,
+}
+
+pub struct BusReconciler {
+    stop: watch::Sender<bool>,
+    task: Option<tokio::task::JoinHandle<Result<()>>>,
+}
+
+impl BusReconciler {
+    pub async fn stop(&mut self) -> Result<()> {
+        self.stop.send_replace(true);
+        match self.task.take() {
+            Some(task) => task.await.map_err(|_| storage_error())?,
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for BusReconciler {
+    fn drop(&mut self) {
+        self.stop.send_replace(true);
+    }
+}
+
+#[derive(Default)]
+struct ObservedRecipient {
+    pending: Vec<i64>,
+    mailboxes: Vec<StoredBusMailboxRevision>,
+    receipts: Vec<StoredBusReceiptState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -590,6 +619,76 @@ impl BusService {
         }
     }
 
+    pub async fn run_cross_process_reconciler(
+        &self,
+        mut stopped: watch::Receiver<bool>,
+    ) -> Result<()> {
+        let mut changes = self.store.profile_changes();
+        let mut status = self.store.profile_change_status();
+        let mut observed = HashMap::new();
+        changes.mark_changed();
+        loop {
+            if *stopped.borrow() {
+                return Ok(());
+            }
+            status.borrow_and_update().clone()?;
+            tokio::select! {
+                changed = changes.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                    self.reconcile_peer_commits(&mut observed).await?;
+                }
+                changed = status.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                }
+                changed = stopped.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                }
+            }
+        }
+    }
+
+    pub fn spawn_cross_process_reconciler(&self) -> Result<BusReconciler> {
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| storage_error())?;
+        let (stop, stopped) = watch::channel(false);
+        let service = self.clone();
+        let task =
+            runtime.spawn(async move { service.run_cross_process_reconciler(stopped).await });
+        Ok(BusReconciler { stop, task: Some(task) })
+    }
+
+    async fn reconcile_peer_commits(
+        &self,
+        observed: &mut HashMap<String, ObservedRecipient>,
+    ) -> Result<()> {
+        let recipients: HashSet<String> =
+            self.signals.lock().map_err(|_| storage_error())?.recipients.keys().cloned().collect();
+        observed.retain(|recipient, _| recipients.contains(recipient));
+        let human = self.gui_human.lock().map_err(|_| storage_error())?.clone();
+        for recipient in recipients {
+            let principal = BusPrincipalId(recipient);
+            let state = observed.entry(principal.0.clone()).or_default();
+            self.poll_pending_delivery(&principal, &mut state.pending).await?;
+            self.poll_run_mailbox_revisions(&principal, &mut state.mailboxes).await?;
+            if human.as_ref() == Some(&principal) {
+                self.poll_gui_receipts(&principal, &mut state.receipts).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn poll_gui_receipts(
+        &self,
+        human: &BusPrincipalId,
+        observed: &mut Vec<StoredBusReceiptState>,
+    ) -> Result<()> {
+        let current = self.store.gui_receipt_states(human.0.clone()).await?;
+        if current != *observed {
+            *observed = current;
+            self.notify(&human.0)?;
+        }
+        Ok(())
+    }
+
     pub fn subscribe_recipient(
         &self,
         recipient: BusPrincipalId,
@@ -623,9 +722,15 @@ impl BusService {
         entry.subscribers = entry.subscribers.checked_add(1).ok_or_else(storage_error)?;
         let changes = entry.revision.subscribe();
         let (stop, stopped) = watch::channel(false);
+        let first_subscription = signals.subscriptions.is_empty();
         signals
             .subscriptions
-            .insert(subscription_id, SubscriptionSignal { recipient: recipient.0, stop });
+            .insert(subscription_id, SubscriptionSignal { recipient: recipient.0.clone(), stop });
+        if first_subscription && let Err(error) = self.store.activate_profile_changes() {
+            signals.subscriptions.remove(&subscription_id);
+            signals.release_recipient(&recipient.0)?;
+            return Err(error);
+        }
         Ok((BusSubscription { subscription_id, initial_seq: after_seq }, changes, stopped))
     }
 
@@ -692,7 +797,7 @@ impl BusService {
             .ok_or_else(|| reject(AgentBusRejection::InvalidReference))?;
         subscription.stop.send_replace(true);
         signals.release_recipient(&subscription.recipient)?;
-        Ok(())
+        self.park_profile_changes_when_idle(&signals)
     }
 
     pub fn finish_subscription(&self, subscription_id: u64) -> Result<()> {
@@ -703,6 +808,14 @@ impl BusService {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if let Some(subscription) = signals.subscriptions.remove(&subscription_id) {
             signals.release_recipient(&subscription.recipient)?;
+            self.park_profile_changes_when_idle(&signals)?;
+        }
+        Ok(())
+    }
+
+    fn park_profile_changes_when_idle(&self, signals: &BusSignals) -> Result<()> {
+        if signals.subscriptions.is_empty() {
+            self.store.deactivate_profile_changes()?;
         }
         Ok(())
     }

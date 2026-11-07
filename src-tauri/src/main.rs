@@ -117,6 +117,7 @@ const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown fail
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
 const ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 const BUS_RETENTION_ALREADY_MANAGED: &str = "agent bus retention task is already managed";
+const BUS_RECONCILER_ALREADY_MANAGED: &str = "agent bus reconciler task is already managed";
 const AGENT_HISTORY_RETENTION_ALREADY_MANAGED: &str =
     "agent history retention task is already managed";
 const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already managed";
@@ -578,7 +579,9 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(host);
     let reconciliation = Arc::clone(&run_services);
     let bus_reconciliation = bus_service.clone();
+    let bus_reconciler = bus_service.clone();
     let (bus_stop, bus_stopped) = tokio::sync::watch::channel(false);
+    let (reconciler_stop, reconciler_stopped) = tokio::sync::watch::channel(false);
     let history_service = workspace_runtime::agent_history::AgentHistoryService::new(
         Arc::clone(&sql_store),
         app_data_dir.clone(),
@@ -627,6 +630,22 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             ),
         ))),
         BUS_RETENTION_ALREADY_MANAGED,
+    )?;
+    let bus_reconciler_task = tauri::async_runtime::spawn(async move {
+        if let Err(error) = bus_reconciler.run_cross_process_reconciler(reconciler_stopped).await {
+            eprintln!("agent bus cross-process reconciler unavailable: {error}");
+        }
+    });
+    manage_once(
+        app,
+        ngg::retention_task::AgentBusReconcilerTask(std::sync::Mutex::new(Some(
+            ngg::retention_task::RetentionTask::new(
+                bus_reconciler_task,
+                reconciler_stop,
+                ngg::agent_bus_commands::BUS_RECONCILER_TASK_LABEL,
+            ),
+        ))),
+        BUS_RECONCILER_ALREADY_MANAGED,
     )?;
     tauri::async_runtime::spawn(async move {
         if let Err(error) = bus_reconciliation.reconcile_startup().await {
@@ -885,6 +904,16 @@ fn handle_run_event(
                         }
                     }
                     Err(error) => eprintln!("agent bus retention shutdown failed: {error}"),
+                }
+            }
+            if let Some(task) = app.try_state::<ngg::retention_task::AgentBusReconcilerTask>() {
+                match task.0.lock() {
+                    Ok(mut handle) => {
+                        if let Some(handle) = handle.take() {
+                            tauri::async_runtime::block_on(handle.stop());
+                        }
+                    }
+                    Err(error) => eprintln!("agent bus reconciler shutdown failed: {error}"),
                 }
             }
             if let Some(scheduler) =

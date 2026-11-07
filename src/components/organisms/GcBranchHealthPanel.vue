@@ -6,7 +6,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { computed, ref, watch } from 'vue'
 
-import { BRANCH_HEALTH_COPY as copy, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_BUSY_BLOCKERS, BRANCH_HEALTH_COPY as copy, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -180,9 +180,14 @@ async function deleteSelected(): Promise<void> {
         branchName: entry.branchName, observedTipOid: entry.tipOid, observedVerdict: entry.verdict,
       })
       if (result.status === 'error') {
-        backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path, subject: copy.cleanup,
-          identityKey: entry.branchName }, result.error.message, null)
-        break
+        const blocker = BRANCH_HEALTH_BUSY_BLOCKERS.get(result.error.code)
+        const start = { kind: 'component-progress', repoPath: path, subject: copy.cleanup,
+          identityKey: entry.branchName } as const
+        if (blocker === undefined) {
+          backgroundTasks.recordFailure(start, result.error.message, null)
+          break
+        }
+        backgroundTasks.warn(start, copy.skippedBusy(entry.branchName, blocker))
       }
     }
     await repository.refreshRepository()

@@ -811,6 +811,9 @@ async fn cleanup_branches(
         (true, _) => {
             output.with_exit_status(crate::reply::exit_code(shared_errors::ErrorClass::Internal))
         }
+        (false, true) if result.counts.removed == 0 => {
+            output.with_exit_status(crate::reply::exit_code(shared_errors::ErrorClass::Busy))
+        }
         (false, true) => output.with_exit_status(crate::reply::EXIT_PARTIAL_BUSY),
         (false, false) => output,
     };

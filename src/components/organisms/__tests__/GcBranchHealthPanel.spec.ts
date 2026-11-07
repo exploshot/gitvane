@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import { BRANCH_HEALTH_COPY, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_BUSY_BLOCKERS, BRANCH_HEALTH_COPY, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -214,6 +214,31 @@ it('requires confirmation before bulk deletion through the hygiene mutation', as
     branchName: 'recent', observedTipOid: recentTip, observedVerdict: verdict,
   })
   expect(commands.removeBranchAndWorktree).toHaveBeenCalledTimes(2)
+})
+
+it('skips a busy candidate naming its own blocker and still removes the idle one', async () => {
+  const blocker = BRANCH_HEALTH_BUSY_BLOCKERS.get('busy')
+  expect(blocker).toBeDefined()
+  commands.removeBranchAndWorktree.mockImplementation(async (_path: string, _base: string, request: { branchName: string }) => (
+    request.branchName === 'old'
+      ? { status: 'error', error: { code: 'busy', message: 'repository lease is busy; holder: unknown' } }
+      : { status: 'ok', data: { branchName: request.branchName } }))
+  const wrapper = mountPanel()
+  vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+  await flushPromises()
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('old')}"]`).setValue(true)
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('recent')}"]`).setValue(true)
+  expect(wrapper.get('[data-ui="branch-health.delete-selected"]').text()).toBe(BRANCH_HEALTH_COPY.deleteSelected(2))
+  await wrapper.get('[data-ui="branch-health.delete-selected"]').trigger('click')
+  await confirmDelete()
+  const attempted = commands.removeBranchAndWorktree.mock.calls.map(call => call[2].branchName)
+  expect(attempted).toEqual(['old', 'recent'])
+  const messages = useMessagesStore().items
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ severity: 'warning', text: BRANCH_HEALTH_COPY.skippedBusy('old', blocker ?? '') })
+  expect(messages.some(item => item.severity === 'error')).toBe(false)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(wrapper.text()).not.toContain(BRANCH_HEALTH_COPY.skippedBusy('old', blocker ?? ''))
 })
 
 it('allows selecting a gone branch whose content landed without unique commits', async () => {

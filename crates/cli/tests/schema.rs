@@ -10,11 +10,15 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["command"], "schema");
     let exits = reply["result"]["exitCodes"].as_array().unwrap();
-    assert_eq!(exits.len(), 1 + shared_errors::ErrorClass::ALL.len());
+    assert_eq!(exits.len(), 2 + shared_errors::ErrorClass::ALL.len());
     let mut codes: Vec<_> = exits.iter().map(|entry| entry["code"].as_u64().unwrap()).collect();
     codes.sort_unstable();
     codes.dedup();
-    assert_eq!(codes, (0..=9).collect::<Vec<u64>>());
+    assert_eq!(codes, (0..=10).collect::<Vec<u64>>());
+    let partial_busy: Vec<_> =
+        exits.iter().filter(|entry| entry["class"] == "partial_busy").collect();
+    assert_eq!(partial_busy.len(), 1);
+    assert_eq!(partial_busy[0]["code"], u64::from(gitvane_cli::reply::EXIT_PARTIAL_BUSY));
     let errors = reply["result"]["errorCodes"].as_array().unwrap();
     assert_eq!(errors.len(), shared_errors::ERROR_CODES.len() + 1);
     assert!(errors.len() >= 88);

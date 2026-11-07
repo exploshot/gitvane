@@ -3,10 +3,9 @@
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::{LeaseClock, LeaseError, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::reply::{EXIT_BUSY, EXIT_PARTIAL_BUSY, EXIT_UNAVAILABLE, exit_code};
+use gitvane_cli::reply::{EXIT_BUSY, EXIT_PARTIAL_BUSY, EXIT_UNAVAILABLE};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use serde_json::Value;
-use shared_errors::ErrorClass;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{
@@ -57,6 +56,7 @@ const BASE_SKIP: &str = "base";
 const PAIR_BRANCHES: [&str; 2] = [BRANCHES[0], BRANCHES[1]];
 const LEASED_INDEX: usize = 0;
 const IDLE_INDEX: usize = 1;
+const SINGLE_BRANCH: [&str; 1] = [BRANCHES[0]];
 const FRESH_GRACE_OFF: &str = "0s";
 const DAEMON_SOCKET_NAME: &str = "gitvane.sock";
 const RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
@@ -101,7 +101,7 @@ fn landed_branches(branches: &[&str]) -> Landed {
         assert_eq!(exit, 0, "{reply}");
         worktrees.push(path);
     }
-    assert!(worktrees.len() >= MINIMUM_BRANCH_POPULATION);
+    assert!(!worktrees.is_empty());
     assert_eq!(worktrees.len(), branches.len());
     Landed { fixture, worktrees }
 }
@@ -385,7 +385,11 @@ struct PairRun {
 }
 
 fn run_pair_with_one_leased() -> PairRun {
-    let landed = landed_branches(&PAIR_BRANCHES);
+    run_with_first_leased(&PAIR_BRANCHES)
+}
+
+fn run_with_first_leased(branches: &[&str]) -> PairRun {
+    let landed = landed_branches(branches);
     let data_dir = directory(landed.fixture.temp.path(), "busy-gui-data", PRIVATE_MODE);
     let runtime_base = directory(landed.fixture.temp.path(), "busy-runtime-base", PRIVATE_MODE);
     let scope = Arc::new(RepositoryScope::default());
@@ -441,6 +445,7 @@ fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed
     assert_eq!(counts["failed"], 0, "{reply}");
     assert!(reply["result"]["failures"].as_array().unwrap().is_empty(), "{reply}");
     assert_eq!(exit, i32::from(EXIT_PARTIAL_BUSY), "{reply}");
+    assert_ne!(exit, i32::from(EXIT_BUSY), "{reply}");
     assert!(landed.worktrees[leased_index].exists());
     assert!(
         landed
@@ -461,21 +466,20 @@ fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed
 }
 
 #[test]
-fn partial_hygiene_run_exits_with_a_code_distinct_from_the_whole_run_busy_refusal() {
-    let PairRun { landed, exit, reply, durable, .. } = run_pair_with_one_leased();
-    let removed = removed_branches(&reply).len();
+fn hygiene_run_where_every_candidate_is_busy_exits_with_the_whole_run_busy_code() {
+    let PairRun { landed, exit, reply, durable, .. } = run_with_first_leased(&SINGLE_BRANCH);
     let skipped_busy = reply["result"]["skipped"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|skip| skip["skipReason"] == BUSY_SKIP)
         .count();
-    assert!(removed >= 1, "{reply}");
-    assert!(skipped_busy >= 1, "{reply}");
-    assert_eq!(landed.worktrees.len(), PAIR_BRANCHES.len());
-    assert_eq!(exit, i32::from(EXIT_PARTIAL_BUSY), "{reply}");
-    assert_ne!(exit, i32::from(exit_code(ErrorClass::Busy)), "{reply}");
-    assert_eq!(exit_code(ErrorClass::Busy), EXIT_BUSY);
+    assert_eq!(landed.worktrees.len(), SINGLE_BRANCH.len());
+    assert_eq!(skipped_busy, SINGLE_BRANCH.len(), "{reply}");
+    assert!(removed_branches(&reply).is_empty(), "{reply}");
+    assert_eq!(reply["result"]["counts"]["removed"], 0, "{reply}");
+    assert_eq!(exit, i32::from(EXIT_BUSY), "{reply}");
+    assert_ne!(exit, i32::from(EXIT_PARTIAL_BUSY), "{reply}");
     durable.release().unwrap();
 }
 

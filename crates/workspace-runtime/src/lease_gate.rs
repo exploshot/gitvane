@@ -382,7 +382,8 @@ impl MutationAdmission for LeaseMutationAdmission {
         let path = Path::new(&worktree.path);
         match std::fs::symlink_metadata(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return self.acquire_ref_only_cleanup(admission, Some(path));
+                let identity = missing_worktree_identity(path)?;
+                return self.acquire_ref_only_cleanup(admission, Some(&identity));
             }
             Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
             Ok(_) => {}
@@ -397,6 +398,17 @@ impl MutationAdmission for LeaseMutationAdmission {
         self.acquire_repository(admission)
     }
 }
+fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(path.to_path_buf());
+    };
+    match std::fs::canonicalize(parent) {
+        Ok(parent) => Ok(parent.join(name)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(_) => Err(Error::RepositoryLeaseStateUnavailable),
+    }
+}
+
 impl LeaseMutationAdmission {
     fn acquire_ref_only_cleanup(
         &self,

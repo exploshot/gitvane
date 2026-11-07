@@ -1,10 +1,13 @@
-use crate::reply::{EXIT_SUCCESS, Failure, INCOMPLETE_CODE, Output, SCHEMA_VERSION, exit_code};
+use crate::reply::{
+    EXIT_PARTIAL_BUSY, EXIT_SUCCESS, Failure, INCOMPLETE_CODE, Output, SCHEMA_VERSION, exit_code,
+};
 use clap::CommandFactory;
 use serde::Serialize;
 use shared_errors::{ERROR_CODES, ErrorClass};
 
 const COMMAND: &str = "schema";
 const SUCCESS_CLASS: &str = "success";
+const PARTIAL_BUSY_CLASS: &str = "partial_busy";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +32,7 @@ pub fn run() -> Result<Output, Failure> {
             .iter()
             .map(|class| ExitCodeEntry { class: class.as_str(), code: exit_code(*class) }),
     );
+    exit_codes.push(ExitCodeEntry { class: PARTIAL_BUSY_CLASS, code: EXIT_PARTIAL_BUSY });
     let mut commands = Vec::new();
     collect_commands(&crate::Cli::command(), "", &mut commands);
     let mut error_codes = ERROR_CODES.to_vec();

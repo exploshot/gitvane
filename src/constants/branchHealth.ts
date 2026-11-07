@@ -1,6 +1,10 @@
 export const DEFAULT_STALE_AFTER_DAYS = 30
 export const MIN_STALE_AFTER_DAYS = 1
 export const MAX_STALE_AFTER_DAYS = 3650
+export const BRANCH_HEALTH_BUSY_BLOCKERS: ReadonlyMap<string, string> = new Map([
+  ['busy', 'repository mutation lease held by another operation'],
+  ['worktree_locked_by_agent', 'worktree locked by an agent'],
+])
 export const BRANCH_HEALTH_COPY = {
   heading: 'Branch health',
   hint: 'Find branches that are safe to remove and keep active work in view.',
@@ -35,6 +39,7 @@ export const BRANCH_HEALTH_COPY = {
   unknown: 'Unavailable',
   days: (days: number) => `${days} d`,
   mutationFailed: 'Branch cleanup could not finish.',
+  skippedBusy: (name: string, blocker: string) => `Skipped ${name}: ${blocker}`,
   reason: {
     unknown: 'Tip or activity unavailable',
     merged: 'Merged into base; branch remains',

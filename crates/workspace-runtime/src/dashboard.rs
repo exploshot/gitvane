@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
@@ -467,6 +467,18 @@ pub fn attention_groups(rows: &[DashboardRow]) -> Vec<AttentionGroup> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowFailureSource {
+    Open,
+    Attention,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowFailure {
+    pub source: RowFailureSource,
+    pub failure: DashboardFailure,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub generation: u64,
@@ -474,11 +486,16 @@ pub struct DashboardSnapshot {
     pub refreshing: bool,
     pub rows: Vec<DashboardRow>,
     pub recent_failure: Option<DashboardFailure>,
+    pub row_failures: BTreeMap<String, RowFailure>,
 }
 
 impl DashboardSnapshot {
     pub fn row(&self, path: &str) -> Option<&DashboardRow> {
         self.rows.iter().find(|row| row.entry.path == path)
+    }
+
+    pub fn row_failure(&self, path: &str) -> Option<&RowFailure> {
+        self.row_failures.get(path)
     }
 
     pub fn status_issues(&self) -> Vec<&DashboardRow> {
@@ -684,6 +701,7 @@ impl ServiceInner {
             })
             .collect();
         if !self.publish(generation, |snapshot| {
+            snapshot.row_failures.retain(|path, _| recent.iter().any(|entry| &entry.path == path));
             snapshot.rows = rows;
             snapshot.recent_failure = None;
         }) {
@@ -795,6 +813,19 @@ impl DashboardService {
             }
         }
         self.refresh().await
+    }
+
+    pub fn report_row_failure(&self, path: &str, source: RowFailureSource, error: &Error) {
+        let failure = RowFailure { source, failure: error.into() };
+        self.inner.snapshot.send_modify(|snapshot| {
+            snapshot.row_failures.insert(path.to_owned(), failure);
+        });
+    }
+
+    pub fn clear_row_failure(&self, path: &str) -> bool {
+        self.inner
+            .snapshot
+            .send_if_modified(|snapshot| snapshot.row_failures.remove(path).is_some())
     }
 
     pub async fn deactivate(&self) {

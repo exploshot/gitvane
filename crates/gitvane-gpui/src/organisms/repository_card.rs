@@ -1,15 +1,19 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
 
+use workspace_runtime::dashboard_actions::RecentAction;
+
 use crate::atoms::{BadgeTone, action_button, badge, muted_text, section_title};
 use crate::copy;
+use crate::element_ids::{
+    repository_action_id, repository_action_selector, repository_card_selector,
+    unavailable_state_selector,
+};
 use crate::model::{RowBody, RowView};
 use crate::molecules::status_line;
 use crate::theme;
 
-pub const REPOSITORY_CARD_SELECTOR_PREFIX: &str = "repository-card-";
-pub const UNAVAILABLE_STATE_SELECTOR_PREFIX: &str = "unavailable-state-";
-pub const REOPEN_ACTION_SELECTOR_PREFIX: &str = "reopen-";
+pub type CardActionHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn body_element(body: &RowBody, path: &str) -> Div {
     match body {
@@ -22,7 +26,7 @@ fn body_element(body: &RowBody, path: &str) -> Div {
             .child(muted_text(copy::STALE))
             .child(status_line(&summary.head, &summary.changes, &summary.sync)),
         RowBody::Unavailable(message) => {
-            let selector = format!("{UNAVAILABLE_STATE_SELECTOR_PREFIX}{path}");
+            let selector = unavailable_state_selector(path);
             div()
                 .debug_selector(move || selector)
                 .flex()
@@ -32,7 +36,7 @@ fn body_element(body: &RowBody, path: &str) -> Div {
                 .child(muted_text(*message))
         }
         RowBody::RemoteClosed => {
-            let selector = format!("{UNAVAILABLE_STATE_SELECTOR_PREFIX}{path}");
+            let selector = unavailable_state_selector(path);
             div()
                 .debug_selector(move || selector)
                 .flex()
@@ -44,20 +48,43 @@ fn body_element(body: &RowBody, path: &str) -> Div {
     }
 }
 
+fn action_label(action: RecentAction, reopening: bool) -> &'static str {
+    match action {
+        RecentAction::Open => copy::OPEN,
+        RecentAction::Regrant => copy::REOPEN,
+        RecentAction::ReopenRemote if reopening => copy::REOPENING,
+        RecentAction::ReopenRemote => copy::REOPEN,
+        RecentAction::Remove => copy::REMOVE_RECENT,
+    }
+}
+
+fn action_element(
+    path: &str,
+    action: RecentAction,
+    reopening: bool,
+    handler: CardActionHandler,
+) -> Div {
+    let selector = repository_action_selector(path, action);
+    let enabled = !(reopening && action == RecentAction::ReopenRemote);
+    div().debug_selector(move || selector).child(action_button(
+        repository_action_id(path, action),
+        action_label(action, reopening),
+        enabled,
+        move |event, window, cx| handler(event, window, cx),
+    ))
+}
+
 pub fn repository_card(
     row: &RowView,
     reopening: bool,
-    on_action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_action: impl Fn(RecentAction) -> CardActionHandler,
 ) -> Div {
-    let card_selector = format!("{REPOSITORY_CARD_SELECTOR_PREFIX}{}", row.path);
-    let action = row.action.map(|_| {
-        let selector = format!("{REOPEN_ACTION_SELECTOR_PREFIX}{}", row.path);
-        let id = SharedString::from(selector.clone());
-        let label = if reopening { copy::REOPENING } else { copy::REOPEN };
-        div()
-            .debug_selector(move || selector)
-            .child(action_button(id, label, !reopening, on_action))
-    });
+    let card_selector = repository_card_selector(&row.path);
+    let actions = div().flex().gap_2().children(
+        row.actions
+            .all()
+            .map(|action| action_element(&row.path, action, reopening, on_action(action))),
+    );
     div()
         .debug_selector(move || card_selector)
         .flex()
@@ -74,12 +101,12 @@ pub fn repository_card(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(section_title(SharedString::from(row.title.clone())))
+                .child(section_title(SharedString::from(row.title.text().to_owned())))
                 .children(
                     row.needs_attention.then(|| badge(copy::ATTENTION_BADGE, BadgeTone::Warning)),
                 ),
         )
         .child(muted_text(SharedString::from(row.path.clone())))
         .child(body_element(&row.body, &row.path))
-        .children(action)
+        .child(actions)
 }

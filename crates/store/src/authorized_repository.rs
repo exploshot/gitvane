@@ -54,8 +54,26 @@ pub fn record_authorized_repository(
         canonical_path: canonical_path.to_owned(),
         granted_at_unix_seconds,
     };
+    write_grant(store, grantee, grant)
+}
+
+pub fn restore_authorized_repository(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+    grant: &AuthorizedRepositoryGrant,
+) -> Result<()> {
+    validate_identity(&grant.identity)?;
+    validate_path(&grant.canonical_path)?;
+    write_grant(store, grantee, grant.clone())
+}
+
+fn write_grant(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+    grant: AuthorizedRepositoryGrant,
+) -> Result<()> {
     let value = encode_grant(&grant)?;
-    let identity = identity.to_owned();
+    let identity = grant.identity.clone();
     store.write_blocking(
         payload_bytes_of(&(&grant, &grantee, &identity, &value))?,
         move |connection| {

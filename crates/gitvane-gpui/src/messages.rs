@@ -5,6 +5,10 @@ use gpui::{
 
 use crate::atoms::action_button;
 use crate::copy;
+use crate::element_ids::{
+    MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, message_entry_selector,
+    toast_dismiss_id,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +76,7 @@ impl MessageCentre {
             .bg(rgb(theme::SURFACE_RAISED))
             .child(div().child(message.summary.clone()))
             .child(action_button(
-                SharedString::from(format!("toast-dismiss-{id}")),
+                toast_dismiss_id(id),
                 copy::DISMISS,
                 true,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_toast(cx)),
@@ -80,7 +84,7 @@ impl MessageCentre {
     }
 
     fn entry_row(message: &Message) -> Div {
-        let selector = format!("{MESSAGE_ENTRY_SELECTOR_PREFIX}{}", message.id);
+        let selector = message_entry_selector(message.id);
         let detail = message.detail.clone();
         div()
             .debug_selector(move || selector)
@@ -101,10 +105,6 @@ impl Default for MessageCentre {
     }
 }
 
-pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
-pub const MESSAGE_ENTRY_SELECTOR_PREFIX: &str = "message-entry-";
-pub const MESSAGE_LIST_SELECTOR: &str = "message-list";
-
 impl Render for MessageCentre {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toast = self.toast().cloned();
@@ -117,7 +117,7 @@ impl Render for MessageCentre {
             .children(toast.map(|message| Self::toast_card(&message, cx)))
             .child(
                 div()
-                    .id("message-list")
+                    .id(MESSAGE_LIST_ID)
                     .debug_selector(|| MESSAGE_LIST_SELECTOR.to_owned())
                     .flex()
                     .flex_col()

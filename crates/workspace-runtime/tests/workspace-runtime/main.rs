@@ -44,6 +44,8 @@ mod conflict_agent;
 mod credential_settlement;
 #[path = "../dashboard.rs"]
 mod dashboard;
+#[path = "../dashboard_actions.rs"]
+mod dashboard_actions;
 #[path = "../dashboard_session.rs"]
 mod dashboard_session;
 #[path = "../database_compatibility.rs"]

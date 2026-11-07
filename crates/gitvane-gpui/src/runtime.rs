@@ -3,25 +3,41 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use shared_errors::Result;
+use shared_errors::{Error, Result};
+use shared_types::recent_repositories::RecentRepositoryEntry;
 use tokio::runtime::Handle;
-use tokio::sync::{oneshot, watch};
-use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot};
+use tokio::sync::watch;
+use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 
-pub type OpenFuture = Pin<Box<dyn Future<Output = Result<PathBuf>> + Send>>;
+const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 
-pub trait RepositoryOpener: Send + Sync + 'static {
+pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
+pub type OpenFuture = RuntimeFuture<PathBuf>;
+
+pub trait RepositoryActions: Send + Sync + 'static {
     fn open(&self, path: PathBuf) -> OpenFuture;
+    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry>;
+    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()>;
 }
 
-pub struct SessionOpener(pub Arc<DashboardSession>);
+pub struct SessionActions(pub Arc<DashboardSession>);
 
-impl RepositoryOpener for SessionOpener {
+impl RepositoryActions for SessionActions {
     fn open(&self, path: PathBuf) -> OpenFuture {
         let session = Arc::clone(&self.0);
         Box::pin(async move { session.open_repository(path).await })
+    }
+
+    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.remove_recent(&path).await })
+    }
+
+    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.restore_recent(entry).await })
     }
 }
 
@@ -30,7 +46,7 @@ pub struct DashboardRuntime {
     handle: Handle,
     service: DashboardService,
     reopen: Arc<RemoteReopen>,
-    opener: Arc<dyn RepositoryOpener>,
+    actions: Arc<dyn RepositoryActions>,
 }
 
 impl DashboardRuntime {
@@ -38,9 +54,9 @@ impl DashboardRuntime {
         handle: Handle,
         service: DashboardService,
         reopen: Arc<RemoteReopen>,
-        opener: Arc<dyn RepositoryOpener>,
+        actions: Arc<dyn RepositoryActions>,
     ) -> Self {
-        Self { handle, service, reopen, opener }
+        Self { handle, service, reopen, actions }
     }
 
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
@@ -48,8 +64,20 @@ impl DashboardRuntime {
             handle,
             session.service().clone(),
             session.reopen(),
-            Arc::new(SessionOpener(session)),
+            Arc::new(SessionActions(session)),
         )
+    }
+
+    fn run<T: Send + 'static>(
+        &self,
+        task: impl Future<Output = Result<T>> + Send + 'static,
+    ) -> RuntimeFuture<T> {
+        let joined = self.handle.spawn(task);
+        Box::pin(async move {
+            joined
+                .await
+                .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
+        })
     }
 
     pub fn subscribe(&self) -> watch::Receiver<DashboardSnapshot> {
@@ -70,22 +98,28 @@ impl DashboardRuntime {
         });
     }
 
-    pub fn reopen_remote(&self, path: String) -> oneshot::Receiver<ReopenOutcome> {
-        let (sender, receiver) = oneshot::channel();
+    pub fn reopen_remote(&self, path: String) -> RuntimeFuture<ReopenOutcome> {
         let reopen = Arc::clone(&self.reopen);
-        self.handle.spawn(async move {
-            let outcome = reopen.reopen(&path).await;
-            sender.send(outcome).ok();
-        });
-        receiver
+        self.run(async move { Ok(reopen.reopen(&path).await) })
     }
 
-    pub fn open_repository(&self, path: PathBuf) -> oneshot::Receiver<Result<PathBuf>> {
-        let (sender, receiver) = oneshot::channel();
-        let opening = self.opener.open(path);
-        self.handle.spawn(async move {
-            sender.send(opening.await).ok();
-        });
-        receiver
+    pub fn open_repository(&self, path: PathBuf) -> OpenFuture {
+        self.run(self.actions.open(path))
+    }
+
+    pub fn remove_recent(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+        self.run(self.actions.remove(path))
+    }
+
+    pub fn restore_recent(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
+        self.run(self.actions.restore(entry))
+    }
+
+    pub fn report_row_failure(&self, path: &str, source: RowFailureSource, error: &Error) {
+        self.service.report_row_failure(path, source, error);
+    }
+
+    pub fn clear_row_failure(&self, path: &str) -> bool {
+        self.service.clear_row_failure(path)
     }
 }

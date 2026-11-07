@@ -5,11 +5,15 @@ use git_engine::GitEnvironmentPolicy;
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 
+use crate::blocking::run_blocking;
 use crate::dashboard::{DashboardFuture, DashboardPolicy, DashboardService};
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use crate::dashboard_source::RuntimeDashboardSource;
 use crate::jobs::GitScheduler;
-use crate::operational_repository::{open_repository, restore_repository_grant_with_store};
+use crate::operational_repository::{
+    GrantRollback, GrantRollbackOutcome, open_repository_tracked,
+    restore_repository_grant_with_store, roll_back_open,
+};
 use crate::recent_repositories::{self, RemoteSessions};
 use crate::repository_scope::RepositoryScope;
 use crate::unix_millis;
@@ -17,7 +21,9 @@ use crate::unix_millis;
 const SESSION_OPERATION: &str = "dashboard_session";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
-const BLOCKING_TASK_FAILED: &str = "dashboard session blocking task did not complete";
+const RECENT_NOT_LISTED: &str = "repository is not in the recent list";
+const GRANT_ROLLBACK_FAILED: &str = "repository grant rollback failed";
+const RECENT_ORDER_EXHAUSTED: &str = "recent repository order is exhausted";
 
 pub struct UnsupportedRemoteReopener;
 
@@ -39,6 +45,7 @@ pub struct DashboardSession {
     profile: RecentRepositoryProfile,
     service: DashboardService,
     reopen: Arc<RemoteReopen>,
+    recents: tokio::sync::Mutex<()>,
 }
 
 pub fn seed_scope(store: &store::SqlStore, scope: &RepositoryScope) -> Result<()> {
@@ -50,16 +57,8 @@ pub fn seed_scope(store: &store::SqlStore, scope: &RepositoryScope) -> Result<()
     Ok(())
 }
 
-async fn blocking<T, F>(task: F) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T> + Send + 'static,
-{
-    tokio::task::spawn_blocking(task).await.map_err(|_| Error::Repo {
-        operation: SESSION_OPERATION,
-        path: None,
-        detail: BLOCKING_TASK_FAILED.to_owned(),
-    })?
+fn utf8_path(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })
 }
 
 impl DashboardSession {
@@ -90,7 +89,7 @@ impl DashboardSession {
         };
         let service = DashboardService::new(Arc::new(source), DashboardPolicy::STANDARD);
         let reopen = Arc::new(RemoteReopen::new(reopener, DashboardPolicy::STANDARD.retry));
-        Ok(Self { store, scope, profile, service, reopen })
+        Ok(Self { store, scope, profile, service, reopen, recents: tokio::sync::Mutex::new(()) })
     }
 
     pub fn service(&self) -> &DashboardService {
@@ -102,26 +101,86 @@ impl DashboardSession {
     }
 
     pub async fn open_repository(&self, path: PathBuf) -> Result<PathBuf> {
+        let _recents = self.recents.lock().await;
         let store = Arc::clone(&self.store);
         let scope = Arc::clone(&self.scope);
-        let canonical =
-            blocking(move || open_repository(store.as_ref(), scope.as_ref(), path.as_path()))
-                .await?;
-        self.record_recent(&canonical).await?;
-        Ok(canonical)
+        let opened = run_blocking(SESSION_OPERATION, move || {
+            open_repository_tracked(store.as_ref(), scope.as_ref(), path.as_path())
+        })
+        .await?;
+        let entry = RecentRepositoryEntry {
+            path: utf8_path(&opened.canonical)?.to_owned(),
+            opened_at: 0,
+            availability: None,
+            remote: None,
+        };
+        match self.record_front(entry).await {
+            Ok(()) => Ok(opened.canonical),
+            Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
+        }
     }
 
-    async fn record_recent(&self, canonical: &Path) -> Result<()> {
-        let path = canonical
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
-            .to_owned();
-        let opened_at = unix_millis::now()
+    pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
+        let removed = {
+            let _recents = self.recents.lock().await;
+            let mut entries = recent_repositories::list(&self.store, self.profile).await?;
+            let position = entries
+                .iter()
+                .position(|entry| entry.path == path)
+                .ok_or_else(|| Error::Validation { reason: RECENT_NOT_LISTED.to_owned() })?;
+            let removed = entries.remove(position);
+            recent_repositories::replace(&self.store, self.profile, entries).await?;
+            removed
+        };
+        self.service.clear_row_failure(path);
+        self.service.refresh().await;
+        Ok(removed)
+    }
+
+    pub async fn restore_recent(&self, entry: RecentRepositoryEntry) -> Result<()> {
+        {
+            let _recents = self.recents.lock().await;
+            self.record_front(entry).await?;
+        }
+        self.service.refresh().await;
+        Ok(())
+    }
+
+    async fn roll_back_grant(
+        &self,
+        canonical: PathBuf,
+        rollback: GrantRollback,
+        error: Error,
+    ) -> Error {
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        let outcome = run_blocking(SESSION_OPERATION, move || {
+            roll_back_open(store.as_ref(), scope.as_ref(), rollback)
+        })
+        .await;
+        match outcome {
+            Ok(GrantRollbackOutcome::Restored | GrantRollbackOutcome::Superseded) => error,
+            Err(rollback) => Error::Repo {
+                operation: SESSION_OPERATION,
+                path: Some(canonical),
+                detail: format!("{error}; {GRANT_ROLLBACK_FAILED}: {rollback}"),
+            },
+        }
+    }
+
+    async fn record_front(&self, entry: RecentRepositoryEntry) -> Result<()> {
+        let now = unix_millis::now()
             .map_err(|_| Error::Validation { reason: UNIX_CLOCK_UNAVAILABLE.to_owned() })?;
         let mut entries = recent_repositories::list(&self.store, self.profile).await?;
-        entries.retain(|entry| entry.path != path);
-        entries
-            .insert(0, RecentRepositoryEntry { path, opened_at, availability: None, remote: None });
+        entries.retain(|existing| existing.path != entry.path);
+        let opened_at = entries.iter().try_fold(now, |latest, existing| {
+            existing
+                .opened_at
+                .checked_add(1)
+                .map(|after| latest.max(after))
+                .ok_or_else(|| Error::Validation { reason: RECENT_ORDER_EXHAUSTED.to_owned() })
+        })?;
+        entries.insert(0, RecentRepositoryEntry { opened_at, ..entry });
         entries.truncate(store::RECENT_REPOSITORY_LIMIT);
         recent_repositories::replace(&self.store, self.profile, entries).await
     }

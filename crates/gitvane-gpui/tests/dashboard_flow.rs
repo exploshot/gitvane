@@ -2,15 +2,20 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    MESSAGE_TOAST_SELECTOR, REFRESH_ACTION_SELECTOR, UNDO_REMOVE_ACTION_SELECTOR,
+    attention_action_selector, message_entry_selector, repository_action_selector,
+    repository_card_selector, unavailable_state_selector,
+};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::{RowAction, RowBody};
-use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryOpener};
+use gitvane_gpui::model::RowBody;
+use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, RemoteConnectError};
@@ -20,7 +25,9 @@ use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
 use workspace_runtime::dashboard::{
     DashboardFuture, DashboardPolicy, DashboardService, DashboardSource, RetryPolicy,
+    RowFailureSource,
 };
+use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
@@ -37,6 +44,8 @@ const GRANT_TIME: i64 = 1;
 struct FakeSource {
     recent: Vec<RecentRepositoryEntry>,
     present: HashSet<String>,
+    detached: bool,
+    recent_reads: Arc<AtomicUsize>,
 }
 
 fn local_entry(path: &str) -> RecentRepositoryEntry {
@@ -59,6 +68,7 @@ fn remote_entry() -> RecentRepositoryEntry {
 
 impl DashboardSource for FakeSource {
     fn recent(&self) -> DashboardFuture<'_, Vec<RecentRepositoryEntry>> {
+        self.recent_reads.fetch_add(1, Ordering::SeqCst);
         let recent = self.recent.clone();
         Box::pin(async move { Ok(recent) })
     }
@@ -84,11 +94,12 @@ impl DashboardSource for FakeSource {
     }
 
     fn status(&self, _path: String) -> DashboardFuture<'_, RepositoryStatus> {
+        let detached = self.detached;
         Box::pin(async move {
             Ok(RepositoryStatus {
                 head: Some(MAIN.to_owned()),
                 head_sha: Some("a".repeat(SHA_LENGTH)),
-                detached: false,
+                detached,
                 merge_state: None,
                 entries: Vec::new(),
             })
@@ -119,24 +130,68 @@ impl RemoteReopener for HeldReopener {
     }
 }
 
-struct FailingOpener;
+#[derive(Default)]
+struct FakeActions {
+    fail_open: AtomicBool,
+    opened: Mutex<Vec<PathBuf>>,
+    restored: Mutex<Vec<RecentRepositoryEntry>>,
+}
 
-impl RepositoryOpener for FailingOpener {
+impl FakeActions {
+    fn opened(&self) -> Vec<PathBuf> {
+        self.opened.lock().expect("opened lock").clone()
+    }
+
+    fn restored(&self) -> Vec<RecentRepositoryEntry> {
+        self.restored.lock().expect("restored lock").clone()
+    }
+}
+
+struct SharedActions(Arc<FakeActions>);
+
+impl RepositoryActions for SharedActions {
     fn open(&self, path: PathBuf) -> OpenFuture {
-        Box::pin(async move { Err(Error::RepositoryNotFound { path }) })
+        let actions = Arc::clone(&self.0);
+        Box::pin(async move {
+            actions.opened.lock().expect("opened lock").push(path.clone());
+            if actions.fail_open.load(Ordering::SeqCst) {
+                return Err(Error::RepositoryNotFound { path });
+            }
+            Ok(path)
+        })
+    }
+
+    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+        Box::pin(async move { Ok(local_entry(&path)) })
+    }
+
+    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
+        let actions = Arc::clone(&self.0);
+        Box::pin(async move {
+            actions.restored.lock().expect("restored lock").push(entry);
+            Ok(())
+        })
     }
 }
 
 struct Fixture {
     _tokio: Runtime,
     reopener: Arc<HeldReopener>,
+    actions: Arc<FakeActions>,
+    recent_reads: Arc<AtomicUsize>,
     runtime: DashboardRuntime,
 }
 
 fn fixture(recent: Vec<RecentRepositoryEntry>) -> Fixture {
+    fixture_with(recent, false)
+}
+
+fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
     let tokio = Runtime::new().expect("tokio runtime");
     let present = HashSet::from([PRESENT.to_owned()]);
-    let source = Arc::new(FakeSource { recent, present });
+    let recent_reads = Arc::new(AtomicUsize::new(0));
+    let source =
+        Arc::new(FakeSource { recent, present, detached, recent_reads: Arc::clone(&recent_reads) });
     let service = DashboardService::new(source, DashboardPolicy::STANDARD);
     let reopener =
         Arc::new(HeldReopener { gate: Semaphore::new(0), connects: AtomicUsize::new(0) });
@@ -144,9 +199,15 @@ fn fixture(recent: Vec<RecentRepositoryEntry>) -> Fixture {
         Arc::clone(&reopener) as Arc<dyn RemoteReopener>,
         RetryPolicy::STANDARD,
     ));
-    let runtime =
-        DashboardRuntime::new(tokio.handle().clone(), service, reopen, Arc::new(FailingOpener));
-    Fixture { _tokio: tokio, reopener, runtime }
+    let actions =
+        Arc::new(FakeActions { fail_open: AtomicBool::new(true), ..FakeActions::default() });
+    let runtime = DashboardRuntime::new(
+        tokio.handle().clone(),
+        service,
+        reopen,
+        Arc::new(SharedActions(Arc::clone(&actions))),
+    );
+    Fixture { _tokio: tokio, reopener, actions, recent_reads, runtime }
 }
 
 struct Mounted<'a> {
@@ -200,6 +261,25 @@ impl Mounted<'_> {
         let leaked: &'static str = Box::leak(selector.into_boxed_str());
         self.cx.debug_bounds(leaked)
     }
+
+    fn click(&mut self, selector: String) {
+        let bounds = self.bounds(selector.clone());
+        assert!(bounds.is_some(), "no element for {selector}");
+        if let Some(bounds) = bounds {
+            self.cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        }
+    }
+
+    fn row_failure(&mut self, path: &str) -> Option<RowFailureSource> {
+        self.dashboard
+            .read_with(&*self.cx, |view, _| view.model().row(path).and_then(|row| row.failure))
+    }
+
+    fn message_summaries(&mut self) -> Vec<String> {
+        self.messages.read_with(&*self.cx, |messages, _| {
+            messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
+        })
+    }
 }
 
 #[test]
@@ -216,7 +296,7 @@ fn rows_render_from_the_runtime_source() {
         .dashboard
         .read_with(&*mounted.cx, |view, _| view.model().row(PRESENT).map(|row| row.body.clone()));
     assert!(matches!(present, Some(RowBody::Ready(_))));
-    let card = mounted.bounds(format!("repository-card-{PRESENT}"));
+    let card = mounted.bounds(repository_card_selector(PRESENT));
     assert!(card.is_some());
 }
 
@@ -231,8 +311,8 @@ fn unavailable_repository_renders_a_typed_state() {
         .dashboard
         .read_with(&*mounted.cx, |view, _| view.model().row(VANISHED).map(|row| row.body.clone()));
     assert_eq!(body, Some(RowBody::Unavailable(copy::MISSING_PATH)));
-    assert!(mounted.bounds(format!("unavailable-state-{VANISHED}")).is_some());
-    assert!(mounted.bounds(format!("unavailable-state-{PRESENT}")).is_none());
+    assert!(mounted.bounds(unavailable_state_selector(VANISHED)).is_some());
+    assert!(mounted.bounds(unavailable_state_selector(PRESENT)).is_none());
 }
 
 #[test]
@@ -252,12 +332,12 @@ fn open_failure_goes_to_the_message_surface_not_inline() {
         mounted.messages.read_with(&*mounted.cx, |messages, _| messages.entries().to_vec());
     assert!(!entries.is_empty());
     assert_eq!(entries[0].summary.as_ref(), copy::OPEN_FAILED);
-    assert!(mounted.bounds("message-toast".to_owned()).is_some());
-    assert!(mounted.bounds(format!("message-entry-{}", entries[0].id)).is_some());
+    assert!(mounted.bounds(MESSAGE_TOAST_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(message_entry_selector(entries[0].id)).is_some());
     let inline_failure =
         mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().recent_failure.clone());
     assert_eq!(inline_failure, None);
-    assert!(mounted.bounds(format!("unavailable-state-{VANISHED}")).is_none());
+    assert!(mounted.bounds(unavailable_state_selector(VANISHED)).is_none());
 }
 
 #[test]
@@ -269,9 +349,9 @@ fn reopen_in_flight_disables_the_action() {
     mounted.wait_until("rows present", |mounted| mounted.rows_present());
     let action = mounted
         .dashboard
-        .read_with(&*mounted.cx, |view, _| view.model().row(REMOTE).and_then(|row| row.action));
-    assert_eq!(action, Some(RowAction::ReopenRemote));
-    let button = mounted.bounds(format!("reopen-{REMOTE}"));
+        .read_with(&*mounted.cx, |view, _| view.model().row(REMOTE).map(|row| row.actions.primary));
+    assert_eq!(action, Some(RecentAction::ReopenRemote));
+    let button = mounted.bounds(repository_action_selector(REMOTE, RecentAction::ReopenRemote));
     assert!(button.is_some());
     mounted
         .dashboard
@@ -342,4 +422,118 @@ fn mixed_profile_fires_only_after_local_rows_settle() {
     });
     assert!(local_settled);
     assert_eq!(mounted.startup_events.borrow().len(), 1);
+}
+
+#[test]
+fn every_rendered_row_action_has_a_button() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED), remote_entry()]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    let row_count = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().rows.len());
+    assert!(row_count > 0);
+    let actions: Vec<(String, RecentAction)> =
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| {
+            view.model()
+                .rows
+                .iter()
+                .flat_map(|row| row.actions.all().map(|action| (row.path.clone(), action)))
+                .collect()
+        });
+    assert_eq!(actions.len(), row_count * 2);
+    for (path, action) in actions {
+        assert!(mounted.bounds(repository_action_selector(&path, action)).is_some());
+    }
+    let primaries = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
+        [PRESENT, VANISHED, REMOTE]
+            .map(|path| view.model().row(path).map(|row| row.actions.primary))
+    });
+    assert_eq!(
+        primaries,
+        [Some(RecentAction::Open), Some(RecentAction::Regrant), Some(RecentAction::ReopenRemote)]
+    );
+}
+
+#[test]
+fn regrant_click_opens_through_the_runtime_and_sets_then_clears_the_row_failure() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(repository_action_selector(VANISHED, RecentAction::Regrant));
+    mounted.wait_until("row failure", |mounted| mounted.row_failure(VANISHED).is_some());
+    assert_eq!(fixture.actions.opened(), vec![PathBuf::from(VANISHED)]);
+    assert_eq!(mounted.row_failure(VANISHED), Some(RowFailureSource::Open));
+    assert_eq!(mounted.message_summaries(), vec![copy::OPEN_FAILED.to_owned()]);
+    assert!(mounted.bounds(unavailable_state_selector(VANISHED)).is_some());
+    fixture.actions.fail_open.store(false, Ordering::SeqCst);
+    mounted.click(repository_action_selector(VANISHED, RecentAction::Regrant));
+    mounted.wait_until("row failure cleared", |mounted| mounted.row_failure(VANISHED).is_none());
+    assert_eq!(fixture.actions.opened().len(), 2);
+}
+
+#[test]
+fn refresh_click_reads_the_recent_list_again() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("refresh settled", |mounted| {
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| !view.model().refreshing)
+    });
+    let before = fixture.recent_reads.load(Ordering::SeqCst);
+    assert!(before > 0);
+    mounted.click(REFRESH_ACTION_SELECTOR.to_owned());
+    mounted.wait_until("another recent read", |_| {
+        fixture.recent_reads.load(Ordering::SeqCst) > before
+    });
+}
+
+#[test]
+fn remove_then_undo_restores_the_removed_entry() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert!(mounted.bounds(UNDO_REMOVE_ACTION_SELECTOR.to_owned()).is_none());
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
+    mounted.wait_until("removed entry kept for undo", |mounted| {
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.last_removed().is_some())
+    });
+    mounted.click(UNDO_REMOVE_ACTION_SELECTOR.to_owned());
+    mounted.wait_until("entry restored", |mounted| {
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.last_removed().is_none())
+    });
+    let restored = fixture.actions.restored();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].path, PRESENT);
+    assert!(mounted.message_summaries().is_empty());
+}
+
+#[test]
+fn attention_click_dispatches_by_kind_and_reports_an_attention_failure() {
+    let fixture = fixture_with(vec![local_entry(PRESENT)], true);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("attention item", |mounted| {
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| !view.model().groups.is_empty())
+    });
+    let kinds: Vec<AttentionActionKind> = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
+        view.model()
+            .groups
+            .iter()
+            .flat_map(|group| group.items.iter().map(|item| item.kind))
+            .collect()
+    });
+    assert_eq!(kinds, vec![AttentionActionKind::Branches]);
+    mounted.click(attention_action_selector(PRESENT));
+    mounted.wait_until("attention failure", |mounted| mounted.row_failure(PRESENT).is_some());
+    assert_eq!(fixture.actions.opened(), vec![PathBuf::from(PRESENT)]);
+    assert_eq!(mounted.row_failure(PRESENT), Some(RowFailureSource::Attention));
+    assert_eq!(mounted.message_summaries(), vec![copy::ATTENTION_OPEN_FAILED.to_owned()]);
 }

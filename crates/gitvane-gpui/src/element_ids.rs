@@ -1,0 +1,69 @@
+use gpui::SharedString;
+use workspace_runtime::dashboard_actions::RecentAction;
+
+pub const DASHBOARD_ROOT_ID: &str = "dashboard";
+pub const DASHBOARD_ROWS_SELECTOR: &str = "dashboard-rows";
+pub const REFRESH_ACTION_ID: &str = "refresh";
+pub const REFRESH_ACTION_SELECTOR: &str = "refresh-repositories";
+pub const OPEN_REPOSITORY_ACTION_ID: &str = "open-repository";
+pub const OPEN_REPOSITORY_ACTION_SELECTOR: &str = "open-repository";
+pub const UNDO_REMOVE_ACTION_ID: &str = "undo-remove-recent";
+pub const UNDO_REMOVE_ACTION_SELECTOR: &str = "undo-remove-recent";
+pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
+pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
+pub const MESSAGE_LIST_ID: &str = "message-list";
+pub const MESSAGE_LIST_SELECTOR: &str = "message-list";
+pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
+
+const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
+const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
+const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
+const REPOSITORY_REGRANT_PREFIX: &str = "repository-regrant-";
+const REPOSITORY_REOPEN_PREFIX: &str = "repository-reopen-";
+const REPOSITORY_REMOVE_PREFIX: &str = "repository-remove-";
+const ATTENTION_ROW_PREFIX: &str = "attention-row-";
+const ATTENTION_ACTION_PREFIX: &str = "attention-action-";
+const MESSAGE_ENTRY_PREFIX: &str = "message-entry-";
+const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
+
+pub fn repository_card_selector(path: &str) -> String {
+    format!("{REPOSITORY_CARD_PREFIX}{path}")
+}
+
+pub fn unavailable_state_selector(path: &str) -> String {
+    format!("{UNAVAILABLE_STATE_PREFIX}{path}")
+}
+
+pub fn repository_action_selector(path: &str, action: RecentAction) -> String {
+    let prefix = match action {
+        RecentAction::Open => REPOSITORY_OPEN_PREFIX,
+        RecentAction::Regrant => REPOSITORY_REGRANT_PREFIX,
+        RecentAction::ReopenRemote => REPOSITORY_REOPEN_PREFIX,
+        RecentAction::Remove => REPOSITORY_REMOVE_PREFIX,
+    };
+    format!("{prefix}{path}")
+}
+
+pub fn repository_action_id(path: &str, action: RecentAction) -> SharedString {
+    SharedString::from(repository_action_selector(path, action))
+}
+
+pub fn attention_row_selector(path: &str) -> String {
+    format!("{ATTENTION_ROW_PREFIX}{path}")
+}
+
+pub fn attention_action_selector(path: &str) -> String {
+    format!("{ATTENTION_ACTION_PREFIX}{path}")
+}
+
+pub fn attention_action_id(path: &str) -> SharedString {
+    SharedString::from(attention_action_selector(path))
+}
+
+pub fn message_entry_selector(id: u64) -> String {
+    format!("{MESSAGE_ENTRY_PREFIX}{id}")
+}
+
+pub fn toast_dismiss_id(id: u64) -> SharedString {
+    SharedString::from(format!("{TOAST_DISMISS_PREFIX}{id}"))
+}

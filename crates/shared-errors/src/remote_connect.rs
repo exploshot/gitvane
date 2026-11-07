@@ -160,6 +160,8 @@ impl RemoteConnectError {
             Self::StagingCleanup { source, .. } => source.phase(),
             Self::CleanupFailed { primary, .. } => primary.phase(),
             Self::Diagnosed { source, .. } => source.phase(),
+            Self::Preparation(_) => RemoteConnectPhase::Preparation,
+            Self::Tunnel(_) => RemoteConnectPhase::Tunnel,
             Self::InvalidIntent { .. }
             | Self::InputTooLarge
             | Self::UnsupportedHost
@@ -172,8 +174,6 @@ impl RemoteConnectError {
             | Self::ResourceBundleFailedVerification
             | Self::InvalidSshPort { .. }
             | Self::Artifact(_)
-            | Self::Preparation(_)
-            | Self::Tunnel(_)
             | Self::Protocol(_)
             | Self::VersionMismatch
             | Self::InvalidCatalog

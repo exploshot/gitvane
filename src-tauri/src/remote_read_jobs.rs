@@ -316,7 +316,7 @@ impl ReadJobs {
         let existing = self
             .jobs
             .get_mut(&request.job)
-            .map(|entry| {
+            .map(|entry| -> Result<JobProgress> {
                 entry.owned_by(owner)?;
                 entry.request(JobCancellationReason::RequestedByUser);
                 Ok(entry.progress.clone())

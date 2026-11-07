@@ -12,14 +12,15 @@ use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{
     DATABASE_REPLACED, LocalDirectoryPath, MIGRATIONS, PEER_PRESENCE_LOCK_SUFFIX, RepositoryRecord,
-    SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT,
+    ReviewDraftState, SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT,
     hold_writer_lock_for_test, open_app_sql_store, open_migrated, open_peer_sql_store,
     sidecar_path, sql_database_path,
 };
 
 use crate::sql_support::{
-    BASE_TIMESTAMP, EMBEDDED_MIGRATION_COUNT, LATEST_MIGRATION_VERSION, scratch, seeded_id,
-    user_table_names,
+    BASE_TIMESTAMP, EMBEDDED_MIGRATION_COUNT, LATEST_MIGRATION_VERSION, provider_account,
+    provider_repository, pull_request, repository, review_draft, scratch, seeded_id, seeded_oid,
+    user_table_names, worktree,
 };
 
 diesel::table! {
@@ -54,6 +55,8 @@ const AFTER_RELEASE_INDEX: usize = 0x11;
 const SEED_INDEX: usize = 0x12;
 const EXPECTED_LOCK_FILE_MODE: u32 = 0o600;
 const RELEASE_DELAY: Duration = Duration::from_millis(500);
+const SUBMISSION_HEAD_SEED: &str = "aa";
+const SUBMISSION_STARTED_AT: i64 = BASE_TIMESTAMP + 1;
 const PENDING_BACKFILL_RESET: &str = "PRAGMA user_version = 0";
 
 fn indexed_repository(index: usize) -> RepositoryRecord {
@@ -393,6 +396,104 @@ fn an_open_with_no_pending_work_does_not_contend_for_the_writer_lock() {
 
     opened.expect("read-only open while a peer commits");
     assert!(waited < WRITER_LOCK_WAIT, "waited {waited:?}");
+}
+
+async fn seed_review_draft(app_dir: &Path, state: ReviewDraftState) -> store::RecordId {
+    let head = seeded_oid(SUBMISSION_HEAD_SEED);
+    let sql_store = open_app_sql_store(app_dir).expect("store opened");
+    sql_store.upsert_repository(repository()).await.expect("repository written");
+    sql_store.upsert_worktree(worktree()).await.expect("worktree written");
+    sql_store.upsert_provider_account(provider_account()).await.expect("account written");
+    sql_store
+        .upsert_provider_repository(provider_repository())
+        .await
+        .expect("provider repository written");
+    sql_store.upsert_pull_request(pull_request(&head)).await.expect("pull request written");
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    sql_store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    if state != ReviewDraftState::Drafting {
+        sql_store
+            .transition_review_draft_state(
+                draft.id.clone(),
+                ReviewDraftState::Drafting,
+                state,
+                SUBMISSION_STARTED_AT,
+            )
+            .await
+            .expect("draft transitioned");
+    }
+    sql_store.close().await.expect("store closed");
+    draft.id
+}
+
+async fn draft_state(sql_store: &SqlStore, id: &store::RecordId) -> ReviewDraftState {
+    sql_store
+        .find_review_draft(id.clone())
+        .await
+        .expect("draft lookup")
+        .expect("draft present")
+        .state
+}
+
+#[tokio::test]
+async fn an_open_with_an_interrupted_submission_waits_for_the_peer_and_recovers_after_release() {
+    let directory = scratch();
+    let app_dir = app_data_dir(directory.path());
+    let draft_id = seed_review_draft(&app_dir, ReviewDraftState::Submitting).await;
+    let held = hold_writer_lock_for_test(&sql_database_path(&app_dir), WRITER_LOCK_WAIT)
+        .expect("writer lock held");
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(RELEASE_DELAY);
+        drop(held);
+    });
+
+    let started = Instant::now();
+    let opened = open_app_sql_store(&app_dir);
+    let waited = started.elapsed();
+    releaser.join().expect("releaser joined");
+
+    let sql_store = opened.expect("open recovered after the peer released");
+    assert!(waited >= RELEASE_DELAY, "waited {waited:?}");
+    assert!(waited < WRITER_LOCK_WAIT, "waited {waited:?}");
+    assert_eq!(draft_state(&sql_store, &draft_id).await, ReviewDraftState::Unconfirmed);
+}
+
+#[tokio::test]
+async fn an_open_with_an_interrupted_submission_is_refused_while_a_peer_holds_the_writer_lock() {
+    let directory = scratch();
+    let app_dir = app_data_dir(directory.path());
+    let draft_id = seed_review_draft(&app_dir, ReviewDraftState::Submitting).await;
+    let held = hold_writer_lock_for_test(&sql_database_path(&app_dir), WRITER_LOCK_WAIT)
+        .expect("writer lock held");
+
+    let started = Instant::now();
+    let refused = open_app_sql_store(&app_dir);
+    let waited = started.elapsed();
+    drop(held);
+
+    assert!(matches!(refused, Err(Error::StoreBusy { operation: WRITER_LOCK_OPERATION, .. })));
+    assert!(waited >= WRITER_LOCK_WAIT, "waited {waited:?}");
+    assert!(waited <= WRITER_LOCK_WAIT + BUSY_SLACK, "waited {waited:?}");
+    let recovered = open_app_sql_store(&app_dir).expect("open after the peer released");
+    assert_eq!(draft_state(&recovered, &draft_id).await, ReviewDraftState::Unconfirmed);
+}
+
+#[tokio::test]
+async fn an_open_with_nothing_to_recover_does_not_contend_for_the_writer_lock() {
+    let directory = scratch();
+    let app_dir = app_data_dir(directory.path());
+    let draft_id = seed_review_draft(&app_dir, ReviewDraftState::Drafting).await;
+    let held = hold_writer_lock_for_test(&sql_database_path(&app_dir), WRITER_LOCK_WAIT)
+        .expect("writer lock held");
+
+    let started = Instant::now();
+    let opened = open_app_sql_store(&app_dir);
+    let waited = started.elapsed();
+    drop(held);
+
+    let sql_store = opened.expect("open while a peer holds the writer lock");
+    assert!(waited < WRITER_LOCK_WAIT, "waited {waited:?}");
+    assert_eq!(draft_state(&sql_store, &draft_id).await, ReviewDraftState::Drafting);
 }
 
 fn replace_database_file(app_dir: &Path, replacement: &Path) {

@@ -1251,6 +1251,11 @@ pub fn begin_review_draft_submission(
     )
 }
 
+// NGG-2256
+pub fn has_interrupted_review_draft_submissions(connection: &mut SqliteConnection) -> Result<bool> {
+    ReviewDraftRepository::has_interrupted_submissions(connection)
+}
+
 // NGG-343: a stuck Submitting draft is swept to Unconfirmed and left to
 // the same deliberate confirm/reopen exits a provider uncertainty uses.
 pub fn recover_interrupted_review_draft_submissions(

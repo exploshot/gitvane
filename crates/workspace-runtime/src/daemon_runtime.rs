@@ -32,9 +32,9 @@ pub enum RuntimeFault {
     SocketIo { operation: &'static str, path: PathBuf, error: std::io::Error },
 }
 
-impl From<RuntimeFault> for Error {
-    fn from(fault: RuntimeFault) -> Self {
-        match fault {
+impl RuntimeFault {
+    pub fn into_error(self) -> Error {
+        match self {
             RuntimeFault::Untrusted => Error::Validation { reason: RUNTIME_UNTRUSTED.to_owned() },
             RuntimeFault::Overflow => Error::Validation { reason: RUNTIME_OVERFLOW.to_owned() },
             RuntimeFault::RuntimeIo { operation, path, error }

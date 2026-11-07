@@ -32,7 +32,7 @@ use workspace_runtime::{
     agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
     daemon_runtime::{
-        self, DISCOVERY_TIMEOUT, RUNTIME_INSPECTION_OPERATION, RuntimeBase,
+        self, DISCOVERY_TIMEOUT, RUNTIME_INSPECTION_OPERATION, RuntimeBase, RuntimeFault,
         SOCKET_CONNECT_OPERATION, SOCKET_NAME, SocketProbe, explicit_runtime, probe_socket,
         runtime_base, runtime_candidates, socket_absent,
     },
@@ -1716,7 +1716,7 @@ impl Remote {
         let explicit = explicit_runtime(runtime);
         let candidates = match explicit.as_ref() {
             Some(runtime) => vec![runtime.clone()],
-            None => match runtime_candidates(&runtime_base()).map_err(Error::from)? {
+            None => match runtime_candidates(&runtime_base()).map_err(RuntimeFault::into_error)? {
                 RuntimeBase::Absent => Vec::new(),
                 RuntimeBase::NotPrivate if guard_lease_state => {
                     return Err(Error::AgentLeaseOwnerStale.into());
@@ -1750,7 +1750,7 @@ impl Remote {
                 continue;
             }
             let socket = runtime.join(SOCKET_NAME);
-            let stream = match probe_socket(&socket).await.map_err(Error::from)? {
+            let stream = match probe_socket(&socket).await.map_err(RuntimeFault::into_error)? {
                 SocketProbe::Live(stream) => stream,
                 SocketProbe::Absent => {
                     if guard_lease_state {
@@ -1958,7 +1958,7 @@ impl Remote {
 }
 
 fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
-    Ok(daemon_runtime::private_runtime_directory(path).map_err(Error::from)?)
+    Ok(daemon_runtime::private_runtime_directory(path).map_err(RuntimeFault::into_error)?)
 }
 
 pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
@@ -1983,7 +1983,7 @@ pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> 
 }
 
 fn daemon_socket_absent(socket: &Path, error: &std::io::Error) -> Result<bool, Failure> {
-    Ok(socket_absent(socket, error).map_err(Error::from)?)
+    Ok(socket_absent(socket, error).map_err(RuntimeFault::into_error)?)
 }
 
 fn absent_token(path: &Path) -> Result<bool, Failure> {

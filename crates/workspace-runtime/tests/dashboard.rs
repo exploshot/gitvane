@@ -161,7 +161,7 @@ impl Fake {
     }
 
     fn edit(&self, change: impl FnOnce(&mut Script)) {
-        change(&mut *self.script.lock().unwrap());
+        change(&mut self.script.lock().unwrap());
     }
 
     fn statuses(&self, path: &str, replies: Vec<Reply<RepositoryStatus>>) {

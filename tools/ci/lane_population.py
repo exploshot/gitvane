@@ -180,6 +180,9 @@ SERIAL_BUDGET_TESTS = {
         'sql_agent_retention_sweep::an_unrelated_store_read_completes_while_sweeps_loop',
         'sql_writer_lock::a_held_writer_lock_returns_store_busy_within_the_bound_and_writes_pass_after_release',
         'sql_writer_lock::a_queued_writer_is_refused_within_the_bound_of_its_own_dispatch',
+        'sql_writer_lock::an_open_that_needs_a_backfill_is_refused_while_a_peer_holds_the_writer_lock',
+        'sql_writer_lock::an_open_that_needs_a_backfill_waits_for_the_peer_and_proceeds_once_it_releases',
+        'sql_writer_lock::an_open_with_no_pending_work_does_not_contend_for_the_writer_lock',
     ),
     'workspace-runtime/workspace_runtime_integration': (
         'interactive_reads::interactive_status_and_diff_reads_meet_budget_with_saturated_background_lane',

@@ -1,5 +1,4 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,7 +11,7 @@ import { menuItem } from '@/constants/contextMenu'
 import { LAYER } from '@/constants/layers'
 import { MODAL_LAYER } from '@/constants/modal'
 import { SELECT_GEOMETRY, SELECT_UI_SUFFIX } from '@/constants/select'
-import { chooseOption, selectOptions, selectPopup } from '@/tests/selectControl'
+import { selectOptions, selectPopup } from '@/tests/selectControl'
 
 enableAutoUnmount(afterEach)
 afterEach(() => { document.body.innerHTML = '' })
@@ -137,7 +136,9 @@ describe('GcSelect listbox', () => {
     selectOptions()[2]?.click()
     await nextTick()
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
-    await chooseOption(wrapper, 'cedar')
+    expect(selectPopup()).not.toBeNull()
+    optionWithValue('cedar').click()
+    await nextTick()
     expect(wrapper.emitted('update:modelValue')).toEqual([['cedar']])
     expect(selectPopup()).toBeNull()
   })
@@ -380,11 +381,17 @@ function labelledSelect(chosen: string[]) {
   return h(GcSelect, { modelValue: 'alpha', label: 'Pick', options, 'onUpdate:modelValue': (value: string) => { chosen.push(value) } })
 }
 
-async function clickThroughLabel(wrapper: VueWrapper): Promise<HTMLElement> {
-  const trigger = wrapper.get('[role="combobox"]').element as HTMLElement
+function rendered<E extends Element>(selector: string): E {
+  const element = document.body.querySelector<E>(selector)
+  if (element === null) throw new Error(`nothing rendered for ${selector}`)
+  return element
+}
+
+async function clickThroughLabel(): Promise<HTMLElement> {
+  const trigger = rendered<HTMLElement>('[role="combobox"]')
   trigger.focus()
   trigger.click()
-  wrapper.get('select').element.focus()
+  rendered<HTMLSelectElement>('select.gc-select-native').focus()
   await flushPromises()
   return trigger
 }
@@ -392,8 +399,8 @@ async function clickThroughLabel(wrapper: VueWrapper): Promise<HTMLElement> {
 describe('GcSelect inside a label', () => {
   it('stays open when label activation focuses the native select', async () => {
     const chosen: string[] = []
-    const wrapper = mount(defineComponent({ render: () => h('label', [h('span', 'Pick'), labelledSelect(chosen)]) }), { attachTo: document.body })
-    const trigger = await clickThroughLabel(wrapper)
+    mount(defineComponent({ render: () => h('label', [h('span', 'Pick'), labelledSelect(chosen)]) }), { attachTo: document.body })
+    const trigger = await clickThroughLabel()
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(document.activeElement).toBe(trigger)
     optionWithValue(LABELLED_PICK).click()
@@ -407,9 +414,9 @@ describe('GcSelect inside a label', () => {
     const Host = defineComponent({
       render: () => h(GcModal, { open: true, title: 'Dialog' }, { default: () => h(GcFormField, { label: 'Tool' }, { default: () => labelledSelect(chosen) }) }),
     })
-    const wrapper = mount(Host, { attachTo: document.body })
+    mount(Host, { attachTo: document.body })
     await nextTick()
-    const trigger = await clickThroughLabel(wrapper)
+    const trigger = await clickThroughLabel()
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(selectOptions()).toHaveLength(options.length)
     optionWithValue(LABELLED_PICK).click()
@@ -418,10 +425,10 @@ describe('GcSelect inside a label', () => {
   })
 
   it('still closes when focus leaves the component', async () => {
-    const wrapper = mount(defineComponent({ render: () => h('div', [h('label', [labelledSelect([])]), h('button', { type: 'button' }, 'Elsewhere')]) }), { attachTo: document.body })
-    const trigger = await clickThroughLabel(wrapper)
+    mount(defineComponent({ render: () => h('div', [h('label', [labelledSelect([])]), h('button', { type: 'button' }, 'Elsewhere')]) }), { attachTo: document.body })
+    const trigger = await clickThroughLabel()
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    wrapper.get('button').element.focus()
+    rendered<HTMLButtonElement>('button').focus()
     await nextTick()
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })

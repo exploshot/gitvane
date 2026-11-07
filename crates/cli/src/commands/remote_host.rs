@@ -3,7 +3,7 @@ use crate::{GlobalArgs, data_dir, live_client};
 use clap::{Args, Subcommand};
 use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
 use gitvane_core::remote_connections::{
-    ConsentedTransportInputs, HeadlessRemoteConnection, RemoteWorkerFailure,
+    HeadlessRemoteConnection, ReleaseTransportError, ReleaseTransportInputs, RemoteWorkerFailure,
 };
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,6 @@ use shared_types::remote_consent::{
     RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
 };
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
-use shared_types::remote_protocol::ProtocolText;
 use std::path::PathBuf;
 use std::sync::Arc;
 use workspace_runtime::live_control::{LiveConnection, LiveOperation, LiveResult};
@@ -362,15 +361,14 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
     );
     let rejected_artifacts = catalog.rejected.clone();
     let artifacts = catalog.require_artifacts()?;
-    let transport = remote_connections::consented_transport(ConsentedTransportInputs {
+    let transport = remote_connections::consented_release_transport(ReleaseTransportInputs {
         database,
         artifacts,
         rejected_artifacts,
         resource_dir: args.resource_dir,
         grantee: store::DurableGrantee::Cli,
-        known_hosts: known_hosts()?,
-        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
-    });
+    })
+    .map_err(release_transport_failure)?;
     remote_connections::connect_headless_staged(&transport.config, intent)
         .await
         .map_err(connect_failure)
@@ -383,6 +381,13 @@ fn primary_endpoint(connection: &HeadlessRemoteConnection) -> Result<String, Fai
         .first()
         .map(|repository| repository.endpoint().to_owned())
         .ok_or_else(|| Error::RemoteTransport { reason: NO_CONNECTED_REPOSITORY }.into())
+}
+
+pub fn release_transport_failure(error: ReleaseTransportError) -> Failure {
+    match error {
+        ReleaseTransportError::KnownHosts(error) => directory_failure(error),
+        ReleaseTransportError::ClientVersion(error) => Failure::from(error),
+    }
 }
 
 pub fn connect_failure(error: shared_errors::RemoteConnectError) -> Failure {
@@ -415,10 +420,11 @@ pub(crate) fn settle_remote<T>(
 async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
     match command {
         ConsentCommand::Prepare { host, artifact_dir, resource_dir } => {
+            let known_hosts = known_hosts()?;
             let service = consent_service(Some(artifact_dir), resource_dir)?;
             let target = consent_target(host)?;
             let request = service
-                .preview(target.clone(), remote_connections::discover_ssh_binary()?, known_hosts()?)
+                .preview(target.clone(), remote_connections::discover_ssh_binary()?, known_hosts)
                 .await
                 .map_err(consent_failure)?;
             let preview = ConsentPreview { target, request };
@@ -524,7 +530,7 @@ fn hosts_text(hosts: &SshConfigHosts) -> String {
     text
 }
 
-fn directory_failure(error: SshDirectoryError) -> Failure {
+pub fn directory_failure(error: SshDirectoryError) -> Failure {
     let class = match error {
         SshDirectoryError::InvalidRequest { .. } => ErrorClass::InvalidInput,
         SshDirectoryError::DirectoryMissing => ErrorClass::NotFound,

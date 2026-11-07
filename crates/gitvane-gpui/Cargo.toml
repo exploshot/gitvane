@@ -32,15 +32,22 @@ path = "tests/recent_display.rs"
 name = "times"
 path = "tests/times.rs"
 
+[[test]]
+name = "pull_request_card"
+path = "tests/pull_request_card.rs"
+
 [dependencies]
 chrono = { workspace = true }
 gitvane-core = { workspace = true }
 gpui = { workspace = true }
 gpui-component = { workspace = true }
 gpui_platform = { workspace = true }
+providers = { workspace = true }
+providers-remote = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
-tokio = { workspace = true }
+store = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing = { workspace = true }
 workspace-runtime = { workspace = true }
 

@@ -1,10 +1,13 @@
 mod attention;
+mod consent;
 mod header;
+mod pull_request_panel;
 mod recents;
 mod summary;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use chrono::Local;
 use gpui::prelude::*;
@@ -25,10 +28,14 @@ use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
 };
 use crate::instrumentation::FirstFrameProbe;
-use crate::messages::{MessageCentre, ToastAction};
+use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
 use crate::model::DashboardModel;
+use crate::remote::RemoteRuntime;
 use crate::runtime::DashboardRuntime;
 use crate::theme;
+
+pub use consent::{ConsentDialog, ConsentOutcome};
+pub use pull_request_panel::PullRequestPanel;
 
 pub struct DashboardView {
     runtime: DashboardRuntime,
@@ -41,6 +48,9 @@ pub struct DashboardView {
     search_focus: FocusHandle,
     reopening: HashSet<String>,
     reported_failure: Option<String>,
+    pull_requests: Option<Entity<PullRequestPanel>>,
+    remote: Option<Arc<RemoteRuntime>>,
+    consent: Option<Entity<ConsentDialog>>,
 }
 
 impl DashboardView {
@@ -74,7 +84,20 @@ impl DashboardView {
             search_focus: cx.focus_handle(),
             reopening: HashSet::new(),
             reported_failure: None,
+            pull_requests: None,
+            remote: None,
+            consent: None,
         }
+    }
+
+    pub fn with_pull_requests(mut self, panel: Entity<PullRequestPanel>) -> Self {
+        self.pull_requests = Some(panel);
+        self
+    }
+
+    pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
+        self.remote = Some(remote);
+        self
     }
 
     pub fn model(&self) -> &DashboardModel {
@@ -182,8 +205,8 @@ impl DashboardView {
                 }
             }
             Ok(Ok(None)) => {}
-            Ok(Err(error)) => deliver(&messages, Notice::picker(error.to_string()), cx),
-            Err(error) => deliver(&messages, Notice::picker(error.to_string()), cx),
+            Ok(Err(error)) => Notice::picker(error.to_string()).deliver(&messages, cx),
+            Err(error) => Notice::picker(error.to_string()).deliver(&messages, cx),
         })
         .detach();
     }
@@ -195,7 +218,7 @@ impl DashboardView {
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = opening.await;
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
-                deliver(&messages, notice, cx);
+                notice.deliver(&messages, cx);
             }
         })
         .detach();
@@ -211,17 +234,57 @@ impl DashboardView {
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = reopening.await;
-            if let Some(notice) = finish_reopen(&runtime, outcome) {
-                deliver(&messages, notice, cx);
+            let consent_requested = matches!(&outcome, Ok(ReopenOutcome::ConsentRequired(_)));
+            let consent_opened = consent_requested
+                && match this.upgrade() {
+                    Some(view) => view.update(cx, |view, cx| view.open_consent(path.clone(), cx)),
+                    None => false,
+                };
+            if !consent_opened && let Some(notice) = finish_reopen(&runtime, outcome) {
+                notice.deliver(&messages, cx);
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.reopening.remove(&path);
+                    view.report_cleanup_failures(cx);
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    fn open_consent(&mut self, path: String, cx: &mut Context<Self>) -> bool {
+        let Some(remote) = self.remote.clone() else {
+            return false;
+        };
+        let messages = self.messages.clone();
+        let dialog = cx.new(|cx| ConsentDialog::new(remote, messages, path, cx));
+        cx.subscribe(&dialog, |this, _, outcome: &ConsentOutcome, cx| {
+            this.consent = None;
+            if let ConsentOutcome::Approved(path) = outcome {
+                this.reopen_remote(path.clone(), cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.consent = Some(dialog);
+        cx.notify();
+        true
+    }
+
+    fn report_cleanup_failures(&self, cx: &mut Context<Self>) {
+        let Some(remote) = &self.remote else {
+            return;
+        };
+        match remote.take_cleanup_failures() {
+            Ok(failures) => {
+                for failure in failures {
+                    self.report(copy::CONSENT_CLEANUP_FAILED, Some(failure), cx);
+                }
+            }
+            Err(error) => self.report(copy::RUNTIME_STOPPED, Some(error.to_string()), cx),
+        }
     }
 
     pub fn remove_recent(&mut self, path: String, cx: &mut Context<Self>) {
@@ -235,9 +298,9 @@ impl DashboardView {
                         messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
                     });
                 }
-                None => deliver(&messages, Notice::removed_without_undo(entry), cx),
+                None => Notice::removed_without_undo(entry).deliver(&messages, cx),
             },
-            Err(error) => deliver(&messages, Notice::failure(copy::REMOVE_FAILED, &error), cx),
+            Err(error) => Notice::failure(copy::REMOVE_FAILED, &error).deliver(&messages, cx),
         })
         .detach();
     }
@@ -247,7 +310,7 @@ impl DashboardView {
         let messages = self.messages.clone();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Err(error) = restoring.await {
-                deliver(&messages, Notice::failure(copy::RESTORE_FAILED, &error), cx);
+                Notice::failure(copy::RESTORE_FAILED, &error).deliver(&messages, cx);
             }
         })
         .detach();
@@ -305,6 +368,10 @@ impl Notice {
     fn reopen(summary: &'static str, detail: Option<String>) -> Self {
         Self { summary, detail }
     }
+
+    fn deliver(self, messages: &Entity<MessageCentre>, cx: &mut AsyncApp) {
+        deliver_from_task(messages, self.summary, self.detail, cx);
+    }
 }
 
 const BACKSPACE_KEY: &str = "backspace";
@@ -325,10 +392,6 @@ fn undo_action(
     })
 }
 
-fn deliver(messages: &Entity<MessageCentre>, notice: Notice, cx: &mut AsyncApp) {
-    messages.update(cx, |messages, cx| messages.push(notice.summary, notice.detail, cx));
-}
-
 async fn open_and_report(
     runtime: &DashboardRuntime,
     messages: &Entity<MessageCentre>,
@@ -337,7 +400,7 @@ async fn open_and_report(
 ) {
     match runtime.open_repository(path).await {
         Ok(_) => runtime.refresh(),
-        Err(error) => deliver(messages, Notice::failure(copy::OPEN_FAILED, &error), cx),
+        Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
     }
 }
 
@@ -398,6 +461,7 @@ impl Render for DashboardView {
             .size_full()
             .overflow_y_scroll()
             .child(self.render_header(cx))
+            .children(self.consent.clone())
             .child(self.render_summary(cx))
             .child(
                 div()
@@ -420,7 +484,8 @@ impl Render for DashboardView {
                             .flex_1()
                             .gap_5()
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
-                            .child(self.render_attention(cx)),
+                            .child(self.render_attention(cx))
+                            .children(self.pull_requests.clone()),
                     ),
             )
     }

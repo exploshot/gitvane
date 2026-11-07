@@ -1,12 +1,11 @@
 use crate::remote_connections::{
-    self, ConsentedTransportInputs, HeadlessRemoteConnection, RemoteCloneFailure,
-    RemoteWorkerFailure,
+    self, HeadlessRemoteConnection, ReleaseTransportInputs, RemoteCloneFailure, RemoteWorkerFailure,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
-use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcErrorResponse};
+use shared_types::remote_protocol::{RemoteCloneJobId, RpcErrorResponse};
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::mem::size_of;
@@ -591,16 +590,13 @@ async fn connect(
     );
     let rejected_artifacts = catalog.rejected.clone();
     let artifacts = catalog.require_artifacts()?;
-    let transport = remote_connections::consented_transport(ConsentedTransportInputs {
+    let transport = remote_connections::consented_release_transport(ReleaseTransportInputs {
         database,
         artifacts,
         rejected_artifacts,
         resource_dir: connection.resource_dir,
         grantee: store::DurableGrantee::Cli,
-        known_hosts: providers_remote::user_known_hosts()
-            .map_err(|error| Error::RemoteConnection { message: error.to_string() })?,
-        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
-    });
+    })?;
     remote_connections::connect_headless_staged(&transport.config, connection.intent)
         .await
         .map_err(connection_failure)

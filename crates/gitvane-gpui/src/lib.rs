@@ -6,6 +6,8 @@ pub mod messages;
 pub mod model;
 pub mod molecules;
 pub mod organisms;
+pub mod pull_requests;
+pub mod remote;
 pub mod runtime;
 pub mod theme;
 pub mod views;

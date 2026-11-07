@@ -1,9 +1,12 @@
 use clap::Parser;
-use gitvane_cli::commands::remote_host::{RemoteHostCommand, RemoteHostProbe, connect_failure};
-use gitvane_cli::reply::{EXIT_CREDENTIAL, EXIT_REFUSED, Reply};
+use gitvane_cli::commands::remote_host::{
+    RemoteHostCommand, RemoteHostProbe, connect_failure, release_transport_failure,
+};
+use gitvane_cli::reply::{EXIT_CREDENTIAL, EXIT_REFUSED, EXIT_UNAVAILABLE, Reply};
 use gitvane_cli::{Cli, Command};
+use gitvane_core::remote_connections::ReleaseTransportError;
 use serde_json::Value;
-use shared_errors::{RemoteConnectError, RemoteConnectPhase};
+use shared_errors::{RemoteConnectError, RemoteConnectPhase, SshDirectoryError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_connect::RemoteConnectionCatalog;
@@ -447,4 +450,37 @@ fn consent_prepare_reports_missing_verified_artifacts_before_ssh() {
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["code"], "remote_daemon_artifact_unavailable");
     assert_eq!(reply["class"], "transport");
+}
+
+const UNUSABLE_KNOWN_HOSTS_REASON: &str = "known_hosts is a symlink";
+
+#[test]
+fn connect_keeps_the_ssh_directory_code_for_an_unusable_known_hosts() {
+    let failure = release_transport_failure(ReleaseTransportError::KnownHosts(
+        SshDirectoryError::HostTrustUnusable { reason: UNUSABLE_KNOWN_HOSTS_REASON },
+    ));
+    assert_eq!(failure.code(), "ssh_directory");
+    assert_eq!(failure.exit_code(), EXIT_UNAVAILABLE);
+}
+
+#[test]
+fn consent_preview_reports_ssh_directory_for_an_unusable_known_hosts() {
+    let home = tempfile::tempdir().unwrap();
+    let ssh_directory = home.path().join(".ssh");
+    fs::create_dir(&ssh_directory).unwrap();
+    fs::set_permissions(&ssh_directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let target = home.path().join("elsewhere");
+    fs::write(&target, "").unwrap();
+    std::os::unix::fs::symlink(&target, ssh_directory.join("known_hosts")).unwrap();
+    let output = Process::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["remote-host", "consent", "prepare", "example", "--artifact-dir"])
+        .arg(home.path())
+        .arg("--json")
+        .env("HOME", home.path())
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(i32::from(EXIT_UNAVAILABLE)));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "ssh_directory");
 }

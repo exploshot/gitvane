@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, rgb,
+    App, AsyncApp, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
+    div, px, rgb,
 };
 
 use crate::atoms::action_button;
@@ -13,11 +14,34 @@ use crate::element_ids::{
 };
 use crate::theme;
 
+pub fn deliver_from_task(
+    messages: &Entity<MessageCentre>,
+    summary: impl Into<SharedString>,
+    detail: Option<String>,
+    cx: &mut AsyncApp,
+) {
+    messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageKind {
+    SyncFailed,
+    TargetListingFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageKey {
+    pub group: String,
+    pub kind: MessageKind,
+    pub code: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub id: u64,
     pub summary: SharedString,
     pub detail: Option<SharedString>,
+    pub key: Option<MessageKey>,
 }
 
 type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -97,13 +121,8 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let id = self.next_toast_id();
         let summary = summary.into();
-        self.entries.push(Message {
-            id,
-            summary: summary.clone(),
-            detail: detail.map(SharedString::from),
-        });
+        let id = self.insert(summary.clone(), detail, None);
         self.show(Toast { id, summary, tone: ToastTone::Failure, action: None }, cx);
         cx.notify();
     }
@@ -120,6 +139,45 @@ impl MessageCentre {
             cx,
         );
         cx.notify();
+    }
+
+    pub fn push_keyed(
+        &mut self,
+        key: MessageKey,
+        summary: impl Into<SharedString>,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.entries.iter().any(|message| message.key.as_ref() == Some(&key)) {
+            return;
+        }
+        let summary = summary.into();
+        let id = self.insert(summary.clone(), detail, Some(key));
+        self.show(Toast { id, summary, tone: ToastTone::Failure, action: None }, cx);
+        cx.notify();
+    }
+
+    pub fn dismiss_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        let dismissed = self
+            .entries
+            .iter()
+            .filter(|message| message.key.as_ref().is_some_and(|key| key.group == group))
+            .map(|message| message.id)
+            .collect::<Vec<_>>();
+        self.entries.retain(|message| !dismissed.contains(&message.id));
+        self.toasts.retain(|toast| !dismissed.contains(&toast.id));
+        cx.notify();
+    }
+
+    fn insert(
+        &mut self,
+        summary: SharedString,
+        detail: Option<String>,
+        key: Option<MessageKey>,
+    ) -> u64 {
+        let id = self.next_toast_id();
+        self.entries.push(Message { id, summary, detail: detail.map(SharedString::from), key });
+        id
     }
 
     pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {

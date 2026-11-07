@@ -604,6 +604,8 @@ const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
 const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
 const CONSENTED_TRANSPORT_INPUTS_TYPE: &str = "ConsentedTransportInputs";
 const CONSENTED_TRANSPORT_FUNCTION: &str = "consented_transport";
+const RELEASE_TRANSPORT_INPUTS_TYPE: &str = "ReleaseTransportInputs";
+const RELEASE_TRANSPORT_FUNCTION: &str = "consented_release_transport";
 const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
 const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
 // see NGG-346 (G6): verify the dialog and registry gate bodies.
@@ -4756,28 +4758,58 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
     }
 
     let main_source = parse(BINARY_ROOT);
-    let inputs = struct_literals(&main_source, CONSENTED_TRANSPORT_INPUTS_TYPE);
+    let release_inputs = struct_literals(&main_source, RELEASE_TRANSPORT_INPUTS_TYPE);
+    assert_eq!(
+        release_inputs.len(),
+        1,
+        "{BINARY_ROOT} must construct exactly one {RELEASE_TRANSPORT_INPUTS_TYPE}, the shared \
+         wiring point for the {CONNECT_COMMAND} command's consent gate"
+    );
+    assert!(
+        release_inputs[0].fields.iter().all(|field| {
+            !matches!(&field.member, syn::Member::Named(name) if name == REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD)
+        }),
+        "{RELEASE_TRANSPORT_INPUTS_TYPE} must not carry its own {REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD}"
+    );
+
+    let release_function = core_functions
+        .get(RELEASE_TRANSPORT_FUNCTION)
+        .unwrap_or_else(|| panic!("core remote wiring {RELEASE_TRANSPORT_FUNCTION} is missing"));
+    assert!(
+        history_call_names(&release_function.block).contains(REMOTE_TRUST_ANCHOR_FUNCTION),
+        "{RELEASE_TRANSPORT_FUNCTION} must resolve {REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} from \
+         {REMOTE_TRUST_ANCHOR_FUNCTION}, the same trust anchor {LIST_REMOTE_DIRECTORY_COMMAND} \
+         checks directly, so {CONNECT_COMMAND} cannot silently skip host verification"
+    );
+    let release_file = File {
+        shebang: None,
+        attrs: Vec::new(),
+        items: vec![syn::Item::Fn((*release_function).clone())],
+    };
+    let inputs = struct_literals(&release_file, CONSENTED_TRANSPORT_INPUTS_TYPE);
     assert_eq!(
         inputs.len(),
         1,
-        "{BINARY_ROOT} must construct exactly one {CONSENTED_TRANSPORT_INPUTS_TYPE}, the shared \
-         wiring point for the {CONNECT_COMMAND} command's trust anchor and consent gate"
+        "{RELEASE_TRANSPORT_FUNCTION} must construct exactly one {CONSENTED_TRANSPORT_INPUTS_TYPE}"
     );
-    let known_hosts_field = inputs[0]
+    assert!(
+        inputs[0].fields.iter().any(|field| {
+            matches!(&field.member, syn::Member::Named(name) if name == REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD)
+        }),
+        "{CONSENTED_TRANSPORT_INPUTS_TYPE} must set {REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD}"
+    );
+    let known_hosts_value = inputs[0]
         .fields
         .iter()
         .find(|field| {
             matches!(&field.member, syn::Member::Named(name) if name == REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD)
         })
-        .unwrap_or_else(|| {
-            panic!("{CONSENTED_TRANSPORT_INPUTS_TYPE} must set {REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD}")
-        });
+        .map(|field| &field.expr)
+        .unwrap_or_else(|| panic!("{REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} field is missing"));
     assert_eq!(
-        match_scrutinee_call_name(&known_hosts_field.expr).as_deref(),
+        trust_anchor_source(known_hosts_value).as_deref(),
         Some(REMOTE_TRUST_ANCHOR_FUNCTION),
-        "{CONSENTED_TRANSPORT_INPUTS_TYPE}.{REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} must come from \
-         {REMOTE_TRUST_ANCHOR_FUNCTION}, the same trust anchor {LIST_REMOTE_DIRECTORY_COMMAND} \
-         checks directly, so {CONNECT_COMMAND} cannot silently skip host verification"
+        "{REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} must take the result of {REMOTE_TRUST_ANCHOR_FUNCTION}"
     );
 
     let wiring = core_functions
@@ -4799,6 +4831,19 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
             "{REMOTE_TRANSPORT_CONFIG_TYPE} in {CONSENTED_TRANSPORT_FUNCTION} must wire {field} \
              for {CONNECT_COMMAND}"
         );
+    }
+}
+
+fn trust_anchor_source(expression: &syn::Expr) -> Option<String> {
+    match expression {
+        syn::Expr::Try(inner) => trust_anchor_source(&inner.expr),
+        syn::Expr::MethodCall(call) => trust_anchor_source(&call.receiver),
+        syn::Expr::Paren(inner) => trust_anchor_source(&inner.expr),
+        syn::Expr::Call(call) => match call.func.as_ref() {
+            syn::Expr::Path(path) => path.path.segments.last().map(|s| s.ident.to_string()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

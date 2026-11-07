@@ -1,10 +1,14 @@
 mod attention;
+mod consent;
 mod messages;
+mod pull_requests;
 mod rows;
 mod summary;
 
 pub use attention::*;
+pub use consent::*;
 pub use messages::*;
+pub use pull_requests::*;
 pub use rows::*;
 pub use summary::*;
 

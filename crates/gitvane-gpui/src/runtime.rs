@@ -42,6 +42,18 @@ impl RepositoryActions for SessionActions {
     }
 }
 
+pub fn run_on<T: Send + 'static>(
+    handle: &Handle,
+    task: impl Future<Output = Result<T>> + Send + 'static,
+) -> RuntimeFuture<T> {
+    let joined = handle.spawn(task);
+    Box::pin(async move {
+        joined
+            .await
+            .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
+    })
+}
+
 #[derive(Clone)]
 pub struct DashboardRuntime {
     handle: Handle,
@@ -73,12 +85,7 @@ impl DashboardRuntime {
         &self,
         task: impl Future<Output = Result<T>> + Send + 'static,
     ) -> RuntimeFuture<T> {
-        let joined = self.handle.spawn(task);
-        Box::pin(async move {
-            joined
-                .await
-                .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
-        })
+        run_on(&self.handle, task)
     }
 
     pub fn subscribe(&self) -> watch::Receiver<DashboardSnapshot> {

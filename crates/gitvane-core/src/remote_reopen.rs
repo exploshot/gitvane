@@ -232,8 +232,10 @@ impl SessionRemoteReopener {
             state.sessions.drain().map(|(_, live)| live.session).collect()
         };
         let mut failure: Option<RemoteConnectError> = None;
-        for session in sessions {
-            if let Err(cleanup) = session.shutdown().await {
+        let outcomes =
+            futures_util::future::join_all(sessions.iter().map(|session| session.shutdown())).await;
+        for outcome in outcomes {
+            if let Err(cleanup) = outcome {
                 failure = Some(match failure {
                     Some(primary) => RemoteConnectError::CleanupFailed {
                         primary: Box::new(primary),

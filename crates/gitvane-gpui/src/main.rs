@@ -1,21 +1,31 @@
 use std::fmt::Display;
 use std::sync::Arc;
 
-use gitvane_gpui::copy::WINDOW_TITLE;
+use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::pull_requests::PullRequestRuntime;
+use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::DashboardRuntime;
-use gitvane_gpui::views::{AppShell, DashboardView};
+use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 use shared_types::recent_repositories::RecentRepositoryProfile;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use store::open_app_sql_store;
+use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::dashboard_session::DashboardSession;
 
 const WINDOW_WIDTH_PX: f32 = 1280.0;
 const WINDOW_HEIGHT_PX: f32 = 800.0;
 const EXIT_STARTUP_FAILURE: i32 = 1;
 const STAGE_LOGGING: &str = "logging initialisation failed";
 const STAGE_RUNTIME: &str = "tokio runtime failed";
+const STAGE_DATA_DIR: &str = "application data directory unavailable";
+const STAGE_STORE: &str = "application store failed";
+const STAGE_REMOTE: &str = "remote runtime failed";
+const STAGE_PROVIDERS: &str = "provider environment failed";
+const STAGE_SHUTDOWN: &str = "remote session shutdown failed";
 const STAGE_SESSION: &str = "dashboard session failed";
 const STAGE_WINDOW: &str = "window creation failed";
 
@@ -42,17 +52,47 @@ fn main() {
         Err(error) => fail(STAGE_RUNTIME, error),
     };
     let _entered = tokio_runtime.enter();
-    let session = match DashboardSession::open_in_app_data(
+    let data_dir = match app_data_dir() {
+        Ok(directory) => directory,
+        Err(error) => fail(STAGE_DATA_DIR, error),
+    };
+    let store = match open_app_sql_store(&data_dir) {
+        Ok(store) => Arc::new(store),
+        Err(error) => fail(STAGE_STORE, error),
+    };
+    let handle = tokio_runtime.handle().clone();
+    let remote = match RemoteRuntime::build(handle.clone(), Arc::clone(&store)) {
+        Ok(remote) => Arc::new(remote),
+        Err(error) => fail(STAGE_REMOTE, error),
+    };
+    let session = match DashboardSession::open_with_sessions(
+        Arc::clone(&store),
         startup_profile(),
-        Arc::new(UnsupportedRemoteReopener),
+        remote.reopener(),
+        remote.sessions_provider(),
     ) {
         Ok(session) => Arc::new(session),
         Err(error) => fail(STAGE_SESSION, error),
     };
-    let runtime = DashboardRuntime::from_session(tokio_runtime.handle().clone(), session);
+    let environment = match ProviderEnvironment::from_store(store) {
+        Ok(environment) => Arc::new(environment),
+        Err(error) => fail(STAGE_PROVIDERS, error),
+    };
+    let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
+    let runtime = DashboardRuntime::from_session(handle, session);
     runtime.activate();
     let lifecycle = runtime.clone();
     application().run(move |cx: &mut App| {
+        let quitting = Arc::clone(&remote);
+        cx.on_app_quit(move |_| {
+            let shutdown = quitting.shutdown();
+            async move {
+                if let Err(error) = shutdown.await {
+                    eprintln!("{WINDOW_TITLE}: {STAGE_SHUTDOWN}: {error}");
+                }
+            }
+        })
+        .detach();
         let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -64,8 +104,19 @@ fn main() {
         };
         let opened = cx.open_window(options, |_, cx| {
             let messages = cx.new(|_| MessageCentre::new());
+            if let Some(failure) = remote.resource_dir_failure() {
+                let detail = failure.to_owned();
+                messages.update(cx, |messages, cx| {
+                    messages.push(REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx)
+                });
+            }
             let probe = FirstFrameProbe::new(clock, tracing_sink());
-            let dashboard = cx.new(|cx| DashboardView::new(runtime, messages.clone(), probe, cx));
+            let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
+            let dashboard = cx.new(|cx| {
+                DashboardView::new(runtime, messages.clone(), probe, cx)
+                    .with_pull_requests(panel)
+                    .with_remote(remote)
+            });
             cx.new(|_| AppShell::new(dashboard, messages))
         });
         match opened {

@@ -1,4 +1,5 @@
 mod attention;
+mod pull_requests;
 mod rows;
 mod summary;
 pub mod times;
@@ -13,6 +14,10 @@ use workspace_runtime::dashboard_filter::{
 use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use pull_requests::{
+    PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
+    filter_label, is_browsable, notice_text, updated_ago,
+};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use summary::SummaryTabView;
 

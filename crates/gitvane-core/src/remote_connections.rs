@@ -6,17 +6,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use providers_remote::{
-    ClientCloneProgress, ClientWorkerOutput, DaemonDeploymentConsent, OwnedRemoteConnection,
-    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact,
-    ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig,
-    SshStagingConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
-    daemon_artifact_unavailability, daemon_deployment_consent_request,
+    ClientCloneProgress, ClientWorkerOutput, DaemonArtifactCatalog, DaemonDeploymentConsent,
+    OwnedRemoteConnection, REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT,
+    RejectedDaemonArtifact, ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig,
+    SshHostSpecsConfig, SshStagingConfig, TransportLimits, VerifiedDaemonArtifact,
+    VerifiedResourceBundle, daemon_artifact_unavailability, daemon_deployment_consent_request,
     discover_ssh_host_for_consent, resolve_ssh_deployment_target, select_daemon_artifact,
     stage_remote_resources,
 };
 use shared_errors::{
     Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
 };
+use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing, RemoteDirectoryRequest,
@@ -86,6 +87,87 @@ pub struct ConsentedTransportInputs {
 pub struct ConsentedTransport {
     pub consent: Arc<DeploymentConsentService>,
     pub config: RemoteTransportConfig,
+}
+
+const SSH_DIRECTORY_CODE: &str = "ssh_directory";
+const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
+
+#[cfg(target_os = "linux")]
+const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] =
+    &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
+#[cfg(target_os = "macos")]
+const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] =
+    &[DaemonArtifactTarget::Aarch64AppleDarwin];
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] = &[];
+
+pub fn packaged_daemon_artifact_base(resource_dir: &Path) -> PathBuf {
+    resource_dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR)
+}
+
+pub fn load_packaged_daemon_catalog(resource_dir: Option<&Path>) -> DaemonArtifactCatalog {
+    match resource_dir {
+        Some(directory) => providers_remote::load_daemon_artifact_catalog_for_targets(
+            &packaged_daemon_artifact_base(directory),
+            env!("CARGO_PKG_VERSION"),
+            PACKAGED_DAEMON_ARTIFACT_TARGETS,
+        ),
+        None => DaemonArtifactCatalog::default(),
+    }
+}
+
+pub struct ReleaseTransportInputs {
+    pub database: Arc<store::SqlStore>,
+    pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
+    pub resource_dir: Option<PathBuf>,
+    pub grantee: store::DurableGrantee,
+}
+
+#[derive(Debug)]
+pub enum ReleaseTransportError {
+    KnownHosts(SshDirectoryError),
+    ClientVersion(Error),
+}
+
+impl std::fmt::Display for ReleaseTransportError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::KnownHosts(error) => error.fmt(formatter),
+            Self::ClientVersion(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for ReleaseTransportError {}
+
+impl From<ReleaseTransportError> for Error {
+    fn from(error: ReleaseTransportError) -> Self {
+        match error {
+            ReleaseTransportError::KnownHosts(error) => Error::RemoteCall {
+                code: SSH_DIRECTORY_CODE,
+                class: ErrorClass::Unavailable,
+                message: error.to_string(),
+            },
+            ReleaseTransportError::ClientVersion(error) => error,
+        }
+    }
+}
+
+pub fn consented_release_transport(
+    inputs: ReleaseTransportInputs,
+) -> Result<ConsentedTransport, ReleaseTransportError> {
+    Ok(consented_transport(ConsentedTransportInputs {
+        database: inputs.database,
+        artifacts: inputs.artifacts,
+        rejected_artifacts: inputs.rejected_artifacts,
+        resource_dir: inputs.resource_dir,
+        grantee: inputs.grantee,
+        known_hosts: providers_remote::user_known_hosts()
+            .map_err(ReleaseTransportError::KnownHosts)?,
+        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())
+            .map_err(ReleaseTransportError::ClientVersion)?,
+    }))
 }
 
 pub fn consented_transport(inputs: ConsentedTransportInputs) -> ConsentedTransport {

@@ -10,9 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-#[cfg(not(debug_assertions))]
-use shared_types::daemon_artifact::DaemonArtifactTarget;
-use shared_types::remote_protocol::ProtocolText;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -101,16 +98,6 @@ const DAEMON_ARTIFACT_DEV_SUBDIR: &str = "dist/daemon-bundles";
 const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
 const DAEMON_ARTIFACT_BASE_UNAVAILABLE: &str = "unavailable";
 const REMOTE_RESOURCE_DIR_UNAVAILABLE: &str = "remote resource directory unavailable";
-#[cfg(all(not(debug_assertions), target_os = "linux"))]
-const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
-    &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
-#[cfg(all(not(debug_assertions), target_os = "macos"))]
-const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
-    &[DaemonArtifactTarget::Aarch64AppleDarwin];
-#[cfg(all(not(debug_assertions), not(any(target_os = "linux", target_os = "macos"))))]
-const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] = &[];
-#[cfg(not(debug_assertions))]
-const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
@@ -280,29 +267,27 @@ fn register_remote_transport(
         }
     };
     #[cfg(debug_assertions)]
-    let daemon_artifact_base = Some(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let (daemon_artifact_base, daemon_catalog) = {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .ok_or(shared_errors::Error::Validation {
                 reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
             })?
-            .join(DAEMON_ARTIFACT_DEV_SUBDIR),
-    );
-    #[cfg(not(debug_assertions))]
-    let daemon_artifact_base =
-        resource_dir.as_ref().map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR));
-    #[cfg(debug_assertions)]
-    let daemon_artifact_targets = &providers_remote::DAEMON_ARTIFACT_TARGETS;
-    #[cfg(not(debug_assertions))]
-    let daemon_artifact_targets = DAEMON_ARTIFACT_PACKAGED_TARGETS;
-    let daemon_catalog = match daemon_artifact_base.as_deref() {
-        Some(base) => providers_remote::load_daemon_artifact_catalog_for_targets(
-            base,
+            .join(DAEMON_ARTIFACT_DEV_SUBDIR);
+        let catalog = providers_remote::load_daemon_artifact_catalog_for_targets(
+            &base,
             env!("CARGO_PKG_VERSION"),
-            daemon_artifact_targets,
-        ),
-        None => providers_remote::DaemonArtifactCatalog::default(),
+            &providers_remote::DAEMON_ARTIFACT_TARGETS,
+        );
+        (Some(base), catalog)
     };
+    #[cfg(not(debug_assertions))]
+    let (daemon_artifact_base, daemon_catalog) = (
+        resource_dir
+            .as_deref()
+            .map(gitvane_core::remote_connections::packaged_daemon_artifact_base),
+        gitvane_core::remote_connections::load_packaged_daemon_catalog(resource_dir.as_deref()),
+    );
     let providers_remote::DaemonArtifactCatalog {
         artifacts: daemon_artifacts,
         rejected: rejected_daemon_artifacts,
@@ -317,17 +302,15 @@ fn register_remote_transport(
         daemon_artifact_base_label
     );
     // see NGG-273
-    let transport = gitvane_core::remote_connections::consented_transport(
-        gitvane_core::remote_connections::ConsentedTransportInputs {
+    let transport = gitvane_core::remote_connections::consented_release_transport(
+        gitvane_core::remote_connections::ReleaseTransportInputs {
             database: sql_store,
             artifacts: daemon_artifacts,
             rejected_artifacts: rejected_daemon_artifacts,
             resource_dir,
             grantee: store::DurableGrantee::Gui,
-            known_hosts: providers_remote::user_known_hosts()?,
-            client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         },
-    );
+    )?;
     manage_once(app, transport.consent, DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     let remote_service = ngg::remote_connections::service::RemoteConnectionService::new(
         tauri::async_runtime::handle().inner().clone(),

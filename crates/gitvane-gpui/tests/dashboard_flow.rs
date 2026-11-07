@@ -192,6 +192,10 @@ impl Mounted<'_> {
         self.dashboard.read_with(&*self.cx, |view, _| view.model().rows_loaded)
     }
 
+    fn rows_present(&mut self) -> bool {
+        self.dashboard.read_with(&*self.cx, |view, _| !view.model().rows.is_empty())
+    }
+
     fn bounds(&mut self, selector: String) -> Option<gpui::Bounds<gpui::Pixels>> {
         let leaked: &'static str = Box::leak(selector.into_boxed_str());
         self.cx.debug_bounds(leaked)
@@ -262,7 +266,7 @@ fn reopen_in_flight_disables_the_action() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("rows present", |mounted| mounted.rows_present());
     let action = mounted
         .dashboard
         .read_with(&*mounted.cx, |view, _| view.model().row(REMOTE).and_then(|row| row.action));
@@ -305,5 +309,37 @@ fn startup_event_fires_exactly_once_after_rows_load() {
         std::thread::sleep(POLL_INTERVAL);
     }
     mounted.redraw();
+    assert_eq!(mounted.startup_events.borrow().len(), 1);
+}
+
+#[test]
+fn remote_only_profile_does_not_fire_the_startup_event() {
+    let fixture = fixture(vec![remote_entry()]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows present", |mounted| mounted.rows_present());
+    for _ in 0..POLL_ATTEMPTS / 10 {
+        mounted.redraw();
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    assert!(!mounted.rows_loaded());
+    assert_eq!(mounted.startup_events.borrow().len(), 0);
+}
+
+#[test]
+fn mixed_profile_fires_only_after_local_rows_settle() {
+    let fixture = fixture(vec![remote_entry(), local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    mounted.redraw();
+    assert_eq!(mounted.startup_events.borrow().len(), 0);
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("first frame event", |mounted| !mounted.startup_events.borrow().is_empty());
+    let local_settled = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
+        matches!(view.model().row(PRESENT).map(|row| &row.body), Some(RowBody::Ready(_)))
+    });
+    assert!(local_settled);
     assert_eq!(mounted.startup_events.borrow().len(), 1);
 }

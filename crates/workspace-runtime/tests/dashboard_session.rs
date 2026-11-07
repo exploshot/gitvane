@@ -63,3 +63,19 @@ async fn vanished_repository_is_a_typed_unavailable_row_after_restart() {
     assert_eq!(snapshot.rows.len(), OPENED_ROWS);
     assert_eq!(snapshot.rows[0].state.unavailable_reason(), Some(&UnavailableReason::Missing));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_beyond_the_recent_limit_keeps_the_newest_entries() {
+    let root = tempfile::tempdir().expect("root");
+    let session = session_over(root.path());
+    let mut last = None;
+    for index in 0..=store::RECENT_REPOSITORY_LIMIT {
+        let repository = root.path().join(format!("repository-{index}"));
+        git2::Repository::init(&repository).expect("repository");
+        last = Some(session.open_repository(repository).await.expect("open"));
+    }
+    let snapshot = settled(&session).await;
+
+    assert_eq!(snapshot.rows.len(), store::RECENT_REPOSITORY_LIMIT);
+    assert_eq!(snapshot.rows[0].entry.path, last.expect("opened").to_str().expect("utf8"));
+}

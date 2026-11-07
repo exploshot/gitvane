@@ -8,7 +8,6 @@ pub enum BadgeTone {
     Neutral,
     Warning,
     Danger,
-    Success,
 }
 
 fn tone_color(tone: BadgeTone) -> u32 {
@@ -16,7 +15,6 @@ fn tone_color(tone: BadgeTone) -> u32 {
         BadgeTone::Neutral => theme::TEXT_MUTED,
         BadgeTone::Warning => theme::WARNING,
         BadgeTone::Danger => theme::DANGER,
-        BadgeTone::Success => theme::SUCCESS,
     }
 }
 

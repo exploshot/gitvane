@@ -56,12 +56,6 @@ impl MessageCentre {
         cx.notify();
     }
 
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.entries.clear();
-        self.toast = None;
-        cx.notify();
-    }
-
     fn toast_card(message: &Message, cx: &mut Context<Self>) -> Div {
         let id = message.id;
         div()

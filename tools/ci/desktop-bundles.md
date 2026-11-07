@@ -27,3 +27,32 @@ producer's successful notarization and stapling steps.
 
 The macOS app launch smoke and native git-engine tests are deferred to
 NGG-2071. Linux bundles retain the Dagger smoke tests.
+
+## GPUI macOS binary (NGG-2279)
+
+The `macos` job also runs `Ci.gpuiMacosReleaseBinary` after the Tauri bundle,
+on the same MacBook engine with the same pinned SDK. It builds
+`cargo zigbuild --locked --release -p gitvane-gpui --target aarch64-apple-darwin
+--features runtime-shaders` and returns `gitvane-gpui`, `gitvane-gpui.sha256`,
+`build-metadata.json` (source revision, target, features, toolchain) and
+`source-revision.txt`. The directory is published to
+`gitvane-bundles` under `<GITHUB_SHA>-gpui-aarch64-apple-darwin`.
+
+Fetch both artifacts of one commit for the NGG-2276 cold-start comparison:
+
+```
+python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --tag "$SHA-gpui-aarch64-apple-darwin" --directory dist/gpui-macos
+python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --tag "$SHA-aarch64-apple-darwin" --directory dist/bundle
+(cd dist/gpui-macos && shasum -a 256 -c gitvane-gpui.sha256)
+```
+
+Both directories carry `source-revision.txt`; they must match `$SHA`.
+The Tauri app is `dist/bundle/*.app` (executable `Contents/MacOS/ngg`).
+
+Build it from a desk with `make gpui-macos-binary` (clean tree; `MACOS_SDK`
+or `xcrun` supplies the SDK directory); the result lands in `dist/gpui-macos`.
+
+Caveat: the cross-build has no Xcode, so Metal shaders are not precompiled.
+`runtime-shaders` forwards to the vendored GPUI `runtime_shaders` feature and
+compiles the shaders when the first window is created. A GPUI cold start
+measured from this binary includes that compile; record it with the result.

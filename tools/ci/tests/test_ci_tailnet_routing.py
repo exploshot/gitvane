@@ -8,7 +8,7 @@ WORKFLOWS = Path(__file__).resolve().parents[3] / '.github' / 'workflows'
 EXPECTED_WORKFLOWS = 3
 EXPECTED_JOBS = 6
 EXPECTED_DAGGER_INSTALLS = 4
-EXPECTED_REGISTRY_PROXY_STEPS = 6
+EXPECTED_REGISTRY_PROXY_STEPS = 7
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
 TAILNET_ACTION = 'tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c'
 FALLBACK_CONDITION = "steps.tailnet_join.outcome == 'failure'"
@@ -102,6 +102,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
             'guest-image.yml': ('Push guest image to tailnet registry',
                                 'Pull and verify guest images by digest'),
             'desktop-bundles.yml': ('Store bundle in tailnet registry',
+                                    'Store GPUI binary in tailnet registry',
                                     'Fetch pinned macOS SDK',
                                     'Fetch bundles from tailnet registry'),
         }

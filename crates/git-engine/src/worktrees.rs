@@ -17,8 +17,8 @@ use rustix::{fs::Access, io::Errno};
 use shared_errors::{Error, StagedDeletionCause};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
-    MergeCleanupRecoveryOutcome, OperationConsequence, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
+    OperationConsequence, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
 };
 
 pub use shared_types::{

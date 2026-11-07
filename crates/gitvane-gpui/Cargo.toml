@@ -1,0 +1,15 @@
+[package]
+autotests = false
+name = "gitvane-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gitvane-gpui"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { workspace = true }
+gpui-component = { workspace = true }
+gpui_platform = { workspace = true }

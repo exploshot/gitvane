@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge", "vendor/git2", "vendor/libgit2-sys"]
+exclude = ["tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge", "vendor/*"]
 members = [
     "src-tauri",
     "crates/shared-errors",
@@ -18,6 +18,7 @@ members = [
     "crates/daemon-binding",
     "crates/daemon",
     "crates/cli",
+    "crates/gitvane-gpui",
 ]
 
 [workspace.package]
@@ -54,6 +55,9 @@ providers = { path = "crates/providers" }
 providers-remote = { path = "crates/providers/remote" }
 
 git2 = { version = "=0.21.0", features = ["ssh", "https"] }
+gpui = { package = "gpui-pre", version = "=0.3.11", path = "vendor/gpui-pre" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", path = "vendor/gpui-pre-platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui-component = { version = "=0.9.0", path = "vendor/gpui-component" }
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "=2.2.2"
@@ -137,3 +141,27 @@ tauri-plugin-mcp-bridge = { path = "tools/tauri-mcp/vendor/tauri-plugin-mcp-brid
 
 git2 = { path = "vendor/git2" }
 libgit2-sys = { path = "vendor/libgit2-sys" }
+gpui-base = { path = "vendor/gpui-base" }
+gpui-component = { path = "vendor/gpui-component" }
+gpui-component-macros = { path = "vendor/gpui-component-macros" }
+gpui-kit-assets = { path = "vendor/gpui-kit-assets" }
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+gpui-pre-bench-metrics = { path = "vendor/gpui-pre-bench-metrics" }
+gpui-pre-collections = { path = "vendor/gpui-pre-collections" }
+gpui-pre-derive-refineable = { path = "vendor/gpui-pre-derive-refineable" }
+gpui-pre-http-client = { path = "vendor/gpui-pre-http-client" }
+gpui-pre-http-client-tls = { path = "vendor/gpui-pre-http-client-tls" }
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+gpui-pre-macros = { path = "vendor/gpui-pre-macros" }
+gpui-pre-platform = { path = "vendor/gpui-pre-platform" }
+gpui-pre-refineable = { path = "vendor/gpui-pre-refineable" }
+gpui-pre-reqwest-client = { path = "vendor/gpui-pre-reqwest-client" }
+gpui-pre-scheduler = { path = "vendor/gpui-pre-scheduler" }
+gpui-pre-shared-string = { path = "vendor/gpui-pre-shared-string" }
+gpui-pre-sum-tree = { path = "vendor/gpui-pre-sum-tree" }
+gpui-pre-util = { path = "vendor/gpui-pre-util" }
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+gpui-pre-ztracing = { path = "vendor/gpui-pre-ztracing" }
+gpui-pre-ztracing-macro = { path = "vendor/gpui-pre-ztracing-macro" }

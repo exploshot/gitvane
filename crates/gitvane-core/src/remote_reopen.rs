@@ -1,0 +1,360 @@
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::remote_connect::{RemoteConnectIntent, SSH_CONFIG_PORT};
+use shared_types::remote_consent::RemoteDeploymentTarget;
+use shared_types::remote_protocol::{ProtocolText, RpcResponse};
+use workspace_runtime::dashboard::DashboardFuture;
+use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
+use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::recent_repositories::{
+    ReconnectableRemoteRecent, RemoteRecentLocation, RemoteRecentTarget, RemoteSessions,
+    remote_recent_target,
+};
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+use crate::remote_connections::{
+    HeadlessRemoteConnection, RemoteTransportConfig, connect_headless_staged,
+};
+
+pub const MAX_REMOTE_SESSIONS: usize = 16;
+const SESSION_STATE: &str = "remote reopen sessions";
+const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
+const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
+
+pub type SessionFuture<'a, T> =
+    Pin<Box<dyn Future<Output = std::result::Result<T, RemoteConnectError>> + Send + 'a>>;
+pub type RequestFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<RpcResponse<RepositoryResult>>> + Send + 'a>>;
+
+pub trait RemoteSession: Send + Sync {
+    fn endpoints(&self) -> Vec<String>;
+    fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_>;
+    fn shutdown(&self) -> SessionFuture<'_, ()>;
+}
+
+pub trait RemoteSessionConnector: Send + Sync + 'static {
+    fn connect(&self, intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>>;
+}
+
+pub struct HeadlessSession {
+    endpoints: Vec<String>,
+    connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
+}
+
+impl HeadlessSession {
+    pub fn new(connection: HeadlessRemoteConnection) -> Self {
+        let endpoints = connection
+            .catalog()
+            .repositories()
+            .iter()
+            .map(|repository| repository.endpoint().to_owned())
+            .collect();
+        Self { endpoints, connection: tokio::sync::RwLock::new(Some(connection)) }
+    }
+}
+
+impl RemoteSession for HeadlessSession {
+    fn endpoints(&self) -> Vec<String> {
+        self.endpoints.clone()
+    }
+
+    fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
+        Box::pin(async move {
+            let connection = self.connection.read().await;
+            match connection.as_ref() {
+                Some(connection) => connection.request_repository(&endpoint, operation).await,
+                None => Err(Error::RemotePeerClosed),
+            }
+        })
+    }
+
+    fn shutdown(&self) -> SessionFuture<'_, ()> {
+        Box::pin(async move {
+            match self.connection.write().await.take() {
+                Some(connection) => connection.shutdown().await,
+                None => Ok(()),
+            }
+        })
+    }
+}
+
+pub struct StagedConnector {
+    config: Arc<RemoteTransportConfig>,
+}
+
+impl StagedConnector {
+    pub fn new(config: Arc<RemoteTransportConfig>) -> Self {
+        Self { config }
+    }
+}
+
+impl RemoteSessionConnector for StagedConnector {
+    fn connect(&self, intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>> {
+        Box::pin(async move {
+            let connection = connect_headless_staged(&self.config, intent).await?;
+            Ok(Arc::new(HeadlessSession::new(connection)) as Arc<dyn RemoteSession>)
+        })
+    }
+}
+
+struct LiveSession {
+    endpoint: String,
+    session: Arc<dyn RemoteSession>,
+}
+
+#[derive(Default)]
+struct ReopenState {
+    sessions: HashMap<RemoteRecentLocation, LiveSession>,
+    unreachable: HashSet<RemoteRecentLocation>,
+}
+
+enum Admission {
+    Adopted,
+    Existing(String),
+    Full,
+}
+
+pub struct SessionRemoteReopener {
+    connector: Arc<dyn RemoteSessionConnector>,
+    state: Mutex<ReopenState>,
+}
+
+fn wire_port(port: Option<u16>) -> u16 {
+    match port {
+        Some(port) => port,
+        None => SSH_CONFIG_PORT,
+    }
+}
+
+fn reconnect_intent(
+    recent: &ReconnectableRemoteRecent,
+) -> std::result::Result<RemoteConnectIntent, RemoteConnectError> {
+    let label = ProtocolText::try_from(recent.descriptor.label.clone())
+        .map_err(RemoteConnectError::Protocol)?;
+    RemoteConnectIntent::new(
+        recent.descriptor.host.clone(),
+        recent.user.clone(),
+        wire_port(recent.descriptor.port),
+        label,
+        recent.descriptor.remote_path.clone(),
+    )
+}
+
+pub fn consent_target_for_recent(
+    path: &str,
+) -> std::result::Result<RemoteDeploymentTarget, RemoteConnectError> {
+    match remote_recent_target(path).map_err(RemoteConnectError::Protocol)? {
+        RemoteRecentTarget::Reconnectable(recent) => RemoteDeploymentTarget::new(
+            recent.descriptor.host,
+            recent.user,
+            wire_port(recent.descriptor.port),
+        ),
+        RemoteRecentTarget::Session => {
+            Err(RemoteConnectError::Protocol(Error::RemoteSessionUnavailable))
+        }
+    }
+}
+
+async fn shutdown_after(
+    session: Arc<dyn RemoteSession>,
+    primary: RemoteConnectError,
+) -> RemoteConnectError {
+    match session.shutdown().await {
+        Ok(()) => primary,
+        Err(cleanup) => RemoteConnectError::CleanupFailed {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        },
+    }
+}
+
+impl SessionRemoteReopener {
+    pub fn new(connector: Arc<dyn RemoteSessionConnector>) -> Self {
+        Self { connector, state: Mutex::new(ReopenState::default()) }
+    }
+
+    pub fn staged(config: Arc<RemoteTransportConfig>) -> Self {
+        Self::new(Arc::new(StagedConnector::new(config)))
+    }
+
+    fn state(&self) -> Result<MutexGuard<'_, ReopenState>> {
+        self.state.lock().map_err(|_| Error::ProcessStateUnavailable {
+            state: SESSION_STATE,
+            owner: SESSION_OWNER,
+        })
+    }
+
+    pub fn session(&self, endpoint: &str) -> Result<Option<Arc<dyn RemoteSession>>> {
+        Ok(self
+            .state()?
+            .sessions
+            .values()
+            .find(|live| live.endpoint == endpoint)
+            .map(|live| Arc::clone(&live.session)))
+    }
+
+    pub fn sessions(&self) -> Result<RemoteSessions> {
+        let state = self.state()?;
+        Ok(RemoteSessions {
+            live_endpoints: state.sessions.values().map(|live| live.endpoint.clone()).collect(),
+            unreachable_locations: state.unreachable.clone(),
+        })
+    }
+
+    pub async fn shutdown_all(&self) -> std::result::Result<(), RemoteConnectError> {
+        let sessions: Vec<Arc<dyn RemoteSession>> = {
+            let mut state = self.state().map_err(RemoteConnectError::Protocol)?;
+            state.sessions.drain().map(|(_, live)| live.session).collect()
+        };
+        let mut failure: Option<RemoteConnectError> = None;
+        for session in sessions {
+            if let Err(cleanup) = session.shutdown().await {
+                failure = Some(match failure {
+                    Some(primary) => RemoteConnectError::CleanupFailed {
+                        primary: Box::new(primary),
+                        cleanup: Box::new(cleanup),
+                    },
+                    None => cleanup,
+                });
+            }
+        }
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn live_endpoint(&self, path: String) -> std::result::Result<String, RemoteConnectError> {
+        let live = self
+            .state()
+            .map_err(RemoteConnectError::Protocol)?
+            .sessions
+            .values()
+            .any(|session| session.endpoint == path);
+        if live {
+            Ok(path)
+        } else {
+            Err(RemoteConnectError::Protocol(Error::RemoteSessionUnavailable))
+        }
+    }
+
+    fn reusable_endpoint(
+        &self,
+        location: &RemoteRecentLocation,
+    ) -> std::result::Result<Option<String>, RemoteConnectError> {
+        let state = self.state().map_err(RemoteConnectError::Protocol)?;
+        if state.sessions.len() >= MAX_REMOTE_SESSIONS && !state.sessions.contains_key(location) {
+            return Err(capacity_reached());
+        }
+        Ok(state.sessions.get(location).map(|live| live.endpoint.clone()))
+    }
+
+    fn admit(
+        &self,
+        location: RemoteRecentLocation,
+        endpoint: &str,
+        session: &Arc<dyn RemoteSession>,
+    ) -> std::result::Result<Admission, RemoteConnectError> {
+        let mut state = self.state().map_err(RemoteConnectError::Protocol)?;
+        state.unreachable.remove(&location);
+        if let Some(existing) = state.sessions.get(&location) {
+            return Ok(Admission::Existing(existing.endpoint.clone()));
+        }
+        if state.sessions.len() >= MAX_REMOTE_SESSIONS {
+            return Ok(Admission::Full);
+        }
+        state.sessions.insert(
+            location,
+            LiveSession { endpoint: endpoint.to_owned(), session: Arc::clone(session) },
+        );
+        Ok(Admission::Adopted)
+    }
+
+    fn mark_unreachable(
+        &self,
+        location: RemoteRecentLocation,
+        error: &RemoteConnectError,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        if matches!(error.without_diagnostics(), RemoteConnectError::HostUnreachable { .. }) {
+            self.state().map_err(RemoteConnectError::Protocol)?.unreachable.insert(location);
+        }
+        Ok(())
+    }
+
+    async fn connect_path(&self, path: String) -> std::result::Result<String, RemoteConnectError> {
+        let recent = match remote_recent_target(&path).map_err(RemoteConnectError::Protocol)? {
+            RemoteRecentTarget::Session => return self.live_endpoint(path),
+            RemoteRecentTarget::Reconnectable(recent) => recent,
+        };
+        let location = recent.location();
+        if let Some(endpoint) = self.reusable_endpoint(&location)? {
+            return Ok(endpoint);
+        }
+        let session = match self.connector.connect(reconnect_intent(&recent)?).await {
+            Ok(session) => session,
+            Err(error) => {
+                self.mark_unreachable(location, &error)?;
+                return Err(error);
+            }
+        };
+        let Some(endpoint) = session.endpoints().into_iter().next() else {
+            return Err(shutdown_after(session, RemoteConnectError::InvalidCatalog).await);
+        };
+        match self.admit(location, &endpoint, &session) {
+            Ok(Admission::Adopted) => Ok(endpoint),
+            Ok(Admission::Existing(existing)) => {
+                session.shutdown().await?;
+                Ok(existing)
+            }
+            Ok(Admission::Full) => Err(shutdown_after(session, capacity_reached()).await),
+            Err(error) => Err(shutdown_after(session, error).await),
+        }
+    }
+
+    fn evict(&self, endpoint: &str) -> Result<Option<Arc<dyn RemoteSession>>> {
+        let mut state = self.state()?;
+        let location = state
+            .sessions
+            .iter()
+            .find(|(_, live)| live.endpoint == endpoint)
+            .map(|(location, _)| location.clone());
+        Ok(location.and_then(|location| state.sessions.remove(&location)).map(|live| live.session))
+    }
+
+    async fn open_endpoint(&self, endpoint: String) -> Result<()> {
+        let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
+        let probe = RepositoryOperation::Read(ReadOperation::ChangeToken {});
+        match session.request(endpoint.clone(), probe).await {
+            Ok(RpcResponse::Success(_)) => Ok(()),
+            Ok(RpcResponse::Failure(failure)) => Err(crate::live_jobs::rpc_failure(failure)),
+            Err(Error::RemotePeerClosed) => {
+                if let Some(closed) = self.evict(&endpoint)? {
+                    closed
+                        .shutdown()
+                        .await
+                        .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
+                }
+                Err(Error::RemotePeerClosed)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn capacity_reached() -> RemoteConnectError {
+    RemoteConnectError::Protocol(Error::Validation { reason: SESSION_CAPACITY_REACHED.to_owned() })
+}
+
+impl RemoteReopener for SessionRemoteReopener {
+    fn connect(&self, path: String) -> ConnectFuture<'_> {
+        Box::pin(self.connect_path(path))
+    }
+
+    fn open(&self, endpoint: String) -> DashboardFuture<'_, ()> {
+        Box::pin(self.open_endpoint(endpoint))
+    }
+}

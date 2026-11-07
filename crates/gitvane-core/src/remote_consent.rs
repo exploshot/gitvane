@@ -43,6 +43,24 @@ impl From<RemoteConnectError> for ConsentPreviewFailure {
     }
 }
 
+pub struct ConsentEnvironment {
+    ssh_binary: PathBuf,
+    known_hosts: PathBuf,
+}
+
+impl ConsentEnvironment {
+    pub fn new(ssh_binary: PathBuf, known_hosts: PathBuf) -> Self {
+        Self { ssh_binary, known_hosts }
+    }
+
+    pub fn discover() -> Result<Self> {
+        let ssh_binary = crate::remote_connections::discover_ssh_binary()?;
+        let known_hosts = providers_remote::user_known_hosts()
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        Ok(Self { ssh_binary, known_hosts })
+    }
+}
+
 struct PendingPreview {
     request: RemoteDeploymentConsentRequest,
     created_at: Instant,
@@ -264,6 +282,58 @@ impl DeploymentConsentService {
                 .request
         };
         store::record_remote_deployment_consent(self.database.as_ref(), self.grantee, &request)
+    }
+
+    pub async fn prepare(
+        &self,
+        target: RemoteDeploymentTarget,
+        environment: &ConsentEnvironment,
+    ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
+        self.preview(target, environment.ssh_binary.clone(), environment.known_hosts.clone()).await
+    }
+
+    pub async fn prepare_resources(
+        &self,
+        target: RemoteDeploymentTarget,
+        environment: &ConsentEnvironment,
+    ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
+        self.preview_resources(
+            target,
+            environment.ssh_binary.clone(),
+            environment.known_hosts.clone(),
+        )
+        .await
+    }
+
+    pub async fn on_blocking<T: Send + 'static>(
+        self: &Arc<Self>,
+        task: impl FnOnce(&Self) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let consent = Arc::clone(self);
+        tokio::task::spawn_blocking(move || task(consent.as_ref()))
+            .await
+            .map_err(|_| Error::Ipc { detail: PREVIEW_TASK_FAILED.to_owned() })?
+    }
+
+    pub async fn approve(
+        self: &Arc<Self>,
+        approved_request: RemoteDeploymentConsentRequest,
+    ) -> Result<RemoteDeploymentConsentGrant> {
+        self.on_blocking(move |consent| consent.grant(approved_request)).await
+    }
+
+    pub fn decline(&self, declined_request: &RemoteDeploymentConsentRequest) -> Result<bool> {
+        let mut previews = self
+            .previews
+            .lock()
+            .map_err(|_| Error::Ipc { detail: PREVIEW_STATE_UNAVAILABLE.to_owned() })?;
+        let key = declined_request.consent_key();
+        let pending =
+            previews.get(&key).is_some_and(|preview| preview.request == *declined_request);
+        if pending {
+            previews.remove(&key);
+        }
+        Ok(pending)
     }
 
     pub fn revoke(&self, target: &RemoteDeploymentTarget) -> Result<bool> {

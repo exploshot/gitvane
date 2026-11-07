@@ -271,11 +271,9 @@ async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
         "gitvane_core::agent_run_setup::resolve_gui_resource_directory(app.path().resource_dir(),gitvane_core::agent_run_setup::discover_daemon_resource_directory,)"
     ));
     assert!(registration.contains("eprintln!(\"{REMOTE_RESOURCE_DIR_UNAVAILABLE}:{error}\")"));
-    assert!(
-        registration
-            .contains("daemon_artifacts.clone(),resource_dir.clone(),store::DurableGrantee::Gui")
-    );
-    assert!(registration.contains("resource_dir,client_version:"));
+    assert!(registration.contains("gitvane_core::remote_connections::consented_transport("));
+    assert!(registration.contains("resource_dir,grantee:store::DurableGrantee::Gui,"));
+    assert!(registration.contains("client_version:ProtocolText::try_from("));
 
     let resolution = resolve_gui_resource_directory(
         Err::<std::path::PathBuf, _>(std::io::Error::new(

@@ -576,3 +576,53 @@ async fn a_peer_commit_after_the_database_file_was_replaced_is_refused_while_a_n
         .expect("restored handle writes");
     assert_eq!(stored_rows(&restored_store).await, REPLACED_ROW_COUNT + 1);
 }
+
+fn sidecar_length(path: &Path) -> u64 {
+    std::fs::metadata(path).expect("wal sidecar present").len()
+}
+
+#[tokio::test]
+async fn closing_a_handle_whose_database_file_was_replaced_leaves_the_new_handle_wal_intact() {
+    let directory = scratch();
+    let app_dir = app_data_dir(directory.path());
+    let database_path = sql_database_path(&app_dir);
+    let wal_path = sidecar_path(&database_path, store::WAL_SIDECAR_SUFFIX);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let replacement = sidecar_path(&backup_path, REPLACEMENT_SUFFIX);
+    let app_store = open_app_sql_store(&app_dir).expect("app store opened");
+    app_store.upsert_repository(indexed_repository(SEED_INDEX)).await.expect("seed written");
+    drop(app_store);
+    let stale_store = open_peer_sql_store(&app_dir).expect("peer store opened");
+    stale_store.upsert_repository(indexed_repository(BUSY_INDEX)).await.expect("peer writes");
+    assert!(wal_path.exists(), "the stale handle has no wal");
+    let stale_rows = stored_rows(&stale_store).await;
+    assert!(stale_rows > REPLACED_ROW_COUNT, "stale rows {stale_rows}");
+    stale_store.backup_to(backup_path.clone()).await.expect("backup taken");
+    std::fs::copy(&backup_path, &replacement).expect("replacement staged");
+
+    std::fs::rename(&replacement, &database_path).expect("database file replaced");
+
+    let fresh_store = open_app_sql_store(&app_dir).expect("store opened on the new file");
+    fresh_store
+        .upsert_repository(indexed_repository(AFTER_RELEASE_INDEX))
+        .await
+        .expect("fresh handle writes");
+    let fresh_rows = stored_rows(&fresh_store).await;
+    assert_eq!(fresh_rows, stale_rows + 1);
+    let fresh_wal_length = sidecar_length(&wal_path);
+    assert!(fresh_wal_length > 0, "the fresh handle wrote no wal frames");
+
+    let closed = stale_store.close().await;
+    assert!(
+        matches!(
+            closed,
+            Err(Error::Store { operation: IDENTITY_OPERATION, ref detail, .. })
+                if detail.as_str() == DATABASE_REPLACED
+        ),
+        "stale close returned {closed:?}"
+    );
+    drop(stale_store);
+
+    assert_eq!(sidecar_length(&wal_path), fresh_wal_length);
+    assert_eq!(stored_rows(&fresh_store).await, fresh_rows);
+}

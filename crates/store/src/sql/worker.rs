@@ -385,7 +385,10 @@ impl WorkerState {
         let quiescence = lifecycle.quiesce_readers();
         drop(quiescence.guards);
         let flushed = match self.connection.as_mut() {
-            Some(connection) => checkpoint(connection),
+            // see NGG-2257
+            Some(connection) => {
+                self.witness.verify(&self.path).and_then(|()| checkpoint(connection))
+            }
             None => Ok(()),
         };
         self.connection = None;

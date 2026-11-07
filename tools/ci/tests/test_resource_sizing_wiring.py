@@ -367,6 +367,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
             set(cargo_lanes),
             {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit'},
         )
+        self.assertIn('  PRODUCTION_CHECK_LANE,\n', names.group(1))
         for lane in ('typecheck', 'vitest'):
             body = self.method(source, lane)
             self.assertIn('this.frontendContainer(', body)

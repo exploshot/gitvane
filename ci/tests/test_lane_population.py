@@ -451,6 +451,42 @@ class LaneWiring(unittest.TestCase):
         self.assertEqual(runners.get('gitCredentialAttributes'),
                          'this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs)')
 
+    def test_verify_fast_checks_the_shipping_feature_set_without_dev_dependencies(self):
+        manifests = {
+            constant: tomllib.loads((ROOT / path / 'Cargo.toml').read_text())
+            for constant, path in (('APP_PACKAGE', 'src-tauri'), ('CLI_PACKAGE', 'crates/cli'), ('DAEMON_PACKAGE', 'crates/daemon'))
+        }
+        checks = re.search(r"^const PRODUCTION_CHECKS = (\[.*\])$", self.text, re.MULTILINE)
+        self.assertIsNotNone(checks)
+        selected = re.findall(r"\['-p', (\w+)", checks.group(1))
+        self.assertEqual(len(selected), len(set(selected)))
+        self.assertEqual(set(selected), set(manifests))
+        unified = 0
+        for constant, manifest in manifests.items():
+            with self.subTest(package=constant):
+                self.assertIn(f"const {constant} = '{manifest['package']['name']}'", self.text)
+                features = [feature for dependency in manifest.get('dev-dependencies', {}).values()
+                            if isinstance(dependency, dict) for feature in dependency.get('features', [])]
+                unified += sum(1 for feature in features if feature.startswith('test-'))
+        self.assertGreater(unified, 0)
+        self.assertIn("['-p', APP_PACKAGE, '--features', APP_GENERATE_TYPES_FEATURE]", checks.group(1))
+        app = manifests['APP_PACKAGE']
+        generator = [binary for binary in app['bin'] if binary.get('required-features')]
+        self.assertEqual(len(generator), 1)
+        self.assertEqual(generator[0]['required-features'], ['generate-types'])
+        self.assertIn('generate-types', app['features'])
+        self.assertIn("const APP_GENERATE_TYPES_FEATURE = `${APP_PACKAGE}/generate-types`", self.text)
+        body = self.lane('productionCheck')
+        self.assertIn('PRODUCTION_CHECKS.reduce(', body)
+        self.assertIn("container.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection])", body)
+        for widening in ('--all-targets', '--tests', '--workspace', '--all-features', '--benches', '--examples'):
+            self.assertNotIn(widening, body)
+        self.assertIn('this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId)', body)
+        verify = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
+        self.assertIn('      : FAST_VERIFY_LANE_NAMES\n', verify)
+        self.assertIn('const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)', verify)
+        self.assertIn('name === PRODUCTION_CHECK_LANE ? productionCheckRunner', verify)
+
     def test_musl_clippy_lints_and_proves_the_gated_file_compiled(self):
         body = self.lane('muslClippy')
         self.assertIn("'clippy'", body)

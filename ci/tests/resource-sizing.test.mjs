@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads } from '../src/resource-sizing.ts'
-import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
 test('Rust test workers share a bounded lane budget across active shards', () => {
@@ -82,12 +82,16 @@ test('warm gate capacity fits eight Rust jobs in two lanes', () => {
   assert.deepEqual(sizeGate(capacity, 8, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 8, laneConcurrency: 1 })
   assert.throws(() => sizeGate(capacity, 5, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
+  assert.deepEqual(sizeGate(capacity, -1, -1, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+    { cargoJobs: 4, laneConcurrency: 2 })
 })
 
 test('two-lane override fits the measured eight-GiB machine and clamps for verify-fast', () => {
   const capacity = { cpu_count: 8, memory_bytes: 8 * GIB }
   assert.deepEqual(sizeGate(capacity, -1, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 2, laneConcurrency: 2 })
   assert.deepEqual(sizeGate(capacity, -1, 2, VERIFY_LANE_NAMES.slice(0, 1), CARGO_LANE_NAMES), { cargoJobs: 6, laneConcurrency: 1 })
+  assert.deepEqual(sizeGate(capacity, -1, 2, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 2, laneConcurrency: 2 })
+  assert.deepEqual(sizeGate(capacity, -1, 1, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 6, laneConcurrency: 1 })
 })
 
 test('positive overrides are bounded by available CPU memory and lane count', () => {

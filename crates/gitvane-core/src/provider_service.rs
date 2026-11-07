@@ -36,6 +36,7 @@ use crate::provider_adapter::{
 use crate::provider_commands::{
     self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
 };
+use crate::provider_restore::{ProviderRestoreGate, ProviderRestoreOutcome};
 use crate::review_drafts::ConnectedAccountIdentity;
 use crate::stack_submission::SubmissionConnection;
 
@@ -362,6 +363,7 @@ pub struct ProviderService {
     restore_lock: tokio::sync::Mutex<()>,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     review_reconciliation: Arc<ReviewReconciliationQueue>,
+    restore_gate: ProviderRestoreGate,
 }
 
 type ReviewReconciliationWork = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -462,6 +464,7 @@ impl ProviderService {
             restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
+            restore_gate: ProviderRestoreGate::default(),
         })
     }
 
@@ -519,6 +522,7 @@ impl ProviderService {
             restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
+            restore_gate: ProviderRestoreGate::default(),
         })
     }
 
@@ -548,6 +552,41 @@ impl ProviderService {
 
     pub async fn restore(&self) -> Result<ProviderAccountListing, Error> {
         self.restore_inner(None).await
+    }
+
+    pub fn begin_restore(&self) -> bool {
+        self.restore_gate.begin()
+    }
+
+    pub fn finish_restore(&self, succeeded: bool) {
+        self.restore_gate.finish(succeeded);
+    }
+
+    pub fn allow_restore_retry(&self) -> bool {
+        self.restore_gate.allow_retry()
+    }
+
+    pub async fn restore_once(&self) -> Result<ProviderRestoreOutcome, Error> {
+        let Some(claim) = self.restore_gate.claim() else {
+            return Ok(ProviderRestoreOutcome::AlreadyClaimed);
+        };
+        let restored = self.restore().await;
+        claim.settle(restored.is_ok());
+        restored.map(ProviderRestoreOutcome::Restored)
+    }
+
+    pub async fn enqueue_fact_refreshes_for_listing(
+        &self,
+        listing: &ProviderAccountListing,
+        emit: FactRefreshEmitter,
+    ) {
+        for account in &listing.accounts {
+            self.enqueue_fact_refresh_for_account(
+                account.provider_account_id.clone(),
+                Arc::clone(&emit),
+            )
+            .await;
+        }
     }
 
     pub async fn cached_accounts(&self) -> Result<ProviderAccountListing, Error> {

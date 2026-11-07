@@ -366,7 +366,7 @@ async fn timed_inbox_poll_refreshes_due_unknown_github_mergeability() {
     assert!(!transport.paths.lock().unwrap().iter().any(|path| path == "/graphql"));
 
     let (emit, mut events) = emitter();
-    let outcome = crate::pull_request_inbox_commands::poll_pull_request_inbox_with_service(
+    let outcome = gitvane_core::pull_request_inbox::poll_pull_request_inbox_refreshing_facts(
         &service,
         &sql,
         &crate::pull_request_inbox_commands::PullRequestInboxGate::default(),

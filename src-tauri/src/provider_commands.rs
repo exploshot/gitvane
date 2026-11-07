@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 use gitvane_core::pr_fact_refresh::FactRefreshEmitter;
 pub(crate) use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
@@ -24,21 +23,20 @@ const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in you
 const BROWSER_ISSUE_OPEN_FAILED: &str = "Could not open the issue in your browser";
 pub const PR_FACT_REFRESH_EVENT: &str = "pr-facts-refreshed";
 pub const PROVIDER_ACCOUNTS_RESTORED_EVENT: &str = "provider-accounts-restored";
-const RESTORE_NOT_STARTED: u8 = 0;
-const RESTORE_RUNNING: u8 = 1;
-const RESTORE_FINISHED: u8 = 2;
 
 pub struct ProviderService {
-    inner: gitvane_core::provider_service::ProviderService,
-    restore_state: AtomicU8,
+    inner: Arc<gitvane_core::provider_service::ProviderService>,
 }
 
 impl ProviderService {
     pub fn new(database: Arc<store::SqlStore>, sql: Arc<store::SqlStore>) -> Result<Self, Error> {
-        Ok(Self {
-            inner: gitvane_core::provider_service::ProviderService::new(database, sql)?,
-            restore_state: AtomicU8::new(RESTORE_NOT_STARTED),
-        })
+        Ok(Self::from_shared(Arc::new(gitvane_core::provider_service::ProviderService::new(
+            database, sql,
+        )?)))
+    }
+
+    pub fn from_shared(inner: Arc<gitvane_core::provider_service::ProviderService>) -> Self {
+        Self { inner }
     }
 
     pub fn deferred_with_credentials(
@@ -46,14 +44,13 @@ impl ProviderService {
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
-        Ok(Self {
-            inner: gitvane_core::provider_service::ProviderService::deferred_with_credentials(
+        Ok(Self::from_shared(Arc::new(
+            gitvane_core::provider_service::ProviderService::deferred_with_credentials(
                 database,
                 sql,
                 credentials,
             )?,
-            restore_state: AtomicU8::new(RESTORE_NOT_STARTED),
-        })
+        )))
     }
 
     pub fn with_credentials(
@@ -61,14 +58,13 @@ impl ProviderService {
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
-        Ok(Self {
-            inner: gitvane_core::provider_service::ProviderService::with_credentials(
+        Ok(Self::from_shared(Arc::new(
+            gitvane_core::provider_service::ProviderService::with_credentials(
                 database,
                 sql,
                 credentials,
             )?,
-            restore_state: AtomicU8::new(RESTORE_NOT_STARTED),
-        })
+        )))
     }
 
     pub fn with_stores(
@@ -77,40 +73,14 @@ impl ProviderService {
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
     ) -> Result<Self, Error> {
-        Ok(Self {
-            inner: gitvane_core::provider_service::ProviderService::with_stores(
+        Ok(Self::from_shared(Arc::new(
+            gitvane_core::provider_service::ProviderService::with_stores(
                 database,
                 sql,
                 credentials,
                 oauth_credentials,
             )?,
-            restore_state: AtomicU8::new(RESTORE_NOT_STARTED),
-        })
-    }
-
-    fn begin_restore(&self) -> bool {
-        self.restore_state
-            .compare_exchange(
-                RESTORE_NOT_STARTED,
-                RESTORE_RUNNING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
-    }
-
-    fn finish_restore(&self, succeeded: bool) {
-        let next = if succeeded { RESTORE_FINISHED } else { RESTORE_NOT_STARTED };
-        self.restore_state.store(next, Ordering::Release);
-    }
-
-    fn allow_retry(&self) {
-        let _ = self.restore_state.compare_exchange(
-            RESTORE_FINISHED,
-            RESTORE_NOT_STARTED,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        )))
     }
 }
 
@@ -118,7 +88,7 @@ impl std::ops::Deref for ProviderService {
     type Target = gitvane_core::provider_service::ProviderService;
 
     fn deref(&self) -> &Self::Target {
-        &self.inner
+        self.inner.as_ref()
     }
 }
 
@@ -127,14 +97,14 @@ impl ProviderCommandSource for ProviderService {
         &'a self,
         id: &'a str,
     ) -> ProviderFuture<'a, Arc<dyn ProviderCommandConnection>> {
-        ProviderCommandSource::connection(&self.inner, id)
+        ProviderCommandSource::connection(self.inner.as_ref(), id)
     }
 
     fn registered_account_id<'a>(
         &'a self,
         connection_id: &'a str,
     ) -> ProviderFuture<'a, store::RecordId> {
-        ProviderCommandSource::registered_account_id(&self.inner, connection_id)
+        ProviderCommandSource::registered_account_id(self.inner.as_ref(), connection_id)
     }
 
     fn cached_repository_path(
@@ -142,7 +112,7 @@ impl ProviderCommandSource for ProviderService {
         account_id: store::RecordId,
         remote_id: String,
     ) -> ProviderFuture<'_, String> {
-        ProviderCommandSource::cached_repository_path(&self.inner, account_id, remote_id)
+        ProviderCommandSource::cached_repository_path(self.inner.as_ref(), account_id, remote_id)
     }
 
     fn require_registered_account<'a>(
@@ -150,7 +120,11 @@ impl ProviderCommandSource for ProviderService {
         connection_id: &'a str,
         account_id: &'a store::RecordId,
     ) -> ProviderFuture<'a, ()> {
-        ProviderCommandSource::require_registered_account(&self.inner, connection_id, account_id)
+        ProviderCommandSource::require_registered_account(
+            self.inner.as_ref(),
+            connection_id,
+            account_id,
+        )
     }
 
     fn submit_review(
@@ -162,7 +136,7 @@ impl ProviderCommandSource for ProviderService {
         body: String,
     ) -> ProviderFuture<'_, ProviderReviewReceipt> {
         ProviderCommandSource::submit_review(
-            &self.inner,
+            self.inner.as_ref(),
             repository,
             number,
             expected_head,
@@ -212,7 +186,7 @@ async fn connect_provider_with_transport(
 #[specta::specta]
 pub fn retry_credential_store(state: State<'_, Arc<ProviderService>>) -> Result<(), IpcError> {
     gitvane_core::provider_accounts::retry_credential_store().map_err(IpcError::from)?;
-    state.allow_retry();
+    state.allow_restore_retry();
     Ok(())
 }
 
@@ -236,15 +210,12 @@ pub async fn list_provider_accounts(
         tokio::spawn(async move {
             let succeeded = match provider.restore().await {
                 Ok(accounts) => {
-                    let emit = app_fact_refresh_emitter(app.clone());
-                    for account in &accounts.accounts {
-                        provider
-                            .enqueue_fact_refresh_for_account(
-                                account.provider_account_id.clone(),
-                                Arc::clone(&emit),
-                            )
-                            .await;
-                    }
+                    provider
+                        .enqueue_fact_refreshes_for_listing(
+                            &accounts,
+                            app_fact_refresh_emitter(app.clone()),
+                        )
+                        .await;
                     let reconciliation_provider = Arc::clone(&provider);
                     provider
                         .enqueue_review_reconciliation(async move {

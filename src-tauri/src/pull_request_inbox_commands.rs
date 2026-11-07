@@ -5,7 +5,6 @@ use gitvane_core::inbox_filters::{
     list_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
     upsert_saved_pr_inbox_filter_impl,
 };
-use gitvane_core::pr_fact_refresh::FactRefreshEmitter;
 pub use gitvane_core::provider_service::{InboxAccountId, ReconnectAccount};
 pub use gitvane_core::pull_request_inbox::{
     InboxAccount, MIN_PR_INBOX_POLL_SECONDS, PR_INBOX_FALLBACK_SWEEP_SECONDS, PrInboxChangeSink,
@@ -13,10 +12,10 @@ pub use gitvane_core::pull_request_inbox::{
     sweep_pull_request_inbox_with,
 };
 use gitvane_core::pull_request_inbox::{
-    enqueue_fact_refreshes_for_connected_accounts, list_pull_request_inbox_service_scoped,
-    poll_pull_request_inbox_service, sweep_pull_request_inbox_service,
+    list_pull_request_inbox_service_scoped, poll_pull_request_inbox_refreshing_facts,
+    sweep_pull_request_inbox_refreshing_facts,
 };
-use providers::contract::time::{Clock, SystemClock};
+use providers::contract::time::SystemClock;
 use shared_errors::Error;
 use shared_types::pull_request_inbox::{
     PR_INBOX_CHANGED_EVENT, PrInboxLastUsedFilter, PrInboxListRequest, PrInboxPage,
@@ -42,18 +41,6 @@ impl PrInboxChangeSink for AppInboxChangeSink<'_> {
     }
 }
 
-pub(crate) async fn poll_pull_request_inbox_with_service<K: PrInboxChangeSink>(
-    provider: &Arc<ProviderService>,
-    store: &store::SqlStore,
-    gate: &PullRequestInboxGate,
-    sink: &K,
-    clock: &dyn Clock,
-    emit: FactRefreshEmitter,
-) -> Result<PrInboxPollOutcome, Error> {
-    let outcome = poll_pull_request_inbox_service(provider, store, gate, sink, clock).await?;
-    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
-    Ok(outcome)
-}
 #[tauri::command]
 #[specta::specta]
 pub async fn sweep_pull_request_inbox(
@@ -62,13 +49,15 @@ pub async fn sweep_pull_request_inbox(
     store: State<'_, Arc<store::SqlStore>>,
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxSyncSummary, IpcError> {
-    let summary = sweep_pull_request_inbox_service(&provider, &store, &gate, &SystemClock)
-        .await
-        .map_err(IpcError::from)?;
-    enqueue_fact_refreshes_for_connected_accounts(provider.inner(), app_fact_refresh_emitter(app))
-        .await
-        .map_err(IpcError::from)?;
-    Ok(summary)
+    sweep_pull_request_inbox_refreshing_facts(
+        &provider,
+        &store,
+        &gate,
+        &SystemClock,
+        app_fact_refresh_emitter(app),
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -79,18 +68,16 @@ pub async fn poll_pull_request_inbox(
     store: State<'_, Arc<store::SqlStore>>,
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxPollOutcome, IpcError> {
-    let emit = app_fact_refresh_emitter(app.clone());
-    let outcome = poll_pull_request_inbox_with_service(
-        provider.inner(),
+    poll_pull_request_inbox_refreshing_facts(
+        &provider,
         &store,
         &gate,
         &AppInboxChangeSink(&app),
         &SystemClock,
-        emit,
+        app_fact_refresh_emitter(app.clone()),
     )
     .await
-    .map_err(IpcError::from)?;
-    Ok(outcome)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

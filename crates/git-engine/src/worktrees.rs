@@ -17,8 +17,8 @@ use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
-    OperationConsequence, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
-    WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
+    MergeCleanupRecoveryOutcome, OperationConsequence, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
 };
 
 pub use shared_types::{StagedPathOutcome, StagedPathStatus, WorktreePruneResult};
@@ -80,6 +80,8 @@ const NOT_LOCKED: &str = "worktree is not locked";
 const NO_MATCHING_WORKTREE: &str = "no worktree matches the requested path";
 const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
+#[cfg(unix)]
+const STAGED_TREE_DEPTH_REFUSAL: &str = "staged tree reaches the maximum depth";
 const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
@@ -1985,12 +1987,8 @@ fn remove_worktree_internal(
             detail: format!("{}: {error}", staged_admin.display()),
         }
     })?;
-    remove_recorded_checkout(&record, &record_path).map_err(|error| {
-        Error::WorktreeStagedDeletionFailed {
-            staging_path: staged.clone(),
-            detail: format!("{}: {error}", staged.display()),
-        }
-    })?;
+    remove_recorded_checkout(&record, &record_path)
+        .map_err(|error| staged_deletion_failure(&staged, &error))?;
     if !remove_recorded_staging_directory(&record, &record_path)? {
         return Err(Error::WorktreeStagedDeletionFailed {
             staging_path: staging_dir,
@@ -2946,7 +2944,11 @@ fn prune_worktrees_inner(
         }
     }
 
-    let (mut recovered_staged_paths, mut unrecovered_staged_paths) = recover_staged_removals(
+    let StagedRemovalRecovery {
+        recovered: mut recovered_staged_paths,
+        unrecovered: mut unrecovered_staged_paths,
+        depth_attention,
+    } = recover_staged_removals(
         &common,
         &mut checkout_parents,
         &mut unproved_listing_parents,
@@ -3063,9 +3065,9 @@ fn prune_worktrees_inner(
     staged_path_outcomes.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(WorktreePruneResult {
         #[cfg(unix)]
-        cleanup_recovery: recovery.outcomes,
+        cleanup_recovery: recovery.outcomes.into_iter().chain(depth_attention).collect(),
         #[cfg(not(unix))]
-        cleanup_recovery: Vec::new(),
+        cleanup_recovery: depth_attention,
         pruned_registrations: pruned,
         recovered_staged_paths,
         unrecovered_staged_paths,
@@ -3078,13 +3080,18 @@ fn recover_staged_removals(
     checkout_parents: &mut HashSet<PathBuf>,
     unproved_listing_parents: &mut HashSet<PathBuf>,
     before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
-) -> Result<(Vec<String>, Vec<String>), Error> {
+) -> Result<StagedRemovalRecovery, Error> {
     let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
         Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Ok((Vec::new(), vec![path_as_string(&recovery, PRUNE_OPERATION)?])),
+        Ok(_) => {
+            return Ok(StagedRemovalRecovery {
+                unrecovered: vec![path_as_string(&recovery, PRUNE_OPERATION)?],
+                ..StagedRemovalRecovery::default()
+            });
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(StagedRemovalRecovery::default());
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     }
@@ -3092,6 +3099,7 @@ fn recover_staged_removals(
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     let mut recovered = Vec::new();
     let mut unrecovered = Vec::new();
+    let mut depth_attention = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
         let name = entry.file_name();
@@ -3118,7 +3126,10 @@ fn recover_staged_removals(
                 unproved_listing_parents.insert(parent.to_path_buf());
                 before_recovery(&record.staging)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let result = recover_staged_removal(&record, &marker, before_recovery)?;
+                let result = staged_depth_refusal_as_attention(
+                    recover_staged_removal(&record, &marker, before_recovery),
+                    &mut depth_attention,
+                )?;
                 #[cfg(unix)]
                 if result.is_none()
                     && let Some(quarantine) = &record.quarantine
@@ -3138,13 +3149,16 @@ fn recover_staged_removals(
                 recover_staged_admin(&record, &marker)?
             }
             RemovalRecordRead::Provenance(provenance) => {
-                let result = recover_provenance_removal(
-                    common,
-                    &marker,
-                    &provenance,
-                    checkout_parents,
-                    unproved_listing_parents,
-                    before_recovery,
+                let result = staged_depth_refusal_as_attention(
+                    recover_provenance_removal(
+                        common,
+                        &marker,
+                        &provenance,
+                        checkout_parents,
+                        unproved_listing_parents,
+                        before_recovery,
+                    ),
+                    &mut depth_attention,
                 )?;
                 #[cfg(unix)]
                 if result.is_none()
@@ -3171,7 +3185,14 @@ fn recover_staged_removals(
     }
     recovered.sort();
     unrecovered.sort();
-    Ok((recovered, unrecovered))
+    Ok(StagedRemovalRecovery { recovered, unrecovered, depth_attention })
+}
+
+#[derive(Default)]
+struct StagedRemovalRecovery {
+    recovered: Vec<String>,
+    unrecovered: Vec<String>,
+    depth_attention: Vec<MergeCleanupRecoveryOutcome>,
 }
 
 fn read_removal_record(path: &Path) -> RemovalRecordRead {
@@ -3570,17 +3591,59 @@ fn staging_provenance_matches(staging: &Path, marker: &Path) -> Result<bool, Err
     }
 }
 
+#[cfg(unix)]
+fn staged_tree_depth_refusal(staging_path: &Path, error: &std::io::Error) -> Option<Error> {
+    let deep_path = crate::merge_cleanup::staged_tree_depth_path(error)?;
+    Some(Error::WorktreeStagedDeletionFailed {
+        staging_path: staging_path.to_path_buf(),
+        detail: format!(
+            "{STAGED_TREE_DEPTH_REFUSAL} of {} components at {}",
+            crate::staged_directory_removal::MAX_STAGED_TREE_DEPTH,
+            deep_path.display()
+        ),
+    })
+}
+
+fn staged_deletion_failure(staging_path: &Path, error: &std::io::Error) -> Error {
+    #[cfg(unix)]
+    if let Some(refusal) = staged_tree_depth_refusal(staging_path, error) {
+        return refusal;
+    }
+    Error::WorktreeStagedDeletionFailed {
+        staging_path: staging_path.to_path_buf(),
+        detail: format!("{}: {error}", staging_path.display()),
+    }
+}
+
 fn staged_tree_io_error(staging_path: &Path, error: &std::io::Error) -> Error {
     #[cfg(unix)]
-    if crate::merge_cleanup::is_staged_tree_depth_error(error) {
-        return Error::WorktreeStagedDeletionFailed {
-            staging_path: staging_path.to_path_buf(),
-            detail: error.to_string(),
-        };
+    if let Some(refusal) = staged_tree_depth_refusal(staging_path, error) {
+        return refusal;
     }
     #[cfg(not(unix))]
     let _ = staging_path;
     worktree_err(PRUNE_OPERATION, &error.to_string())
+}
+
+fn staged_depth_refusal_as_attention(
+    result: Result<Option<String>, Error>,
+    attention: &mut Vec<MergeCleanupRecoveryOutcome>,
+) -> Result<Option<String>, Error> {
+    let error = match result {
+        Ok(recovered) => return Ok(recovered),
+        Err(error) => error,
+    };
+    let Error::WorktreeStagedDeletionFailed { staging_path, .. } = &error else {
+        return Err(error);
+    };
+    attention.push(MergeCleanupRecoveryOutcome {
+        path: path_as_string(staging_path, PRUNE_OPERATION)?,
+        status: StagedPathStatus::RequiresAttention,
+        error_code: Some(error.code().to_owned()),
+        detail: Some(error.to_string()),
+        recovery_command: Vec::new(),
+    });
+    Ok(None)
 }
 
 fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> Result<bool, Error> {

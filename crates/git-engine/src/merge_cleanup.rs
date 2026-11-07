@@ -203,12 +203,20 @@ pub(crate) fn invalid_cleanup(path: &std::path::Path, check: &'static str) -> st
 }
 
 #[cfg(unix)]
+pub(crate) fn staged_tree_depth_path(error: &std::io::Error) -> Option<&std::path::Path> {
+    match error.get_ref().and_then(|inner| inner.downcast_ref::<Error>()) {
+        Some(Error::MergeCleanupValidation { path, check })
+            if *check == cleanup_check::STAGED_TREE_DEPTH =>
+        {
+            Some(path)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(unix)]
 pub(crate) fn is_staged_tree_depth_error(error: &std::io::Error) -> bool {
-    matches!(
-        error.get_ref().and_then(|inner| inner.downcast_ref::<Error>()),
-        Some(Error::MergeCleanupValidation { check, .. })
-            if *check == cleanup_check::STAGED_TREE_DEPTH
-    )
+    staged_tree_depth_path(error).is_some()
 }
 
 #[cfg(unix)]

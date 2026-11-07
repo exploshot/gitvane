@@ -227,7 +227,15 @@ const STAGED_TREE_DEPTH_CAP: usize = 128;
 #[cfg(unix)]
 const STAGED_TREE_DEPTH_COMPONENT: &str = "d";
 #[cfg(unix)]
-const STAGED_TREE_DEPTH_CHECK_TEXT: &str = "staged tree entry stays within the maximum depth";
+const STAGED_TREE_DEPTH_DETAIL_TEXT: &str = "staged tree reaches the maximum depth";
+#[cfg(unix)]
+const MERGE_CLEANUP_WORDING: &str = "merge cleanup";
+#[cfg(unix)]
+const STAGED_DELETION_ERROR_CODE: &str = "worktree_staged_deletion_failed";
+#[cfg(unix)]
+const MINIMUM_DEPTH_ATTENTION_POPULATION: usize = 1;
+#[cfg(unix)]
+const EXPECTED_DEPTH_ATTENTION_COUNT: usize = 1;
 #[cfg(unix)]
 const TEST_QUARANTINE_RECORD_FILE: &str = "quarantine-record";
 #[cfg(unix)]
@@ -6194,12 +6202,74 @@ fn create_depth_capped_tree(root: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn assert_staged_tree_depth_refusal(error: &Error, staging: &Path) {
-    let Error::WorktreeStagedDeletionFailed { staging_path, detail } = error else {
-        panic!("expected a staged deletion refusal, got {error:?}");
-    };
-    assert!(staging_path.starts_with(staging.parent().expect("staging parent")), "{error:?}");
-    assert!(detail.contains(STAGED_TREE_DEPTH_CHECK_TEXT), "{detail}");
+fn add_stale_registration(fixture: &Fixture) -> String {
+    git_engine::add_worktree(
+        repo_path(fixture),
+        PRUNABLE_WORKTREE_NAME,
+        PRUNABLE_WORKTREE_PATH,
+        PRUNABLE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("stale registration worktree must be created");
+    let checkout = worktree_path(fixture, PRUNABLE_WORKTREE_PATH);
+    std::fs::remove_dir_all(&checkout).expect("stale registration checkout must be removable");
+    checkout.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+fn assert_depth_capped_entry_needs_attention(
+    result: &git_engine::WorktreePruneResult,
+    removal: &RecordedRemoval,
+) {
+    let attention = result
+        .cleanup_recovery
+        .iter()
+        .filter(|outcome| outcome.status == git_engine::StagedPathStatus::RequiresAttention)
+        .collect::<Vec<_>>();
+    assert!(attention.len() >= MINIMUM_DEPTH_ATTENTION_POPULATION, "{result:?}");
+    assert_eq!(attention.len(), EXPECTED_DEPTH_ATTENTION_COUNT, "{result:?}");
+    let outcome = attention[0];
+    assert_eq!(outcome.error_code.as_deref(), Some(STAGED_DELETION_ERROR_CODE));
+    let detail = outcome.detail.as_deref().expect("depth refusal must carry a detail");
+    assert!(detail.contains(STAGED_TREE_DEPTH_DETAIL_TEXT), "{detail}");
+    assert!(!detail.contains(MERGE_CLEANUP_WORDING), "{detail}");
+    assert!(
+        Path::new(&outcome.path).starts_with(removal.staging.parent().expect("staging parent")),
+        "{outcome:?}"
+    );
+    let marker = removal.marker.to_string_lossy().into_owned();
+    assert!(result.unrecovered_staged_paths.contains(&marker), "{result:?}");
+    assert!(
+        result.staged_path_outcomes.iter().any(|staged| staged.path == marker
+            && staged.status == git_engine::StagedPathStatus::RequiresAttention),
+        "{result:?}"
+    );
+    assert!(result.recovered_staged_paths.is_empty(), "{result:?}");
+}
+
+#[cfg(unix)]
+fn assert_prune_reports_depth_capped_entry_and_carries_on(
+    fixture: &Fixture,
+    removal: &RecordedRemoval,
+    deepest: &Path,
+    stale_checkout: &str,
+) {
+    let first = git_engine::prune_worktrees(repo_path(fixture))
+        .expect("a depth-capped staged checkout must not fail the whole prune");
+    assert!(first.pruned_registrations.len() >= EXPECTED_PRUNED_WORKTREE_COUNT, "{first:?}");
+    assert!(
+        first.pruned_registrations.iter().any(|pruned| pruned.path == stale_checkout),
+        "{first:?}"
+    );
+    assert_depth_capped_entry_needs_attention(&first, removal);
+    assert!(deepest.is_dir());
+    assert!(removal.marker.is_file());
+
+    let second = git_engine::prune_worktrees(repo_path(fixture))
+        .expect("a second prune must behave the same");
+    assert_depth_capped_entry_needs_attention(&second, removal);
+    assert!(deepest.is_dir());
+    assert!(removal.marker.is_file());
 }
 
 #[cfg(unix)]
@@ -6225,7 +6295,8 @@ fn remove_worktree_refuses_a_staged_tree_at_the_depth_cap_naming_the_depth() {
     let Error::WorktreeStagedDeletionFailed { staging_path, detail } = &error else {
         panic!("expected a staged deletion refusal, got {error:?}");
     };
-    assert!(detail.contains(STAGED_TREE_DEPTH_CHECK_TEXT), "{detail}");
+    assert!(detail.contains(STAGED_TREE_DEPTH_DETAIL_TEXT), "{detail}");
+    assert!(!detail.contains(MERGE_CLEANUP_WORDING), "{detail}");
     assert!(staging_path.starts_with(checkout.parent().expect("checkout parent")), "{error:?}");
     let relative = deepest.strip_prefix(&checkout).expect("tree below checkout");
     assert!(staging_path.join(relative).is_dir());
@@ -6233,25 +6304,25 @@ fn remove_worktree_refuses_a_staged_tree_at_the_depth_cap_naming_the_depth() {
 
 #[cfg(unix)]
 #[test]
-fn prune_refuses_a_recorded_staged_checkout_at_the_depth_cap() {
+fn prune_reports_a_recorded_staged_checkout_at_the_depth_cap_and_carries_on() {
     let fixture = build_fixture("recorded-removal-depth-cap");
     let removal = recorded_removal(&fixture);
     let staged = removal.staging.join(STAGED_CHECKOUT_DIRECTORY);
     std::fs::rename(&removal.checkout, &staged).expect("checkout must be staged");
     let deepest = create_depth_capped_tree(&staged);
+    let stale_checkout = add_stale_registration(&fixture);
 
-    let Err(error) = git_engine::prune_worktrees(repo_path(&fixture)) else {
-        panic!("a staged checkout at the depth cap must be refused");
-    };
-
-    assert_staged_tree_depth_refusal(&error, &removal.staging);
-    assert!(deepest.is_dir());
-    assert!(removal.marker.is_file());
+    assert_prune_reports_depth_capped_entry_and_carries_on(
+        &fixture,
+        &removal,
+        &deepest,
+        &stale_checkout,
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn prune_refuses_a_provenance_staged_checkout_at_the_depth_cap() {
+fn prune_reports_a_provenance_staged_checkout_at_the_depth_cap_and_carries_on() {
     let fixture = build_fixture("provenance-removal-depth-cap");
     let outside = tempfile::tempdir().expect("outside parent must be created");
     let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
@@ -6272,12 +6343,12 @@ fn prune_refuses_a_provenance_staged_checkout_at_the_depth_cap() {
     std::fs::rename(&removal.checkout, &staged).expect("checkout must be staged");
     std::fs::remove_dir_all(&removal.admin).expect("admin must be deleted");
     let deepest = create_depth_capped_tree(&staged);
+    let stale_checkout = add_stale_registration(&fixture);
 
-    let Err(error) = git_engine::prune_worktrees(repo_path(&fixture)) else {
-        panic!("a staged checkout at the depth cap must be refused");
-    };
-
-    assert_staged_tree_depth_refusal(&error, &removal.staging);
-    assert!(deepest.is_dir());
-    assert!(removal.marker.is_file());
+    assert_prune_reports_depth_capped_entry_and_carries_on(
+        &fixture,
+        &removal,
+        &deepest,
+        &stale_checkout,
+    );
 }

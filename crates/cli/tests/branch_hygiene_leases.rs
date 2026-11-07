@@ -3,7 +3,7 @@
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::{LeaseClock, LeaseError, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::reply::EXIT_UNAVAILABLE;
+use gitvane_cli::reply::{EXIT_BUSY, EXIT_UNAVAILABLE};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
@@ -51,6 +51,8 @@ const LEASE_RELEASE_POLL: Duration = Duration::from_millis(10);
 const GUI_PROCESS_TEXT: &str = "GitVane GUI process";
 const NOT_PRIVATE_TEXT: &str = "not private";
 const IN_USE_SKIP: &str = "inUse";
+const BUSY_SKIP: &str = "busy";
+const PAIR_BRANCHES: [&str; 2] = [BRANCHES[0], BRANCHES[1]];
 const FRESH_GRACE_OFF: &str = "0s";
 const DAEMON_SOCKET_NAME: &str = "gitvane.sock";
 const RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
@@ -81,9 +83,13 @@ struct Landed {
 }
 
 fn landed() -> Landed {
+    landed_branches(&BRANCHES)
+}
+
+fn landed_branches(branches: &[&str]) -> Landed {
     let fixture = common::repository();
     let mut worktrees = Vec::new();
-    for name in BRANCHES {
+    for name in branches {
         create_contained_branch(&fixture, name);
         let path = fixture.temp.path().join(name);
         let (exit, reply) =
@@ -92,7 +98,7 @@ fn landed() -> Landed {
         worktrees.push(path);
     }
     assert!(worktrees.len() >= MINIMUM_BRANCH_POPULATION);
-    assert_eq!(worktrees.len(), BRANCHES.len());
+    assert_eq!(worktrees.len(), branches.len());
     Landed { fixture, worktrees }
 }
 
@@ -364,6 +370,68 @@ fn dead_daemon_owner_fails_closed_without_removing_anything() {
     assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
     assert_all_present(&landed.worktrees);
     assert_no_branches_cleaned(&landed);
+}
+
+#[test]
+fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed() {
+    let landed = landed_branches(&PAIR_BRANCHES);
+    let data_dir = directory(landed.fixture.temp.path(), "busy-gui-data", PRIVATE_MODE);
+    let runtime_base = directory(landed.fixture.temp.path(), "busy-runtime-base", PRIVATE_MODE);
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&landed.fixture.path).unwrap(),
+            &landed.fixture.path,
+            GrantSource::HostConfiguration,
+        )
+        .unwrap();
+    let leased_index = 0;
+    let idle_index = 1;
+    let leased_path = landed.worktrees[leased_index].canonicalize().unwrap();
+    let durable = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&leased_path).unwrap()),
+        OWNER,
+        TASK,
+    )
+    .unwrap();
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &runtime_base, None));
+
+    let counts = &reply["result"]["counts"];
+    let skipped = reply["result"]["skipped"].as_array().unwrap();
+    let removed = removed_branches(&reply);
+    let evaluated = removed.len() + skipped.len();
+    assert!(evaluated >= MINIMUM_BRANCH_POPULATION, "{reply}");
+    assert_eq!(evaluated, PAIR_BRANCHES.len(), "{reply}");
+    assert_eq!(removed, [PAIR_BRANCHES[idle_index]], "{reply}");
+    assert_eq!(skipped.len(), 1, "{reply}");
+    assert_eq!(skipped[0]["branchName"], PAIR_BRANCHES[leased_index], "{reply}");
+    assert_eq!(skipped[0]["skipReason"], BUSY_SKIP, "{reply}");
+    let reported = Path::new(skipped[0]["worktreePath"].as_str().unwrap());
+    assert_eq!(reported.canonicalize().unwrap(), leased_path, "{reply}");
+    assert_eq!(counts["removed"], 1, "{reply}");
+    assert_eq!(counts["skipped"], 1, "{reply}");
+    assert_eq!(counts["failed"], 0, "{reply}");
+    assert!(reply["result"]["failures"].as_array().unwrap().is_empty(), "{reply}");
+    assert_eq!(exit, i32::from(EXIT_BUSY), "{reply}");
+    assert!(landed.worktrees[leased_index].exists());
+    assert!(
+        landed
+            .fixture
+            .repo
+            .find_branch(PAIR_BRANCHES[leased_index], git2::BranchType::Local)
+            .is_ok()
+    );
+    assert!(!landed.worktrees[idle_index].exists());
+    assert!(
+        landed
+            .fixture
+            .repo
+            .find_branch(PAIR_BRANCHES[idle_index], git2::BranchType::Local)
+            .is_err()
+    );
+    durable.release().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

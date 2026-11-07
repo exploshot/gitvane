@@ -374,19 +374,57 @@ impl MutationAdmission for LeaseMutationAdmission {
             worktree.branch_name.as_deref() == Some(candidate.branch_name.as_str())
         });
         let Some(worktree) = matching.next() else {
-            return self.acquire(admission);
+            return self.acquire_ref_only_cleanup(admission);
         };
         if matching.next().is_some() {
-            return self.acquire(admission);
+            return self.acquire_ref_only_cleanup(admission);
         }
         let path = Path::new(&worktree.path);
         match std::fs::symlink_metadata(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return self.acquire(admission);
+                return self.acquire_ref_only_cleanup(admission);
             }
             Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
             Ok(_) => {}
         }
+        let started = Instant::now();
+        loop {
+            match self.acquire_worktree_cleanup(Arc::clone(&admission), path) {
+                Err(Error::RepositoryLeaseBusy) if started.elapsed() < MUTATION_LEASE_WAIT => {
+                    std::thread::sleep(MUTATION_LEASE_RETRY);
+                }
+                outcome => return outcome,
+            }
+        }
+    }
+
+    fn acquire(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.acquire_repository(admission)
+    }
+}
+impl LeaseMutationAdmission {
+    fn acquire_ref_only_cleanup(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.acquire_repository(admission).map_err(|error| match error {
+            Error::WorktreeOccupiedByAgent { owner, task_id, .. }
+                if owner == RUNTIME_LEASE_OWNER && task_id == RUNTIME_LEASE_TASK =>
+            {
+                Error::RepositoryLeaseBusy
+            }
+            other => other,
+        })
+    }
+
+    fn acquire_worktree_cleanup(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        path: &Path,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
         let lock: File = open(
             path,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
@@ -436,22 +474,29 @@ impl MutationAdmission for LeaseMutationAdmission {
             })
             .transpose()?
             .flatten();
-        if let Some(record) = record.into_iter().chain(run_record).find(|record| {
-            record.worktree_path() == path
-                || (record.holder().owner() == RUNTIME_LEASE_OWNER
-                    && record.holder().task_id() == RUNTIME_LEASE_TASK)
-        }) {
+        let canonical =
+            std::fs::canonicalize(path).map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let records: Vec<_> = record.into_iter().chain(run_record).collect();
+        if let Some(record) =
+            records.iter().find(|record| record.worktree_path() == canonical.as_path())
+        {
             return Err(Error::WorktreeOccupiedByAgent {
                 worktree_path: record.worktree_path().display().to_string(),
                 owner: record.holder().owner().to_owned(),
                 task_id: record.holder().task_id().to_owned(),
             });
         }
+        if records.iter().any(|record| {
+            record.holder().owner() == RUNTIME_LEASE_OWNER
+                && record.holder().task_id() == RUNTIME_LEASE_TASK
+        }) {
+            return Err(Error::RepositoryLeaseBusy);
+        }
         self.scope.validate_repository_admission(&admission)?;
         Ok(Box::new(CleanupMutationGuard { admission, reservation, lock, barrier }))
     }
 
-    fn acquire(
+    fn acquire_repository(
         &self,
         admission: Arc<RepositoryAdmission>,
     ) -> Result<Box<dyn MutationGuard>, Error> {

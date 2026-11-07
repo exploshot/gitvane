@@ -63,6 +63,9 @@ const CLEANUP_EMPTY: &str = "No branches to clean up\n";
 const CLEANUP_LOGICAL_BYTES: &str = "logical bytes estimated";
 const CLEANUP_MEASUREMENT_FAILED: &str = "Worktree measurement failed";
 const CLEANUP_REPORT_UNAVAILABLE: &str = "Post-cleanup report unavailable";
+const CLEANUP_SUMMARY_REMOVED: &str = "Removed";
+const CLEANUP_SUMMARY_SKIPPED: &str = "skipped";
+const CLEANUP_SUMMARY_FAILED: &str = "failed";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -97,6 +100,18 @@ struct CleanupSkip {
     skip_reason: workspace_runtime::branch_hygiene::BranchCleanupSkipReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     ignored_paths: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocker: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanupCounts {
+    removed: usize,
+    skipped: usize,
+    failed: usize,
 }
 
 #[derive(Serialize)]
@@ -114,6 +129,7 @@ struct CleanupFailure {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HygieneCleanupResult {
+    counts: CleanupCounts,
     removed: Vec<CleanupChange>,
     skipped: Vec<CleanupSkip>,
     planned: Vec<CleanupChange>,
@@ -134,11 +150,14 @@ impl HygieneCleanupResult {
         actions: Vec<BranchCleanupAction>,
         cleanup_recovery: Vec<shared_types::MergeCleanupRecoveryOutcome>,
         failures: Vec<CleanupFailure>,
+        busy: Vec<CleanupSkip>,
+        leased_worktrees: &std::collections::HashMap<String, String>,
         worktree_bytes: &std::collections::HashMap<String, u64>,
     ) -> Self {
         let mut result = Self {
+            counts: CleanupCounts { removed: 0, skipped: 0, failed: 0 },
             removed: Vec::new(),
-            skipped: Vec::new(),
+            skipped: busy,
             planned: Vec::new(),
             failures,
             measurement_errors: std::collections::HashMap::new(),
@@ -155,12 +174,20 @@ impl HygieneCleanupResult {
                         ) => Some(paths.clone()),
                         _ => None,
                     };
+                    let worktree_path = match &reason {
+                        workspace_runtime::branch_hygiene::BranchCleanupSkipReason::InUse => {
+                            leased_worktrees.get(&branch_name).cloned()
+                        }
+                        _ => None,
+                    };
                     result.skipped.push(CleanupSkip {
                         branch_name,
                         code: reason.code(),
                         reason: reason.to_string(),
                         skip_reason: reason,
                         ignored_paths,
+                        worktree_path,
+                        blocker: None,
                     })
                 }
                 BranchCleanupAction::WouldRemoveWorktree { worktree_path } => result
@@ -180,6 +207,15 @@ impl HygieneCleanupResult {
                 }
             }
         }
+        result.counts = CleanupCounts {
+            removed: result
+                .removed
+                .iter()
+                .filter(|change| matches!(change, CleanupChange::Branch { .. }))
+                .count(),
+            skipped: result.skipped.len(),
+            failed: result.failures.len(),
+        };
         result
     }
 
@@ -192,8 +228,15 @@ impl HygieneCleanupResult {
             lines.push(change.line(CLEANUP_PLANNED));
         }
         for skip in &self.skipped {
+            let location = skip.worktree_path.as_ref().map_or_else(String::new, |path| {
+                format!(" ({CLEANUP_WORKTREE} {})", views::sanitize(path))
+            });
+            let blocker = skip
+                .blocker
+                .as_ref()
+                .map_or_else(String::new, |cause| format!(": {}", views::sanitize(cause)));
             lines.push(format!(
-                "{CLEANUP_SKIPPED_BRANCH} {}: {CLEANUP_SKIPPED}: {}",
+                "{CLEANUP_SKIPPED_BRANCH} {}: {CLEANUP_SKIPPED}: {}{location}{blocker}",
                 views::sanitize(&skip.branch_name),
                 views::sanitize(&skip.reason)
             ));
@@ -238,6 +281,10 @@ impl HygieneCleanupResult {
         let mut text = if lines.is_empty() {
             CLEANUP_EMPTY.to_owned()
         } else {
+            lines.push(format!(
+                "{CLEANUP_SUMMARY_REMOVED} {}, {CLEANUP_SUMMARY_SKIPPED} {}, {CLEANUP_SUMMARY_FAILED} {}",
+                self.counts.removed, self.counts.skipped, self.counts.failed
+            ));
             format!("{}\n", lines.join("\n"))
         };
         text.push_str(&views::merge_cleanup_recovery(&self.cleanup_recovery));
@@ -582,7 +629,7 @@ async fn cleanup_branches(
             stale_after_days,
             include_ignored,
             fresh_grace,
-            leased_paths,
+            leased_paths: leased_paths.clone(),
             dry_run,
         })
         .await?;
@@ -602,19 +649,51 @@ async fn cleanup_branches(
         },
     )
     .await;
-    let branches = if run.failures.is_empty() {
+    let leased_worktrees = preparation
+        .report
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .worktrees
+                .iter()
+                .find(|worktree| leased_paths.contains(&worktree.path))
+                .map(|worktree| (entry.branch_name.clone(), worktree.path.clone()))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let (busy_failures, run_failures): (Vec<_>, Vec<_>) = run
+        .failures
+        .into_iter()
+        .partition(|failed| failed.error.class() == shared_errors::ErrorClass::Busy);
+    let mut first_busy = None;
+    let mut busy = Vec::new();
+    for failed in busy_failures {
+        busy.push(CleanupSkip {
+            branch_name: failed.branch_name,
+            code: workspace_runtime::branch_hygiene::BranchCleanupSkipReason::Busy.code(),
+            reason: workspace_runtime::branch_hygiene::BranchCleanupSkipReason::Busy.to_string(),
+            skip_reason: workspace_runtime::branch_hygiene::BranchCleanupSkipReason::Busy,
+            ignored_paths: None,
+            worktree_path: failed.worktree_path,
+            blocker: Some(failed.error.message()),
+        });
+        if first_busy.is_none() {
+            first_busy = Some(failed.error);
+        }
+    }
+    let branches = if run_failures.is_empty() {
         None
     } else {
         Some(target.read(ReadOperation::Branches {}).await)
     };
-    let worktrees = if run.failures.is_empty() {
+    let worktrees = if run_failures.is_empty() {
         None
     } else {
         Some(target.read(ReadOperation::Worktrees {}).await)
     };
     let mut first_error = None;
     let mut failures = Vec::new();
-    for failed in run.failures {
+    for failed in run_failures {
         let mut state_errors = Vec::new();
         let branch_present = match &branches {
             Some(Ok(ReadResult::Branches(branches))) => Some(branches.iter().any(|branch| {
@@ -690,6 +769,8 @@ async fn cleanup_branches(
         run.actions,
         run.cleanup_recovery,
         failures,
+        busy,
+        &leased_worktrees,
         &run.worktree_logical_bytes,
     );
     result.measurement_errors = preparation.measurement_errors;
@@ -700,7 +781,7 @@ async fn cleanup_branches(
     } else {
         output
     };
-    match (first_error, report_error) {
+    match (first_error.or(first_busy), report_error) {
         (None, None) => Ok(output),
         (Some(error), None) => Ok(output.with_partial_failure(Failure::PartialActions {
             source: Box::new(error),

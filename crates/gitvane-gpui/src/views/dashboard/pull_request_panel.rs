@@ -8,13 +8,10 @@ use shared_errors::Result;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::copy;
-use crate::messages::{MessageCentre, deliver_from_task};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable};
 use crate::organisms::{CardActionHandler, PullRequestCardHandlers, pull_request_card};
 use crate::pull_requests::{PullRequestRuntime, now_seconds};
-
-const FACT_REFRESH_SYNC_FAILED: &str = "sync-failed";
-const FACT_REFRESH_TARGET_LISTING_FAILED: &str = "target-listing-failed";
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
@@ -120,20 +117,19 @@ impl PullRequestPanel {
                 return;
             }
             PrFactRefreshOutcome::SyncFailed { error_code } => {
-                (FACT_REFRESH_SYNC_FAILED, error_code, copy::PR_SYNC_FAILED)
+                (MessageKind::SyncFailed, error_code, copy::PR_SYNC_FAILED)
             }
             PrFactRefreshOutcome::TargetListingFailed => {
-                (FACT_REFRESH_TARGET_LISTING_FAILED, None, copy::PR_TARGET_LISTING_FAILED)
+                (MessageKind::TargetListingFailed, None, copy::PR_TARGET_LISTING_FAILED)
             }
         };
         let detail = match &code {
             Some(code) => format!("{account}: {code}"),
             None => account.clone(),
         };
-        let key = format!("{:?}", (&account, kind, &code));
-        self.messages.update(cx, |messages, cx| {
-            messages.push_keyed(&account, key, summary, Some(detail), cx)
-        });
+        let key = MessageKey { group: account, kind, code };
+        self.messages
+            .update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
     }
 
     fn reload(&mut self, sweep_when_needed: bool, cx: &mut Context<Self>) {

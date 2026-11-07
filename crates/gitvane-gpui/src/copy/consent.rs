@@ -14,3 +14,4 @@ pub const CONSENT_PREPARE_FAILED: &str = "Could not prepare the deployment previ
 pub const CONSENT_APPROVE_FAILED: &str = "Could not record the deployment approval";
 pub const CONSENT_DECLINE_FAILED: &str = "Could not decline the deployment";
 pub const CONSENT_CLEANUP_FAILED: &str = "A remote session did not shut down cleanly";
+pub const REMOTE_RESOURCES_UNAVAILABLE: &str = "Remote deployment resources are unavailable";

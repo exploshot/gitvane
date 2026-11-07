@@ -3,7 +3,7 @@ use crate::{GlobalArgs, data_dir, live_client};
 use clap::{Args, Subcommand};
 use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
 use gitvane_core::remote_connections::{
-    HeadlessRemoteConnection, ReleaseTransportInputs, RemoteWorkerFailure,
+    HeadlessRemoteConnection, ReleaseTransportError, ReleaseTransportInputs, RemoteWorkerFailure,
 };
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use serde::{Deserialize, Serialize};
@@ -367,7 +367,8 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
         rejected_artifacts,
         resource_dir: args.resource_dir,
         grantee: store::DurableGrantee::Cli,
-    })?;
+    })
+    .map_err(release_transport_failure)?;
     remote_connections::connect_headless_staged(&transport.config, intent)
         .await
         .map_err(connect_failure)
@@ -380,6 +381,13 @@ fn primary_endpoint(connection: &HeadlessRemoteConnection) -> Result<String, Fai
         .first()
         .map(|repository| repository.endpoint().to_owned())
         .ok_or_else(|| Error::RemoteTransport { reason: NO_CONNECTED_REPOSITORY }.into())
+}
+
+pub fn release_transport_failure(error: ReleaseTransportError) -> Failure {
+    match error {
+        ReleaseTransportError::KnownHosts(error) => directory_failure(error),
+        ReleaseTransportError::ClientVersion(error) => Failure::from(error),
+    }
 }
 
 pub fn connect_failure(error: shared_errors::RemoteConnectError) -> Failure {
@@ -412,10 +420,11 @@ pub(crate) fn settle_remote<T>(
 async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
     match command {
         ConsentCommand::Prepare { host, artifact_dir, resource_dir } => {
+            let known_hosts = known_hosts()?;
             let service = consent_service(Some(artifact_dir), resource_dir)?;
             let target = consent_target(host)?;
             let request = service
-                .preview(target.clone(), remote_connections::discover_ssh_binary()?, known_hosts()?)
+                .preview(target.clone(), remote_connections::discover_ssh_binary()?, known_hosts)
                 .await
                 .map_err(consent_failure)?;
             let preview = ConsentPreview { target, request };
@@ -521,7 +530,7 @@ fn hosts_text(hosts: &SshConfigHosts) -> String {
     text
 }
 
-fn directory_failure(error: SshDirectoryError) -> Failure {
+pub fn directory_failure(error: SshDirectoryError) -> Failure {
     let class = match error {
         SshDirectoryError::InvalidRequest { .. } => ErrorClass::InvalidInput,
         SshDirectoryError::DirectoryMissing => ErrorClass::NotFound,

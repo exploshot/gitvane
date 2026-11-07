@@ -2,7 +2,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_gpui::copy::WINDOW_TITLE;
+use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
@@ -103,6 +103,12 @@ fn main() {
         };
         let opened = cx.open_window(options, |_, cx| {
             let messages = cx.new(|_| MessageCentre::new());
+            if let Some(failure) = remote.resource_dir_failure() {
+                let detail = failure.to_owned();
+                messages.update(cx, |messages, cx| {
+                    messages.push(REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx)
+                });
+            }
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
             let dashboard = cx.new(|cx| {

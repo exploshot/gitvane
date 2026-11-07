@@ -20,13 +20,25 @@ pub fn deliver_from_task(
     messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageKind {
+    SyncFailed,
+    TargetListingFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageKey {
+    pub group: String,
+    pub kind: MessageKind,
+    pub code: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub id: u64,
     pub summary: SharedString,
     pub detail: Option<SharedString>,
-    pub key: Option<SharedString>,
-    pub group: Option<SharedString>,
+    pub key: Option<MessageKey>,
 }
 
 pub struct MessageCentre {
@@ -55,28 +67,27 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let id = self.insert(summary.into(), detail, None, None);
+        let id = self.insert(summary.into(), detail, None);
         self.toast = Some(id);
         cx.notify();
     }
 
     pub fn push_keyed(
         &mut self,
-        group: &str,
-        key: String,
+        key: MessageKey,
         summary: impl Into<SharedString>,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.entries.iter().any(|message| message.key.as_deref() == Some(key.as_str())) {
+        if self.entries.iter().any(|message| message.key.as_ref() == Some(&key)) {
             return;
         }
-        self.insert(summary.into(), detail, Some(key.into()), Some(group.to_owned().into()));
+        self.insert(summary.into(), detail, Some(key));
         cx.notify();
     }
 
     pub fn dismiss_group(&mut self, group: &str, cx: &mut Context<Self>) {
-        self.entries.retain(|message| message.group.as_deref() != Some(group));
+        self.entries.retain(|message| message.key.as_ref().is_none_or(|key| key.group != group));
         cx.notify();
     }
 
@@ -84,18 +95,11 @@ impl MessageCentre {
         &mut self,
         summary: SharedString,
         detail: Option<String>,
-        key: Option<SharedString>,
-        group: Option<SharedString>,
+        key: Option<MessageKey>,
     ) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.entries.push(Message {
-            id,
-            summary,
-            detail: detail.map(SharedString::from),
-            key,
-            group,
-        });
+        self.entries.push(Message { id, summary, detail: detail.map(SharedString::from), key });
         id
     }
 

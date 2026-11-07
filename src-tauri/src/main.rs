@@ -267,31 +267,27 @@ fn register_remote_transport(
         }
     };
     #[cfg(debug_assertions)]
-    let daemon_artifact_base = Some(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let (daemon_artifact_base, daemon_catalog) = {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .ok_or(shared_errors::Error::Validation {
                 reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
             })?
-            .join(DAEMON_ARTIFACT_DEV_SUBDIR),
-    );
-    #[cfg(not(debug_assertions))]
-    let daemon_artifact_base = resource_dir
-        .as_deref()
-        .map(gitvane_core::remote_connections::packaged_daemon_artifact_base);
-    #[cfg(debug_assertions)]
-    let daemon_artifact_targets = &providers_remote::DAEMON_ARTIFACT_TARGETS;
-    #[cfg(not(debug_assertions))]
-    let daemon_artifact_targets =
-        gitvane_core::remote_connections::PACKAGED_DAEMON_ARTIFACT_TARGETS;
-    let daemon_catalog = match daemon_artifact_base.as_deref() {
-        Some(base) => providers_remote::load_daemon_artifact_catalog_for_targets(
-            base,
+            .join(DAEMON_ARTIFACT_DEV_SUBDIR);
+        let catalog = providers_remote::load_daemon_artifact_catalog_for_targets(
+            &base,
             env!("CARGO_PKG_VERSION"),
-            daemon_artifact_targets,
-        ),
-        None => providers_remote::DaemonArtifactCatalog::default(),
+            &providers_remote::DAEMON_ARTIFACT_TARGETS,
+        );
+        (Some(base), catalog)
     };
+    #[cfg(not(debug_assertions))]
+    let (daemon_artifact_base, daemon_catalog) = (
+        resource_dir
+            .as_deref()
+            .map(gitvane_core::remote_connections::packaged_daemon_artifact_base),
+        gitvane_core::remote_connections::load_packaged_daemon_catalog(resource_dir.as_deref()),
+    );
     let providers_remote::DaemonArtifactCatalog {
         artifacts: daemon_artifacts,
         rejected: rejected_daemon_artifacts,

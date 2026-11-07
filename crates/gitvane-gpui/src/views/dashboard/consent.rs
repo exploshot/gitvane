@@ -34,9 +34,25 @@ impl ConsentDialog {
         path: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let preparing = remote.prepare(path.clone());
         let failure_messages = messages.clone();
         let releasing = Arc::clone(&remote);
+        let released_path = path.clone();
+        let preparation = remote.prepare(path.clone());
+        let (ticket, preparing) = match preparation {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                messages.update(cx, |messages, cx| {
+                    messages.push(copy::CONSENT_PREPARE_FAILED, Some(error.to_string()), cx);
+                });
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    if let Some(dialog) = this.upgrade() {
+                        dialog.update(cx, |_, cx| cx.emit(ConsentOutcome::Closed));
+                    }
+                })
+                .detach();
+                return Self { remote, messages, path, request: None, deciding: false };
+            }
+        };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match preparing.await {
             Ok(request) => match this.upgrade() {
                 Some(dialog) => dialog.update(cx, |dialog, cx| {
@@ -44,7 +60,9 @@ impl ConsentDialog {
                     cx.notify();
                 }),
                 None => {
-                    if let Err(error) = releasing.decline(request).await {
+                    if let Err(error) =
+                        releasing.release_abandoned(&released_path, ticket, request).await
+                    {
                         deliver_from_task(
                             &failure_messages,
                             copy::CONSENT_DECLINE_FAILED,

@@ -4798,6 +4798,19 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
         }),
         "{CONSENTED_TRANSPORT_INPUTS_TYPE} must set {REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD}"
     );
+    let known_hosts_value = inputs[0]
+        .fields
+        .iter()
+        .find(|field| {
+            matches!(&field.member, syn::Member::Named(name) if name == REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD)
+        })
+        .map(|field| &field.expr)
+        .unwrap_or_else(|| panic!("{REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} field is missing"));
+    assert_eq!(
+        trust_anchor_source(known_hosts_value).as_deref(),
+        Some(REMOTE_TRUST_ANCHOR_FUNCTION),
+        "{REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} must take the result of {REMOTE_TRUST_ANCHOR_FUNCTION}"
+    );
 
     let wiring = core_functions
         .get(CONSENTED_TRANSPORT_FUNCTION)
@@ -4818,6 +4831,19 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
             "{REMOTE_TRANSPORT_CONFIG_TYPE} in {CONSENTED_TRANSPORT_FUNCTION} must wire {field} \
              for {CONNECT_COMMAND}"
         );
+    }
+}
+
+fn trust_anchor_source(expression: &syn::Expr) -> Option<String> {
+    match expression {
+        syn::Expr::Try(inner) => trust_anchor_source(&inner.expr),
+        syn::Expr::MethodCall(call) => trust_anchor_source(&call.receiver),
+        syn::Expr::Paren(inner) => trust_anchor_source(&inner.expr),
+        syn::Expr::Call(call) => match call.func.as_ref() {
+            syn::Expr::Path(path) => path.path.segments.last().map(|s| s.ident.to_string()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

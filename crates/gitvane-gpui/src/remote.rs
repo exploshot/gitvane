@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
@@ -17,9 +19,9 @@ use workspace_runtime::dashboard_source::RemoteSessionsProvider;
 
 use crate::runtime::{RuntimeFuture, run_on};
 
+const PREPARE_TICKETS_UNAVAILABLE: &str = "consent prepare tickets unavailable";
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(150);
 const SHUTDOWN_TIMED_OUT: &str = "remote session shutdown exceeded its budget";
-const REMOTE_RESOURCE_DIR_UNAVAILABLE: &str = "remote resource directory unavailable";
 
 fn preview_failure(failure: ConsentPreviewFailure) -> Error {
     match failure {
@@ -30,20 +32,23 @@ fn preview_failure(failure: ConsentPreviewFailure) -> Error {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrepareTicket(u64);
+
 pub struct RemoteRuntime {
     handle: Handle,
+    next_ticket: AtomicU64,
+    latest_tickets: Arc<Mutex<HashMap<String, PrepareTicket>>>,
     consent: Arc<DeploymentConsentService>,
     reopener: Arc<SessionRemoteReopener>,
+    resource_dir_failure: Option<String>,
 }
 
 impl RemoteRuntime {
     pub fn build(handle: Handle, database: Arc<store::SqlStore>) -> Result<Self> {
-        let resource_dir = match discover_daemon_resource_directory() {
-            Ok(directory) => directory,
-            Err(error) => {
-                eprintln!("{REMOTE_RESOURCE_DIR_UNAVAILABLE}: {error}");
-                None
-            }
+        let (resource_dir, resource_dir_failure) = match discover_daemon_resource_directory() {
+            Ok(directory) => (directory, None),
+            Err(error) => (None, Some(error.to_string())),
         };
         let catalog = load_packaged_daemon_catalog(resource_dir.as_deref());
         let transport = consented_release_transport(ReleaseTransportInputs {
@@ -54,7 +59,18 @@ impl RemoteRuntime {
             grantee: store::DurableGrantee::Gui,
         })?;
         let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));
-        Ok(Self { handle, consent: transport.consent, reopener })
+        Ok(Self {
+            handle,
+            next_ticket: AtomicU64::new(0),
+            latest_tickets: Arc::new(Mutex::new(HashMap::new())),
+            consent: transport.consent,
+            reopener,
+            resource_dir_failure,
+        })
+    }
+
+    pub fn resource_dir_failure(&self) -> Option<&str> {
+        self.resource_dir_failure.as_deref()
     }
 
     pub fn reopener(&self) -> Arc<dyn RemoteReopener> {
@@ -66,13 +82,46 @@ impl RemoteRuntime {
         Arc::new(move || reopener.sessions())
     }
 
-    pub fn prepare(&self, path: String) -> RuntimeFuture<RemoteDeploymentConsentRequest> {
+    pub fn prepare(
+        &self,
+        path: String,
+    ) -> Result<(PrepareTicket, RuntimeFuture<RemoteDeploymentConsentRequest>)> {
+        let ticket = PrepareTicket(self.next_ticket.fetch_add(1, Ordering::AcqRel));
+        self.latest_tickets
+            .lock()
+            .map_err(|_| Error::Ipc { detail: PREPARE_TICKETS_UNAVAILABLE.to_owned() })?
+            .insert(path.clone(), ticket);
         let consent = Arc::clone(&self.consent);
-        run_on(&self.handle, async move {
+        let preparing = run_on(&self.handle, async move {
             let target = consent_target_for_recent(&path)
                 .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
             let environment = ConsentEnvironment::discover()?;
             consent.prepare(target, &environment).await.map_err(preview_failure)
+        });
+        Ok((ticket, preparing))
+    }
+
+    pub fn release_abandoned(
+        &self,
+        path: &str,
+        ticket: PrepareTicket,
+        request: RemoteDeploymentConsentRequest,
+    ) -> RuntimeFuture<()> {
+        let consent = Arc::clone(&self.consent);
+        let latest_tickets = Arc::clone(&self.latest_tickets);
+        let path = path.to_owned();
+        run_on(&self.handle, async move {
+            let owns_preview = {
+                let mut tickets = latest_tickets
+                    .lock()
+                    .map_err(|_| Error::Ipc { detail: PREPARE_TICKETS_UNAVAILABLE.to_owned() })?;
+                let owns = tickets.get(&path) == Some(&ticket);
+                if owns {
+                    tickets.remove(&path);
+                }
+                owns
+            };
+            if owns_preview { consent.decline(&request).map(|_| ()) } else { Ok(()) }
         })
     }
 

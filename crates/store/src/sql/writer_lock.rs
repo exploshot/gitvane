@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use shared_errors::Result;
 
+use crate::sql::database_identity::DatabaseWitness;
 use crate::sql::open::sidecar_path;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 
@@ -97,6 +98,16 @@ pub(crate) fn acquire_writer_lock_until(
         rustix::fs::FlockOperation::NonBlockingLockExclusive,
         deadline,
     )
+}
+
+pub(crate) fn acquire_verified_writer_lock_until(
+    database_path: &Path,
+    deadline: Instant,
+    witness: &DatabaseWitness,
+) -> Result<ProfileLock> {
+    let lock = acquire_writer_lock_until(database_path, deadline)?;
+    witness.verify(database_path)?;
+    Ok(lock)
 }
 
 #[cfg(unix)]

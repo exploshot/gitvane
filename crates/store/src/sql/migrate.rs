@@ -6,6 +6,7 @@ use diesel::prelude::*;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use shared_errors::{Error, Result};
 
+use crate::sql::database_identity::DatabaseWitness;
 use crate::sql::error::{sql_boxed_err, sql_err, sql_failure};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::review_analysis::{
@@ -14,7 +15,7 @@ use crate::sql::repositories::review_analysis::{
 };
 use crate::sql::sqlite_catalog::sqlite_master;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
-use crate::sql::writer_lock::{acquire_writer_lock_until, writer_lock_deadline};
+use crate::sql::writer_lock::{acquire_verified_writer_lock_until, writer_lock_deadline};
 
 pub const DIESEL_MIGRATION_TABLE: &str = "__diesel_schema_migrations";
 pub const SQLITE_INTERNAL_TABLE_PATTERN: &str = "sqlite_%";
@@ -43,9 +44,14 @@ diesel::table! {
 pub(crate) fn apply_migrations_under_writer_lock(
     connection: &mut SqliteConnection,
     database_path: &Path,
+    witness: &DatabaseWitness,
 ) -> Result<()> {
     let writer = if open_work_pending(connection)? {
-        Some(acquire_writer_lock_until(database_path, writer_lock_deadline(Instant::now()))?)
+        Some(acquire_verified_writer_lock_until(
+            database_path,
+            writer_lock_deadline(Instant::now()),
+            witness,
+        )?)
     } else {
         None
     };
@@ -133,6 +139,7 @@ fn peer_schema_counts(connection: &mut SqliteConnection) -> Result<(u32, u32)> {
 pub(crate) fn apply_peer_migrations(
     connection: &mut SqliteConnection,
     database_path: &Path,
+    witness: &DatabaseWitness,
 ) -> Result<()> {
     if migration_table_present(connection)? {
         let (applied, embedded) = peer_schema_counts(connection)?;
@@ -140,7 +147,7 @@ pub(crate) fn apply_peer_migrations(
             return ProviderAccountRepository::verify_host_conformance(connection);
         }
     }
-    apply_migrations_under_writer_lock(connection, database_path)
+    apply_migrations_under_writer_lock(connection, database_path, witness)
 }
 
 pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()> {

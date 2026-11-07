@@ -11,7 +11,7 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{
-    LocalDirectoryPath, MIGRATIONS, PEER_PRESENCE_LOCK_SUFFIX, RepositoryRecord,
+    DATABASE_REPLACED, LocalDirectoryPath, MIGRATIONS, PEER_PRESENCE_LOCK_SUFFIX, RepositoryRecord,
     SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT,
     hold_writer_lock_for_test, open_app_sql_store, open_migrated, open_peer_sql_store,
     sidecar_path, sql_database_path,
@@ -34,6 +34,9 @@ const BACKUP_CHILD: &str = "backup";
 const BACKUP_FILE_NAME: &str = "backup.sqlite3";
 const WRITER_LOCK_OPERATION: &str = "sql_writer_lock";
 const RESTORE_OPERATION: &str = "sql_store_restore";
+const IDENTITY_OPERATION: &str = "sql_database_identity";
+const REPLACEMENT_SUFFIX: &str = "-replacement";
+const REPLACED_ROW_COUNT: usize = 1;
 const BUSY_SLACK: Duration = Duration::from_secs(3);
 const QUEUED_WAIT_SLACK: Duration = Duration::from_secs(1);
 const QUEUE_STAGGER: Duration = Duration::from_secs(2);
@@ -390,4 +393,85 @@ fn an_open_with_no_pending_work_does_not_contend_for_the_writer_lock() {
 
     opened.expect("read-only open while a peer commits");
     assert!(waited < WRITER_LOCK_WAIT, "waited {waited:?}");
+}
+
+fn replace_database_file(app_dir: &Path, replacement: &Path) {
+    let database_path = sql_database_path(app_dir);
+    let held = hold_writer_lock_for_test(&database_path, WRITER_LOCK_WAIT)
+        .expect("restoring process holds the writer lock");
+    std::fs::rename(replacement, &database_path).expect("database file replaced");
+    for suffix in [store::WAL_SIDECAR_SUFFIX, store::SHM_SIDECAR_SUFFIX] {
+        let sidecar = sidecar_path(&database_path, suffix);
+        if sidecar.exists() {
+            std::fs::remove_file(sidecar).expect("stale sidecar removed");
+        }
+    }
+    drop(held);
+}
+
+#[tokio::test]
+async fn a_commit_from_a_handle_whose_database_file_was_replaced_is_refused_and_stays_refused() {
+    let directory = scratch();
+    let app_dir = app_data_dir(directory.path());
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let replacement = sidecar_path(&backup_path, REPLACEMENT_SUFFIX);
+    let stale_store = open_app_sql_store(&app_dir).expect("store opened");
+    stale_store.upsert_repository(indexed_repository(SEED_INDEX)).await.expect("seed written");
+    stale_store.backup_to(backup_path.clone()).await.expect("backup taken");
+    std::fs::copy(&backup_path, &replacement).expect("replacement staged");
+    stale_store.upsert_repository(indexed_repository(BUSY_INDEX)).await.expect("row after backup");
+    assert_eq!(stored_rows(&stale_store).await, 2);
+
+    replace_database_file(&app_dir, &replacement);
+
+    for attempt in 0..SEQUENTIAL_WRITES {
+        let refused =
+            stale_store.upsert_repository(indexed_repository(APP_INDEX_BASE + attempt)).await;
+        match refused {
+            Err(Error::Store { operation: IDENTITY_OPERATION, detail, .. }) => {
+                assert_eq!(detail, DATABASE_REPLACED);
+            }
+            other => panic!("stale commit was not refused: {other:?}"),
+        }
+    }
+    drop(stale_store);
+
+    let restored_store = open_app_sql_store(&app_dir).expect("store opened on the new file");
+    assert_eq!(stored_rows(&restored_store).await, REPLACED_ROW_COUNT);
+    restored_store
+        .upsert_repository(indexed_repository(AFTER_RELEASE_INDEX))
+        .await
+        .expect("restored handle writes");
+    assert_eq!(stored_rows(&restored_store).await, REPLACED_ROW_COUNT + 1);
+}
+
+#[tokio::test]
+async fn a_peer_commit_after_the_database_file_was_replaced_is_refused_while_a_new_handle_writes() {
+    let directory = scratch();
+    let app_dir = app_data_dir(directory.path());
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let replacement = sidecar_path(&backup_path, REPLACEMENT_SUFFIX);
+    let app_store = open_app_sql_store(&app_dir).expect("app store opened");
+    app_store.upsert_repository(indexed_repository(SEED_INDEX)).await.expect("seed written");
+    app_store.backup_to(backup_path.clone()).await.expect("backup taken");
+    std::fs::copy(&backup_path, &replacement).expect("replacement staged");
+    drop(app_store);
+    let peer_store = open_peer_sql_store(&app_dir).expect("peer store opened");
+    peer_store.upsert_repository(indexed_repository(BUSY_INDEX)).await.expect("peer writes");
+
+    replace_database_file(&app_dir, &replacement);
+
+    let refused = peer_store.upsert_repository(indexed_repository(AFTER_RELEASE_INDEX)).await;
+    assert!(matches!(
+        refused,
+        Err(Error::Store { operation: IDENTITY_OPERATION, ref detail, .. })
+            if detail.as_str() == DATABASE_REPLACED
+    ));
+
+    let restored_store = open_app_sql_store(&app_dir).expect("store opened on the new file");
+    restored_store
+        .upsert_repository(indexed_repository(APP_INDEX_BASE))
+        .await
+        .expect("restored handle writes");
+    assert_eq!(stored_rows(&restored_store).await, REPLACED_ROW_COUNT + 1);
 }

@@ -8,6 +8,7 @@ mod bus;
 pub mod conditional_validators;
 pub mod conflict_agent_drafts;
 pub(crate) mod connection;
+pub(crate) mod database_identity;
 mod db_models;
 mod dropped_entity_change;
 pub(crate) mod durable_records;
@@ -84,6 +85,7 @@ pub use conditional_validators::{
     load_conditional_validators, upsert_conditional_validator,
 };
 pub use connection::{BUSY_TIMEOUT_MILLISECONDS, WAL_AUTOCHECKPOINT_PAGES};
+pub use database_identity::DATABASE_REPLACED;
 pub use error::REJECTED_VALUE_PREFIX_CHARS;
 pub use filter::{
     SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,

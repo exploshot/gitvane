@@ -42,6 +42,7 @@ use crate::sql::bus::{
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{SQL_READER_POOL_SIZE, checkpoint, establish, establish_reader};
+use crate::sql::database_identity::DatabaseWitness;
 use crate::sql::dropped_entity_change;
 use crate::sql::durable_records;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
@@ -52,7 +53,7 @@ use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, apply_peer_migrations};
 use crate::sql::open::{
     GuiOwnerLock, MigrationLockMode, ReviewSubmissionLock, acquire_gui_owner_lock,
-    acquire_review_submission_lock, open_migrated, restrict_sidecars, sidecar_path,
+    acquire_review_submission_lock, open_migrated_witnessed, restrict_sidecars, sidecar_path,
     sql_database_path, with_migration_lock, with_migration_lock_mode,
 };
 use crate::sql::presets::PresetSeedOutcome;
@@ -103,7 +104,7 @@ use crate::sql::types::{
     StoredProviderKind, StoredStackStepState,
 };
 use crate::sql::writer_lock::{
-    ProfileLock, acquire_writer_lock_until, register_peer_presence, require_no_live_peers,
+    ProfileLock, acquire_verified_writer_lock_until, register_peer_presence, require_no_live_peers,
     writer_lock_deadline,
 };
 pub(crate) use payload::{PayloadBytes, payload_bytes_of};
@@ -329,6 +330,7 @@ struct WorkerState {
     closed: bool,
     lifecycle: Arc<PoolLifecycle>,
     writer_lock_deadline: Instant,
+    witness: DatabaseWitness,
 }
 
 impl WorkerState {
@@ -337,7 +339,11 @@ impl WorkerState {
     }
 
     fn acquire_writer_lock(&self) -> Result<ProfileLock> {
-        let lock = acquire_writer_lock_until(&self.path, self.writer_lock_deadline)?;
+        let lock = acquire_verified_writer_lock_until(
+            &self.path,
+            self.writer_lock_deadline,
+            &self.witness,
+        )?;
         self.lifecycle.record_writer_lock_acquisition();
         Ok(lock)
     }
@@ -392,9 +398,11 @@ impl WorkerState {
     }
 
     fn reopen(&mut self) -> Result<()> {
+        let witness = DatabaseWitness::open(&self.path)?;
         let mut connection = establish(&self.path)?;
         apply_migrations(&mut connection)?;
         restrict_sidecars(&self.path)?;
+        self.witness = witness;
         self.connection = Some(connection);
         self.closed = false;
         self.lifecycle.closed.store(false, Ordering::SeqCst);
@@ -976,11 +984,14 @@ fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()>
 }
 
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
-    let (mut connection, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
+    let (mut connection, witness, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
     let deferred_recovery = match acquire_review_submission_lock(&path, true) {
         Ok(_submission_lock) => {
-            let _writer_lock =
-                acquire_writer_lock_until(&path, writer_lock_deadline(Instant::now()))?;
+            let _writer_lock = acquire_verified_writer_lock_until(
+                &path,
+                writer_lock_deadline(Instant::now()),
+                &witness,
+            )?;
             store::recover_interrupted_review_draft_submissions(
                 &mut connection,
                 recovery_timestamp()?,
@@ -990,7 +1001,7 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => true,
         Err(error) => return Err(error),
     };
-    let mut sql_store = start_store(connection, path, Some(gui_owner_lock), None)?;
+    let mut sql_store = start_store(connection, witness, path, Some(gui_owner_lock), None)?;
     if deferred_recovery {
         sql_store.recovery_watcher = Some(start_recovery_watcher(&sql_store)?);
     }
@@ -1105,25 +1116,27 @@ fn open_peer_sql_store_with_mode(
     create_private_directory(app_data_dir)?;
     crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
-    let (connection, peer_presence) = with_migration_lock_mode(&path, lock_mode, || {
+    let (connection, witness, peer_presence) = with_migration_lock_mode(&path, lock_mode, || {
         match std::fs::symlink_metadata(&path) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((create_peer_database(&path)?, register_peer_presence(&path)?));
+                let (connection, witness) = create_peer_database(&path)?;
+                return Ok((connection, witness, register_peer_presence(&path)?));
             }
             Err(error) => {
                 return Err(sql_err(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT)(error));
             }
         }
         restrict_existing_sqlite_file(&path)?;
+        let witness = DatabaseWitness::open(&path)?;
         let mut connection = establish(&path)?;
         restrict_sidecars(&path)?;
-        apply_peer_migrations(&mut connection, &path)?;
+        apply_peer_migrations(&mut connection, &path, &witness)?;
         restrict_sidecars(&path)?;
         ensure_peer_durable_ready(&mut connection, &path)?;
-        Ok((connection, register_peer_presence(&path)?))
+        Ok((connection, witness, register_peer_presence(&path)?))
     })?;
-    start_store(connection, path, None, Some(peer_presence))
+    start_store(connection, witness, path, None, Some(peer_presence))
 }
 
 fn ensure_peer_durable_ready(connection: &mut SqliteConnection, path: &Path) -> Result<()> {
@@ -1163,7 +1176,7 @@ pub fn try_open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     Ok(store)
 }
 
-fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
+fn create_peer_database(path: &Path) -> Result<(SqliteConnection, DatabaseWitness)> {
     let mut random = [0_u8; PEER_MIGRATION_RANDOM_BYTES];
     getrandom::fill(&mut random).map_err(|error| {
         sql_failure(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT, error.to_string())
@@ -1177,22 +1190,26 @@ fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
     drop(connection);
     restrict_sidecars(&stage_path)?;
     stage.publish_as(path)?;
+    let witness = DatabaseWitness::open(path)?;
     let connection = establish(path)?;
     restrict_sidecars(path)?;
-    Ok(connection)
+    Ok((connection, witness))
 }
 
-fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf, GuiOwnerLock)> {
+fn open_app_connection(
+    app_data_dir: &Path,
+) -> Result<(SqliteConnection, DatabaseWitness, PathBuf, GuiOwnerLock)> {
     create_private_directory(app_data_dir)?;
     crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
     let gui_owner_lock = acquire_gui_owner_lock(&path)?;
-    let connection = open_migrated(&path)?;
-    Ok((connection, path, gui_owner_lock))
+    let (connection, witness) = open_migrated_witnessed(&path)?;
+    Ok((connection, witness, path, gui_owner_lock))
 }
 
 fn start_store(
     connection: SqliteConnection,
+    witness: DatabaseWitness,
     path: PathBuf,
     gui_owner_lock: Option<GuiOwnerLock>,
     peer_presence: Option<ProfileLock>,
@@ -1214,6 +1231,7 @@ fn start_store(
             closed: false,
             lifecycle: Arc::clone(&lifecycle),
             writer_lock_deadline: writer_lock_deadline(Instant::now()),
+            witness,
         },
     )?;
     let readers = spawn_readers(&read_lane, &path, peer, &lifecycle)?;

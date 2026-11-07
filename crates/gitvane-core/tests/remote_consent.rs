@@ -27,6 +27,7 @@ use shared_types::remote_consent::{
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
 use store::DurableGrantee;
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const HOST: &str = "consent.example.test";
 const CHANGED_HOST: &str = "changed.example.test";
 const USER: &str = "operator";
@@ -702,12 +703,17 @@ async fn staged_connection_carries_every_provisioned_status_without_shutdown() {
 
 #[tokio::test]
 async fn staged_connection_failure_returns_the_primary_after_one_shutdown() {
-    let (settled, shutdowns) =
-        settle(Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Upload }), Ok(()))
-            .await;
+    let (settled, shutdowns) = settle(
+        Err(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Upload,
+            budget: TIMEOUT_BUDGET,
+        }),
+        Ok(()),
+    )
+    .await;
     assert!(matches!(
         settled.err(),
-        Some(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Upload })
+        Some(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Upload, .. })
     ));
     assert_eq!(shutdowns, 1);
 }
@@ -716,7 +722,10 @@ async fn staged_connection_failure_returns_the_primary_after_one_shutdown() {
 async fn staged_connection_cleanup_failure_keeps_primary_and_cleanup() {
     let (settled, shutdowns) = settle(
         Err(RemoteConnectError::ConsentMissing),
-        Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+        Err(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Shutdown,
+            budget: TIMEOUT_BUDGET,
+        }),
     )
     .await;
     match settled.err() {
@@ -724,7 +733,7 @@ async fn staged_connection_cleanup_failure_keeps_primary_and_cleanup() {
             assert!(matches!(*primary, RemoteConnectError::ConsentMissing));
             assert!(matches!(
                 *cleanup,
-                RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }
+                RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown, .. }
             ));
         }
         other => panic!("unexpected settlement {other:?}"),

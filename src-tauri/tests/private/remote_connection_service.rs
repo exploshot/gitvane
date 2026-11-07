@@ -13,6 +13,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const WAIT: Duration = Duration::from_secs(20);
 const STILL_PENDING: Duration = Duration::from_millis(50);
 const INITIAL_CONNECT_ATTEMPT: usize = 0;
@@ -949,6 +950,7 @@ fn retry_requires_observed_launcher_exit_without_other_cleanup_failures() {
         primary: Box::new(failed_exit),
         cleanup: Box::new(RemoteConnectError::Timeout {
             phase: shared_errors::RemoteConnectPhase::Shutdown,
+            budget: TIMEOUT_BUDGET,
         }),
     };
     assert!(!observed_launcher_exit(&incomplete));

@@ -473,6 +473,7 @@ impl RemoteConnectionService {
                 return merge(
                     Err(RemoteConnectError::Timeout {
                         phase: shared_errors::RemoteConnectPhase::Shutdown,
+                        budget: SHUTDOWN_DEADLINE,
                     }),
                     (scope.reconnect_emit)(event),
                 );
@@ -923,6 +924,7 @@ impl RemoteConnectionService {
             Err(_) => {
                 return Err(RemoteConnectError::Timeout {
                     phase: shared_errors::RemoteConnectPhase::Shutdown,
+                    budget: SHUTDOWN_DEADLINE,
                 });
             }
         };
@@ -961,6 +963,7 @@ async fn observe_close(scope: &WindowScope) -> ConnectResult<()> {
         Err(_) => {
             return Err(RemoteConnectError::Timeout {
                 phase: shared_errors::RemoteConnectPhase::Shutdown,
+                budget: SHUTDOWN_DEADLINE,
             });
         }
     };

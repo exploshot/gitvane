@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, isBrowsableRemotePath, isRemotePort, isRemoteProtocolText,
   isRemoteRepositoryPath, isRemoteSshLabel, joinRemoteDirectoryChild, parentOfRemoteDirectoryPath,
-  REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY, REMOTE_CONNECT_DURATION_COPY, REMOTE_CONNECT_FAILURE_COPY,
+  REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY, REMOTE_CONNECT_DIAGNOSTIC_COPY, REMOTE_CONNECT_DURATION_COPY, REMOTE_CONNECT_FAILURE_COPY,
   REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PHASE_COPY, REMOTE_DAEMON_REBUILD_HINT, remoteConnectFailureCleanupDetail,
-  remoteConnectFailureDetails, remoteConnectFailureMessage, resolvedSshConfigHost,
+  remoteConnectFailureDetail, remoteConnectFailureDetails, remoteConnectFailureMessage, resolvedSshConfigHost,
   splitRemoteDirectoryPath,
 } from '@/constants/remoteConnect'
 import type { RemoteConnectFailure, SshConfigHost } from '@/types/generated/bindings'
@@ -214,11 +214,12 @@ describe('remoteConnectFailureDetails', () => {
     stagingPath: '/home/fixture/.gitvane-stage-abc', host: 'build-host', elapsedMs: 30_017, budgetMs: 30_000,
   }
 
-  it('names host, phase and duration for a timeout without the cleanup cause', () => {
+  it('names host and phase for a timeout without the elapsed time or the cleanup cause', () => {
     const text = remoteConnectFailureDetails(failure)
     expect(text).toContain('build-host')
     expect(text).toContain(REMOTE_CONNECT_PHASE_COPY.tunnel)
-    expect(text).toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
+    expect(text).not.toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
+    expect(remoteConnectFailureDetails({ ...failure, elapsedMs: 31_400 })).toBe(text)
     expect(text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
     expect(text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
     expect(text).not.toContain(failure.stagingPath ?? '')
@@ -246,6 +247,17 @@ describe('remoteConnectFailureDetails', () => {
     expect(detail).toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
     expect(detail).toContain('/home/fixture/.gitvane-stage-abc')
     expect(remoteConnectFailureCleanupDetail({ ...failure, cleanupCode: null, stagingPath: null })).toBeNull()
+  })
+
+  it('renders the elapsed time ahead of the cleanup outcome in the detail', () => {
+    const detail = remoteConnectFailureDetail(failure)
+    expect(detail).toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
+    expect(detail).toContain(failure.stagingPath ?? '')
+    expect(remoteConnectFailureDetail({ ...failure, cleanupCode: null, stagingPath: null }))
+      .toBe(REMOTE_CONNECT_DIAGNOSTIC_COPY.elapsed(REMOTE_CONNECT_DURATION_COPY(30_017)))
+    expect(remoteConnectFailureDetail({ ...failure, host: null, elapsedMs: null, budgetMs: null }))
+      .toBe(remoteConnectFailureCleanupDetail(failure))
+    expect(remoteConnectFailureDetail({ ...failure, cleanupCode: null, stagingPath: null, host: null, elapsedMs: null, budgetMs: null })).toBeNull()
   })
 
   it('formats sub-second durations in milliseconds and longer ones in seconds', () => {

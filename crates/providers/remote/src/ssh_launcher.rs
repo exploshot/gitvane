@@ -187,7 +187,7 @@ impl SshDaemonLauncher {
         match tokio::time::timeout(self.shutdown_limit, &mut supervisor).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(Error::SupervisorStopped),
-            Err(_) => Err(Error::Timeout { phase: Phase::Shutdown }),
+            Err(_) => Err(Error::Timeout { phase: Phase::Shutdown, budget: self.shutdown_limit }),
         }
     }
 }
@@ -327,7 +327,7 @@ async fn supervise(
         None => match tokio::time::timeout(grace, child.wait()).await {
             Ok(status) => status,
             Err(_) => {
-                append(&mut failure, Error::Timeout { phase: Phase::Shutdown });
+                append(&mut failure, Error::Timeout { phase: Phase::Shutdown, budget: grace });
                 if let Err(error) = child.start_kill() {
                     append(&mut failure, io(Phase::Shutdown, "kill_launcher", error));
                 }
@@ -366,7 +366,9 @@ async fn supervise(
     match drained {
         Ok(Ok(())) => {}
         Ok(Err(error)) => append(&mut failure, error),
-        Err(_) => append(&mut failure, Error::Timeout { phase: Phase::Shutdown }),
+        Err(_) => {
+            append(&mut failure, Error::Timeout { phase: Phase::Shutdown, budget: PIPE_LIMIT })
+        }
     }
     readers.abort_all();
     while readers.join_next().await.is_some() {}

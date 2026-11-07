@@ -78,7 +78,7 @@ where
         let task = self.runtime.spawn(cleanup(parts, Ok(())));
         tokio::time::timeout(CLEANUP_OBSERVATION, task)
             .await
-            .map_err(|_| Error::Timeout { phase: Phase::Shutdown })?
+            .map_err(|_| Error::Timeout { phase: Phase::Shutdown, budget: CLEANUP_OBSERVATION })?
             .map_err(|_| Error::SupervisorStopped)?
     }
 
@@ -294,7 +294,8 @@ where
             return Err(cleanup_without_client(tunnel, daemon, primary).await);
         }
         Err(_) => {
-            let primary = handshake_span.fail(Error::Timeout { phase: Phase::Authentication });
+            let primary = handshake_span
+                .fail(Error::Timeout { phase: Phase::Authentication, budget: AUTH_LIMIT });
             return Err(cleanup_without_client(tunnel, daemon, primary).await);
         }
     };
@@ -401,7 +402,7 @@ where
         outcome,
         match joined {
             Ok(result) => result.map_err(Error::Protocol),
-            Err(_) => Err(Error::Timeout { phase: Phase::Shutdown }),
+            Err(_) => Err(Error::Timeout { phase: Phase::Shutdown, budget: CLIENT_GRACE }),
         },
     );
     outcome = merge(outcome, daemon.shutdown().await.map(|_| ()));
@@ -418,7 +419,7 @@ where
 {
     tokio::time::timeout(limit, retry)
         .await
-        .map_err(|_| Error::Timeout { phase: Phase::Shutdown })?
+        .map_err(|_| Error::Timeout { phase: Phase::Shutdown, budget: limit })?
         .map_err(Error::Protocol)
 }
 fn merge(primary: Result<()>, next: Result<()>) -> Result<()> {

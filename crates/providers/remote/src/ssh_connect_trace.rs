@@ -1,11 +1,9 @@
-use crate::ssh_bootstrap::READY_LIMIT;
-use crate::ssh_connect::{AUTH_LIMIT, CLEANUP_OBSERVATION, TUNNEL_START};
-use crate::ssh_staging::{OPERATION_LIMIT, PREPARATION_LIMIT};
+use crate::ssh_connect::TUNNEL_START;
 use shared_errors::{
     RemoteConnectDiagnostics, RemoteConnectError as Error, RemoteConnectPhase as Phase,
     SshTunnelError,
 };
-use shared_types::remote_connect::MILLIS_PER_SECOND;
+use shared_types::remote_connect::duration_ms;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -53,12 +51,12 @@ impl ConnectTrace {
 
     pub(crate) fn attempt_timeout(&self, budget: Duration) -> Error {
         let phase = *self.current.borrow();
-        let error = Error::Timeout { phase };
+        let error = Error::Timeout { phase, budget };
         tracing::warn!(
             host = %self.host,
             phase = ?phase,
-            elapsed_ms = millis(budget),
-            budget_ms = millis(budget),
+            elapsed_ms = duration_ms(budget),
+            budget_ms = duration_ms(budget),
             code = error.typed_code_class().0,
             "remote connect attempt timed out"
         );
@@ -75,7 +73,7 @@ impl PhaseSpan<'_> {
         tracing::info!(
             host = %self.trace.host,
             phase = ?self.phase,
-            elapsed_ms = millis(self.started.elapsed()),
+            elapsed_ms = duration_ms(self.started.elapsed()),
             "remote connect phase finished"
         );
     }
@@ -87,9 +85,10 @@ impl PhaseSpan<'_> {
         if error.is_timeout() {
             tracing::warn!(
                 host = %self.trace.host,
-                phase = ?self.phase,
-                elapsed_ms = millis(elapsed),
-                budget_ms = budget.map(millis),
+                phase = ?error.phase(),
+                step = ?self.phase,
+                elapsed_ms = duration_ms(elapsed),
+                budget_ms = budget.map(duration_ms),
                 code,
                 "remote connect phase timed out"
             );
@@ -97,7 +96,7 @@ impl PhaseSpan<'_> {
             tracing::warn!(
                 host = %self.trace.host,
                 phase = ?self.phase,
-                elapsed_ms = millis(elapsed),
+                elapsed_ms = duration_ms(elapsed),
                 code,
                 cause = %error,
                 "remote connect phase failed"
@@ -107,31 +106,12 @@ impl PhaseSpan<'_> {
     }
 }
 
-fn millis(duration: Duration) -> u64 {
-    duration
-        .as_secs()
-        .saturating_mul(MILLIS_PER_SECOND)
-        .saturating_add(u64::from(duration.subsec_millis()))
-}
-
 fn budget_of(error: &Error) -> Option<Duration> {
     match error.without_diagnostics() {
-        Error::Timeout { phase } => phase_budget(*phase),
+        Error::Timeout { budget, .. } => Some(*budget),
         Error::Tunnel(SshTunnelError::StartTimeout) => Some(TUNNEL_START),
         Error::CleanupFailed { primary, .. } => budget_of(primary),
         Error::StagingCleanup { source, .. } => budget_of(source),
         _ => None,
-    }
-}
-
-fn phase_budget(phase: Phase) -> Option<Duration> {
-    match phase {
-        Phase::Capability => Some(OPERATION_LIMIT),
-        Phase::Preparation => Some(PREPARATION_LIMIT),
-        Phase::Launch => Some(READY_LIMIT),
-        Phase::Tunnel => Some(TUNNEL_START),
-        Phase::Authentication => Some(AUTH_LIMIT),
-        Phase::Shutdown => Some(CLEANUP_OBSERVATION),
-        Phase::Upload | Phase::Catalog => None,
     }
 }

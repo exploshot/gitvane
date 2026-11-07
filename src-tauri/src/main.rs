@@ -913,6 +913,7 @@ fn handle_run_event(
                         .await
                         .map_err(|_| shared_errors::RemoteConnectError::Timeout {
                             phase: shared_errors::RemoteConnectPhase::Shutdown,
+                            budget: REMOTE_CONNECTION_SHUTDOWN_DEADLINE,
                         })?
                 });
                 if let Err(error) = result {

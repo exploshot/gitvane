@@ -5,6 +5,7 @@ use shared_types::remote_events::{InvalidationKind, InvalidationMethod, Reposito
 use shared_types::remote_host_specs::{BYTES_PER_KIBIBYTE, MIN_CPU_COUNT, RemoteHostSpecs};
 use shared_types::remote_protocol::*;
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 #[test]
 fn remote_host_specs_reject_bidi_controls_in_kernel_text() {
     let result =
@@ -353,14 +354,17 @@ fn reconnect_events_keep_the_old_route_until_a_new_catalog_is_verified() {
 fn remote_connection_errors_preserve_primary_and_cleanup_phases() {
     let failure = RemoteConnectError::CleanupFailed {
         primary: Box::new(RemoteConnectError::VersionMismatch),
-        cleanup: Box::new(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+        cleanup: Box::new(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Shutdown,
+            budget: TIMEOUT_BUDGET,
+        }),
     };
     match failure {
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             assert!(matches!(*primary, RemoteConnectError::VersionMismatch));
             assert!(matches!(
                 *cleanup,
-                RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }
+                RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown, .. }
             ));
         }
         other => panic!("unexpected error: {other}"),
@@ -529,7 +533,13 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             },
             Code::IoFailed,
         ),
-        (RemoteConnectError::Timeout { phase: RemoteConnectPhase::Launch }, Code::TimedOut),
+        (
+            RemoteConnectError::Timeout {
+                phase: RemoteConnectPhase::Launch,
+                budget: TIMEOUT_BUDGET,
+            },
+            Code::TimedOut,
+        ),
         (
             RemoteConnectError::OutputTooLarge { phase: RemoteConnectPhase::Capability },
             Code::OutputTooLarge,
@@ -657,7 +667,10 @@ fn every_cleanup_producer_preserves_the_primary_failure_in_the_public_payload() 
         ),
         (
             "ssh_bootstrap",
-            RemoteConnectError::Timeout { phase: RemoteConnectPhase::Preparation },
+            RemoteConnectError::Timeout {
+                phase: RemoteConnectPhase::Preparation,
+                budget: TIMEOUT_BUDGET,
+            },
             Code::TimedOut,
             PublicPhase::Preparation,
         ),
@@ -682,6 +695,7 @@ fn every_cleanup_producer_preserves_the_primary_failure_in_the_public_payload() 
                 path: "/home/fixture/.gitvane-stage-abc".to_owned(),
                 source: Box::new(RemoteConnectError::Timeout {
                     phase: RemoteConnectPhase::Shutdown,
+                    budget: TIMEOUT_BUDGET,
                 }),
             }),
         };
@@ -710,7 +724,7 @@ fn public_failure_phases_preserve_only_approved_enum_metadata() {
         (RemoteConnectPhase::Catalog, RemoteConnectFailurePhase::Catalog),
         (RemoteConnectPhase::Shutdown, RemoteConnectFailurePhase::Shutdown),
     ] {
-        let error = RemoteConnectError::Timeout { phase: internal };
+        let error = RemoteConnectError::Timeout { phase: internal, budget: TIMEOUT_BUDGET };
         let public = RemoteConnectFailure::from_error(&error);
         assert_eq!(public.phase(), Some(expected));
         assert_eq!(public.code(), RemoteConnectFailureCode::TimedOut);
@@ -735,8 +749,11 @@ fn diagnosed_failures_carry_host_elapsed_and_budget_through_every_wrapper() {
     let budget = Some(std::time::Duration::from_millis(BUDGET_MS));
     let cases = [
         (
-            RemoteConnectError::Timeout { phase: RemoteConnectPhase::Tunnel }
-                .diagnosed(diagnostics(budget)),
+            RemoteConnectError::Timeout {
+                phase: RemoteConnectPhase::Tunnel,
+                budget: TIMEOUT_BUDGET,
+            }
+            .diagnosed(diagnostics(budget)),
             Code::TimedOut,
             PublicPhase::Tunnel,
             budget,
@@ -749,8 +766,11 @@ fn diagnosed_failures_carry_host_elapsed_and_budget_through_every_wrapper() {
             budget,
         ),
         (
-            RemoteConnectError::Timeout { phase: RemoteConnectPhase::Capability }
-                .diagnosed(diagnostics(None)),
+            RemoteConnectError::Timeout {
+                phase: RemoteConnectPhase::Capability,
+                budget: TIMEOUT_BUDGET,
+            }
+            .diagnosed(diagnostics(None)),
             Code::TimedOut,
             PublicPhase::Capability,
             None,
@@ -758,13 +778,17 @@ fn diagnosed_failures_carry_host_elapsed_and_budget_through_every_wrapper() {
         (
             RemoteConnectError::CleanupFailed {
                 primary: Box::new(
-                    RemoteConnectError::Timeout { phase: RemoteConnectPhase::Authentication }
-                        .diagnosed(diagnostics(budget)),
+                    RemoteConnectError::Timeout {
+                        phase: RemoteConnectPhase::Authentication,
+                        budget: TIMEOUT_BUDGET,
+                    }
+                    .diagnosed(diagnostics(budget)),
                 ),
                 cleanup: Box::new(RemoteConnectError::StagingCleanup {
                     path: "/home/fixture/.gitvane-stage-abc".to_owned(),
                     source: Box::new(RemoteConnectError::Timeout {
                         phase: RemoteConnectPhase::Shutdown,
+                        budget: TIMEOUT_BUDGET,
                     }),
                 }),
             },
@@ -855,4 +879,13 @@ fn staging_job_registration_event_carries_the_live_job_for_the_bound_endpoint() 
     assert_eq!(wire["event"]["type"], "stagingJobRegistered");
     assert_eq!(wire["event"]["job"]["sequence"], live.sequence);
     assert_ne!(live, *connected.resource_staging_job());
+}
+
+#[test]
+fn duration_ms_reports_whole_milliseconds_and_saturates() {
+    const SECONDS: u64 = 3;
+    const SUBSECOND_MS: u32 = 456;
+    let duration = std::time::Duration::new(SECONDS, SUBSECOND_MS * 1_000_000);
+    assert_eq!(duration_ms(duration), SECONDS * 1_000 + u64::from(SUBSECOND_MS));
+    assert_eq!(duration_ms(std::time::Duration::MAX), u64::MAX);
 }

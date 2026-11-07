@@ -400,12 +400,14 @@ export const REMOTE_CONNECT_DURATION_COPY = (milliseconds: number): string =>
     ? `${milliseconds} ms`
     : `${Math.round(milliseconds / MILLIS_PER_SECOND)} s`
 export const REMOTE_CONNECT_DIAGNOSTIC_COPY = {
-  timedOut: (host: string, phase: string, elapsed: string): string =>
-    `Connecting to ${host} timed out during the ${phase} phase after ${elapsed}.`,
-  failedAt: (message: string, host: string, phase: string, elapsed: string): string =>
-    `${message} (${host}, ${phase} phase, after ${elapsed})`,
+  timedOut: (host: string, phase: string): string =>
+    `Connecting to ${host} timed out during the ${phase} phase.`,
+  failedAt: (message: string, host: string, phase: string): string =>
+    `${message} (${host}, ${phase} phase)`,
+  elapsed: (elapsed: string): string => `Elapsed: ${elapsed}.`,
   failedOn: (message: string, host: string): string => `${message} (${host})`,
   cleanupPath: (path: string): string => `Leftover staging path: ${path}`,
+  detailSeparator: ' ',
 } as const
 
 export function remoteConnectFailurePrimaryMessage(failure: RemoteConnectFailure): string {
@@ -427,10 +429,18 @@ export function remoteConnectFailureDetails(failure: RemoteConnectFailure): stri
     return REMOTE_CONNECT_DIAGNOSTIC_COPY.failedOn(message, failure.host)
   }
   const phase = REMOTE_CONNECT_PHASE_COPY[failure.phase]
-  const elapsed = REMOTE_CONNECT_DURATION_COPY(failure.elapsedMs)
   return failure.code === 'timedOut'
-    ? REMOTE_CONNECT_DIAGNOSTIC_COPY.timedOut(failure.host, phase, elapsed)
-    : REMOTE_CONNECT_DIAGNOSTIC_COPY.failedAt(message, failure.host, phase, elapsed)
+    ? REMOTE_CONNECT_DIAGNOSTIC_COPY.timedOut(failure.host, phase)
+    : REMOTE_CONNECT_DIAGNOSTIC_COPY.failedAt(message, failure.host, phase)
+}
+export function remoteConnectFailureElapsedDetail(failure: RemoteConnectFailure): string | null {
+  if (failure.host == null || failure.phase == null || failure.elapsedMs == null) return null
+  return REMOTE_CONNECT_DIAGNOSTIC_COPY.elapsed(REMOTE_CONNECT_DURATION_COPY(failure.elapsedMs))
+}
+export function remoteConnectFailureDetail(failure: RemoteConnectFailure): string | null {
+  const parts = [remoteConnectFailureElapsedDetail(failure), remoteConnectFailureCleanupDetail(failure)]
+    .filter((part): part is string => part !== null)
+  return parts.length === 0 ? null : parts.join(REMOTE_CONNECT_DIAGNOSTIC_COPY.detailSeparator)
 }
 export function remoteConnectFailureCleanupDetail(failure: RemoteConnectFailure): string | null {
   if (failure.cleanupCode === null && failure.stagingPath === null) return null

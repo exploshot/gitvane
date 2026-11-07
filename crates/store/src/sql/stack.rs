@@ -53,11 +53,13 @@ const REPLACEMENT_STACK_MISMATCH: &str =
 const SUBMISSION_BINDING_MISMATCH: &str =
     "submission binding does not match its dispatched creation step";
 
+#[derive(Debug)]
 pub struct StackImportWrite {
     pub stack: StackRecord,
     pub import: StackImportRecord,
 }
 
+#[derive(Debug)]
 pub struct StackImportApplication {
     pub repository_identity: String,
     pub expected_revision: i64,

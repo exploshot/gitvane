@@ -90,6 +90,26 @@ class ReadDaggerVarTests(unittest.TestCase):
             self.assertGreater(checked, 0)
             self.assertEqual(checked, len(cases))
 
+    def test_settings_report_every_requested_name_once(self):
+        names = ['GATE_LANES', 'DOCKER_HOST', 'GATE_CARGO_JOBS']
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / '.env.dagger'
+            path.write_text('GATE_LANES=2\nDOCKER_HOST=ssh://engine\n')
+            with mock.patch.object(reader.subprocess, 'run', return_value=
+                                   subprocess.CompletedProcess([], 128)):
+                with mock.patch.object(reader.Path, 'exists', return_value=False):
+                    settings = reader.main([reader.SETTINGS_FLAG, *names,
+                                            reader.FILES_SEPARATOR, str(path)])
+        self.assertEqual(settings.split(),
+                         ['GATE_LANES=2', 'DOCKER_HOST=ssh://engine', 'GATE_CARGO_JOBS='])
+        self.assertEqual(len(settings.split()), len(names))
+
+    def test_settings_lookup_failure_is_one_bare_sentinel(self):
+        with mock.patch.object(reader.subprocess, 'run', side_effect=OSError):
+            settings = reader.main([reader.SETTINGS_FLAG, 'GATE_LANES', 'DOCKER_HOST',
+                                    reader.FILES_SEPARATOR, '.env.dagger'])
+        self.assertEqual(settings, reader.INVALID)
+
     def test_common_dir_lookup_failure_blocks_local_fallback(self):
         with mock.patch.object(reader.subprocess, 'run', side_effect=OSError):
             files = reader.env_files(['.env.dagger', '.env.dagger.local'])

@@ -20,7 +20,7 @@ use crate::sql::tables::{
     MCP_APPROVAL_POLICY_DIGESTS_TABLE, MCP_APPROVAL_SCOPE_TABLE, MCP_SERVER_ACTIVATIONS_TABLE,
     MCP_TOOL_APPROVALS_TABLE,
 };
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const APPEND_OPERATION: &str = "agent_tool_call_append";
 const LIST_OPERATION: &str = "agent_tool_call_list";
@@ -656,12 +656,16 @@ fn set_activation(
 
 pub async fn append_tool_call(store: &SqlStore, record: &ToolCallRecord) -> Result<()> {
     let record = record.clone();
-    store.write(move |connection| append(connection, &record)).await
+    store.write(payload_bytes_of(&record)?, move |connection| append(connection, &record)).await
 }
 
 pub async fn put_model_provenance(store: &SqlStore, provenance: &ModelProvenance) -> Result<()> {
     let provenance = provenance.clone();
-    store.write(move |connection| put_provenance(connection, &provenance)).await
+    store
+        .write(payload_bytes_of(&provenance)?, move |connection| {
+            put_provenance(connection, &provenance)
+        })
+        .await
 }
 
 pub async fn list_tool_calls(store: &SqlStore, run_id: &AgentRunId) -> Result<Vec<ToolCallRecord>> {
@@ -716,7 +720,11 @@ pub async fn set_server_activation(
     activation: &McpServerActivation,
 ) -> Result<()> {
     let activation = activation.clone();
-    store.write(move |connection| set_activation(connection, &activation)).await
+    store
+        .write(payload_bytes_of(&activation)?, move |connection| {
+            set_activation(connection, &activation)
+        })
+        .await
 }
 
 pub async fn get_tool_approval_scope(store: &SqlStore) -> Result<ToolApprovalScope> {
@@ -724,7 +732,9 @@ pub async fn get_tool_approval_scope(store: &SqlStore) -> Result<ToolApprovalSco
 }
 
 pub async fn set_tool_approval_scope(store: &SqlStore, scope: ToolApprovalScope) -> Result<()> {
-    store.write(move |connection| set_approval_scope(connection, scope)).await
+    store
+        .write(payload_bytes_of(&scope)?, move |connection| set_approval_scope(connection, scope))
+        .await
 }
 
 pub async fn set_tool_approval_policy_digest(
@@ -735,7 +745,7 @@ pub async fn set_tool_approval_policy_digest(
     let repository_identity = repository_identity.to_owned();
     let digest = digest.to_owned();
     store
-        .write(move |connection| {
+        .write(payload_bytes_of(&(&digest, &repository_identity))?, move |connection| {
             set_approval_policy_digest(connection, &repository_identity, &digest)
         })
         .await
@@ -748,7 +758,11 @@ pub async fn put_tool_approval(
 ) -> Result<()> {
     let repository_identity = repository_identity.to_owned();
     let approval = approval.clone();
-    store.write(move |connection| put_approval(connection, &repository_identity, &approval)).await
+    store
+        .write(payload_bytes_of(&(&approval, &repository_identity))?, move |connection| {
+            put_approval(connection, &repository_identity, &approval)
+        })
+        .await
 }
 
 pub async fn revoke_tool_approval(
@@ -759,7 +773,7 @@ pub async fn revoke_tool_approval(
     let origin_repository_identity = origin_repository_identity.to_owned();
     let approval = approval.clone();
     store
-        .write(move |connection| {
+        .write(payload_bytes_of(&(&approval, &origin_repository_identity))?, move |connection| {
             revoke_approval(connection, &origin_repository_identity, &approval)
         })
         .await

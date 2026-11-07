@@ -1059,6 +1059,8 @@ def run(args):
                     last_export_sizes = current_export_sizes
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
+                        if process.poll() is not None:
+                            continue
                         args.timed_out = True
                         activity = ('command output or export growth' if activity_path is not None
                                     else 'command output')

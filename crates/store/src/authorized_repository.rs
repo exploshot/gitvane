@@ -7,6 +7,7 @@ use crate::SqlStore;
 use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;
+use crate::sql::payload_bytes_of;
 use crate::sql::tables::DURABLE_AUTHORIZED_REPOSITORIES_TABLE;
 
 pub const AUTHORIZED_REPOSITORY_ENCODING_VERSION: u8 = 1;
@@ -55,41 +56,44 @@ pub fn record_authorized_repository(
     };
     let value = encode_grant(&grant)?;
     let identity = identity.to_owned();
-    store.write_blocking(move |connection| {
-        write_transaction(
-            connection,
-            VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-            |connection| {
-                let existing = durable_records::security_exists(
-                    connection,
-                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                    grantee.as_str(),
-                    &identity,
-                )?;
-                if !existing
-                    && durable_records::security_count(
+    store.write_blocking(
+        payload_bytes_of(&(&grant, &grantee, &identity, &value))?,
+        move |connection| {
+            write_transaction(
+                connection,
+                VALIDATION_OPERATION,
+                DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                |connection| {
+                    let existing = durable_records::security_exists(
                         connection,
                         DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
                         grantee.as_str(),
-                    )? >= AUTHORIZED_REPOSITORY_LIST_LIMIT
-                {
-                    return Err(store_failure(
-                        VALIDATION_OPERATION,
+                        &identity,
+                    )?;
+                    if !existing
+                        && durable_records::security_count(
+                            connection,
+                            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                            grantee.as_str(),
+                        )? >= AUTHORIZED_REPOSITORY_LIST_LIMIT
+                    {
+                        return Err(store_failure(
+                            VALIDATION_OPERATION,
+                            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                            "authorized repository grant limit reached",
+                        ));
+                    }
+                    durable_records::security_put(
+                        connection,
                         DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                        "authorized repository grant limit reached",
-                    ));
-                }
-                durable_records::security_put(
-                    connection,
-                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                    grantee.as_str(),
-                    &identity,
-                    &value,
-                )
-            },
-        )
-    })
+                        grantee.as_str(),
+                        &identity,
+                        &value,
+                    )
+                },
+            )
+        },
+    )
 }
 
 pub fn rekey_authorized_repository(
@@ -112,69 +116,72 @@ pub fn rekey_authorized_repository(
     let recorded_identity = recorded_identity.to_owned();
     let identity = identity.to_owned();
     let canonical_path = canonical_path.to_owned();
-    store.write_blocking(move |connection| {
-        write_transaction(
-            connection,
-            VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-            |connection| {
-                let old = durable_records::security_get(
-                    connection,
-                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                    grantee.as_str(),
-                    &recorded_identity,
-                )?
-                .ok_or_else(|| {
-                    store_failure(
-                        VALIDATION_OPERATION,
+    store.write_blocking(
+        payload_bytes_of(&(&canonical_path, &grantee, &identity, &recorded_identity))?,
+        move |connection| {
+            write_transaction(
+                connection,
+                VALIDATION_OPERATION,
+                DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                |connection| {
+                    let old = durable_records::security_get(
+                        connection,
                         DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                        "recorded repository grant disappeared during restore",
+                        grantee.as_str(),
+                        &recorded_identity,
+                    )?
+                    .ok_or_else(|| {
+                        store_failure(
+                            VALIDATION_OPERATION,
+                            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                            "recorded repository grant disappeared during restore",
+                        )
+                    })?;
+                    let mut grant = decode_grant(&recorded_identity, &old)?;
+                    if grant.canonical_path != canonical_path {
+                        return Err(store_failure(
+                            VALIDATION_OPERATION,
+                            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                            "recorded repository grant path changed during restore",
+                        ));
+                    }
+                    if durable_records::security_exists(
+                        connection,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        grantee.as_str(),
+                        &identity,
+                    )? {
+                        return Err(store_failure(
+                            VALIDATION_OPERATION,
+                            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                            "new repository grant identity already exists",
+                        ));
+                    }
+                    grant.identity = identity.clone();
+                    let value = encode_grant(&grant)?;
+                    if !durable_records::security_remove(
+                        connection,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        grantee.as_str(),
+                        &recorded_identity,
+                    )? {
+                        return Err(store_failure(
+                            VALIDATION_OPERATION,
+                            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                            "recorded repository grant disappeared during restore",
+                        ));
+                    }
+                    durable_records::security_put(
+                        connection,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        grantee.as_str(),
+                        &identity,
+                        &value,
                     )
-                })?;
-                let mut grant = decode_grant(&recorded_identity, &old)?;
-                if grant.canonical_path != canonical_path {
-                    return Err(store_failure(
-                        VALIDATION_OPERATION,
-                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                        "recorded repository grant path changed during restore",
-                    ));
-                }
-                if durable_records::security_exists(
-                    connection,
-                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                    grantee.as_str(),
-                    &identity,
-                )? {
-                    return Err(store_failure(
-                        VALIDATION_OPERATION,
-                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                        "new repository grant identity already exists",
-                    ));
-                }
-                grant.identity = identity.clone();
-                let value = encode_grant(&grant)?;
-                if !durable_records::security_remove(
-                    connection,
-                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                    grantee.as_str(),
-                    &recorded_identity,
-                )? {
-                    return Err(store_failure(
-                        VALIDATION_OPERATION,
-                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                        "recorded repository grant disappeared during restore",
-                    ));
-                }
-                durable_records::security_put(
-                    connection,
-                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                    grantee.as_str(),
-                    &identity,
-                    &value,
-                )
-            },
-        )
-    })
+                },
+            )
+        },
+    )
 }
 
 #[derive(Debug)]
@@ -214,7 +221,7 @@ pub fn remove_authorized_repository(
 ) -> Result<bool> {
     validate_identity(identity)?;
     let identity = identity.to_owned();
-    store.write_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&grantee, &identity))?, move |connection| {
         durable_records::security_remove(
             connection,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,

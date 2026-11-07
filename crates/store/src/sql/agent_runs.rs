@@ -19,7 +19,7 @@ use crate::sql::schema::{
     agent_runs, bus_deliveries, bus_principals, microvm_sessions,
 };
 use crate::sql::tables::AGENT_RUNS_TABLE;
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const AGENT_RUN_PAGE_LIMIT: u32 = 100;
 const PAGE_PROBE: u32 = 1;
@@ -1473,15 +1473,18 @@ impl SqlStore {
         fence: u64,
         identity_json: String,
     ) -> Result<()> {
-        self.write(move |connection| {
-            AgentRunRepository::record_process_identity(
-                connection,
-                run_id,
-                attempt,
-                fence,
-                &identity_json,
-            )
-        })
+        self.write(
+            payload_bytes_of(&(&attempt, &fence, &identity_json, &run_id))?,
+            move |connection| {
+                AgentRunRepository::record_process_identity(
+                    connection,
+                    run_id,
+                    attempt,
+                    fence,
+                    &identity_json,
+                )
+            },
+        )
         .await
         .map_err(typed_store_error)
     }
@@ -1492,7 +1495,7 @@ impl SqlStore {
         attempt: RunAttempt,
         fence: u64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&attempt, &fence, &run_id))?, move |connection| {
             AgentRunRepository::record_process_exit(connection, run_id, attempt, fence)
         })
         .await
@@ -1518,7 +1521,7 @@ impl SqlStore {
         attempt: RunAttempt,
         fence: u64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&attempt, &fence, &run_id))?, move |connection| {
             AgentRunRepository::clear_process_identity(connection, run_id, attempt, fence)
         })
         .await
@@ -1532,7 +1535,7 @@ impl SqlStore {
     ) -> Result<Option<String>> {
         let revision = positive_i64(revision)?;
         let run_id = run_id.to_hex();
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&revision, &run_id))?, move |connection| {
             bus_deliveries::table
                 .inner_join(
                     bus_principals::table.on(bus_principals::id.eq(bus_deliveries::recipient_id)),
@@ -1578,7 +1581,7 @@ impl SqlStore {
         revision: u64,
     ) -> Result<()> {
         let revision = positive_i64(revision)?;
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&delivery_id, &revision, &run_id))?, move |connection| {
             diesel::insert_into(agent_run_inbox_wakes::table)
                 .values((
                     agent_run_inbox_wakes::run_id.eq(run_id.to_hex()),
@@ -1636,7 +1639,7 @@ impl SqlStore {
         run_id: AgentRunId,
         capacity: usize,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&capacity, &run_id))?, move |connection| {
             AgentRunRepository::reserve_pending_output(connection, run_id, capacity)
         })
         .await
@@ -1644,19 +1647,21 @@ impl SqlStore {
     }
 
     pub async fn release_agent_run_pending_output(&self, run_id: AgentRunId) -> Result<()> {
-        self.write(move |connection| AgentRunRepository::release_pending_output(connection, run_id))
-            .await
-            .map_err(typed_store_error)
+        self.write(payload_bytes_of(&run_id)?, move |connection| {
+            AgentRunRepository::release_pending_output(connection, run_id)
+        })
+        .await
+        .map_err(typed_store_error)
     }
 
     pub async fn terminal_agent_run_output_reservations(&self) -> Result<Vec<AgentRunId>> {
-        self.write(AgentRunRepository::terminal_output_reservations)
+        self.write(payload_bytes_of(&())?, AgentRunRepository::terminal_output_reservations)
             .await
             .map_err(typed_store_error)
     }
 
     pub async fn release_terminal_agent_run_output(&self, run_id: AgentRunId) -> Result<()> {
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&run_id)?, move |connection| {
             AgentRunRepository::release_terminal_output(connection, run_id)
         })
         .await
@@ -1664,15 +1669,19 @@ impl SqlStore {
     }
 
     pub async fn consume_agent_run_unread_output(&self, run_id: AgentRunId) -> Result<()> {
-        self.write(move |connection| AgentRunRepository::consume_unread_output(connection, run_id))
-            .await
-            .map_err(typed_store_error)
+        self.write(payload_bytes_of(&run_id)?, move |connection| {
+            AgentRunRepository::consume_unread_output(connection, run_id)
+        })
+        .await
+        .map_err(typed_store_error)
     }
 
     pub async fn insert_agent_run(&self, record: AgentRunRecord) -> Result<()> {
-        self.write(move |connection| AgentRunRepository::insert(connection, &record))
-            .await
-            .map_err(typed_store_error)
+        self.write(payload_bytes_of(&record)?, move |connection| {
+            AgentRunRepository::insert(connection, &record)
+        })
+        .await
+        .map_err(typed_store_error)
     }
 
     pub async fn get_agent_run(&self, run_id: AgentRunId) -> Result<AgentRunRecord> {
@@ -1689,7 +1698,7 @@ impl SqlStore {
         step: AgentRunStep,
     ) -> Result<AgentRun> {
         let (run, retired) = self
-            .write(move |connection| {
+            .write(payload_bytes_of(&(&next, &revision, &run_id, &step))?, move |connection| {
                 let current = AgentRunRepository::get(connection, run_id)?;
                 let retired = retires_bus_recipients(&current, &next);
                 let run =
@@ -1713,17 +1722,20 @@ impl SqlStore {
         capacity: usize,
         output_capacity: usize,
     ) -> Result<AgentRun> {
-        self.write(move |connection| {
-            AgentRunRepository::transition_admitting(
-                connection,
-                run_id,
-                revision,
-                &next,
-                &step,
-                capacity,
-                output_capacity,
-            )
-        })
+        self.write(
+            payload_bytes_of(&(&capacity, &next, &output_capacity, &revision, &run_id, &step))?,
+            move |connection| {
+                AgentRunRepository::transition_admitting(
+                    connection,
+                    run_id,
+                    revision,
+                    &next,
+                    &step,
+                    capacity,
+                    output_capacity,
+                )
+            },
+        )
         .await
         .map_err(typed_store_error)
     }
@@ -1737,19 +1749,22 @@ impl SqlStore {
         retain_unread: bool,
     ) -> Result<AgentRun> {
         let (run, retired) = self
-            .write(move |connection| {
-                let current = AgentRunRepository::get(connection, run_id)?;
-                let retired = retires_bus_recipients(&current, &next);
-                let run = AgentRunRepository::transition_requeueing_output(
-                    connection,
-                    run_id,
-                    revision,
-                    &next,
-                    &step,
-                    retain_unread,
-                )?;
-                Ok((run, retired))
-            })
+            .write(
+                payload_bytes_of(&(&next, &retain_unread, &revision, &run_id, &step))?,
+                move |connection| {
+                    let current = AgentRunRepository::get(connection, run_id)?;
+                    let retired = retires_bus_recipients(&current, &next);
+                    let run = AgentRunRepository::transition_requeueing_output(
+                        connection,
+                        run_id,
+                        revision,
+                        &next,
+                        &step,
+                        retain_unread,
+                    )?;
+                    Ok((run, retired))
+                },
+            )
             .await
             .map_err(typed_store_error)?;
         if retired {

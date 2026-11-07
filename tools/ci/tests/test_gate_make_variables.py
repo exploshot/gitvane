@@ -459,6 +459,38 @@ endif
             self.assertNotIn(payload, result.stdout)
             self.assertFalse((root / 'injected').exists())
 
+    def test_one_settings_read_feeds_every_dagger_setting(self):
+        cases = (
+            ('GATE_LANES=3\nGATE_CARGO_JOBS=5\nDOCKER_HOST=ssh://engine\n',
+             0, 'jobs=[5] lanes=[3] docker=[ssh://engine]'),
+            ('GATE_LANES=0\n', 2, 'Invalid .env.dagger assignment'),
+        )
+        checked = 0
+        for settings, status, expected in cases:
+            with self.subTest(settings=settings), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+                (root / 'tools/ci').mkdir(parents=True)
+                for name in ('gate.py', 'read_dagger_var.py'):
+                    shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+                subprocess.run(['git', 'init', '-q', str(root)], check=True)
+                (root / '.env.dagger').write_text(settings)
+                (root / 'probe.mk').write_text(
+                    'print-settings:\n'
+                    '\t@echo "jobs=[$(GATE_CARGO_JOBS)] lanes=[$(GATE_LANES)] '
+                    'docker=[$(DAGGER_DOCKER_HOST)]"\n')
+                environment = os.environ.copy()
+                environment.pop('DOCKER_HOST', None)
+                result = subprocess.run(
+                    ['make', '-f', 'Makefile', '-f', 'probe.mk', 'print-settings',
+                     'DAGGER_ENGINE=tcp://fixture.invalid:1234'],
+                    cwd=root, env=environment, capture_output=True, text=True,
+                    check=False)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(expected, result.stdout + result.stderr)
+                checked += 1
+        self.assertEqual(checked, len(cases))
+
     def test_engine_inputs_are_quoted_in_parse_time_shell_calls(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -3,7 +3,7 @@ import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe
 import { guestImage } from './guest_image.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -18,6 +18,7 @@ const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_TOOLCHAIN = '1.98.0'
 const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`
 const MOLD_PACKAGE = 'mold=1.10.1+dfsg-1'
+const GPUI_LINUX_PACKAGES = ['libxkbcommon-dev', 'libxkbcommon-x11-dev', 'libwayland-dev', 'libxcb1-dev', 'libx11-dev', 'libx11-xcb-dev', 'libvulkan-dev', 'libfontconfig-dev', 'libfreetype-dev']
 const GIT_CREDENTIAL_VERSION = '2.41.0'
 const GIT_CREDENTIAL_SOURCE = `https://www.kernel.org/pub/software/scm/git/git-${GIT_CREDENTIAL_VERSION}.tar.gz`
 const GIT_CREDENTIAL_SHA256 = 'c4a6a3dd1827895a80cbd824e14d94811796ae54037549e0da93f7b84cb45b9f'
@@ -139,7 +140,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'src/constants/branchHealth.ts', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['crates/shared-errors/src/agent_run.rs', 'crates/shared-errors/src/agent_tooling.rs', 'crates/shared-errors/src/code.rs', 'crates/store/src/schema.rs', 'crates/workspace-runtime/src/preview_react_adapter.js', 'crates/workspace-runtime/src/vue_preview_adapter.js', 'crates/agents/src/microvm/preview_svelte_adapter.js', 'crates/agents/src/microvm/preview_svelte_plugin.mjs', 'crates/shared-types/src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
@@ -157,6 +158,8 @@ const HOOK_SOURCE = ['.claude/hooks/**', '.codex/hooks/**', 'tools/shims/**', 'M
 const HOOK_TESTS = '.claude/hooks/tests'
 const SHIM_TESTS = 'tools/shims/tests'
 const DOC_TESTS = 'docs/tests'
+const CI_TOOL_TESTS = 'tools/ci/tests'
+const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
@@ -204,6 +207,9 @@ const DAEMON_ARTIFACT_TEST = 'daemon_artifact'
 const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
+const APP_PACKAGE = 'ngg'
+const APP_GENERATE_TYPES_FEATURE = `${APP_PACKAGE}/generate-types`
+const PRODUCTION_CHECKS = [['-p', APP_PACKAGE, '--features', APP_GENERATE_TYPES_FEATURE], ['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
@@ -782,6 +788,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         'librsvg2-dev',
         'libsoup-3.0-dev',
         'libssl-dev',
+        ...GPUI_LINUX_PACKAGES,
         'clang',
         MOLD_PACKAGE,
         'pkg-config',
@@ -1523,6 +1530,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
+  private async productionCheck(source: Directory, runId: string, cargoJobs: number): Promise<string> {
+    return PRODUCTION_CHECKS.reduce(
+      (container, selection) => container.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection]),
+      this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId),
+    ).stdout()
+  }
+
   @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory): Promise<string> {
     await this.fetchCargoRegistry(source)
@@ -1533,8 +1547,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const capacity = await this.engineCapacity(source, runId)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
-      : VERIFY_LANE_NAMES.slice(0, 1)
-    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'> = macosSdk === undefined
+      : FAST_VERIFY_LANE_NAMES
+    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | 'macosClippy'> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, 'macosClippy']
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
@@ -1543,8 +1557,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-yaml'])
-      .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
     let acceptanceBase: Container | undefined
     let repositoryLeaseRust: Container | undefined
@@ -1593,8 +1605,17 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ], { maxConcurrent: 1, reportAll: true })
     }
 
+    const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-yaml'])
+      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(sizing.cargoJobs)])
+      .stdout()
+    const rustSubLanes = [
+      { name: 'ciToolTests', run: ciToolTests },
+      { name: 'cargo', run: runRust },
+    ]
+
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
-      rust: () => runRust(),
+      rust: () => verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true }),
       muslClippy: () => this.muslClippyBody(source, runId, sizing.cargoJobs),
       muslDaemonTests: () => this.muslDaemonTestsBody(source, runId, sizing.cargoJobs),
       gitCredentialAttributes: () => this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs),
@@ -1614,10 +1635,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const macosClippyRunner = macosSdk === undefined
       ? undefined
       : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs)
+    const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)
     const lanes = laneNames.map(name => ({ name, run: async () => {
       const started = Date.now()
       try {
-        const runner = name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
+        const runner = name === PRODUCTION_CHECK_LANE ? productionCheckRunner : name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
         if (runner === undefined) throw new Error('macOS Clippy requires a macOS SDK')
         const output = await runner()
         return `${laneTiming(name, started)}\n${output}`

@@ -24,6 +24,8 @@ mod agent_tool_interaction;
 mod agent_tooling_error_redaction;
 #[path = "../branch.rs"]
 mod branch;
+#[path = "../branch_blocker_contract.rs"]
+mod branch_blocker_contract;
 #[path = "../branch_hygiene_leases.rs"]
 mod branch_hygiene_leases;
 #[path = "../branch_integration.rs"]
@@ -112,6 +114,8 @@ mod merge;
 mod merge_cleanup_recovery;
 #[path = "../merge_recovery.rs"]
 mod merge_recovery;
+#[path = "../multiplan.rs"]
+mod multiplan;
 #[path = "../parity_1859.rs"]
 mod parity_1859;
 #[path = "../pr_inbox.rs"]
@@ -122,8 +126,6 @@ mod pr_parity;
 mod pr_review_tab;
 #[path = "../preview.rs"]
 mod preview;
-#[path = "../programme.rs"]
-mod programme;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
 #[path = "../provider_review.rs"]
@@ -138,6 +140,8 @@ mod release_lease;
 mod remote;
 #[path = "../remote_invalidation.rs"]
 mod remote_invalidation;
+#[path = "../remote_repository_open.rs"]
+mod remote_repository_open;
 #[path = "../remote_repository_settings.rs"]
 mod remote_repository_settings;
 #[path = "../remote_workflows.rs"]

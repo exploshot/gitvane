@@ -38,6 +38,9 @@ const UNREACHABLE_MARKERS: [&str; 5] = [
     "Network is unreachable",
     "Operation timed out",
 ];
+const SSH_BANNER_TIMEOUT: &str = "Connection timed out during banner exchange";
+const SSH_TIMED_OUT_PREFIX: &str = "Connection to ";
+const SSH_TIMED_OUT_SUFFIX: &str = " timed out";
 const SSH_CONNECT_PREFIX: &str = "ssh: connect to host ";
 const SSH_RESOLVE_PREFIX: &str = "ssh: Could not resolve hostname ";
 const SSH_RESOLVE_SUFFIX: &str = ": Name or service not known";
@@ -199,6 +202,14 @@ fn authentication_diagnostic(line: &str) -> bool {
 
 fn unreachable_diagnostic(line: &str) -> bool {
     UNREACHABLE_MARKERS.contains(&line)
+        || line == SSH_BANNER_TIMEOUT
+        || line.strip_prefix(SSH_TIMED_OUT_PREFIX).is_some_and(|detail| {
+            detail.strip_suffix(SSH_TIMED_OUT_SUFFIX).is_some_and(|address_port| {
+                address_port.split_once(SSH_PORT_SEPARATOR).is_some_and(|(address, port)| {
+                    address.parse::<std::net::IpAddr>().is_ok() && port.parse::<u16>().is_ok()
+                })
+            })
+        })
         || line.strip_prefix(SSH_CONNECT_PREFIX).is_some_and(|detail| {
             detail.rsplit_once(": ").is_some_and(|(target_port, reason)| {
                 UNREACHABLE_MARKERS.contains(&reason)

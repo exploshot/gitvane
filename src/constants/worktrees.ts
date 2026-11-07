@@ -22,6 +22,10 @@ export const WORKTREE_COPY = {
   prune: 'Prune worktrees',
   attentionSeparator: '; ',
   pruneAttention: (paths: string[]) => `Worktree staging requires attention: ${paths.join(', ')}`,
+  stagedPathAttention: (path: string, reason: string | null) => reason === null ? path : `${path} (${reason})`,
+  stagedPathReasons: {
+    stagedTreeDepth: 'the staged tree is nested too deeply to delete safely',
+  },
   cleanupAttention: (path: string, detail: string | null, command: string) =>
     `Merge cleanup requires attention: ${path}. ${detail ?? ''} Recovery command: ${command}`,
   confirmRemove: 'Remove this worktree and its directory?',

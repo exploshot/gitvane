@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import shlex
+import selectors
 import shutil
 import signal
 import subprocess
@@ -14,6 +15,7 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+from process_bounds import PROCESS_START_SECONDS
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -24,12 +26,15 @@ SPEC.loader.exec_module(gate)
 BUSY_STATUS = 17
 WAIT_SECONDS = 1
 HOLDER_SECONDS = 10
-READY_SECONDS = 5
-POLL_SECONDS = 0.02
+BEHAVIOUR_SECONDS = 5
+HOLDER_READY_SIGNAL = 'holder-ready'
+CHILD_READY_SIGNAL = 'child-ready'
+ANCESTORS_READY_SIGNAL = 'ancestors-ready'
+READ_CHUNK_BYTES = 65536
 EXPECTED_WORKTREES = 3
 EXPECTED_LOCK_FILES = 2
 WRAPPER_SILENCE_SECONDS = 1.5
-NESTED_LANE_SILENCE_SECONDS = WRAPPER_SILENCE_SECONDS + READY_SECONDS
+NESTED_LANE_SILENCE_SECONDS = WRAPPER_SILENCE_SECONDS + BEHAVIOUR_SECONDS
 NESTED_LANE_START_DELAY_SECONDS = 0.3
 
 
@@ -41,7 +46,7 @@ class GateLockTests(unittest.TestCase):
             evidence = root / 'evidence.lock'
             lock.mkdir()
             result = subprocess.run(self.command(lock, evidence, 90, 'true'),
-                                    capture_output=True, text=True, timeout=READY_SECONDS,
+                                    capture_output=True, text=True, timeout=PROCESS_START_SECONDS,
                                     check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(str(lock), result.stderr)
@@ -52,11 +57,11 @@ class GateLockTests(unittest.TestCase):
             root = Path(temporary)
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
-            holder = self.holder(lock, evidence, root / 'ready')
+            holder = self.holder(lock, evidence)
             try:
                 result = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                         capture_output=True, text=True,
-                                        timeout=READY_SECONDS, check=False)
+                                        timeout=PROCESS_START_SECONDS, check=False)
                 self.assertEqual(result.returncode, BUSY_STATUS, result.stderr)
                 self.assertIn(f'another build/verification owns the lock at {evidence}',
                               result.stderr)
@@ -92,7 +97,7 @@ class GateLockTests(unittest.TestCase):
             self.assertFalse(lock.exists())
             result = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                     capture_output=True, text=True,
-                                    timeout=READY_SECONDS, check=False)
+                                    timeout=PROCESS_START_SECONDS, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(lock.is_file())
             self.assertTrue(evidence.is_file())
@@ -128,10 +133,10 @@ class GateLockTests(unittest.TestCase):
             result = subprocess.run(self.command(lock, evidence, 0, script,
                                                  silence_seconds=1),
                                     cwd=root, capture_output=True, text=True,
-                                    timeout=READY_SECONDS, check=False)
+                                    timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertLess(elapsed, READY_SECONDS)
+            self.assertLess(elapsed, BEHAVIOUR_SECONDS)
             self.assertTrue(marker.exists())
             self.assertFalse(gate.group_alive(int(marker.read_text())))
             self.assertEqual((root / f'{lock.name}.verdict.log').read_text().splitlines()[0],
@@ -141,7 +146,7 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(len((root / f'{lock.name}.verdict.log').read_text().splitlines()), 2)
             acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                       cwd=root, capture_output=True, text=True,
-                                      timeout=READY_SECONDS, check=False)
+                                      timeout=PROCESS_START_SECONDS, check=False)
             self.assertEqual(acquired.returncode, 0, acquired.stderr)
 
     def test_wrapper_timeout_stops_nested_lane_session_and_releases_both_locks(self):
@@ -168,7 +173,7 @@ class GateLockTests(unittest.TestCase):
             result = subprocess.run(self.command(lock, evidence, 0, script,
                                                  silence_seconds=WRAPPER_SILENCE_SECONDS),
                                     cwd=root, capture_output=True, text=True,
-                                    timeout=READY_SECONDS, check=False)
+                                    timeout=PROCESS_START_SECONDS, check=False)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertTrue(marker.exists())
             child_pid, inherited_locks = map(int, marker.read_text().split())
@@ -220,7 +225,7 @@ class GateLockTests(unittest.TestCase):
                                            stderr=subprocess.PIPE, text=True)
                 os.write(descriptor, b'closed\n')
                 fcntl.flock(descriptor, fcntl.LOCK_UN)
-                _, stderr = process.communicate(timeout=READY_SECONDS)
+                _, stderr = process.communicate(timeout=PROCESS_START_SECONDS)
                 self.assertEqual(process.returncode, 1, stderr)
                 self.assertFalse(marker.exists())
                 self.assertEqual(racing.read_text().splitlines(), ['closed'])
@@ -228,22 +233,68 @@ class GateLockTests(unittest.TestCase):
                 os.close(descriptor)
                 if process is not None and process.poll() is None:
                     process.kill()
-                    process.wait(timeout=READY_SECONDS)
+                    process.wait(timeout=PROCESS_START_SECONDS)
 
-    def holder(self, lock, evidence, marker, cwd=None):
-        script = f'printf ready > "{marker}"; sleep {HOLDER_SECONDS}'
-        process = subprocess.Popen(self.command(lock, evidence, 0, script), cwd=cwd,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + READY_SECONDS
-        while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
-            time.sleep(POLL_SECONDS)
-        self.assertTrue(marker.exists())
+    def holder(self, lock, evidence, cwd=None):
+        script = f'echo {HOLDER_READY_SIGNAL}; sleep {HOLDER_SECONDS}'
+        process, _ = self.launch(self.command(lock, evidence, 0, script), (HOLDER_READY_SIGNAL,),
+                                 cwd=cwd)
         return process
+
+    def launch(self, command, expected, cwd=None):
+        process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE)
+        seen = {}
+        output = b''
+        errors = b''
+        deadline = time.monotonic() + PROCESS_START_SECONDS
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ, 'stdout')
+            selector.register(process.stderr, selectors.EVENT_READ, 'stderr')
+            while len(seen) < len(expected) and selector.get_map():
+                remaining = deadline - time.monotonic()
+                events = selector.select(timeout=remaining) if remaining > 0 else []
+                if not events:
+                    break
+                for key, _ in events:
+                    chunk = os.read(key.fileobj.fileno(), READ_CHUNK_BYTES)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                    elif key.data == 'stdout':
+                        output += chunk
+                    else:
+                        errors += chunk
+                for line in output.decode(errors='replace').split('\n')[:-1]:
+                    prefix, _, rest = line.partition(' ')
+                    if prefix in expected:
+                        seen[prefix] = rest
+        if len(seen) < len(expected):
+            still_running = process.poll() is None
+            if still_running:
+                process.kill()
+            returncode = process.wait(timeout=PROCESS_START_SECONDS)
+            try:
+                errors += self.available(process.stderr)
+            finally:
+                self.close(process)
+            self.fail(f'holder never signalled readiness: returncode={returncode} '
+                      f'still_running={still_running} stdout={output!r} stderr={errors!r}')
+        return process, seen
+
+    def available(self, stream):
+        os.set_blocking(stream.fileno(), False)
+        return stream.read() or b''
+
+    def close(self, process):
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
 
     def finish(self, process):
         if process.poll() is None:
             process.kill()
-        process.wait(timeout=READY_SECONDS)
+        process.wait(timeout=PROCESS_START_SECONDS)
+        self.close(process)
 
     def test_two_processes_wait_then_refuse_within_deadline(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -251,7 +302,7 @@ class GateLockTests(unittest.TestCase):
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
             log = root / 'gate.log'
-            holder = self.holder(lock, evidence, root / 'ready', cwd=root)
+            holder = self.holder(lock, evidence, cwd=root)
             try:
                 selected = list(root.glob('*.lock'))
                 self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
@@ -263,7 +314,7 @@ class GateLockTests(unittest.TestCase):
                 elapsed = time.monotonic() - start
                 self.assertEqual(blocked.returncode, BUSY_STATUS, blocked.stderr)
                 self.assertGreaterEqual(elapsed, WAIT_SECONDS)
-                self.assertLess(elapsed, WAIT_SECONDS + READY_SECONDS)
+                self.assertLess(elapsed, WAIT_SECONDS + BEHAVIOUR_SECONDS)
                 self.assertIn('busy after 1s', blocked.stderr)
                 self.assertFalse(log.exists())
                 self.assertFalse((root / '.gate.fast.sha').exists())
@@ -276,43 +327,37 @@ class GateLockTests(unittest.TestCase):
             root = Path(temporary)
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
-            child = root / 'child'
-            ancestors = root / 'ancestors'
             command = [sys.executable, str(SOURCE), 'run', '--log', str(root / 'gate.log'),
                        '--raw', str(root / 'raw.log'), '--silence-seconds',
-                       str(HOLDER_SECONDS * 2), '--', sys.executable, '-c',
-                       f'import os, time; from pathlib import Path; '
-                       f'Path({str(child)!r}).write_text(str(os.getpid())); '
+                       str(HOLDER_SECONDS * 2), '--stream', '--', sys.executable, '-c',
+                       f'import os, time; '
+                       f'print("{CHILD_READY_SIGNAL}", os.getpid(), flush=True); '
                        f'time.sleep({HOLDER_SECONDS})']
             script = (f'{shlex.join(command)} & supervisor=$!; '
-                      f'printf "%s %s" "$$" "$supervisor" > '
-                      f'{shlex.quote(str(ancestors))}; wait')
-            holder = subprocess.Popen(self.command(lock, evidence, 0, script),
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            deadline = time.monotonic() + READY_SECONDS
-            while (not child.exists() or not ancestors.exists()) and holder.poll() is None and time.monotonic() < deadline:
-                time.sleep(POLL_SECONDS)
-            self.assertTrue(child.exists())
-            self.assertTrue(ancestors.exists())
-            shell_pid, supervisor_pid = map(int, ancestors.read_text().split())
-            self.assertEqual(len({shell_pid, supervisor_pid, holder.pid}), 3)
-            selected = list(root.glob('*.lock'))
-            self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
-            identities = {path: path.stat().st_ino for path in selected}
+                      f'echo {ANCESTORS_READY_SIGNAL} "$$" "$supervisor"; wait')
+            holder, ready = self.launch(self.command(lock, evidence, 0, script),
+                                        (CHILD_READY_SIGNAL, ANCESTORS_READY_SIGNAL))
+            child_pid = None
             try:
+                child_pid = int(ready[CHILD_READY_SIGNAL])
+                shell_pid, supervisor_pid = map(int, ready[ANCESTORS_READY_SIGNAL].split())
+                self.assertEqual(len({shell_pid, supervisor_pid, holder.pid}), 3)
+                selected = list(root.glob('*.lock'))
+                self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
+                identities = {path: path.stat().st_ino for path in selected}
                 holder.send_signal(signal.SIGKILL)
-                holder.wait(timeout=READY_SECONDS)
+                holder.wait(timeout=PROCESS_START_SECONDS)
                 os.kill(shell_pid, signal.SIGKILL)
                 os.kill(supervisor_pid, signal.SIGKILL)
-                self.assertTrue(gate.alive(int(child.read_text())))
+                self.assertTrue(gate.alive(child_pid))
                 acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                           capture_output=True, text=True, check=False)
                 self.assertEqual(acquired.returncode, 0, acquired.stderr)
                 self.assertEqual({path: path.stat().st_ino for path in selected}, identities)
             finally:
-                if child.exists():
+                if child_pid is not None:
                     try:
-                        os.kill(int(child.read_text()), signal.SIGKILL)
+                        os.kill(child_pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
                 self.finish(holder)
@@ -365,7 +410,7 @@ class GateLockTests(unittest.TestCase):
                     os.killpg(group.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                group.wait(timeout=READY_SECONDS)
+                group.wait(timeout=PROCESS_START_SECONDS)
                 raise denied
 
             with mock.patch.object(gate, 'stop', side_effect=denied_stop):
@@ -474,7 +519,7 @@ class GateLockTests(unittest.TestCase):
                 evidence_paths.append(Path(result.stdout.strip()).resolve())
             self.assertEqual(len(evidence_paths), 2)
             self.assertEqual(len(set(evidence_paths)), 2)
-            holder = self.holder(shared, evidence_paths[0], root / 'ready', cwd=first)
+            holder = self.holder(shared, evidence_paths[0], cwd=first)
             try:
                 blocked = subprocess.run(self.command(shared, evidence_paths[1], WAIT_SECONDS,
                                                       'true'), cwd=second, capture_output=True,

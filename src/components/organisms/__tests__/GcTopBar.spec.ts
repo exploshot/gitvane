@@ -12,6 +12,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { CLASS_SEPARATOR, WORKSPACE_TABS_LAYOUT_CLASSES } from '@/constants/workspace'
+import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useMessagesStore } from '@/stores/messages'
 import { setTestHostPlatform } from '@/tests/support/hostPlatform'
@@ -27,7 +28,7 @@ vi.mock('@/stores/openRepository', () => ({
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), listSshConfigHosts: vi.fn(),
   listRemoteDirectory: vi.fn(), prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
-  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
+  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(), getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const navigationMock = vi.hoisted(() => ({ openPath: vi.fn() }))
@@ -106,6 +107,7 @@ beforeEach(() => {
   openRepositoryMock.mockReset()
   vi.resetAllMocks()
   navigationMock.openPath.mockResolvedValue(undefined)
+  commands.getJobProgress.mockResolvedValue({ status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } })
   commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
   commands.listRemoteDirectory.mockResolvedValue({ status: 'error', error: { code: 'remote_directory', message: 'not fixtured in this suite' } })
 })
@@ -370,6 +372,14 @@ describe('repository source control', () => {
     expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).not.toBeNull()
   })
 
+  it('opens the clone modal when a clone is requested through the shell store', async () => {
+    setup()
+    expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).toBeNull()
+    useShellStore().requestClone()
+    await nextTick()
+    expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).not.toBeNull()
+  })
+
   // see NGG-244: repo-source.group (GcTopBar.vue:35) carries overflow-hidden
   // deliberately, to clip the split control's rounded corners - that same
   // overflow-hidden used to clip the dropdown panel itself, painting it
@@ -439,7 +449,7 @@ describe('clone modal remote connect handoff', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
         repositories: [{ endpoint: CONNECT_ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })

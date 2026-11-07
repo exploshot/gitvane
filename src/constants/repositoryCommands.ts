@@ -1,5 +1,6 @@
 import { FETCH_SHORTCUT, PULL_SHORTCUT, PUSH_SHORTCUT } from '@/constants/keyboardShortcuts'
 import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
+import type { IconName } from '@/constants/shell'
 import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
@@ -8,6 +9,7 @@ export const REPOSITORY_COMMAND_MESSAGE_IDENTITY = {
   pull: (path: string, status: PullStatus) => `repository-command:${path}:pull:${status}`,
   invalid: (path: string) => `repository-command:${path}:invalid`,
   refreshFailed: (path: string) => `repository-command:${path}:refresh-failed`,
+  remotesUnavailable: (path: string) => `repository-command:${path}:remotes-unavailable`,
   completed: (path: string) => `repository-command:${path}:completed`,
   branch: (path: string, operation: 'create' | 'delete') => `repository-command:${path}:branch:${operation}`,
 } as const
@@ -24,8 +26,22 @@ export const REPOSITORY_COMMAND_GROUPS = [
 ] as const
 export const REPOSITORY_COMMAND_KINDS = REPOSITORY_COMMAND_GROUPS.flatMap(group => group.commands)
 export const REPOSITORY_COMMAND_COMPACT_GROUPS = [REPOSITORY_COMMAND_GROUPS[0]] as const
-export const REPOSITORY_COMMAND_NETWORK_MENU_KINDS = ['pull', 'push'] as const
 export type RepositoryCommandKind = typeof REPOSITORY_COMMAND_GROUPS[number]['commands'][number]
+export const REPOSITORY_COMMAND_NETWORK_MENU_KINDS = ['pull', 'push'] as const
+export type RememberedCommandKind = Extract<RepositoryCommandKind, 'fetch' | 'pull' | 'push'>
+export const REPOSITORY_REMEMBERED_COMMAND_KINDS: readonly RememberedCommandKind[] = ['fetch', 'pull', 'push']
+export type SplitCommandKind = Exclude<RepositoryCommandKind, 'commit'>
+export const REPOSITORY_SPLIT_COMMAND_ICONS = {
+  branch: 'branch', fetch: 'refresh', pull: 'download', push: 'upload',
+} as const satisfies Record<SplitCommandKind, IconName>
+export const REMEMBERED_RUN = { ran: 'ran', failed: 'failed', needsOptions: 'needsOptions' } as const
+export type RememberedRun = typeof REMEMBERED_RUN[keyof typeof REMEMBERED_RUN]
+export const REPOSITORY_DEFAULT_REMOTE = 'origin'
+export const REPOSITORY_REMOTES_FAILURE_KIND = 'repository-remotes'
+export const REPOSITORY_COMMAND_OPTIONS_TASK_IDENTITY = {
+  read: 'repository-command-options-read',
+  write: 'repository-command-options-write',
+} as const
 
 export const REPOSITORY_COMMAND_SHORTCUTS: readonly { readonly shortcut: KeyboardShortcut, readonly kind: RepositoryCommandKind }[] = [
   { shortcut: FETCH_SHORTCUT, kind: 'fetch' },
@@ -66,9 +82,9 @@ export const REPOSITORY_COMMAND_COPY = {
   prune: 'Prune deleted remote references', tags: 'Download tags',
   pushHint: 'Push the current local branch to the same branch name on this remote. Force push is disabled.',
   detached: 'Check out a local branch before pushing.', working: 'Working…',
-  refreshFailed: 'Operation completed, but refreshing repository state failed. Refresh before continuing.',
+  refreshFailed: 'The command succeeded, but refreshing repository state failed. Refresh before continuing.',
   invalid: 'The command returned invalid data.', invalidInput: 'Complete the required fields before continuing.',
-  unavailable: 'The repository is busy or unavailable.', completed: 'Operation completed.',
+  unavailable: 'The repository is busy or unavailable.',
   error: 'Repository operation failed.', retry: 'Retry',
   pullPolicy: 'Integration policy', choosePullPolicy: 'Choose how to integrate',
   fastForwardOnly: 'Fast-forward only', merge: 'Merge upstream changes', rebase: 'Rebase local commits',
@@ -76,7 +92,28 @@ export const REPOSITORY_COMMAND_COPY = {
   pullHint: 'Fetch and integrate the current branch’s configured upstream.',
   rebaseHint: 'Replay local commits on the upstream. A conflict restores your original branch.',
   pullCurrent: 'Current branch', pullUpstream: 'Upstream reference', pullPrevious: 'Previous commit', pullTarget: 'Fetched commit',
+  optionsOf: (action: string) => `${action} options`,
+  loadingOptions: 'Loading command options…',
+  optionsLoadFailed: 'Could not load the remembered command options.',
+  optionsSaveFailed: 'Could not remember the command options.',
   cancelPull: 'Cancel pull', cancellingPull: 'Cancellation requested. Integration already started may finish.',
+} as const
+
+export const REPOSITORY_COMPLETION_COPY = {
+  committed: (shortSha: string, branch: string | null) =>
+    branch === null ? `Committed ${shortSha}` : `Committed ${shortSha} on ${branch}`,
+  amended: (shortSha: string, branch: string | null) =>
+    branch === null ? `Amended to ${shortSha}` : `Amended to ${shortSha} on ${branch}`,
+  createdBranch: (name: string) => `Created branch ${name}`,
+  deletedBranch: (name: string) => `Deleted branch ${name}`,
+  fetched: (remote: string, detail: string) => `Fetched ${remote}: ${detail}`,
+  pushed: (branch: string, remote: string, detail: string | null) =>
+    detail === null ? `Pushed ${branch} to ${remote}` : `Pushed ${branch} to ${remote}: ${detail}`,
+  noChanges: 'no changes',
+  updatedRefs: (count: number) => pluralize(count, 'updated reference'),
+  ahead: (count: number) => `${count} ahead`,
+  behind: (count: number) => `${count} behind`,
+  deltaSeparator: ', ',
 } as const
 
 export const PULL_STATUS_COPY = {

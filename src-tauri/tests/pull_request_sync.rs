@@ -87,9 +87,15 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
     let validation = Error::Validation { reason: "invalid cursor".to_owned() };
     assert_eq!(classify_error_to_sync_failure(&validation), PullRequestSyncFailure::InvalidPage);
 
-    let rate_limited =
-        Error::RateLimited { provider: "github".to_owned(), detail: "retry later".to_owned() };
-    assert_eq!(classify_error_to_sync_failure(&rate_limited), PullRequestSyncFailure::RateLimited);
+    let rate_limited = Error::RateLimited {
+        provider: "github".to_owned(),
+        detail: "retry later".to_owned(),
+        reset_at: None,
+    };
+    assert_eq!(
+        classify_error_to_sync_failure(&rate_limited),
+        PullRequestSyncFailure::RateLimited { reset_at: None }
+    );
 
     let provider_response = Error::ProviderResponse {
         provider: "github".to_owned(),
@@ -194,7 +200,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         "AgentBus",
         "AgentHistory",
         "Flow",
-        "Programme",
+        "Multiplan",
     ];
     for variant in split_variants {
         assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
@@ -247,12 +253,12 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         enum_variants(include_str!("../../crates/shared-errors/src/flow.rs"), "FlowRejection")
             .len();
     assert!(flow_reason_count > 1);
-    let programme_reason_count = enum_variants(
-        include_str!("../../crates/shared-errors/src/programme.rs"),
-        "ProgrammeRejection",
+    let multiplan_reason_count = enum_variants(
+        include_str!("../../crates/shared-errors/src/multiplan.rs"),
+        "MultiplanRejection",
     )
     .len();
-    assert!(programme_reason_count > 1);
+    assert!(multiplan_reason_count > 1);
     assert_eq!(
         ERROR_CODES.len(),
         error_variant_count
@@ -274,7 +280,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             + agent_bus_reason_count
             + agent_history_reason_count
             + flow_reason_count
-            + programme_reason_count
+            + multiplan_reason_count
             + remote_connect_code_count
             + REMOTE_PROTOCOL_FAILURE_CODE_COUNT
     );
@@ -1033,7 +1039,7 @@ async fn a_rate_limited_refusal_records_the_rate_limited_failure() {
 
     let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
-    assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited));
+    assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited { reset_at: None }));
 }
 
 #[tokio::test]
@@ -1804,7 +1810,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
 
     let state = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
-    assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited));
+    assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited { reset_at: None }));
     let expected_checkpoint = "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true";
     assert_eq!(state.next_cursor.as_deref(), Some(expected_checkpoint));
 

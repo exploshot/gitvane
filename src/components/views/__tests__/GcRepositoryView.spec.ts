@@ -64,6 +64,7 @@ import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { captureHistoryScrollAnchor, historyScrollTop, registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DependencyAnalysisScope, DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
 
 const commands = vi.hoisted(() => ({
@@ -578,7 +579,7 @@ describe('GcRepositoryView', () => {
     remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
       endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
       sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
-      health: { status: 'disconnected', reason: 'transportLost', cause: null },
+      stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'disconnected', reason: 'transportLost', cause: null },
     } } })
     await nextTick()
 
@@ -596,7 +597,7 @@ describe('GcRepositoryView', () => {
     remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
       endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
       sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
-      health: { status: 'connected' },
+      stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     } } })
     const tab = workspace.openRepositoryTab(REMOTE_ENDPOINT)
     store.registerTab(tab)
@@ -622,7 +623,7 @@ describe('GcRepositoryView', () => {
     const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
     commands.connect.mockResolvedValue({ status: 'ok', data: {
       schemaVersion: 1, sessionId: nextSession, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', repositories: [{ endpoint: nextEndpoint,
+      resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{ endpoint: nextEndpoint,
         grantId: 'grant_12345678901', label: 'gitvane', repositoryPath: '/home/ada/project' }],
     } })
     await failures[0]?.action?.run()
@@ -3192,12 +3193,12 @@ describe('remote worktree inspection and submodule coherence', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
         [CHILD_ENDPOINT]: {
           endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
           label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -3247,12 +3248,12 @@ describe('remote worktree inspection and submodule coherence', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
         [CHILD_ENDPOINT]: {
           endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
           label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -3290,7 +3291,7 @@ describe('remote worktree inspection and submodule coherence', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -3330,7 +3331,7 @@ describe('remote worktree inspection and submodule coherence', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })

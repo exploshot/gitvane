@@ -1,6 +1,7 @@
 #![cfg(unix)]
 use providers_remote::{
-    DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, SshDaemonLauncher, SshLauncherConfig,
+    DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, OWNED_DATA_BUSY_EXIT,
+    OWNED_DATA_BUSY_MARKER, SshDaemonLauncher, SshLauncherConfig,
 };
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::{
@@ -22,6 +23,7 @@ const NOT_EXECUTABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture
 const REFUSAL_PADDING_BYTES: usize = 64 * 1024;
 const DAEMON_FAILURE_EXIT: i32 = 17;
 const PACKAGED_RESOURCES: &str = "/usr/lib/GitVane";
+const PACKAGED_SIDECARS: &str = "/usr/lib/GitVane/sidecars";
 const RESOURCE_REFUSAL_EXIT: i32 = 94;
 const RESOURCE_REFUSAL_MARKER: &str = "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE";
 const FIXTURE_EXECUTABLE_MODE: u32 = 0o755;
@@ -206,7 +208,7 @@ fn receipt_with_paths(managed_home: &str, runtime_base: &str) -> DaemonBootstrap
 }
 fn shutdown_timeout(error: &Error) -> bool {
     match error {
-        Error::Timeout { phase: Phase::Shutdown } => true,
+        Error::Timeout { phase: Phase::Shutdown, .. } => true,
         Error::CleanupFailed { primary, cleanup } => {
             shutdown_timeout(primary) || shutdown_timeout(cleanup)
         }
@@ -237,12 +239,15 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
         "PermitLocalCommand=no",
         "RemoteCommand=none",
         "ForkAfterAuthentication=no",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=3",
     ];
     let matched: Vec<_> = expected
         .iter()
         .map(|option| args.iter().filter(|argument| argument.as_str() == *option).count())
         .collect();
-    assert_eq!(matched.len(), 10);
+    assert_eq!(matched.len(), 13);
     for count in matched {
         assert_eq!(count, 1);
     }
@@ -269,6 +274,8 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     assert!(nonce.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
     let mut resources = PathBuf::from(prepared.executable_path());
     assert!(resources.pop());
+    let executable = prepared.executable_path();
+    let runtime = prepared.runtime_directory();
     let expected_command = format!(
         "GITVANE_RESOURCE_DIR='{}'; \
          PATH='/run/current-system/sw/bin:/usr/bin:/bin'; export PATH; \
@@ -276,7 +283,10 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
          resource_name=.; gitvane_resource_refusal() {{ printf '%s %s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' \"$resource_name\" >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
          platform=$(uname -s) || gitvane_resource_refusal; \
          case \"$platform\" in \
-           Linux) GITVANE_RESOURCE_DIR='{PACKAGED_RESOURCES}'; \
+           Linux) if [ ! -e '{PACKAGED_RESOURCES}' ] && [ ! -L '{PACKAGED_RESOURCES}' ]; then \
+               exec '{executable}' --serve-owned '{runtime}'; \
+             fi; \
+             GITVANE_RESOURCE_DIR='{PACKAGED_RESOURCES}'; \
              root_uid=0; non_root_write_mode=18; single_link=1; \
              for resource_name in . sidecars sidecars/cloud-hypervisor sidecars/virtiofsd sidecars/manifest.json; do \
                resource_path=\"$GITVANE_RESOURCE_DIR\"; \
@@ -302,7 +312,7 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
            case \"$(cat /sys/module/apparmor/parameters/enabled)\" in \
              Y) [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles && [ -x /usr/bin/aa-exec ] || gitvane_profile_refusal; \
                 GITVANE_REQUIRED_APPARMOR_PROFILE='gitvane (enforce)'; export GITVANE_REQUIRED_APPARMOR_PROFILE; \
-                /usr/bin/aa-exec -p gitvane -- '{}' --serve-owned '{}'; status=$?; \
+                /usr/bin/aa-exec -p gitvane -- '{executable}' --serve-owned '{runtime}'; status=$?; \
                 if [ \"$status\" -eq 0 ]; then exit 0; fi; \
                 if [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles; then exit \"$status\"; fi; \
                 gitvane_profile_refusal ;; \
@@ -310,12 +320,8 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
              *) gitvane_profile_refusal ;; \
            esac; \
          fi; \
-         exec '{}' --serve-owned '{}'",
-        resources.display(),
-        prepared.executable_path(),
-        prepared.runtime_directory(),
-        prepared.executable_path(),
-        prepared.runtime_directory()
+         exec '{executable}' --serve-owned '{runtime}'",
+        resources.display()
     );
     assert_eq!(command, expected_command);
     assert!(!args.iter().any(|argument| argument.contains("token")));
@@ -548,16 +554,41 @@ async fn darwin_retains_daemon_resource_directory_without_linux_package() {
 }
 
 #[tokio::test]
-async fn missing_packaged_directory_or_sidecars_returns_typed_refusal() {
+async fn missing_packaged_sidecars_return_typed_refusal() {
+    let fixture = Fixture::shell("apparmor-absent");
+    fs::remove_dir_all(fixture.trusted_resources().join("sidecars")).unwrap();
+    assert_resource_refusal(&fixture, &format!("{PACKAGED_RESOURCES}/sidecars")).await;
+}
+
+#[tokio::test]
+async fn absent_package_launches_with_the_per_user_resource_directory_and_without_apparmor() {
     let mut checked = 0;
-    for missing in ["", "sidecars"] {
-        let fixture = Fixture::shell("apparmor-absent");
-        fs::remove_dir_all(fixture.trusted_resources().join(missing)).unwrap();
-        assert_resource_refusal(
-            &fixture,
-            format!("{PACKAGED_RESOURCES}/{missing}").trim_end_matches('/'),
+    for mode in ["apparmor-absent", "apparmor-unloaded"] {
+        let fixture = Fixture::shell(mode);
+        fs::remove_dir_all(fixture.trusted_resources()).unwrap();
+        let prepared = fixture.shell_receipt();
+        let directory = Path::new(prepared.executable_path()).parent().unwrap().to_path_buf();
+        let record = directory.join("package-absent-launch");
+        fs::write(
+            prepared.executable_path(),
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"${{GITVANE_RESOURCE_DIR-unset}}\" \"${{GITVANE_REQUIRED_APPARMOR_PROFILE-unset}}\" \"$1\" >'{}.tmp'\nmv '{}.tmp' '{}'\nprintf 'GitVane daemon ready %s\\n' \"$GITVANE_READY_NONCE\"\ncat >/dev/null\n",
+                record.display(),
+                record.display(),
+                record.display()
+            ),
         )
-        .await;
+        .unwrap();
+        let launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
+        wait_file(&record).await;
+        let lines: Vec<_> =
+            fs::read_to_string(&record).unwrap().lines().map(str::to_owned).collect();
+        assert_eq!(
+            lines,
+            [directory.display().to_string(), "unset".to_owned(), "--serve-owned".to_owned()]
+        );
+        assert!(!fixture.trusted_resources().exists());
+        assert_eq!(launcher.shutdown().await.unwrap().code, Some(0));
         checked += 1;
     }
     assert_eq!(checked, 2);
@@ -615,7 +646,7 @@ async fn symlinked_packaged_directories_return_typed_refusal() {
 #[tokio::test]
 async fn resource_refusal_survives_stderr_tail_eviction() {
     let fixture = Fixture::shell("apparmor-absent");
-    fs::remove_dir_all(fixture.trusted_resources()).unwrap();
+    fs::remove_dir_all(fixture.trusted_resources().join("sidecars")).unwrap();
     fs::write(
         fixture.root.path().join("shim-apparmor-refusal-padding"),
         vec![b'e'; REFUSAL_PADDING_BYTES],
@@ -626,7 +657,7 @@ async fn resource_refusal_survives_stderr_tail_eviction() {
     let error =
         tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
     assert!(
-        matches!(error, Error::ResourceDirectoryUnavailable { path } if path == PACKAGED_RESOURCES)
+        matches!(error, Error::ResourceDirectoryUnavailable { path } if path == PACKAGED_SIDECARS)
     );
     let tail = launcher.stderr_tail();
     assert!(tail.truncated);
@@ -638,6 +669,62 @@ async fn resource_refusal_survives_stderr_tail_eviction() {
             .any(|window| window == RESOURCE_REFUSAL_MARKER.as_bytes())
     );
     assert!(matches!(launcher.shutdown().await, Err(Error::ResourceDirectoryUnavailable { .. })));
+}
+
+fn owned_data_busy_launcher(fixture: &Fixture, marker: &str, code: i32) -> SshDaemonLauncher {
+    let prepared = fixture.shell_receipt();
+    fs::write(
+        prepared.executable_path(),
+        format!("#!/bin/sh\nprintf '%s\\n' \"{marker}\" >&2\nexit {code}\n"),
+    )
+    .unwrap();
+    SshDaemonLauncher::start(fixture.config(), &prepared).unwrap()
+}
+
+#[tokio::test]
+async fn owned_data_busy_marker_returns_typed_busy_refusal() {
+    let fixture = Fixture::shell("apparmor-absent");
+    let marker = format!("{OWNED_DATA_BUSY_MARKER} ${DAEMON_READY_NONCE_ENV}");
+    let mut launcher = owned_data_busy_launcher(&fixture, &marker, OWNED_DATA_BUSY_EXIT);
+    let error =
+        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
+    let Error::Protocol(refusal) = error else { panic!("unexpected launch error: {error}") };
+    assert!(matches!(refusal, shared_errors::Error::OwnedRemoteDataBusy));
+    assert_eq!(refusal.code(), "owned_remote_data_busy");
+    assert!(matches!(
+        launcher.shutdown().await,
+        Err(Error::Protocol(shared_errors::Error::OwnedRemoteDataBusy))
+    ));
+}
+
+#[tokio::test]
+async fn owned_data_busy_refusal_requires_matching_nonce_line_and_exit() {
+    let mut checked = 0;
+    for (marker, code) in [
+        (String::new(), OWNED_DATA_BUSY_EXIT),
+        (format!("{OWNED_DATA_BUSY_MARKER} wrong-nonce"), OWNED_DATA_BUSY_EXIT),
+        (
+            format!("prefix {OWNED_DATA_BUSY_MARKER} ${DAEMON_READY_NONCE_ENV}"),
+            OWNED_DATA_BUSY_EXIT,
+        ),
+        (
+            format!("{OWNED_DATA_BUSY_MARKER} ${DAEMON_READY_NONCE_ENV} suffix"),
+            OWNED_DATA_BUSY_EXIT,
+        ),
+        (format!("{OWNED_DATA_BUSY_MARKER} ${DAEMON_READY_NONCE_ENV}"), DAEMON_FAILURE_EXIT),
+    ] {
+        let fixture = Fixture::shell("apparmor-absent");
+        let mut launcher = owned_data_busy_launcher(&fixture, &marker, code);
+        assert_eq!(
+            tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap(),
+            Some(code)
+        );
+        assert!(
+            matches!(launcher.shutdown().await, Err(Error::Exited { phase: Phase::Launch, code: Some(actual) }) if actual == code)
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 5);
 }
 
 #[tokio::test]

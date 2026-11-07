@@ -58,8 +58,14 @@ const TEST_LAYER_VERSION: &str = "1";
 const TEST_GUEST_FORMAT: &str = "squashfs";
 const STAGED_GUEST_DIRECTORY: &str = "gitvane-data/guest-image";
 const OWNED_DATA_DIRECTORY: &str = "gitvane-data";
+const LAUNCH_PENDING_FILE: &str = ".launch-pending";
+const FAILED_LAUNCH_SENTINEL: &str = "failed-launch-sentinel";
+const LIVE_OWNER_SENTINEL: &str = "live-owner-sentinel";
 const GUEST_MANIFEST_FILE: &str = "manifest.json";
 const HOST_READY_PROBE_LIMIT: u32 = 1;
+const BUSY_READY_NONCE: &str = "0123456789abcdef0123456789abcdef";
+const PIPE_FILLER: u8 = b'.';
+const PIPE_FILL_CHUNK: usize = 4096;
 
 #[tokio::test]
 async fn owned_daemon_reads_started_flow_from_its_runtime_store() {
@@ -112,7 +118,7 @@ async fn owned_daemon_reads_started_flow_from_its_runtime_store() {
                     brief: "Read the flow from its daemon".to_owned(),
                     target_branch: "main".to_owned(),
                     plan: Some(vec!["Read history".to_owned()]),
-                    programme_approval: None,
+                    multiplan_approval: None,
                 },
                 definition: Some(Box::new(definition)),
             }),
@@ -251,8 +257,6 @@ impl Fixture {
         let root = temporary.path().canonicalize().unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
         let runtime = root.join("runtime");
-        fs::create_dir(&runtime).unwrap();
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
         let path = root.join("repository");
         let repo = git2::Repository::init(&path).unwrap();
         fs::write(path.join("tracked.txt"), b"owned daemon fixture\n").unwrap();
@@ -267,14 +271,21 @@ impl Fixture {
             .unwrap()
             .to_string();
         let config = serde_json::to_vec(&serde_json::json!({"version":1,"repositories":[{"label":"Owned repository","path":path}]})).unwrap();
-        fs::write(runtime.join("config.json"), &config).unwrap();
-        fs::write(runtime.join("token"), TOKEN).unwrap();
-        for name in ["config.json", "token"] {
-            fs::set_permissions(runtime.join(name), fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        assert_eq!(fs::read_dir(&runtime).unwrap().count(), 2);
         fs::write(root.join("unrelated-artifact"), b"immutable sibling artifact").unwrap();
-        Self { _temporary: temporary, root, runtime, sha, config }
+        let fixture = Self { _temporary: temporary, root, runtime, sha, config };
+        fixture.install_runtime();
+        fixture
+    }
+    fn install_runtime(&self) {
+        fs::create_dir(&self.runtime).unwrap();
+        fs::set_permissions(&self.runtime, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(self.runtime.join("config.json"), &self.config).unwrap();
+        fs::write(self.runtime.join("token"), TOKEN).unwrap();
+        for name in ["config.json", "token"] {
+            fs::set_permissions(self.runtime.join(name), fs::Permissions::from_mode(0o600))
+                .unwrap();
+        }
+        assert_eq!(fs::read_dir(&self.runtime).unwrap().count(), 2);
     }
     fn spawn(&self, owned: bool) -> Running {
         self.spawn_with(owned, None)
@@ -297,11 +308,7 @@ impl Fixture {
         resources: Option<&Path>,
         test_digest: Option<&str>,
     ) -> Running {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
-        if owned {
-            command.arg("--serve-owned");
-        }
-        command.arg(&self.runtime).env_clear().env("HOME", &self.root);
+        let mut command = self.command(owned);
         if let Some(home) = home {
             command.env("HOME", home);
         }
@@ -319,6 +326,14 @@ impl Fixture {
                 .spawn()
                 .unwrap(),
         )
+    }
+    fn command(&self, owned: bool) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
+        if owned {
+            command.arg("--serve-owned");
+        }
+        command.arg(&self.runtime).env_clear().env("HOME", &self.root);
+        command
     }
     async fn connect(&self, child: &mut Running) -> Client {
         let stream = tokio::time::timeout(DEADLINE, async {
@@ -751,6 +766,142 @@ async fn owned_startup_failure_after_claim_removes_its_runtime_only() {
     assert!(!fixture.runtime.exists());
     assert_eq!(fs::read_dir(&sibling).unwrap().count(), 1);
     assert_eq!(fs::read(sibling.join("token")).unwrap(), b"other session survives");
+    fixture.preserved_artifact();
+}
+
+#[tokio::test]
+async fn failed_owned_launch_residue_is_reclaimed_by_the_next_successful_connect() {
+    let fixture = Fixture::new();
+    let data = fixture.root.join(OWNED_DATA_DIRECTORY);
+    let invalid = serde_json::json!({"version":1,"repositories":[{"label":"Invalid repository","path":fixture.root.join("unrelated-artifact")}]});
+    fs::write(fixture.runtime.join("config.json"), serde_json::to_vec(&invalid).unwrap()).unwrap();
+    let failed = finish(fixture.spawn(true)).await;
+    assert!(!failed.status.success());
+    assert!(failed.stdout.is_empty());
+    assert!(!fixture.runtime.exists());
+    assert!(!data.exists());
+    let crashed = store::OwnedRemoteData::claim(&fixture.root).unwrap();
+    fs::write(data.join(FAILED_LAUNCH_SENTINEL), b"failed launch residue").unwrap();
+    assert_eq!(fs::read_dir(&data).unwrap().count(), 3);
+    assert!(data.join(store::OWNED_REMOTE_DATA_LOCK_FILE).is_file());
+    assert!(data.join(LAUNCH_PENDING_FILE).exists());
+    drop(crashed);
+    fixture.install_runtime();
+    let mut daemon = fixture.spawn(true);
+    let client = fixture.ready(&mut daemon).await;
+    assert!(data.is_dir());
+    assert!(!data.join(FAILED_LAUNCH_SENTINEL).exists());
+    assert!(!data.join(LAUNCH_PENDING_FILE).exists());
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(data.is_dir());
+    assert!(!data.join(FAILED_LAUNCH_SENTINEL).exists());
+    fixture.preserved_artifact();
+    drop(client);
+}
+
+#[tokio::test]
+async fn live_owned_data_holder_refuses_a_second_owned_launch_as_busy() {
+    let fixture = Fixture::new();
+    let data = fixture.root.join(OWNED_DATA_DIRECTORY);
+    let held = store::OwnedRemoteData::claim(&fixture.root).unwrap();
+    fs::write(data.join(LIVE_OWNER_SENTINEL), b"live owner data").unwrap();
+    let refused = finish(Running(
+        fixture
+            .command(true)
+            .env(providers_remote::DAEMON_READY_NONCE_ENV, BUSY_READY_NONCE)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ))
+    .await;
+    assert_eq!(refused.status.code(), Some(providers_remote::OWNED_DATA_BUSY_EXIT));
+    assert!(refused.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    let marker = format!("{} {BUSY_READY_NONCE}", providers_remote::OWNED_DATA_BUSY_MARKER);
+    let markers: Vec<&str> = stderr.lines().filter(|line| *line == marker).collect();
+    assert_eq!(markers.len(), 1, "{stderr}");
+    assert!(stderr.contains(&shared_errors::DaemonBootstrapError::OwnedRemoteDataBusy.to_string()));
+    assert!(!fixture.runtime.exists());
+    assert_eq!(fs::read(data.join(LIVE_OWNER_SENTINEL)).unwrap(), b"live owner data");
+    drop(held);
+    fixture.install_runtime();
+    let mut daemon = fixture.spawn(true);
+    let client = fixture.ready(&mut daemon).await;
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    fixture.preserved_artifact();
+    drop(client);
+}
+
+fn fill_pipe(writer: &std::io::PipeWriter) -> usize {
+    let flags = rustix::fs::fcntl_getfl(writer).unwrap();
+    rustix::fs::fcntl_setfl(writer, flags | rustix::fs::OFlags::NONBLOCK).unwrap();
+    let chunk = [PIPE_FILLER; PIPE_FILL_CHUNK];
+    let mut filled = 0;
+    loop {
+        match rustix::io::write(writer, &chunk) {
+            Ok(written) => filled += written,
+            Err(rustix::io::Errno::AGAIN) => break,
+            Err(error) => panic!("pipe fill failed: {error}"),
+        }
+    }
+    rustix::fs::fcntl_setfl(writer, flags).unwrap();
+    filled
+}
+
+#[tokio::test]
+async fn owned_launch_publishes_its_data_before_writing_the_ready_line() {
+    let fixture = Fixture::new();
+    let data = fixture.root.join(OWNED_DATA_DIRECTORY);
+    let socket = fixture.runtime.join("gitvane.sock");
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let filled = fill_pipe(&writer);
+    assert!(filled >= PIPE_FILL_CHUNK);
+    let mut daemon = Running(
+        fixture
+            .command(true)
+            .stdin(Stdio::piped())
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    tokio::time::timeout(DEADLINE, async {
+        while !socket.exists() || data.join(LAUNCH_PENDING_FILE).exists() {
+            assert!(daemon.0.try_wait().unwrap().is_none(), "daemon exited before publishing");
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(data.is_dir());
+    assert!(daemon.0.try_wait().unwrap().is_none());
+    let drained = std::thread::spawn(move || {
+        let mut output = Vec::new();
+        reader.read_to_end(&mut output).unwrap();
+        output
+    });
+    drop(daemon.0.stdin.take().unwrap());
+    let status = tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Some(status) = daemon.0.try_wait().unwrap() {
+                break status;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(status.success());
+    let output = drained.join().unwrap();
+    assert_eq!(output.len(), filled + providers_remote::DAEMON_READY_LINE.len());
+    assert!(output.ends_with(providers_remote::DAEMON_READY_LINE));
+    assert!(!data.join(LAUNCH_PENDING_FILE).exists());
     fixture.preserved_artifact();
 }
 

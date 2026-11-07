@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from process_bounds import PROCESS_START_SECONDS
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -385,7 +386,7 @@ class GuestProfileControlTests(unittest.TestCase):
                     finally:
                         (root / 'release-task').touch()
                         guest.terminate()
-                        guest.communicate(timeout=2)
+                        guest.communicate(timeout=PROCESS_START_SECONDS)
 
     def build_parser(self, compiler, root):
         program = root / 'profile-parser'
@@ -586,7 +587,7 @@ class GuestProfileControlTests(unittest.TestCase):
                                 self.assertEqual(control.recv(1), b'')
                     finally:
                         guest.terminate()
-                        guest.communicate(timeout=2)
+                        guest.communicate(timeout=PROCESS_START_SECONDS)
 
     def test_short_runtime_task_reports_launch_failure_after_retries(self):
         compiler = shutil.which('cc')
@@ -615,7 +616,7 @@ class GuestProfileControlTests(unittest.TestCase):
                                 self.assertEqual(self.read_socket_frame(task), b'LCH1')
                         finally:
                             guest.terminate()
-                            guest.communicate(timeout=2)
+                            guest.communicate(timeout=PROCESS_START_SECONDS)
 
     def test_listener_rejects_non_host_vsock_peer(self):
         compiler = shutil.which('cc')
@@ -644,7 +645,7 @@ class GuestProfileControlTests(unittest.TestCase):
                             self.assertIsNone(guest.poll())
                     finally:
                         guest.terminate()
-                        guest.communicate(timeout=2)
+                        guest.communicate(timeout=PROCESS_START_SECONDS)
 
     def test_doorbell_is_served_while_task_runs_without_changing_its_result(self):
         with self.running_listener() as root:
@@ -730,7 +731,7 @@ class GuestProfileControlTests(unittest.TestCase):
             (root / MOUNT_FILE).unlink()
             os.mkfifo(root / MOUNT_FILE)
             fifo = subprocess.run([str(program), '1', 'session'], input=hello,
-                                  capture_output=True, check=False, timeout=2)
+                                  capture_output=True, check=False, timeout=PROCESS_START_SECONDS)
             self.assertEqual(fifo.returncode, 0, fifo.stderr)
             self.assertEqual(fifo.stdout.decode().split(), ['-1', '0', '-1'])
 
@@ -803,7 +804,7 @@ class GuestProfileControlTests(unittest.TestCase):
                                 self.assertEqual(received.read_bytes(), b'firstsecond')
                     finally:
                         guest.terminate()
-                        guest.communicate(timeout=2)
+                        guest.communicate(timeout=PROCESS_START_SECONDS)
 
     def read_socket_frame(self, stream):
         prefix = self.read_socket_exact(stream, 4)

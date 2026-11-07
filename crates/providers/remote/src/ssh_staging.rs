@@ -1,12 +1,13 @@
 use crate::remote_consent::DeploymentConsentToken;
-use crate::resource_bundle::VerifiedResourceBundle;
+use crate::resource_bundle::{VerifiedResourceBundle, VerifiedResourceFile};
 use crate::ssh_capture;
-use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port, quote};
+use crate::ssh_invocation::{add_hardened_arguments, add_pinned_host, add_port, quote};
 use crate::ssh_launcher::{
     LINUX_RESOURCE_DIRECTORY, LINUX_RESOURCE_PATHS, LaunchRefusal, RESOURCE_REFUSAL_EXIT,
     RESOURCE_REFUSAL_MARKER, classify_launch_error,
 };
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
+use futures_util::stream::{self, StreamExt, TryStreamExt};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
@@ -30,8 +31,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 type Result<T> = std::result::Result<T, Error>;
-const OPERATION_LIMIT: Duration = Duration::from_secs(30);
-const PREPARATION_LIMIT: Duration = Duration::from_secs(90);
+pub(crate) const OPERATION_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const PREPARATION_LIMIT: Duration = Duration::from_secs(90);
 const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OBSERVER_LIMIT: Duration = Duration::from_secs(80);
 const OUTPUT_LIMIT: usize = 8192;
@@ -51,6 +52,8 @@ const HOST_FIELDS: usize = 7;
 const STAGE_HEADER: &str = "GITVANE_STAGE_V1";
 const COLLISION_EXIT: i32 = 124;
 const POLICY_REFUSAL_EXIT: i32 = 125;
+pub const STAGING_UPLOAD_CONCURRENCY: usize = 3;
+const OUTCOME_MARKER: &str = "GITVANE_RESOURCE_OUTCOME";
 #[derive(Clone)]
 pub struct SshStagingConfig {
     pub ssh_binary: PathBuf,
@@ -135,8 +138,14 @@ impl StagedDaemon {
         stop: Cancellation,
     ) -> Result<()> {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
-        stage_resource_files(&lease.capabilities, lease.artifact.manifest().sha256(), bundle, stop)
-            .await
+        stage_resource_files(
+            &lease.capabilities,
+            lease.artifact.manifest().sha256(),
+            bundle,
+            stop,
+            None,
+        )
+        .await
     }
     pub(crate) async fn discard_prepared(&self, runtime_directory: &str) -> Result<()> {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
@@ -165,12 +174,21 @@ impl StagedDaemon {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StagedFiles {
+    pub staged: u32,
+    pub total: u32,
+}
+
+pub type ResourceStagedObserver = Arc<dyn Fn(StagedFiles) + Send + Sync>;
+
 pub async fn stage_remote_resources(
     config: SshStagingConfig,
     capabilities: SshHostCapabilities,
     artifact: Arc<VerifiedDaemonArtifact>,
     bundle: VerifiedResourceBundle,
     consent: &DeploymentConsentToken,
+    observer: Option<&ResourceStagedObserver>,
 ) -> Result<()> {
     if validate(&config)? != capabilities.trust {
         return Err(invalid("capability_destination"));
@@ -186,8 +204,34 @@ pub async fn stage_remote_resources(
         artifact.manifest().sha256(),
         bundle,
         Cancellation::default(),
+        observer,
     )
     .await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResourceOutcome {
+    Installed,
+    Present,
+    Absent,
+    Stored,
+}
+
+impl ResourceOutcome {
+    fn parse(stdout: &[u8], nonce: &str) -> Result<Self> {
+        let line = std::str::from_utf8(stdout).map_err(|_| Error::ResourceBundleUnavailable)?;
+        let word = line
+            .strip_prefix(&format!("{OUTCOME_MARKER} {nonce} "))
+            .and_then(|rest| rest.strip_suffix('\n'))
+            .ok_or(Error::ResourceBundleUnavailable)?;
+        match word {
+            "installed" => Ok(Self::Installed),
+            "present" => Ok(Self::Present),
+            "absent" => Ok(Self::Absent),
+            "stored" => Ok(Self::Stored),
+            _ => Err(Error::ResourceBundleUnavailable),
+        }
+    }
 }
 
 async fn stage_resource_files(
@@ -195,54 +239,112 @@ async fn stage_resource_files(
     artifact_digest: &str,
     bundle: VerifiedResourceBundle,
     stop: Cancellation,
+    observer: Option<&ResourceStagedObserver>,
 ) -> Result<()> {
-    for resource in bundle.into_files() {
-        let mut random = [0_u8; 16];
-        getrandom::fill(&mut random).map_err(|_| Error::ResourceBundleUnavailable)?;
-        let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let refusal_marker = format!("{RESOURCE_REFUSAL_MARKER} {nonce}");
-        let script = format!(
-            "system_sidecar_root='{LINUX_RESOURCE_DIRECTORY}'\n\
-             resource_refusal_marker='{refusal_marker}'\n\
-             resource_refusal_exit={RESOURCE_REFUSAL_EXIT}\n{RESOURCE}"
-        );
-        let mut arguments = capabilities.arguments();
-        arguments.extend([
-            artifact_digest.to_owned(),
-            resource.name.to_owned(),
-            resource.length.to_string(),
-            resource.digest,
-            nonce.clone(),
-        ]);
-        let capture = execute(
-            &capabilities.trust,
-            &script,
-            &arguments,
-            Input::File(resource.file),
-            stop.clone(),
-            Phase::Upload,
-        )
-        .await?;
-        let status = capture.status.map_err(|error| {
-            let refusal = LINUX_RESOURCE_PATHS.into_iter().find_map(|(name, path)| {
-                let refusal = LaunchRefusal::Resources { name, path };
-                (capture.stdout == format!("{}\n", refusal.marker(&nonce)).as_bytes())
-                    .then_some(refusal)
-            });
-            classify_launch_error(error, refusal)
-        });
-        match status {
-            Err(Error::Exited { code: Some(POLICY_REFUSAL_EXIT), .. }) => {
-                return Err(Error::ResourceBundleUnavailable);
-            }
-            Err(error) => return Err(error),
-            Ok(()) if !capture.stdout.is_empty() => {
-                return Err(Error::ResourceBundleUnavailable);
-            }
-            Ok(()) => {}
-        }
+    let files = bundle.into_files();
+    let total = u32::try_from(files.len()).map_err(|_| Error::ResourceBundleUnavailable)?;
+    let mut staged = 0_u32;
+    report_staged(observer, StagedFiles { staged, total });
+    stream::iter(files)
+        .map(|resource| stage_resource_file(capabilities, artifact_digest, resource, &stop))
+        .buffer_unordered(STAGING_UPLOAD_CONCURRENCY)
+        .try_for_each(|_outcome| {
+            staged = staged.saturating_add(1);
+            report_staged(observer, StagedFiles { staged, total });
+            async { Ok(()) }
+        })
+        .await
+}
+
+fn report_staged(observer: Option<&ResourceStagedObserver>, files: StagedFiles) {
+    if let Some(observer) = observer {
+        observer(files);
     }
-    Ok(())
+}
+
+async fn stage_resource_file(
+    capabilities: &SshHostCapabilities,
+    artifact_digest: &str,
+    resource: VerifiedResourceFile,
+    stop: &Cancellation,
+) -> Result<ResourceOutcome> {
+    let probe = run_resource_script(
+        capabilities,
+        artifact_digest,
+        &resource,
+        ResourceMode::Probe,
+        Input::Empty,
+        stop,
+    )
+    .await?;
+    if probe != ResourceOutcome::Absent {
+        return Ok(probe);
+    }
+    let file =
+        resource.file.try_clone().map_err(|error| io(Phase::Upload, "clone_resource", error))?;
+    run_resource_script(
+        capabilities,
+        artifact_digest,
+        &resource,
+        ResourceMode::Upload,
+        Input::File(file),
+        stop,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum ResourceMode {
+    Probe,
+    Upload,
+}
+
+async fn run_resource_script(
+    capabilities: &SshHostCapabilities,
+    artifact_digest: &str,
+    resource: &VerifiedResourceFile,
+    mode: ResourceMode,
+    payload: Input,
+    stop: &Cancellation,
+) -> Result<ResourceOutcome> {
+    let mut random = [0_u8; 16];
+    getrandom::fill(&mut random).map_err(|_| Error::ResourceBundleUnavailable)?;
+    let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let refusal_marker = format!("{RESOURCE_REFUSAL_MARKER} {nonce}");
+    let probe_only = u8::from(matches!(mode, ResourceMode::Probe));
+    let script = format!(
+        "system_sidecar_root='{LINUX_RESOURCE_DIRECTORY}'\n\
+         resource_refusal_marker='{refusal_marker}'\n\
+         outcome_marker='{OUTCOME_MARKER} {nonce}'\n\
+         probe_only={probe_only}\n\
+         resource_refusal_exit={RESOURCE_REFUSAL_EXIT}\n{RESOURCE}"
+    );
+    let mut arguments = capabilities.arguments();
+    arguments.extend([
+        artifact_digest.to_owned(),
+        resource.name.to_owned(),
+        resource.length.to_string(),
+        resource.digest.clone(),
+        nonce.clone(),
+    ]);
+    let capture =
+        execute(&capabilities.trust, &script, &arguments, payload, stop.clone(), Phase::Upload)
+            .await?;
+    let status = capture.status.map_err(|error| {
+        let refusal = LINUX_RESOURCE_PATHS.into_iter().find_map(|(name, path)| {
+            let refusal = LaunchRefusal::Resources { name, path };
+            (capture.stdout == format!("{}\n", refusal.marker(&nonce)).as_bytes())
+                .then_some(refusal)
+        });
+        classify_launch_error(error, refusal)
+    });
+    match status {
+        Err(Error::Exited { code: Some(POLICY_REFUSAL_EXIT), .. }) => {
+            Err(Error::ResourceBundleUnavailable)
+        }
+        Err(error) => Err(error),
+        Ok(()) => ResourceOutcome::parse(&capture.stdout, &nonce),
+    }
 }
 impl Drop for StagedDaemon {
     fn drop(&mut self) {
@@ -331,7 +433,7 @@ pub async fn stage_daemon(
     });
     tokio::time::timeout(OBSERVER_LIMIT, receiver)
         .await
-        .map_err(|_| Error::Timeout { phase: Phase::Upload })?
+        .map_err(|_| Error::Timeout { phase: Phase::Upload, budget: OBSERVER_LIMIT })?
         .map_err(|_| Error::SupervisorStopped)?
 }
 
@@ -587,7 +689,7 @@ async fn execute(
                 if status.success() { Ok(()) } else { Err(Error::Exited { phase, code: status.code() }) }
             }); },
             _ = stop.cancelled() => break Err(Error::Cancelled),
-            _ = &mut deadline => break Err(Error::Timeout { phase }),
+            _ = &mut deadline => break Err(Error::Timeout { phase, budget: limit }),
             result = &mut writer, if !writer_done => {
                 writer_done = true;
                 match result {
@@ -662,12 +764,20 @@ async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) ->
             match task.await {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
-                    return Err(combine(Error::Timeout { phase }, io(phase, "read_output", error)));
+                    return Err(combine(
+                        Error::Timeout { phase, budget: PIPE_LIMIT },
+                        io(phase, "read_output", error),
+                    ));
                 }
                 Err(error) if error.is_cancelled() => {}
-                Err(_) => return Err(combine(Error::Timeout { phase }, Error::SupervisorStopped)),
+                Err(_) => {
+                    return Err(combine(
+                        Error::Timeout { phase, budget: PIPE_LIMIT },
+                        Error::SupervisorStopped,
+                    ));
+                }
             }
-            Err(Error::Timeout { phase })
+            Err(Error::Timeout { phase, budget: PIPE_LIMIT })
         }
     }
 }
@@ -675,7 +785,7 @@ async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) ->
 async fn observe<T>(task: JoinHandle<Result<T>>, phase: Phase) -> Result<T> {
     tokio::time::timeout(OBSERVER_LIMIT, task)
         .await
-        .map_err(|_| Error::Timeout { phase })?
+        .map_err(|_| Error::Timeout { phase, budget: OBSERVER_LIMIT })?
         .map_err(|_| Error::SupervisorStopped)?
 }
 fn validate(config: &SshStagingConfig) -> Result<Trust> {
@@ -732,7 +842,7 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
         remote.push_str(&quote(argument));
     }
     let mut command = Command::new(&trust.executable);
-    command.args(HARDENED_SSH_ARGUMENTS);
+    add_hardened_arguments(&mut command);
     if let Some(host) = &trust.pinned_host {
         add_pinned_host(
             &mut command,

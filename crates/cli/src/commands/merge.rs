@@ -15,6 +15,7 @@ const INVALID_SESSION: &str = "invalid merge recovery session JSON";
 const SESSION_HELP: &str =
     "Expected session JSON from merge status; defaults to the current session";
 const RESOLUTION_HELP: &str = "Include a staged resolution edit outside the merge; repeat for each exact repository-relative path (no pathspecs)";
+const DISCARD_HELP: &str = "Back up the merge, index and worktree diff, then reset the worktree to HEAD even with unrelated staged or modified files";
 const IDLE_TEXT: &str = "No interrupted merge\n";
 const READY_TEXT: &str = "ready to resume";
 const CONFLICTED_TEXT: &str = "conflicts pending";
@@ -40,6 +41,8 @@ pub enum MergeCommand {
         session_json: Option<String>,
         #[arg(long = "include-resolution", value_name = "PATH", help = RESOLUTION_HELP, value_parser = crate::parse_text)]
         resolution_paths: Vec<String>,
+        #[arg(short = 'm', help = "Use this merge commit message", value_parser = crate::parse_text)]
+        message: Option<String>,
         #[arg(long, help = "Remove the merged local branch and its clean worktree")]
         cleanup: bool,
     },
@@ -47,6 +50,8 @@ pub enum MergeCommand {
     Abort {
         #[arg(long, help = SESSION_HELP, value_parser = crate::parse_text)]
         session_json: Option<String>,
+        #[arg(long, help = DISCARD_HELP)]
+        discard: bool,
     },
 }
 
@@ -60,16 +65,16 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
         MergeCommand::Start { revision, no_ff, message, cleanup } => {
             (MutationOperation::StartMerge { revision, no_ff, message, cleanup }, START_COMMAND)
         }
-        MergeCommand::Continue { cleanup, session_json, resolution_paths } => {
+        MergeCommand::Continue { cleanup, session_json, resolution_paths, message } => {
             let expected = expected_session(target, session_json).await?;
             (
-                MutationOperation::ContinueMerge { expected, resolution_paths, cleanup },
+                MutationOperation::ContinueMerge { expected, resolution_paths, message, cleanup },
                 CONTINUE_COMMAND,
             )
         }
-        MergeCommand::Abort { session_json } => {
+        MergeCommand::Abort { session_json, discard } => {
             let expected = expected_session(target, session_json).await?;
-            (MutationOperation::AbortMerge { expected }, ABORT_COMMAND)
+            (MutationOperation::AbortMerge { expected, discard }, ABORT_COMMAND)
         }
     };
     let result = target.mutate(operation.clone()).await?;

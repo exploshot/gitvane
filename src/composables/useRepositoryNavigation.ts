@@ -3,12 +3,11 @@ import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
-import { INDEX_POLL_MS } from '@/composables/useIndexedHistory'
-import { INDEX_COPY } from '@/constants/indexedHistory'
+import { lookupCommitNode } from '@/composables/commitNodeLookup'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { SHELL_COPY } from '@/constants/copy'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
-import { isCommitNodeArray, useRepositoryStore } from '@/stores/repository'
+import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryTabState } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { TabId } from '@/stores/workspace'
@@ -33,7 +32,6 @@ type RetainedSelection = {
   stop: (() => void) | null
 }
 
-const COMMIT_LOOKUP_RANGE_SIZE = 1
 const savedSelections = new WeakMap<object, Map<TabId, RetainedSelection>>()
 
 function selectionsFor(store: object): Map<TabId, RetainedSelection> {
@@ -227,48 +225,10 @@ export function useRepositoryNavigation() {
             const graphNode = live.state.commitGraph.find(node => node.sha === sha)
             if (graphNode !== undefined) return graphNode
             if (lookupFailed) return null
-            try {
-              snapshot ??= commands.getCommitIndexStatus(repoPath, null, false)
-              const status = await snapshot
-              if (current() === null) return null
-              if (status.status === 'error') return failLookup(status.error, current)
-              if (typeof status.data?.snapshot !== 'string' || typeof status.data.isComplete !== 'boolean') {
-                return failLookup({ code: 'validation', message: INDEX_COPY.invalidStatus }, current)
-              }
-              let index = { token: status.data.snapshot, complete: status.data.isComplete }
-              while (current() !== null) {
-                const position = await commands.getCommitPosition(repoPath, index.token, sha)
-                if (current() === null) return null
-                if (position.status === 'error') return failLookup(position.error, current)
-                if (position.data !== null) {
-                  if (!Number.isSafeInteger(position.data) || position.data < 0) {
-                    return failLookup({ code: 'validation', message: INDEX_COPY.invalidPosition }, current)
-                  }
-                  const range = await commands.getCommitRange(repoPath, { snapshot: index.token, start: position.data, count: COMMIT_LOOKUP_RANGE_SIZE, pinnedSha: null })
-                  if (current() === null) return null
-                  if (range.status === 'error') return failLookup(range.error, current)
-                  if (range.data?.snapshot !== index.token || range.data.start !== position.data
-                    || !isCommitNodeArray(range.data.nodes) || range.data.nodes.length !== COMMIT_LOOKUP_RANGE_SIZE) {
-                    return failLookup({ code: 'validation', message: INDEX_COPY.invalidRange }, current)
-                  }
-                  const node = range.data.nodes[0]
-                  return node?.sha === sha ? node : failLookup({ code: 'validation', message: INDEX_COPY.invalidRange }, current)
-                }
-                if (index.complete) return null
-                await new Promise<void>(resolve => setTimeout(resolve, INDEX_POLL_MS))
-                if (current() === null) return null
-                const progress = await commands.getCommitIndexProgress(repoPath, index.token)
-                if (current() === null) return null
-                if (progress.status === 'error') return failLookup(progress.error, current)
-                if (progress.data?.snapshot !== index.token || typeof progress.data.isComplete !== 'boolean') {
-                  return failLookup({ code: 'validation', message: INDEX_COPY.invalidStatus }, current)
-                }
-                index = { token: index.token, complete: progress.data.isComplete }
-              }
-            } catch (reason: unknown) {
-              if (isJobSuperseded(reason)) return null
-              return failLookup(toIpcError(reason, SHELL_COPY.ipcFailed), current)
-            }
+            const result = await lookupCommitNode(repoPath, sha, () => current() !== null,
+              { readStatus: () => (snapshot ??= commands.getCommitIndexStatus(repoPath, null, false)), pollIndex: true })
+            if (result.status === 'found') return result.node
+            if (result.status === 'failed') return failLookup(result.error, current)
             return null
           }
           if (selection.workingDiffPath !== null && stillCurrent() !== null) {

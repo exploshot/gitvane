@@ -80,6 +80,7 @@ vi.mock('@/types/generated/bindings', () => ({
         sessionId: fixtureData.SESSION,
         incarnation: fixtureData.INCARNATION,
         daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        resourceStagingJob: { queryKey: `remote-resource-staging:${fixtureData.SESSION}:${fixtureData.INCARNATION}`, sequence: 1 },
         repositories: [
           {
             endpoint: fixtureData.ENDPOINT,
@@ -90,6 +91,7 @@ vi.mock('@/types/generated/bindings', () => ({
         ],
       },
     })),
+    getJobProgress: vi.fn(async () => ({ status: 'error' as const, error: { code: 'job_not_found', message: 'Job is not registered' } })),
     getRepositoryChangeToken: vi.fn(async () => ({ status: 'ok' as const, data: fixtureData.HEAD_SHA })),
     getCommitGraph: vi.fn(async () => ({ status: 'ok' as const, data: graphData(fixtureData.COMMITS) })),
     listBranches: async () => ({ status: 'ok', data: fixtureData.BRANCHES }),

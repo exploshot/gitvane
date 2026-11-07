@@ -25,7 +25,7 @@ function event(sequence = '9007199254740993') {
 function reconnectCatalog() {
   const nextSession = 'session_b_1234567'
   return { schemaVersion: 1, sessionId: nextSession, incarnation: 'incarnation_67890',
-    daemonVersion: 'daemon-1', resourceBundleStatus: 'available', repositories: [{
+    daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{
       endpoint: `remote://${nextSession.length}-${nextSession}-incarnation_67890/${GRANT}`,
       grantId: GRANT, label: 'gitvane', repositoryPath: '/home/ada/project',
     }] }
@@ -61,6 +61,17 @@ describe('remote invalidation in the existing tab controller', () => {
     expect(isRemoteRepositoryEvent({ ...old, event: { type: 'reconnected', catalog: {
       ...catalog, repositories: [{ ...catalog.repositories[0], endpoint: ENDPOINT }],
     } } })).toBe(false)
+  })
+  it('accepts a staging job registration and refuses a malformed job', () => {
+    const old = { schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION }
+    const job = { queryKey: `remote-resource-staging:${SESSION}:${INCARNATION}`, sequence: 2 }
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job } })).toBe(true)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job: { ...job, sequence: -1 } } })).toBe(false)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job: { ...job, sequence: 4294967295 } } })).toBe(true)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job: { ...job, sequence: 4294967296 } } })).toBe(false)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job: { ...job, sequence: 1.5 } } })).toBe(false)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered' } })).toBe(false)
+    expect(isRemoteRepositoryEvent({ ...old, event: { type: 'stagingJobRegistered', job, extra: true } })).toBe(false)
   })
   it('requires a valid requested repository path in reconnect catalogs', () => {
     const catalog = reconnectCatalog()

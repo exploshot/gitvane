@@ -901,6 +901,10 @@ pub(super) fn push(
             local_oid: local_oid.to_string(),
         });
     }
+    let up_to_date = advertised_oid == Some(local_oid);
+    if up_to_date {
+        checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    }
     let mut command = git(repo_path, interactive, &policy, environment)?;
     let gate = HookGate::new(repo)?;
     let warning = gate.configure(repo, &mut command, environment)?;
@@ -917,18 +921,17 @@ pub(super) fn push(
         .arg(ARGUMENT_END)
         .arg(remote_name)
         .arg(format!("{source_ref}{REFSPEC_SEPARATOR}{destination_ref}"));
-    run_push(&gate, &mut command, interactive, advertised_oid != Some(local_oid), checkpoint)
-        .map_err(|error| {
-            classify_push_error(
-                error,
-                url,
-                remote_name,
-                branch_name,
-                destination_ref,
-                local_oid,
-                advertised_oid,
-            )
-        })?;
+    run_push(&gate, &mut command, interactive, !up_to_date, checkpoint).map_err(|error| {
+        classify_push_error(
+            error,
+            url,
+            remote_name,
+            branch_name,
+            destination_ref,
+            local_oid,
+            advertised_oid,
+        )
+    })?;
     Ok(PushOutcome {
         remote_name: remote_name.to_owned(),
         branch_name: branch_name.to_owned(),

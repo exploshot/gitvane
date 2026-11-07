@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-import type { commands, IpcError } from '@/types/generated/bindings'
+import type { commands, IpcError, RepositoryCommandOptions } from '@/types/generated/bindings'
 
 // NGG-62
 type Commands = typeof commands
@@ -24,6 +24,7 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 
 const DEFAULT_FIXTURES: CommandFixtures = {
   getHostPlatform: vi.fn(async () => ({ status: 'ok' as const, data: 'linux' as const })),
+  getProfileWriterState: vi.fn(async () => ({ status: 'ok' as const, data: { kind: 'alone' as const } })),
   getGuestLayerStatus: notFixtured('getGuestLayerStatus'),
   fetchGuestLayer: notFixtured('fetchGuestLayer'),
   removeGuestLayer: notFixtured('removeGuestLayer'),
@@ -49,18 +50,27 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   parseFlowYaml: notFixtured('parseFlowYaml'),
   renderFlowYaml: notFixtured('renderFlowYaml'),
   simulateFlow: notFixtured('simulateFlow'),
-  programmeList: notFixtured('programmeList'),
-  programmeShow: notFixtured('programmeShow'),
-  programmeApprove: notFixtured('programmeApprove'),
-  programmeQueuedBuilds: notFixtured('programmeQueuedBuilds'),
-  programmeApprovalStates: notFixtured('programmeApprovalStates'),
-  programmeStartReadyBuild: notFixtured('programmeStartReadyBuild'),
-  programmeListQuestions: notFixtured('programmeListQuestions'),
-  programmeAsk: notFixtured('programmeAsk'),
-  programmeAnswer: notFixtured('programmeAnswer'),
-  programmeReopen: notFixtured('programmeReopen'),
-  programmeResolveSuggestion: notFixtured('programmeResolveSuggestion'),
-  programmeSetAgentQuestionsEnabled: notFixtured('programmeSetAgentQuestionsEnabled'),
+  multiplanList: notFixtured('multiplanList'),
+  multiplanShow: notFixtured('multiplanShow'),
+  multiplanListForRepository: notFixtured('multiplanListForRepository'),
+  multiplanCreate: notFixtured('multiplanCreate'),
+  multiplanNext: notFixtured('multiplanNext'),
+  multiplanMarkRead: notFixtured('multiplanMarkRead'),
+  multiplanWindowGet: notFixtured('multiplanWindowGet'),
+  multiplanWindowSet: notFixtured('multiplanWindowSet'),
+  multiplanCreateFromStack: notFixtured('multiplanCreateFromStack'),
+  multiplanNearby: notFixtured('multiplanNearby'),
+  multiplanAddProvider: notFixtured('multiplanAddProvider'),
+  multiplanApprove: notFixtured('multiplanApprove'),
+  multiplanQueuedBuilds: notFixtured('multiplanQueuedBuilds'),
+  multiplanApprovalStates: notFixtured('multiplanApprovalStates'),
+  multiplanStartReadyBuild: notFixtured('multiplanStartReadyBuild'),
+  multiplanListQuestions: notFixtured('multiplanListQuestions'),
+  multiplanAsk: notFixtured('multiplanAsk'),
+  multiplanAnswer: notFixtured('multiplanAnswer'),
+  multiplanReopen: notFixtured('multiplanReopen'),
+  multiplanResolveSuggestion: notFixtured('multiplanResolveSuggestion'),
+  multiplanSetAgentQuestionsEnabled: notFixtured('multiplanSetAgentQuestionsEnabled'),
   createStack: notFixtured('createStack'),
   searchHistory: notFixtured('searchHistory'),
   getGuiBusPrincipal: notFixtured('getGuiBusPrincipal'),
@@ -363,6 +373,22 @@ const DEFAULT_FIXTURES: CommandFixtures = {
     status: 'ok' as const,
     data: { structuralMergeEnabled: true, osSandboxAgentsEnabled: enabled },
   })),
+  getRepositoryCommandOptions: vi.fn(async () => ({
+    status: 'ok' as const,
+    data: {
+      fetchRemote: null,
+      fetchPrune: false,
+      fetchTags: true,
+      pullPolicy: 'fastForwardOnly' as const,
+      pushRemote: null,
+    },
+  })),
+  setRepositoryCommandOptions: vi.fn(
+    async (_repoPath: string, options: RepositoryCommandOptions) => ({
+      status: 'ok' as const,
+      data: options,
+    }),
+  ),
   watchRepository: notFixtured('watchRepository'),
   unwatchRepository: notFixtured('unwatchRepository'),
   listSubmodules: notFixtured('listSubmodules'),

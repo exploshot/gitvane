@@ -5,7 +5,7 @@ use shared_types::flow::{FlowDefinition, FlowRecord, FlowSimulation, FlowSummary
 
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::schema::{flow_definitions, flow_simulations, flow_versions};
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const FLOW_TABLE: &str = "flow_definitions";
 const VERSION_TABLE: &str = "flow_versions";
@@ -386,19 +386,25 @@ pub fn record_flow_simulation(
 
 impl SqlStore {
     pub async fn list_flows(&self) -> Result<Vec<FlowSummary>> {
-        self.call(list_flows).await
+        self.read(list_flows).await
     }
 
     pub async fn get_flow(&self, id: String) -> Result<FlowRecord> {
-        self.call(move |connection| get_flow(connection, &id)).await
+        self.read(move |connection| get_flow(connection, &id)).await
     }
 
     pub async fn create_flow(&self, definition: FlowDefinition) -> Result<FlowRecord> {
-        self.call(move |connection| create_flow(connection, &definition)).await
+        self.write(payload_bytes_of(&definition)?, move |connection| {
+            create_flow(connection, &definition)
+        })
+        .await
     }
 
     pub async fn save_flow_draft(&self, definition: FlowDefinition) -> Result<FlowRecord> {
-        self.call(move |connection| save_flow_draft(connection, &definition)).await
+        self.write(payload_bytes_of(&definition)?, move |connection| {
+            save_flow_draft(connection, &definition)
+        })
+        .await
     }
 
     pub async fn save_flow_version(
@@ -406,11 +412,17 @@ impl SqlStore {
         id: String,
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowVersion> {
-        self.call(move |connection| save_flow_version(connection, &id, validate)).await
+        self.write(payload_bytes_of(&id)?, move |connection| {
+            save_flow_version(connection, &id, validate)
+        })
+        .await
     }
 
     pub async fn set_flow_archived(&self, id: String, archived: bool) -> Result<FlowSummary> {
-        self.call(move |connection| set_flow_archived(connection, &id, archived)).await
+        self.write(payload_bytes_of(&(&archived, &id))?, move |connection| {
+            set_flow_archived(connection, &id, archived)
+        })
+        .await
     }
 
     pub async fn record_flow_simulation(
@@ -418,6 +430,9 @@ impl SqlStore {
         id: String,
         simulation: FlowSimulation,
     ) -> Result<FlowSimulation> {
-        self.call(move |connection| record_flow_simulation(connection, &id, &simulation)).await
+        self.write(payload_bytes_of(&(&id, &simulation))?, move |connection| {
+            record_flow_simulation(connection, &id, &simulation)
+        })
+        .await
     }
 }

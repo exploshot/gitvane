@@ -390,7 +390,7 @@ async fn command_with_invalidations(
                 brief: FLOW_BRIEF.to_owned(),
                 target_branch: FLOW_TARGET_BRANCH.to_owned(),
                 plan: None,
-                programme_approval: None,
+                multiplan_approval: None,
             })
             .expect("flow package");
             process.arg("flow");

@@ -156,7 +156,9 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         Error::Authentication { .. } => PullRequestSyncFailure::Authentication,
         Error::Transport { .. } => PullRequestSyncFailure::Offline,
         Error::Validation { .. } => PullRequestSyncFailure::InvalidPage,
-        Error::RateLimited { .. } => PullRequestSyncFailure::RateLimited,
+        Error::RateLimited { reset_at, .. } => {
+            PullRequestSyncFailure::RateLimited { reset_at: *reset_at }
+        }
         Error::ProviderResponse { status_code, .. } => {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
         }

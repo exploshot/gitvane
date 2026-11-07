@@ -123,6 +123,14 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             ErrorClass::Refused,
         ),
         (
+            AgentRunError::PoolBindingCapExceeded {
+                run_id: "run".into(),
+                bindings: LIMIT_ATTEMPTS,
+            },
+            "agent_run_pool_binding_cap_exceeded",
+            ErrorClass::Refused,
+        ),
+        (
             AgentRunError::IsolationUnavailable {
                 required: "microVm".into(),
                 micro_vm_refusal: None,

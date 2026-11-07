@@ -49,6 +49,9 @@ mod mcp_approvals;
 mod migration_seam;
 #[path = "../no_raw_sql.rs"]
 mod no_raw_sql;
+#[cfg(unix)]
+#[path = "../owned_remote_data.rs"]
+mod owned_remote_data;
 #[path = "../ownership_gaps_cache.rs"]
 mod ownership_gaps_cache;
 #[path = "../pinned_range_allocation.rs"]
@@ -71,6 +74,8 @@ mod remote_deployment_consent;
 mod sql_agent_bus;
 #[path = "../sql_agent_egress_host_approvals.rs"]
 mod sql_agent_egress_host_approvals;
+#[path = "../sql_agent_retention_sweep.rs"]
+mod sql_agent_retention_sweep;
 #[path = "../sql_agent_runs.rs"]
 mod sql_agent_runs;
 #[path = "../sql_backup.rs"]
@@ -89,6 +94,8 @@ mod sql_durable_row_bounds;
 mod sql_flows;
 #[path = "../sql_invariants.rs"]
 mod sql_invariants;
+#[path = "../sql_job_budget.rs"]
+mod sql_job_budget;
 #[path = "../sql_local_agent_reviews.rs"]
 mod sql_local_agent_reviews;
 #[path = "../sql_local_checks.rs"]
@@ -109,6 +116,8 @@ mod sql_migration_local_checks;
 mod sql_migration_lock;
 #[path = "../sql_migration_login_case.rs"]
 mod sql_migration_login_case;
+#[path = "../sql_migration_multiplan_rename.rs"]
+mod sql_migration_multiplan_rename;
 #[path = "../sql_migration_page_cap.rs"]
 mod sql_migration_page_cap;
 #[path = "../sql_migration_provider_account_git_host.rs"]
@@ -171,6 +180,8 @@ mod sql_migrations;
 mod sql_model_account_registry;
 #[path = "../sql_model_pool_history.rs"]
 mod sql_model_pool_history;
+#[path = "../sql_multiplan.rs"]
+mod sql_multiplan;
 #[path = "../sql_ngg_1160_regression.rs"]
 mod sql_ngg_1160_regression;
 #[path = "../sql_peer_migrations.rs"]
@@ -183,8 +194,6 @@ mod sql_pr_inbox_filters;
 mod sql_pr_query_account_scope;
 #[path = "../sql_preview.rs"]
 mod sql_preview;
-#[path = "../sql_programme.rs"]
-mod sql_programme;
 #[path = "../sql_provider_account_bounds.rs"]
 mod sql_provider_account_bounds;
 #[path = "../sql_provider_repository_keys.rs"]
@@ -199,8 +208,14 @@ mod sql_pull_request_reviewer;
 mod sql_pull_request_sync;
 #[path = "../sql_pull_request_team_review.rs"]
 mod sql_pull_request_team_review;
+#[path = "../sql_reader_pool_lifecycle.rs"]
+mod sql_reader_pool_lifecycle;
+#[path = "../sql_reader_slot_poison.rs"]
+mod sql_reader_slot_poison;
 #[path = "../sql_recent_repositories.rs"]
 mod sql_recent_repositories;
+#[path = "../sql_repository_command_options.rs"]
+mod sql_repository_command_options;
 #[path = "../sql_repository_settings.rs"]
 mod sql_repository_settings;
 #[path = "../sql_review_analysis.rs"]
@@ -241,6 +256,11 @@ mod sql_types;
 mod sql_validation;
 #[path = "../sql_worker.rs"]
 mod sql_worker;
+#[path = "../sql_writer_actor.rs"]
+mod sql_writer_actor;
+#[cfg(unix)]
+#[path = "../sql_writer_lock.rs"]
+mod sql_writer_lock;
 #[path = "../store_busy_retry.rs"]
 mod store_busy_retry;
 #[path = "../worktree_view_state.rs"]

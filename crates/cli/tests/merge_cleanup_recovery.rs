@@ -28,6 +28,17 @@ const STAGED_CHECKOUT: &str = "checkout";
 const JSON_DECODE_CHECK: &str = "cleanup record JSON decoding";
 const UNSUPPORTED_JOURNAL_VERSION: u8 = u8::MAX;
 const JOURNAL_VERSION_CHECK: &str = "record version matches the cleanup schema";
+const VANISHED_BRANCH: &str = "vanished-quarantine";
+const VANISHED_CHECKOUT: &str = "vanished-checkout";
+const RECOVERY_DIRECTORY: &str = "recovery";
+const FINDER_METADATA: &str = ".DS_Store";
+const RECORDED_FINDER_BYTES: &[u8] = b"recorded finder metadata";
+const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after the snapshot";
+const FOREIGN_FILE: &str = "foreign-file";
+const FOREIGN_BYTES: &[u8] = b"user data";
+const RECOVERY_COMMAND_LABEL: &str = "Recovery command";
+const COMPLETED_LABEL: &str = "Completed merge cleanup";
+const ATTENTION_LABEL: &str = "Merge cleanup requires attention";
 
 fn run(fixture: &common::Fixture, repository: &Path, arguments: &[&str]) -> Output {
     let data_dir = fixture.temp.path().join(DATA_DIRECTORY);
@@ -157,6 +168,15 @@ fn assert_recovery(result: &Value, pointer: &Path) {
     assert_recovery_error(result, pointer, JSON_DECODE_CHECK);
     assert!(result["cleanupRecovery"][0]["detail"].as_str().unwrap().contains("EOF while parsing"));
     assert_eq!(std::fs::read_to_string(pointer).unwrap(), INVALID_POINTER);
+}
+
+fn assert_human_recovery_without_command(output: Output, pointer: &Path) {
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(pointer.to_str().unwrap()), "{text}");
+    assert!(text.contains(RECOVERY_CODE), "{text}");
+    assert!(text.contains(JSON_DECODE_CHECK), "{text}");
+    assert!(!text.contains(RECOVERY_COMMAND_LABEL), "{text}");
 }
 
 fn assert_human_recovery(output: Output, pointer: &Path) {
@@ -289,7 +309,10 @@ fn worktree_prune_surfaces_stale_cleanup_as_an_independent_outcome() {
     let reply = json(&fixture, &fixture.path, &["worktree", "prune"]);
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
     assert_recovery(&reply["result"]["data"], &pointer);
-    assert_human_recovery(run(&fixture, &fixture.path, &["worktree", "prune"]), &pointer);
+    assert_human_recovery_without_command(
+        run(&fixture, &fixture.path, &["worktree", "prune"]),
+        &pointer,
+    );
     assert_stale_checkout_reserved(&fixture, &pointer);
 }
 
@@ -579,4 +602,89 @@ fn unknown_cleanup_scope_reports_recovery_and_reserves_unbound_branch_only_candi
     assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations - 1);
     assert!(fixture.repo.find_worktree(STALE_CHECKOUT).is_ok());
     assert!(fixture.repo.find_branch(STALE_CHECKOUT, BranchType::Local).is_ok());
+}
+
+struct VanishedQuarantine {
+    staging: PathBuf,
+    recovery: PathBuf,
+    journal: PathBuf,
+}
+
+fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
+    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind, SnapshotRemovalPhase};
+
+    let checkout = fixture.temp.path().join(VANISHED_CHECKOUT);
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::write(checkout.join(common::TRACKED), b"tracked").unwrap();
+    std::fs::write(checkout.join(FINDER_METADATA), RECORDED_FINDER_BYTES).unwrap();
+    let staged = git_engine::stage_merge_cleanup_worktree_with(
+        &fixture.repo,
+        checkout.to_str().unwrap(),
+        VANISHED_BRANCH,
+        &format!("refs/heads/{VANISHED_BRANCH}"),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    let staging = staged.parent().unwrap().to_path_buf();
+    let recovery = staging.join(RECOVERY_DIRECTORY);
+    std::fs::rename(&staged, &recovery).unwrap();
+    let mut entries = vec![
+        SnapshotEntry::new(common::TRACKED.into(), SnapshotKind::File),
+        SnapshotEntry::new(FINDER_METADATA.into(), SnapshotKind::File),
+    ];
+    for entry in &mut entries {
+        entry.record(&recovery).unwrap();
+    }
+    let journal = git_engine::merge_cleanup_journal_path(&staging).unwrap();
+    let mut quarantine = None;
+    let interrupted =
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, path| {
+            if matches!(phase, SnapshotRemovalPhase::Recorded) {
+                quarantine = Some(path.to_path_buf());
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+    assert!(interrupted.is_err());
+    std::fs::remove_dir(quarantine.unwrap()).unwrap();
+    std::fs::write(recovery.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
+    std::fs::write(staging.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
+    assert!(journal.is_file());
+    VanishedQuarantine { staging, recovery, journal }
+}
+
+#[test]
+fn worktree_prune_completes_recovery_of_an_already_removed_quarantine() {
+    let fixture = common::repository();
+    let stale = vanished_quarantine(&fixture);
+    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(COMPLETED_LABEL), "{text}");
+    assert!(!text.contains(RECOVERY_COMMAND_LABEL), "{text}");
+    assert!(!text.contains(ATTENTION_LABEL), "{text}");
+    assert!(!stale.journal.exists());
+    assert!(!stale.recovery.exists());
+    assert!(!stale.staging.exists());
+    let second = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(second.status.success(), "{second:?}");
+    let second_text = String::from_utf8(second.stdout).unwrap();
+    assert!(!second_text.contains(COMPLETED_LABEL), "{second_text}");
+    assert!(!second_text.contains(ATTENTION_LABEL), "{second_text}");
+}
+
+#[test]
+fn worktree_prune_blocked_recovery_names_the_entry_without_repeating_itself() {
+    let fixture = common::repository();
+    let stale = vanished_quarantine(&fixture);
+    let foreign = stale.recovery.join(FOREIGN_FILE);
+    std::fs::write(&foreign, FOREIGN_BYTES).unwrap();
+    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(ATTENTION_LABEL), "{text}");
+    assert!(text.contains(foreign.to_str().unwrap()), "{text}");
+    assert!(!text.contains(RECOVERY_COMMAND_LABEL), "{text}");
+    assert_eq!(std::fs::read(&foreign).unwrap(), FOREIGN_BYTES);
+    assert!(stale.journal.is_file());
 }

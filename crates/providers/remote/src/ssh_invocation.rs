@@ -9,6 +9,8 @@ use tokio::process::Command;
 use crate::ssh_capture::{self, CONNECT_TIMEOUT_SECONDS};
 
 const EXECUTABLE_BITS: u32 = 0o111;
+const SERVER_ALIVE_INTERVAL_SECONDS: u64 = 5;
+const SERVER_ALIVE_COUNT_MAX: u64 = 3;
 
 pub enum SshInvocationError {
     InvalidRequest { field: &'static str },
@@ -16,7 +18,7 @@ pub enum SshInvocationError {
     Io { operation: &'static str, source: std::io::Error },
 }
 
-pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 21] = [
+const HARDENED_SSH_ARGUMENTS: [&str; 21] = [
     "-T",
     "-o",
     "StrictHostKeyChecking=yes",
@@ -39,6 +41,33 @@ pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 21] = [
     "-o",
     "ForkAfterAuthentication=no",
 ];
+
+pub(crate) fn add_hardened_arguments(command: &mut Command) {
+    command.args(hardened_arguments());
+}
+
+pub(crate) fn add_liveness_options(command: &mut Command) {
+    command.args(liveness_options());
+}
+
+pub(crate) fn hardened_arguments() -> Vec<String> {
+    HARDENED_SSH_ARGUMENTS
+        .iter()
+        .map(|argument| (*argument).to_owned())
+        .chain(liveness_options())
+        .collect()
+}
+
+fn liveness_options() -> Vec<String> {
+    [
+        format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"),
+        format!("ServerAliveInterval={SERVER_ALIVE_INTERVAL_SECONDS}"),
+        format!("ServerAliveCountMax={SERVER_ALIVE_COUNT_MAX}"),
+    ]
+    .into_iter()
+    .flat_map(|option| ["-o".to_owned(), option])
+    .collect()
+}
 
 pub(crate) fn validate(
     host: &str,
@@ -87,8 +116,7 @@ pub(crate) fn validate_security(
 
 pub(crate) fn command(ssh_binary: &Path, port: u16, user: Option<&str>, host: &str) -> Command {
     let mut command = Command::new(ssh_binary);
-    command.args(HARDENED_SSH_ARGUMENTS);
-    command.arg("-o").arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"));
+    add_hardened_arguments(&mut command);
     add_port(&mut command, port);
     if let Some(user) = user {
         command.arg("-l").arg(user);

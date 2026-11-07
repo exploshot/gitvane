@@ -67,13 +67,13 @@ it('bounds outstanding work and rejects stale results while retaining occupied r
 it('retries an avatar through IPC after its loader scope is disposed', async () => {
   const { load, path, scope } = loader()
   const current = shallowRef({ connectionId: 'tracker', issueId: 'NGG-1',
-    project: { icon: { assetId: 'opaque-avatar' } }, assignees: [] })
+    project: { key: 'NGG', icon: { assetId: 'opaque-avatar' } }, assignees: [] })
   const identity = ref('tracker:NGG-1')
   ipc.getIssueTrackerAsset.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Offline' } })
     .mockResolvedValueOnce({ status: 'ok', data: [...ISSUE_ASSET_PNG_SIGNATURE] })
   scope.run(() => useIssueAvatarAssets(current, identity, load))
-  await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text === ISSUE_ASSET_COPY.failed)).toBe(true))
-  const message = useMessagesStore().items.find(item => item.text === ISSUE_ASSET_COPY.failed)
+  await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.source === ISSUE_ASSET_COPY.source)).toBe(true))
+  const message = useMessagesStore().items.find(item => item.source === ISSUE_ASSET_COPY.source)
   expect(message).toBeDefined()
   path.value = '/two'
   scope.stop()

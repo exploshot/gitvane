@@ -483,6 +483,7 @@ impl Harness {
             Some(Arc::new(RemoteTransportConfig {
                 known_hosts: app_data.path().join("known_hosts"),
                 artifacts: Vec::new(),
+                rejected_artifacts: Vec::new(),
                 resource_dir: None,
                 client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
                 limits: TransportLimits::default(),
@@ -497,7 +498,6 @@ impl Harness {
         let catalog = service.connect(&main, intent).await.unwrap();
         assert_eq!(catalog.repositories().len(), 1);
         let endpoint = catalog.repositories()[0].endpoint().to_owned();
-        service.mark_provisioned(&main, &endpoint).await.unwrap();
         let outputs = Outputs::default();
         Self {
             registry,

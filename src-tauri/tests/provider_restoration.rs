@@ -225,7 +225,7 @@ async fn stalled_keychain_does_not_delay_cached_account_or_inbox_listing() {
     assert_eq!(accounts.unavailable.len(), population);
     assert_eq!(
         accounts.unavailable[0].credential_store_reason,
-        Some(shared_errors::CredentialStoreUnavailableReason::PromptPending)
+        Some(shared_errors::CredentialStoreUnavailableReason::Slow)
     );
     let (cached, reconnect) =
         tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_inbox_accounts())
@@ -253,6 +253,7 @@ async fn stalled_keychain_does_not_queue_recent_repository_workspace_or_history_
                 .into_owned(),
             opened_at: index,
             availability: None,
+            remote: None,
         })
         .collect::<Vec<_>>();
     workspace_runtime::recent_repositories::replace(&database, recent_profile, entries)

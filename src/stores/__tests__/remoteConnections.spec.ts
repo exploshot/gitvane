@@ -2,12 +2,15 @@ import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, ResourceBundleStatus } from '@/types/generated/bindings'
-import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_DURATION_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PHASE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
+  getJobProgress: vi.fn(), cancelJob: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const { navigationOpenPath } = vi.hoisted(() => ({ navigationOpenPath: vi.fn() }))
@@ -28,14 +31,20 @@ const useRepositoryStore = () => createRepositoryStore(testPinia)
 const useBackgroundTasksStore = () => createBackgroundTasksStore(testPinia)
 const useToastStore = () => createToastStore(testPinia)
 
+const STAGED_FILES = 3
+const STAGING_SETTLE_POLLS = 4
 const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane' }
 const SESSION = 'session_a_1234567'
 const ENDPOINT = `remote://${SESSION.length}-${SESSION}-incarnation_12345/grant_12345678901`
+
+const JOB_NOT_REGISTERED = { status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } }
+const STAGING_JOB = { queryKey: 'remote-resource-staging:session_a_1234567:incarnation_12345', sequence: 1 }
 
 function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnectionCatalog & { resourceBundleStatus: ResourceBundleStatus } {
   return {
     schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
     resourceBundleStatus: 'available',
+    resourceStagingJob: STAGING_JOB,
     repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane', repositoryPath: DRAFT.path }],
     ...overrides,
   }
@@ -46,6 +55,7 @@ beforeEach(() => {
   testPinia = createPinia()
   setActivePinia(testPinia)
   navigationOpenPath.mockResolvedValue({ status: 'opened' })
+  commands.getJobProgress.mockResolvedValue(JOB_NOT_REGISTERED)
 })
 
 describe('useRemoteConnectionsStore connect', () => {
@@ -238,6 +248,132 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
   })
 
+  describe('resource staging tracking', () => {
+    const runningProgress = { status: 'ok', data: { job: STAGING_JOB, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } }
+
+    async function connectWith(progress: unknown) {
+      commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+      commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+      commands.getJobProgress.mockResolvedValue(progress)
+      const store = useRemoteConnectionsStore()
+      await store.connect(DRAFT)
+      await vi.waitFor(() => expect(commands.getJobProgress).toHaveBeenCalled())
+      return store
+    }
+
+    it('follows the staging job named by the catalog as a Background jobs row', async () => {
+      await connectWith(runningProgress)
+      const tasks = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
+      expect(tasks).toHaveLength(1)
+      expect(tasks[0]?.job).toEqual(STAGING_JOB)
+      expect(commands.getJobProgress).toHaveBeenCalledWith(STAGING_JOB)
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('cancels the staging job from the Background jobs row', async () => {
+      commands.cancelJob.mockResolvedValue({ status: 'ok', data: null })
+      await connectWith(runningProgress)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
+      expect(row).toHaveLength(1)
+      useBackgroundTasksStore().cancel(row[0]!.id)
+      await vi.waitFor(() => expect(commands.cancelJob).toHaveBeenCalledWith({ job: STAGING_JOB, reason: 'requestedByUser' }))
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('reports a failed cancel to the message centre', async () => {
+      commands.cancelJob.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'cancel refused' } })
+      await connectWith(runningProgress)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
+      expect(row).toHaveLength(1)
+      useBackgroundTasksStore().cancel(row[0]!.id)
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('cancel refused')
+    })
+
+    it('keeps the live staging job announced by the backend for later cancels', async () => {
+      const store = await connectWith(runningProgress)
+      const live = { ...STAGING_JOB, sequence: STAGING_JOB.sequence + 1 }
+      expect(store.recordFor(ENDPOINT)?.stagingJob).toEqual(STAGING_JOB)
+      store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+        incarnation: 'incarnation_12345', event: { type: 'stagingJobRegistered', job: live } })
+      expect(store.recordFor(ENDPOINT)?.stagingJob).toEqual(live)
+    })
+
+    it('reports a staging cancel the backend no longer knows to the message centre', async () => {
+      commands.cancelJob.mockResolvedValue(JOB_NOT_REGISTERED)
+      await connectWith(runningProgress)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
+      expect(row).toHaveLength(1)
+      useBackgroundTasksStore().cancel(row[0]!.id)
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('Job is not registered')
+    })
+
+    it('keys the staging row by host with the typed staging kind and settles it on completion', async () => {
+      await connectWith(runningProgress)
+      const tasks = useBackgroundTasksStore()
+      const rows = () => tasks.tasks.filter(task => task.kind === 'remote-resource-staging')
+      expect(rows()).toHaveLength(1)
+      expect(rows()[0]).toMatchObject({ identityKey: DRAFT.host, job: STAGING_JOB })
+      commands.getJobProgress.mockResolvedValue({ status: 'ok',
+        data: { job: STAGING_JOB, phase: { kind: 'succeeded' }, completedUnits: STAGED_FILES, totalUnits: STAGED_FILES } })
+      await vi.waitFor(() => expect(rows()).toHaveLength(0))
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('reports a staging failure once, naming host and phase, without an agent run', async () => {
+      const detail = `resource staging on ${DRAFT.host} failed in the upload phase: transfer timed out`
+      await connectWith({ status: 'ok', data: { job: STAGING_JOB, completedUnits: 1, totalUnits: STAGED_FILES,
+        phase: { kind: 'failed', detail, code: 'remote_connect' } } })
+      const tasks = useBackgroundTasksStore()
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS * STAGING_SETTLE_POLLS))
+      expect(useMessagesStore().items).toHaveLength(1)
+      expect(useMessagesStore().items[0]).toMatchObject({ text: detail, count: 1, severity: 'error' })
+      expect(useMessagesStore().items[0]?.text).toContain(DRAFT.host)
+      expect(useMessagesStore().items[0]?.text).toContain('upload')
+      expect(tasks.tasks.filter(task => task.kind === 'remote-resource-staging')).toHaveLength(0)
+      expect(tasks.failures.filter(failure => failure.kind === 'remote-resource-staging')).toHaveLength(1)
+    })
+
+    it('keeps one row for the host when the backend announces a reconnect staging job', async () => {
+      const store = await connectWith(runningProgress)
+      const live = { ...STAGING_JOB, sequence: STAGING_JOB.sequence + 1 }
+      commands.getJobProgress.mockResolvedValue({ status: 'ok',
+        data: { job: live, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } })
+      store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+        incarnation: 'incarnation_12345', event: { type: 'stagingJobRegistered', job: live } })
+      await vi.waitFor(() => expect(commands.getJobProgress).toHaveBeenCalledWith(live))
+      const rows = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ identityKey: DRAFT.host, job: live })
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('adds no row when the staging job is not registered', async () => {
+      await connectWith(JOB_NOT_REGISTERED)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('publishes a rejected progress lookup to the message centre without a row', async () => {
+      commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+      commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+      commands.getJobProgress.mockRejectedValue(new Error('progress channel closed'))
+      await useRemoteConnectionsStore().connect(DRAFT)
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('progress channel closed')
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')).toHaveLength(0)
+    })
+
+    it('publishes a typed progress lookup error other than not found', async () => {
+      await connectWith({ status: 'error', error: { code: 'ipc', message: 'progress unavailable' } })
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('progress unavailable')
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')).toHaveLength(0)
+    })
+  })
+
   it('surfaces the typed RemoteConnectFailure and message on an IPC error, without a record', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
@@ -250,6 +386,61 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(store.connectFailure).toEqual({ schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null })
     expect(useMessagesStore().items.at(-1)?.text).toBe(REMOTE_CONNECT_FAILURE_COPY.tunnelFailed)
     expect(store.recordFor(ENDPOINT)).toBeNull()
+  })
+
+  it('names host and phase in the message and renders elapsed time and the cleanup outcome as separate detail', async () => {
+    const host = 'build-host'
+    const stagingPath = '/home/fixture/.gitvane-stage-abc'
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_connect', message: 'raw transport detail',
+        remoteConnect: {
+          schemaVersion: 3, code: 'timedOut', phase: 'tunnel', exitCode: null, cleanupCode: 'ioFailed',
+          stagingPath, host, elapsedMs: 30_017, budgetMs: 30_000,
+        },
+      },
+    })
+    const store = useRemoteConnectionsStore()
+    expect(await store.connect(DRAFT)).toBeNull()
+    const entries = useMessagesStore().items
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]
+    expect(entry?.text).toContain(host)
+    expect(entry?.text).toContain(REMOTE_CONNECT_PHASE_COPY.tunnel)
+    expect(entry?.text).not.toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
+    expect(entry?.text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+    expect(entry?.text).not.toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
+    expect(entry?.text).not.toContain(stagingPath)
+    expect(entry?.detail).toContain(REMOTE_CONNECT_DURATION_COPY(30_017))
+    expect(entry?.detail).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+    expect(entry?.detail).toContain(REMOTE_CONNECT_FAILURE_COPY.ioFailed)
+    expect(entry?.detail).toContain(stagingPath)
+    expect(store.failureMessage).toBe(entry?.text)
+    expect(store.failureDetail).toBe(entry?.detail)
+  })
+
+  it('collapses identical failures with different elapsed times into one entry counted twice', async () => {
+    const failureWith = (elapsedMs: number) => ({
+      status: 'error' as const,
+      error: {
+        code: 'remote_connect', message: 'raw transport detail',
+        remoteConnect: {
+          schemaVersion: 3, code: 'timedOut', phase: 'tunnel', exitCode: null, cleanupCode: null,
+          stagingPath: null, host: 'build-host', elapsedMs, budgetMs: 30_000,
+        },
+      },
+    })
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValueOnce(failureWith(30_017)).mockResolvedValueOnce(failureWith(31_482))
+    const store = useRemoteConnectionsStore()
+    expect(await store.connect(DRAFT)).toBeNull()
+    expect(await store.connect(DRAFT)).toBeNull()
+    const entries = useMessagesStore().items
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(2)
+    expect(entries[0]?.detail).toContain(REMOTE_CONNECT_DURATION_COPY(31_482))
   })
 
   it.each(['cloud-hypervisor', 'virtiofsd', 'manifest.json'])('names missing packaged %s in the message centre', async (name) => {
@@ -811,7 +1002,7 @@ describe('useRemoteConnectionsStore loadHostSpecs', () => {
         [SIBLING_ENDPOINT]: {
           endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/sibling', label: 'sibling', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -835,12 +1026,12 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: DRAFT.path, label: 'gitvane', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
         [SIBLING_ENDPOINT]: {
           endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: SIBLING_PATH, label: 'sibling', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -862,12 +1053,12 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [FOREIGN_SESSION_ENDPOINT]: {
           endpoint: FOREIGN_SESSION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/foreign', label: 'foreign', sessionId: 'foreign_session_1',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
         [FOREIGN_INCARNATION_ENDPOINT]: {
           endpoint: FOREIGN_INCARNATION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/restarted', label: 'restarted', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_99999', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_99999', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -909,7 +1100,7 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [AMBIGUOUS_ENDPOINT]: {
           endpoint: AMBIGUOUS_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: SIBLING_PATH, label: 'dup', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })

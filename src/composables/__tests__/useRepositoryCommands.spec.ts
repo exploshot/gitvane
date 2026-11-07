@@ -6,15 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_COMPLETION_COPY, REMEMBERED_RUN, REPOSITORY_REMOTES_FAILURE_KIND } from '@/constants/repositoryCommands'
+import { shortOid } from '@/constants/oid'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { DEFAULT_REPOSITORY_COMMAND_OPTIONS } from '@/tests/support/repositoryCommandOptions'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), pullBranch: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
+const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), getRepositoryCommandOptions: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), pullBranch: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 const scopes: ReturnType<typeof effectScope>[] = []
 const sha = 'a'.repeat(40)
@@ -39,7 +41,7 @@ describe('repository commands', () => {
       mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
       expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
       await nextTick()
-      expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+      expect(actions.notice.value).toBe(REPOSITORY_COMPLETION_COPY.committed(shortOid(sha), 'main'))
       await vi.advanceTimersByTimeAsync(TOAST_SUCCESS_MS)
       expect(actions.notice.value).toBeNull()
       repository.refreshRevision += 1
@@ -51,7 +53,7 @@ describe('repository commands', () => {
     const { actions, repository } = setup()
     mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
-    expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+    expect(actions.notice.value).toBe(REPOSITORY_COMPLETION_COPY.committed(shortOid(sha), 'main'))
     repository.refreshRevision += 1
     await nextTick()
     expect(actions.notice.value).toBeNull()
@@ -198,7 +200,7 @@ describe('repository commands', () => {
     refresh.mockImplementation(async () => { repository.refreshRevision += 1; return false })
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
     expect(actions.error.value).toBeNull()
-    expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+    expect(actions.notice.value).toBe(REPOSITORY_COMPLETION_COPY.committed(shortOid(sha), 'main'))
   })
   it('clears a refresh failure once a later repository refresh lands', async () => {
     const { actions, repository, refresh } = setup()
@@ -293,7 +295,6 @@ it('passes explicit pull policy, surfaces typed divergence and keeps exact refer
   expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'fastForwardOnly' }, { queryKey: expect.stringMatching(/^pull:/), sequence: 1 })
   expect(actions.pullOutcome.value).toEqual(data)
   expect(actions.notice.value).toContain('diverged')
-  expect(actions.notice.value).not.toBe(REPOSITORY_COMMAND_COPY.completed)
   expect(refresh).toHaveBeenCalledTimes(1)
 })
 
@@ -509,5 +510,132 @@ describe('background tasks for remote commands', () => {
     tasks.retry(failure.id)
     expect(mocks.fetchRemote).toHaveBeenCalledTimes(1)
     expect(tasks.failures.map(entry => entry.id)).toEqual([failure.id])
+  })
+})
+
+describe('remembered runs when remotes cannot be listed', () => {
+  const failure = { code: 'transport', message: 'Remote listing failed' }
+  beforeEach(() => {
+    mocks.getRepositoryCommandOptions.mockResolvedValue({ status: 'ok', data: DEFAULT_REPOSITORY_COMMAND_OPTIONS })
+    mocks.listRemotes.mockResolvedValue({ status: 'error', error: failure })
+  })
+
+  it.each(['fetch', 'push'] as const)('reports a typed %s failure to the message centre and runs nothing', async kind => {
+    const { actions } = setup()
+    const messages = useMessagesStore()
+    expect(await actions.runRemembered(kind)).toBe(REMEMBERED_RUN.failed)
+    expect(mocks.fetchRemote).not.toHaveBeenCalled()
+    expect(mocks.pushBranch).not.toHaveBeenCalled()
+    expect(messages.items.map(item => [item.key, item.severity, item.text, item.failure])).toEqual([[
+      REPOSITORY_COMMAND_MESSAGE_IDENTITY.remotesUnavailable('/repo'), 'error', failure.message,
+      { kind: REPOSITORY_REMOTES_FAILURE_KIND, code: failure.code, repository: '/repo' },
+    ]])
+    expect(actions.error.value).toBeNull()
+  })
+
+  it('dismisses the report once remotes load again', async () => {
+    const { actions } = setup()
+    const messages = useMessagesStore()
+    await actions.runRemembered('fetch')
+    expect(messages.items).toHaveLength(1)
+    mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'origin', sanitizedUrl: '/remote.git' }] })
+    mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [] } })
+    expect(await actions.runRemembered('fetch')).toBe(REMEMBERED_RUN.ran)
+    expect(messages.items.some(item => item.key === REPOSITORY_COMMAND_MESSAGE_IDENTITY.remotesUnavailable('/repo'))).toBe(false)
+  })
+})
+
+describe('operation-specific completion text', () => {
+  const remoteList = { status: 'ok', data: [{ name: 'origin', sanitizedUrl: '/remote.git' }] }
+  const completionTexts = () => useMessagesStore().items.map(item => item.text)
+
+  it('names the remote and reports no changes for a fetch without updates or delta', async () => {
+    const { actions } = setup()
+    mocks.listRemotes.mockResolvedValue(remoteList)
+    await actions.loadRemotes()
+    mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [] } })
+    expect(await actions.fetch('origin', false, true)).toBe(true)
+    expect(actions.notice.value).toBe('Fetched origin: no changes')
+    expect(completionTexts()).toContain('Fetched origin: no changes')
+  })
+
+  it('names the current branch and its behind delta after a fetch', async () => {
+    const { actions, repository } = setup()
+    repository.branches[0]!.behind = 30
+    mocks.listRemotes.mockResolvedValue(remoteList)
+    await actions.loadRemotes()
+    mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [{ refName: 'refs/remotes/origin/main', oldOid: sha, newOid: 'b'.repeat(40) }] } })
+    expect(await actions.fetch('origin', false, true)).toBe(true)
+    expect(actions.notice.value).toBe('Fetched origin: main 30 behind')
+    expect(completionTexts()).toContain('Fetched origin: main 30 behind')
+  })
+
+  it('counts updated references for a fetch that changed refs without a branch delta', async () => {
+    const { actions } = setup()
+    mocks.listRemotes.mockResolvedValue(remoteList)
+    await actions.loadRemotes()
+    const update = { refName: 'refs/remotes/origin/topic', oldOid: sha, newOid: 'b'.repeat(40) }
+    mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [update] } })
+    expect(await actions.fetch('origin', false, true)).toBe(true)
+    expect(actions.notice.value).toBe('Fetched origin: 1 updated reference')
+  })
+
+  it('names the branch, remote and ahead delta after a push', async () => {
+    const { actions, repository } = setup()
+    repository.branches[0]!.ahead = 2
+    mocks.listRemotes.mockResolvedValue(remoteList)
+    await actions.loadRemotes()
+    mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'main', localOid: sha, advertisedRemoteOid: null, remoteOid: sha, warnings: [] } })
+    expect(await actions.push('origin')).toBe(true)
+    expect(actions.notice.value).toBe('Pushed main to origin: 2 ahead')
+  })
+
+  it('names the branch and remote after a push without a delta', async () => {
+    const { actions } = setup()
+    mocks.listRemotes.mockResolvedValue(remoteList)
+    await actions.loadRemotes()
+    mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'main', localOid: sha, advertisedRemoteOid: null, remoteOid: sha, warnings: [] } })
+    expect(await actions.push('origin')).toBe(true)
+    expect(actions.notice.value).toBe('Pushed main to origin')
+  })
+
+  it('names the short commit and current branch after a commit', async () => {
+    const { actions } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.notice.value).toBe(`Committed ${sha.slice(0, 8)} on main`)
+    expect(completionTexts()).toContain(`Committed ${sha.slice(0, 8)} on main`)
+  })
+
+  it('names the short commit and current branch after an amend', async () => {
+    const { actions } = setup()
+    mocks.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test', true)).toBe(true)
+    expect(actions.notice.value).toBe(`Amended to ${sha.slice(0, 8)} on main`)
+  })
+
+  it('names the created branch', async () => {
+    const { actions } = setup()
+    mocks.createBranch.mockResolvedValue({ status: 'ok', data: null })
+    expect(await actions.createBranch('feature/x', sha)).toBe(true)
+    expect(actions.notice.value).toBe('Created branch feature/x')
+    expect(completionTexts()).toContain('Created branch feature/x')
+  })
+
+  it('names the deleted branch', async () => {
+    const { actions, repository } = setup()
+    repository.branches.push({ name: 'feature/x', fullName: 'refs/heads/feature/x', kind: 'localBranch', remoteName: null, targetSha: sha, isHead: false, upstream: null, ahead: 0, behind: 0 })
+    mocks.deleteBranch.mockResolvedValue({ status: 'ok', data: null })
+    expect(await actions.deleteBranch('feature/x')).toBe(true)
+    expect(actions.notice.value).toBe('Deleted branch feature/x')
+    expect(completionTexts()).toContain('Deleted branch feature/x')
+  })
+
+  it('does not use the generic completion text for a pull', async () => {
+    const { actions } = setup()
+    mocks.pullBranch.mockResolvedValue({ status: 'ok', data: pullResult({ status: 'fastForwarded', refusalReason: null }) })
+    expect(await actions.pull('fastForwardOnly')).toBe(true)
+    expect(actions.notice.value).toBe(PULL_STATUS_COPY.fastForwarded)
+    expect(completionTexts()).toContain(PULL_STATUS_COPY.fastForwarded)
   })
 })

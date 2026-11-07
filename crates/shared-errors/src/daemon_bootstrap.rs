@@ -26,6 +26,8 @@ pub enum DaemonBootstrapError {
     UnsafeAncestry { path: std::path::PathBuf, reason: &'static str, uid: u32, mode: u32 },
     #[error("bootstrap destination already exists with conflicting state")]
     Conflict,
+    #[error("owned remote data directory is held by another daemon")]
+    OwnedRemoteDataBusy,
     #[error("daemon connection task failed: {reason}")]
     ConnectionTaskFailed { reason: String },
     #[error("bootstrap operation {operation} failed: {source}")]

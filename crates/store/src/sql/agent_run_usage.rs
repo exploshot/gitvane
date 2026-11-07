@@ -6,7 +6,7 @@ use shared_types::repository_insights::AgentRunUsage;
 use crate::sql::error::{sql_err, sql_failure, write_transaction};
 use crate::sql::schema::{agent_run_usage, agent_runs};
 use crate::sql::tables::AGENT_RUN_USAGE_TABLE;
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const RECORD: &str = "record_agent_run_usage";
 const LIST: &str = "list_agent_run_usage";
@@ -115,7 +115,7 @@ impl SqlStore {
         if !usage.valid() {
             return Err(invalid(RECORD));
         }
-        self.call(move |connection| {
+        self.write(payload_bytes_of(&(&run_id, &usage))?, move |connection| {
             write_transaction(connection, RECORD, AGENT_RUN_USAGE_TABLE, |connection| {
                 let key = run_id.to_hex();
                 let previous: Option<UsageRow> = agent_run_usage::table
@@ -181,7 +181,7 @@ impl SqlStore {
         repository_id: String,
     ) -> Result<Vec<(AgentRunId, AgentRunUsage)>> {
         validate_repository_id(&repository_id)?;
-        self.call(move |connection| {
+        self.read(move |connection| {
             let rows: Vec<UsageRow> = agent_run_usage::table
                 .inner_join(agent_runs::table)
                 .filter(agent_runs::repository_id.eq(repository_id))

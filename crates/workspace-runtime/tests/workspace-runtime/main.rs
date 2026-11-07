@@ -42,10 +42,14 @@ mod clone_operation_poison;
 mod conflict_agent;
 #[path = "../credential_settlement.rs"]
 mod credential_settlement;
+#[path = "../dashboard.rs"]
+mod dashboard;
 #[path = "../database_compatibility.rs"]
 mod database_compatibility;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
+#[path = "../dispatch_backoff.rs"]
+mod dispatch_backoff;
 #[path = "../file_hotspots.rs"]
 mod file_hotspots;
 #[path = "../file_inspection.rs"]
@@ -80,6 +84,8 @@ mod indexed_history_contract;
 mod indexed_history_reads;
 #[path = "../interactive_reads.rs"]
 mod interactive_reads;
+#[path = "../job_deadlines.rs"]
+mod job_deadlines;
 #[path = "../jobs.rs"]
 mod jobs;
 #[path = "../lease_gate.rs"]
@@ -92,6 +98,8 @@ mod linked_worktree_refresh;
 mod live_control;
 #[path = "../local_agent_review.rs"]
 mod local_agent_review;
+#[path = "../local_agent_review_timeout.rs"]
+mod local_agent_review_timeout;
 #[path = "../local_check_definitions.rs"]
 mod local_check_definitions;
 #[path = "../local_checks.rs"]
@@ -108,6 +116,18 @@ mod merge_recovery_protocol;
 mod message_insights;
 #[path = "../microvm_launch.rs"]
 mod microvm_launch;
+#[path = "../missing_worktree_identity.rs"]
+mod missing_worktree_identity;
+#[path = "../multiplan.rs"]
+mod multiplan;
+#[path = "../multiplan_actions.rs"]
+mod multiplan_actions;
+#[path = "../multiplan_flow_lifecycle.rs"]
+mod multiplan_flow_lifecycle;
+#[path = "../multiplan_imports.rs"]
+mod multiplan_imports;
+#[path = "../multiplan_questions.rs"]
+mod multiplan_questions;
 #[path = "../mutations.rs"]
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]
@@ -130,18 +150,16 @@ mod pr_flow_insights;
 mod preview;
 #[path = "../preview_configuration.rs"]
 mod preview_configuration;
-#[path = "../programme.rs"]
-mod programme;
-#[path = "../programme_flow_lifecycle.rs"]
-mod programme_flow_lifecycle;
-#[path = "../programme_questions.rs"]
-mod programme_questions;
+#[path = "../profile_writer.rs"]
+mod profile_writer;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../read_lane_isolation.rs"]
 mod read_lane_isolation;
 #[path = "../reads.rs"]
 mod reads;
+#[path = "../recent_repositories_remote.rs"]
+mod recent_repositories_remote;
 #[path = "../remote_codec.rs"]
 mod remote_codec;
 #[path = "../remote_control_wrapper.rs"]
@@ -156,6 +174,8 @@ mod remote_watch;
 mod repository_admission_schedule;
 #[path = "../repository_admission_worktrees.rs"]
 mod repository_admission_worktrees;
+#[path = "../repository_command_options.rs"]
+mod repository_command_options;
 #[path = "../repository_insights.rs"]
 mod repository_insights;
 #[path = "../repository_lease_admin.rs"]

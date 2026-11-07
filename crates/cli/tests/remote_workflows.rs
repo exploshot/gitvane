@@ -9,6 +9,7 @@ use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryG
 use shared_types::remote_connect::RemoteConnectionCatalog;
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+    ResourceBundleStatus,
 };
 use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
@@ -51,10 +52,11 @@ fn remote_host_connect_result_is_a_probe_without_a_session_handle() {
     };
     assert_eq!(grants.repositories.len(), 1);
     let catalog = RemoteConnectionCatalog::from_authenticated(&welcome, &grants, &version).unwrap();
-    let probe = RemoteHostProbe::from_catalog(&catalog);
+    let probe = RemoteHostProbe::from_catalog(&catalog, ResourceBundleStatus::Available);
     let result = serde_json::to_value(&probe).unwrap();
-    assert_eq!(result.as_object().unwrap().len(), 2);
+    assert_eq!(result.as_object().unwrap().len(), 3);
     assert_eq!(result["kind"], "probe");
+    assert_eq!(result["resourceBundleStatus"], "available");
     assert_eq!(result["repositories"].as_array().unwrap().len(), 1);
     assert_eq!(result["repositories"][0]["label"], "Fixture");
     assert_eq!(result["repositories"][0]["repositoryPath"], "/srv/repo");
@@ -62,6 +64,23 @@ fn remote_host_connect_result_is_a_probe_without_a_session_handle() {
     assert!(result["repositories"][0].get("endpoint").is_none());
     assert!(!probe.text().contains("fixture-session-0001"));
     assert!(probe.text().starts_with("Connection probe succeeded"));
+
+    let expected = [
+        (ResourceBundleStatus::Unknown, "unknown", "unknown"),
+        (ResourceBundleStatus::Missing, "missing", "missing"),
+        (ResourceBundleStatus::FailedVerification, "failedVerification", "failed verification"),
+        (ResourceBundleStatus::Available, "available", "available"),
+    ];
+    let covered: std::collections::BTreeSet<_> =
+        expected.iter().map(|(_, wire, _)| *wire).collect();
+    assert_eq!(covered.len(), expected.len());
+    for (status, wire, text) in expected {
+        let probe = RemoteHostProbe::from_catalog(&catalog, status);
+        let result = serde_json::to_value(&probe).unwrap();
+        assert_eq!(result["resourceBundleStatus"], wire);
+        assert!(probe.text().contains(&format!("Resource bundle: {text}\n")));
+        assert!(probe.text().ends_with("Fixture\t/srv/repo\n"));
+    }
 }
 
 #[test]
@@ -111,7 +130,7 @@ fn remote_host_connect_forwards_the_parsed_resource_directory() {
         .next()
         .unwrap();
     let compact = connect.split_whitespace().collect::<String>();
-    assert!(compact.contains("connect_headless_with_resources(config,intent,args.resource_dir)"));
+    assert!(compact.contains("connect_headless_staged(&config,intent)"));
 }
 
 #[test]

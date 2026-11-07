@@ -6,16 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { emitRepositoryPalette } from '@/composables/repositoryPaletteEvents'
-import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMPLETION_COPY } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
+import { mockRepositoryCommandOptions } from '@/tests/support/repositoryCommandOptions'
 const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn(), pushBranch: vi.fn(), fetchRemote: vi.fn(),
   listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
-  listWorktrees: vi.fn(), issueJobSequence: vi.fn() }))
+  listWorktrees: vi.fn(), issueJobSequence: vi.fn(), getRepositoryCommandOptions: vi.fn(), setRepositoryCommandOptions: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
@@ -29,6 +30,7 @@ function setup(pinia = createPinia()) {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  mockRepositoryCommandOptions(commands)
   commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'a'.repeat(40) })
 })
@@ -42,7 +44,7 @@ describe('repository command panels', () => {
     ] } })
     const wrapper = setup()
     const ownedFetch = vi.spyOn(useRepositoryStore(), 'fetchRepositoryRemote')
-    await wrapper.get('[data-ui="repo.command.fetch"]').trigger('click')
+    await wrapper.get('[data-ui="repo.options.fetch"]').trigger('click')
     await flushPromises()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -96,7 +98,7 @@ describe('repository command panels', () => {
     commands.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'main', localOid: oid,
       advertisedRemoteOid: null, remoteOid: oid, warnings: ['trackingRefStale'] } })
     const wrapper = mount(GcRepositoryCommands, { attachTo: document.body, global: { plugins: [pinia] } })
-    await wrapper.get('[data-ui="repo.command.push"]').trigger('click')
+    await wrapper.get('[data-ui="repo.options.push"]').trigger('click')
     await flushPromises()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -121,7 +123,7 @@ describe('repository command panels', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    const published = useMessagesStore().items.filter(item => item.text === copy.completed)
+    const published = useMessagesStore().items.filter(item => item.text === REPOSITORY_COMPLETION_COPY.createdBranch('topic'))
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
   })
@@ -221,7 +223,7 @@ describe('repository command panels', () => {
   it('replaces pending branch and empty-remotes labels when the session is lost', async () => {
     commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
     const wrapper = setup()
-    await wrapper.get('[data-ui="repo.command.push"]').trigger('click')
+    await wrapper.get('[data-ui="repo.options.push"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('.command-panel').text()).not.toMatch(/Loading branches/i)
     expect(wrapper.get('.command-panel').text()).not.toContain(copy.detached)

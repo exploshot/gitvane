@@ -12,15 +12,13 @@ import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { isRecord } from '@/composables/validation'
 import { errorMessage, ipcErrorCode, retryTransientRead } from '@/utils/ipcError'
 import { isOpaqueRemoteRepositoryUri, parseRemoteRecentRepositoryUri, remoteRecentRepositoryKey,
-  remoteRecentRepositoryUri } from '@/constants/remoteConnect'
+  remoteRecentRepositoryUri, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import type { RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry } from '@/types/generated/bindings'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
-export interface RecentRepository {
-  path: string
-  openedAt: number
-  availability?: 'available' | 'missing' | 'invalidRepository' | 'permissionDenied' | 'identityChanged'
-}
+export type RecentRepository = RecentRepositoryEntry
 
 export interface DisplayRecentRepository extends RecentRepository {
   displayPath: string
@@ -30,6 +28,22 @@ export interface DisplayRecentRepository extends RecentRepository {
 type Mutation = { kind: 'record'; entry: RecentRepository } | { kind: 'remove'; path: string }
   | { kind: 'snapshot'; entries: RecentRepository[] }
 const MISSING_MUTATION_INDEX = -1
+
+const RECENT_REPOSITORY_AVAILABILITY: Record<RecentRepositoryAvailability, true> = {
+  available: true, missing: true, invalidRepository: true, permissionDenied: true, identityChanged: true,
+  remoteSessionExpired: true, remoteHostUnreachable: true,
+}
+
+function isRecentRemoteRepository(value: unknown): value is RecentRemoteRepository {
+  return isRecord(value) && typeof value.host === 'string' && typeof value.remotePath === 'string'
+    && typeof value.label === 'string'
+    && (value.port === undefined || typeof value.port === 'number' && Number.isInteger(value.port)
+      && value.port > SSH_CONFIG_PORT)
+}
+
+function remoteDisplayPath(host: string, port: number | undefined, path: string): string {
+  return port === undefined || port === SSH_CONFIG_PORT ? `${host}:${path}` : `${host}:${port}:${path}`
+}
 
 function isRecentRepository(value: unknown): value is RecentRepository {
   return (
@@ -44,9 +58,9 @@ function isRecentRepository(value: unknown): value is RecentRepository {
     Number.isSafeInteger(value.openedAt) &&
     value.openedAt >= 0 &&
     Number.isFinite(new Date(value.openedAt).getTime()) &&
-    (!('availability' in value) || value.availability === 'available' || value.availability === 'missing'
-      || value.availability === 'invalidRepository' || value.availability === 'permissionDenied'
-      || value.availability === 'identityChanged')
+    (!('availability' in value) || typeof value.availability === 'string'
+      && Object.hasOwn(RECENT_REPOSITORY_AVAILABILITY, value.availability))
+    && (!('remote' in value) || value.remote === undefined || isRecentRemoteRepository(value.remote))
   )
 }
 
@@ -67,8 +81,8 @@ function normalize(entries: RecentRepository[], onInvalid?: (path: string) => vo
       return true
     })
     .slice(0, RECENT_REPOSITORIES_LIMIT)
-    .map(({ path, openedAt, availability }) => availability === undefined
-      ? { path, openedAt } : { path, openedAt, availability })
+    .map(({ path, openedAt, availability, remote }) => ({ path, openedAt,
+      ...(availability === undefined ? {} : { availability }), ...(remote === undefined ? {} : { remote }) }))
 }
 
 export function readRecentRepositories(onInvalid?: (path: string) => void): RecentRepository[] {
@@ -93,8 +107,24 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   const storageUnavailable = ref(false)
   const initialLoadPending = ref(true)
   const displayRepositories = computed<DisplayRecentRepository[]>(() => repositories.value.map((entry) => {
+    const connections = useRemoteConnectionsStore()
+    const live = isRemoteRepository(entry.path) ? connections.recordFor(connections.endpointForRecent(entry.path)) : null
+    if (live?.health.status === 'connected') {
+      return { ...entry, displayPath: remoteDisplayPath(live.host, live.port, live.path), displayName: live.label }
+    }
+    if (entry.availability === 'remoteSessionExpired') {
+      return { ...entry, displayPath: REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired,
+        displayName: WORKSPACE_COPY.remoteSessionExpiredName }
+    }
+    if (entry.remote !== undefined) {
+      return { ...entry, displayPath: remoteDisplayPath(entry.remote.host, entry.remote.port, entry.remote.remotePath),
+        displayName: entry.remote.label }
+    }
     const remote = parseRemoteRecentRepositoryUri(entry.path)
-    if (remote !== null) return { ...entry, displayPath: `${remote.host}:${remote.path}`, displayName: remote.label }
+    if (remote !== null) {
+      return { ...entry, displayPath: remoteDisplayPath(remote.host, remote.port, remote.path),
+        displayName: remote.label }
+    }
     const display = repositoryDisplay(entry.path)
     return { ...entry, displayPath: display.displayPath, displayName: display.displayName ?? display.displayPath }
   }))

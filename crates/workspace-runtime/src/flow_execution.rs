@@ -23,8 +23,8 @@ const OUTCOME_INTERRUPTED_BEFORE_START: &str = "interrupted_before_start";
 const OUTCOME_RESUMED: &str = "resumed";
 const OUTCOME_APPROVED: &str = "approved";
 pub const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
-const PROGRAMME_ID_BYTES: usize = 256;
-const SHA256_HEX_BYTES: usize = 64;
+const MULTIPLAN_ID_BYTES: usize = 256;
+pub(crate) const SHA256_HEX_BYTES: usize = 64;
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -94,6 +94,13 @@ pub trait FlowNodeRunner: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
     }
+
+    fn settle_local_tasks<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub trait FlowProgress: Send + Sync {
@@ -126,6 +133,55 @@ pub trait FlowProgress: Send + Sync {
             self.persist(execution).await
         })
     }
+
+    fn record_planner<'a>(
+        &'a self,
+        execution: &'a mut FlowExecution,
+        run_id: String,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.ensure_active()?;
+            shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+            if execution.state != FlowExecutionState::Running
+                || current_node(execution)?.kind != FlowNodeType::AgentsPlan
+            {
+                return Err(rejected(FlowRejection::Checkpoint));
+            }
+            let entry = execution
+                .nodes
+                .iter_mut()
+                .find(|entry| entry.node_id == execution.current_node_id)
+                .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+            if entry.state != FlowNodeState::Running || entry.agent_run_ids.contains(&run_id) {
+                return Err(rejected(FlowRejection::ExecutionChanged));
+            }
+            entry.agent_run_ids.push(run_id);
+            execution.revision = execution
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
+            execution.updated_at_ms = now_ms()?;
+            self.persist(execution).await
+        })
+    }
+}
+
+pub(crate) fn local_tasks_ended(execution: &FlowExecution) -> Result<bool> {
+    Ok(match execution.state {
+        FlowExecutionState::Completed
+        | FlowExecutionState::Rejected
+        | FlowExecutionState::Stopped
+        | FlowExecutionState::NeedsAttention => true,
+        FlowExecutionState::Unavailable => {
+            current_node(execution)?.kind != FlowNodeType::DeliveryIntegrate
+                || !delivery_approved(execution)
+        }
+        FlowExecutionState::Running
+        | FlowExecutionState::Interrupted
+        | FlowExecutionState::WaitingReview
+        | FlowExecutionState::WaitingDelivery
+        | FlowExecutionState::WaitingGateRetry => false,
+    })
 }
 
 struct NoopProgress;
@@ -163,11 +219,11 @@ pub fn start(
                     .iter()
                     .any(|task| task.trim().is_empty() || task.len() > MAX_PACKAGE_TEXT_BYTES)
         })
-        || package.programme_approval.as_ref().is_some_and(|gate| {
-            gate.programme_id.is_empty()
-                || gate.programme_id.len() > PROGRAMME_ID_BYTES
+        || package.multiplan_approval.as_ref().is_some_and(|gate| {
+            gate.multiplan_id.is_empty()
+                || gate.multiplan_id.len() > MULTIPLAN_ID_BYTES
                 || gate.pr_id.is_empty()
-                || gate.pr_id.len() > PROGRAMME_ID_BYTES
+                || gate.pr_id.len() > MULTIPLAN_ID_BYTES
                 || gate.approved_content_hash.len() != SHA256_HEX_BYTES
                 || !gate
                     .approved_content_hash
@@ -203,12 +259,14 @@ pub fn start(
         Some(plan) => plan.clone(),
         None => Vec::new(),
     };
+    let multiplan_build_local_pr_id = crate::multiplan::mint_build_local_pr_id(&id, &package)?;
     Ok(FlowExecution {
         id,
         flow_id: definition.id.clone(),
         version,
         definition,
         package,
+        multiplan_build_local_pr_id,
         plan,
         state: FlowExecutionState::Running,
         current_node_id: trigger,

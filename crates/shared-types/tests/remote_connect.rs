@@ -5,6 +5,7 @@ use shared_types::remote_events::{InvalidationKind, InvalidationMethod, Reposito
 use shared_types::remote_host_specs::{BYTES_PER_KIBIBYTE, MIN_CPU_COUNT, RemoteHostSpecs};
 use shared_types::remote_protocol::*;
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 #[test]
 fn remote_host_specs_reject_bidi_controls_in_kernel_text() {
     let result =
@@ -353,14 +354,17 @@ fn reconnect_events_keep_the_old_route_until_a_new_catalog_is_verified() {
 fn remote_connection_errors_preserve_primary_and_cleanup_phases() {
     let failure = RemoteConnectError::CleanupFailed {
         primary: Box::new(RemoteConnectError::VersionMismatch),
-        cleanup: Box::new(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+        cleanup: Box::new(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Shutdown,
+            budget: TIMEOUT_BUDGET,
+        }),
     };
     match failure {
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             assert!(matches!(*primary, RemoteConnectError::VersionMismatch));
             assert!(matches!(
                 *cleanup,
-                RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }
+                RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown, .. }
             ));
         }
         other => panic!("unexpected error: {other}"),
@@ -443,7 +447,7 @@ fn maximum_identifier_lengths_produce_bounded_catalog_and_endpoint_events() {
 fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanup_text() {
     use RemoteConnectFailureCode as Code;
     const SENTINEL: &str = "SECRET-SENTINEL-provider-output-and-token";
-    const BASE_FAILURE_FIELDS: usize = 6;
+    const BASE_FAILURE_FIELDS: usize = 9;
     const PROTOCOL_VERSION_FIELDS: usize = 2;
     fn source() -> std::io::Error {
         std::io::Error::other(SENTINEL)
@@ -459,6 +463,14 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         (
             RemoteConnectError::ResourceDirectoryUnavailable { path: "/usr/lib/GitVane" },
             Code::ResourceDirectoryUnavailable,
+        ),
+        (
+            RemoteConnectError::ResourceStagingFailed {
+                host: SENTINEL.to_owned(),
+                phase: shared_errors::RemoteConnectPhase::Upload,
+                source: std::sync::Arc::new(RemoteConnectError::ResourceBundleUnavailable),
+            },
+            Code::ResourceBundleUnavailable,
         ),
         (RemoteConnectError::ConsentMissing, Code::ConsentMissing),
         (RemoteConnectError::ConsentArtifactUnapproved, Code::ConsentArtifactUnapproved),
@@ -521,7 +533,13 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             },
             Code::IoFailed,
         ),
-        (RemoteConnectError::Timeout { phase: RemoteConnectPhase::Launch }, Code::TimedOut),
+        (
+            RemoteConnectError::Timeout {
+                phase: RemoteConnectPhase::Launch,
+                budget: TIMEOUT_BUDGET,
+            },
+            Code::TimedOut,
+        ),
         (
             RemoteConnectError::OutputTooLarge { phase: RemoteConnectPhase::Capability },
             Code::OutputTooLarge,
@@ -563,7 +581,7 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             Code::ProtocolFailed,
         ),
     ];
-    assert_eq!(cases.iter().filter(|(error, _)| error.to_string().contains(SENTINEL)).count(), 7);
+    assert_eq!(cases.iter().filter(|(error, _)| error.to_string().contains(SENTINEL)).count(), 8);
     let mut public_values = Vec::new();
     let mut process_exited_count = 0;
     for (internal, expected) in cases {
@@ -607,6 +625,9 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             assert!(value["cleanupCode"].is_null());
         }
         assert!(value["stagingPath"].is_null());
+        assert!(value["host"].is_null());
+        assert!(value["elapsedMs"].is_null());
+        assert!(value["budgetMs"].is_null());
         public_values.push(value);
         assert!(!format!("{public:?}").contains(SENTINEL));
     }
@@ -646,7 +667,10 @@ fn every_cleanup_producer_preserves_the_primary_failure_in_the_public_payload() 
         ),
         (
             "ssh_bootstrap",
-            RemoteConnectError::Timeout { phase: RemoteConnectPhase::Preparation },
+            RemoteConnectError::Timeout {
+                phase: RemoteConnectPhase::Preparation,
+                budget: TIMEOUT_BUDGET,
+            },
             Code::TimedOut,
             PublicPhase::Preparation,
         ),
@@ -671,6 +695,7 @@ fn every_cleanup_producer_preserves_the_primary_failure_in_the_public_payload() 
                 path: "/home/fixture/.gitvane-stage-abc".to_owned(),
                 source: Box::new(RemoteConnectError::Timeout {
                     phase: RemoteConnectPhase::Shutdown,
+                    budget: TIMEOUT_BUDGET,
                 }),
             }),
         };
@@ -694,15 +719,173 @@ fn public_failure_phases_preserve_only_approved_enum_metadata() {
         (RemoteConnectPhase::Upload, RemoteConnectFailurePhase::Upload),
         (RemoteConnectPhase::Preparation, RemoteConnectFailurePhase::Preparation),
         (RemoteConnectPhase::Launch, RemoteConnectFailurePhase::Launch),
+        (RemoteConnectPhase::Tunnel, RemoteConnectFailurePhase::Tunnel),
         (RemoteConnectPhase::Authentication, RemoteConnectFailurePhase::Authentication),
         (RemoteConnectPhase::Catalog, RemoteConnectFailurePhase::Catalog),
         (RemoteConnectPhase::Shutdown, RemoteConnectFailurePhase::Shutdown),
     ] {
-        let error = RemoteConnectError::Timeout { phase: internal };
+        let error = RemoteConnectError::Timeout { phase: internal, budget: TIMEOUT_BUDGET };
         let public = RemoteConnectFailure::from_error(&error);
         assert_eq!(public.phase(), Some(expected));
         assert_eq!(public.code(), RemoteConnectFailureCode::TimedOut);
         projected.push(public);
     }
     assert!(!projected.is_empty());
+}
+
+#[test]
+fn diagnosed_failures_carry_host_elapsed_and_budget_through_every_wrapper() {
+    use RemoteConnectFailureCode as Code;
+    use RemoteConnectFailurePhase as PublicPhase;
+    const HOST: &str = "build-host";
+    const ELAPSED_MS: u64 = 30_017;
+    const BUDGET_MS: u64 = 30_000;
+    let diagnostics =
+        |budget: Option<std::time::Duration>| shared_errors::RemoteConnectDiagnostics {
+            host: HOST.to_owned(),
+            elapsed: std::time::Duration::from_millis(ELAPSED_MS),
+            budget,
+        };
+    let budget = Some(std::time::Duration::from_millis(BUDGET_MS));
+    let cases = [
+        (
+            RemoteConnectError::Timeout {
+                phase: RemoteConnectPhase::Tunnel,
+                budget: TIMEOUT_BUDGET,
+            }
+            .diagnosed(diagnostics(budget)),
+            Code::TimedOut,
+            PublicPhase::Tunnel,
+            budget,
+        ),
+        (
+            RemoteConnectError::Tunnel(shared_errors::SshTunnelError::StartTimeout)
+                .diagnosed(diagnostics(budget)),
+            Code::TimedOut,
+            PublicPhase::Tunnel,
+            budget,
+        ),
+        (
+            RemoteConnectError::Timeout {
+                phase: RemoteConnectPhase::Capability,
+                budget: TIMEOUT_BUDGET,
+            }
+            .diagnosed(diagnostics(None)),
+            Code::TimedOut,
+            PublicPhase::Capability,
+            None,
+        ),
+        (
+            RemoteConnectError::CleanupFailed {
+                primary: Box::new(
+                    RemoteConnectError::Timeout {
+                        phase: RemoteConnectPhase::Authentication,
+                        budget: TIMEOUT_BUDGET,
+                    }
+                    .diagnosed(diagnostics(budget)),
+                ),
+                cleanup: Box::new(RemoteConnectError::StagingCleanup {
+                    path: "/home/fixture/.gitvane-stage-abc".to_owned(),
+                    source: Box::new(RemoteConnectError::Timeout {
+                        phase: RemoteConnectPhase::Shutdown,
+                        budget: TIMEOUT_BUDGET,
+                    }),
+                }),
+            },
+            Code::TimedOut,
+            PublicPhase::Authentication,
+            budget,
+        ),
+    ];
+    assert_eq!(cases.len(), 4);
+    for (error, code, phase, expected_budget) in cases {
+        assert!(error.is_timeout());
+        let failure = RemoteConnectFailure::from_error(&error);
+        assert_eq!(failure.code(), code);
+        assert_eq!(failure.phase(), Some(phase));
+        assert_eq!(failure.host(), Some(HOST));
+        assert_eq!(failure.elapsed_ms(), Some(ELAPSED_MS));
+        assert_eq!(failure.budget_ms(), expected_budget.map(|_| BUDGET_MS));
+        let wire = serde_json::to_value(&failure).unwrap();
+        assert_eq!(wire["host"], HOST);
+        assert_eq!(wire["elapsedMs"], ELAPSED_MS);
+        assert_eq!(wire["schemaVersion"], REMOTE_CONNECT_FAILURE_SCHEMA_VERSION);
+    }
+}
+
+#[test]
+fn incompatible_artifact_failure_names_the_target_and_protocol_mismatch() {
+    const TARGET: &str = "x86_64-unknown-linux-musl";
+    let found = REMOTE_PROTOCOL_VERSION - 1;
+    let with_mismatch = RemoteConnectFailure::from_error(&RemoteConnectError::Protocol(
+        shared_errors::Error::RemoteDaemonArtifactIncompatible {
+            target: TARGET.to_owned(),
+            protocol_mismatch: Some(shared_errors::DaemonArtifactProtocolMismatch {
+                found,
+                expected: REMOTE_PROTOCOL_VERSION,
+            }),
+        },
+    ));
+    assert_eq!(with_mismatch.code(), RemoteConnectFailureCode::ArtifactIncompatible);
+    assert_eq!(with_mismatch.artifact_target(), Some(TARGET));
+    assert_eq!(with_mismatch.server_version(), Some(found));
+    assert_eq!(with_mismatch.client_version(), Some(REMOTE_PROTOCOL_VERSION));
+    let value = serde_json::to_value(&with_mismatch).unwrap();
+    assert_eq!(value["code"], "artifactIncompatible");
+    assert_eq!(value["artifactTarget"], TARGET);
+    assert_eq!(value["serverVersion"], serde_json::json!(found));
+    assert_eq!(value["clientVersion"], serde_json::json!(REMOTE_PROTOCOL_VERSION));
+
+    let without_mismatch = RemoteConnectFailure::from_error(&RemoteConnectError::Protocol(
+        shared_errors::Error::RemoteDaemonArtifactIncompatible {
+            target: TARGET.to_owned(),
+            protocol_mismatch: None,
+        },
+    ));
+    assert_eq!(without_mismatch.code(), RemoteConnectFailureCode::ArtifactIncompatible);
+    assert_eq!(without_mismatch.artifact_target(), Some(TARGET));
+    assert_eq!(without_mismatch.server_version(), None);
+    assert_eq!(without_mismatch.client_version(), None);
+}
+
+#[test]
+fn missing_artifact_failure_stays_distinct_from_incompatible() {
+    let missing = RemoteConnectFailure::from_error(&RemoteConnectError::Protocol(
+        shared_errors::Error::RemoteDaemonArtifactUnavailable,
+    ));
+    assert_eq!(missing.code(), RemoteConnectFailureCode::ArtifactUnavailable);
+    assert_ne!(missing.code(), RemoteConnectFailureCode::ArtifactIncompatible);
+    assert_eq!(missing.artifact_target(), None);
+    let value = serde_json::to_value(&missing).unwrap();
+    assert!(value.get("artifactTarget").is_none());
+}
+
+#[test]
+fn staging_job_registration_event_carries_the_live_job_for_the_bound_endpoint() {
+    let (welcome, catalog) = catalog();
+    let connected =
+        RemoteConnectionCatalog::from_authenticated(&welcome, &catalog, &text("0.1.0")).unwrap();
+    let live = shared_types::JobId {
+        query_key: connected.resource_staging_job().query_key.clone(),
+        sequence: connected.resource_staging_job().sequence + 1,
+    };
+    let event = connected.staging_job_registered(live.clone()).unwrap();
+    assert_eq!(event.endpoint(), connected.repositories()[0].endpoint());
+    assert!(matches!(
+        event.event(),
+        RemoteRepositoryEventKind::StagingJobRegistered { job } if *job == live
+    ));
+    let wire = serde_json::to_value(event).unwrap();
+    assert_eq!(wire["event"]["type"], "stagingJobRegistered");
+    assert_eq!(wire["event"]["job"]["sequence"], live.sequence);
+    assert_ne!(live, *connected.resource_staging_job());
+}
+
+#[test]
+fn duration_ms_reports_whole_milliseconds_and_saturates() {
+    const SECONDS: u64 = 3;
+    const SUBSECOND_MS: u32 = 456;
+    let duration = std::time::Duration::new(SECONDS, SUBSECOND_MS * 1_000_000);
+    assert_eq!(duration_ms(duration), SECONDS * 1_000 + u64::from(SUBSECOND_MS));
+    assert_eq!(duration_ms(std::time::Duration::MAX), u64::MAX);
 }

@@ -92,6 +92,7 @@ use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
     ReadAuthority, ReadServices, execute_admitted_read, execute_admitted_read_in_lane,
 };
+use workspace_runtime::repository_registry::RepositoryRegistry;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const MAX_SESSIONS: usize = MAX_SUBSCRIPTIONS;
@@ -930,7 +931,7 @@ pub struct DaemonReadBinding {
     sessions: Arc<Mutex<BTreeMap<RemoteSessionId, Arc<Session>>>>,
     lifecycle: Arc<Lifecycle>,
     watches: Option<DaemonWatchHub>,
-    repositories: Arc<Vec<(ProtocolText, Arc<RepositoryAdmission>)>>,
+    repositories: Arc<RepositoryRegistry>,
     workers: Option<Arc<WorkerHost>>,
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     agent_runs: Option<Arc<RunServices>>,
@@ -1107,7 +1108,7 @@ impl DaemonReadBinding {
             sessions: Arc::new(Mutex::new(BTreeMap::new())),
             lifecycle: Arc::new(Lifecycle::default()),
             watches: None,
-            repositories: Arc::new(Vec::new()),
+            repositories: Arc::new(RepositoryRegistry::empty()),
             workers: None,
             transport_credentials: None,
             agent_runs: None,
@@ -1185,7 +1186,7 @@ impl DaemonReadBinding {
             scope.validate_repository_admission(admission)?;
         }
         let mut binding = Self::new(scope, scheduler, services, leases);
-        binding.repositories = Arc::new(repositories);
+        binding.repositories = Arc::new(RepositoryRegistry::new(repositories)?);
         Ok(binding)
     }
 
@@ -1272,7 +1273,7 @@ impl DaemonReadBinding {
                     InvalidationDiscontinuitySource::WatchFailure,
                     owner.grant.as_str()
                 );
-                if repository.session.invalidations.discontinue().is_err() {
+                if repository.session.invalidations.close().is_err() {
                     lifecycle.cleanup_failed.store(true, Ordering::Release);
                 }
             }
@@ -1733,6 +1734,16 @@ impl DaemonReadBinding {
                 return Err(refusal(SESSION_REFUSED));
             };
             return Ok(RepositoryResult::LiveControl(LiveResult::Flow(Box::new(result))));
+        }
+        if let LiveOperation::RegisterRepository { label, repository_path } = operation {
+            let registry = Arc::clone(&self.repositories);
+            let scope = Arc::clone(&self.scope);
+            let registered = tokio::task::spawn_blocking(move || {
+                registry.register(&scope, label, &repository_path)
+            })
+            .await
+            .map_err(|_| refusal(CONTROL_JOIN_FAILED))??;
+            return Ok(RepositoryResult::LiveControl(LiveResult::RepositoryRegistered(registered)));
         }
         self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
     }
@@ -2812,13 +2823,13 @@ impl ReadHandler for DaemonReadBinding {
             return Err(refusal(SESSION_REFUSED));
         }
         let mut grants = BTreeMap::new();
-        for (label, admission) in self.repositories.iter() {
+        for (label, admission) in self.repositories.snapshot()? {
             let id = RemoteGrantId::try_from(random_id()?)?;
             if grants
                 .insert(
                     id,
                     Arc::new(Grant {
-                        admission: Arc::clone(admission),
+                        admission: Arc::clone(&admission),
                         repository_path: admission
                             .local()
                             .to_str()
@@ -2829,7 +2840,7 @@ impl ReadHandler for DaemonReadBinding {
                         operations_drained: Notify::new(),
                         revoked: Cancellation::default(),
                         withdrawn: Cancellation::default(),
-                        label: Some(label.clone()),
+                        label: Some(label),
                     }),
                 )
                 .is_some()

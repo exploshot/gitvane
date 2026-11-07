@@ -11,7 +11,7 @@ use git2::{
     AttrCheckFlags, AttrValue, ErrorCode, Oid, Repository, Signature, build::CheckoutBuilder,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite, StagedDeletionCause};
 use shared_types::{AgentRunId, WorktreeId};
 
 use crate::repository::git_err;
@@ -205,6 +205,7 @@ fn stage_error(path: &Path, detail: &str) -> Error {
     Error::WorktreeStagedDeletionFailed {
         staging_path: path.to_path_buf(),
         detail: detail.to_owned(),
+        cause: StagedDeletionCause::Other,
     }
 }
 

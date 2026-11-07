@@ -4,7 +4,7 @@ use shared_types::RepositorySettings;
 
 use crate::sql::error::map_backend_error;
 use crate::sql::tables::REPOSITORY_SETTINGS_TABLE;
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const READ_OPERATION: &str = "get_repository_settings";
 const WRITE_OPERATION: &str = "put_repository_settings";
@@ -14,7 +14,7 @@ pub fn get_repository_settings(
     repository_identity: &str,
 ) -> Result<RepositorySettings> {
     let identity = repository_identity.to_owned();
-    store.call_blocking(move |connection| {
+    store.read_blocking(move |connection| {
         use crate::sql::schema::repository_settings::dsl as settings;
 
         let enabled: Option<(bool, bool)> = settings::repository_settings
@@ -38,25 +38,30 @@ pub fn put_repository_settings(
     settings_value: RepositorySettings,
 ) -> Result<RepositorySettings> {
     let identity = repository_identity.to_owned();
-    store.call_blocking(move |connection| {
-        use crate::sql::schema::repository_settings::dsl as settings;
+    store.write_blocking(
+        payload_bytes_of(&(&identity, &repository_identity, &settings_value))?,
+        move |connection| {
+            use crate::sql::schema::repository_settings::dsl as settings;
 
-        diesel::insert_into(settings::repository_settings)
-            .values((
-                settings::repository_identity.eq(&identity),
-                settings::structural_merge_enabled.eq(settings_value.structural_merge_enabled),
-                settings::os_sandbox_agents_enabled.eq(settings_value.os_sandbox_agents_enabled),
-            ))
-            .on_conflict(settings::repository_identity)
-            .do_update()
-            .set((
-                settings::structural_merge_enabled.eq(settings_value.structural_merge_enabled),
-                settings::os_sandbox_agents_enabled.eq(settings_value.os_sandbox_agents_enabled),
-            ))
-            .execute(connection)
-            .map_err(|error| {
-                map_backend_error(WRITE_OPERATION, REPOSITORY_SETTINGS_TABLE, error)
-            })?;
-        Ok(settings_value)
-    })
+            diesel::insert_into(settings::repository_settings)
+                .values((
+                    settings::repository_identity.eq(&identity),
+                    settings::structural_merge_enabled.eq(settings_value.structural_merge_enabled),
+                    settings::os_sandbox_agents_enabled
+                        .eq(settings_value.os_sandbox_agents_enabled),
+                ))
+                .on_conflict(settings::repository_identity)
+                .do_update()
+                .set((
+                    settings::structural_merge_enabled.eq(settings_value.structural_merge_enabled),
+                    settings::os_sandbox_agents_enabled
+                        .eq(settings_value.os_sandbox_agents_enabled),
+                ))
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(WRITE_OPERATION, REPOSITORY_SETTINGS_TABLE, error)
+                })?;
+            Ok(settings_value)
+        },
+    )
 }

@@ -13,6 +13,7 @@ use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_runs::RunServices;
 
 pub const BUS_RETENTION_TASK_LABEL: &str = "agent bus retention";
+pub const BUS_RECONCILER_TASK_LABEL: &str = "agent bus cross-process reconciler";
 
 fn denied<T>() -> Result<T, IpcError> {
     Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied }.into())

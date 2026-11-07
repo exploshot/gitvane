@@ -11,10 +11,12 @@ use shared_errors::{AgentHistoryRejection, AgentRunError, Error, FlowRejection, 
 use shared_types::agent_history::AgentArtifact;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES,
-    RunFailure, RunKind, RunState, RunStepState, WorktreeDisposition,
+    RunFailure, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
-use shared_types::flow::{FlowExecution, FlowNode, FlowNodeState, FlowNodeType};
+use shared_types::flow::{
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowNodeType,
+};
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
@@ -49,7 +51,7 @@ const ROLE_LABEL: &str = "\nRole: ";
 const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const DEFAULT_PROVIDER: &str = "auto";
-const PROGRAMME_FLOW_TASK_COUNT: usize = 1;
+const MULTIPLAN_FLOW_TASK_COUNT: usize = 1;
 const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
@@ -157,9 +159,9 @@ fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound>
         return Err(unavailable());
     }
     let mut latest = vec![None; count];
-    if execution.package.programme_approval.is_some() {
+    if execution.package.multiplan_approval.is_some() {
         for id in execution.nodes.iter().flat_map(|entry| &entry.local_pull_request_ids) {
-            crate::programme::require_flow_merge_identity(execution, id)?;
+            crate::multiplan::require_flow_merge_identity(execution, id)?;
             *latest.first_mut().ok_or_else(unavailable)? = Some(id.clone());
         }
     }
@@ -252,7 +254,9 @@ pub async fn persisted_failed_run_error(
             .await?;
         for step in detail.steps {
             if step.attempt == run.attempt && step.state == RunStepState::Failed {
-                failed_step = Some(step.kind);
+                if failed_step.is_none() || step.kind != RunStepKind::WorktreeCleanup {
+                    failed_step = Some(step.kind);
+                }
                 match step.failure {
                     Some(failure @ RunFailure::RunnerHostRejected { .. })
                         if host_failure_step.is_none() =>
@@ -340,8 +344,8 @@ pub async fn persisted_failed_run_error(
         failure.push_str(GUEST_TAIL_LABEL);
         failure.push_str(&safe_guest_tail(&chunk.bytes));
     }
-    Ok(Error::Flow {
-        reason: FlowRejection::AgentRunFailed { run_id: run.run_id.to_hex(), failure },
+    Ok(Error::AgentRun {
+        reason: AgentRunError::RunFailed { run_id: run.run_id.to_hex(), failure },
     })
 }
 
@@ -351,6 +355,12 @@ pub fn plan_review_error(run: &AgentRun, error: Error) -> Result<Error> {
     } else {
         Ok(error)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlowCleanup {
+    Delivery,
+    Stopped,
 }
 
 enum LiveCancellation {
@@ -773,7 +783,7 @@ impl LiveFlowRunner {
 
     async fn plan(
         &self,
-        execution: &FlowExecution,
+        execution: &mut FlowExecution,
         progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
         let mut result = FlowNodeResult::new(OUTCOME_COMPLETED);
@@ -789,7 +799,7 @@ impl LiveFlowRunner {
             DEFAULT_PROVIDER,
         )?;
         let run_id = request.run_id;
-        progress.ensure_active()?;
+        progress.record_planner(execution, run_id.to_hex()).await?;
         let review_deadline = tokio::time::Instant::now() + RUN_WAIT;
         let reviewed = self
             .await_live(
@@ -813,13 +823,13 @@ impl LiveFlowRunner {
                 error @ Error::AgentRun {
                     reason:
                         AgentRunError::NoOutput { .. }
+                        | AgentRunError::RunFailed { .. }
                         | AgentRunError::OutputInvalid { .. }
                         | AgentRunError::OutputTerminalMissing { .. }
                         | AgentRunError::ArtifactReferenceRequired { .. },
                 },
             )
-            | Err(error @ Error::AgentHistory { .. })
-            | Err(error @ Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }) => {
+            | Err(error @ Error::AgentHistory { .. }) => {
                 let run = self.runs.get(run_id).await?;
                 if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
                     return Err(self.failed_run_error(&run).await?);
@@ -840,7 +850,6 @@ impl LiveFlowRunner {
             return Err(unavailable());
         }
         result.plan = Some(plan);
-        result.agent_run_ids.push(run_id.to_hex());
         Ok(result)
     }
 
@@ -916,11 +925,11 @@ impl LiveFlowRunner {
         if concurrency == 0 || execution.plan.is_empty() {
             return Err(unavailable());
         }
-        if execution.package.programme_approval.is_some()
-            && execution.plan.len() != PROGRAMME_FLOW_TASK_COUNT
+        if execution.package.multiplan_approval.is_some()
+            && execution.plan.len() != MULTIPLAN_FLOW_TASK_COUNT
         {
-            return Err(shared_errors::Error::Programme {
-                reason: shared_errors::ProgrammeRejection::ApprovalRequired,
+            return Err(shared_errors::Error::Multiplan {
+                reason: shared_errors::MultiplanRejection::ApprovalRequired,
             });
         }
         let base = self.with_repository(execution, || {
@@ -961,12 +970,12 @@ impl LiveFlowRunner {
                     prior.revision_oid,
                     prior.head_oid
                 ),
-                None => match &execution.package.programme_approval {
+                None => match &execution.package.multiplan_approval {
                     Some(_) => format!(
                         "{}{id}:{base}:{}",
-                        crate::agent_author::PROGRAMME_AUTHOR_PREFIX,
+                        crate::agent_author::MULTIPLAN_AUTHOR_PREFIX,
                         execution.package.title,
-                        id = crate::programme::programme_build_local_pr_id(execution)?,
+                        id = crate::multiplan::multiplan_build_local_pr_id(execution)?,
                     ),
                     None => format!("author:{base}:{}", execution.package.title),
                 },
@@ -1065,11 +1074,11 @@ impl LiveFlowRunner {
             self.release_idle_author(run_id).await?;
             return Ok(AuthorOutcome::IdleWithoutResult { run_id });
         }
-        if execution.package.programme_approval.is_some() {
+        if execution.package.multiplan_approval.is_some() {
             match &artifact {
                 RuntimeAuthorArtifact::New { id, .. }
                 | RuntimeAuthorArtifact::Revision { id, .. } => {
-                    crate::programme::require_flow_merge_identity(execution, id)?;
+                    crate::multiplan::require_flow_merge_identity(execution, id)?;
                 }
                 RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             }
@@ -1097,8 +1106,8 @@ impl LiveFlowRunner {
                 id
             }
             RuntimeAuthorArtifact::Revision { id, expected_revision_oid, head_oid } => {
-                if execution.package.programme_approval.is_some() {
-                    crate::programme::require_flow_merge_identity(execution, &id)?;
+                if execution.package.multiplan_approval.is_some() {
+                    crate::multiplan::require_flow_merge_identity(execution, &id)?;
                 }
                 let request = AdvanceLocalPullRequestHeadRequest {
                     id: git_engine::LocalPullRequestId::parse(&id)?,
@@ -1168,7 +1177,7 @@ impl LiveFlowRunner {
                 Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                     return Err(error.clone());
                 }
-                Err(error @ Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }) => {
+                Err(error @ Error::AgentRun { reason: AgentRunError::RunFailed { .. } }) => {
                     Err(error.clone())
                 }
                 _ => Ok(()),
@@ -1303,13 +1312,13 @@ impl LiveFlowRunner {
             git_engine::repository_identity(&execution.package.repository_path)
         })?;
         let pull_requests = self.pull_requests(execution)?;
-        if execution.package.programme_approval.is_some() {
-            if pull_requests.len() != PROGRAMME_FLOW_TASK_COUNT {
-                return Err(shared_errors::Error::Programme {
-                    reason: shared_errors::ProgrammeRejection::ApprovalRequired,
+        if execution.package.multiplan_approval.is_some() {
+            if pull_requests.len() != MULTIPLAN_FLOW_TASK_COUNT {
+                return Err(shared_errors::Error::Multiplan {
+                    reason: shared_errors::MultiplanRejection::ApprovalRequired,
                 });
             }
-            crate::programme::require_flow_merge_identity(execution, pull_requests[0].id.as_str())?;
+            crate::multiplan::require_flow_merge_identity(execution, pull_requests[0].id.as_str())?;
         }
         let first = pull_requests.first().ok_or_else(unavailable)?;
         let mut expected_start = first.base_oid.clone();
@@ -1337,8 +1346,8 @@ impl LiveFlowRunner {
             if pull_request.state == git_engine::LocalPullRequestState::Merged {
                 continue;
             }
-            if let Some(gate) = &execution.package.programme_approval {
-                crate::programme::require_current_approval(
+            if let Some(gate) = &execution.package.multiplan_approval {
+                crate::multiplan::require_current_approval(
                     self.store.as_ref(),
                     gate,
                     &execution.package.repository_path,
@@ -1409,11 +1418,55 @@ impl LiveFlowRunner {
         Ok(())
     }
 
-    async fn cleanup(&self, execution: &FlowExecution) -> Result<FlowNodeResult> {
+    async fn cleanup(
+        &self,
+        execution: &FlowExecution,
+        mode: FlowCleanup,
+    ) -> Result<FlowNodeResult> {
         self.check_repository(execution)?;
+        let current = execution
+            .definition
+            .nodes
+            .iter()
+            .find(|node| node.id == execution.current_node_id)
+            .ok_or_else(unavailable)?;
+        let retain_local_tasks = mode == FlowCleanup::Stopped
+            && execution.state != FlowExecutionState::Completed
+            && current.kind != FlowNodeType::DeliveryCleanup;
         for entry in &execution.nodes {
             for id in &entry.agent_run_ids {
-                let mut run = self.runs.get(AgentRunId::try_from(id.clone())?).await?;
+                let mut run = match self.runs.get(AgentRunId::try_from(id.clone())?).await {
+                    Ok(run) => run,
+                    Err(error @ Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+                        if execution.definition.nodes.iter().any(|node| {
+                            node.id == entry.node_id && node.kind == FlowNodeType::AgentsPlan
+                        }) =>
+                    {
+                        let owner = self.store.get_flow_execution_for_run(id.clone()).await?;
+                        if !owner.is_some_and(|owner| {
+                            owner.id == execution.id
+                                && owner.definition == execution.definition
+                                && owner.nodes.iter().any(|node| {
+                                    node.node_id == entry.node_id && node.agent_run_ids.contains(id)
+                                })
+                        }) {
+                            return Err(error);
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                if retain_local_tasks && run.kind == RunKind::LocalTask {
+                    match (run.state, run.disposition) {
+                        (RunState::Idle, _)
+                        | (
+                            RunState::Failed | RunState::Cancelled,
+                            WorktreeDisposition::RetainedDirty
+                            | WorktreeDisposition::RetainedUnknown,
+                        ) => continue,
+                        _ => {}
+                    }
+                }
                 if run.state == RunState::Idle && run.disposition == WorktreeDisposition::Active {
                     self.check_repository(execution)?;
                     run = self.runs.cancel(run.run_id, run.revision).await?;
@@ -1442,6 +1495,13 @@ impl LiveFlowRunner {
 }
 
 impl FlowNodeRunner for LiveFlowRunner {
+    fn settle_local_tasks<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(self.runs.settle_flow_local_tasks(execution))
+    }
+
     fn admit_repository(&self, repository_path: &str) -> Result<()> {
         self.with_repository_path(repository_path, || Ok(()))
     }
@@ -1465,8 +1525,12 @@ impl FlowNodeRunner for LiveFlowRunner {
                 }
                 FlowNodeType::DeliveryIntegrate => self.gate(execution, progress).await,
                 FlowNodeType::DeliveryCleanup => {
-                    self.await_live(progress, self.cleanup(execution), LiveCancellation::Finish)
-                        .await
+                    self.await_live(
+                        progress,
+                        self.cleanup(execution, FlowCleanup::Delivery),
+                        LiveCancellation::Finish,
+                    )
+                    .await
                 }
                 _ => Err(unavailable()),
             }
@@ -1488,6 +1552,6 @@ impl FlowNodeRunner for LiveFlowRunner {
         &'a self,
         execution: &'a FlowExecution,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-        Box::pin(async move { self.cleanup(execution).await.map(|_| ()) })
+        Box::pin(async move { self.cleanup(execution, FlowCleanup::Stopped).await.map(|_| ()) })
     }
 }

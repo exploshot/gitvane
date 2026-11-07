@@ -4,14 +4,20 @@ import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { PROVIDER_POLL } from '@/constants/providerPoll'
 import type { IconName } from '@/constants/shell'
+import { SAVED_PR_VIEW_CLAUSE_FIELDS } from '@/constants/savedPrViews'
+import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { pluralize } from '@/utils/pluralize'
+
+const PR_INBOX_CLAUSE_FIELD_IDS: readonly SavedPrViewClauseField[] = [
+  'repositories', 'label', 'ciStatus', 'state', 'author', 'reviewRequested', 'titleContains', 'repoPattern',
+]
+export const PR_INBOX_CLAUSE_FIELDS = SAVED_PR_VIEW_CLAUSE_FIELDS.filter(field => PR_INBOX_CLAUSE_FIELD_IDS.includes(field.id))
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
 export const PR_INBOX_COUNT_ONLY_LIMIT = 1
 export const PR_INBOX_ROW_HEIGHT_PX = 60
 export const PR_INBOX_OVERSCAN_ROWS = 6
-export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
 export const PR_INBOX_FILTER_NAME_MAX_LENGTH = 120
 export const PR_INBOX_FAILURE_CODE_MAX_LENGTH = 64
 export const PR_INBOX_FAILURE_MESSAGE_MAX_LENGTH = 240
@@ -48,10 +54,33 @@ export const PR_INBOX_BUCKET_COPY: Record<PrInboxBucket, string> = {
 export const PR_INBOX_STALE_REASON_COPY: Record<Extract<PrInboxStaleReason, string>, string> = {
   refreshStalled: 'sync stalled, retry needed',
   authentication: 'sign in again to refresh',
-  rateLimited: 'provider rate limit reached',
   offline: 'provider unreachable',
   invalidPage: 'provider returned an invalid page',
   pageCap: 'sync stopped at the page cap',
+}
+
+export const PR_INBOX_RATE_LIMIT_FALLBACK_PROVIDER = 'Provider'
+export const PR_INBOX_RATE_LIMIT_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  gitHub: 'GitHub',
+  gitLab: 'GitLab',
+}
+export const PR_INBOX_RATE_LIMIT_COPY = {
+  resumesAt: (provider: string, time: string) => `${provider} rate limit reached; refreshing resumes at ${time}`,
+  resumesLater: (provider: string) => `${provider} rate limit reached; refreshing resumes automatically`,
+  clock: (resetAtSeconds: number) => new Date(resetAtSeconds * 1000)
+    .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+} as const
+
+export function rateLimitProviderLabel(kind: string | undefined): string {
+  return kind === undefined
+    ? PR_INBOX_RATE_LIMIT_FALLBACK_PROVIDER
+    : PR_INBOX_RATE_LIMIT_PROVIDER_LABELS[kind] ?? PR_INBOX_RATE_LIMIT_FALLBACK_PROVIDER
+}
+
+export function rateLimitFailureCopy(provider: string, resetAtSeconds: number | null): string {
+  return resetAtSeconds === null
+    ? PR_INBOX_RATE_LIMIT_COPY.resumesLater(provider)
+    : PR_INBOX_RATE_LIMIT_COPY.resumesAt(provider, PR_INBOX_RATE_LIMIT_COPY.clock(resetAtSeconds))
 }
 
 export function providerFailureCopy(failure: PrInboxProviderFailure): string {
@@ -60,7 +89,11 @@ export function providerFailureCopy(failure: PrInboxProviderFailure): string {
     : `sync failed (${failure.code}, HTTP ${failure.statusCode}): ${failure.message}`
 }
 
-export type PrInboxEmptyKind = 'credentialPending' | 'noPullRequests'
+export const PR_INBOX_CREDENTIAL_TASK_IDENTITY = 'pull-request-inbox'
+
+export type PrInboxEmptyKind = 'credentialPending' | 'credentialBusy' | 'noPullRequests'
+
+export const PR_INBOX_BUSY_FOLLOW_UP = `Follow the request in ${BACKGROUND_TASK_COPY.heading}.`
 
 export const PR_INBOX_EMPTY_STATES: Record<PrInboxEmptyKind, { icon: IconName; line: string; detail: string; dataUi: string }> = {
   credentialPending: {
@@ -68,6 +101,12 @@ export const PR_INBOX_EMPTY_STATES: Record<PrInboxEmptyKind, { icon: IconName; l
     line: CREDENTIAL_STORE_COPY.unavailable,
     detail: `${CREDENTIAL_STORE_COPY.detail} Follow the request in ${BACKGROUND_TASK_COPY.heading}.`,
     dataUi: 'pr-inbox.approval-pending',
+  },
+  credentialBusy: {
+    icon: 'key',
+    line: CREDENTIAL_STORE_COPY.busy,
+    detail: 'Pull requests load as soon as the keychain answers.',
+    dataUi: 'pr-inbox.keychain-busy',
   },
   noPullRequests: {
     icon: 'pullRequests',
@@ -88,8 +127,7 @@ export const PR_INBOX_COPY = {
   syncing: 'Syncing pull requests…',
   refresh: 'Refresh',
   filters: 'Filters',
-  titleFilterChip: (value: string) => `Title: ${value}`,
-  repositoryFilterChip: (value: string) => `Repository: ${value}`,
+  clauseFilterChip: (field: string, value: string, negated: boolean) => `${negated ? 'Not ' : ''}${field}: ${value}`,
   draftsExcludedFilterChip: 'Drafts excluded',
   unsupportedFilterChip: 'Other filter conditions',
   removeFilter: (label: string) => `Remove ${label} filter`,
@@ -112,8 +150,6 @@ export const PR_INBOX_COPY = {
   changeSize: (additions: number, deletions: number) => `+${additions} −${deletions}`,
   fileCount: (count: number) => `${pluralize(count, 'file')} changed`,
   changeSizeTooLarge: 'Change size unavailable: too large to calculate',
-  filterTitle: 'Title contains',
-  filterRepository: 'Repository contains',
   includeDrafts: 'Include drafts',
   applyFilter: 'Apply filter',
   clearFilter: 'Clear filter',
@@ -121,6 +157,7 @@ export const PR_INBOX_COPY = {
   noSavedFilter: 'Unsaved filter',
   filterName: 'Filter name',
   saveFilter: 'Save filter',
+  saveFilterAsView: 'Save as saved view',
   deleteFilter: 'Delete saved filter',
   saveFilterFailed: 'Could not save this pull request filter.',
   deleteFilterFailed: 'Could not delete this pull request filter.',

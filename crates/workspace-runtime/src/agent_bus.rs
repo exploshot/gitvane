@@ -8,7 +8,7 @@ use shared_types::agent_bus::{
     DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use specta::Type;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,8 +16,9 @@ use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
     StoredBusConversationRow, StoredBusDelivery, StoredBusMailboxRevision, StoredBusPageRow,
-    StoredBusRecipient, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+    StoredBusReceiptState, StoredBusRecipient, StoredBusRunPrincipal, StoredBusSend,
+    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
+    SystemBusClock,
 };
 use tokio::sync::watch;
 
@@ -37,6 +38,10 @@ pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 pub const BUS_MAX_ID_BYTES: usize = 256;
 pub const OVERLAP_GENERATION_CHANGED_EVENT: &str = "worktree-overlap-generation-changed";
+pub const AGENT_BUS_RECONCILE_FAILED_EVENT: &str = "agent-bus-reconcile-failed";
+pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
+pub const BUS_RECONCILE_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(8);
+const BUS_RECONCILE_RETRY_GROWTH: u32 = 2;
 const BUS_ID_BYTES: usize = 16;
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INITIAL_REVISION: u64 = 0;
@@ -59,6 +64,36 @@ struct SubscriptionSignal {
     stop: watch::Sender<bool>,
 }
 
+pub type BusReconcileReport = Arc<dyn Fn(&Error) + Send + Sync>;
+
+pub struct BusReconciler {
+    stop: watch::Sender<bool>,
+    task: Option<tokio::task::JoinHandle<Result<()>>>,
+}
+
+impl BusReconciler {
+    pub async fn stop(&mut self) -> Result<()> {
+        self.stop.send_replace(true);
+        match self.task.take() {
+            Some(task) => task.await.map_err(|_| storage_error())?,
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for BusReconciler {
+    fn drop(&mut self) {
+        self.stop.send_replace(true);
+    }
+}
+
+#[derive(Default)]
+struct ObservedRecipient {
+    pending: Vec<i64>,
+    mailboxes: Vec<StoredBusMailboxRevision>,
+    receipts: Vec<StoredBusReceiptState>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlapGenerationChanged {
@@ -78,6 +113,8 @@ pub struct BusService {
     pending_delivery_read_failure: Arc<AtomicBool>,
     #[cfg(feature = "test-support")]
     subscription_finish_failure: Arc<AtomicBool>,
+    #[cfg(feature = "test-support")]
+    reconciled_profile_revision: watch::Sender<u64>,
 }
 
 impl BusService {
@@ -108,6 +145,8 @@ impl BusService {
             pending_delivery_read_failure: Arc::new(AtomicBool::new(false)),
             #[cfg(feature = "test-support")]
             subscription_finish_failure: Arc::new(AtomicBool::new(false)),
+            #[cfg(feature = "test-support")]
+            reconciled_profile_revision: watch::channel(INITIAL_REVISION).0,
         }
     }
 
@@ -120,6 +159,19 @@ impl BusService {
     pub fn fail_next_subscription_finish_for_test(&self) {
         self.subscription_finish_failure.store(true, Ordering::Release);
     }
+
+    #[cfg(feature = "test-support")]
+    pub fn reconciled_profile_revisions_for_test(&self) -> watch::Receiver<u64> {
+        self.reconciled_profile_revision.subscribe()
+    }
+
+    #[cfg(feature = "test-support")]
+    fn record_reconciled(&self, revision: u64) {
+        self.reconciled_profile_revision.send_replace(revision);
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    fn record_reconciled(&self, _revision: u64) {}
 
     pub async fn register_gui_human(&self) -> Result<BusPrincipalId> {
         let id = BusPrincipalId(self.store.register_gui_human().await?);
@@ -590,6 +642,128 @@ impl BusService {
         }
     }
 
+    pub async fn run_cross_process_reconciler(
+        &self,
+        mut stopped: watch::Receiver<bool>,
+        report: &BusReconcileReport,
+    ) -> Result<()> {
+        let mut changes = self.store.profile_changes();
+        let mut status = self.store.profile_change_status();
+        let mut observed = HashMap::new();
+        let mut revive = BUS_RECONCILE_RETRY_INITIAL_BACKOFF;
+        changes.mark_changed();
+        status.mark_changed();
+        loop {
+            if *stopped.borrow() {
+                return Ok(());
+            }
+            let watcher_failed = status.borrow().is_err();
+            tokio::select! {
+                changed = changes.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                    let revision = *changes.borrow_and_update();
+                    if !self.reconcile_until_settled(&mut observed, &mut stopped, report).await? {
+                        return Ok(());
+                    }
+                    self.record_reconciled(revision);
+                }
+                changed = status.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                    let current = status.borrow_and_update().clone();
+                    match current {
+                        Ok(()) => revive = BUS_RECONCILE_RETRY_INITIAL_BACKOFF,
+                        Err(error) => report(&error),
+                    }
+                }
+                () = tokio::time::sleep(revive), if watcher_failed => {
+                    self.store.ensure_profile_changes();
+                    revive = next_retry_backoff(revive);
+                }
+                changed = stopped.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                }
+            }
+        }
+    }
+
+    async fn reconcile_until_settled(
+        &self,
+        observed: &mut HashMap<String, ObservedRecipient>,
+        stopped: &mut watch::Receiver<bool>,
+        report: &BusReconcileReport,
+    ) -> Result<bool> {
+        let mut backoff = BUS_RECONCILE_RETRY_INITIAL_BACKOFF;
+        loop {
+            let Err(error) = self.reconcile_peer_commits(observed).await else {
+                return Ok(true);
+            };
+            if !self.store.profile_changes_open()? {
+                return Err(error);
+            }
+            report(&error);
+            tokio::select! {
+                () = tokio::time::sleep(backoff) => {}
+                changed = stopped.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                }
+            }
+            if *stopped.borrow() {
+                return Ok(false);
+            }
+            backoff = next_retry_backoff(backoff);
+        }
+    }
+
+    pub fn spawn_cross_process_reconciler(
+        &self,
+        report: BusReconcileReport,
+    ) -> Result<BusReconciler> {
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| storage_error())?;
+        let (stop, stopped) = watch::channel(false);
+        let service = self.clone();
+        let task = runtime.spawn(async move {
+            let finished = service.run_cross_process_reconciler(stopped, &report).await;
+            if let Err(error) = &finished {
+                report(error);
+            }
+            finished
+        });
+        Ok(BusReconciler { stop, task: Some(task) })
+    }
+
+    async fn reconcile_peer_commits(
+        &self,
+        observed: &mut HashMap<String, ObservedRecipient>,
+    ) -> Result<()> {
+        let recipients: HashSet<String> =
+            self.signals.lock().map_err(|_| storage_error())?.recipients.keys().cloned().collect();
+        observed.retain(|recipient, _| recipients.contains(recipient));
+        let human = self.gui_human.lock().map_err(|_| storage_error())?.clone();
+        for recipient in recipients {
+            let principal = BusPrincipalId(recipient);
+            let state = observed.entry(principal.0.clone()).or_default();
+            self.poll_pending_delivery(&principal, &mut state.pending).await?;
+            self.poll_run_mailbox_revisions(&principal, &mut state.mailboxes).await?;
+            if human.as_ref() == Some(&principal) {
+                self.poll_gui_receipts(&principal, &mut state.receipts).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn poll_gui_receipts(
+        &self,
+        human: &BusPrincipalId,
+        observed: &mut Vec<StoredBusReceiptState>,
+    ) -> Result<()> {
+        let current = self.store.gui_receipt_states(human.0.clone()).await?;
+        if current != *observed {
+            *observed = current;
+            self.notify(&human.0)?;
+        }
+        Ok(())
+    }
+
     pub fn subscribe_recipient(
         &self,
         recipient: BusPrincipalId,
@@ -623,9 +797,13 @@ impl BusService {
         entry.subscribers = entry.subscribers.checked_add(1).ok_or_else(storage_error)?;
         let changes = entry.revision.subscribe();
         let (stop, stopped) = watch::channel(false);
+        let first_subscription = signals.subscriptions.is_empty();
         signals
             .subscriptions
-            .insert(subscription_id, SubscriptionSignal { recipient: recipient.0, stop });
+            .insert(subscription_id, SubscriptionSignal { recipient: recipient.0.clone(), stop });
+        if first_subscription {
+            self.store.activate_profile_changes();
+        }
         Ok((BusSubscription { subscription_id, initial_seq: after_seq }, changes, stopped))
     }
 
@@ -692,6 +870,7 @@ impl BusService {
             .ok_or_else(|| reject(AgentBusRejection::InvalidReference))?;
         subscription.stop.send_replace(true);
         signals.release_recipient(&subscription.recipient)?;
+        self.park_profile_changes_when_idle(&signals);
         Ok(())
     }
 
@@ -703,8 +882,15 @@ impl BusService {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if let Some(subscription) = signals.subscriptions.remove(&subscription_id) {
             signals.release_recipient(&subscription.recipient)?;
+            self.park_profile_changes_when_idle(&signals);
         }
         Ok(())
+    }
+
+    fn park_profile_changes_when_idle(&self, signals: &BusSignals) {
+        if signals.subscriptions.is_empty() {
+            self.store.deactivate_profile_changes();
+        }
     }
 
     fn notify(&self, recipient: &str) -> Result<()> {
@@ -1042,6 +1228,10 @@ fn new_id() -> Result<String> {
 
 fn reject(reason: AgentBusRejection) -> Error {
     Error::AgentBus { reason }
+}
+
+fn next_retry_backoff(backoff: Duration) -> Duration {
+    backoff.saturating_mul(BUS_RECONCILE_RETRY_GROWTH).min(BUS_RECONCILE_RETRY_MAX_BACKOFF)
 }
 
 fn storage_error() -> Error {

@@ -3,6 +3,7 @@ async getGuestLayerStatus(job: JobId) : Promise<Result<GuestLayerStatus[], IpcEr
 async fetchGuestLayer(name: string, job: JobId) : Promise<Result<GuestLayerStatus, IpcError>> {
 async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number, IpcError>> {
 async pruneGuestLayers(job: JobId) : Promise<Result<number, IpcError>> {
+async getProfileWriterState() : Promise<Result<ProfileWriterState, IpcError>> {
 async listFlows() : Promise<Result<FlowSummary[], IpcError>> {
 async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {
 async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {
@@ -24,18 +25,27 @@ async validateFlow(definition: FlowDefinition) : Promise<Result<null, IpcError>>
 async parseFlowYaml(yaml: string) : Promise<Result<FlowDefinition, IpcError>> {
 async renderFlowYaml(definition: FlowDefinition) : Promise<Result<string, IpcError>> {
 async simulateFlow(id: string, choices: { [key in string]: string }) : Promise<Result<FlowSimulation, IpcError>> {
-async programmeList() : Promise<Result<Programme[], IpcError>> {
-async programmeShow(programmeId: string, currentPrId: string | null) : Promise<Result<ProgrammeAnalysis, IpcError>> {
-async programmeApprove(programmeId: string, prKey: string, expectedRevision: number, approvedContentHash: string) : Promise<Result<ProgrammeApprovalReceipt, IpcError>> {
-async programmeQueuedBuilds(programmeId: string) : Promise<Result<ProgrammeQueuedBuild[], IpcError>> {
-async programmeApprovalStates(programmeId: string) : Promise<Result<ProgrammePrApprovalState[], IpcError>> {
-async programmeStartReadyBuild(programmeId: string, prKey: string, repositoryPath: string, targetBranch: string, configuredFlowId: string | null) : Promise<Result<FlowExecution, IpcError>> {
-async programmeListQuestions(programmeId: string, prId: string | null) : Promise<Result<ProgrammeQuestionList, IpcError>> {
-async programmeAsk(request: ProgrammeAskRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
-async programmeAnswer(request: ProgrammeAnswerRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
-async programmeReopen(request: ProgrammeQuestionTransitionRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
-async programmeResolveSuggestion(request: ProgrammeSuggestionResolutionRequest) : Promise<Result<ProgrammeQuestionMutation, IpcError>> {
-async programmeSetAgentQuestionsEnabled(request: ProgrammeAgentQuestionsRequest) : Promise<Result<ProgrammeQuestionList, IpcError>> {
+async multiplanList() : Promise<Result<Multiplan[], IpcError>> {
+async multiplanShow(multiplanId: string, currentPrId: string | null) : Promise<Result<MultiplanAnalysis, IpcError>> {
+async multiplanApprove(multiplanId: string, prKey: string, expectedRevision: number, approvedContentHash: string) : Promise<Result<MultiplanApprovalReceipt, IpcError>> {
+async multiplanQueuedBuilds(multiplanId: string) : Promise<Result<MultiplanQueuedBuild[], IpcError>> {
+async multiplanApprovalStates(multiplanId: string) : Promise<Result<MultiplanPrApprovalState[], IpcError>> {
+async multiplanStartReadyBuild(multiplanId: string, prKey: string, repositoryPath: string, targetBranch: string, configuredFlowId: string | null) : Promise<Result<FlowExecution, IpcError>> {
+async multiplanListQuestions(multiplanId: string, prId: string | null) : Promise<Result<MultiplanQuestionList, IpcError>> {
+async multiplanAsk(request: MultiplanAskRequest) : Promise<Result<MultiplanQuestionMutation, IpcError>> {
+async multiplanAnswer(request: MultiplanAnswerRequest) : Promise<Result<MultiplanQuestionMutation, IpcError>> {
+async multiplanReopen(request: MultiplanQuestionTransitionRequest) : Promise<Result<MultiplanQuestionMutation, IpcError>> {
+async multiplanResolveSuggestion(request: MultiplanSuggestionResolutionRequest) : Promise<Result<MultiplanQuestionMutation, IpcError>> {
+async multiplanSetAgentQuestionsEnabled(request: MultiplanAgentQuestionsRequest) : Promise<Result<MultiplanQuestionList, IpcError>> {
+async multiplanListForRepository(repositoryId: string | null) : Promise<Result<Multiplan[], IpcError>> {
+async multiplanCreate(title: string) : Promise<Result<MultiplanAnalysis, IpcError>> {
+async multiplanCreateFromStack(title: string, repositoryPath: string, stackId: string) : Promise<Result<MultiplanAnalysis, IpcError>> {
+async multiplanNearby(multiplanId: string) : Promise<Result<MultiplanPr[], IpcError>> {
+async multiplanAddProvider(multiplanId: string, identity: ProviderPrIdentity, expectedRevision: number) : Promise<Result<MultiplanAnalysis, IpcError>> {
+async multiplanNext(multiplanId: string, limit: number, currentPrId: string | null) : Promise<Result<MultiplanRankedPr[], IpcError>> {
+async multiplanMarkRead(multiplanId: string, prId: string, expectedRevision: number, expectedContentHash: string) : Promise<Result<MultiplanAnalysis, IpcError>> {
+async multiplanWindowGet(multiplanId: string) : Promise<Result<MultiplanBuildWindow | null, IpcError>> {
+async multiplanWindowSet(multiplanId: string, window: MultiplanBuildWindow, expectedRevision: number) : Promise<Result<MultiplanAnalysis, IpcError>> {
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {
@@ -286,6 +296,8 @@ async getRepositoryStatus(repoPath: string, job: JobId | null) : Promise<Result<
 async getRepositorySettings(repoPath: string) : Promise<Result<RepositorySettings, IpcError>> {
 async setRepositorySettings(repoPath: string, structuralMergeEnabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {
 async setOsSandboxAgentsEnabled(repoPath: string, enabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {
+async getRepositoryCommandOptions(repoPath: string) : Promise<Result<RepositoryCommandOptions, IpcError>> {
+async setRepositoryCommandOptions(repoPath: string, options: RepositoryCommandOptions) : Promise<Result<RepositoryCommandOptions, IpcError>> {
 async getRepositoryChangeToken(repoPath: string) : Promise<Result<string, IpcError>> {
 async watchRepository(repoPath: string, generation: number, tabId: string) : Promise<Result<RepositoryWatchSubscription, IpcError>> {
 async unwatchRepository(subscription: number, tabId: string) : Promise<Result<null, IpcError>> {

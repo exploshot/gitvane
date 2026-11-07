@@ -1907,7 +1907,7 @@ async fn restart_without_verified_artifact_reference_refuses_replay() {
         .expect("restarted services");
         assert!(matches!(
             restarted.read_validated_output(run.run_id).await,
-            Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+            Err(Error::AgentRun { reason: AgentRunError::ArtifactReferenceRequired { .. } })
         ));
     })
     .await
@@ -2151,7 +2151,7 @@ async fn assert_embedded_json_text_redacted(terminal: RunTerminal, line: &str, p
     assert_eq!(output.terminal(), terminal);
     assert_eq!(raw.expect("unchanged raw records"), stdout.as_bytes());
     let redacted = format!("{prefix}[redacted]");
-    let expected_start = serde_json::json!({"type":"thread.started", "thread_id":"[redacted]"});
+    let expected_start = serde_json::json!({"type":"thread.started"});
     let expected_record = serde_json::json!({"type":"turn.started", "diagnostic":redacted});
     assert_eq!(
         output.text().as_str(),
@@ -2252,10 +2252,11 @@ async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
     const ARRAY: &str =
         r#"[{"outer":[{"\u0074hread\u005fid":false},{"AUTHORIZATION":"nested-credential"}]}]"#;
     const STRING: &str = r#""warning \"thread_id\": scalar-session""#;
+    const DUPLICATE: &str = r#"{"thread_id":"duplicate-session","thread_id":"[redacted]","nested":{"message":"API_KEY=duplicate-credential","message":"safe"}}"#;
     let stdout = format!(
         "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{NESTED}\n"
     );
-    let stderr = format!("{ARRAY}\n{STRING}\n");
+    let stderr = format!("{ARRAY}\n{STRING}\n{DUPLICATE}\n");
     let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
     sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
     sender.send(stderr_frame(SECOND_SEQUENCE, stderr.as_bytes())).await.expect("stderr");
@@ -2278,20 +2279,17 @@ async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
         .lines()
         .map(|line| serde_json::from_str(line).expect("JSON record"))
         .collect();
-    assert_eq!(records.len(), 4);
-    assert_eq!(
-        records[0],
-        serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
-    );
+    assert_eq!(records.len(), 5);
+    assert_eq!(records[0], serde_json::json!({"type": "thread.started"}));
     assert_eq!(
         records[1],
-        serde_json::json!({"type":"turn.started","item":{"children":[{"ThReAd_Id":"[redacted]"},{"password":"[redacted]"},{"thr\"ead_id":"[redacted]"},{"session_id":"[redacted]"}],"text":"first\n[redacted]","safe":"diagnostic"}})
+        serde_json::json!({"type":"turn.started","item":{"children":[{},{"password":"[redacted]"},{},{}],"text":"first\n[redacted]","safe":"diagnostic"}})
     );
-    assert_eq!(
-        records[2],
-        serde_json::json!([{"outer":[{"thread_id":"[redacted]"},{"AUTHORIZATION":"[redacted]"}]}])
-    );
+    assert_eq!(records[2], serde_json::json!([{"outer":[{},{"AUTHORIZATION":"[redacted]"}]}]));
     assert_eq!(records[3], serde_json::json!("warning [redacted]"));
+    assert_eq!(records[4], serde_json::json!({"nested":{"message":"safe"}}));
+    assert!(!output.text().as_str().contains("duplicate-session"));
+    assert!(!output.text().as_str().contains("duplicate-credential"));
     if terminal == RunTerminal::Failed {
         let newlines = stdout.bytes().chain(stderr.bytes()).filter(|byte| *byte == b'\n').count();
         assert_eq!(newlines, records.len());
@@ -2310,6 +2308,66 @@ async fn failed_cli_records_redact_nested_escaped_keys_and_string_leaves() {
 #[tokio::test]
 async fn completed_cli_records_redact_nested_escaped_keys_and_string_leaves() {
     assert_nested_cli_records_redacted(RunTerminal::Completed).await;
+}
+
+async fn assert_duplicate_cli_keys_do_not_restore_credentials(terminal: RunTerminal) {
+    const DUPLICATE_RECORD: &str = r#"{"type":"turn.started","token":"duplicate-token-secret","token":"[redacted]","item":{"children":[{"text":"warning --token duplicate-text-secret","text":"safe diagnostic"}]}}"#;
+    const EXPECTED_RECORD_COUNT: usize = 3;
+    let stdout = format!(
+        "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{DUPLICATE_RECORD}\n"
+    );
+    let stderr = format!("{DUPLICATE_RECORD}\n");
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender.send(stdout_frame(FIRST_SEQUENCE, stdout.as_bytes())).await.expect("stdout");
+    sender.send(stderr_frame(SECOND_SEQUENCE, stderr.as_bytes())).await.expect("stderr");
+    let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+    sender
+        .send(SessionEvent::Exited { sequence: THIRD_SEQUENCE, outcome: GuestExit::Code { code } })
+        .await
+        .expect("terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let (output, _, _, raw) =
+        validate_runner_output_with_limit(handle.run_id(), &mut stream, false, true, None)
+            .await
+            .expect("validated stream");
+    let output = output.expect("duplicate credentials discarded");
+    assert_eq!(output.terminal(), terminal);
+    assert_eq!(raw.expect("private raw records"), stdout.as_bytes());
+    let text = output.text().as_str();
+    assert!(!text.contains("duplicate-token-secret"));
+    assert!(!text.contains("duplicate-text-secret"));
+    assert!(!text.contains(CODEX_PLAN_SESSION));
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("sanitized JSON record"))
+        .collect();
+    assert_eq!(records.len(), EXPECTED_RECORD_COUNT);
+    assert_eq!(records[0], serde_json::json!({"type":"thread.started"}));
+    let expected = serde_json::json!({
+        "type":"turn.started",
+        "token":"[redacted]",
+        "item":{"children":[{"text":"safe diagnostic"}]}
+    });
+    assert_eq!(records[1], expected);
+    assert_eq!(records[2], expected);
+    if terminal == RunTerminal::Failed {
+        let retained = stdout.bytes().chain(stderr.bytes()).filter(|byte| *byte == b'\n').count();
+        assert_eq!(retained, EXPECTED_RECORD_COUNT);
+        assert_eq!(
+            output.truncation().expect("discarded duplicate accounting").dropped_bytes,
+            (stdout.len() + stderr.len() - retained) as u64
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_cli_duplicate_keys_do_not_restore_credentials() {
+    assert_duplicate_cli_keys_do_not_restore_credentials(RunTerminal::Failed).await;
+}
+
+#[tokio::test]
+async fn completed_cli_duplicate_keys_do_not_restore_credentials() {
+    assert_duplicate_cli_keys_do_not_restore_credentials(RunTerminal::Completed).await;
 }
 
 #[tokio::test]
@@ -2386,16 +2444,10 @@ async fn assert_escaped_cli_metadata_redacted(key: &str, terminal: RunTerminal) 
         .map(|line| serde_json::from_str(line).expect("redacted JSON"))
         .collect();
     assert_eq!(records.len(), 3);
-    let decoded_key: String = serde_json::from_str(&format!("\"{key}\"")).expect("decoded key");
-    assert_eq!(
-        records[0],
-        serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
-    );
-    assert_eq!(
-        records[1],
-        serde_json::json!({"type": "turn.started", decoded_key.clone(): "[redacted]"})
-    );
-    assert_eq!(records[2], serde_json::json!({"message": "diagnostic", decoded_key: "[redacted]"}));
+    assert!(!output.text().as_str().contains(CODEX_PLAN_SESSION));
+    assert_eq!(records[0], serde_json::json!({"type": "thread.started"}));
+    assert_eq!(records[1], serde_json::json!({"type": "turn.started"}));
+    assert_eq!(records[2], serde_json::json!({"message": "diagnostic"}));
     assert_eq!(raw.expect("original session metadata"), stdout.as_bytes());
     if terminal == RunTerminal::Failed {
         let retained_newlines =
@@ -2461,7 +2513,7 @@ async fn assert_malformed_cli_metadata_fails_closed(terminal: RunTerminal) {
         let (start, diagnostic) = output.text().as_str().split_once('\n').expect("records");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(start).expect("start JSON"),
-            serde_json::json!({"type": "thread.started", "thread_id": "[redacted]"})
+            serde_json::json!({"type": "thread.started"})
         );
         assert_eq!(diagnostic, "[redacted]");
         assert_eq!(
@@ -2573,6 +2625,141 @@ async fn validate_frames(
     });
     let mut stream = handle.take_output().await.expect("stream");
     validate_runner_output(handle.run_id(), &mut stream).await
+}
+
+#[tokio::test]
+async fn safe_json_output_preserves_original_bytes_without_truncation() {
+    const OUTPUTS: [&str; 3] = [
+        "{ \"z\": 2, \"a\": 1 }\n",
+        "[ { \"safe\": \"diagnostic\" }, 2 ]\n",
+        "{\"type\":\"turn.failed\",\"error\":{\"message\":\"index.lock denied\"}}\n",
+    ];
+    let terminals = [RunTerminal::Completed, RunTerminal::Failed];
+    let mut checked = 0;
+    for text in OUTPUTS {
+        for terminal in terminals {
+            let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+            let output = validate_frames(vec![
+                stdout_frame(FIRST_SEQUENCE, text.as_bytes()),
+                SessionEvent::Exited {
+                    sequence: SECOND_SEQUENCE,
+                    outcome: GuestExit::Code { code },
+                },
+            ])
+            .await
+            .expect("safe JSON output");
+            assert_eq!(output.text().as_str(), text);
+            assert_eq!(output.terminal(), terminal);
+            assert_eq!(output.truncation(), None);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, OUTPUTS.len() * terminals.len());
+}
+
+#[tokio::test]
+async fn duplicate_json_fields_cannot_restore_hidden_credentials() {
+    const SECRET: &str = "opaque-secret";
+    const OUTPUTS: [&str; 3] = [
+        r#"{"a":"--token opaque-secret","a":"ok"}"#,
+        r#"{"outer":{"a":"\\u002d\\u002dtoken opaque-secret","a":"ok"}}"#,
+        r#"{"outer":[{"a":"\\u0074hread_id=opaque-secret","a":"ok"}]}"#,
+    ];
+    let terminals = [RunTerminal::Completed, RunTerminal::Failed];
+    let mut checked = 0;
+    for text in OUTPUTS {
+        let expected: serde_json::Value = serde_json::from_str(text).expect("duplicate JSON");
+        for terminal in terminals {
+            let code = if terminal == RunTerminal::Failed { FAILED_EXIT_CODE } else { EXIT_CODE };
+            let output = validate_frames(vec![
+                stdout_frame(FIRST_SEQUENCE, text.as_bytes()),
+                SessionEvent::Exited {
+                    sequence: SECOND_SEQUENCE,
+                    outcome: GuestExit::Code { code },
+                },
+            ])
+            .await
+            .expect("duplicate fields redacted");
+            assert_eq!(output.text().as_str(), expected.to_string());
+            assert!(!output.text().as_str().contains(SECRET));
+            assert_eq!(output.terminal(), terminal);
+            if terminal == RunTerminal::Failed {
+                let truncation = output.truncation().expect("rewritten source bytes");
+                assert_eq!(truncation.dropped_bytes, text.len() as u64);
+                assert_eq!(truncation.replaced_control_characters, 0);
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, OUTPUTS.len() * terminals.len());
+}
+
+#[tokio::test]
+async fn failed_cli_tail_preserves_records_at_exact_eviction_boundaries() {
+    const CAUSE: &str = "fatal: index.lock denied ";
+    let cases = [(true, false), (true, true), (false, false)];
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut checked = 0;
+        for (newline, partial) in cases {
+            let prefix = format!(
+                "{{\"type\":\"thread.started\",\"thread_id\":\"{CODEX_PLAN_SESSION}\"}}\n{{\"type\":\"turn.started\"}}\n"
+            );
+            let mut record = serde_json::json!({
+                "type": "turn.failed", "error": { "message": CAUSE }
+            });
+            let padding = MAX_AGENT_RUN_TEXT_BYTES + usize::from(partial)
+                - record.to_string().len()
+                - usize::from(newline);
+            record["error"]["message"] =
+                serde_json::Value::String(format!("{CAUSE}{}", "x".repeat(padding)));
+            let mut record = record.to_string();
+            if newline {
+                record.push('\n');
+            }
+            assert_eq!(record.len(), MAX_AGENT_RUN_TEXT_BYTES + usize::from(partial));
+            let stdout = format!("{prefix}{record}");
+            let source_len = stdout.len();
+            let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+            tokio::spawn(async move {
+                let mut sequence = FIRST_SEQUENCE;
+                for chunk in stdout.as_bytes().chunks(CODEX_PLAN_CHUNK_BYTES) {
+                    sender.send(stdout_frame(sequence, chunk)).await.expect("stdout chunk");
+                    sequence += 1;
+                }
+                sender
+                    .send(SessionEvent::Exited {
+                        sequence,
+                        outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+                    })
+                    .await
+                    .expect("failed terminal");
+            });
+            let mut stream = handle.take_output().await.expect("stream");
+            let (output, _, _, _) =
+                validate_runner_output_with_limit(handle.run_id(), &mut stream, false, true, None)
+                    .await
+                    .expect("validated stream");
+            let output = output.expect("failed diagnostic");
+            assert_eq!(output.terminal(), RunTerminal::Failed);
+            let expected_dropped = if partial {
+                assert_eq!(output.text().as_str(), "[redacted]");
+                source_len
+            } else {
+                assert_eq!(output.text().as_str(), record);
+                prefix.len()
+            };
+            let truncation = output.truncation().expect("source accounting");
+            assert_eq!(truncation.dropped_bytes, expected_dropped as u64);
+            assert_eq!(truncation.replaced_control_characters, 0);
+            checked += 1;
+        }
+        assert!(checked > 0);
+        assert_eq!(checked, cases.len());
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
@@ -3018,18 +3205,23 @@ async fn cli_stderr_tail_survives_exhausted_combined_output_budget() {
     );
 }
 
-#[tokio::test]
-async fn cli_stderr_tail_masks_credentials_when_their_prefix_was_evicted() {
+async fn assert_cli_stderr_tail_masks_evicted_prefix(credential_prefix: &str, split_escape: bool) {
     use workspace_runtime::agent_runs::validate_runner_output_with_stderr_for_test;
 
-    const CREDENTIAL_PREFIX: &str = "Authorization: Bearer ";
-    const CREDENTIAL_SUFFIX: &str = "sensitive-credential-suffix";
+    const CREDENTIAL_SUFFIX: &str = "private-value";
     const DECISIVE_STDERR: &str = "model transport closed";
-    let prefix = format!(
-        "{CREDENTIAL_PREFIX}{}",
-        "x".repeat(MAX_AGENT_RUN_TEXT_BYTES - CREDENTIAL_PREFIX.len())
-    );
     let suffix = format!("{CREDENTIAL_SUFFIX}\n{DECISIVE_STDERR}\n");
+    let padding = if split_escape { suffix.len() - '\\'.len_utf8() } else { 0 };
+    let prefix = format!(
+        "{}{credential_prefix}{}",
+        "p".repeat(padding),
+        "x".repeat(MAX_AGENT_RUN_TEXT_BYTES - credential_prefix.len() - padding)
+    );
+    assert_eq!(prefix.len(), MAX_AGENT_RUN_TEXT_BYTES);
+    if split_escape {
+        assert_eq!(prefix.as_bytes()[suffix.len() - '\\'.len_utf8()], b'\\');
+        assert_eq!(prefix.as_bytes()[suffix.len()], b'u');
+    }
     let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
     sender.send(stderr_frame(FIRST_SEQUENCE, prefix.as_bytes())).await.expect("credential prefix");
     sender
@@ -3048,7 +3240,32 @@ async fn cli_stderr_tail_masks_credentials_when_their_prefix_was_evicted() {
         .await
         .expect("failed output and tail");
     assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), format!("[redacted]\n{DECISIVE_STDERR}\n"));
+    let truncation = output.truncation().expect("source accounting");
+    assert_eq!(
+        truncation.dropped_bytes,
+        (MAX_AGENT_RUN_TEXT_BYTES + CREDENTIAL_SUFFIX.len()) as u64
+    );
+    assert_eq!(truncation.replaced_control_characters, 0);
     let tail = tail.expect("stderr tail");
     assert!(!tail.as_str().contains(CREDENTIAL_SUFFIX));
     assert!(tail.as_str().ends_with(DECISIVE_STDERR));
+}
+
+#[tokio::test]
+async fn cli_stderr_tail_masks_credentials_when_their_prefix_was_evicted() {
+    assert_cli_stderr_tail_masks_evicted_prefix("Authorization: Bearer ", false).await;
+}
+
+#[tokio::test]
+async fn cli_stderr_tail_masks_escaped_credentials_across_eviction_boundaries() {
+    const CREDENTIAL_PREFIX: &str = r"\u0074oken=";
+    let boundaries = [false, true];
+    let mut checked = 0;
+    for split_escape in boundaries {
+        assert_cli_stderr_tail_masks_evicted_prefix(CREDENTIAL_PREFIX, split_escape).await;
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, boundaries.len());
 }

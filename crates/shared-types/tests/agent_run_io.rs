@@ -4,7 +4,9 @@ use shared_types::agent_runtime::{
     MAX_AGENT_CONTEXT_REF_BYTES, MAX_AGENT_CONTEXT_REFS, MAX_AGENT_PROPOSAL_DRAFT_REFS,
     MAX_AGENT_RUN_TEXT_BYTES,
 };
-use shared_types::agent_tooling::{MAX_PROPOSAL_DRAFT_REF_BYTES, redact_tool_text_credentials};
+use shared_types::agent_tooling::{
+    MAX_PROPOSAL_DRAFT_REF_BYTES, ToolTextCredentialPrefix, redact_tool_text_credentials,
+};
 use shared_types::{
     AgentContextRef, AgentProposalDraftRef, AgentRunId, AgentRunInput, AgentRunOutput,
     AgentRunRequest, BoundedText, IsolationClass, RunKind, RunTerminal,
@@ -233,6 +235,44 @@ fn redact_lines(value: &str) -> String {
 }
 
 #[test]
+fn hyphenated_prose_preserves_text_without_accepting_credential_flags() {
+    let safe = ["base-tail", "head-tail", "foo_bar-tail", "round-trip", "é-tail"];
+    let mut accepted = 0;
+    for text in safe {
+        for record in [text.to_owned(), json!({"content": text}).to_string()] {
+            let input_wire = json!({"instructions": record, "contextRefs": []});
+            assert!(serde_json::from_value::<AgentRunInput>(input_wire).is_ok(), "{record}");
+            let mut output_wire = serde_json::to_value(output()).unwrap();
+            output_wire["text"] = json!(record);
+            assert!(serde_json::from_value::<AgentRunOutput>(output_wire).is_ok(), "{record}");
+            assert_eq!(redact_lines(&record), record);
+            accepted += 1;
+        }
+    }
+    assert!(accepted > safe.len());
+    let secret = "opaque123";
+    let rejected = [
+        format!("run -t{secret}"),
+        format!("run '--api-key' {secret}"),
+        format!("foo,--token {secret}"),
+        format!("x;-t{secret}"),
+        format!("abc-t:{secret}"),
+        format!("é-t={secret}"),
+        format!("--foo-t = {secret}"),
+        json!({"content": format!("run -t{secret}")}).to_string(),
+    ];
+    let mut refused = 0;
+    for text in rejected {
+        assert!(BoundedText::new(text.clone()).is_err(), "{text}");
+        let redacted = redact_lines(&text);
+        assert!(!redacted.contains(secret), "{text}");
+        assert!(BoundedText::new(redacted).is_ok(), "{text}");
+        refused += 1;
+    }
+    assert!(refused > 0);
+}
+
+#[test]
 fn authorization_redaction_masks_all_schemes_through_line_end() {
     let cases = [
         ("fatal Authorization: Digest opaque123 extra", "fatal [redacted]"),
@@ -314,6 +354,55 @@ fn credential_redaction_leaves_no_rejected_line_and_no_secret() {
 }
 
 #[test]
+fn embedded_short_credential_assignments_are_rejected_and_redacted() {
+    const SECRET: &str = "opaque123";
+    let cases = [
+        "a--t: Bearer opaque123",
+        "abc-t=opaque123",
+        "--foo-t : opaque123",
+        "run \"--t\":opaque123",
+        "run '-T'=opaque123",
+        "run -topaque123",
+    ];
+    let mut checked = 0;
+    for text in cases {
+        assert!(BoundedText::new(text.to_owned()).is_err(), "{text}");
+        let redacted = redact_tool_text_credentials(text);
+        assert!(!redacted.contains(SECRET), "{text}");
+        assert!(BoundedText::new(redacted).is_ok(), "{text}");
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, cases.len());
+}
+
+#[test]
+fn hyphenated_prose_is_preserved_on_run_wires_and_in_json_diff_text() {
+    let cases = ["base-tail", "head-tail", "non-terminal", "é-tail", "path/to/file-tail"];
+    let mut checked = 0;
+    let mut expected = 0;
+    for text in cases {
+        let record = json!({ "content": text }).to_string();
+        let values = [text, record.as_str()];
+        expected += values.len();
+        for value in values {
+            assert_eq!(redact_tool_text_credentials(value), value);
+            let mut input_wire = serde_json::to_value(input()).unwrap();
+            input_wire["instructions"] = json!(value);
+            let parsed_input: AgentRunInput = serde_json::from_value(input_wire).unwrap();
+            assert_eq!(parsed_input.instructions().as_str(), value);
+            let mut output_wire = serde_json::to_value(output()).unwrap();
+            output_wire["text"] = json!(value);
+            let parsed_output: AgentRunOutput = serde_json::from_value(output_wire).unwrap();
+            assert_eq!(parsed_output.text().as_str(), value);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, expected);
+}
+
+#[test]
 fn thread_id_text_forms_share_credential_redaction() {
     let cases = [
         "warning thread_id=opaque-session",
@@ -389,12 +478,101 @@ fn escape_matching_view_preserves_non_credentials_and_literal_detection() {
 
 #[test]
 fn nested_escaped_json_credentials_require_masked_values() {
+    let session_keys = [
+        r#"{"session_id":"opaque123"}"#,
+        r#"{"Thread\u005FId":"opaque123"}"#,
+        r#"{"sEsSiOn-ID":"opaque123"}"#,
+        r#"{"thr\uD83D\uDCA1ead.id":"opaque123"}"#,
+    ];
+    let mut recognized = 0;
+    for wire in session_keys {
+        let value: serde_json::Value = serde_json::from_str(wire).expect("session key JSON");
+        let fields = value.as_object().expect("session key object");
+        assert_eq!(fields.len(), 1);
+        let key = fields.keys().next().expect("session key");
+        assert!(shared_types::agent_tooling::is_cli_session_key(key), "{key}");
+        assert!(!shared_types::agent_tooling::is_cli_session_key(&format!("{key}Suffix")));
+        recognized += 1;
+    }
+    assert_eq!(recognized, session_keys.len());
+    assert!(recognized > 0);
     let secret = r#"[{"outer":{"ThReAd\u005FId":[{"value":"opaque-session"}]}}]"#;
     assert!(BoundedText::new(secret.to_owned()).is_err());
     let redacted = r#"[{"outer":{"ThReAd\u005FId":"[redacted]"}}]"#;
     assert!(BoundedText::new(redacted.to_owned()).is_ok());
     let forged = r#"[{"outer":{"ThReAd\u005FId":"[redacted] opaque-session"}}]"#;
     assert!(BoundedText::new(forged.to_owned()).is_err());
+}
+
+#[test]
+fn credential_prefix_masks_escaped_keys_across_eviction_boundaries() {
+    const KEY: &str = r"\u0074oken=";
+    const VALUE: &str = "private-value";
+    let source = format!("{KEY}{VALUE}");
+    let mut checked = 0;
+    for boundary in 1..=KEY.len() {
+        for chunk_size in 1..=boundary {
+            let mut prefix = ToolTextCredentialPrefix::default();
+            for chunk in source.as_bytes()[..boundary].chunks(chunk_size) {
+                prefix.observe(chunk);
+            }
+            assert!(prefix.has_partial_line());
+            assert!(prefix.sensitive(&source.as_bytes()[boundary..]));
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, (1..=KEY.len()).sum::<usize>());
+}
+
+#[test]
+fn credential_prefix_retains_marker_and_short_flag_sensitivity_after_eviction() {
+    const HEADERS: &[&str] = &[
+        "api-key=",
+        "AUTH ORIZATION:",
+        "--pat=",
+        "--jwt=",
+        "--cert=",
+        "--pem=",
+        "--passphrase=",
+        "-t=",
+        "-topaque",
+        "session_id=",
+        "thread_id=",
+    ];
+    const PADDING: usize = 256;
+    let mut checked = 0;
+    for header in HEADERS {
+        let source = format!("{header}{}", "x".repeat(PADDING));
+        for boundary in 1..=source.len() {
+            let mut prefix = ToolTextCredentialPrefix::default();
+            prefix.observe(&source.as_bytes()[..boundary]);
+            assert!(prefix.has_partial_line());
+            assert!(prefix.sensitive(&source.as_bytes()[boundary..]), "{header} at {boundary}");
+            prefix.observe(b"\nordinary prefix");
+            assert!(!prefix.sensitive(b"ordinary remainder"));
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, HEADERS.iter().map(|header| header.len() + PADDING).sum::<usize>());
+}
+
+#[test]
+fn credential_prefix_resets_sensitivity_and_alignment_at_newline() {
+    const SAFE_LINE: &[u8] = br"fatal: C:\worktree missing";
+    let mut prefix = ToolTextCredentialPrefix::default();
+    assert!(!prefix.has_partial_line());
+    assert!(!prefix.sensitive(SAFE_LINE));
+    prefix.observe(b"\\");
+    assert!(prefix.has_partial_line());
+    assert!(prefix.sensitive(b"private-value"));
+    prefix.observe(b"\n");
+    assert!(!prefix.has_partial_line());
+    assert!(!prefix.sensitive(SAFE_LINE));
+    prefix.observe(b"ordinary prefix");
+    assert!(prefix.has_partial_line());
+    assert!(!prefix.sensitive(b"ordinary remainder"));
 }
 
 #[test]
@@ -418,6 +596,34 @@ fn credential_redaction_of_every_suffix_leaves_no_rejected_line() {
     }
     assert!(checked > 0);
     assert_eq!(checked, lines.iter().map(|line| line.chars().count()).sum::<usize>());
+}
+
+#[test]
+fn source_hyphens_preserve_review_input_without_admitting_credential_flags() {
+    let check = |text: &str, accepted: bool| {
+        let mut input_wire = serde_json::to_value(input()).unwrap();
+        input_wire["instructions"] = json!(text);
+        assert_eq!(serde_json::from_value::<AgentRunInput>(input_wire).is_ok(), accepted, "{text}");
+        let mut output_wire = serde_json::to_value(output()).unwrap();
+        output_wire["text"] = json!(text);
+        assert_eq!(
+            serde_json::from_value::<AgentRunOutput>(output_wire).is_ok(),
+            accepted,
+            "{text}"
+        );
+    };
+    check("base-tail\nhead-tail", true);
+    check("src/-tail.rs file_-tail .-tail", true);
+    check("変更-tail\nüber-tail", true);
+    check(r#"[{"content":"base-tail\n"},{"content":"head-tail\n"}]"#, true);
+    check("run -tx", false);
+    check("run '-tx'", false);
+    check("run \"-tx\"", false);
+    check("run `-tx`", false);
+    check("run;--access-token=secret-value", false);
+    check("run|-tx", false);
+    check("run --access-token secret-value", false);
+    check(r"run \u002d\u002daccess-token secret-value", false);
 }
 
 #[test]

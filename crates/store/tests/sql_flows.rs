@@ -67,7 +67,7 @@ fn validate_while_attempting_draft_replacement(
     Ok(())
 }
 
-fn definition() -> FlowDefinition {
+pub(crate) fn definition() -> FlowDefinition {
     FlowDefinition {
         version: 1,
         id: "flow-example".to_owned(),
@@ -128,7 +128,7 @@ struct ExecutionCount {
     value: i64,
 }
 
-fn execution(
+pub(crate) fn execution(
     flow: &FlowDefinition,
     id: String,
     created_at_ms: i64,
@@ -145,8 +145,9 @@ fn execution(
             brief: "Example".to_owned(),
             target_branch: "main".to_owned(),
             plan: None,
-            programme_approval: None,
+            multiplan_approval: None,
         },
+        multiplan_build_local_pr_id: None,
         plan: Vec::new(),
         state,
         current_node_id: "done".to_owned(),

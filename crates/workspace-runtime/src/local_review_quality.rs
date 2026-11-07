@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use shared_errors::{Error, ProgrammeRejection, Result};
+use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, GetLatestLocalCheckRunRequest, LocalCheckRun,
     LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid, LocalMergeProjection,
@@ -716,8 +716,8 @@ async fn merge_with_target(
     let MergeExecution { expected_target_oid, environment, scope, admission } = execution;
     let worktree = path_str(path)?;
     let common = path_str(common)?;
-    let programme_guard =
-        crate::programme::merge_guard(store, worktree, request.id.as_str(), &request.target_branch)
+    let multiplan_guard =
+        crate::multiplan::merge_guard(store, worktree, request.id.as_str(), &request.target_branch)
             .await?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     let unresolved = admitted(scope.as_deref(), admission, path, || {
@@ -743,17 +743,17 @@ async fn merge_with_target(
     let structural = crate::repository_settings::policy(store, Path::new(common))?;
     checkpoint()?;
     let mutation_scope = scope.clone();
-    let outcome = match &programme_guard {
+    let outcome = match &multiplan_guard {
         Some(guard) => {
             let worktree = worktree.to_owned();
             let target_oid = expected_target_oid.map(str::to_owned);
-            store::with_programme_merge_guard(
+            store::with_multiplan_merge_guard(
                 store,
-                guard.programme_id.clone(),
+                guard.multiplan_id.clone(),
                 guard.revision,
                 guard.execution_id.clone(),
-                crate::unix_millis::now().map_err(|_| Error::Programme {
-                    reason: ProgrammeRejection::TimestampUnavailable,
+                crate::unix_millis::now().map_err(|_| Error::Multiplan {
+                    reason: MultiplanRejection::TimestampUnavailable,
                 })?,
                 move || {
                     let outcome = admitted(

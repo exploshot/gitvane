@@ -18,7 +18,7 @@ fn flow_operations_round_trip_as_repository_scoped_read_and_mutation() {
         brief: "Change code".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
-        programme_approval: None,
+        multiplan_approval: None,
     };
     let operations = [
         RepositoryOperation::Flow(FlowOperation::Start {
@@ -67,7 +67,7 @@ fn flow_start_result_requires_requested_package_fields() {
         brief: "Change code".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Check the change".to_owned()]),
-        programme_approval: None,
+        multiplan_approval: None,
     };
     let execution = workspace_runtime::flow_execution::start(
         "execution-id".to_owned(),
@@ -110,7 +110,7 @@ fn flow_decision_results_require_a_new_revision_and_valid_outcome() {
         brief: "Change code".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
-        programme_approval: None,
+        multiplan_approval: None,
     };
     let mut execution = workspace_runtime::flow_execution::start(
         "execution-id".to_owned(),
@@ -166,7 +166,7 @@ fn flow_for_run_result_requires_the_requested_run_link() {
         brief: "Change code".to_owned(),
         target_branch: "main".to_owned(),
         plan: None,
-        programme_approval: None,
+        multiplan_approval: None,
     };
     let mut execution = workspace_runtime::flow_execution::start(
         "execution-id".to_owned(),
@@ -346,7 +346,7 @@ fn transport_crosses_current_framing_with_bound_grant_and_response() {
         ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
         RequestId, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
     };
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 20);
+    assert_eq!(REMOTE_PROTOCOL_VERSION, 21);
     let nonce = HandshakeNonce::try_from("transport-client-nonce".to_owned()).unwrap();
     let hello = ClientHello {
         protocol_version: REMOTE_PROTOCOL_VERSION,

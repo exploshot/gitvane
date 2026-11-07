@@ -18,6 +18,7 @@ pub enum IpcRefusal {
     AgentTooling {
         reason: IpcAgentToolingRefusal,
     },
+    FlowAgentRunFailed,
     Stash {
         reason: IpcStashRefusal,
     },
@@ -76,6 +77,9 @@ pub enum IpcRefusal {
     DependencyInsights {
         reason: IpcDependencyInsightsRefusal,
     },
+    Busy {
+        reason: IpcBusyRefusal,
+    },
 }
 
 impl IpcRefusal {
@@ -89,6 +93,7 @@ impl IpcRefusal {
                         || *reason == IpcAgentRunRefusal::IsolationUnavailable)
             }
             Self::AgentTooling { reason } => code == reason.code(),
+            Self::FlowAgentRunFailed => code == "flow_agent_run_failed",
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -114,6 +119,7 @@ impl IpcRefusal {
             Self::PullRequestStart { .. } => code == "pull_request_start",
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
+            Self::Busy { reason } => code == reason.code(),
         }
     }
 }
@@ -271,6 +277,7 @@ pub enum IpcAgentRunRefusal {
     AccountCredentialUnavailable,
     SubscriptionRefreshFailed,
     LimitAttemptsExhausted,
+    PoolBindingCapExceeded,
     IsolationUnavailable,
     FilteredWorktreeUnavailable,
     SessionUnavailable,
@@ -321,6 +328,7 @@ impl IpcAgentRunRefusal {
             Self::AccountCredentialUnavailable => "agent_run_account_credential_unavailable",
             Self::SubscriptionRefreshFailed => "agent_run_subscription_refresh_failed",
             Self::LimitAttemptsExhausted => "agent_run_limit_attempts_exhausted",
+            Self::PoolBindingCapExceeded => "agent_run_pool_binding_cap_exceeded",
             Self::IsolationUnavailable => "agent_run_isolation_unavailable",
             Self::FilteredWorktreeUnavailable => "agent_run_filtered_worktree_unavailable",
             Self::SessionUnavailable => "agent_run_session_unavailable",
@@ -396,6 +404,9 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             }
             shared_errors::AgentRunError::LimitAttemptsExhausted { .. } => {
                 Self::LimitAttemptsExhausted
+            }
+            shared_errors::AgentRunError::PoolBindingCapExceeded { .. } => {
+                Self::PoolBindingCapExceeded
             }
             shared_errors::AgentRunError::IsolationUnavailable { .. } => Self::IsolationUnavailable,
             shared_errors::AgentRunError::FilteredWorktreeUnavailable { .. } => {
@@ -815,6 +826,23 @@ impl From<&shared_errors::BranchUpstreamRejection> for IpcBranchUpstreamRefusal 
             shared_errors::BranchUpstreamRejection::OperationInProgress => {
                 Self::OperationInProgress
             }
+        }
+    }
+}
+
+// see NGG-2266: the IPC code stays busy; this names which busy refusal it was
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcBusyRefusal {
+    RepositoryLease,
+    OwnedRemoteData,
+}
+
+impl IpcBusyRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RepositoryLease => "repository_lease_busy",
+            Self::OwnedRemoteData => "owned_remote_data_busy",
         }
     }
 }
@@ -1497,6 +1525,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::AgentTooling { reason } => {
             Some(IpcRefusal::AgentTooling { reason: reason.into() })
         }
+        shared_errors::Error::Flow {
+            reason: shared_errors::FlowRejection::AgentRunFailed { .. },
+        } => Some(IpcRefusal::FlowAgentRunFailed),
         shared_errors::Error::Dispatch { source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {
@@ -1563,6 +1594,12 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::BranchIntegration { reason } => {
             Some(IpcRefusal::BranchIntegration { reason: reason.into() })
+        }
+        shared_errors::Error::RepositoryLeaseBusy => {
+            Some(IpcRefusal::Busy { reason: IpcBusyRefusal::RepositoryLease })
+        }
+        shared_errors::Error::OwnedRemoteDataBusy => {
+            Some(IpcRefusal::Busy { reason: IpcBusyRefusal::OwnedRemoteData })
         }
         shared_errors::Error::LeaseSettlement { .. } => None,
         _ => None,

@@ -23,8 +23,9 @@ pub mod guest_artifact;
 pub mod guest_manifest;
 pub mod microvm;
 pub mod model_pool_history;
+pub mod multiplan;
 pub mod preview;
-pub mod programme;
+pub mod profile_writer;
 pub mod user_guest_layer;
 pub use agent_bus::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};
 pub use agent_runtime::{
@@ -185,9 +186,11 @@ pub use team_membership::{
 };
 pub mod recovery;
 
+pub mod repository_command_options;
 pub mod repository_configuration;
 pub mod repository_settings;
 
+pub use repository_command_options::RepositoryCommandOptions;
 pub use repository_settings::RepositorySettings;
 
 pub use repository_configuration::{
@@ -877,6 +880,15 @@ pub struct MergeCleanupRecoveryOutcome {
 pub struct StagedPathOutcome {
     pub path: String,
     pub status: StagedPathStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub reason: Option<StagedPathReason>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StagedPathReason {
+    StagedTreeDepth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -1355,6 +1367,8 @@ pub struct MergeOutcome {
     pub head_oid: String,
     pub structurally_resolved_paths: Vec<String>,
     pub cleanup: MergeCleanup,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard_backup: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

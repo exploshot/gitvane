@@ -14,6 +14,7 @@ import time
 import shutil
 import threading
 from types import SimpleNamespace
+from process_bounds import PROCESS_START_SECONDS
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -21,9 +22,10 @@ CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
                      'verify', '--source=.', '--run-id=']
 RED_TOLERANCE_SECONDS = 0.5
 ARCHIVE_PREPARATION_SECONDS = 10.0
-ARCHIVE_READY_SECONDS = 5.0
 ARCHIVE_POLL_SECONDS = 0.01
 ARCHIVE_ALARM_SECONDS = 0.25
+CHILD_READY_POLL_SECONDS = 0.01
+DETACHED_STOP_SECONDS = 2
 SPEC = importlib.util.spec_from_file_location('gate', SOURCE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
@@ -35,6 +37,19 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
+    def started_when(self, ready, started):
+        start_child = gate.start_child
+
+        def ready_child(command, **options):
+            process = start_child(command, **options)
+            deadline = time.monotonic() + PROCESS_START_SECONDS
+            while not ready(process) and time.monotonic() < deadline:
+                time.sleep(CHILD_READY_POLL_SECONDS)
+            started.append(time.monotonic())
+            return process
+
+        return mock.patch.object(gate, 'start_child', ready_child)
+
     def test_linux_group_alive_requires_a_live_member(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -266,12 +281,14 @@ class GateSupervisorTests(unittest.TestCase):
                 os.killpg(group.pid, signal.SIGKILL)
                 group.wait(timeout=gate.STOP_SECONDS)
                 raise gate.GateSilenceTimeout('Gate command remained hung after SIGKILL')
-            errors = io.StringIO()
-            with mock.patch.object(gate, 'stop', side_effect=hung_stop):
-                with redirect_stderr(errors):
-                    self.assertEqual(gate.run(args), 1)
+            with tempfile.TemporaryFile(mode='w+') as errors:
+                with mock.patch.object(gate, 'stop', side_effect=hung_stop):
+                    with redirect_stderr(errors):
+                        self.assertEqual(gate.run(args), 1)
+                errors.seek(0)
+                diagnostic = errors.read()
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
-            self.assertIn('Gate command remained hung after SIGKILL', errors.getvalue())
+            self.assertIn('Gate command remained hung after SIGKILL', diagnostic)
 
     def test_failed_command_with_open_pipe_marks_red_promptly(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -467,7 +484,7 @@ class GateSupervisorTests(unittest.TestCase):
                  '--silence-seconds', '1', '--', 'xcrun', '--sdk', 'macosx',
                  '--show-sdk-path'],
                 cwd=SOURCE.parents[2], env=environment, capture_output=True, text=True,
-                timeout=5, check=False)
+                timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1)
             self.assertLess(elapsed, 3)
@@ -814,7 +831,7 @@ class GateSupervisorTests(unittest.TestCase):
             def start_archive(command, **options):
                 process = start_child(command, **options)
                 if command[:2] == ['git', 'archive']:
-                    ready = time.monotonic() + ARCHIVE_READY_SECONDS
+                    ready = time.monotonic() + PROCESS_START_SECONDS
                     while not pid.exists() and time.monotonic() < ready:
                         time.sleep(ARCHIVE_POLL_SECONDS)
                     if not pid.exists():
@@ -1272,10 +1289,14 @@ class GateSupervisorTests(unittest.TestCase):
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=1, stream=True,
                              command=[sys.executable, '-c', 'print("fixture output", flush=True)'])
-            with mock.patch.object(gate.sys.stdout.buffer, 'write') as terminal:
-                self.assertEqual(gate.run(args), 0)
+            exited = self.started_when(lambda process: process.poll() is not None, [])
+            with tempfile.TemporaryFile() as terminal:
+                with mock.patch.object(gate.sys, 'stdout', SimpleNamespace(buffer=terminal)):
+                    with exited:
+                        self.assertEqual(gate.run(args), 0)
+                terminal.seek(0)
+                self.assertEqual(terminal.read(), b'fixture output\n')
             self.assertEqual(args.raw.read_text(), 'fixture output\n')
-            terminal.assert_called()
 
     def test_successful_nix_ping_passes(self):
         with mock.patch.object(gate.Path, 'is_socket', return_value=True):
@@ -1400,12 +1421,12 @@ class GateSupervisorTests(unittest.TestCase):
                 with mock.patch.object(gate, 'alive', return_value=False):
                     self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
                     os.killpg(child.pid, signal.SIGTERM)
-                    child.wait(timeout=5)
+                    child.wait(timeout=PROCESS_START_SECONDS)
                     self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
             finally:
                 if child.poll() is None:
                     os.killpg(child.pid, signal.SIGKILL)
-                    child.wait(timeout=5)
+                    child.wait(timeout=PROCESS_START_SECONDS)
 
     def test_group_registration_requires_current_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1474,7 +1495,7 @@ class GateSupervisorTests(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertTrue(child.exists())
                 process.send_signal(signal.SIGTERM)
-                self.assertEqual(process.wait(timeout=5), 128 + signal.SIGTERM)
+                self.assertEqual(process.wait(timeout=PROCESS_START_SECONDS), 128 + signal.SIGTERM)
                 self.assertFalse(gate.alive(int(child.read_text())))
             finally:
                 if process.poll() is None:
@@ -1521,10 +1542,11 @@ class GateSupervisorTests(unittest.TestCase):
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=0.1, stream=False,
                              command=[sys.executable, '-c', 'import time; time.sleep(30)'])
-            with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
-                with mock.patch('sys.stderr') as stderr:
+            with tempfile.TemporaryFile(mode='w+') as stderr:
+                with mock.patch.object(gate, 'POLL_SECONDS', 0.02), redirect_stderr(stderr):
                     self.assertEqual(gate.run(args), 1)
-            stderr.write.assert_called()
+                stderr.seek(0)
+                self.assertIn('gate-silence: GATE RED: No command output', stderr.read())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
 
     def test_silence_timeout_does_not_wait_for_detached_pipe_holders(self):
@@ -1542,10 +1564,13 @@ class GateSupervisorTests(unittest.TestCase):
                              silence_seconds=0.2, stream=False,
                              preserve_stderr=True,
                              command=[sys.executable, '-c', script, str(marker)])
+            started = []
+            detached = self.started_when(lambda _process: marker.exists() and marker.read_text(),
+                                         started)
             try:
-                started = time.monotonic()
-                self.assertEqual(gate.run(args), 1)
-                self.assertLess(time.monotonic() - started, 2)
+                with detached:
+                    self.assertEqual(gate.run(args), 1)
+                self.assertLess(time.monotonic() - started[0], DETACHED_STOP_SECONDS)
                 self.assertTrue(marker.exists())
                 verdict = args.log.read_text()
                 self.assertEqual(verdict.splitlines()[0], gate.RED)
@@ -1710,10 +1735,11 @@ class GateSupervisorTests(unittest.TestCase):
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=1, stream=False,
                              command=[sys.executable, '-c', parent, descendant])
-            with mock.patch.object(gate, 'POLL_SECONDS', 0.05):
-                with mock.patch('sys.stderr') as stderr:
+            with tempfile.TemporaryFile(mode='w+') as stderr:
+                with mock.patch.object(gate, 'POLL_SECONDS', 0.05), redirect_stderr(stderr):
                     self.assertEqual(gate.run(args), 1)
-            stderr.write.assert_called()
+                stderr.seek(0)
+                self.assertIn('gate-silence: GATE RED: No command output', stderr.read())
             self.assertIn('ready', args.raw.read_text())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(gate.group_alive(args.process_pid))

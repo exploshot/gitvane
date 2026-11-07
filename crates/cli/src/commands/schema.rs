@@ -1,10 +1,16 @@
-use crate::reply::{EXIT_SUCCESS, Failure, INCOMPLETE_CODE, Output, SCHEMA_VERSION, exit_code};
+use crate::reply::{
+    EXIT_GIT_MAINLINE_REQUIRED, EXIT_GIT_PATHSPEC_UNMATCHED, EXIT_PARTIAL_BUSY, EXIT_SUCCESS,
+    Failure, INCOMPLETE_CODE, Output, SCHEMA_VERSION, exit_code,
+};
 use clap::CommandFactory;
 use serde::Serialize;
 use shared_errors::{ERROR_CODES, ErrorClass};
 
 const COMMAND: &str = "schema";
 const SUCCESS_CLASS: &str = "success";
+const PARTIAL_BUSY_CLASS: &str = "partial_busy";
+const GIT_PATHSPEC_UNMATCHED_CLASS: &str = "git_pathspec_unmatched";
+const GIT_MAINLINE_REQUIRED_CLASS: &str = "git_mainline_required";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +35,15 @@ pub fn run() -> Result<Output, Failure> {
             .iter()
             .map(|class| ExitCodeEntry { class: class.as_str(), code: exit_code(*class) }),
     );
+    exit_codes.push(ExitCodeEntry { class: PARTIAL_BUSY_CLASS, code: EXIT_PARTIAL_BUSY });
+    exit_codes.push(ExitCodeEntry {
+        class: GIT_PATHSPEC_UNMATCHED_CLASS,
+        code: EXIT_GIT_PATHSPEC_UNMATCHED,
+    });
+    exit_codes.push(ExitCodeEntry {
+        class: GIT_MAINLINE_REQUIRED_CLASS,
+        code: EXIT_GIT_MAINLINE_REQUIRED,
+    });
     let mut commands = Vec::new();
     collect_commands(&crate::Cli::command(), "", &mut commands);
     let mut error_codes = ERROR_CODES.to_vec();

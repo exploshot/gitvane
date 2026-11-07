@@ -24,6 +24,9 @@ pub fn render(outcome: &MergeOutcome) -> String {
     if let Some(reason) = &outcome.cleanup.skipped_reason {
         output.push_str(&format!("cleanup skipped: {reason}\n"));
     }
+    if let Some(path) = &outcome.discard_backup {
+        output.push_str(&format!("discarded merge backup: {}\n", super::sanitize(path)));
+    }
     output.push_str(&super::merge_cleanup_recovery(&outcome.cleanup.cleanup_recovery));
     output
 }

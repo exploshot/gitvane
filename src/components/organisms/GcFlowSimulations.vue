@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSelect from '@/components/molecules/GcSelect.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcFlowStepList from '@/components/molecules/GcFlowStepList.vue'

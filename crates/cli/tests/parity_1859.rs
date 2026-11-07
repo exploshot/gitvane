@@ -15,6 +15,13 @@ const HTTP_UPDATED: &str =
 const HTTP_CREATED: &str = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const HTTP_ERROR: &str =
     "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const REMOTE_HOST: &str = "build-host";
+const REMOTE_PORT: u16 = 2222;
+const REMOTE_PATH: &str = "/home/dev/projects/sample-workspace";
+const SESSION_IDENTIFIER_LENGTH: usize = 64;
+const REMOTE_GRANT_LENGTH: usize = 32;
+const REMOTE_SESSION_EXPIRED_DESCRIPTION: &str =
+    "The remote session ended. Reconnect to identify this repository.";
 const STUB_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn run(data: &std::path::Path, arguments: &[&str]) -> Value {
@@ -37,6 +44,51 @@ fn recent_list_reports_durable_entries_and_rejects_invalid_profile() {
     let failed = run(data.path(), &["repo", "recent", "list", "--profile", "invalid"]);
     assert_eq!(failed["status"], "failure");
     assert_eq!(failed["code"], "validation");
+}
+
+fn run_text(data: &std::path::Path, arguments: &[&str]) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
+        .args(arguments)
+        .output()
+        .expect("gv process");
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).expect("text response")
+}
+
+#[test]
+fn recent_list_describes_remote_entries_with_port_and_expired_sessions() {
+    let data = tempfile::tempdir().expect("data directory");
+    let session = "e".repeat(SESSION_IDENTIFIER_LENGTH);
+    let incarnation = "3".repeat(SESSION_IDENTIFIER_LENGTH);
+    let expired = format!(
+        "remote://{SESSION_IDENTIFIER_LENGTH}-{session}-{incarnation}/{}",
+        "a".repeat(REMOTE_GRANT_LENGTH)
+    );
+    let entries = json!([
+        {"path": format!("remote://{REMOTE_HOST}{REMOTE_PATH}?user=&port={REMOTE_PORT}&label=sample"), "openedAt": 3},
+        {"path": format!("remote://{REMOTE_HOST}{REMOTE_PATH}?user=&port=0&label=sample"), "openedAt": 2},
+        {"path": expired, "openedAt": 1}
+    ])
+    .to_string();
+    let saved = run(data.path(), &["repo", "recent", "set", "--profile", "e2e", &entries]);
+    assert_eq!(saved["status"], "success");
+    let listed = run(data.path(), &["repo", "recent", "list", "--profile", "e2e"]);
+    assert_eq!(listed["result"].as_array().map(Vec::len), Some(3));
+    assert_eq!(listed["result"][0]["remote"]["port"], REMOTE_PORT);
+    assert_eq!(listed["result"][1]["remote"].get("port"), None);
+    assert_eq!(listed["result"][2]["availability"], "remoteSessionExpired");
+    let text = run_text(data.path(), &["repo", "recent", "list", "--profile", "e2e"]);
+    let lines = text.lines().collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        vec![
+            format!("{REMOTE_HOST}:{REMOTE_PORT}:{REMOTE_PATH}"),
+            format!("{REMOTE_HOST}:{REMOTE_PATH}"),
+            REMOTE_SESSION_EXPIRED_DESCRIPTION.to_owned(),
+        ]
+    );
+    assert!(!text.contains(&session));
 }
 
 #[test]

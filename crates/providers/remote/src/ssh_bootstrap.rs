@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 
 const SESSION_BYTES: usize = 16;
 const OBSERVER_LIMIT: Duration = Duration::from_secs(1800);
-const READY_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const READY_LIMIT: Duration = Duration::from_secs(30);
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct OwnedRemoteDaemon {
@@ -49,7 +49,7 @@ impl OwnedRemoteDaemon {
     async fn wait_ready(&mut self) -> Result<()> {
         tokio::time::timeout(READY_LIMIT, self.launcher.wait_ready())
             .await
-            .map_err(|_| Error::Timeout { phase: Phase::Launch })?
+            .map_err(|_| Error::Timeout { phase: Phase::Launch, budget: READY_LIMIT })?
     }
     pub async fn shutdown(self) -> Result<SshLauncherExit> {
         let Self { launcher, receipt, secret, expected_version } = self;
@@ -104,7 +104,7 @@ async fn prepare_and_launch_inner(
         .await
         .map_err(|_| {
             combine(
-                Error::Timeout { phase: Phase::Preparation },
+                Error::Timeout { phase: Phase::Preparation, budget: OBSERVER_LIMIT },
                 uncertain("preparation_supervisor_unconfirmed"),
             )
         })?
@@ -231,8 +231,19 @@ async fn fail_staging(staged: StagedDaemon, primary: Error) -> Result<OwnedRemot
 async fn stop_owner(owned: OwnedRemoteDaemon, primary: Error) -> Error {
     match owned.shutdown().await {
         Ok(_) => primary,
+        Err(cleanup) if reports_launch_outcome(&primary, &cleanup) => primary,
         Err(cleanup) => combine(primary, cleanup),
     }
+}
+fn reports_launch_outcome(primary: &Error, cleanup: &Error) -> bool {
+    let launch_outcome = matches!(
+        cleanup,
+        Error::AppArmorProfileUnavailable { .. }
+            | Error::ResourceDirectoryUnavailable { .. }
+            | Error::Protocol(shared_errors::Error::OwnedRemoteDataBusy)
+            | Error::Exited { phase: Phase::Launch, .. }
+    );
+    launch_outcome && primary.typed_code_class() == cleanup.typed_code_class()
 }
 pub async fn deliver_owned(
     sender: oneshot::Sender<Result<OwnedRemoteDaemon>>,

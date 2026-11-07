@@ -66,6 +66,7 @@ import type {
   GitVaneTool,
   HistoryIndexStatus,
   HostPlatform,
+  ProfileWriterState,
   IpcError,
   RemoteConnectFailure,
   InboxRanking,
@@ -124,6 +125,7 @@ import type {
   RunToolGrantPreview,
   RepositoryGrantList,
   RepositoryStatus,
+  RepositoryCommandOptions,
   RepositorySettings,
   RepositoryWatchSubscription,
   ResolveRemoteBranchReviewResolution,
@@ -251,6 +253,14 @@ const DEFAULT_REPOSITORY_SETTINGS: RepositorySettings = {
   osSandboxAgentsEnabled: false,
 }
 const repositorySettings = new Map<string, RepositorySettings>()
+const DEFAULT_REPOSITORY_COMMAND_OPTIONS: RepositoryCommandOptions = {
+  fetchRemote: null,
+  fetchPrune: false,
+  fetchTags: true,
+  pullPolicy: 'fastForwardOnly',
+  pushRemote: null,
+}
+const repositoryCommandOptions = new Map<string, RepositoryCommandOptions>()
 let toolingActivation: McpServerActivation | null = null
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST = REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER.repeat(
   SHA256_HEX_LENGTH,
@@ -462,6 +472,9 @@ export const remoteConnectFailureFixture: RemoteConnectFailure = {
   exitCode: null,
   cleanupCode: 'timedOut',
   stagingPath: '/home/fixture/.gitvane-stage-abc',
+  host: 'build-host',
+  elapsedMs: 10_021,
+  budgetMs: 30_000,
 }
 const CREDENTIAL_COMMANDS = new Set(['connect_provider', 'connect_issue_tracker', 'connect_jira_issue_tracker'])
 const signature = {
@@ -714,6 +727,7 @@ export const control = {
     jobSequence = 0
     toolingApprovalScope = 'global'
     repositorySettings.clear()
+    repositoryCommandOptions.clear()
     toolingActivation = null
     control.dialogPath = DEFAULT_PATH
   },
@@ -774,6 +788,7 @@ function unavailableQaCommand(): never {
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_host_platform: (): HostPlatform => 'linux',
+  get_profile_writer_state: (): ProfileWriterState => ({ kind: 'alone' }),
   get_guest_layer_status: unavailableQaCommand,
   fetch_guest_layer: unavailableQaCommand,
   remove_guest_layer: unavailableQaCommand,
@@ -799,18 +814,27 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   parse_flow_yaml: unavailableQaCommand,
   render_flow_yaml: unavailableQaCommand,
   simulate_flow: unavailableQaCommand,
-  programme_list: unavailableQaCommand,
-  programme_show: unavailableQaCommand,
-  programme_approve: unavailableQaCommand,
-  programme_queued_builds: unavailableQaCommand,
-  programme_approval_states: unavailableQaCommand,
-  programme_start_ready_build: unavailableQaCommand,
-  programme_list_questions: unavailableQaCommand,
-  programme_ask: unavailableQaCommand,
-  programme_answer: unavailableQaCommand,
-  programme_reopen: unavailableQaCommand,
-  programme_resolve_suggestion: unavailableQaCommand,
-  programme_set_agent_questions_enabled: unavailableQaCommand,
+  multiplan_list: unavailableQaCommand,
+  multiplan_show: unavailableQaCommand,
+  multiplan_list_for_repository: unavailableQaCommand,
+  multiplan_create: unavailableQaCommand,
+  multiplan_next: unavailableQaCommand,
+  multiplan_mark_read: unavailableQaCommand,
+  multiplan_window_get: unavailableQaCommand,
+  multiplan_window_set: unavailableQaCommand,
+  multiplan_create_from_stack: unavailableQaCommand,
+  multiplan_nearby: unavailableQaCommand,
+  multiplan_add_provider: unavailableQaCommand,
+  multiplan_approve: unavailableQaCommand,
+  multiplan_queued_builds: unavailableQaCommand,
+  multiplan_approval_states: unavailableQaCommand,
+  multiplan_start_ready_build: unavailableQaCommand,
+  multiplan_list_questions: unavailableQaCommand,
+  multiplan_ask: unavailableQaCommand,
+  multiplan_answer: unavailableQaCommand,
+  multiplan_reopen: unavailableQaCommand,
+  multiplan_resolve_suggestion: unavailableQaCommand,
+  multiplan_set_agent_questions_enabled: unavailableQaCommand,
   create_stack: unavailableQaCommand,
   get_gui_bus_principal: (): string => BUS_DELIVERY.recipient,
   get_bus_mailbox_mode: (): string => 'accept',
@@ -1308,6 +1332,20 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     repositorySettings.set(args.repoPath, settings)
     return settings
   },
+  get_repository_command_options: (args): RepositoryCommandOptions => {
+    if (typeof args?.repoPath !== 'string') {
+      throw { code: 'validation', message: 'Missing repository path' } satisfies IpcError
+    }
+    return repositoryCommandOptions.get(args.repoPath) ?? DEFAULT_REPOSITORY_COMMAND_OPTIONS
+  },
+  set_repository_command_options: (args): RepositoryCommandOptions => {
+    if (typeof args?.repoPath !== 'string' || typeof args.options !== 'object' || args.options === null) {
+      throw { code: 'validation', message: 'Missing repository command options' } satisfies IpcError
+    }
+    const options = args.options as RepositoryCommandOptions
+    repositoryCommandOptions.set(args.repoPath, options)
+    return options
+  },
   set_os_sandbox_agents_enabled: (args): RepositorySettings => {
     if (typeof args?.repoPath !== 'string' || typeof args.enabled !== 'boolean') {
       throw { code: 'validation', message: 'Missing OS sandbox agent setting' } satisfies IpcError
@@ -1491,6 +1529,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   register_window: (): null => null,
   connect: (): RemoteConnectionCatalog => ({
     schemaVersion: 0, sessionId: '', incarnation: '', daemonVersion: '', repositories: [], resourceBundleStatus: 'unknown',
+    resourceStagingJob: { queryKey: '', sequence: 0 },
   }),
   close_window: (): null => { resetWorkerFixture(); return null },
   list_remote_worker_profiles: () => workerProfiles(),

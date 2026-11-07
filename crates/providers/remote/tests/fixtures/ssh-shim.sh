@@ -7,6 +7,7 @@ forwarding_flag='-L'
 cleanup_command_pattern='rmdir -- '
 config_query_flag='-G'
 default_port=22
+concurrency_hold_seconds=0.2
 
 previous=
 remote=
@@ -132,6 +133,15 @@ if [ -f "$root/shim-apparmor-refusal-padding" ]; then
 	HOME="$root/home" /bin/sh -c "$remote"
 	status=$?
 	cat "$root/shim-apparmor-refusal-padding" >&2
+	exit "$status"
+fi
+
+if [ -f "$root/shim-concurrency-log" ]; then
+	printf 'start\n' >>"$root/concurrency"
+	sleep "$concurrency_hold_seconds"
+	HOME="$root/home" /bin/sh -c "$remote"
+	status=$?
+	printf 'end\n' >>"$root/concurrency"
 	exit "$status"
 fi
 

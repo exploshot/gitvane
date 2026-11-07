@@ -219,8 +219,8 @@ async function waitForCommandEnabled(kind) {
   await browser.$('[data-ui="repo.commands"]:not([data-busy])').waitForExist()
 }
 async function command(kind) {
-  const trigger = await browser.$(`[data-ui="repo.command.${kind}"]`)
-  if (!(await trigger.isExisting())) await chooseHeaderMenuItem(NETWORK_ACTION_MENU, `repo.overflow.${kind}`)
+  const trigger = await browser.$(kind === 'branch' ? '[data-ui="repo.command.branch"]' : `[data-ui="repo.options.${kind}"]`)
+  if (!(await trigger.isExisting())) await chooseHeaderMenuItem(NETWORK_ACTION_MENU, `repo.overflow.options.${kind}`)
   else if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
   const panel = await browser.$('.command-panel')
   await panel.waitForDisplayed()

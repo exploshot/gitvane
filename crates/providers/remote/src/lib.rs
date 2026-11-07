@@ -33,8 +33,10 @@ pub use ssh_probe::{DaemonProbeState, SshProbeConfig, SshProbeResult, probe_daem
 mod daemon_artifact;
 mod resource_bundle;
 pub use daemon_artifact::{
-    DAEMON_ARTIFACT_TARGETS, VerifiedDaemonArtifact, load_daemon_artifact_catalog,
-    load_daemon_artifact_catalog_for_targets, verify_daemon_artifact_bundle,
+    DAEMON_ARTIFACT_TARGETS, DaemonArtifactCatalog, RejectedDaemonArtifact, VerifiedDaemonArtifact,
+    daemon_artifact_unavailability, load_daemon_artifact_catalog,
+    load_daemon_artifact_catalog_for_targets, select_daemon_artifact,
+    verify_daemon_artifact_bundle,
 };
 pub use resource_bundle::VerifiedResourceBundle;
 #[cfg(feature = "test-support")]
@@ -43,14 +45,16 @@ pub use resource_bundle::{clear_resource_bundle_test_pin, register_resource_bund
 mod ssh_launcher;
 pub use ssh_launcher::{
     APPARMOR_PROFILE_LABEL, APPARMOR_REFUSAL_EXIT, APPARMOR_REFUSAL_MARKER, APPARMOR_REQUIRED_ENV,
-    DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, SshDaemonLauncher,
-    SshLauncherConfig, SshLauncherExit, SshLauncherOutput, daemon_ready_line,
+    DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, OWNED_DATA_BUSY_EXIT,
+    OWNED_DATA_BUSY_MARKER, SshDaemonLauncher, SshLauncherConfig, SshLauncherExit,
+    SshLauncherOutput, daemon_ready_line,
 };
 
 mod ssh_staging;
 pub use ssh_staging::{
-    SshHostCapabilities, SshStagingConfig, StagedDaemon, append_error, decode_host_capabilities,
-    decode_stage, deliver_staged, discover_ssh_host, discover_ssh_host_for_consent, stage_daemon,
+    ResourceStagedObserver, STAGING_UPLOAD_CONCURRENCY, SshHostCapabilities, SshStagingConfig,
+    StagedDaemon, StagedFiles, append_error, decode_host_capabilities, decode_stage,
+    deliver_staged, discover_ssh_host, discover_ssh_host_for_consent, stage_daemon,
     stage_remote_resources,
 };
 
@@ -66,6 +70,7 @@ pub use remote_consent::{
 };
 
 mod ssh_connect;
+mod ssh_connect_trace;
 pub use ssh_connect::{
     OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig, bounded_shutdown_retry,
     connect_owned_remote, connect_owned_remote_with_resources,

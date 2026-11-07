@@ -5,10 +5,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from process_bounds import PROCESS_START_SECONDS
 
 
 ROOT = Path(__file__).resolve().parents[3]
-MAKE_FIXTURE_TIMEOUT_SECONDS = 15
 
 
 def dagger_function_name(name):
@@ -65,12 +65,15 @@ class MakefileDaggerContractTests(unittest.TestCase):
 
     def test_build_selects_host_target_and_exports_types(self):
         cases = (
-            ('Darwin', 'arm64', 'aarch64-apple-darwin', 'tauri-macos-experimental-build'),
-            ('Linux', 'x86_64', 'x86_64-unknown-linux-gnu', 'tauri-build'),
-            ('Linux', 'aarch64', 'aarch64-unknown-linux-gnu', 'tauri-build'),
+            ('Darwin', 'arm64', 'aarch64-apple-darwin', 'tauri-macos-experimental-build',
+             'aarch64-apple-darwin'),
+            ('Linux', 'x86_64', 'x86_64-unknown-linux-gnu', 'tauri-build',
+             'x86_64-unknown-linux-musl'),
+            ('Linux', 'aarch64', 'aarch64-unknown-linux-gnu', 'tauri-build',
+             'aarch64-unknown-linux-musl'),
         )
         self.assertEqual(len(cases), 3)
-        for host_os, host_arch, target, builder in cases:
+        for host_os, host_arch, target, builder, daemon_target in cases:
             with self.subTest(host_os=host_os, host_arch=host_arch):
                 result = self.dry_build(f'CLI_HOST_OS={host_os}', f'CLI_HOST_ARCH={host_arch}')
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -80,6 +83,12 @@ class MakefileDaggerContractTests(unittest.TestCase):
                 self.assertEqual(result.stdout.count('gate.py locked-shell'), 1)
                 self.assertEqual(result.stdout.count('--evidence-lock "'), 1)
                 self.assertIn('--qa-mcp="false"', result.stdout)
+                self.assertEqual(result.stdout.count('build-daemon: using DAEMON_TARGET='), 1)
+                self.assertEqual(result.stdout.count(
+                    f'build-daemon DAEMON_TARGET="{daemon_target}" DAEMON_HOST_ARCH="{host_arch}"'), 1)
+                self.assertEqual(result.stdout.count('daemon-build --source=.'), 1)
+                self.assertEqual(result.stdout.count('daemon-macos-build --source=.'), 1)
+                self.assertIn('dist/daemon-bundles/$DAEMON_TARGET', result.stdout)
                 if builder == 'tauri-build':
                     self.assertIn(f'--target="{target}"', result.stdout)
                 else:
@@ -112,7 +121,8 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertEqual(len(unsupported_targets), 3)
         for target in unsupported_targets:
             with self.subTest(target=target):
-                unsupported_target = self.dry_make('build', f'TAURI_TARGET={target}', dry=False)
+                unsupported_target = self.dry_make('build', 'CLI_HOST_OS=Linux', 'CLI_HOST_ARCH=x86_64',
+                                                    f'TAURI_TARGET={target}', dry=False)
                 self.assertNotEqual(unsupported_target.returncode, 0)
                 self.assertIn(f"TAURI_TARGET '{target}'", unsupported_target.stderr)
                 self.assertNotIn('generate-types --source=.', unsupported_target.stdout)
@@ -159,5 +169,5 @@ class MakefileDaggerContractTests(unittest.TestCase):
                  f'GATE_RAW_LOG={temporary}/gate.log', 'DAGGER_CALL=echo',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234', *variables),
                 cwd=root, env=environment, capture_output=True, text=True, check=False,
-                timeout=MAKE_FIXTURE_TIMEOUT_SECONDS,
+                timeout=PROCESS_START_SECONDS,
             )

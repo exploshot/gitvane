@@ -1738,12 +1738,18 @@ struct SectionBackfillVersion {
     user_version: i32,
 }
 
-pub fn backfill_review_analysis_sections(connection: &mut SqliteConnection) -> Result<()> {
+pub(crate) fn review_analysis_sections_backfill_pending(
+    connection: &mut SqliteConnection,
+) -> Result<bool> {
     // see NGG-1951
     let version: SectionBackfillVersion = diesel::sql_query("PRAGMA user_version")
         .get_result(connection)
         .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE))?;
-    if version.user_version >= SECTION_BACKFILL_USER_VERSION {
+    Ok(version.user_version < SECTION_BACKFILL_USER_VERSION)
+}
+
+pub fn backfill_review_analysis_sections(connection: &mut SqliteConnection) -> Result<()> {
+    if !review_analysis_sections_backfill_pending(connection)? {
         return Ok(());
     }
     let mut last_id = String::new();
@@ -1848,19 +1854,32 @@ fn delete_corrupt_section_analysis(connection: &mut SqliteConnection, id: &Recor
     Ok(())
 }
 
+fn next_unindexed_review_analysis(
+    connection: &mut SqliteConnection,
+    after_id: &str,
+) -> Result<Option<String>> {
+    review_analysis::table
+        .left_join(review_analysis_file_index::table)
+        .filter(review_analysis::id.gt(after_id))
+        .filter(review_analysis::generation.eq(PREINDEX_GENERATION))
+        .filter(review_analysis_file_index::review_analysis_id.nullable().is_null())
+        .order(review_analysis::id.asc())
+        .select(review_analysis::id)
+        .first(connection)
+        .optional()
+        .map_err(sql_err(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))
+}
+
+pub(crate) fn review_analysis_file_index_backfill_pending(
+    connection: &mut SqliteConnection,
+) -> Result<bool> {
+    Ok(next_unindexed_review_analysis(connection, "")?.is_some())
+}
+
 pub fn backfill_review_analysis_file_index(connection: &mut SqliteConnection) -> Result<()> {
     let mut last_id = String::new();
     loop {
-        let pending: Option<String> = review_analysis::table
-            .left_join(review_analysis_file_index::table)
-            .filter(review_analysis::id.gt(&last_id))
-            .filter(review_analysis::generation.eq(PREINDEX_GENERATION))
-            .filter(review_analysis_file_index::review_analysis_id.nullable().is_null())
-            .order(review_analysis::id.asc())
-            .select(review_analysis::id)
-            .first(connection)
-            .optional()
-            .map_err(sql_err(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))?;
+        let pending = next_unindexed_review_analysis(connection, &last_id)?;
         let Some(pending) = pending else { return Ok(()) };
         last_id = pending.clone();
         match transaction(connection, BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {

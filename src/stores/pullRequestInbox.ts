@@ -20,7 +20,7 @@ import {
   PR_INBOX_CHANGED_EVENT,
 } from '@/api/pullRequestInbox'
 import { retryCredentialStore } from '@/api/credentialStore'
-import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
+import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey, prInboxAccountRateLimitMessageKey } from '@/constants/pullRequestInboxMessages'
 import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import {
   DASHBOARD_PR_COPY,
@@ -31,8 +31,11 @@ import {
   DASHBOARD_PR_MESSAGE_SUBJECT,
   DASHBOARD_PR_SYNC_ERROR_KEY,
 } from '@/constants/dashboardPullRequests'
-import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import { savedPrViewClauseToQuery, savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import type { SavedPrViewDraft } from '@/composables/savedPrViewFilter'
+import type { SavedPrViewRepositoryOption } from '@/constants/savedPrViews'
 import {
+  PR_INBOX_CLAUSE_FIELDS,
   PR_INBOX_COPY,
   PR_INBOX_COUNT_ONLY_LIMIT,
   PR_INBOX_COUNT_ERROR_TOAST_KEY,
@@ -50,6 +53,8 @@ import {
   PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
   PR_INBOX_SELECT_FILTER_ERROR_KEY,
   providerFailureCopy,
+  rateLimitFailureCopy,
+  rateLimitProviderLabel,
 } from '@/constants/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
@@ -72,11 +77,31 @@ import type {
   SavedPrInboxFilterDto,
 } from '@/types/generated/bindings'
 
-function publishAccountFailures(pages: readonly PrInboxPage[]): void {
+export function isRateLimitedStatus(status: PrInboxAccountStatus): boolean {
+  return status.state.kind === 'failed' && typeof status.state.reason === 'object'
+    && 'rateLimited' in status.state.reason
+}
+
+type PrInboxPages = Record<PrInboxBucket, PrInboxPage | null>
+
+function knownBucketAccounts(sources: readonly PrInboxPages[]): PrInboxAccountStatus[] | null {
+  const known = PR_INBOX_BUCKETS.map(bucket => sources.map(source => source[bucket]).find(page => page !== null)?.accounts)
+  return known.every(accounts => accounts !== undefined) ? known.flat() : null
+}
+
+function publishAccountFailures(pages: readonly PrInboxPage[], knowledge: readonly PrInboxPages[]): void {
   const messages = useMessagesStore()
   const providers = useProvidersStore()
   const seenFailures = new Set<string>()
-  for (const status of pages.flatMap(page => page.accounts)) {
+  const statuses = pages.flatMap(page => page.accounts)
+  const knownAccounts = knownBucketAccounts(knowledge)
+  const rateLimitedConnections = new Set((knownAccounts ?? []).filter(isRateLimitedStatus).map(status => status.connectionId))
+  if (knownAccounts !== null) {
+    for (const connectionId of new Set(statuses.map(status => status.connectionId))) {
+      if (!rateLimitedConnections.has(connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(connectionId))
+    }
+  }
+  for (const status of statuses) {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
     const failureSubject = prInboxAccountFailureMessageKey(status.connectionId, status.bucket)
     const teamSubject = `${subject}:team-membership`
@@ -92,14 +117,19 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
         && providers.accountStates.some(state => state.account.connectionId === status.connectionId
           && state.kind === 'credentialPending'))) {
       if (status.state.kind === 'failed') {
-        if (!seenFailures.has(failureSubject)) {
-          seenFailures.add(failureSubject)
-          const reason = status.state.reason
-          messages.add({ key: failureSubject, identity: { kind: 'pr-inbox-account', subject: failureSubject },
+        const reason = status.state.reason
+        const rateLimited = typeof reason === 'object' && 'rateLimited' in reason
+        const failureKey = rateLimited ? prInboxAccountRateLimitMessageKey(status.connectionId) : failureSubject
+        if (!seenFailures.has(failureKey)) {
+          seenFailures.add(failureKey)
+          const account = providers.accounts.find(candidate => candidate.connectionId === status.connectionId)
+          const text = rateLimited
+            ? rateLimitFailureCopy(rateLimitProviderLabel(account?.kind), reason.rateLimited.resetAt)
+            : PR_INBOX_COPY.failed(typeof reason === 'string'
+              ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider))
+          messages.add({ key: failureKey, identity: { kind: 'pr-inbox-account', subject: failureKey },
             failure: { kind: 'pr-inbox-account', provider: status.connectionId },
-            severity: 'error', source: PR_INBOX_COPY.tabs,
-            text: PR_INBOX_COPY.failed(typeof reason === 'string'
-              ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider)) })
+            severity: 'error', source: PR_INBOX_COPY.tabs, text }, { stable: rateLimited })
         }
       } else if (status.state.kind === 'reconnectRequired' || status.state.kind === 'neverSynced' || status.state.kind === 'truncated') {
         messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },
@@ -114,11 +144,6 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
         text: status.teamMembership.kind === 'refreshFailed' ? PR_INBOX_COPY.teamRefreshFailed : PR_INBOX_COPY.teamUnavailable })
     }
   }
-}
-
-export interface PrInboxFilterFields {
-  title: string
-  repository: string
 }
 
 interface PullRequestInboxState {
@@ -152,6 +177,7 @@ interface PullRequestInboxState {
   savedFilterId: string | null
   savedFilters: SavedPrInboxFilterDto[]
   rankedRows: RankedInboxRow[]
+  repositoryDirectory: Record<string, string>
   lastSyncSummary: PrInboxSyncSummary | null
 }
 
@@ -190,22 +216,23 @@ function publishDashboardEventError(message: string): void {
     severity: 'error', source: DASHBOARD_PR_COPY.title, text: message })
 }
 
-export function prInboxFilterFromFields(fields: PrInboxFilterFields, includeDrafts: boolean): PrInboxFilter {
-  const clauses = [
-    { field: 'titleContains' as const, value: fields.title },
-    { field: 'repoPattern' as const, value: fields.repository },
-  ].filter((clause) => clause.value.trim().length > 0)
-  return { query: savedPrViewDraftToQuery(clauses), includeDrafts }
+export function prInboxFilterFromDraft(draft: SavedPrViewDraft, includeDrafts: boolean): PrInboxFilter {
+  const complete = draft.clauses.filter(clause => savedPrViewClauseToQuery(clause) !== null)
+  return { query: savedPrViewDraftToQuery(complete, draft.operator), includeDrafts }
 }
 
-export function prInboxFieldsFromFilter(filter: PrInboxFilter): PrInboxFilterFields | null {
-  if (filter.query === null) return { title: '', repository: '' }
+export function prInboxDraftFromFilter(filter: PrInboxFilter): SavedPrViewDraft | null {
+  if (filter.query === null) return { operator: 'and', clauses: [] }
   const draft = savedPrViewQueryToDraft(filter.query)
-  if (draft === null || draft.operator !== 'and' || draft.clauses.some(clause => clause.negated)) return null
-  const title = draft.clauses.filter((clause) => clause.field === 'titleContains')
-  const repository = draft.clauses.filter((clause) => clause.field === 'repoPattern')
-  if (title.length > 1 || repository.length > 1 || title.length + repository.length !== draft.clauses.length) return null
-  return { title: title.at(0)?.value ?? '', repository: repository.at(0)?.value ?? '' }
+  const editable = draft?.clauses.every(clause => PR_INBOX_CLAUSE_FIELDS.some(field => field.id === clause.field))
+  return editable === true ? draft : null
+}
+
+export function savedViewAccountId(): string | null {
+  const accountIds = useProvidersStore().accounts
+    .flatMap(account => account.providerAccountId === null ? [] : [account.providerAccountId])
+  const currentId = useSavedPrViewsStore().providerAccountId
+  return accountIds.find(id => id === currentId) ?? accountIds[0] ?? null
 }
 
 function rankedRowKey(row: PrInboxRow): string {
@@ -250,6 +277,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     savedFilterId: null,
     savedFilters: [],
     rankedRows: [],
+    repositoryDirectory: {},
     lastSyncSummary: null,
   }),
   getters: {
@@ -273,6 +301,12 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const result = [...rows]
       rankedPositions.forEach((position, index) => { result[position.index] = ordered[index]!.row })
       return result
+    },
+    dashboardRateLimited(state): Record<PrInboxBucket, boolean> {
+      const limited = (bucket: PrInboxBucket) => (state.dashboardPages[bucket]?.accounts ?? [])
+        .filter(account => account.bucket === null || account.bucket === bucket)
+        .some(isRateLimitedStatus)
+      return { authored: limited('authored'), reviewRequested: limited('reviewRequested') }
     },
     accountStatuses(): PrInboxAccountStatus[] {
       const memberships = new Map<string, PrInboxAccountStatus['teamMembership']>(
@@ -306,8 +340,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       if (latest === null) return { authored: null, reviewRequested: null }
       return { authored: latest.authoredCount, reviewRequested: latest.reviewRequestedCount }
     },
-    filterFields(state): PrInboxFilterFields | null {
-      return prInboxFieldsFromFilter(state.filter)
+    filterDraft(state): SavedPrViewDraft | null {
+      return prInboxDraftFromFilter(state.filter)
+    },
+    repositoryOptions(state): SavedPrViewRepositoryOption[] {
+      return Object.entries(state.repositoryDirectory)
+        .map(([id, label]) => ({ id, label }))
+        .sort((left, right) => left.label.localeCompare(right.label))
     },
     hiddenCount(): number | null {
       if (this.filter.query === null && this.filter.includeDrafts) return 0
@@ -383,7 +422,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         for (const page of pages) this.dashboardPages[page.bucket] = page
         this.dashboardError = null
         useMessagesStore().dismissIdentity({ kind: 'pr-inbox-load', subject: DASHBOARD_PR_MESSAGE_SUBJECT })
-        publishAccountFailures(pages)
+        publishAccountFailures(pages, [this.dashboardPages, this.pages])
       } catch (reason: unknown) {
         if (generation !== this.dashboardGeneration) return
         this.dashboardError = DASHBOARD_PR_COPY.unavailable
@@ -470,6 +509,11 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         this.error = PR_INBOX_COPY.operationFailed
       }
     },
+    rememberRepositories(pages: readonly PrInboxPage[]): void {
+      for (const row of pages.flatMap(page => page.items)) {
+        this.repositoryDirectory[row.pullRequest.providerRepositoryId] = row.repositoryFullPath
+      }
+    },
     async load(): Promise<void> {
       const generation = ++this.generation
       const bucket = this.bucket
@@ -486,7 +530,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           listPullRequestInbox({ bucket: selected, filter, limit: PR_INBOX_LIST_LIMIT })))
         if (generation !== this.generation) return
         for (const page of pages) this.pages[page.bucket] = page
-        publishAccountFailures(pages)
+        this.rememberRepositories(pages)
+        publishAccountFailures(pages, [this.pages, this.dashboardPages])
         for (const page of pages) {
           if (page.truncated) useMessagesStore().add({
             key: `pr-inbox-truncated:${page.bucket}`,
@@ -507,6 +552,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             const unfilteredPages = await Promise.all(PR_INBOX_BUCKETS.map(selected =>
               listPullRequestInbox({ bucket: selected, filter: EMPTY_PR_INBOX_FILTER, limit: PR_INBOX_LIST_LIMIT })))
             if (generation !== this.generation) return
+            this.rememberRepositories(unfilteredPages)
             const unfilteredPage = unfilteredPages[0]!
             this.unfilteredCounts = { authored: unfilteredPage.authoredCount, reviewRequested: unfilteredPage.reviewRequestedCount }
             this.unfilteredAllCount = unfilteredPage.allCount
@@ -661,6 +707,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const activeFailureSubjects = new Set(activeAccounts.filter(status => status.state.kind === 'failed')
         .map(status => prInboxAccountFailureMessageKey(status.connectionId, status.bucket)))
       const activeStatusScopes = new Set(activeAccounts.map(status => statusRefreshMessageKey(accountStatusScope(status))))
+      const activeConnections = new Set(activeAccounts.map(status => status.connectionId))
       for (const status of PR_INBOX_BUCKETS.flatMap(selected => previousPages[selected]?.accounts ?? [])) {
         const statusKey = statusRefreshMessageKey(accountStatusScope(status))
         if (!activeStatusScopes.has(statusKey) && !failedScopes.has(statusKey)) messages.dismissKey(statusKey)
@@ -672,8 +719,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         }
         const failureSubject = prInboxAccountFailureMessageKey(status.connectionId, status.bucket)
         if (!activeFailureSubjects.has(failureSubject)) messages.dismissKey(failureSubject)
+        if (!activeConnections.has(status.connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(status.connectionId))
       }
-      if (publishAccountStates) publishAccountFailures(succeeded)
+      if (publishAccountStates) publishAccountFailures(succeeded, [this.pages, this.dashboardPages])
       const currentFailureKeys = new Set([statusRefreshMessageKey({ providerAccountId: null, connectionId: null }),
         ...activeStatusScopes, ...failedScopes.keys()])
       this.statusRefreshError = messages.items.find(item => item.identity.kind === 'pr-inbox-status-refresh'
@@ -769,6 +817,16 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       } finally {
         this.pendingSaveCount -= 1
       }
+    },
+    async saveFilterAsSavedView(name: string): Promise<boolean> {
+      const trimmed = name.trim()
+      const query = this.filter.query
+      const accountId = savedViewAccountId()
+      if (trimmed.length === 0 || query === null || accountId === null) return false
+      const views = useSavedPrViewsStore()
+      views.setAccount(accountId)
+      if (!await views.load()) return false
+      return views.save({ id: null, name: trimmed, filter: query, sortOrder: views.nextSortOrder })
     },
     async deleteFilter(id: string): Promise<void> {
       try {

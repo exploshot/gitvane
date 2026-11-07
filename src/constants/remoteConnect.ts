@@ -4,7 +4,8 @@ import type { RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, R
 // see NGG-244
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
 export const REMOTE_REPOSITORY_LISTENER_TASK_KEY = 'remote-repository-listener'
-export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 2
+export const REMOTE_RESOURCE_STAGING_CANCEL_REASON = 'requestedByUser' as const
+export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 3
 // see NGG-244
 export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1
 export const REMOTE_CONNECT_LIMITS = {
@@ -278,6 +279,10 @@ export const REMOTE_CONNECT_COPY = {
   payloadTooLarge: 'The connection request is too large to send.',
   registrationFailed: 'Could not prepare this window for a remote connection.',
   connectFailed: 'Could not connect to the remote host.',
+  stagingResources: 'Staging GitVane on the remote host',
+  stagingUntracked: 'Could not follow the remote staging progress.',
+  stagingCancelFailed: 'Could not cancel the remote staging.',
+  stagingJobMissing: 'The remote staging job is unknown, so it cannot be cancelled.',
   catalogEmpty: 'No repositories were found. Enter a repository path below and connect again.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
   // see NGG-273
@@ -315,6 +320,20 @@ export function remoteDirectoryCurrentPathLabel(path: string | null): string {
   return path === null ? 'Not connected yet' : `Directory contents of ${path}`
 }
 
+// see NGG-2210
+export const REMOTE_DAEMON_REBUILD_HINT = import.meta.env.DEV
+  ? 'Rebuild it with `make build-daemon`.'
+  : 'Update GitVane to get a matching one.'
+
+// see NGG-2210
+export const REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY = {
+  generic: `The bundled remote daemon is incompatible with this build of GitVane. ${REMOTE_DAEMON_REBUILD_HINT}`,
+  rejected: (target: string): string =>
+    `The bundled remote daemon for ${target} failed verification and cannot be used. ${REMOTE_DAEMON_REBUILD_HINT}`,
+  protocolMismatch: (target: string, foundProtocol: number, expectedProtocol: number): string =>
+    `The bundled remote daemon for ${target} is from an older build (protocol ${foundProtocol}, expected ${expectedProtocol}). ${REMOTE_DAEMON_REBUILD_HINT}`,
+} as const
+
 export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, string> = {
   invalidIntent: 'The connection details were rejected by the host.',
   inputTooLarge: 'The connection request was too large.',
@@ -331,6 +350,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   artifactUnavailable: import.meta.env.DEV
     ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make build-daemon` to build one for local development."
     : "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host.",
+  artifactIncompatible: REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.generic,
   resourceBundleUnavailable: 'The guest resource bundle is missing, so contained tasks cannot run on this host.',
   resourceBundleFailedVerification: 'The guest resource bundle failed verification. Contained tasks are blocked on this host.',
   preparationFailed: 'Preparing the remote daemon failed.',
@@ -362,19 +382,74 @@ export function remoteConnectFailureMessage(code: string): string {
   return known ?? REMOTE_CONNECT_FAILURE_FALLBACK_COPY(code)
 }
 
+const MILLIS_PER_SECOND = 1000
+type RemoteConnectFailurePhaseKey = NonNullable<RemoteConnectFailure['phase']>
+// see NGG-2227
+export const REMOTE_CONNECT_PHASE_COPY: Record<RemoteConnectFailurePhaseKey, string> = {
+  capability: 'probe',
+  upload: 'staging',
+  preparation: 'bootstrap',
+  launch: 'launch',
+  tunnel: 'tunnel',
+  authentication: 'handshake',
+  catalog: 'catalog',
+  shutdown: 'shutdown',
+}
+export const REMOTE_CONNECT_DURATION_COPY = (milliseconds: number): string =>
+  milliseconds < MILLIS_PER_SECOND
+    ? `${milliseconds} ms`
+    : `${Math.round(milliseconds / MILLIS_PER_SECOND)} s`
+export const REMOTE_CONNECT_DIAGNOSTIC_COPY = {
+  timedOut: (host: string, phase: string): string =>
+    `Connecting to ${host} timed out during the ${phase} phase.`,
+  failedAt: (message: string, host: string, phase: string): string =>
+    `${message} (${host}, ${phase} phase)`,
+  elapsed: (elapsed: string): string => `Elapsed: ${elapsed}.`,
+  failedOn: (message: string, host: string): string => `${message} (${host})`,
+  cleanupPath: (path: string): string => `Leftover staging path: ${path}`,
+  detailSeparator: ' ',
+} as const
+
+export function remoteConnectFailurePrimaryMessage(failure: RemoteConnectFailure): string {
+  if (failure.code === 'protocolVersionMismatch' && failure.serverVersion != null && failure.clientVersion != null) {
+    return REMOTE_CONNECT_VERSION_MISMATCH_COPY(failure.serverVersion, failure.clientVersion)
+  }
+  if (failure.code === 'artifactIncompatible' && failure.artifactTarget != null) {
+    return failure.serverVersion != null && failure.clientVersion != null
+      ? REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.protocolMismatch(failure.artifactTarget, failure.serverVersion, failure.clientVersion)
+      : REMOTE_CONNECT_ARTIFACT_INCOMPATIBLE_COPY.rejected(failure.artifactTarget)
+  }
+  return remoteConnectFailureMessage(failure.code)
+}
+
 export function remoteConnectFailureDetails(failure: RemoteConnectFailure): string {
-  const primary = failure.code === 'protocolVersionMismatch'
-    && failure.serverVersion != null && failure.clientVersion != null
-    ? REMOTE_CONNECT_VERSION_MISMATCH_COPY(failure.serverVersion, failure.clientVersion)
-    : remoteConnectFailureMessage(failure.code)
-  if (failure.cleanupCode === null && failure.stagingPath === null) return primary
+  const message = remoteConnectFailurePrimaryMessage(failure)
+  if (failure.host == null) return message
+  if (failure.phase == null || failure.elapsedMs == null) {
+    return REMOTE_CONNECT_DIAGNOSTIC_COPY.failedOn(message, failure.host)
+  }
+  const phase = REMOTE_CONNECT_PHASE_COPY[failure.phase]
+  return failure.code === 'timedOut'
+    ? REMOTE_CONNECT_DIAGNOSTIC_COPY.timedOut(failure.host, phase)
+    : REMOTE_CONNECT_DIAGNOSTIC_COPY.failedAt(message, failure.host, phase)
+}
+export function remoteConnectFailureElapsedDetail(failure: RemoteConnectFailure): string | null {
+  if (failure.host == null || failure.phase == null || failure.elapsedMs == null) return null
+  return REMOTE_CONNECT_DIAGNOSTIC_COPY.elapsed(REMOTE_CONNECT_DURATION_COPY(failure.elapsedMs))
+}
+export function remoteConnectFailureDetail(failure: RemoteConnectFailure): string | null {
+  const parts = [remoteConnectFailureElapsedDetail(failure), remoteConnectFailureCleanupDetail(failure)]
+    .filter((part): part is string => part !== null)
+  return parts.length === 0 ? null : parts.join(REMOTE_CONNECT_DIAGNOSTIC_COPY.detailSeparator)
+}
+export function remoteConnectFailureCleanupDetail(failure: RemoteConnectFailure): string | null {
+  if (failure.cleanupCode === null && failure.stagingPath === null) return null
   const cleanup = failure.cleanupCode === null
     ? REMOTE_CONNECT_FAILURE_COPY.cleanupFailed
     : `${REMOTE_CONNECT_FAILURE_COPY.cleanupFailed} ${remoteConnectFailureMessage(failure.cleanupCode)}`
-  const path = failure.stagingPath === null
-    ? ''
-    : ` Leftover staging path: ${failure.stagingPath}`
-  return `${primary} ${cleanup}${path}`
+  return failure.stagingPath === null
+    ? cleanup
+    : `${cleanup} ${REMOTE_CONNECT_DIAGNOSTIC_COPY.cleanupPath(failure.stagingPath)}`
 }
 
 export const REMOTE_CONNECT_VERSION_MISMATCH_COPY = (serverVersion: number, clientVersion: number): string =>

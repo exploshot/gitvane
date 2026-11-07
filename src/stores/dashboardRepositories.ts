@@ -140,12 +140,28 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     return state !== undefined && state.repoPath === endpoint ? state : null
   }
 
+  function closedRemoteSnapshot(path: string, state: ReturnType<typeof openState>): DashboardRepositorySnapshot | null {
+    const health = connections.recordFor(connections.endpointForRecent(path))?.health
+    const live = health?.status === 'connected'
+    const availability = recent.repositories.find((entry) => entry.path === path)?.availability
+    if (connections.lostRecordForRecent(path) !== null || !live && availability === 'remoteHostUnreachable') {
+      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
+    }
+    if (!live && availability === 'remoteSessionExpired') {
+      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
+    }
+    const ready = state !== null && state.loadState === 'ready' && state.error === null
+      && state.stagingError === null && state.refreshError === null
+    return live && ready ? null : remoteClosed()
+  }
+
   function snapshotFor(path: string): DashboardRepositorySnapshot {
     const state = openState(path)
     const remote = isRemoteRepository(path)
-    if (remote && (state === null || state.loadState !== 'ready' || state.error !== null
-      || state.stagingError !== null || state.refreshError !== null
-      || connections.recordFor(connections.endpointForRecent(path))?.health.status !== 'connected')) return remoteClosed()
+    if (remote) {
+      const closed = closedRemoteSnapshot(path, state)
+      if (closed !== null) return closed
+    }
     const activeIssue = state?.error ?? state?.stagingError ?? state?.refreshError ?? null
     if (!remote && activeIssue !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(activeIssue.code)) {
       return unavailable(WORKSPACE_COPY.unavailable, activeIssue.message)
@@ -410,7 +426,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (draft === null) {
       if (!isOpaqueRemoteRepositoryUri(path)) { recent.reportInvalidEntry(path); return null }
       const entry = recent.displayRepositories.find((candidate) => candidate.path === path)
-      remoteConnectRequest.value = { path, label: workspace.repositoryTabFor(path)?.label ?? entry?.displayName ?? '' }
+      remoteConnectRequest.value = { path, label: workspace.repositoryTabFor(path)?.label ?? entry?.remote?.label ?? '' }
       return null
     }
     const claim = connections.claimReopenFailure(existing ?? path, draft)

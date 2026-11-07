@@ -5,7 +5,7 @@ use shared_errors::{
     Error, ErrorClass, RemoteProtocolRefusal, Result, canonical_error_code, error_class_for_code,
 };
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 20;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 21;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_CHUNKED_REQUEST_BYTES: usize = 4 * MAX_REQUEST_BYTES;
 pub const MAX_CHUNKED_REQUEST_FRAMING_BYTES: usize = 4 * MIN_FRAME_BYTES;
@@ -38,7 +38,7 @@ fn refusal(reason: RemoteProtocolRefusal) -> Error {
     Error::RemoteProtocol { reason }
 }
 
-fn valid_identifier(value: &str) -> bool {
+pub fn valid_identifier(value: &str) -> bool {
     (MIN_IDENTIFIER_BYTES..=MAX_IDENTIFIER_BYTES).contains(&value.len())
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }

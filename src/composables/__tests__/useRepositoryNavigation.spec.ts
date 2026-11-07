@@ -14,6 +14,7 @@ import { useToastStore } from '@/stores/toasts'
 import type { RepositoryTabViewRecord } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, WorktreeState } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const SLOW_REPO = '/repos/slow'
 const SECOND_REPO = '/repos/second'
@@ -1480,12 +1481,12 @@ describe('child repository tabs', () => {
           [REMOTE_PARENT]: {
             endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
             label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
           },
           [REMOTE_WT_ENDPOINT]: {
             endpoint: REMOTE_WT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
             label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
           },
         },
       })
@@ -1520,7 +1521,7 @@ describe('child repository tabs', () => {
           [REMOTE_PARENT]: {
             endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
             label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
           },
         },
       })
@@ -1564,12 +1565,12 @@ describe('child repository tabs', () => {
           [REMOTE_PARENT]: {
             endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
             label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
           },
           [SUBMODULE_ENDPOINT]: {
             endpoint: SUBMODULE_ENDPOINT, host: 'box', user: 'ada', port: 22, path: SUBMODULE_PATH,
             label: 'sub', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
           },
         },
       })
@@ -1595,7 +1596,7 @@ describe('child repository tabs', () => {
           [REMOTE_PARENT]: {
             endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
             label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
           },
         },
       })

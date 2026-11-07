@@ -1,6 +1,6 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, Error,
-    FlowRejection, HistoryIndexRetry, ProgrammeRejection, RemoteCloneRefusal, TransportCause,
+    FlowRejection, HistoryIndexRetry, MultiplanRejection, RemoteCloneRefusal, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -9,14 +9,14 @@ pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
-const PROGRAMME_REPOSITORY_UNAVAILABLE_CODE: &str = "programme_repository_unavailable";
+const MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE: &str = "multiplan_repository_unavailable";
 const AGENT_ENVIRONMENT_REPOSITORY_UNAVAILABLE_CODE: &str =
     "agent_environment_repository_unavailable";
 
 pub fn is_repository_unavailable_code(code: &str) -> bool {
     code == REPOSITORY_NOT_FOUND_CODE
         || code == REPOSITORY_PATH_UNAVAILABLE_CODE
-        || code == PROGRAMME_REPOSITORY_UNAVAILABLE_CODE
+        || code == MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE
         || code == AGENT_ENVIRONMENT_REPOSITORY_UNAVAILABLE_CODE
 }
 
@@ -177,34 +177,35 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
-    Error::Programme { reason: ProgrammeRejection::NotFound } => "programme_not_found", NotFound,
-    Error::Programme { reason: ProgrammeRejection::DuplicatePr { .. } } => "programme_duplicate_pr", Conflict,
-    Error::Programme { reason: ProgrammeRejection::DuplicateGroup { .. } } => "programme_duplicate_group", Conflict,
-    Error::Programme { reason: ProgrammeRejection::UnknownGroup { .. } } => "programme_unknown_group", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::UnknownEndpoint { .. } } => "programme_unknown_endpoint", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::SelfEdge { .. } } => "programme_self_edge", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::DuplicateDependencyId { .. } } => "programme_duplicate_dependency_id", Conflict,
-    Error::Programme { reason: ProgrammeRejection::CrossRepositoryStack } => "programme_cross_repository_stack", Refused,
-    Error::Programme { reason: ProgrammeRejection::InvalidStackRelation { .. } } => "programme_invalid_stack_relation", Refused,
-    Error::Programme { reason: ProgrammeRejection::UnknownWorkContext { .. } } => "programme_unknown_work_context", NotFound,
-    Error::Programme { reason: ProgrammeRejection::InvalidEstimatedMinutes { .. } } => "programme_invalid_estimated_minutes", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::CriticalPathOverflow } => "programme_critical_path_overflow", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::InvalidDependency } => "programme_invalid_dependency", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::DependencyCycle } => "programme_dependency_cycle", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::PullRequestNotFound } => "programme_pr_not_found", NotFound,
-    Error::Programme { reason: ProgrammeRejection::AmbiguousPullRequestKey } => "programme_pr_key_ambiguous", Conflict,
-    Error::Programme { reason: ProgrammeRejection::QuestionNotFound } => "programme_question_not_found", NotFound,
-    Error::Programme { reason: ProgrammeRejection::StaleQuestionHash } => "programme_stale_question_hash", Conflict,
-    Error::Programme { reason: ProgrammeRejection::InvalidQuestion } => "programme_invalid_question", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::InvalidOption } => "programme_invalid_option", InvalidInput,
-    Error::Programme { reason: ProgrammeRejection::InvalidState } => "programme_invalid_state", Conflict,
-    Error::Programme { reason: ProgrammeRejection::AgentSuggestionsDisabled } => "programme_agent_suggestions_disabled", Refused,
-    Error::Programme { reason: ProgrammeRejection::DuplicateQuestion } => "programme_duplicate_question", Conflict,
-    Error::Programme { reason: ProgrammeRejection::RandomUnavailable } => "programme_random_unavailable", Unavailable,
-    Error::Programme { reason: ProgrammeRejection::InvalidClock } => "programme_invalid_clock", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
+    Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::UnknownGroup { .. } } => "multiplan_unknown_group", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::UnknownEndpoint { .. } } => "multiplan_unknown_endpoint", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::SelfEdge { .. } } => "multiplan_self_edge", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::DuplicateDependencyId { .. } } => "multiplan_duplicate_dependency_id", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::CrossRepositoryStack } => "multiplan_cross_repository_stack", Refused,
+    Error::Multiplan { reason: MultiplanRejection::InvalidStackRelation { .. } } => "multiplan_invalid_stack_relation", Refused,
+    Error::Multiplan { reason: MultiplanRejection::UnknownWorkContext { .. } } => "multiplan_unknown_work_context", NotFound,
+    Error::Multiplan { reason: MultiplanRejection::InvalidEstimatedMinutes { .. } } => "multiplan_invalid_estimated_minutes", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::CriticalPathOverflow } => "multiplan_critical_path_overflow", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::InvalidDependency } => "multiplan_invalid_dependency", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::DependencyCycle } => "multiplan_dependency_cycle", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::PullRequestNotFound } => "multiplan_pr_not_found", NotFound,
+    Error::Multiplan { reason: MultiplanRejection::AmbiguousPullRequestKey } => "multiplan_pr_key_ambiguous", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::QuestionNotFound } => "multiplan_question_not_found", NotFound,
+    Error::Multiplan { reason: MultiplanRejection::StaleQuestionHash } => "multiplan_stale_question_hash", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::InvalidQuestion } => "multiplan_invalid_question", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::InvalidOption } => "multiplan_invalid_option", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::InvalidState } => "multiplan_invalid_state", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::AgentSuggestionsDisabled } => "multiplan_agent_suggestions_disabled", Refused,
+    Error::Multiplan { reason: MultiplanRejection::DuplicateQuestion } => "multiplan_duplicate_question", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::RandomUnavailable } => "multiplan_random_unavailable", Unavailable,
+    Error::Multiplan { reason: MultiplanRejection::InvalidClock } => "multiplan_invalid_clock", InvalidInput,
     Error::ModelProviderLoginUnavailable => "model_provider_login_unavailable", Unavailable,
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
+    Error::OwnedRemoteDataBusy => "owned_remote_data_busy", Busy,
     Error::FileInspectionRefused { .. } => "file_inspection_refused", Refused,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerUnavailable, .. } => "microvm_guest_layer_unavailable", Unavailable,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::MissingGuestImage, .. } => "microvm_guest_image_missing", Unavailable,
@@ -242,6 +243,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable } => "agent_run_account_credential_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => "agent_run_subscription_refresh_failed", Credential,
     Error::AgentRun { reason: AgentRunError::LimitAttemptsExhausted { .. } } => "agent_run_limit_attempts_exhausted", Refused,
+    Error::AgentRun { reason: AgentRunError::PoolBindingCapExceeded { .. } } => "agent_run_pool_binding_cap_exceeded", Refused,
     Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => "agent_run_isolation_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::FilteredWorktreeUnavailable { .. } } => "agent_run_filtered_worktree_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } } => "agent_run_session_unavailable", NotFound,
@@ -330,15 +332,15 @@ define_error_codes! {
     Error::Flow { reason: FlowRejection::ExecutionChanged } => "flow_execution_changed", Conflict,
     Error::Flow { reason: FlowRejection::ExecutionUnavailable } => "flow_execution_unavailable", Unavailable,
     Error::Flow { reason: FlowRejection::AgentRunFailed { .. } } => "flow_agent_run_failed", Unavailable,
-    Error::Programme { reason: ProgrammeRejection::StaleRevision } => "programme_stale_revision", Conflict,
-    Error::Programme { reason: ProgrammeRejection::Stale } => "programme_stale", Conflict,
-    Error::Programme { reason: ProgrammeRejection::QuestionsOpen } => "programme_questions_open", Refused,
-    Error::Programme { reason: ProgrammeRejection::ApprovalRequired } => "programme_approval_required", Refused,
-    Error::Programme { reason: ProgrammeRejection::BuildBlocked } => "programme_build_blocked", Refused,
-    Error::Programme { reason: ProgrammeRejection::AlreadyMerged } => "programme_already_merged", Refused,
-    Error::Programme { reason: ProgrammeRejection::RepositoryUnavailable } => PROGRAMME_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
-    Error::Programme { reason: ProgrammeRejection::BuildUnavailable } => "programme_build_unavailable", Unavailable,
-    Error::Programme { reason: ProgrammeRejection::TimestampUnavailable } => "programme_timestamp_unavailable", Unavailable,
+    Error::Multiplan { reason: MultiplanRejection::StaleRevision } => "multiplan_stale_revision", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::Stale } => "multiplan_stale", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::QuestionsOpen } => "multiplan_questions_open", Refused,
+    Error::Multiplan { reason: MultiplanRejection::ApprovalRequired } => "multiplan_approval_required", Refused,
+    Error::Multiplan { reason: MultiplanRejection::BuildBlocked } => "multiplan_build_blocked", Refused,
+    Error::Multiplan { reason: MultiplanRejection::AlreadyMerged } => "multiplan_already_merged", Refused,
+    Error::Multiplan { reason: MultiplanRejection::RepositoryUnavailable } => MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
+    Error::Multiplan { reason: MultiplanRejection::BuildUnavailable } => "multiplan_build_unavailable", Unavailable,
+    Error::Multiplan { reason: MultiplanRejection::TimestampUnavailable } => "multiplan_timestamp_unavailable", Unavailable,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,
@@ -364,7 +366,7 @@ define_error_codes! {
     Error::Validation { .. } => "validation", InvalidInput,
     Error::PreviewDraftStale => "preview_draft_stale", Conflict,
     Error::PreviewProposalStale => "preview_proposal_stale", Conflict,
-    Error::ProgrammeRevisionStale { .. } => "programme_revision_stale", Conflict,
+    Error::MultiplanRevisionStale { .. } => "multiplan_revision_stale", Conflict,
     Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => "history_index_references_changed", Busy,
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
@@ -418,12 +420,14 @@ define_error_codes! {
     Error::RemoteProtocolVersionMismatch { .. } => "remote_protocol_version_mismatch", Conflict,
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteCleanupLockPoisoned => "remote_cleanup_lock_poisoned", Internal,
+    Error::RemoteReopenGuardPoisoned => "remote_reopen_guard_poisoned", Internal,
     Error::RemoteGrantRevoked => "remote_grant_revoked", Refused,
     Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination } => "remote_clone_invalid_destination", Refused,
     Error::RemoteClone { .. } => "remote_clone", Transport,
     Error::AccountRegistry { .. } => "account_registry", Refused,
     Error::CredentialPublicationPreserved { .. } => "credential_publication_preserved", Conflict,
     Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,
+    Error::RemoteDaemonArtifactIncompatible { .. } => "remote_daemon_artifact_incompatible", Transport,
     Error::Repo { .. } => "repo", Internal,
     Error::CliOutputClosed => "cli_output_closed", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
@@ -497,6 +501,8 @@ define_error_codes! {
     Error::JobNotFound { .. } => "job_not_found", NotFound,
     Error::ProcessStateUnavailable { .. } => "process_state_unavailable", Unavailable,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
+    Error::JobQueueDeadlineExceeded { .. } => "job_queue_deadline_exceeded", Unavailable,
+    Error::JobRunDeadlineExceeded { .. } => "job_run_deadline_exceeded", Unavailable,
     Error::HistoryPinRetirementOverflow { .. } => "history_pin_retirement_overflow", Internal,
     Error::ReviewPrecomputeCapacityBusy { .. } => "review_precompute_capacity_busy", Busy,
     Error::ReviewPrecomputeRuntimeUnavailable => "review_precompute_runtime_unavailable", Internal,

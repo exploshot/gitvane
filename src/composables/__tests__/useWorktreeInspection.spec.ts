@@ -16,6 +16,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const { listDiffFiles, getDiffFile, getDiffFileStats, getWorktreeState } = vi.hoisted(() => ({ listDiffFiles: vi.fn(), getDiffFile: vi.fn(), getDiffFileStats: vi.fn(), getWorktreeState: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile, getDiffFileStats, getWorktreeState } }))
@@ -579,12 +580,12 @@ describe('remote worktree inspection', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
         [CHILD_ENDPOINT]: {
           endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
           label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })

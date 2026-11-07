@@ -143,6 +143,10 @@ mod supported {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::PathBuf;
 
+    const MANAGED_INSTALL_ROOT: &str = "home/.gitvane";
+    const BOOTSTRAP_LOCK_FILE: &str = ".bootstrap.lock";
+    const STALE_LOCK_GARBAGE: &[u8] = b"pid=999999 host=gone \xff\x00 not-an-owner-record";
+
     const EXECUTABLE_MODE: u32 = 0o700;
 
     fn stage_executable(destination: &Path, image: &[u8]) {
@@ -480,6 +484,29 @@ mod supported {
             fs::metadata(fixture.root.join("home/.gitvane/.bootstrap.lock")).unwrap().ino(),
             inode
         );
+    }
+
+    #[test]
+    fn stale_bootstrap_lock_with_garbage_and_no_live_holder_does_not_block_preparation() {
+        let fixture = Fixture::new();
+        let managed = fixture.root.join(MANAGED_INSTALL_ROOT);
+        fs::create_dir(&managed).unwrap();
+        fs::set_permissions(&managed, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = managed.join(BOOTSTRAP_LOCK_FILE);
+        fs::write(&path, STALE_LOCK_GARBAGE).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let inode = fs::metadata(&path).unwrap().ino();
+        let holder = File::open(&path).unwrap();
+        rustix::fs::flock(&holder, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        let refused = fixture.run();
+        assert!(!refused.status.success());
+        assert!(refused.stdout.is_empty());
+        assert!(!Path::new(&fixture.request().runtime_directory()).exists());
+        drop(holder);
+        let receipt = fixture.success();
+        assert!(Path::new(receipt.runtime_directory()).is_dir());
+        assert_eq!(fs::read(&path).unwrap(), STALE_LOCK_GARBAGE);
+        assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     }
 
     #[test]

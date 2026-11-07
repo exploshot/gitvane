@@ -14,7 +14,7 @@ use git_engine::{
 };
 use git2::{Repository, RepositoryInitOptions, Signature};
 use shared_errors::{
-    AgentRunError, Error, FlowRejection, MicroVmSessionId, ProgrammeRejection, Result,
+    AgentRunError, Error, FlowRejection, MicroVmSessionId, MultiplanRejection, Result,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
@@ -22,7 +22,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState,
-    FlowNodeType, FlowPackage, ProgrammeFlowApproval,
+    FlowNodeType, FlowPackage, MultiplanFlowApproval,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewListOutcome, LocalAgentReviewOutcome, LocalAgentReviewReport,
@@ -30,9 +30,10 @@ use shared_types::local_agent_review::{
     StartLocalAgentReviewRequest,
 };
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
-use shared_types::programme::{
-    Programme, ProgrammeCiStatus, ProgrammeGroup, ProgrammePr, ProgrammePrSource,
-    ProgrammePrStatus, ProgrammeRepositoryState, ProgrammeSize, ProgrammeSnapshot,
+use shared_types::multiplan::{
+    Multiplan, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource,
+    MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
+    MultiplanSnapshot,
 };
 use shared_types::{
     DiffSide, LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus,
@@ -64,7 +65,7 @@ use workspace_runtime::local_agent_review::{
     start_local_agent_review,
 };
 use workspace_runtime::local_checks::LocalCheckGuest;
-use workspace_runtime::programme;
+use workspace_runtime::multiplan;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -113,24 +114,26 @@ const FLOW_EXPECTED_FAILED_AUTHORS: usize = 1;
 const FLOW_AUTHOR_ATTEMPT: u32 = 1;
 const FLOW_DEFINITION_VERSION: u32 = 1;
 const FAILED_PLAN_TASK: &str = "- plan-from-a-failed-run";
-const FLOW_AGENT_RUN_FAILED_CODE: &str = "flow_agent_run_failed";
-const PROGRAMME_FLOW_ID: &str = "approved-with-supplied-plan";
-const PROGRAMME_ID: &str = "programme-author-round-trip";
-const PROGRAMME_PR_ID: &str = "approved-pr";
-const PROGRAMME_GROUP_ID: &str = "approved-group";
-const PROGRAMME_REPOSITORY_ID: &str = "11111111111111111111111111111111";
-const PROGRAMME_INITIAL_HASH: &str =
+const AGENT_RUN_FAILED_CODE: &str = "agent_run_failed";
+const FLOW_FAILURE_TAG: &str = "runnerExitCode";
+const FLOW_FAILURE_STEP: &str = "guestExit";
+const MULTIPLAN_FLOW_ID: &str = "approved-with-supplied-plan";
+const MULTIPLAN_ID: &str = "multiplan-author-round-trip";
+const MULTIPLAN_PR_ID: &str = "approved-pr";
+const MULTIPLAN_GROUP_ID: &str = "approved-group";
+const MULTIPLAN_REPOSITORY_ID: &str = "11111111111111111111111111111111";
+const MULTIPLAN_INITIAL_HASH: &str =
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const PROGRAMME_PLAN_TASK_COUNT: usize = 1;
-const PROGRAMME_RECOVERY_TARGET: &str = "refs/heads/main";
-const PROGRAMME_RECOVERY_ACTIVE: &str = "refs/heads/recovery-active";
-const PROGRAMME_RECOVERY_NODE_FLOOR: usize = 8;
-const PROGRAMME_DELIVERY_EVENT_FLOOR: usize = 3;
-const PROGRAMME_RECOVERY_TARGET_MESSAGE: &str = "Advance programme recovery target";
-const PROGRAMME_SUCCESSIVE_FLOW_ID: &str = "approved-successive-authors";
-const PROGRAMME_SECOND_AUTHOR: &str = "refine";
-const PROGRAMME_AUTHOR_NODE_COUNT: usize = 2;
-const PROGRAMME_AUTHOR_COMPLETED: &str = "completed";
+const MULTIPLAN_PLAN_TASK_COUNT: usize = 1;
+const MULTIPLAN_RECOVERY_TARGET: &str = "refs/heads/main";
+const MULTIPLAN_RECOVERY_ACTIVE: &str = "refs/heads/recovery-active";
+const MULTIPLAN_RECOVERY_NODE_FLOOR: usize = 8;
+const MULTIPLAN_DELIVERY_EVENT_FLOOR: usize = 3;
+const MULTIPLAN_RECOVERY_TARGET_MESSAGE: &str = "Advance multiplan recovery target";
+const MULTIPLAN_SUCCESSIVE_FLOW_ID: &str = "approved-successive-authors";
+const MULTIPLAN_SECOND_AUTHOR: &str = "refine";
+const MULTIPLAN_AUTHOR_NODE_COUNT: usize = 2;
+const MULTIPLAN_AUTHOR_COMPLETED: &str = "completed";
 
 async fn flow_run_diagnostics(store: &store::SqlStore, repository_path: &str) -> String {
     let repository_id = match git_engine::repository_identity(repository_path) {
@@ -180,18 +183,25 @@ async fn assert_waiting_review(review: &FlowExecution, store: &store::SqlStore) 
 }
 
 fn assert_agent_run_failed(error: &Error, run: &AgentRun) {
-    assert_eq!(error.code(), FLOW_AGENT_RUN_FAILED_CODE);
+    assert_eq!(error.code(), AGENT_RUN_FAILED_CODE);
     assert_eq!(run.failure, Some(RunFailure::RunnerExitCode { code: FLOW_FAILURE_CODE }));
-    let expected_failure =
-        format!("runnerExitCode: {FLOW_FAILURE_CODE}; failedStep=worktreeCleanup");
+    let expected =
+        format!("{FLOW_FAILURE_TAG}: {FLOW_FAILURE_CODE}; failedStep={FLOW_FAILURE_STEP}");
     match error {
-        Error::Flow { reason: FlowRejection::AgentRunFailed { run_id, failure } } => {
+        Error::AgentRun { reason: AgentRunError::RunFailed { run_id, failure } } => {
             assert_eq!(run_id, &run.run_id.to_hex());
-            assert_eq!(failure, &expected_failure);
+            assert_eq!(failure, &expected);
         }
         other => panic!("expected a failed agent run, got {other:?}"),
     }
-    assert!(error.to_string().contains(&expected_failure));
+    assert_eq!(
+        shared_types::ipc_refusal::refusal(error),
+        Some(shared_types::ipc_refusal::IpcRefusal::AgentRun {
+            reason: shared_types::ipc_refusal::IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
+    assert!(error.to_string().contains(&expected));
 }
 
 struct UncancelledFlowProgress;
@@ -1352,7 +1362,7 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             brief: INSTRUCTIONS.to_owned(),
             target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
             plan: (phase != FlowNodeType::AgentsPlan).then(|| vec![INSTRUCTIONS.to_owned()]),
-            programme_approval: None,
+            multiplan_approval: None,
         };
         let id = definition.id.clone();
         #[cfg(unix)]
@@ -1594,7 +1604,7 @@ async fn stopping_flow_removes_its_completed_author_worktree_inner() {
             brief: "Stop and clean the authored worktree".to_owned(),
             target_branch: "refs/heads/main".to_owned(),
             plan: Some(vec!["author task".to_owned()]),
-            programme_approval: None,
+            multiplan_approval: None,
         },
         FEEDBACK_TIME,
     )
@@ -1650,22 +1660,22 @@ fn live_flow_retries_review_feedback_before_approved_delivery_and_cleanup() {
 }
 
 #[test]
-fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication() {
+fn live_multiplan_flow_uses_supplied_plan_and_binds_standalone_publication() {
     run_live_flow_test(
-        live_programme_flow_uses_supplied_plan_and_binds_standalone_publication_inner,
+        live_multiplan_flow_uses_supplied_plan_and_binds_standalone_publication_inner,
     );
 }
 
-async fn prepare_programme_package(
+async fn prepare_multiplan_package(
     store: &store::SqlStore,
     repository_path: &str,
     target_branch: &str,
     provider: bool,
 ) -> (FlowPackage, String) {
-    let repository = Repository::open(repository_path).expect("programme repository");
+    let repository = Repository::open(repository_path).expect("multiplan repository");
     store
         .upsert_repository(store::RepositoryRecord {
-            id: store::RecordId::parse(PROGRAMME_REPOSITORY_ID).expect("repository ID"),
+            id: store::RecordId::parse(MULTIPLAN_REPOSITORY_ID).expect("repository ID"),
             canonical_git_dir: store::LocalDirectoryPath::parse(
                 repository
                     .path()
@@ -1680,45 +1690,46 @@ async fn prepare_programme_package(
             pinned_rank: None,
         })
         .await
-        .expect("programme repository record");
-    let mut snapshot = ProgrammeSnapshot {
-        programme: Programme {
-            id: PROGRAMME_ID.to_owned(),
+        .expect("multiplan repository record");
+    let mut snapshot = MultiplanSnapshot {
+        multiplan: Multiplan {
+            id: MULTIPLAN_ID.to_owned(),
             title: TITLE.to_owned(),
             revision: 1,
-            content_hash: PROGRAMME_INITIAL_HASH.to_owned(),
-            repository_ids: vec![PROGRAMME_REPOSITORY_ID.to_owned()],
+            content_hash: MULTIPLAN_INITIAL_HASH.to_owned(),
+            repository_ids: vec![MULTIPLAN_REPOSITORY_ID.to_owned()],
             agent_questions_enabled: false,
             created_at_ms: FEEDBACK_TIME,
             updated_at_ms: FEEDBACK_TIME,
         },
-        groups: vec![ProgrammeGroup {
-            id: PROGRAMME_GROUP_ID.to_owned(),
-            programme_id: PROGRAMME_ID.to_owned(),
+        groups: vec![MultiplanGroup {
+            id: MULTIPLAN_GROUP_ID.to_owned(),
+            multiplan_id: MULTIPLAN_ID.to_owned(),
             label: TITLE.to_owned(),
             order: 0,
         }],
-        prs: vec![ProgrammePr {
-            id: PROGRAMME_PR_ID.to_owned(),
-            programme_id: PROGRAMME_ID.to_owned(),
-            key: PROGRAMME_PR_ID.to_owned(),
+        prs: vec![MultiplanPr {
+            id: MULTIPLAN_PR_ID.to_owned(),
+            multiplan_id: MULTIPLAN_ID.to_owned(),
+            key: MULTIPLAN_PR_ID.to_owned(),
             source: if provider {
                 recovery_provider_source(store, repository_path).await
             } else {
-                ProgrammePrSource::Local { branch_ref: target_branch.to_owned() }
+                MultiplanPrSource::Local { branch_ref: target_branch.to_owned() }
             },
-            repository_id: PROGRAMME_REPOSITORY_ID.to_owned(),
-            repository_state: ProgrammeRepositoryState::Available,
-            group_id: PROGRAMME_GROUP_ID.to_owned(),
+            repository_id: MULTIPLAN_REPOSITORY_ID.to_owned(),
+            repository: MultiplanRepository::unresolved(MULTIPLAN_REPOSITORY_ID),
+            repository_state: MultiplanRepositoryState::Available,
+            group_id: MULTIPLAN_GROUP_ID.to_owned(),
             title: TITLE.to_owned(),
             stack_id: None,
             stack_position: None,
-            status: ProgrammePrStatus::NotStarted,
-            ci: ProgrammeCiStatus::Unknown,
-            content_hash: PROGRAMME_INITIAL_HASH.to_owned(),
+            status: MultiplanPrStatus::NotStarted,
+            ci: MultiplanCiStatus::Unknown,
+            content_hash: MULTIPLAN_INITIAL_HASH.to_owned(),
             steps: Vec::new(),
             verify_checks: Vec::new(),
-            size: ProgrammeSize::S,
+            size: MultiplanSize::S,
             estimated_minutes: None,
             updated_at_ms: FEEDBACK_TIME,
         }],
@@ -1729,30 +1740,30 @@ async fn prepare_programme_package(
         read_marks: Vec::new(),
         build_window: None,
     };
-    store::refresh_programme_content_hashes(&mut snapshot).expect("programme hashes");
+    store::refresh_multiplan_content_hashes(&mut snapshot).expect("multiplan hashes");
     let hash = snapshot
         .prs
         .iter()
-        .find(|pr| pr.id == PROGRAMME_PR_ID)
+        .find(|pr| pr.id == MULTIPLAN_PR_ID)
         .expect("approved PR")
         .content_hash
         .clone();
-    let revision = snapshot.programme.revision;
-    store::save_programme_at_revision(store, snapshot, None).expect("seed programme");
-    programme::approve(store, PROGRAMME_ID, PROGRAMME_PR_ID, revision, &hash)
-        .expect("approve programme PR");
-    let gate = ProgrammeFlowApproval {
-        programme_id: PROGRAMME_ID.to_owned(),
-        pr_id: PROGRAMME_PR_ID.to_owned(),
+    let revision = snapshot.multiplan.revision;
+    store::save_multiplan_at_revision(store, snapshot, None).expect("seed multiplan");
+    multiplan::approve(store, MULTIPLAN_ID, MULTIPLAN_PR_ID, revision, &hash)
+        .expect("approve multiplan PR");
+    let gate = MultiplanFlowApproval {
+        multiplan_id: MULTIPLAN_ID.to_owned(),
+        pr_id: MULTIPLAN_PR_ID.to_owned(),
         approved_content_hash: hash,
     };
-    let package = programme::ready_build_package(store, &gate, repository_path.to_owned())
+    let package = multiplan::ready_build_package(store, &gate, repository_path.to_owned())
         .await
         .expect("approved package");
     let mut definition = built_in_definition();
-    definition.id = PROGRAMME_FLOW_ID.to_owned();
+    definition.id = MULTIPLAN_FLOW_ID.to_owned();
     let original_node_count = definition.nodes.len();
-    assert!(original_node_count > PROGRAMME_PLAN_TASK_COUNT);
+    assert!(original_node_count > MULTIPLAN_PLAN_TASK_COUNT);
     let node_id = |kind| {
         definition.nodes.iter().find(|node| node.kind == kind).expect("flow node").id.clone()
     };
@@ -1766,25 +1777,25 @@ async fn prepare_programme_package(
         outcome: "received".to_owned(),
         to: implement.clone(),
     });
-    assert_eq!(definition.nodes.len(), original_node_count - PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(definition.nodes.len(), original_node_count - MULTIPLAN_PLAN_TASK_COUNT);
     assert!(definition.nodes.iter().all(|node| node.kind != FlowNodeType::AgentsPlan));
     store.create_flow(definition).await.expect("configured flow");
     store
-        .save_flow_version(PROGRAMME_FLOW_ID.to_owned(), flows::validate)
+        .save_flow_version(MULTIPLAN_FLOW_ID.to_owned(), flows::validate)
         .await
         .expect("publish configured flow");
     (package, implement)
 }
 
-async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication_inner() {
+async fn live_multiplan_flow_uses_supplied_plan_and_binds_standalone_publication_inner() {
     let RoundTrip { repository_path, store, services, _scratch, .. } = reviewed_round_trip().await;
-    let repository = Repository::open(&repository_path).expect("programme repository");
+    let repository = Repository::open(&repository_path).expect("multiplan repository");
     let target_branch =
-        repository.head().expect("programme HEAD").name().expect("target branch").to_owned();
+        repository.head().expect("multiplan HEAD").name().expect("target branch").to_owned();
     let (package, implement) =
-        prepare_programme_package(&store, &repository_path, &target_branch, false).await;
-    let supplied_plan = package.plan.clone().expect("supplied programme plan");
-    assert_eq!(supplied_plan.len(), PROGRAMME_PLAN_TASK_COUNT);
+        prepare_multiplan_package(&store, &repository_path, &target_branch, false).await;
+    let supplied_plan = package.plan.clone().expect("supplied multiplan plan");
+    assert_eq!(supplied_plan.len(), MULTIPLAN_PLAN_TASK_COUNT);
     let services = Arc::new(services.with_runner_for_test(Arc::new(FlowAuthorRunner {
         active: Arc::new(AtomicUsize::new(0)),
         peak: Arc::new(AtomicUsize::new(0)),
@@ -1796,28 +1807,28 @@ async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication
     let service = FlowService::new(Arc::clone(&store), live);
     let execution = tokio::time::timeout(
         FLOW_DEADLINE,
-        service.start(PROGRAMME_FLOW_ID.to_owned(), FLOW_DEFINITION_VERSION, package),
+        service.start(MULTIPLAN_FLOW_ID.to_owned(), FLOW_DEFINITION_VERSION, package),
     )
     .await
     .expect("configured flow deadline")
-    .expect("configured programme flow");
+    .expect("configured multiplan flow");
     assert_waiting_review(&execution, &store).await;
     assert_eq!(execution.plan, supplied_plan);
     let authored =
         execution.nodes.iter().find(|node| node.node_id == implement).expect("author node");
-    assert_eq!(authored.agent_run_ids.len(), PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(authored.agent_run_ids.len(), MULTIPLAN_PLAN_TASK_COUNT);
     assert_eq!(authored.local_pull_request_ids.len(), authored.agent_run_ids.len());
-    let canonical_id = programme::programme_build_local_pr_id(&execution).expect("bound ID");
+    let canonical_id = multiplan::multiplan_build_local_pr_id(&execution).expect("bound ID");
     assert_eq!(authored.local_pull_request_ids[0], canonical_id);
     let run_id =
-        AgentRunId::try_from(authored.agent_run_ids[0].clone()).expect("programme author run ID");
-    let record = store.get_agent_run(run_id).await.expect("programme author record");
+        AgentRunId::try_from(authored.agent_run_ids[0].clone()).expect("multiplan author run ID");
+    let record = store.get_agent_run(run_id).await.expect("multiplan author record");
     assert_eq!(record.run.kind, RunKind::Author);
     assert_eq!(record.run.state, RunState::Completed);
     let AuthorArtifact::New { id, .. } =
         services.get_author_artifact(run_id).await.expect("standalone author artifact")
     else {
-        panic!("new programme author artifact");
+        panic!("new multiplan author artifact");
     };
     assert_eq!(id, canonical_id);
     let AuthorPublishOutcome::Published { record: published } =
@@ -1825,7 +1836,7 @@ async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication
             .await
             .expect("standalone publication")
     else {
-        panic!("programme author publication");
+        panic!("multiplan author publication");
     };
     assert_eq!(published.id.as_str(), canonical_id);
     let alternate_id = LocalPullRequestId::parse(&format!("local-{run_id}"))
@@ -1835,41 +1846,41 @@ async fn live_programme_flow_uses_supplied_plan_and_binds_standalone_publication
         OpenLocalPullRequestOutcome::Missing
     ));
     assert!(
-        programme::merge_guard(&store, &repository_path, &canonical_id, &target_branch)
+        multiplan::merge_guard(&store, &repository_path, &canonical_id, &target_branch)
             .await
             .expect("current approval")
             .is_some()
     );
     let mut snapshot =
-        store::load_programme(&store, PROGRAMME_ID).expect("load programme").expect("programme");
-    assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
-    let revision = snapshot.programme.revision;
+        store::load_multiplan(&store, MULTIPLAN_ID).expect("load multiplan").expect("multiplan");
+    assert_eq!(snapshot.prs.len(), MULTIPLAN_PLAN_TASK_COUNT);
+    let revision = snapshot.multiplan.revision;
     snapshot.prs[0].title = INSTRUCTIONS.to_owned();
-    snapshot.programme.revision += 1;
-    store::refresh_programme_content_hashes(&mut snapshot).expect("changed programme hashes");
-    store::save_programme_at_revision(&store, snapshot, revision)
-        .expect("stale programme approval");
+    snapshot.multiplan.revision += 1;
+    store::refresh_multiplan_content_hashes(&mut snapshot).expect("changed multiplan hashes");
+    store::save_multiplan_at_revision(&store, snapshot, revision)
+        .expect("stale multiplan approval");
     assert!(matches!(
-        programme::merge_guard(&store, &repository_path, &canonical_id, &target_branch).await,
-        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+        multiplan::merge_guard(&store, &repository_path, &canonical_id, &target_branch).await,
+        Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
     ));
     assert!(matches!(
-        programme::merge_guard(&store, &repository_path, alternate_id.as_str(), &target_branch)
+        multiplan::merge_guard(&store, &repository_path, alternate_id.as_str(), &target_branch)
             .await,
-        Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+        Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
     ));
 }
 
-async fn successive_programme_definition(
+async fn successive_multiplan_definition(
     store: &store::SqlStore,
     implement: &str,
 ) -> FlowDefinition {
     let mut definition = store
-        .get_flow(PROGRAMME_FLOW_ID.to_owned())
+        .get_flow(MULTIPLAN_FLOW_ID.to_owned())
         .await
-        .expect("configured programme flow")
+        .expect("configured multiplan flow")
         .draft;
-    assert!(definition.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+    assert!(definition.nodes.len() >= MULTIPLAN_RECOVERY_NODE_FLOOR);
     assert!(definition.edges.len() >= definition.nodes.len());
     let mut second = definition
         .nodes
@@ -1877,7 +1888,7 @@ async fn successive_programme_definition(
         .find(|node| node.id == implement)
         .expect("first author definition")
         .clone();
-    second.id = PROGRAMME_SECOND_AUTHOR.to_owned();
+    second.id = MULTIPLAN_SECOND_AUTHOR.to_owned();
     let first_edges =
         definition.edges.iter().filter(|edge| edge.from == implement).cloned().collect::<Vec<_>>();
     assert_eq!(first_edges.len(), flows::outcomes(FlowNodeType::AgentsRun).len());
@@ -1888,14 +1899,14 @@ async fn successive_programme_definition(
     definition
         .edges
         .iter_mut()
-        .find(|edge| edge.from == implement && edge.outcome == PROGRAMME_AUTHOR_COMPLETED)
+        .find(|edge| edge.from == implement && edge.outcome == MULTIPLAN_AUTHOR_COMPLETED)
         .expect("first author completion")
         .to = second.id.clone();
     definition.nodes.push(second);
-    definition.id = PROGRAMME_SUCCESSIVE_FLOW_ID.to_owned();
+    definition.id = MULTIPLAN_SUCCESSIVE_FLOW_ID.to_owned();
     assert_eq!(
         definition.nodes.iter().filter(|node| node.kind == FlowNodeType::AgentsRun).count(),
-        PROGRAMME_AUTHOR_NODE_COUNT
+        MULTIPLAN_AUTHOR_NODE_COUNT
     );
     store.create_flow(definition.clone()).await.expect("successive author flow");
     store
@@ -1906,24 +1917,24 @@ async fn successive_programme_definition(
 }
 
 #[test]
-fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_changes() {
+fn live_multiplan_successive_authors_revise_one_artifact_and_deliver_both_changes() {
     run_live_flow_test(|| async {
         let RoundTrip { repository_path, store, services, _scratch, .. } =
             reviewed_round_trip().await;
-        let repository = Repository::open(&repository_path).expect("programme repository");
+        let repository = Repository::open(&repository_path).expect("multiplan repository");
         let base = repository.head().expect("HEAD").target().expect("base commit");
         repository
-            .reference(PROGRAMME_RECOVERY_TARGET, base, true, TITLE)
+            .reference(MULTIPLAN_RECOVERY_TARGET, base, true, TITLE)
             .expect("delivery branch");
-        repository.reference(PROGRAMME_RECOVERY_ACTIVE, base, true, TITLE).expect("active branch");
-        repository.set_head(PROGRAMME_RECOVERY_ACTIVE).expect("active HEAD");
+        repository.reference(MULTIPLAN_RECOVERY_ACTIVE, base, true, TITLE).expect("active branch");
+        repository.set_head(MULTIPLAN_RECOVERY_ACTIVE).expect("active HEAD");
         let mut config = repository.config().expect("Git configuration");
         config.set_str("user.name", "Fixture").expect("merge author");
         config.set_str("user.email", "fixture@example.test").expect("merge email");
         let (package, implement) =
-            prepare_programme_package(&store, &repository_path, PROGRAMME_RECOVERY_TARGET, false)
+            prepare_multiplan_package(&store, &repository_path, MULTIPLAN_RECOVERY_TARGET, false)
                 .await;
-        let definition = successive_programme_definition(&store, &implement).await;
+        let definition = successive_multiplan_definition(&store, &implement).await;
         let services = Arc::new(services.with_runner_for_test(Arc::new(FlowAuthorRunner {
             active: Arc::new(AtomicUsize::new(0)),
             peak: Arc::new(AtomicUsize::new(0)),
@@ -1957,7 +1968,7 @@ fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_change
         .expect("successive authors deadline")
         .expect("successive author execution");
         assert_waiting_review(&review, &store).await;
-        assert!(review.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+        assert!(review.nodes.len() >= MULTIPLAN_RECOVERY_NODE_FLOOR);
         let authors =
             review
                 .nodes
@@ -1968,14 +1979,14 @@ fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_change
                     })
                 })
                 .collect::<Vec<_>>();
-        assert_eq!(authors.len(), PROGRAMME_AUTHOR_NODE_COUNT);
+        assert_eq!(authors.len(), MULTIPLAN_AUTHOR_NODE_COUNT);
         let canonical_id =
-            programme::programme_build_local_pr_id(&review).expect("bound artifact ID");
+            multiplan::multiplan_build_local_pr_id(&review).expect("bound artifact ID");
         let mut runs = Vec::new();
         for author in &authors {
             assert_eq!(author.state, FlowNodeState::Completed);
             assert_eq!(author.attempts, FLOW_AUTHOR_ATTEMPT);
-            assert_eq!(author.agent_run_ids.len(), PROGRAMME_PLAN_TASK_COUNT);
+            assert_eq!(author.agent_run_ids.len(), MULTIPLAN_PLAN_TASK_COUNT);
             assert_eq!(author.local_pull_request_ids.len(), author.agent_run_ids.len());
             assert_eq!(author.local_pull_request_ids[0], canonical_id);
             let id = AgentRunId::try_from(author.agent_run_ids[0].clone()).expect("author run ID");
@@ -1983,7 +1994,7 @@ fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_change
             assert_eq!(run.state, RunState::Completed);
             runs.push(run);
         }
-        assert_eq!(runs.len(), PROGRAMME_AUTHOR_NODE_COUNT);
+        assert_eq!(runs.len(), MULTIPLAN_AUTHOR_NODE_COUNT);
         assert_ne!(runs[0].run_id, runs[1].run_id);
         let AuthorArtifact::New { head_oid: first_head, id: first_id, .. } =
             services.get_author_artifact(runs[0].run_id).await.expect("first author artifact")
@@ -2023,7 +2034,7 @@ fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_change
             .expect("second commit");
         assert_eq!(head.parent_id(0).expect("revision parent").to_string(), first_head);
         assert_eq!(
-            git_engine::resolve_revision(&repository_path, PROGRAMME_RECOVERY_TARGET)
+            git_engine::resolve_revision(&repository_path, MULTIPLAN_RECOVERY_TARGET)
                 .expect("unmerged target"),
             base.to_string()
         );
@@ -2050,7 +2061,7 @@ fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_change
         };
         assert_eq!(merged.state, LocalPullRequestState::Merged);
         let target = repository
-            .find_reference(PROGRAMME_RECOVERY_TARGET)
+            .find_reference(MULTIPLAN_RECOVERY_TARGET)
             .expect("delivered target")
             .peel_to_tree()
             .expect("delivered tree");
@@ -2068,11 +2079,11 @@ fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_change
             );
             assert!(!Path::new(run.worktree_path.as_deref().expect("author worktree")).exists());
         }
-        let snapshot = store::load_programme(&store, PROGRAMME_ID)
-            .expect("programme")
-            .expect("saved programme");
-        assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
-        assert_eq!(snapshot.prs[0].status, ProgrammePrStatus::Merged);
+        let snapshot = store::load_multiplan(&store, MULTIPLAN_ID)
+            .expect("multiplan")
+            .expect("saved multiplan");
+        assert_eq!(snapshot.prs.len(), MULTIPLAN_PLAN_TASK_COUNT);
+        assert_eq!(snapshot.prs[0].status, MultiplanPrStatus::Merged);
         assert_eq!(
             store.get_flow_execution(completed.id.clone()).await.expect("persisted execution"),
             completed
@@ -2080,18 +2091,18 @@ fn live_programme_successive_authors_revise_one_artifact_and_deliver_both_change
     });
 }
 
-async fn refuse_inherited_programme_artifact(foreign: bool) {
+async fn refuse_inherited_multiplan_artifact(foreign: bool) {
     let RoundTrip { repository_path, store, services, revised, author_run_ids, _scratch, .. } =
         reviewed_round_trip().await;
-    let repository = Repository::open(&repository_path).expect("programme repository");
+    let repository = Repository::open(&repository_path).expect("multiplan repository");
     let target = repository.head().expect("HEAD").name().expect("target branch").to_owned();
     let (package, implement) =
-        prepare_programme_package(&store, &repository_path, &target, false).await;
-    let definition = successive_programme_definition(&store, &implement).await;
+        prepare_multiplan_package(&store, &repository_path, &target, false).await;
+    let definition = successive_multiplan_definition(&store, &implement).await;
     let second = definition
         .nodes
         .iter()
-        .find(|node| node.id == PROGRAMME_SECOND_AUTHOR)
+        .find(|node| node.id == MULTIPLAN_SECOND_AUTHOR)
         .expect("second author")
         .clone();
     let mut execution = flow_execution::start(
@@ -2102,7 +2113,7 @@ async fn refuse_inherited_programme_artifact(foreign: bool) {
         FEEDBACK_TIME,
     )
     .expect("successive author execution");
-    let id = programme::programme_build_local_pr_id(&execution).expect("bound ID");
+    let id = multiplan::multiplan_build_local_pr_id(&execution).expect("bound ID");
     let expected = if foreign { revised.id.as_str().to_owned() } else { id.clone() };
     assert_ne!(revised.id.as_str(), id);
     assert!(author_run_ids.len() >= ROUND_TRIP_AUTHOR_RUN_COUNT);
@@ -2144,7 +2155,7 @@ async fn refuse_inherited_programme_artifact(foreign: bool) {
     .err()
     .expect("refused inherited artifact");
     if foreign {
-        assert!(matches!(error, Error::Programme { reason: ProgrammeRejection::ApprovalRequired }));
+        assert!(matches!(error, Error::Multiplan { reason: MultiplanRejection::ApprovalRequired }));
     } else {
         assert!(matches!(error, Error::Flow { reason: FlowRejection::ExecutionUnavailable }));
     }
@@ -2165,16 +2176,16 @@ async fn refuse_inherited_programme_artifact(foreign: bool) {
 }
 
 #[test]
-fn live_programme_author_refuses_foreign_artifacts_from_another_node() {
-    run_live_flow_test(|| refuse_inherited_programme_artifact(true));
+fn live_multiplan_author_refuses_foreign_artifacts_from_another_node() {
+    run_live_flow_test(|| refuse_inherited_multiplan_artifact(true));
 }
 
 #[test]
-fn live_programme_author_refuses_missing_artifacts_from_another_node() {
-    run_live_flow_test(|| refuse_inherited_programme_artifact(false));
+fn live_multiplan_author_refuses_missing_artifacts_from_another_node() {
+    run_live_flow_test(|| refuse_inherited_multiplan_artifact(false));
 }
 
-async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> ProgrammePrSource {
+async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> MultiplanPrSource {
     let account = store::RecordId::generate().expect("provider account ID");
     store
         .upsert_provider_account(store::ProviderAccountRecord {
@@ -2198,7 +2209,7 @@ async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> Progra
         full_path: "fixture/recovery".to_owned(),
     };
     let repository = store
-        .find_repository(store::RecordId::parse(PROGRAMME_REPOSITORY_ID).expect("repository ID"))
+        .find_repository(store::RecordId::parse(MULTIPLAN_REPOSITORY_ID).expect("repository ID"))
         .await
         .expect("repository lookup")
         .expect("repository record");
@@ -2207,7 +2218,7 @@ async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> Progra
         .await
         .expect("provider link");
     let head =
-        git_engine::resolve_revision(path, PROGRAMME_RECOVERY_TARGET).expect("provider head");
+        git_engine::resolve_revision(path, MULTIPLAN_RECOVERY_TARGET).expect("provider head");
     store
         .upsert_pull_request(store::PullRequestRecord {
             id: store::RecordId::generate().expect("provider PR ID"),
@@ -2231,8 +2242,8 @@ async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> Progra
         })
         .await
         .expect("provider PR");
-    ProgrammePrSource::Provider {
-        identity: shared_types::programme::ProviderPrIdentity {
+    MultiplanPrSource::Provider {
+        identity: shared_types::multiplan::ProviderPrIdentity {
             provider_account_id: account.as_str().to_owned(),
             repository_remote_id: "recovery-repository".to_owned(),
             remote_pull_request_id: "recovery-pr".to_owned(),
@@ -2241,13 +2252,13 @@ async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> Progra
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ProgrammeInterruption {
+enum MultiplanInterruption {
     AfterMerge,
     BeforeCleanup,
     AfterCleanup,
 }
 
-impl ProgrammeInterruption {
+impl MultiplanInterruption {
     fn node_kind(self) -> FlowNodeType {
         match self {
             Self::AfterMerge => FlowNodeType::DeliveryIntegrate,
@@ -2256,13 +2267,13 @@ impl ProgrammeInterruption {
     }
 }
 
-struct InterruptedProgrammeRunner {
+struct InterruptedMultiplanRunner {
     live: Arc<LiveFlowRunner>,
-    point: ProgrammeInterruption,
+    point: MultiplanInterruption,
     reached: Notify,
 }
 
-impl FlowNodeRunner for InterruptedProgrammeRunner {
+impl FlowNodeRunner for InterruptedMultiplanRunner {
     fn admit_repository(&self, path: &str) -> Result<()> {
         self.live.admit_repository(path)
     }
@@ -2275,14 +2286,14 @@ impl FlowNodeRunner for InterruptedProgrammeRunner {
     ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
             if node.kind == FlowNodeType::DeliveryCleanup
-                && self.point == ProgrammeInterruption::BeforeCleanup
+                && self.point == MultiplanInterruption::BeforeCleanup
             {
                 self.reached.notify_one();
                 std::future::pending::<()>().await;
             }
             let result = self.live.execute(node, execution, progress).await?;
             if node.kind == FlowNodeType::DeliveryCleanup
-                && self.point == ProgrammeInterruption::AfterCleanup
+                && self.point == MultiplanInterruption::AfterCleanup
             {
                 self.reached.notify_one();
                 std::future::pending::<()>().await;
@@ -2298,7 +2309,7 @@ impl FlowNodeRunner for InterruptedProgrammeRunner {
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
             self.live.integrate(execution, progress).await?;
-            if self.point == ProgrammeInterruption::AfterMerge {
+            if self.point == MultiplanInterruption::AfterMerge {
                 self.reached.notify_one();
                 std::future::pending::<()>().await;
             }
@@ -2307,7 +2318,7 @@ impl FlowNodeRunner for InterruptedProgrammeRunner {
     }
 }
 
-struct InterruptedProgramme {
+struct InterruptedMultiplan {
     _scratch: tempfile::TempDir,
     repository_path: String,
     store: Arc<store::SqlStore>,
@@ -2320,24 +2331,24 @@ struct InterruptedProgramme {
     author_path: String,
 }
 
-async fn interrupted_programme(
-    point: ProgrammeInterruption,
+async fn interrupted_multiplan(
+    point: MultiplanInterruption,
     provider: bool,
-) -> InterruptedProgramme {
+) -> InterruptedMultiplan {
     let RoundTrip { repository_path, store, services, revised, _scratch, .. } =
         reviewed_round_trip().await;
     {
         let repository = Repository::open(&repository_path).expect("recovery repository");
         let base = repository.head().expect("HEAD").target().expect("HEAD OID");
-        repository.reference(PROGRAMME_RECOVERY_ACTIVE, base, true, TITLE).expect("active branch");
-        repository.set_head(PROGRAMME_RECOVERY_ACTIVE).expect("active HEAD");
-        repository.reference(PROGRAMME_RECOVERY_TARGET, base, true, TITLE).expect("merge branch");
+        repository.reference(MULTIPLAN_RECOVERY_ACTIVE, base, true, TITLE).expect("active branch");
+        repository.set_head(MULTIPLAN_RECOVERY_ACTIVE).expect("active HEAD");
+        repository.reference(MULTIPLAN_RECOVERY_TARGET, base, true, TITLE).expect("merge branch");
         let mut config = repository.config().expect("Git configuration");
         config.set_str("user.name", "Recovery fixture").expect("merge author");
         config.set_str("user.email", "recovery@example.test").expect("merge email");
     }
     let (package, implement) =
-        prepare_programme_package(&store, &repository_path, PROGRAMME_RECOVERY_TARGET, provider)
+        prepare_multiplan_package(&store, &repository_path, MULTIPLAN_RECOVERY_TARGET, provider)
             .await;
     let services = Arc::new(services.with_runner_for_test(Arc::new(FlowAuthorRunner {
         active: Arc::new(AtomicUsize::new(0)),
@@ -2361,7 +2372,7 @@ async fn interrupted_programme(
         .expect("recovery check definition");
     let guest: Arc<dyn LocalCheckGuest> = Arc::new(super::local_checks::FakeGuest::passing());
     let live = Arc::new(LiveFlowRunner::new(services, Arc::clone(&store), Some(guest)));
-    let paused = Arc::new(InterruptedProgrammeRunner {
+    let paused = Arc::new(InterruptedMultiplanRunner {
         live: Arc::clone(&live),
         point,
         reached: Notify::new(),
@@ -2369,21 +2380,21 @@ async fn interrupted_programme(
     let service = FlowService::new(Arc::clone(&store), paused.clone());
     let review = tokio::time::timeout(
         FLOW_DEADLINE,
-        service.start(PROGRAMME_FLOW_ID.to_owned(), FLOW_DEFINITION_VERSION, package),
+        service.start(MULTIPLAN_FLOW_ID.to_owned(), FLOW_DEFINITION_VERSION, package),
     )
     .await
-    .expect("programme build deadline")
-    .expect("programme build");
+    .expect("multiplan build deadline")
+    .expect("multiplan build");
     assert_waiting_review(&review, &store).await;
-    assert!(review.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+    assert!(review.nodes.len() >= MULTIPLAN_RECOVERY_NODE_FLOOR);
     let author_node = review.nodes.iter().find(|node| node.node_id == implement).expect("author");
-    assert_eq!(author_node.agent_run_ids.len(), PROGRAMME_PLAN_TASK_COUNT);
-    assert_eq!(author_node.local_pull_request_ids.len(), PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(author_node.agent_run_ids.len(), MULTIPLAN_PLAN_TASK_COUNT);
+    assert_eq!(author_node.local_pull_request_ids.len(), MULTIPLAN_PLAN_TASK_COUNT);
     let author = AgentRunId::try_from(author_node.agent_run_ids[0].clone()).expect("author ID");
     let record = store.get_agent_run(author).await.expect("author record");
     let author_path = record.run.worktree_path.expect("author worktree path");
     assert!(Path::new(&author_path).is_dir());
-    let id = programme::programme_build_local_pr_id(&review).expect("canonical artifact ID");
+    let id = multiplan::multiplan_build_local_pr_id(&review).expect("canonical artifact ID");
     assert_eq!(author_node.local_pull_request_ids[0], id);
     let id = LocalPullRequestId::parse(&id).expect("artifact ID");
     let OpenLocalPullRequestOutcome::Found(open) =
@@ -2410,20 +2421,20 @@ async fn interrupted_programme(
     .expect("post-merge interruption reached");
     task.abort();
     assert!(task.await.expect_err("aborted delivery").is_cancelled());
-    let snapshot = store::load_programme(&store, PROGRAMME_ID).expect("programme").expect("saved");
-    assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+    let snapshot = store::load_multiplan(&store, MULTIPLAN_ID).expect("multiplan").expect("saved");
+    assert_eq!(snapshot.prs.len(), MULTIPLAN_PLAN_TASK_COUNT);
     assert_eq!(
         snapshot.prs[0].status,
-        if matches!(snapshot.prs[0].source, ProgrammePrSource::Provider { .. }) {
-            ProgrammePrStatus::ReadyMerge
+        if matches!(snapshot.prs[0].source, MultiplanPrSource::Provider { .. }) {
+            MultiplanPrStatus::ReadyMerge
         } else {
-            ProgrammePrStatus::Merged
+            MultiplanPrStatus::Merged
         }
     );
     let service = FlowService::new(Arc::clone(&store), live);
     let interrupted = service.get(execution_id).await.expect("restart reconciliation");
     assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
-    assert!(interrupted.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+    assert!(interrupted.nodes.len() >= MULTIPLAN_RECOVERY_NODE_FLOOR);
     assert!(!interrupted.events.is_empty());
     assert_eq!(
         interrupted
@@ -2436,10 +2447,10 @@ async fn interrupted_programme(
         point.node_kind()
     );
     let attempts = store
-        .list_programme_flow_executions(PROGRAMME_ID.to_owned(), PROGRAMME_PR_ID.to_owned())
+        .list_multiplan_flow_executions(MULTIPLAN_ID.to_owned(), MULTIPLAN_PR_ID.to_owned())
         .await
         .expect("persisted attempts");
-    assert_eq!(attempts.len(), PROGRAMME_PLAN_TASK_COUNT);
+    assert_eq!(attempts.len(), MULTIPLAN_PLAN_TASK_COUNT);
     assert_eq!(attempts[0], interrupted);
     let OpenLocalPullRequestOutcome::Found(artifact) =
         open_local_pull_request(&repository_path, &id).expect("merged artifact")
@@ -2450,12 +2461,12 @@ async fn interrupted_programme(
     assert_eq!(
         artifact.merge_oid.as_deref(),
         Some(
-            git_engine::resolve_revision(&repository_path, PROGRAMME_RECOVERY_TARGET)
+            git_engine::resolve_revision(&repository_path, MULTIPLAN_RECOVERY_TARGET)
                 .expect("merged target")
                 .as_str()
         )
     );
-    InterruptedProgramme {
+    InterruptedMultiplan {
         _scratch,
         repository_path,
         store,
@@ -2469,16 +2480,16 @@ async fn interrupted_programme(
     }
 }
 
-async fn resume_merged_programme(fixture: &InterruptedProgramme) {
-    resume_merged_programme_at_target(
+async fn resume_merged_multiplan(fixture: &InterruptedMultiplan) {
+    resume_merged_multiplan_at_target(
         fixture,
         fixture.artifact.merge_oid.as_deref().expect("merge OID"),
     )
     .await;
 }
 
-async fn resume_merged_programme_at_target(
-    fixture: &InterruptedProgramme,
+async fn resume_merged_multiplan_at_target(
+    fixture: &InterruptedMultiplan,
     expected_target: &str,
 ) -> FlowExecution {
     let completed = tokio::time::timeout(
@@ -2493,7 +2504,7 @@ async fn resume_merged_programme_at_target(
         fixture.store.get_flow_execution(completed.id.clone()).await.expect("persisted"),
         completed
     );
-    assert!(completed.nodes.len() >= PROGRAMME_RECOVERY_NODE_FLOOR);
+    assert!(completed.nodes.len() >= MULTIPLAN_RECOVERY_NODE_FLOOR);
     let cleanup = completed
         .definition
         .nodes
@@ -2520,61 +2531,61 @@ async fn resume_merged_programme_at_target(
     };
     assert_eq!(artifact, fixture.artifact);
     assert_eq!(
-        git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+        git_engine::resolve_revision(&fixture.repository_path, MULTIPLAN_RECOVERY_TARGET)
             .expect("target after resume"),
         expected_target
     );
     let repository = Repository::open(&fixture.repository_path).expect("repository");
     assert_eq!(
         repository.head().expect("active HEAD").name().expect("active reference name"),
-        PROGRAMME_RECOVERY_ACTIVE
+        MULTIPLAN_RECOVERY_ACTIVE
     );
     assert_eq!(
         repository.head().expect("active HEAD").target().expect("active OID").to_string(),
         artifact.base_oid
     );
     let snapshot =
-        store::load_programme(&fixture.store, PROGRAMME_ID).expect("programme").expect("saved");
-    assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+        store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("multiplan").expect("saved");
+    assert_eq!(snapshot.prs.len(), MULTIPLAN_PLAN_TASK_COUNT);
     assert_eq!(
         snapshot.prs[0].status,
-        if matches!(snapshot.prs[0].source, ProgrammePrSource::Provider { .. }) {
-            ProgrammePrStatus::ReadyMerge
+        if matches!(snapshot.prs[0].source, MultiplanPrSource::Provider { .. }) {
+            MultiplanPrStatus::ReadyMerge
         } else {
-            ProgrammePrStatus::Merged
+            MultiplanPrStatus::Merged
         }
     );
-    let expected_rejection = if matches!(snapshot.prs[0].source, ProgrammePrSource::Provider { .. })
+    let expected_rejection = if matches!(snapshot.prs[0].source, MultiplanPrSource::Provider { .. })
     {
-        ProgrammeRejection::BuildUnavailable
+        MultiplanRejection::BuildUnavailable
     } else {
-        ProgrammeRejection::AlreadyMerged
+        MultiplanRejection::AlreadyMerged
     };
     assert!(matches!(
-        programme::ready_build_package(
+        multiplan::ready_build_package(
             &fixture.store,
-            completed.package.programme_approval.as_ref().expect("approval"),
+            completed.package.multiplan_approval.as_ref().expect("approval"),
             fixture.repository_path.clone()
         )
         .await,
-        Err(Error::Programme { reason }) if reason == expected_rejection
+        Err(Error::Multiplan { reason }) if reason == expected_rejection
     ));
     completed
 }
 
-fn move_programme_recovery_target(fixture: &InterruptedProgramme, oid: &str) {
+fn move_multiplan_recovery_target(fixture: &InterruptedMultiplan, oid: &str) {
     Repository::open(&fixture.repository_path)
         .expect("recovery repository")
         .reference(
-            PROGRAMME_RECOVERY_TARGET,
+            MULTIPLAN_RECOVERY_TARGET,
             git2::Oid::from_str(oid).expect("target OID"),
             true,
-            PROGRAMME_RECOVERY_TARGET_MESSAGE,
+            MULTIPLAN_RECOVERY_TARGET_MESSAGE,
         )
         .expect("move recovery target");
 }
 
-fn programme_recovery_commit(fixture: &InterruptedProgramme, parent: Option<&str>) -> String {
+fn multiplan_recovery_commit(fixture: &InterruptedMultiplan, parent: Option<&str>) -> String {
     let repository = Repository::open(&fixture.repository_path).expect("recovery repository");
     let merged = repository
         .find_commit(
@@ -2594,18 +2605,18 @@ fn programme_recovery_commit(fixture: &InterruptedProgramme, parent: Option<&str
     let parents: Vec<_> = parents.iter().collect();
     let signature = repository.signature().expect("recovery signature");
     repository
-        .commit(None, &signature, &signature, PROGRAMME_RECOVERY_TARGET_MESSAGE, &tree, &parents)
+        .commit(None, &signature, &signature, MULTIPLAN_RECOVERY_TARGET_MESSAGE, &tree, &parents)
         .expect("recovery target commit")
         .to_string()
 }
 
-async fn assert_programme_target_recovery_refused(fixture: &InterruptedProgramme) -> Error {
-    let target = git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+async fn assert_multiplan_target_recovery_refused(fixture: &InterruptedMultiplan) -> Error {
+    let target = git_engine::resolve_revision(&fixture.repository_path, MULTIPLAN_RECOVERY_TARGET)
         .expect("target before refusal");
-    let programme = store::load_programme(&fixture.store, PROGRAMME_ID)
-        .expect("programme before refusal")
-        .expect("saved programme");
-    assert_eq!(programme.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
+    let multiplan = store::load_multiplan(&fixture.store, MULTIPLAN_ID)
+        .expect("multiplan before refusal")
+        .expect("saved multiplan");
+    assert_eq!(multiplan.prs.len(), MULTIPLAN_PLAN_TASK_COUNT);
     let author = fixture.store.get_agent_run(fixture.author).await.expect("author before refusal");
     assert!(Path::new(&fixture.author_path).is_dir());
     let error = tokio::time::timeout(
@@ -2625,11 +2636,11 @@ async fn assert_programme_target_recovery_refused(fixture: &InterruptedProgramme
     );
     assert!(Path::new(&fixture.author_path).is_dir());
     assert_eq!(
-        store::load_programme(&fixture.store, PROGRAMME_ID).expect("unchanged programme"),
-        Some(programme)
+        store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("unchanged multiplan"),
+        Some(multiplan)
     );
     assert_eq!(
-        git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+        git_engine::resolve_revision(&fixture.repository_path, MULTIPLAN_RECOVERY_TARGET)
             .expect("target after refusal"),
         target
     );
@@ -2642,7 +2653,7 @@ async fn assert_programme_target_recovery_refused(fixture: &InterruptedProgramme
     error
 }
 
-async fn resume_programme_cleanup_after_target_advance(fixture: &InterruptedProgramme) {
+async fn resume_multiplan_cleanup_after_target_advance(fixture: &InterruptedMultiplan) {
     assert!(Path::new(&fixture.author_path).is_dir());
     let integration = fixture
         .interrupted
@@ -2660,7 +2671,7 @@ async fn resume_programme_cleanup_after_target_advance(fixture: &InterruptedProg
     assert_eq!(before.state, FlowNodeState::Completed);
     let events: Vec<_> =
         fixture.interrupted.events.iter().filter(|event| event.node_id == integration.id).collect();
-    assert!(events.len() >= PROGRAMME_DELIVERY_EVENT_FLOOR);
+    assert!(events.len() >= MULTIPLAN_DELIVERY_EVENT_FLOOR);
     let last = events.last().expect("integration completion event");
     assert_eq!(last.state, FlowNodeState::Completed);
     let passed = flows::outcomes(FlowNodeType::DeliveryIntegrate)
@@ -2670,124 +2681,124 @@ async fn resume_programme_cleanup_after_target_advance(fixture: &InterruptedProg
     assert_eq!(last.outcome.as_deref(), Some(passed));
     let merged = fixture.artifact.merge_oid.as_deref().expect("merged OID");
     assert_eq!(
-        git_engine::resolve_revision(&fixture.repository_path, PROGRAMME_RECOVERY_TARGET)
+        git_engine::resolve_revision(&fixture.repository_path, MULTIPLAN_RECOVERY_TARGET)
             .expect("target before advancement"),
         merged
     );
-    let advanced = programme_recovery_commit(fixture, Some(merged));
+    let advanced = multiplan_recovery_commit(fixture, Some(merged));
     assert_ne!(advanced, merged);
     assert_eq!(
         git_engine::resolve_merge_base(&fixture.repository_path, merged, &advanced)
             .expect("advanced target ancestry"),
         merged
     );
-    move_programme_recovery_target(fixture, &advanced);
-    let completed = resume_merged_programme_at_target(fixture, &advanced).await;
+    move_multiplan_recovery_target(fixture, &advanced);
+    let completed = resume_merged_multiplan_at_target(fixture, &advanced).await;
     assert_eq!(
         completed.nodes.iter().find(|node| node.node_id == integration.id).expect("integration"),
         before
     );
     let after: Vec<_> =
         completed.events.iter().filter(|event| event.node_id == integration.id).collect();
-    assert!(after.len() >= PROGRAMME_DELIVERY_EVENT_FLOOR);
+    assert!(after.len() >= MULTIPLAN_DELIVERY_EVENT_FLOOR);
     assert_eq!(after, events);
 }
 
 #[test]
-fn live_programme_cleanup_requires_merge_ancestry_and_resumes_after_target_advance() {
+fn live_multiplan_cleanup_requires_merge_ancestry_and_resumes_after_target_advance() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(ProgrammeInterruption::BeforeCleanup, false).await;
-        move_programme_recovery_target(&fixture, &fixture.artifact.base_oid);
+        let fixture = interrupted_multiplan(MultiplanInterruption::BeforeCleanup, false).await;
+        move_multiplan_recovery_target(&fixture, &fixture.artifact.base_oid);
         assert!(matches!(
-            assert_programme_target_recovery_refused(&fixture).await,
-            Error::Programme { reason: ProgrammeRejection::BuildUnavailable }
+            assert_multiplan_target_recovery_refused(&fixture).await,
+            Error::Multiplan { reason: MultiplanRejection::BuildUnavailable }
         ));
-        let diverged = programme_recovery_commit(&fixture, Some(&fixture.artifact.base_oid));
-        move_programme_recovery_target(&fixture, &diverged);
+        let diverged = multiplan_recovery_commit(&fixture, Some(&fixture.artifact.base_oid));
+        move_multiplan_recovery_target(&fixture, &diverged);
         assert!(matches!(
-            assert_programme_target_recovery_refused(&fixture).await,
-            Error::Programme { reason: ProgrammeRejection::BuildUnavailable }
+            assert_multiplan_target_recovery_refused(&fixture).await,
+            Error::Multiplan { reason: MultiplanRejection::BuildUnavailable }
         ));
-        let unrelated = programme_recovery_commit(&fixture, None);
-        move_programme_recovery_target(&fixture, &unrelated);
+        let unrelated = multiplan_recovery_commit(&fixture, None);
+        move_multiplan_recovery_target(&fixture, &unrelated);
         assert!(matches!(
-            assert_programme_target_recovery_refused(&fixture).await,
+            assert_multiplan_target_recovery_refused(&fixture).await,
             Error::Git { .. }
         ));
-        move_programme_recovery_target(
+        move_multiplan_recovery_target(
             &fixture,
             fixture.artifact.merge_oid.as_deref().expect("merged OID"),
         );
-        resume_programme_cleanup_after_target_advance(&fixture).await;
+        resume_multiplan_cleanup_after_target_advance(&fixture).await;
     });
 }
 
 #[test]
-fn live_provider_programme_cleanup_resumes_after_target_advance() {
+fn live_provider_multiplan_cleanup_resumes_after_target_advance() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(ProgrammeInterruption::BeforeCleanup, true).await;
-        resume_programme_cleanup_after_target_advance(&fixture).await;
+        let fixture = interrupted_multiplan(MultiplanInterruption::BeforeCleanup, true).await;
+        resume_multiplan_cleanup_after_target_advance(&fixture).await;
     });
 }
 
 #[test]
-fn live_programme_resumes_after_merge_before_flow_completion() {
+fn live_multiplan_resumes_after_merge_before_flow_completion() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(ProgrammeInterruption::AfterMerge, false).await;
-        resume_merged_programme(&fixture).await;
+        let fixture = interrupted_multiplan(MultiplanInterruption::AfterMerge, false).await;
+        resume_merged_multiplan(&fixture).await;
     });
 }
 
 #[test]
-fn live_programme_resumes_after_cleanup_before_flow_completion() {
+fn live_multiplan_resumes_after_cleanup_before_flow_completion() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(ProgrammeInterruption::AfterCleanup, false).await;
-        resume_merged_programme(&fixture).await;
+        let fixture = interrupted_multiplan(MultiplanInterruption::AfterCleanup, false).await;
+        resume_merged_multiplan(&fixture).await;
     });
 }
 
 #[test]
-fn live_provider_programme_resumes_after_merge_with_premerge_cached_head() {
+fn live_provider_multiplan_resumes_after_merge_with_premerge_cached_head() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(ProgrammeInterruption::AfterMerge, true).await;
-        resume_merged_programme(&fixture).await;
+        let fixture = interrupted_multiplan(MultiplanInterruption::AfterMerge, true).await;
+        resume_merged_multiplan(&fixture).await;
     });
 }
 
 #[test]
-fn live_provider_programme_recovers_merge_before_programme_status_write() {
+fn live_provider_multiplan_recovers_merge_before_multiplan_status_write() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(ProgrammeInterruption::AfterMerge, true).await;
+        let fixture = interrupted_multiplan(MultiplanInterruption::AfterMerge, true).await;
         let mut snapshot =
-            store::load_programme(&fixture.store, PROGRAMME_ID).expect("programme").expect("saved");
-        assert_eq!(snapshot.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
-        let revision = snapshot.programme.revision;
-        snapshot.prs[0].status = ProgrammePrStatus::ReadyMerge;
-        snapshot.programme.revision += 1;
-        store::save_programme_at_revision(&fixture.store, snapshot, revision)
-            .expect("premerge programme checkpoint");
-        resume_merged_programme(&fixture).await;
+            store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("multiplan").expect("saved");
+        assert_eq!(snapshot.prs.len(), MULTIPLAN_PLAN_TASK_COUNT);
+        let revision = snapshot.multiplan.revision;
+        snapshot.prs[0].status = MultiplanPrStatus::ReadyMerge;
+        snapshot.multiplan.revision += 1;
+        store::save_multiplan_at_revision(&fixture.store, snapshot, revision)
+            .expect("premerge multiplan checkpoint");
+        resume_merged_multiplan(&fixture).await;
     });
 }
 
 #[test]
-fn live_programme_recovery_rejects_unproven_artifacts_and_stale_approval() {
+fn live_multiplan_recovery_rejects_unproven_artifacts_and_stale_approval() {
     run_live_flow_test(|| async {
-        let fixture = interrupted_programme(ProgrammeInterruption::AfterMerge, false).await;
+        let fixture = interrupted_multiplan(MultiplanInterruption::AfterMerge, false).await;
         let merged = fixture.artifact.merge_oid.as_deref().expect("merged OID");
-        let advanced = programme_recovery_commit(&fixture, Some(merged));
+        let advanced = multiplan_recovery_commit(&fixture, Some(merged));
         assert_ne!(advanced, merged);
         assert_eq!(
             git_engine::resolve_merge_base(&fixture.repository_path, merged, &advanced)
                 .expect("advanced target ancestry"),
             merged
         );
-        move_programme_recovery_target(&fixture, &advanced);
+        move_multiplan_recovery_target(&fixture, &advanced);
         assert!(matches!(
-            assert_programme_target_recovery_refused(&fixture).await,
-            Error::Programme { reason: ProgrammeRejection::BuildUnavailable }
+            assert_multiplan_target_recovery_refused(&fixture).await,
+            Error::Multiplan { reason: MultiplanRejection::BuildUnavailable }
         ));
-        move_programme_recovery_target(&fixture, merged);
+        move_multiplan_recovery_target(&fixture, merged);
         let repository = Repository::open(&fixture.repository_path).expect("repository");
         let reference = format!(
             "{}{}",
@@ -2836,7 +2847,7 @@ fn live_programme_recovery_rejects_unproven_artifacts_and_stale_approval() {
         assert_eq!(refused, 3);
         repository
             .reference(
-                PROGRAMME_RECOVERY_TARGET,
+                MULTIPLAN_RECOVERY_TARGET,
                 git2::Oid::from_str(&fixture.artifact.base_oid).expect("base OID"),
                 true,
                 TITLE,
@@ -2859,32 +2870,32 @@ fn live_programme_recovery_rejects_unproven_artifacts_and_stale_approval() {
         );
         repository
             .reference(
-                PROGRAMME_RECOVERY_TARGET,
+                MULTIPLAN_RECOVERY_TARGET,
                 git2::Oid::from_str(fixture.artifact.merge_oid.as_deref().expect("merge OID"))
                     .expect("merge OID"),
                 true,
                 TITLE,
             )
             .expect("restore target");
-        let mut original = store::load_programme(&fixture.store, PROGRAMME_ID)
-            .expect("programme before edit")
-            .expect("saved programme");
-        assert_eq!(original.prs.len(), PROGRAMME_PLAN_TASK_COUNT);
-        assert_eq!(original.approvals.len(), PROGRAMME_PLAN_TASK_COUNT);
+        let mut original = store::load_multiplan(&fixture.store, MULTIPLAN_ID)
+            .expect("multiplan before edit")
+            .expect("saved multiplan");
+        assert_eq!(original.prs.len(), MULTIPLAN_PLAN_TASK_COUNT);
+        assert_eq!(original.approvals.len(), MULTIPLAN_PLAN_TASK_COUNT);
         let mut changed = original.clone();
-        let revision = changed.programme.revision;
+        let revision = changed.multiplan.revision;
         changed.prs[0].title.push_str(" changed");
-        changed.programme.revision += 1;
-        store::refresh_programme_content_hashes(&mut changed).expect("changed material hashes");
+        changed.multiplan.revision += 1;
+        store::refresh_multiplan_content_hashes(&mut changed).expect("changed material hashes");
         assert_ne!(changed.prs[0].content_hash, original.prs[0].content_hash);
-        store::save_programme_at_revision(&fixture.store, changed, revision)
-            .expect("changed programme material");
+        store::save_multiplan_at_revision(&fixture.store, changed, revision)
+            .expect("changed multiplan material");
         assert!(matches!(
             fixture
                 .service
                 .resume(fixture.interrupted.id.clone(), fixture.interrupted.revision)
                 .await,
-            Err(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })
+            Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
         ));
         assert_eq!(
             fixture
@@ -2894,10 +2905,10 @@ fn live_programme_recovery_rejects_unproven_artifacts_and_stale_approval() {
                 .expect("unchanged execution after stale approval"),
             fixture.interrupted
         );
-        original.programme.revision = revision + 2;
-        store::save_programme_at_revision(&fixture.store, original, revision + 1)
+        original.multiplan.revision = revision + 2;
+        store::save_multiplan_at_revision(&fixture.store, original, revision + 1)
             .expect("restore approved material");
-        resume_merged_programme(&fixture).await;
+        resume_merged_multiplan(&fixture).await;
     });
 }
 
@@ -2999,7 +3010,7 @@ async fn retry_review_feedback_and_deliver() {
         brief: INSTRUCTIONS.to_owned(),
         target_branch: "refs/heads/main".to_owned(),
         plan: Some(vec![FLOW_RETRY_TASK.to_owned()]),
-        programme_approval: None,
+        multiplan_approval: None,
     };
     let mut settlement_waits = services.author_settlement_waits_for_test();
     let (review, ()) = tokio::time::timeout(FLOW_DEADLINE, async {
@@ -3194,7 +3205,7 @@ async fn failed_plan_run_fails_the_plan_node_inner() {
             brief: INSTRUCTIONS.to_owned(),
             target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
             plan: None,
-            programme_approval: None,
+            multiplan_approval: None,
         },
         FEEDBACK_TIME,
     )
@@ -3446,7 +3457,7 @@ async fn failed_author_cancels_concurrent_authors_inner(
             brief: INSTRUCTIONS.to_owned(),
             target_branch: "HEAD".to_owned(),
             plan: Some(FLOW_TASKS.into_iter().map(str::to_owned).collect()),
-            programme_approval: None,
+            multiplan_approval: None,
         },
         FEEDBACK_TIME,
     )
@@ -3657,7 +3668,7 @@ async fn deliver_three_independent_author_pull_requests() {
         brief: "Implement and review three independent changes".to_owned(),
         target_branch: "refs/heads/main".to_owned(),
         plan: Some(FLOW_TASKS.into_iter().map(str::to_owned).collect()),
-        programme_approval: None,
+        multiplan_approval: None,
     };
     let review =
         tokio::time::timeout(FLOW_DEADLINE, service.start(built_in_definition().id, 1, package))

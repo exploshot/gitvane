@@ -1,13 +1,43 @@
 use shared_errors::{AgentRunError, Error, FlowRejection};
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use workspace_runtime::flow_live::{
-    failed_run_error, persisted_failed_run_error, plan_review_error,
+    failed_run_error, idle_without_result, persisted_failed_run_error, plan_review_error,
 };
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
+const IDLE_WITHOUT_RESULT: &str = "idleWithoutResult";
+
+#[test]
+fn idle_author_without_result_has_a_typed_refusal_and_keeps_its_run_identity() {
+    let run_id = AgentRunId::try_from(RUN_HEX.to_owned()).expect("run id");
+    let error = idle_without_result(run_id);
+    assert_eq!(error.code(), "agent_run_failed");
+    let Error::AgentRun { reason } = &error else {
+        panic!("expected an agent run error, got {error:?}");
+    };
+    assert_eq!(
+        reason,
+        &AgentRunError::RunFailed {
+            run_id: RUN_HEX.to_owned(),
+            failure: IDLE_WITHOUT_RESULT.to_owned(),
+        }
+    );
+    let typed_refusal = shared_types::ipc_refusal::refusal(&error);
+    assert_eq!(
+        typed_refusal,
+        Some(IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
+    assert!(typed_refusal.is_some_and(|refusal| refusal.matches_code(error.code())));
+    assert!(error.to_string().contains(RUN_HEX));
+    assert!(error.to_string().contains(IDLE_WITHOUT_RESULT));
+}
 
 fn failed_run(failure: Option<RunFailure>) -> AgentRun {
     AgentRun {
@@ -171,7 +201,15 @@ async fn flow_refusal_preserves_legacy_runner_loss_step_and_retained_guest_tail(
     let error = persisted_failed_run_error(&store, Some(directory.path()), &run)
         .await
         .expect("flow failure");
-    assert!(matches!(error, Error::Flow { reason: FlowRejection::AgentRunFailed { .. } }));
+    assert!(matches!(error, Error::AgentRun { reason: AgentRunError::RunFailed { .. } }));
+    assert_eq!(error.code(), "agent_run_failed");
+    assert_eq!(
+        refusal(&error),
+        Some(IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
     let message = error.to_string();
     assert!(message.contains("runnerLost; failedStep=reconcile"));
     assert!(message.contains(
@@ -207,6 +245,36 @@ async fn flow_refusal_preserves_typed_stage_and_bounds_redacted_guest_tail() {
     let tail = message.split_once("Guest tail: ").expect("retained tail").1;
     assert!(!tail.is_empty());
     assert!(tail.len() <= 4096);
+    let mut record = store.get_agent_run(run.run_id).await.expect("failed run record");
+    record.run.revision += 1;
+    record.run.updated_at_ms += 1;
+    let cleanup = AgentRunStep {
+        run_id: run.run_id,
+        sequence: record.run.revision + 1,
+        event_sequence: 0,
+        attempt: run.attempt,
+        revision: record.run.revision,
+        run_state: RunState::Failed,
+        kind: RunStepKind::WorktreeCleanup,
+        state: RunStepState::Failed,
+        started_at_ms: record.run.updated_at_ms,
+        finished_at_ms: Some(record.run.updated_at_ms),
+        failure: run.failure.clone(),
+    };
+    let cleaned = store
+        .transition_agent_run(run.run_id, run.revision, record, cleanup)
+        .await
+        .expect("cleanup after failure");
+    let detail = store
+        .get_agent_run_detail(run.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failure and cleanup population");
+    assert_eq!(detail.steps.len(), 3);
+    assert_eq!(detail.steps.last().expect("cleanup step").kind, RunStepKind::WorktreeCleanup);
+    let error = persisted_failed_run_error(&store, Some(directory.path()), &cleaned)
+        .await
+        .expect("originating failure survives cleanup");
+    assert_eq!(error.to_string(), message);
 }
 
 #[cfg(unix)]

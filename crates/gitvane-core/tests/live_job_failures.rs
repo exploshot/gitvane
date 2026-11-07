@@ -27,12 +27,11 @@ fn live_connect_forwards_its_resource_directory() {
         .next()
         .unwrap();
     let compact = connect.split_whitespace().collect::<String>();
-    assert!(compact.contains("connection.resource_dir.clone()"));
-    assert!(compact.contains(
-        "connect_headless_with_resources(config,connection.intent,connection.resource_dir,)"
-    ));
+    assert!(compact.contains("resource_dir:connection.resource_dir,"));
+    assert!(compact.contains("connect_headless_staged(&config,connection.intent)"));
 }
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const REMOTE_MESSAGE: &str = "remote destination refused the clone";
 const TRANSPORT_MESSAGE: &str = "remote host disconnected";
 
@@ -108,7 +107,10 @@ fn live_connection_preserves_embedded_protocol_code_and_class() {
 fn live_connection_cleanup_wrapper_keeps_primary_refusal() {
     let failure = RemoteConnectError::CleanupFailed {
         primary: Box::new(RemoteConnectError::ConsentMissing),
-        cleanup: Box::new(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+        cleanup: Box::new(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Shutdown,
+            budget: TIMEOUT_BUDGET,
+        }),
     };
     let message = failure.to_string();
     let mapped = connection_failure(failure);
@@ -171,7 +173,10 @@ async fn failed_worker_setup_holds_capacity_until_connection_cleanup_finishes() 
             "validation",
             ErrorClass::InvalidInput,
         )))),
-        Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+        Err(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Shutdown,
+            budget: TIMEOUT_BUDGET,
+        }),
     )
     .await;
 }
@@ -207,6 +212,7 @@ async fn terminal_clone_cannot_retire_while_connection_cleanup_is_pending() {
 async fn terminal_worker_cannot_retire_while_connection_cleanup_is_pending() {
     assert_terminal_job_waits_for_connection_cleanup(Err(RemoteConnectError::Timeout {
         phase: RemoteConnectPhase::Shutdown,
+        budget: TIMEOUT_BUDGET,
     }))
     .await;
 }

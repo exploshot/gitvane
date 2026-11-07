@@ -99,6 +99,11 @@ const LATE_UNTRACKED_FILE: &str = "late-untracked-file";
 const DEPENDENT_BRANCH: &str = "wip/dependent";
 const DEPENDENT_WORKTREE_NAME: &str = "dependent-worktree";
 const DEPENDENT_MERGE_KEY: &str = "branch.wip/dependent.merge";
+const PAUSED_BRANCH: &str = "wip/paused";
+const PAUSED_WORKTREE_NAME: &str = "paused-worktree";
+const CONFLICTING_BRANCH: &str = "wip/conflicting";
+const CONFLICTING_REF: &str = "refs/heads/wip/conflicting";
+const OPERATION_ACTIVE_DETAIL: &str = "operation in progress";
 
 #[test]
 fn single_branch_classifier_has_no_explanatory_comment() {
@@ -1767,4 +1772,94 @@ fn enum_variant_count(source: &str, name: &str) -> usize {
     let count = found.variants.len();
     assert!(count > 0, "empty enum {name}");
     count
+}
+
+#[test]
+fn cleanup_removes_a_landed_branch_while_another_worktree_has_a_paused_merge() {
+    let scratch = init_repo("hygiene-cleanup-paused-sibling");
+    let repo = &scratch.repo;
+    let root = root_commit(repo);
+    let landed_linked = commit_with_files(
+        repo,
+        root,
+        SECOND_FEATURE_MESSAGE,
+        &[(SECOND_FEATURE_FILE, SECOND_FEATURE_CONTENT)],
+    );
+    let landed_paused =
+        commit_with_files(repo, landed_linked, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(repo, landed_paused, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let conflicting =
+        commit_with_files(repo, root, RIVAL_MESSAGE, &[(FEATURE_FILE, RIVAL_CONTENT)]);
+    set_branch(repo, BASE_BRANCH, base_tip);
+    set_branch(repo, LINKED_BRANCH, landed_linked);
+    set_branch(repo, PAUSED_BRANCH, landed_paused);
+    set_branch(repo, CONFLICTING_BRANCH, conflicting);
+    check_out(&scratch, BASE_BRANCH);
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        environment,
+    )
+    .unwrap();
+    let paused = git_engine::add_worktree(
+        scratch.path(),
+        PAUSED_WORKTREE_NAME,
+        PAUSED_WORKTREE_NAME,
+        PAUSED_BRANCH,
+        environment,
+    )
+    .unwrap();
+    let outcome = git_engine::start_merge(
+        &paused.worktree.path,
+        CONFLICTING_REF,
+        false,
+        None,
+        environment,
+        git_engine::StructuralPolicy::Disabled,
+    )
+    .unwrap();
+    assert!(matches!(outcome.status, shared_types::MergeStatus::Conflicted));
+    assert_eq!(
+        Repository::open(&paused.worktree.path).unwrap().state(),
+        git2::RepositoryState::Merge
+    );
+    let report = classify(&scratch);
+    assert!(!report.entries.is_empty());
+    for (branch_name, tip) in [(LINKED_BRANCH, landed_linked), (PAUSED_BRANCH, landed_paused)] {
+        let classified = entry(&report, branch_name);
+        assert!(matches!(classified.verdict, BranchHygieneVerdict::Landed { .. }));
+        let candidate = git_engine::MergeCleanupCandidate {
+            branch_name: branch_name.to_owned(),
+            tip_oid: tip.to_string(),
+        };
+        let condition = git_engine::BranchCleanupCondition::Hygiene {
+            base_ref: report.base_ref.clone(),
+            base_tip_oid: report.base_tip_oid.clone(),
+            verdict: Box::new(classified.verdict.clone()),
+            include_ignored: false,
+        };
+        let result =
+            git_engine::cleanup_branch(scratch.path(), &candidate, &condition, environment);
+        if branch_name == LINKED_BRANCH {
+            let removed = result.unwrap();
+            assert!(removed.branch_deleted);
+            assert_eq!(removed.worktree_removed, Some(linked.worktree.path.clone()));
+        } else {
+            let Err(Error::BranchMutationRefused { detail, .. }) = result else {
+                panic!("a branch held by a paused merge must be refused");
+            };
+            assert!(detail.contains(OPERATION_ACTIVE_DETAIL), "{detail}");
+        }
+    }
+    assert!(repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_err());
+    assert!(repo.find_branch(PAUSED_BRANCH, git2::BranchType::Local).is_ok());
+    assert!(std::path::Path::new(&paused.worktree.path).is_dir());
+    assert_eq!(
+        Repository::open(&paused.worktree.path).unwrap().state(),
+        git2::RepositoryState::Merge
+    );
 }

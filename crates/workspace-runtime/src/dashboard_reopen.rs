@@ -1,0 +1,169 @@
+use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use shared_errors::{Error, RemoteConnectError, Result};
+
+use crate::dashboard::{
+    DashboardFailure, DashboardFuture, RetryPolicy, is_transient, retry_transient,
+};
+
+pub type ConnectFuture<'a> =
+    Pin<Box<dyn Future<Output = std::result::Result<String, RemoteConnectError>> + Send + 'a>>;
+
+pub trait RemoteReopener: Send + Sync + 'static {
+    fn connect(&self, path: String) -> ConnectFuture<'_>;
+    fn open(&self, endpoint: String) -> DashboardFuture<'_, ()>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentRequirement {
+    Missing,
+    ArtifactUnapproved,
+}
+
+pub fn consent_requirement(error: &RemoteConnectError) -> Option<ConsentRequirement> {
+    match error.without_diagnostics() {
+        RemoteConnectError::ConsentMissing => Some(ConsentRequirement::Missing),
+        RemoteConnectError::ConsentArtifactUnapproved => {
+            Some(ConsentRequirement::ArtifactUnapproved)
+        }
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReopenOutcome {
+    Reopened { endpoint: String },
+    AlreadyReopening,
+    ConsentRequired(ConsentRequirement),
+    Abandoned(DashboardFailure),
+    Failed(DashboardFailure),
+}
+
+fn connect_failure(error: &RemoteConnectError) -> DashboardFailure {
+    DashboardFailure { code: error.typed_code_class().0, detail: error.to_string() }
+}
+
+fn open_outcome(error: &Error) -> ReopenOutcome {
+    if is_transient(error) || matches!(error, Error::JobCancelled { .. }) {
+        ReopenOutcome::Abandoned(error.into())
+    } else {
+        ReopenOutcome::Failed(error.into())
+    }
+}
+
+#[derive(Default)]
+pub struct ReopenGuard {
+    in_flight: Mutex<HashSet<String>>,
+}
+
+#[must_use]
+pub struct ReopenClaim<'a> {
+    guard: &'a ReopenGuard,
+    path: String,
+    released: bool,
+}
+
+impl ReopenGuard {
+    fn paths(&self) -> Result<MutexGuard<'_, HashSet<String>>> {
+        self.in_flight.lock().map_err(|_| Error::RemoteReopenGuardPoisoned)
+    }
+
+    pub fn claim(&self, path: &str) -> Result<Option<ReopenClaim<'_>>> {
+        let inserted = self.paths()?.insert(path.to_owned());
+        Ok(inserted.then(|| ReopenClaim { guard: self, path: path.to_owned(), released: false }))
+    }
+
+    pub fn is_reopening(&self, path: &str) -> Result<bool> {
+        Ok(self.paths()?.contains(path))
+    }
+}
+
+impl ReopenClaim<'_> {
+    pub fn release(mut self) -> Result<()> {
+        self.guard.paths()?.remove(&self.path);
+        self.released = true;
+        Ok(())
+    }
+}
+
+impl Drop for ReopenClaim<'_> {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        match self.guard.paths() {
+            Ok(mut paths) => {
+                paths.remove(&self.path);
+            }
+            Err(error) => eprintln!("remote reopen claim release failed: {error}"),
+        }
+    }
+}
+
+pub struct RemoteReopen {
+    reopener: Arc<dyn RemoteReopener>,
+    policy: RetryPolicy,
+    guard: ReopenGuard,
+}
+
+impl RemoteReopen {
+    pub fn new(reopener: Arc<dyn RemoteReopener>, policy: RetryPolicy) -> Self {
+        Self { reopener, policy, guard: ReopenGuard::default() }
+    }
+
+    pub fn is_reopening(&self, path: &str) -> Result<bool> {
+        self.guard.is_reopening(path)
+    }
+
+    async fn connect(&self, path: &str) -> std::result::Result<String, RemoteConnectError> {
+        let mut retry: u32 = 0;
+        loop {
+            match self.reopener.connect(path.to_owned()).await {
+                Err(error)
+                    if error.is_timeout() && retry.saturating_add(1) < self.policy.attempts =>
+                {
+                    tokio::time::sleep(self.policy.delay(retry)).await;
+                    retry += 1;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    pub async fn reopen(&self, path: &str) -> ReopenOutcome {
+        let claim = match self.guard.claim(path) {
+            Ok(Some(claim)) => claim,
+            Ok(None) => return ReopenOutcome::AlreadyReopening,
+            Err(error) => return ReopenOutcome::Failed((&error).into()),
+        };
+        let outcome = self.reopen_claimed(path).await;
+        match claim.release() {
+            Ok(()) => outcome,
+            Err(error) => ReopenOutcome::Failed((&error).into()),
+        }
+    }
+
+    async fn reopen_claimed(&self, path: &str) -> ReopenOutcome {
+        let endpoint = match self.connect(path).await {
+            Ok(endpoint) => endpoint,
+            Err(error) if error.is_cancelled() => {
+                return ReopenOutcome::Abandoned(connect_failure(&error));
+            }
+            Err(error) => {
+                return match consent_requirement(&error) {
+                    Some(requirement) => ReopenOutcome::ConsentRequired(requirement),
+                    None => ReopenOutcome::Failed(connect_failure(&error)),
+                };
+            }
+        };
+        let reopener = self.reopener.as_ref();
+        let target = endpoint.as_str();
+        match retry_transient(self.policy, move || reopener.open(target.to_owned())).await {
+            Ok(()) => ReopenOutcome::Reopened { endpoint },
+            Err(error) => open_outcome(&error),
+        }
+    }
+}

@@ -19,8 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-AARCH64_LINUX_AGENT_TEST_COUNT = 548
-AARCH64_LINUX_AGENT_NAME_DIGEST = '004614cb31cee3edfe14aaf64d154b6fc142847370feffdadd8b8da6e2fafc6f'
+AARCH64_LINUX_AGENT_TEST_COUNT = 582
+AARCH64_LINUX_AGENT_NAME_DIGEST = '3b235a0bffb8f8de8c052f7ac6083232a0bd0bf840e29ac311670acf0ee6af0a'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -322,6 +322,7 @@ pub(crate) fn conditional() {}
         self.assertIn('contained_completion_accepts_timeout_frame_during_guest_frame_drain', basenames)
         self.assertIn('contained_completion_accepts_exit_during_guest_frame_drain', basenames)
         self.assertIn('contained_completion_returns_timeout_after_guest_frame_drain_expires', basenames)
+        self.assertIn('bundle_above_32_mib_reaches_guest_verification_and_corruption_returns_typed_refusal', basenames)
         self.assertNotIn('native_guest_task_requires_ack_before_execution', basenames)
         self.assertNotIn('native_guest_setsid_descendant_blocks_release_until_vm_stop', basenames)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
@@ -375,6 +376,8 @@ pub(crate) fn conditional() {}
         )
         self.assertGreater(len(files), 0)
         self.assertGreater(len(names), 0)
+        self.assertIn('test_bundles_above_32_mib_verify_digest_and_issue_advice_after_each_copy', names)
+        self.assertIn('test_corrupted_large_staged_bundle_returns_actual_digest_in_guest_refusal', names)
         self.assertEqual(len(names), module.TOOLS_CI_TEST_COUNT)
         self.assertEqual(
             hashlib.sha256('\n'.join(names).encode()).hexdigest(),
@@ -507,8 +510,8 @@ pub(crate) fn conditional() {}
     def test_shared_errors_and_providers_inventories_match_sources(self):
         root = Path(__file__).resolve().parents[3]
         cases = (
-            ('shared-errors', 'crates/shared-errors/tests/main.rs', 10),
-            ('providers', 'crates/providers/tests/providers/main.rs', 57),
+            ('shared-errors', 'crates/shared-errors/tests/main.rs', 11),
+            ('providers', 'crates/providers/tests/providers/main.rs', 58),
         )
         for package, main_path, expected_modules in cases:
             main = root / main_path

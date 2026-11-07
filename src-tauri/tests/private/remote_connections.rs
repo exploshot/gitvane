@@ -18,6 +18,7 @@ use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const WAIT: Duration = Duration::from_secs(15);
 const SHUTDOWN_RETRY_TEST_DEADLINE: Duration = Duration::from_millis(20);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
@@ -44,6 +45,7 @@ const FIRST_INVALIDATION_SEQUENCE: &str = "1";
 const TUNNEL_PENDING_SOCKET_BASENAME: &str = "p";
 const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
 const MIN_CONNECT_ERROR_VARIANTS: usize = 32;
+const STAGING_HOST: &str = "fixture.example.test";
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
 
 #[tokio::test]
@@ -53,7 +55,10 @@ async fn second_client_shutdown_attempt_expires_at_its_deadline() {
         SHUTDOWN_RETRY_TEST_DEADLINE,
     )
     .await;
-    assert!(matches!(result, Err(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown })));
+    assert!(matches!(
+        result,
+        Err(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown, .. })
+    ));
 }
 
 pub(super) fn window() -> (RemoteWindow, Collected) {
@@ -1919,6 +1924,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::UnsupportedHost => "UnsupportedHost",
         ConnectError::AppArmorProfileUnavailable { .. } => "AppArmorProfileUnavailable",
         ConnectError::ResourceDirectoryUnavailable { .. } => "ResourceDirectoryUnavailable",
+        ConnectError::ResourceStagingFailed { .. } => "ResourceStagingFailed",
         ConnectError::ConsentMissing => "ConsentMissing",
         ConnectError::ConsentArtifactUnapproved => "ConsentArtifactUnapproved",
         ConnectError::ConsentUnreadable => "ConsentUnreadable",
@@ -1946,6 +1952,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::CleanupRetentionLimitReached => "CleanupRetentionLimitReached",
         ConnectError::CleanupFailed { .. } => "CleanupFailed",
         ConnectError::StagingCleanup { .. } => "StagingCleanup",
+        ConnectError::Diagnosed { .. } => "Diagnosed",
     }
 }
 
@@ -1971,7 +1978,25 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             IpcErrorCode::RemoteConnect,
             FailureCode::ResourceDirectoryUnavailable,
         ),
+        (
+            ConnectError::ResourceStagingFailed {
+                host: STAGING_HOST.to_owned(),
+                phase: shared_errors::RemoteConnectPhase::Upload,
+                source: std::sync::Arc::new(ConnectError::ResourceBundleUnavailable),
+            },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ResourceBundleUnavailable,
+        ),
         (ConnectError::ConsentMissing, IpcErrorCode::RemoteConnect, FailureCode::ConsentMissing),
+        (
+            ConnectError::ConsentMissing.diagnosed(shared_errors::RemoteConnectDiagnostics {
+                host: OUT_OF_SCOPE_HOST.to_owned(),
+                elapsed: WAIT,
+                budget: None,
+            }),
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ConsentMissing,
+        ),
         (
             ConnectError::ConsentArtifactUnapproved,
             IpcErrorCode::RemoteConnect,
@@ -2035,6 +2060,11 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             IpcErrorCode::Validation,
             FailureCode::ProtocolFailed,
         ),
+        (
+            ConnectError::Protocol(Error::OwnedRemoteDataBusy),
+            IpcErrorCode::Busy,
+            FailureCode::ProtocolFailed,
+        ),
         (ConnectError::VersionMismatch, IpcErrorCode::RemoteConnect, FailureCode::VersionMismatch),
         (ConnectError::InvalidCatalog, IpcErrorCode::RemoteConnect, FailureCode::InvalidCatalog),
         (ConnectError::InvalidEvent, IpcErrorCode::RemoteConnect, FailureCode::InvalidEvent),
@@ -2048,7 +2078,10 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             FailureCode::IoFailed,
         ),
         (
-            ConnectError::Timeout { phase: RemoteConnectPhase::Authentication },
+            ConnectError::Timeout {
+                phase: RemoteConnectPhase::Authentication,
+                budget: TIMEOUT_BUDGET,
+            },
             IpcErrorCode::RemoteConnect,
             FailureCode::TimedOut,
         ),
@@ -2105,7 +2138,10 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         (
             ConnectError::StagingCleanup {
                 path: "/home/fixture/.gitvane-stage-abc".to_owned(),
-                source: Box::new(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+                source: Box::new(ConnectError::Timeout {
+                    phase: RemoteConnectPhase::Shutdown,
+                    budget: TIMEOUT_BUDGET,
+                }),
             },
             IpcErrorCode::RemoteConnect,
             FailureCode::TimedOut,
@@ -2140,6 +2176,14 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
                 Some(shared_types::remote_connect::RemoteConnectFailurePhase::Launch)
             );
             assert!(mapped.message.contains(PACKAGED_RESOURCE_DIRECTORY));
+        }
+        if variant == "ResourceStagingFailed" {
+            let failure = mapped.remote_connect.as_ref().expect("structured staging failure");
+            assert!(mapped.message.contains(STAGING_HOST));
+            assert_eq!(
+                failure.phase(),
+                Some(shared_types::remote_connect::RemoteConnectFailurePhase::Upload)
+            );
         }
         if expected_failure == FailureCode::ProtocolVersionMismatch {
             let failure = mapped.remote_connect.as_ref().expect("structured version refusal");

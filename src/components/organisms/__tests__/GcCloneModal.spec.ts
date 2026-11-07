@@ -15,6 +15,7 @@ import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const commands = vi.hoisted(() => ({
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(), startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
@@ -52,7 +53,7 @@ function mountModal() {
 function connectSession(connections: ReturnType<typeof useRemoteConnectionsStore>) {
   connections.connections[ENDPOINT] = {
     endpoint: ENDPOINT, host: 'host', user: 'user', port: 22, path: '/srv/repo', label: 'repo',
-    sessionId: SESSION, incarnation: INCARNATION, daemonVersion: '1.0.0', resourceBundleStatus: 'available', health: { status: 'connected' },
+    sessionId: SESSION, incarnation: INCARNATION, daemonVersion: '1.0.0', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
   }
 }
 

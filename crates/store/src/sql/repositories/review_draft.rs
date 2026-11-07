@@ -14,6 +14,7 @@ const FIND_OPERATION: &str = "review_draft_find";
 const MARK_SUBMISSION_STARTED_OPERATION: &str = "review_draft_mark_submission_started";
 const FIND_SUBMISSION_STARTED_OPERATION: &str = "review_draft_find_submission_started";
 const SWEEP_OPERATION: &str = "review_draft_sweep_interrupted_submissions";
+const PROBE_INTERRUPTED_OPERATION: &str = "review_draft_probe_interrupted_submissions";
 const REBIND_OPERATION: &str = "review_draft_rebind_repository";
 const HEAD_CONFLICT: &str =
     "review draft head may only advance through the pull request head reconcile path";
@@ -219,6 +220,17 @@ impl ReviewDraftRepository {
                 Err(Error::Validation { reason: format!("{CONTENT_SAVE_STATE_CONFLICT}: {id}") })
             }
         }
+    }
+
+    pub(crate) fn has_interrupted_submissions(conn: &mut SqliteConnection) -> Result<bool> {
+        use crate::sql::schema::review_draft::dsl as review_draft_dsl;
+
+        diesel::select(diesel::dsl::exists(
+            review_draft_dsl::review_draft
+                .filter(review_draft_dsl::state.eq(ReviewDraftState::Submitting)),
+        ))
+        .get_result(conn)
+        .map_err(|error| map_backend_error(PROBE_INTERRUPTED_OPERATION, REVIEW_DRAFT_TABLE, error))
     }
 
     pub(crate) fn sweep_interrupted_submissions(

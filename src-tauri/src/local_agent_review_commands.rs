@@ -90,12 +90,12 @@ pub async fn start_admitted_local_agent_review(
             Ok(Err(reason)) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
             Err(error) => return unavailable_review(error),
         };
-    let reviewed = reviewer.review(prepared.run_request()).await;
+    let reviewed = reviewer.review(prepared.run_request()).await?;
     match run_repository_operation(repository_path, GitOperationKind::Read, move || {
         block_on(local_agent_review::complete_local_agent_review(
             store.as_ref(),
             prepared,
-            reviewed,
+            Ok(reviewed),
         ))
     })
     .await

@@ -9,10 +9,10 @@ use crate::{
     credentials::CredentialSource,
     git_environment::configured_pull_value,
     merge::{abort_merge, fast_forward_merge, start_merge},
-    native_rebase::{abort_native_rebase, run_native_rebase, run_native_rebase_autostash},
+    native_rebase::{abort_native_rebase, run_native_pull_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
-    remotes::{configured_fetch_refspecs, fetch_remote_cancellable},
+    remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
     repository::{git_err, open_repository},
 };
 
@@ -137,6 +137,14 @@ fn tracking_from_refspec(refspec: &str, merge_ref: &str) -> Option<String> {
     }
 }
 
+struct PullControl<'a> {
+    cancelled: &'a dyn Fn() -> bool,
+    checkpoint: &'a PullCheckpoint<'a>,
+    abort_conflicts: bool,
+}
+
+pub type PullCheckpoint<'a> = dyn Fn(TransportCheckpointPhase) -> Result<(), Error> + 'a;
+
 pub fn pull_branch(
     repo_path: &str,
     request: &PullRequest,
@@ -145,12 +153,31 @@ pub fn pull_branch(
     environment: crate::GitEnvironmentPolicy,
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
-    pull_branch_with_conflict_policy(
+    pull_branch_with_checkpoint(
         repo_path,
         request,
         source,
         cancelled,
-        false,
+        &|_| Ok(()),
+        environment,
+        policy,
+    )
+}
+
+pub fn pull_branch_with_checkpoint(
+    repo_path: &str,
+    request: &PullRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+    checkpoint: &PullCheckpoint<'_>,
+    environment: crate::GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
+) -> Result<PullOutcome, Error> {
+    pull_branch_with_conflict_policy(
+        repo_path,
+        request,
+        source,
+        PullControl { cancelled, checkpoint, abort_conflicts: false },
         environment,
         policy,
     )
@@ -164,12 +191,31 @@ pub fn pull_branch_aborting_conflicts(
     environment: crate::GitEnvironmentPolicy,
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
-    pull_branch_with_conflict_policy(
+    pull_branch_aborting_conflicts_with_checkpoint(
         repo_path,
         request,
         source,
         cancelled,
-        true,
+        &|_| Ok(()),
+        environment,
+        policy,
+    )
+}
+
+pub fn pull_branch_aborting_conflicts_with_checkpoint(
+    repo_path: &str,
+    request: &PullRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+    checkpoint: &PullCheckpoint<'_>,
+    environment: crate::GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
+) -> Result<PullOutcome, Error> {
+    pull_branch_with_conflict_policy(
+        repo_path,
+        request,
+        source,
+        PullControl { cancelled, checkpoint, abort_conflicts: true },
         environment,
         policy,
     )
@@ -179,11 +225,11 @@ fn pull_branch_with_conflict_policy(
     repo_path: &str,
     request: &PullRequest,
     source: &dyn CredentialSource,
-    cancelled: &dyn Fn() -> bool,
-    abort_conflicts: bool,
+    control: PullControl<'_>,
     environment: crate::GitEnvironmentPolicy,
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
+    let PullControl { cancelled, checkpoint, abort_conflicts } = control;
     let repo = open_repository(repo_path)?;
     let mut outcome = PullOutcome {
         branch_name: None,
@@ -264,10 +310,11 @@ fn pull_branch_with_conflict_policy(
     outcome.remote_name = Some(remote_name.clone());
     outcome.upstream_ref = Some(tracking.clone());
     let fetch = FetchRequest { remote_name, refspecs, prune: false, download_tags: true };
-    if !fetch_remote_cancellable(repo_path, &fetch, source, cancelled, environment)? {
+    if !fetch_remote_cancellable(repo_path, &fetch, source, cancelled, checkpoint, environment)? {
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
     }
+    checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
     let target = repo
         .find_reference(&tracking)
         .map_err(|err| git_err(PULL, err))?
@@ -370,11 +417,11 @@ fn pull_branch_with_conflict_policy(
         };
         return Ok(outcome);
     }
-    let rebase = if has_local_changes { run_native_rebase_autostash } else { run_native_rebase };
-    let execution = match rebase(
+    let execution = match run_native_pull_rebase(
         repo_path,
         &target.id().to_string(),
         &previous.to_string(),
+        has_local_changes,
         environment,
         policy,
     ) {

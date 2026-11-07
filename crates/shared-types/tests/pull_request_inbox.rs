@@ -83,7 +83,7 @@ fn every_account_state_round_trips_with_a_distinct_kind_tag() {
         PrInboxAccountState::Partial,
         PrInboxAccountState::Complete,
         PrInboxAccountState::Truncated,
-        PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited },
+        PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited { reset_at: None } },
         PrInboxAccountState::ReconnectRequired,
         PrInboxAccountState::CredentialPending,
     ];
@@ -344,7 +344,7 @@ fn every_inbox_stale_reason_serializes_distinctly_including_offline() {
     let reasons = [
         PrInboxStaleReason::RefreshStalled,
         PrInboxStaleReason::Authentication,
-        PrInboxStaleReason::RateLimited,
+        PrInboxStaleReason::RateLimited { reset_at: None },
         PrInboxStaleReason::Offline,
         PrInboxStaleReason::Provider(PrInboxProviderFailure {
             code: PROVIDER_FAILURE_CODE.to_string(),

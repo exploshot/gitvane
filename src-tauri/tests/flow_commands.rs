@@ -20,7 +20,7 @@ fn execution_package(repository_path: String) -> FlowPackage {
         brief: "Implement the package".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Implement task".to_owned()]),
-        programme_approval: None,
+        multiplan_approval: None,
     }
 }
 

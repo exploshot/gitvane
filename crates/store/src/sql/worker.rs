@@ -979,6 +979,8 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     let (mut connection, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
     let deferred_recovery = match acquire_review_submission_lock(&path, true) {
         Ok(_submission_lock) => {
+            let _writer_lock =
+                acquire_writer_lock_until(&path, writer_lock_deadline(Instant::now()))?;
             store::recover_interrupted_review_draft_submissions(
                 &mut connection,
                 recovery_timestamp()?,

@@ -33,7 +33,7 @@ use crate::sql::schema::{
     model_pool_bindings, model_pool_capacity_samples,
 };
 use crate::sql::tables::AGENT_RUN_USER_LAYERS_TABLE;
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const AGENT_ARTIFACT_CHUNK_MAX_BYTES: u32 = 64 * 1024;
@@ -91,7 +91,7 @@ pub struct AgentArtifactWriteInput {
     pub created_at_ms: i64,
 }
 
-#[derive(Queryable, Insertable)]
+#[derive(Debug, Queryable, Insertable)]
 #[diesel(table_name = agent_artifacts)]
 struct ArtifactRow {
     id: String,
@@ -316,18 +316,21 @@ struct RetentionLeases {
     generations: HashSet<(String, i64)>,
 }
 
+#[derive(Debug)]
 struct PlannedRun {
     run_id: String,
     generations: Vec<i64>,
     complete: bool,
 }
 
+#[derive(Debug)]
 struct BindingCandidate {
     run_id: String,
     generation: i64,
     released: bool,
 }
 
+#[derive(Debug)]
 struct RetentionPlan {
     runs: Vec<PlannedRun>,
     bindings: Vec<BindingCandidate>,
@@ -894,7 +897,7 @@ impl SqlStore {
             let referenced = if is_staged {
                 false
             } else {
-                self.maintenance({
+                self.maintenance(payload_bytes_of(&name)?, {
                     let id = name;
                     move |connection| {
                         agent_artifacts::table
@@ -1067,91 +1070,109 @@ impl SqlStore {
             None => EGRESS_UNKNOWN_PORT,
         };
         let reason = serde_json::to_string(&reason).map_err(|_| invalid())?;
-        self.write(move |connection| {
-            write_transaction(connection, HISTORY_OPERATION, EGRESS_LEDGER_TABLE, |connection| {
-                let current = AgentRunRepository::get(connection, run_id)?;
-                if current.run.revision != revision {
-                    return Err(Error::AgentRun {
-                        reason: shared_errors::AgentRunError::RevisionConflict {
-                            run_id: run_id.to_hex(),
-                        },
-                    });
-                }
-                if current.run.state != RunState::Running {
-                    return Err(invalid());
-                }
-                let key = (run_id.to_hex(), host.clone(), port, reason.clone());
-                let existing: Option<EgressDenialRow> = agent_egress_denials::table
-                    .find(key.clone())
-                    .first(connection)
-                    .optional()
-                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                if let Some(mut row) = existing {
-                    row.count = increment_count(row.count)?;
-                    row.last_seen_at_ms = row.last_seen_at_ms.max(seen_at_ms);
-                    diesel::update(agent_egress_denials::table.find(key))
-                        .set(&row)
-                        .execute(connection)
-                        .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                    AgentRunRepository::transition_in_transaction(
-                        connection, run_id, revision, &next, &step,
-                    )?;
-                    return Ok(());
-                }
-                let count: i64 = agent_egress_denials::table
-                    .filter(agent_egress_denials::run_id.eq(run_id.to_hex()))
-                    .count()
-                    .get_result(connection)
-                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                if count >= AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX {
-                    let existing: Option<EgressOverflowRow> = agent_egress_denial_overflow::table
-                        .find(run_id.to_hex())
-                        .first(connection)
-                        .optional()
-                        .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                    match existing {
-                        Some(mut row) => {
-                            row.count = increment_count(row.count)?;
-                            diesel::update(
-                                agent_egress_denial_overflow::table.find(run_id.to_hex()),
-                            )
-                            .set(&row)
-                            .execute(connection)
-                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                        }
-                        None => {
-                            diesel::insert_into(agent_egress_denial_overflow::table)
-                                .values(EgressOverflowRow {
+        self.write(
+            payload_bytes_of(&(
+                &host,
+                &next,
+                &port,
+                &reason,
+                &revision,
+                &run_id,
+                &seen_at_ms,
+                &step,
+            ))?,
+            move |connection| {
+                write_transaction(
+                    connection,
+                    HISTORY_OPERATION,
+                    EGRESS_LEDGER_TABLE,
+                    |connection| {
+                        let current = AgentRunRepository::get(connection, run_id)?;
+                        if current.run.revision != revision {
+                            return Err(Error::AgentRun {
+                                reason: shared_errors::AgentRunError::RevisionConflict {
                                     run_id: run_id.to_hex(),
-                                    count: EGRESS_COUNT_INCREMENT,
-                                })
+                                },
+                            });
+                        }
+                        if current.run.state != RunState::Running {
+                            return Err(invalid());
+                        }
+                        let key = (run_id.to_hex(), host.clone(), port, reason.clone());
+                        let existing: Option<EgressDenialRow> = agent_egress_denials::table
+                            .find(key.clone())
+                            .first(connection)
+                            .optional()
+                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                        if let Some(mut row) = existing {
+                            row.count = increment_count(row.count)?;
+                            row.last_seen_at_ms = row.last_seen_at_ms.max(seen_at_ms);
+                            diesel::update(agent_egress_denials::table.find(key))
+                                .set(&row)
                                 .execute(connection)
                                 .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                            AgentRunRepository::transition_in_transaction(
+                                connection, run_id, revision, &next, &step,
+                            )?;
+                            return Ok(());
                         }
-                    }
-                    AgentRunRepository::transition_in_transaction(
-                        connection, run_id, revision, &next, &step,
-                    )?;
-                    return Ok(());
-                }
-                AgentRunRepository::transition_in_transaction(
-                    connection, run_id, revision, &next, &step,
-                )?;
-                diesel::insert_into(agent_egress_denials::table)
-                    .values(EgressDenialRow {
-                        run_id: run_id.to_hex(),
-                        host,
-                        port,
-                        reason,
-                        count: EGRESS_COUNT_INCREMENT,
-                        first_seen_at_ms: seen_at_ms,
-                        last_seen_at_ms: seen_at_ms,
-                    })
-                    .execute(connection)
-                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                Ok(())
-            })
-        })
+                        let count: i64 = agent_egress_denials::table
+                            .filter(agent_egress_denials::run_id.eq(run_id.to_hex()))
+                            .count()
+                            .get_result(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                        if count >= AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX {
+                            let existing: Option<EgressOverflowRow> =
+                                agent_egress_denial_overflow::table
+                                    .find(run_id.to_hex())
+                                    .first(connection)
+                                    .optional()
+                                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                            match existing {
+                                Some(mut row) => {
+                                    row.count = increment_count(row.count)?;
+                                    diesel::update(
+                                        agent_egress_denial_overflow::table.find(run_id.to_hex()),
+                                    )
+                                    .set(&row)
+                                    .execute(connection)
+                                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                                }
+                                None => {
+                                    diesel::insert_into(agent_egress_denial_overflow::table)
+                                        .values(EgressOverflowRow {
+                                            run_id: run_id.to_hex(),
+                                            count: EGRESS_COUNT_INCREMENT,
+                                        })
+                                        .execute(connection)
+                                        .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                                }
+                            }
+                            AgentRunRepository::transition_in_transaction(
+                                connection, run_id, revision, &next, &step,
+                            )?;
+                            return Ok(());
+                        }
+                        AgentRunRepository::transition_in_transaction(
+                            connection, run_id, revision, &next, &step,
+                        )?;
+                        diesel::insert_into(agent_egress_denials::table)
+                            .values(EgressDenialRow {
+                                run_id: run_id.to_hex(),
+                                host,
+                                port,
+                                reason,
+                                count: EGRESS_COUNT_INCREMENT,
+                                first_seen_at_ms: seen_at_ms,
+                                last_seen_at_ms: seen_at_ms,
+                            })
+                            .execute(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                        Ok(())
+                    },
+                )
+            },
+        )
         .await
     }
 
@@ -1168,60 +1189,71 @@ impl SqlStore {
             return Err(invalid());
         }
         let elapsed_ms = i64::try_from(elapsed_ms).map_err(|_| invalid())?;
-        self.write(move |connection| {
-            write_transaction(connection, HISTORY_OPERATION, EGRESS_ALLOWED_TABLE, |connection| {
-                let current = AgentRunRepository::get(connection, run_id)?;
-                if current.run.state != RunState::Running {
-                    return Err(invalid());
-                }
-                let count: i64 = agent_egress_allowed::table
-                    .filter(agent_egress_allowed::run_id.eq(run_id.to_hex()))
-                    .count()
-                    .get_result(connection)
-                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                if count >= AGENT_EGRESS_ALLOWED_PER_RUN_MAX {
-                    let existing: Option<EgressAllowedOverflowRow> =
-                        agent_egress_allowed_overflow::table
-                            .find(run_id.to_hex())
-                            .first(connection)
-                            .optional()
+        self.write(
+            payload_bytes_of(&(&elapsed_ms, &host, &observed_at_ms, &run_id, &status))?,
+            move |connection| {
+                write_transaction(
+                    connection,
+                    HISTORY_OPERATION,
+                    EGRESS_ALLOWED_TABLE,
+                    |connection| {
+                        let current = AgentRunRepository::get(connection, run_id)?;
+                        if current.run.state != RunState::Running {
+                            return Err(invalid());
+                        }
+                        let count: i64 = agent_egress_allowed::table
+                            .filter(agent_egress_allowed::run_id.eq(run_id.to_hex()))
+                            .count()
+                            .get_result(connection)
                             .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                    match existing {
-                        Some(mut row) => {
-                            row.count = increment_count(row.count)?;
-                            diesel::update(
-                                agent_egress_allowed_overflow::table.find(run_id.to_hex()),
-                            )
-                            .set(&row)
+                        if count >= AGENT_EGRESS_ALLOWED_PER_RUN_MAX {
+                            let existing: Option<EgressAllowedOverflowRow> =
+                                agent_egress_allowed_overflow::table
+                                    .find(run_id.to_hex())
+                                    .first(connection)
+                                    .optional()
+                                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
+                            match existing {
+                                Some(mut row) => {
+                                    row.count = increment_count(row.count)?;
+                                    diesel::update(
+                                        agent_egress_allowed_overflow::table.find(run_id.to_hex()),
+                                    )
+                                    .set(&row)
+                                    .execute(connection)
+                                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
+                                }
+                                None => {
+                                    diesel::insert_into(agent_egress_allowed_overflow::table)
+                                        .values(EgressAllowedOverflowRow {
+                                            run_id: run_id.to_hex(),
+                                            count: EGRESS_COUNT_INCREMENT,
+                                        })
+                                        .execute(connection)
+                                        .map_err(sql_err(
+                                            HISTORY_OPERATION,
+                                            EGRESS_ALLOWED_TABLE,
+                                        ))?;
+                                }
+                            }
+                            return Ok(());
+                        }
+                        diesel::insert_into(agent_egress_allowed::table)
+                            .values(EgressAllowedRow {
+                                run_id: run_id.to_hex(),
+                                sequence: count + EGRESS_COUNT_INCREMENT,
+                                host,
+                                status: i32::from(status),
+                                elapsed_ms,
+                                observed_at_ms,
+                            })
                             .execute(connection)
                             .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                        }
-                        None => {
-                            diesel::insert_into(agent_egress_allowed_overflow::table)
-                                .values(EgressAllowedOverflowRow {
-                                    run_id: run_id.to_hex(),
-                                    count: EGRESS_COUNT_INCREMENT,
-                                })
-                                .execute(connection)
-                                .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                        }
-                    }
-                    return Ok(());
-                }
-                diesel::insert_into(agent_egress_allowed::table)
-                    .values(EgressAllowedRow {
-                        run_id: run_id.to_hex(),
-                        sequence: count + EGRESS_COUNT_INCREMENT,
-                        host,
-                        status: i32::from(status),
-                        elapsed_ms,
-                        observed_at_ms,
-                    })
-                    .execute(connection)
-                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                Ok(())
-            })
-        })
+                        Ok(())
+                    },
+                )
+            },
+        )
         .await
     }
 
@@ -1368,37 +1400,40 @@ impl SqlStore {
             }
         };
         let result = self
-            .write(move |connection| {
-                write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
-                    if let Some((revision, next, step)) = transition {
-                        AgentRunRepository::transition_in_transaction(
-                            connection, run_id, revision, &next, &step,
-                        )?;
-                    } else {
-                        AgentRunRepository::get(connection, run_id)?;
-                    }
-                    let count: i64 = agent_artifacts::table
-                        .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
-                        .count()
-                        .get_result(connection)
-                        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    let limit = AGENT_ARTIFACTS_PER_RUN_MAX
-                        + if failure_artifact { AGENT_FAILURE_ARTIFACT_RESERVE } else { 0 };
-                    let artifact_count = i64::try_from(rows.len()).map_err(|_| invalid())?;
-                    if count.checked_add(artifact_count).ok_or_else(invalid)? > limit {
-                        return Err(Error::AgentHistory {
-                            reason: AgentHistoryRejection::ArtifactCapacity,
-                        });
-                    }
-                    for row in &rows {
-                        diesel::insert_into(agent_artifacts::table)
-                            .values(row)
-                            .execute(connection)
+            .write(
+                payload_bytes_of(&(&failure_artifact, &rows, &run_id, &transition))?,
+                move |connection| {
+                    write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
+                        if let Some((revision, next, step)) = transition {
+                            AgentRunRepository::transition_in_transaction(
+                                connection, run_id, revision, &next, &step,
+                            )?;
+                        } else {
+                            AgentRunRepository::get(connection, run_id)?;
+                        }
+                        let count: i64 = agent_artifacts::table
+                            .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
+                            .count()
+                            .get_result(connection)
                             .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    }
-                    rows.into_iter().map(to_artifact).collect()
-                })
-            })
+                        let limit = AGENT_ARTIFACTS_PER_RUN_MAX
+                            + if failure_artifact { AGENT_FAILURE_ARTIFACT_RESERVE } else { 0 };
+                        let artifact_count = i64::try_from(rows.len()).map_err(|_| invalid())?;
+                        if count.checked_add(artifact_count).ok_or_else(invalid)? > limit {
+                            return Err(Error::AgentHistory {
+                                reason: AgentHistoryRejection::ArtifactCapacity,
+                            });
+                        }
+                        for row in &rows {
+                            diesel::insert_into(agent_artifacts::table)
+                                .values(row)
+                                .execute(connection)
+                                .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                        }
+                        rows.into_iter().map(to_artifact).collect()
+                    })
+                },
+            )
             .await;
         match result {
             Ok(artifacts) => Ok(artifacts),
@@ -1511,10 +1546,12 @@ impl SqlStore {
         }
         let root = artifact_root(app_data_dir)?;
         let plan = self
-            .maintenance(move |connection| plan_retention(connection, policy, now_ms, batch_limit))
+            .maintenance(payload_bytes_of(&(&batch_limit, &now_ms, &policy))?, move |connection| {
+                plan_retention(connection, policy, now_ms, batch_limit)
+            })
             .await?;
         let RetentionApplied { removed, paths, more, binding_more, sample_more } = self
-            .maintenance(move |connection| {
+            .maintenance(payload_bytes_of(&(&now_ms, &plan))?, move |connection| {
                 write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
                     apply_retention_plan(connection, plan, now_ms)
                 })

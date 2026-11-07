@@ -9,7 +9,7 @@ use shared_types::remote_protocol::MAX_DETAIL_CHARACTERS;
 
 use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::tables::{RECENT_REPOSITORY_IMPORT_TABLE, RECENT_REPOSITORY_TABLE};
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const RECENT_REPOSITORY_LIMIT: usize = 9;
 const REMOTE_RECENT_SCHEME: &str = "remote:";
@@ -196,8 +196,10 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
         legacy_entries: Vec<RecentRepositoryEntry>,
     ) -> Result<Vec<RecentRepositoryEntry>> {
-        self.write(move |connection| load_recent_repositories(connection, profile, &legacy_entries))
-            .await
+        self.write(payload_bytes_of(&(&legacy_entries, &profile))?, move |connection| {
+            load_recent_repositories(connection, profile, &legacy_entries)
+        })
+        .await
     }
 
     pub async fn replace_recent_repositories(
@@ -205,7 +207,9 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
         entries: Vec<RecentRepositoryEntry>,
     ) -> Result<()> {
-        self.write(move |connection| replace_recent_repositories(connection, profile, &entries))
-            .await
+        self.write(payload_bytes_of(&(&entries, &profile))?, move |connection| {
+            replace_recent_repositories(connection, profile, &entries)
+        })
+        .await
     }
 }

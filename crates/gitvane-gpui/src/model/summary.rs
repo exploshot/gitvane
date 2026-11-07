@@ -48,7 +48,10 @@ fn detail_of(summary: &DashboardSummary, filter: ViewFilter) -> String {
     }
 }
 
-pub(crate) fn summary_tabs(summary: &DashboardSummary, selected: ViewFilter) -> Vec<SummaryTabView> {
+pub(crate) fn summary_tabs(
+    summary: &DashboardSummary,
+    selected: ViewFilter,
+) -> Vec<SummaryTabView> {
     ViewFilter::ALL
         .iter()
         .map(|&filter| SummaryTabView {

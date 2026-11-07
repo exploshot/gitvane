@@ -12,13 +12,10 @@ pub fn summary_tabs(
     tabs: &[SummaryTabView],
     on_select: impl Fn(ViewFilter) -> SummaryTabHandler,
 ) -> Div {
-    div()
-        .debug_selector(|| SUMMARY_TABS_SELECTOR.to_owned())
-        .flex()
-        .flex_wrap()
-        .gap_2()
-        .children(tabs.iter().map(|tab| {
+    div().debug_selector(|| SUMMARY_TABS_SELECTOR.to_owned()).flex().flex_wrap().gap_2().children(
+        tabs.iter().map(|tab| {
             let handler = on_select(tab.filter);
             summary_tab(tab, move |event, window, cx| handler(event, window, cx))
-        }))
+        }),
+    )
 }

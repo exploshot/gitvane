@@ -5,9 +5,7 @@ use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use workspace_runtime::dashboard::{
     BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState, UnavailableReason,
 };
-use workspace_runtime::dashboard_view::{
-    AttentionCoverage, Count, DashboardSummary, ViewFilter,
-};
+use workspace_runtime::dashboard_view::{AttentionCoverage, Count, DashboardSummary, ViewFilter};
 
 const CLEAN: &str = "/work/clean";
 const DIRTY: &str = "/work/dirty";

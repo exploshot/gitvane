@@ -40,8 +40,7 @@ impl DashboardModel {
 
     pub fn from_snapshot(snapshot: &DashboardSnapshot, filter: ViewFilter) -> Self {
         let visible = filter.rows(snapshot);
-        let rows: Vec<RowView> =
-            visible.iter().map(|row| rows::row_view(row, snapshot)).collect();
+        let rows: Vec<RowView> = visible.iter().map(|row| rows::row_view(row, snapshot)).collect();
         let groups: Vec<AttentionGroupView> = attention::group_views(snapshot, filter);
         let attention = if !groups.is_empty() {
             AttentionState::Groups

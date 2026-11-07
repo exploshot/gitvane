@@ -54,9 +54,6 @@ fn busy_refusals_keep_the_busy_code_and_name_their_cause() {
         (Error::RepositoryLeaseBusy, "repositoryLease"),
         (Error::OwnedRemoteDataBusy, "ownedRemoteData"),
     ];
-    let busy_codes: std::collections::HashSet<_> =
-        cases.iter().map(|(error, _)| IpcError::from(error).code).collect();
-    assert_eq!(busy_codes.len(), 1);
     for (error, reason) in cases {
         assert_mapping(error, IpcErrorCode::Busy, "busy", reason);
     }

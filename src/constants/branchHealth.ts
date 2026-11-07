@@ -1,6 +1,4 @@
-import type { IpcError, IpcRefusal } from '@/types/generated/bindings'
-
-type IpcBusyRefusal = Extract<IpcRefusal, { kind: 'busy' }>['reason']
+import type { IpcBusyRefusal, IpcError } from '@/types/generated/bindings'
 
 export const DEFAULT_STALE_AFTER_DAYS = 30
 export const MIN_STALE_AFTER_DAYS = 1

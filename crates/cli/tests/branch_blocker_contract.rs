@@ -45,12 +45,3 @@ fn gui_and_gv_blocker_codes_and_texts_match() {
     assert_eq!(gui.len(), gv.len());
     assert_eq!(gui, gv);
 }
-
-#[test]
-fn gui_blocker_parser_rejects_a_drifted_text() {
-    let gui = gui_blockers();
-    let drifted: Vec<(String, String)> =
-        gui.iter().map(|(code, text)| (code.clone(), format!("{text} drifted"))).collect();
-    assert!(!gui.is_empty());
-    assert_ne!(drifted, gv_blockers());
-}

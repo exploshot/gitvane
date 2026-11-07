@@ -17,7 +17,7 @@ use crate::staged_directory_removal::{
     MAX_STAGED_TREE_DEPTH, QuarantineReconciliation, SNAPSHOT_ROOT_QUARANTINE_NAME,
     SnapshotRemovalPhase, StagedQuarantineIdentity, reconcile_recorded_snapshot_quarantine,
     record_staged_checkout_snapshot, remove_recorded_snapshot_directory,
-    remove_snapshot_directory_recorded_with, staged_tree_depth_error,
+    remove_snapshot_directory_recorded_with,
 };
 use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind};
 #[cfg(not(unix))]
@@ -116,7 +116,7 @@ const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 
 #[cfg(unix)]
-mod cleanup_check {
+pub(crate) mod cleanup_check {
     pub const JSON_DECODE: &str = "cleanup record JSON decoding";
     pub const JSON_ENCODE: &str = "cleanup record JSON encoding";
     pub const RECORD_OPEN: &str = "cleanup record open without following symlinks";
@@ -191,13 +191,23 @@ mod cleanup_check {
     pub const FOREIGN_ENTRY: &str = "cleanup staging holds only recorded entries; inspect the named entry and remove it manually, then rerun the cleanup";
     pub const STAGED_ABSENT: &str = "quarantined checkout has no staged checkout sibling";
     pub const SINGLE_CHECKOUT: &str = "staged checkout and recovery are not both present";
+    pub const STAGED_TREE_DEPTH: &str = "staged tree entry stays within the maximum depth";
 }
 
 #[cfg(unix)]
-fn invalid_cleanup(path: &std::path::Path, check: &'static str) -> std::io::Error {
+pub(crate) fn invalid_cleanup(path: &std::path::Path, check: &'static str) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
         Error::MergeCleanupValidation { path: path.to_path_buf(), check },
+    )
+}
+
+#[cfg(unix)]
+pub(crate) fn is_staged_tree_depth_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.get_ref().and_then(|inner| inner.downcast_ref::<Error>()),
+        Some(Error::MergeCleanupValidation { check, .. })
+            if *check == cleanup_check::STAGED_TREE_DEPTH
     )
 }
 
@@ -509,7 +519,7 @@ fn first_unrecorded_entry(
     depth: usize,
 ) -> std::io::Result<Option<std::path::PathBuf>> {
     if depth >= MAX_STAGED_TREE_DEPTH {
-        return Err(staged_tree_depth_error(directory));
+        return Err(invalid_cleanup(directory, cleanup_check::STAGED_TREE_DEPTH));
     }
     let Some(names) = sorted_directory_names(directory)? else {
         return Ok(None);

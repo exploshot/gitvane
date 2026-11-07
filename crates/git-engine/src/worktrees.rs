@@ -2115,12 +2115,13 @@ fn remove_checkout_with_retry(
         match attempt() {
             Ok(()) => Ok(true),
             Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::DirectoryNotEmpty
-                        | std::io::ErrorKind::InvalidData
-                        | std::io::ErrorKind::NotFound
-                ) =>
+                if !crate::merge_cleanup::is_staged_tree_depth_error(&error)
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::DirectoryNotEmpty
+                            | std::io::ErrorKind::InvalidData
+                            | std::io::ErrorKind::NotFound
+                    ) =>
             {
                 Ok(false)
             }
@@ -3470,6 +3471,10 @@ fn recover_staged_removal(
         let removal = remove_recorded_checkout(record, marker);
         match removal {
             Ok(()) => {}
+            #[cfg(unix)]
+            Err(error) if crate::merge_cleanup::is_staged_tree_depth_error(&error) => {
+                return Err(staged_tree_io_error(&record.staging, &error));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
                 return Ok(None);
             }
@@ -3483,7 +3488,7 @@ fn recover_staged_removal(
             {
                 return Ok(None);
             }
-            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+            Err(error) => return Err(staged_tree_io_error(&record.staging, &error)),
         }
     }
     if staging == RemovalMatch::Present && !remove_recorded_staging_directory(record, marker)? {
@@ -3565,6 +3570,19 @@ fn staging_provenance_matches(staging: &Path, marker: &Path) -> Result<bool, Err
     }
 }
 
+fn staged_tree_io_error(staging_path: &Path, error: &std::io::Error) -> Error {
+    #[cfg(unix)]
+    if crate::merge_cleanup::is_staged_tree_depth_error(error) {
+        return Error::WorktreeStagedDeletionFailed {
+            staging_path: staging_path.to_path_buf(),
+            detail: error.to_string(),
+        };
+    }
+    #[cfg(not(unix))]
+    let _ = staging_path;
+    worktree_err(PRUNE_OPERATION, &error.to_string())
+}
+
 fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> Result<bool, Error> {
     remove_staging_repository_identity(&record.staging, marker)?;
     #[cfg(not(unix))]
@@ -3597,7 +3615,7 @@ fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> R
         record.provenance_file.then_some(REMOVAL_PROVENANCE_FILE),
         MACOS_FINDER_FILE,
     );
-    let removed = removed.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    let removed = removed.map_err(|error| staged_tree_io_error(&record.staging, &error))?;
     #[cfg(unix)]
     if removed {
         let RemovalRecordRead::Checkout(updated) = read_removal_record(marker) else {
@@ -3690,12 +3708,13 @@ fn remove_identity_bound_staging_tree(
         match attempt() {
             Ok(()) => Ok(true),
             Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::DirectoryNotEmpty
-                        | std::io::ErrorKind::InvalidData
-                        | std::io::ErrorKind::NotFound
-                ) =>
+                if !crate::merge_cleanup::is_staged_tree_depth_error(&error)
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::DirectoryNotEmpty
+                            | std::io::ErrorKind::InvalidData
+                            | std::io::ErrorKind::NotFound
+                    ) =>
             {
                 Ok(false)
             }
@@ -3836,7 +3855,7 @@ fn recover_provenance_removal(
         Some(REMOVAL_PROVENANCE_FILE),
         MACOS_FINDER_FILE,
     );
-    if !removed.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))? {
+    if !removed.map_err(|error| staged_tree_io_error(&provenance.staging_directory, &error))? {
         return Ok(None);
     }
     #[cfg(unix)]
@@ -3968,6 +3987,9 @@ fn recover_staged_checkout(
         before_attempt,
     ) {
         Ok(()) => Ok(true),
+        Err(error) if crate::merge_cleanup::is_staged_tree_depth_error(&error) => {
+            Err(staged_tree_io_error(staging, &error))
+        }
         Err(error)
             if matches!(
                 error.kind(),
@@ -3979,7 +4001,7 @@ fn recover_staged_checkout(
         {
             Ok(false)
         }
-        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        Err(error) => Err(staged_tree_io_error(staging, &error)),
     }
 }
 
@@ -4244,6 +4266,9 @@ fn validated_removal_provenance_at(
                 );
                 checkout_entries = match recorded {
                     Ok(entries) => entries,
+                    Err(error) if crate::merge_cleanup::is_staged_tree_depth_error(&error) => {
+                        return Err(staged_tree_io_error(staging_directory, &error));
+                    }
                     Err(error)
                         if matches!(
                             error.kind(),
@@ -4254,7 +4279,7 @@ fn validated_removal_provenance_at(
                     {
                         return Ok(None);
                     }
-                    Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+                    Err(error) => return Err(staged_tree_io_error(staging_directory, &error)),
                 };
             }
             true

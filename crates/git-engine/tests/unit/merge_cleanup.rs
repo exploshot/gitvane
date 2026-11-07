@@ -1237,6 +1237,74 @@ fn merge_cleanup_replay_names_the_foreign_entry_that_blocks_recovery() {
 }
 
 #[cfg(unix)]
+const UNSEARCHABLE_DIRECTORY_MODE: u32 = 0o600;
+
+#[cfg(unix)]
+const SEARCHABLE_DIRECTORY_MODE: u32 = 0o700;
+
+#[cfg(unix)]
+const CLEANUP_METADATA_CHECK_TEXT: &str = "cleanup path metadata read";
+
+#[cfg(unix)]
+struct DirectoryModeRestore(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for DirectoryModeRestore {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let restored = std::fs::set_permissions(
+            &self.0,
+            std::fs::Permissions::from_mode(SEARCHABLE_DIRECTORY_MODE),
+        );
+        assert!(restored.is_ok() || std::thread::panicking(), "restore directory permissions");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_reports_a_metadata_read_failure_instead_of_naming_finder_metadata() {
+    use std::os::unix::fs::PermissionsExt;
+
+    assert_ne!(unsafe { libc::geteuid() }, 0, "requires a non-root test runner");
+    let fixture = vanished_quarantine_fixture_over(&["crates"], &[(TRACKED_FILE, TRACKED_BYTES)]);
+    let recorded = fixture.recovery.join("crates");
+    let finder = recorded.join(FINDER_METADATA);
+    let late = recorded.join("late-file");
+    std::fs::write(&finder, b"finder").expect("Finder metadata");
+    std::fs::write(&late, b"keep").expect("unrecorded child");
+    let restore = DirectoryModeRestore(recorded.clone());
+    std::fs::set_permissions(
+        &recorded,
+        std::fs::Permissions::from_mode(UNSEARCHABLE_DIRECTORY_MODE),
+    )
+    .expect("drop search permission");
+    assert_eq!(
+        std::fs::metadata(&recorded).expect("recorded directory").permissions().mode() & 0o777,
+        UNSEARCHABLE_DIRECTORY_MODE
+    );
+    assert_eq!(std::fs::read_dir(&recorded).expect("readable directory").count(), 2);
+    assert!(std::fs::symlink_metadata(&finder).is_err(), "lstat must fail without search");
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("independent recovery outcomes");
+
+    assert_recovery_requires_attention(&result);
+    let detail = result
+        .cleanup_recovery
+        .iter()
+        .find_map(|outcome| outcome.detail.as_deref())
+        .expect("blocked detail");
+    assert!(detail.contains(CLEANUP_METADATA_CHECK_TEXT), "{detail}");
+    assert!(detail.contains(finder.to_str().expect("finder path")), "{detail}");
+    assert!(!detail.contains("remove it manually"), "{detail}");
+    drop(restore);
+    assert_eq!(std::fs::read(&late).expect("late file"), b"keep");
+    assert!(finder.is_file());
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
 #[test]
 fn merge_cleanup_replay_names_a_foreign_file_nested_under_a_recorded_directory() {
     let fixture = vanished_quarantine_fixture_over(

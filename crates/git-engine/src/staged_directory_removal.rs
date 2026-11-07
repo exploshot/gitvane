@@ -41,20 +41,6 @@ pub(crate) const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
 #[cfg(unix)]
 pub(crate) const MAX_STAGED_TREE_DEPTH: usize = 128;
 #[cfg(unix)]
-const STAGED_TREE_DEPTH_CHECK: &str = "staged tree entry stays within the maximum depth";
-
-#[cfg(unix)]
-pub(crate) fn staged_tree_depth_error(path: &Path) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        shared_errors::Error::MergeCleanupValidation {
-            path: path.to_path_buf(),
-            check: STAGED_TREE_DEPTH_CHECK,
-        },
-    )
-}
-
-#[cfg(unix)]
 fn reserve_quarantine_path(parent: &Path) -> io::Result<std::path::PathBuf> {
     let mut nonce = [0u8; QUARANTINE_NONCE_BYTES];
     getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
@@ -365,7 +351,10 @@ pub fn record_staged_checkout_snapshot(
             };
             let relative = prefix.join(OsStr::from_bytes(name.as_bytes()));
             if relative.components().count() >= MAX_STAGED_TREE_DEPTH {
-                return Err(staged_tree_depth_error(&staging.join(checkout_name).join(&relative)));
+                return Err(crate::merge_cleanup::invalid_cleanup(
+                    &staging.join(checkout_name).join(&relative),
+                    crate::merge_cleanup::cleanup_check::STAGED_TREE_DEPTH,
+                ));
             }
             if matches!(kind, SnapshotKind::Directory) {
                 let child =

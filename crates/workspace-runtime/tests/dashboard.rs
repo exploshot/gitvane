@@ -657,7 +657,12 @@ fn unavailable_rows_are_listed_for_attention_and_reopen() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].kind, AttentionKind::Unavailable);
     assert_eq!(groups[0].items.len(), unavailable.len());
-    assert!(groups[0].items.iter().all(|item| item.action == AttentionAction::ReopenUnavailable));
+    assert!(
+        groups[0]
+            .items
+            .iter()
+            .all(|item| matches!(item.action, AttentionAction::ReopenUnavailable(_)))
+    );
     assert!(groups[0].items.iter().all(|item| !item.stale && !item.checking));
 }
 

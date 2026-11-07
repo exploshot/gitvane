@@ -409,12 +409,12 @@ pub const ATTENTION_ORDER: [AttentionKind; 4] = [
     AttentionKind::Unavailable,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttentionAction {
     ResolveConflicts { files: usize },
     ReviewChanges { files: usize },
     InspectDetachedHead,
-    ReopenUnavailable,
+    ReopenUnavailable(UnavailableReason),
 }
 
 impl AttentionAction {
@@ -423,7 +423,7 @@ impl AttentionAction {
             Self::ResolveConflicts { .. } => AttentionKind::Conflicts,
             Self::ReviewChanges { .. } => AttentionKind::Changes,
             Self::InspectDetachedHead => AttentionKind::Branches,
-            Self::ReopenUnavailable => AttentionKind::Unavailable,
+            Self::ReopenUnavailable(_) => AttentionKind::Unavailable,
         }
     }
 }
@@ -443,15 +443,15 @@ pub struct AttentionGroup {
 }
 
 pub fn attention_item(row: &DashboardRow) -> Option<AttentionItem> {
-    let phase = row.state.phase();
-    if phase == RowPhase::Unavailable {
+    if let RowState::Unavailable(reason) = &row.state {
         return Some(AttentionItem {
             path: row.entry.path.clone(),
-            action: AttentionAction::ReopenUnavailable,
+            action: AttentionAction::ReopenUnavailable(reason.clone()),
             stale: false,
             checking: false,
         });
     }
+    let phase = row.state.phase();
     let summary = row.summary()?;
     let action = if summary.conflicts > 0 {
         AttentionAction::ResolveConflicts { files: summary.conflicts }

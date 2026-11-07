@@ -65,15 +65,7 @@ pub(crate) fn title_of(row: &DashboardRow) -> String {
     display_name(row).to_owned()
 }
 
-pub(crate) fn unavailable_label(row: &DashboardRow) -> Option<&'static str> {
-    match &row.state {
-        RowState::Unavailable(reason) => Some(unavailable_copy(reason)),
-        RowState::RemoteClosed => Some(copy::REMOTE_CLOSED),
-        _ => None,
-    }
-}
-
-fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
+pub(crate) fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
     match reason {
         UnavailableReason::Missing => copy::MISSING_PATH,
         UnavailableReason::InvalidRepository => copy::INVALID_REPOSITORY,

@@ -4,7 +4,7 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::{AttentionActionKind, attention_action_kind};
 
 use crate::copy;
-use crate::model::rows::{title_of, unavailable_label};
+use crate::model::rows::{title_of, unavailable_copy};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttentionView {
@@ -41,25 +41,26 @@ fn heading_of(kind: AttentionKind) -> &'static str {
     }
 }
 
-fn action_copy(action: AttentionAction, row: &DashboardRow) -> Option<(String, &'static str)> {
-    let copy = match action {
+fn action_copy(action: &AttentionAction) -> (String, &'static str) {
+    match action {
         AttentionAction::ResolveConflicts { files } => {
-            (copy::conflict_files(files), copy::RESOLVE_CONFLICTS)
+            (copy::conflict_files(*files), copy::RESOLVE_CONFLICTS)
         }
         AttentionAction::ReviewChanges { files } => {
-            (copy::changed_files(files), copy::REVIEW_CHANGES)
+            (copy::changed_files(*files), copy::REVIEW_CHANGES)
         }
         AttentionAction::InspectDetachedHead => {
             (copy::DETACHED_BRANCH.to_owned(), copy::INSPECT_BRANCHES)
         }
-        AttentionAction::ReopenUnavailable => (unavailable_label(row)?.to_owned(), copy::REOPEN),
-    };
-    Some(copy)
+        AttentionAction::ReopenUnavailable(reason) => {
+            (unavailable_copy(reason).to_owned(), copy::REOPEN)
+        }
+    }
 }
 
-fn item_view(item: &AttentionItem, row: &DashboardRow) -> Option<AttentionView> {
-    let (label, button) = action_copy(item.action, row)?;
-    Some(AttentionView {
+fn item_view(item: &AttentionItem, row: &DashboardRow) -> AttentionView {
+    let (label, button) = action_copy(&item.action);
+    AttentionView {
         path: item.path.clone(),
         title: title_of(row),
         label,
@@ -67,7 +68,7 @@ fn item_view(item: &AttentionItem, row: &DashboardRow) -> Option<AttentionView> 
         kind: attention_action_kind(item),
         stale: item.stale,
         checking: item.checking,
-    })
+    }
 }
 
 pub(crate) fn group_views(rows: &[&DashboardRow]) -> Vec<AttentionGroupView> {
@@ -81,7 +82,7 @@ pub(crate) fn group_views(rows: &[&DashboardRow]) -> Vec<AttentionGroupView> {
             items: items
                 .iter()
                 .filter(|(_, item)| item.action.kind() == *kind)
-                .filter_map(|(row, item)| item_view(item, row))
+                .map(|(row, item)| item_view(item, row))
                 .collect(),
         })
         .filter(|group| !group.items.is_empty())

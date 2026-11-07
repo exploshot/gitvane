@@ -166,7 +166,9 @@ fn action_for(kind: AttentionKind) -> AttentionAction {
         AttentionKind::Conflicts => AttentionAction::ResolveConflicts { files: 1 },
         AttentionKind::Changes => AttentionAction::ReviewChanges { files: 1 },
         AttentionKind::Branches => AttentionAction::InspectDetachedHead,
-        AttentionKind::Unavailable => AttentionAction::ReopenUnavailable,
+        AttentionKind::Unavailable => {
+            AttentionAction::ReopenUnavailable(UnavailableReason::Missing)
+        }
     }
 }
 

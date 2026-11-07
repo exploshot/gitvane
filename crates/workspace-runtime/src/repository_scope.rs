@@ -120,7 +120,7 @@ pub struct ScopeEntry {
     pub granted: GrantSource,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct VersionedScopeEntry {
     entry: ScopeEntry,
     generation: u64,
@@ -141,6 +141,11 @@ struct PreparedScopeEntry {
     pin: std::sync::Arc<std::fs::File>,
     #[cfg(unix)]
     common_pin: Option<std::sync::Arc<std::fs::File>>,
+}
+
+pub struct ScopeSnapshot {
+    identity: RepositoryIdentity,
+    prior: Option<VersionedScopeEntry>,
 }
 
 #[derive(Debug, Default)]
@@ -355,6 +360,26 @@ impl RepositoryScope {
     ) -> shared_errors::Result<Option<ScopeEntry>> {
         let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
         Ok(entries.entries.get(identity).map(|value| value.entry.clone()))
+    }
+
+    pub fn snapshot_entry(
+        &self,
+        identity: &RepositoryIdentity,
+    ) -> shared_errors::Result<ScopeSnapshot> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(ScopeSnapshot {
+            identity: identity.clone(),
+            prior: entries.entries.get(identity).cloned(),
+        })
+    }
+
+    pub fn restore_entry(&self, snapshot: ScopeSnapshot) -> shared_errors::Result<()> {
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        match snapshot.prior {
+            Some(prior) => entries.entries.insert(snapshot.identity, prior),
+            None => entries.entries.remove(&snapshot.identity),
+        };
+        Ok(())
     }
 
     pub fn list(&self) -> shared_errors::Result<Vec<(RepositoryIdentity, ScopeEntry)>> {

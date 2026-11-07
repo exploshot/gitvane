@@ -24,7 +24,7 @@ pub fn attention_row(
             div()
                 .flex()
                 .flex_col()
-                .child(div().child(SharedString::from(item.title.clone())))
+                .child(div().child(SharedString::from(item.title.text().to_owned())))
                 .child(muted_text(SharedString::from(item.label.clone()))),
         )
         .child(

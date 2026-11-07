@@ -101,7 +101,7 @@ pub fn repository_card(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(section_title(SharedString::from(row.title.clone())))
+                .child(section_title(SharedString::from(row.title.text().to_owned())))
                 .children(
                     row.needs_attention.then(|| badge(copy::ATTENTION_BADGE, BadgeTone::Warning)),
                 ),

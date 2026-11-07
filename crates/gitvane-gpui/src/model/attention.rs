@@ -4,12 +4,12 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::{AttentionActionKind, attention_action_kind};
 
 use crate::copy;
-use crate::model::rows::title_of;
+use crate::model::rows::{RowTitle, title_of};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttentionView {
     pub path: String,
-    pub title: String,
+    pub title: RowTitle,
     pub label: String,
     pub button: &'static str,
     pub kind: AttentionActionKind,
@@ -56,7 +56,7 @@ fn action_copy(action: AttentionAction) -> (String, &'static str) {
 fn item_view(item: &AttentionItem, rows: &[DashboardRow]) -> AttentionView {
     let title = match rows.iter().find(|row| row.entry.path == item.path) {
         Some(row) => title_of(row),
-        None => item.path.clone(),
+        None => RowTitle::Unnamed(item.path.clone()),
     };
     let (label, button) = action_copy(item.action);
     AttentionView {

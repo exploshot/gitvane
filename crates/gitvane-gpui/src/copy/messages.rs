@@ -12,4 +12,5 @@ pub const REMOVE_FAILED: &str = "Could not remove the repository from recents";
 pub const RESTORE_FAILED: &str = "Could not restore the repository to recents";
 pub const PICKER_FAILED: &str = "The folder picker failed";
 pub const RUNTIME_STOPPED: &str = "The repository runtime stopped responding";
-pub const VIEW_CLOSED: &str = "The dashboard closed before the action finished";
+pub const REMOVED_WITHOUT_UNDO: &str =
+    "Removed from recents; undo is unavailable because the dashboard closed";

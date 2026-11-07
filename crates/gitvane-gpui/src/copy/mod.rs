@@ -1,12 +1,10 @@
 mod attention;
 mod messages;
 mod rows;
-mod summary;
 
 pub use attention::*;
 pub use messages::*;
 pub use rows::*;
-pub use summary::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";
 pub const WORKSPACE_TITLE: &str = "Workspace";

@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{
     AsyncApp, Context, Entity, PathPromptOptions, Render, SharedString, WeakEntity, Window, div, px,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use workspace_runtime::dashboard::RowFailureSource;
 use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
@@ -81,19 +81,6 @@ impl DashboardView {
         self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
     }
 
-    fn settle(
-        this: &WeakEntity<Self>,
-        messages: &Entity<MessageCentre>,
-        cx: &mut AsyncApp,
-        update: impl FnOnce(&mut Self, &mut Context<Self>),
-    ) {
-        if let Err(error) = this.update(cx, update) {
-            messages.update(cx, |messages, cx| {
-                messages.push(copy::VIEW_CLOSED, Some(error.to_string()), cx)
-            });
-        }
-    }
-
     fn apply(&mut self, model: DashboardModel, cx: &mut Context<Self>) {
         if model.recent_failure != self.reported_failure {
             if let Some(failure) = &model.recent_failure {
@@ -106,14 +93,10 @@ impl DashboardView {
     }
 
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let opening = self.runtime.open_repository(path);
+        let runtime = self.runtime.clone();
         let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = opening.await;
-            Self::settle(&this, &messages, cx, |view, cx| match outcome {
-                Ok(_) => view.runtime.refresh(),
-                Err(error) => view.report(copy::OPEN_FAILED, Some(error.to_string()), cx),
-            });
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            open_and_report(&runtime, &messages, path, cx).await;
         })
         .detach();
     }
@@ -125,56 +108,32 @@ impl DashboardView {
             multiple: false,
             prompt: Some(copy::PICKER_PROMPT.into()),
         });
+        let runtime = self.runtime.clone();
         let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = picked.await;
-            Self::settle(&this, &messages, cx, |view, cx| match outcome {
-                Ok(Ok(Some(paths))) => {
-                    for path in paths {
-                        view.open_path(path, cx);
-                    }
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| match picked.await {
+            Ok(Ok(Some(paths))) => {
+                for path in paths {
+                    open_and_report(&runtime, &messages, path, cx).await;
                 }
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => view.report(copy::PICKER_FAILED, Some(error.to_string()), cx),
-                Err(error) => view.report(copy::PICKER_FAILED, Some(error.to_string()), cx),
-            });
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => deliver(&messages, Notice::picker(error.to_string()), cx),
+            Err(error) => deliver(&messages, Notice::picker(error.to_string()), cx),
         })
         .detach();
     }
 
     fn open_row(&mut self, path: String, source: RowFailureSource, cx: &mut Context<Self>) {
         let opening = self.runtime.open_repository(PathBuf::from(&path));
+        let runtime = self.runtime.clone();
         let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = opening.await;
-            Self::settle(&this, &messages, cx, |view, cx| {
-                view.finish_row_open(&path, source, outcome, cx)
-            });
+            if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
+                deliver(&messages, notice, cx);
+            }
         })
         .detach();
-    }
-
-    fn finish_row_open(
-        &mut self,
-        path: &str,
-        source: RowFailureSource,
-        outcome: Result<PathBuf>,
-        cx: &mut Context<Self>,
-    ) {
-        match outcome {
-            Ok(_) => {
-                self.runtime.clear_row_failure(path);
-                self.runtime.refresh();
-            }
-            Err(error) => {
-                self.runtime.report_row_failure(path, source, &error);
-                let summary = match source {
-                    RowFailureSource::Open => copy::OPEN_FAILED,
-                    RowFailureSource::Attention => copy::ATTENTION_OPEN_FAILED,
-                };
-                self.report(summary, Some(error.to_string()), cx);
-            }
-        }
     }
 
     pub fn reopen_remote(&mut self, path: String, cx: &mut Context<Self>) {
@@ -183,45 +142,35 @@ impl DashboardView {
         }
         cx.notify();
         let reopening = self.runtime.reopen_remote(path.clone());
+        let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = reopening.await;
-            Self::settle(&this, &messages, cx, |view, cx| {
-                view.reopening.remove(&path);
-                view.finish_reopen(outcome, cx);
-                cx.notify();
-            });
+            if let Some(notice) = finish_reopen(&runtime, outcome) {
+                deliver(&messages, notice, cx);
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.reopening.remove(&path);
+                    cx.notify();
+                });
+            }
         })
         .detach();
-    }
-
-    fn finish_reopen(&mut self, outcome: Result<ReopenOutcome>, cx: &mut Context<Self>) {
-        match outcome {
-            Ok(ReopenOutcome::Reopened { .. }) => self.runtime.refresh(),
-            Ok(ReopenOutcome::AlreadyReopening) => self.report(copy::REOPEN_ALREADY, None, cx),
-            Ok(ReopenOutcome::ConsentRequired(_)) => self.report(copy::REOPEN_CONSENT, None, cx),
-            Ok(ReopenOutcome::Abandoned(failure)) => {
-                self.report(copy::REOPEN_ABANDONED, Some(failure.detail), cx)
-            }
-            Ok(ReopenOutcome::Failed(failure)) => {
-                self.report(copy::REOPEN_FAILED, Some(failure.detail), cx)
-            }
-            Err(error) => self.report(copy::RUNTIME_STOPPED, Some(error.to_string()), cx),
-        }
     }
 
     pub fn remove_recent(&mut self, path: String, cx: &mut Context<Self>) {
         let removing = self.runtime.remove_recent(path);
         let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = removing.await;
-            Self::settle(&this, &messages, cx, |view, cx| match outcome {
-                Ok(entry) => {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
+            Ok(entry) => match this.upgrade() {
+                Some(view) => view.update(cx, |view, cx| {
                     view.last_removed = Some(entry);
                     cx.notify();
-                }
-                Err(error) => view.report(copy::REMOVE_FAILED, Some(error.to_string()), cx),
-            });
+                }),
+                None => deliver(&messages, Notice::removed_without_undo(entry), cx),
+            },
+            Err(error) => deliver(&messages, Notice::failure(copy::REMOVE_FAILED, &error), cx),
         })
         .detach();
     }
@@ -232,15 +181,16 @@ impl DashboardView {
         };
         let restoring = self.runtime.restore_recent(entry);
         let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = restoring.await;
-            Self::settle(&this, &messages, cx, |view, cx| match outcome {
-                Ok(()) => {
-                    view.last_removed = None;
-                    cx.notify();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match restoring.await {
+            Ok(()) => {
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| {
+                        view.last_removed = None;
+                        cx.notify();
+                    });
                 }
-                Err(error) => view.report(copy::RESTORE_FAILED, Some(error.to_string()), cx),
-            });
+            }
+            Err(error) => deliver(&messages, Notice::failure(copy::RESTORE_FAILED, &error), cx),
         })
         .detach();
     }
@@ -269,6 +219,90 @@ impl DashboardView {
                 self.open_row(path, RowFailureSource::Attention, cx)
             }
         }
+    }
+}
+
+struct Notice {
+    summary: &'static str,
+    detail: Option<String>,
+}
+
+impl Notice {
+    fn failure(summary: &'static str, error: &Error) -> Self {
+        let summary = match error {
+            Error::Ipc { .. } => copy::RUNTIME_STOPPED,
+            _ => summary,
+        };
+        Self { summary, detail: Some(error.to_string()) }
+    }
+
+    fn picker(detail: String) -> Self {
+        Self { summary: copy::PICKER_FAILED, detail: Some(detail) }
+    }
+
+    fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {
+        Self { summary: copy::REMOVED_WITHOUT_UNDO, detail: Some(entry.path) }
+    }
+
+    fn reopen(summary: &'static str, detail: Option<String>) -> Self {
+        Self { summary, detail }
+    }
+}
+
+fn deliver(messages: &Entity<MessageCentre>, notice: Notice, cx: &mut AsyncApp) {
+    messages.update(cx, |messages, cx| messages.push(notice.summary, notice.detail, cx));
+}
+
+async fn open_and_report(
+    runtime: &DashboardRuntime,
+    messages: &Entity<MessageCentre>,
+    path: PathBuf,
+    cx: &mut AsyncApp,
+) {
+    match runtime.open_repository(path).await {
+        Ok(_) => runtime.refresh(),
+        Err(error) => deliver(messages, Notice::failure(copy::OPEN_FAILED, &error), cx),
+    }
+}
+
+fn finish_row_open(
+    runtime: &DashboardRuntime,
+    path: &str,
+    source: RowFailureSource,
+    outcome: Result<PathBuf>,
+) -> Option<Notice> {
+    match outcome {
+        Ok(_) => {
+            runtime.clear_row_failure(path);
+            runtime.refresh();
+            None
+        }
+        Err(error) => {
+            runtime.report_row_failure(path, source, &error);
+            let summary = match source {
+                RowFailureSource::Open => copy::OPEN_FAILED,
+                RowFailureSource::Attention => copy::ATTENTION_OPEN_FAILED,
+            };
+            Some(Notice::failure(summary, &error))
+        }
+    }
+}
+
+fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> Option<Notice> {
+    match outcome {
+        Ok(ReopenOutcome::Reopened { .. }) => {
+            runtime.refresh();
+            None
+        }
+        Ok(ReopenOutcome::AlreadyReopening) => Some(Notice::reopen(copy::REOPEN_ALREADY, None)),
+        Ok(ReopenOutcome::ConsentRequired(_)) => Some(Notice::reopen(copy::REOPEN_CONSENT, None)),
+        Ok(ReopenOutcome::Abandoned(failure)) => {
+            Some(Notice::reopen(copy::REOPEN_ABANDONED, Some(failure.detail)))
+        }
+        Ok(ReopenOutcome::Failed(failure)) => {
+            Some(Notice::reopen(copy::REOPEN_FAILED, Some(failure.detail)))
+        }
+        Err(error) => Some(Notice::failure(copy::RUNTIME_STOPPED, &error)),
     }
 }
 

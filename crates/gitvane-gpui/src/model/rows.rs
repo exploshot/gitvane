@@ -25,22 +25,36 @@ pub enum RowBody {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowTitle {
+    Remote(String),
+    Directory(String),
+    Unnamed(String),
+}
+
+impl RowTitle {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Remote(text) | Self::Directory(text) | Self::Unnamed(text) => text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowView {
     pub path: String,
-    pub title: String,
+    pub title: RowTitle,
     pub body: RowBody,
     pub needs_attention: bool,
     pub actions: RecentActions,
     pub failure: Option<RowFailureSource>,
 }
 
-pub(crate) fn title_of(row: &DashboardRow) -> String {
-    if let Some(remote) = &row.entry.remote {
-        return remote.label.clone();
-    }
-    match Path::new(&row.entry.path).file_name().and_then(|name| name.to_str()) {
-        Some(name) => name.to_owned(),
-        None => row.entry.path.clone(),
+pub(crate) fn title_of(row: &DashboardRow) -> RowTitle {
+    match (&row.entry.remote, Path::new(&row.entry.path).file_name().and_then(|name| name.to_str()))
+    {
+        (Some(remote), _) => RowTitle::Remote(remote.label.clone()),
+        (None, Some(name)) => RowTitle::Directory(name.to_owned()),
+        (None, None) => RowTitle::Unnamed(row.entry.path.clone()),
     }
 }
 

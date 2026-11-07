@@ -327,11 +327,6 @@ pub enum RowPhase {
     RemoteClosed,
 }
 
-impl RowPhase {
-    pub const ALL: [RowPhase; 5] =
-        [Self::Loading, Self::Ready, Self::Stale, Self::Unavailable, Self::RemoteClosed];
-}
-
 #[derive(Debug, Clone)]
 pub enum RowState {
     Loading { previous: Option<RepositoryReport> },

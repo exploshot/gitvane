@@ -1,12 +1,10 @@
 mod attention;
 mod rows;
-mod summary;
 
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
-pub use rows::{ReadySummary, RowBody, RowView};
-pub use summary::ViewFilter;
+pub use rows::{ReadySummary, RowBody, RowTitle, RowView};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {

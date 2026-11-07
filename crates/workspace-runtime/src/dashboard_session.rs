@@ -11,7 +11,8 @@ use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use crate::dashboard_source::RuntimeDashboardSource;
 use crate::jobs::GitScheduler;
 use crate::operational_repository::{
-    open_repository, restore_repository_grant_with_store, revoke_repository_grant,
+    GrantRollback, GrantRollbackOutcome, open_repository_tracked,
+    restore_repository_grant_with_store, roll_back_open,
 };
 use crate::recent_repositories::{self, RemoteSessions};
 use crate::repository_scope::RepositoryScope;
@@ -22,6 +23,7 @@ const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
 const RECENT_NOT_LISTED: &str = "repository is not in the recent list";
 const GRANT_ROLLBACK_FAILED: &str = "repository grant rollback failed";
+const RECENT_ORDER_EXHAUSTED: &str = "recent repository order is exhausted";
 
 pub struct UnsupportedRemoteReopener;
 
@@ -43,6 +45,7 @@ pub struct DashboardSession {
     profile: RecentRepositoryProfile,
     service: DashboardService,
     reopen: Arc<RemoteReopen>,
+    recents: tokio::sync::Mutex<()>,
 }
 
 pub fn seed_scope(store: &store::SqlStore, scope: &RepositoryScope) -> Result<()> {
@@ -54,36 +57,8 @@ pub fn seed_scope(store: &store::SqlStore, scope: &RepositoryScope) -> Result<()
     Ok(())
 }
 
-struct OpenedRepository {
-    canonical: PathBuf,
-    created_grant: Option<String>,
-}
-
 fn utf8_path(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })
-}
-
-fn gui_grants(store: &store::SqlStore) -> Result<Vec<store::AuthorizedRepositoryGrant>> {
-    Ok(store::load_authorized_repositories(store, store::DurableGrantee::Gui)?.grants)
-}
-
-fn open_tracking_grant(
-    store: &store::SqlStore,
-    scope: &RepositoryScope,
-    path: &Path,
-) -> Result<OpenedRepository> {
-    let before = gui_grants(store)?;
-    let canonical = open_repository(store, scope, path)?;
-    let text = utf8_path(&canonical)?;
-    let created_grant = if before.iter().any(|grant| grant.canonical_path == text) {
-        None
-    } else {
-        gui_grants(store)?
-            .into_iter()
-            .find(|grant| grant.canonical_path == text)
-            .map(|grant| grant.identity)
-    };
-    Ok(OpenedRepository { canonical, created_grant })
 }
 
 impl DashboardSession {
@@ -114,7 +89,7 @@ impl DashboardSession {
         };
         let service = DashboardService::new(Arc::new(source), DashboardPolicy::STANDARD);
         let reopen = Arc::new(RemoteReopen::new(reopener, DashboardPolicy::STANDARD.retry));
-        Ok(Self { store, scope, profile, service, reopen })
+        Ok(Self { store, scope, profile, service, reopen, recents: tokio::sync::Mutex::new(()) })
     }
 
     pub fn service(&self) -> &DashboardService {
@@ -126,10 +101,11 @@ impl DashboardSession {
     }
 
     pub async fn open_repository(&self, path: PathBuf) -> Result<PathBuf> {
+        let _recents = self.recents.lock().await;
         let store = Arc::clone(&self.store);
         let scope = Arc::clone(&self.scope);
         let opened = run_blocking(SESSION_OPERATION, move || {
-            open_tracking_grant(store.as_ref(), scope.as_ref(), path.as_path())
+            open_repository_tracked(store.as_ref(), scope.as_ref(), path.as_path())
         })
         .await?;
         let entry = RecentRepositoryEntry {
@@ -140,44 +116,53 @@ impl DashboardSession {
         };
         match self.record_front(entry).await {
             Ok(()) => Ok(opened.canonical),
-            Err(error) => Err(self.roll_back_grant(opened, error).await),
+            Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
         }
     }
 
     pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
-        let mut entries = recent_repositories::list(&self.store, self.profile).await?;
-        let position = entries
-            .iter()
-            .position(|entry| entry.path == path)
-            .ok_or_else(|| Error::Validation { reason: RECENT_NOT_LISTED.to_owned() })?;
-        let removed = entries.remove(position);
-        recent_repositories::replace(&self.store, self.profile, entries).await?;
+        let removed = {
+            let _recents = self.recents.lock().await;
+            let mut entries = recent_repositories::list(&self.store, self.profile).await?;
+            let position = entries
+                .iter()
+                .position(|entry| entry.path == path)
+                .ok_or_else(|| Error::Validation { reason: RECENT_NOT_LISTED.to_owned() })?;
+            let removed = entries.remove(position);
+            recent_repositories::replace(&self.store, self.profile, entries).await?;
+            removed
+        };
         self.service.clear_row_failure(path);
         self.service.refresh().await;
         Ok(removed)
     }
 
     pub async fn restore_recent(&self, entry: RecentRepositoryEntry) -> Result<()> {
-        self.record_front(entry).await?;
+        {
+            let _recents = self.recents.lock().await;
+            self.record_front(entry).await?;
+        }
         self.service.refresh().await;
         Ok(())
     }
 
-    async fn roll_back_grant(&self, opened: OpenedRepository, error: Error) -> Error {
-        let Some(identity) = opened.created_grant else {
-            return error;
-        };
+    async fn roll_back_grant(
+        &self,
+        canonical: PathBuf,
+        rollback: GrantRollback,
+        error: Error,
+    ) -> Error {
         let store = Arc::clone(&self.store);
         let scope = Arc::clone(&self.scope);
-        let rollback = run_blocking(SESSION_OPERATION, move || {
-            revoke_repository_grant(store.as_ref(), scope.as_ref(), &identity)
+        let outcome = run_blocking(SESSION_OPERATION, move || {
+            roll_back_open(store.as_ref(), scope.as_ref(), rollback)
         })
         .await;
-        match rollback {
-            Ok(_) => error,
+        match outcome {
+            Ok(GrantRollbackOutcome::Restored | GrantRollbackOutcome::Superseded) => error,
             Err(rollback) => Error::Repo {
                 operation: SESSION_OPERATION,
-                path: Some(opened.canonical),
+                path: Some(canonical),
                 detail: format!("{error}; {GRANT_ROLLBACK_FAILED}: {rollback}"),
             },
         }
@@ -188,7 +173,13 @@ impl DashboardSession {
             .map_err(|_| Error::Validation { reason: UNIX_CLOCK_UNAVAILABLE.to_owned() })?;
         let mut entries = recent_repositories::list(&self.store, self.profile).await?;
         entries.retain(|existing| existing.path != entry.path);
-        let opened_at = entries.iter().map(|existing| existing.opened_at).fold(now, i64::max);
+        let opened_at = entries.iter().try_fold(now, |latest, existing| {
+            existing
+                .opened_at
+                .checked_add(1)
+                .map(|after| latest.max(after))
+                .ok_or_else(|| Error::Validation { reason: RECENT_ORDER_EXHAUSTED.to_owned() })
+        })?;
         entries.insert(0, RecentRepositoryEntry { opened_at, ..entry });
         entries.truncate(store::RECENT_REPOSITORY_LIMIT);
         recent_repositories::replace(&self.store, self.profile, entries).await

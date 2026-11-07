@@ -1,5 +1,5 @@
 use gpui::{
-    App, Bounds, Context, IntoElement, Render, TitlebarOptions, Window, WindowBounds,
+    App, AppContext, Bounds, Context, IntoElement, Render, TitlebarOptions, Window, WindowBounds,
     WindowOptions, div, px, size,
 };
 use gpui_platform::application;

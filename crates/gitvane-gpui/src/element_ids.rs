@@ -13,10 +13,10 @@ pub const TOAST_ACTION_ID: &str = "toast-action";
 const TOAST_ACTION_SELECTOR_PREFIX: &str = "toast-action-";
 pub const SEARCH_FIELD_ID: &str = "recent-search";
 pub const SEARCH_FIELD_SELECTOR: &str = "recent-search";
-pub const PILL_STATUS_ISSUES_ID: &str = "recent-pill-status-issues";
-pub const PILL_STATUS_ISSUES_SELECTOR: &str = "recent-pill-status-issues";
-pub const PILL_ATTENTION_ID: &str = "recent-pill-attention";
-pub const PILL_ATTENTION_SELECTOR: &str = "recent-pill-attention";
+pub const SCOPE_CLEAR_ID: &str = "scope-clear";
+pub const SCOPE_CLEAR_SELECTOR: &str = "scope-clear";
+pub const ATTENTION_FOOTER_ID: &str = "attention-footer";
+pub const ATTENTION_FOOTER_SELECTOR: &str = "attention-footer";
 pub const RECENTS_EMPTY_SELECTOR: &str = "recents-empty";
 pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
 pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
@@ -32,6 +32,7 @@ const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
 const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
 const REPOSITORY_REGRANT_PREFIX: &str = "repository-regrant-";
 const REPOSITORY_REOPEN_PREFIX: &str = "repository-reopen-";
+const REPOSITORY_MENU_PREFIX: &str = "repository-menu-";
 const REPOSITORY_REMOVE_PREFIX: &str = "repository-remove-";
 const ATTENTION_ROW_PREFIX: &str = "attention-row-";
 const ATTENTION_ACTION_PREFIX: &str = "attention-action-";
@@ -59,6 +60,14 @@ pub fn repository_action_selector(path: &str, action: RecentAction) -> String {
 
 pub fn repository_action_id(path: &str, action: RecentAction) -> SharedString {
     SharedString::from(repository_action_selector(path, action))
+}
+
+pub fn repository_menu_selector(path: &str) -> String {
+    format!("{REPOSITORY_MENU_PREFIX}{path}")
+}
+
+pub fn repository_menu_id(path: &str) -> SharedString {
+    SharedString::from(repository_menu_selector(path))
 }
 
 pub fn attention_row_selector(path: &str) -> String {

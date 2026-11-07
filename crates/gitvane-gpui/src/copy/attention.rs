@@ -10,3 +10,12 @@ pub const RESOLVE_CONFLICTS: &str = "Resolve conflicts";
 pub const REVIEW_CHANGES: &str = "Review changes";
 pub const INSPECT_BRANCHES: &str = "View branches";
 pub const DETACHED_BRANCH: &str = "This repository is not on a branch";
+pub const ATTENTION_UNAVAILABLE: &str = "Unavailable repositories";
+pub const SHOW_STATUS: &str = "Open repository status";
+
+pub fn attention_incomplete(count: usize) -> String {
+    match count {
+        1 => "1 repository could not be checked.".to_owned(),
+        _ => format!("{count} repositories could not be checked."),
+    }
+}

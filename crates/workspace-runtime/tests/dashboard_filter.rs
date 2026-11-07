@@ -172,13 +172,25 @@ fn empty_snapshot_distinguishes_loading_from_no_repositories() {
 fn attention_scope_reports_each_empty_reason() {
     assert_eq!(attention_selection(&all_ready()), Some(EmptyReason::AttentionClear));
     assert_eq!(
-        attention_selection(&every_third_unavailable()),
+        attention_selection(&snapshot_of(|index| {
+            if index % UNAVAILABLE_STRIDE == 0 {
+                RowState::RemoteClosed
+            } else {
+                RowState::Ready(report())
+            }
+        })),
         Some(EmptyReason::AttentionPartiallyClear)
     );
     assert_eq!(
-        attention_selection(&snapshot_of(|_| unavailable())),
+        attention_selection(&snapshot_of(|_| RowState::RemoteClosed)),
         Some(EmptyReason::AttentionUnavailable)
     );
+    let unavailable_rows = every_third_unavailable();
+    let selection =
+        select_recents(&unavailable_rows, &RecentFilter::scoped(RecentScope::AttentionOnly));
+    let expected = (0..ROW_COUNT).filter(|index| index % UNAVAILABLE_STRIDE == 0).count();
+    assert!(expected > 0);
+    assert_eq!(selection.rows.len(), expected);
     let mut checking = all_ready();
     checking.refreshing = true;
     assert_eq!(attention_selection(&checking), Some(EmptyReason::AttentionChecking));

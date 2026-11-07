@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    MESSAGE_TOAST_SELECTOR, PILL_ATTENTION_SELECTOR, PILL_STATUS_ISSUES_SELECTOR,
-    RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_SELECTOR, SEARCH_FIELD_SELECTOR,
+    ATTENTION_FOOTER_SELECTOR, MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR,
+    REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR,
     attention_action_selector, message_entry_selector, repository_action_selector,
-    repository_card_selector, toast_action_selector, unavailable_state_selector,
+    repository_card_selector, repository_menu_selector, summary_tab_selector,
+    toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::messages::MessageCentre;
@@ -32,6 +33,7 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
 use workspace_runtime::dashboard_filter::EmptyReason;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
+use workspace_runtime::dashboard_view::ViewFilter;
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 const PRESENT: &str = "/work/present";
@@ -472,8 +474,15 @@ fn every_rendered_row_action_has_a_button() {
                 .collect()
         });
     assert_eq!(actions.len(), row_count * 2);
-    for (path, action) in actions {
-        assert!(mounted.bounds(repository_action_selector(&path, action)).is_some());
+    for (path, action) in actions.iter().filter(|(_, action)| *action != RecentAction::Remove) {
+        assert!(mounted.bounds(repository_action_selector(path, *action)).is_some());
+    }
+    for (path, _) in actions.iter().filter(|(_, action)| *action == RecentAction::Remove) {
+        assert!(mounted.bounds(repository_action_selector(path, RecentAction::Remove)).is_none());
+        mounted.click(repository_menu_selector(path));
+        assert!(mounted.bounds(repository_action_selector(path, RecentAction::Remove)).is_some());
+        mounted.click(repository_menu_selector(path));
+        assert!(mounted.bounds(repository_action_selector(path, RecentAction::Remove)).is_none());
     }
     let primaries = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
         [PRESENT, VANISHED, REMOTE]
@@ -530,6 +539,7 @@ fn remove_then_undo_restores_the_removed_entry() {
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
+    mounted.click(repository_menu_selector(PRESENT));
     mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
     mounted.wait_until("undo action on the toast", |mounted| {
         mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
@@ -552,10 +562,12 @@ fn undo_on_the_first_toast_restores_the_first_removed_entry_only() {
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(repository_menu_selector(PRESENT));
     mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
     mounted.wait_until("first undo toast", |mounted| {
         mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
     });
+    mounted.click(repository_menu_selector(SECOND_PRESENT));
     mounted.click(repository_action_selector(SECOND_PRESENT, RecentAction::Remove));
     mounted.wait_until("second undo toast", |mounted| {
         mounted.bounds(toast_action_selector(SECOND_TOAST)).is_some()
@@ -577,6 +589,7 @@ fn removed_toast_expires_and_survives_a_later_failure_until_then() {
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(repository_menu_selector(PRESENT));
     mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
     mounted.wait_until("undo action on the toast", |mounted| {
         mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
@@ -624,7 +637,7 @@ fn attention_click_dispatches_by_kind_and_reports_an_attention_failure() {
 }
 
 #[test]
-fn search_and_pills_narrow_the_recent_list() {
+fn search_scope_and_tabs_narrow_the_recent_list() {
     let fixture =
         fixture(vec![local_entry(PRESENT), local_entry(VANISHED), local_entry(EXTRA_MISSING)]);
     let mut cx = TestAppContext::single();
@@ -640,16 +653,17 @@ fn search_and_pills_narrow_the_recent_list() {
     mounted.set_query("EXTRA");
     assert_eq!(mounted.row_paths(), vec![EXTRA_MISSING]);
     mounted.set_query("");
-    mounted.click(PILL_STATUS_ISSUES_SELECTOR.to_owned());
+    mounted.click(ATTENTION_FOOTER_SELECTOR.to_owned());
     mounted.wait_until("status issue scope", |mounted| {
         mounted.row_paths() == vec![VANISHED, EXTRA_MISSING]
     });
-    mounted.click(PILL_STATUS_ISSUES_SELECTOR.to_owned());
+    mounted.click(SCOPE_CLEAR_SELECTOR.to_owned());
     mounted.wait_until("scope cleared", |mounted| mounted.row_paths().len() == 3);
-    mounted.click(PILL_ATTENTION_SELECTOR.to_owned());
-    mounted.wait_until("attention scope settled", |mounted| {
-        mounted.empty_reason() == Some(EmptyReason::AttentionPartiallyClear)
+    mounted.click(summary_tab_selector(ViewFilter::Attention));
+    mounted.wait_until("attention view settled", |mounted| {
+        mounted.row_paths() == vec![VANISHED, EXTRA_MISSING]
     });
-    assert!(mounted.row_paths().is_empty());
-    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(attention_action_selector(VANISHED)).is_some());
+    assert!(mounted.bounds(attention_action_selector(EXTRA_MISSING)).is_some());
+    assert!(mounted.bounds(SCOPE_CLEAR_SELECTOR.to_owned()).is_some());
 }

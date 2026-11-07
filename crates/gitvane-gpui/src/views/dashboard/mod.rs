@@ -47,6 +47,7 @@ pub struct DashboardView {
     activation: Option<Subscription>,
     search_focus: FocusHandle,
     reopening: HashSet<String>,
+    menu_open: Option<String>,
     reported_failure: Option<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     remote: Option<Arc<RemoteRuntime>>,
@@ -83,6 +84,7 @@ impl DashboardView {
             activation: None,
             search_focus: cx.focus_handle(),
             reopening: HashSet::new(),
+            menu_open: None,
             reported_failure: None,
             pull_requests: None,
             remote: None,
@@ -155,6 +157,17 @@ impl DashboardView {
     pub fn toggle_scope(&mut self, scope: RecentScope, cx: &mut Context<Self>) {
         self.filter.scope = if self.filter.scope == scope { RecentScope::All } else { scope };
         self.rebuild(cx);
+    }
+
+    fn toggle_menu(&mut self, path: String, cx: &mut Context<Self>) {
+        self.menu_open =
+            if self.menu_open.as_deref() == Some(path.as_str()) { None } else { Some(path) };
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = None;
+        cx.notify();
     }
 
     pub fn filter(&self) -> &RecentFilter {
@@ -322,8 +335,15 @@ impl DashboardView {
                 self.open_row(path, RowFailureSource::Open, cx)
             }
             RecentAction::ReopenRemote => self.reopen_remote(path, cx),
-            RecentAction::Remove => self.remove_recent(path, cx),
+            RecentAction::Remove => {
+                self.menu_open = None;
+                self.remove_recent(path, cx)
+            }
         }
+    }
+
+    fn snapshot_row_is_remote(&self, path: &str) -> bool {
+        self.snapshot.rows.iter().any(|row| row.path() == path && row.is_remote())
     }
 
     fn run_attention_action(
@@ -339,6 +359,10 @@ impl DashboardView {
             | AttentionActionKind::ReopenStale => {
                 self.open_row(path, RowFailureSource::Attention, cx)
             }
+            AttentionActionKind::Reopen if self.snapshot_row_is_remote(&path) => {
+                self.reopen_remote(path, cx)
+            }
+            AttentionActionKind::Reopen => self.open_row(path, RowFailureSource::Attention, cx),
         }
     }
 }
@@ -456,19 +480,18 @@ impl Render for DashboardView {
             .id(DASHBOARD_ROOT_ID)
             .flex()
             .flex_col()
-            .gap_4()
-            .p(px(theme::CONTENT_PADDING_PX))
+            .gap(px(theme::DASHBOARD_GAP_PX))
+            .p(px(theme::DASHBOARD_PADDING_PX))
             .size_full()
             .overflow_y_scroll()
             .child(self.render_header(cx))
             .children(self.consent.clone())
-            .child(self.render_summary(cx))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_start()
-                    .gap_5()
+                    .gap(px(theme::GRID_GAP_PX))
                     .child(
                         div()
                             .debug_selector(|| DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned())
@@ -482,7 +505,7 @@ impl Render for DashboardView {
                             .flex()
                             .flex_col()
                             .flex_1()
-                            .gap_5()
+                            .gap(px(theme::GRID_GAP_PX))
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
                             .child(self.render_attention(cx))
                             .children(self.pull_requests.clone()),

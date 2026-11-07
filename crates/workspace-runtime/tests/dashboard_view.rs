@@ -76,7 +76,7 @@ fn every_filter_is_enumerated_and_only_attention_narrows_recents() {
         let visible = paths(filter.rows(&snapshot));
         if filter.narrows_repositories() {
             narrowing += 1;
-            assert_eq!(visible, vec![DIRTY.to_owned()], "{filter:?}");
+            assert_eq!(visible, vec![DIRTY.to_owned(), MISSING.to_owned()], "{filter:?}");
         } else {
             assert_eq!(visible.len(), snapshot.rows.len(), "{filter:?}");
         }
@@ -88,9 +88,9 @@ fn every_filter_is_enumerated_and_only_attention_narrows_recents() {
 fn summary_counts_checked_attention_and_unavailable_rows() {
     let summary = DashboardSummary::from_snapshot(&snapshot(false));
     assert_eq!((summary.total, summary.ready), (3, 2));
-    assert_eq!(summary.attention, 1);
+    assert_eq!(summary.attention, 2);
     assert_eq!(summary.repositories(), Count::Known(3));
-    assert_eq!(summary.attention_count(), Count::Known(1));
+    assert_eq!(summary.attention_count(), Count::Known(2));
     assert_eq!(summary.attention_coverage(), AttentionCoverage::Partial { checked: 2 });
     for filter in ViewFilter::ALL {
         assert!(summary.selectable(filter), "{filter:?}");

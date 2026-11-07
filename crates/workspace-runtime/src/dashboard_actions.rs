@@ -37,6 +37,7 @@ pub enum AttentionActionKind {
     Changes,
     Branches,
     ReopenStale,
+    Reopen,
 }
 
 pub fn attention_action_kind(item: &AttentionItem) -> AttentionActionKind {
@@ -47,5 +48,6 @@ pub fn attention_action_kind(item: &AttentionItem) -> AttentionActionKind {
         AttentionKind::Conflicts => AttentionActionKind::Conflicts,
         AttentionKind::Changes => AttentionActionKind::Changes,
         AttentionKind::Branches => AttentionActionKind::Branches,
+        AttentionKind::Unavailable => AttentionActionKind::Reopen,
     }
 }

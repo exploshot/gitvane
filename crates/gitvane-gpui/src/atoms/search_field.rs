@@ -1,6 +1,7 @@
 use gpui::prelude::*;
-use gpui::{ElementId, SharedString, Stateful, div, px, rgb};
+use gpui::{ElementId, SharedString, Stateful, div, rgb};
 
+use crate::atoms::{Icon, icon};
 use crate::theme;
 
 pub fn search_field(
@@ -17,7 +18,10 @@ pub fn search_field(
     };
     div()
         .id(id)
-        .w(px(theme::SEARCH_FIELD_WIDTH_PX))
+        .flex()
+        .items_center()
+        .gap_2()
+        .w_full()
         .px_3()
         .py_1()
         .rounded_md()
@@ -25,5 +29,6 @@ pub fn search_field(
         .border_color(rgb(border))
         .bg(rgb(theme::SURFACE))
         .text_sm()
+        .child(icon(Icon::Search, theme::TEXT_MUTED))
         .child(shown)
 }

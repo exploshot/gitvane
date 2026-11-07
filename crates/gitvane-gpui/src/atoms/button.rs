@@ -25,3 +25,17 @@ pub fn action_button(
         on_click,
     )
 }
+
+pub fn text_action(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    pressable(
+        div().text_sm().text_color(rgb(theme::ACCENT)).child(label.into()),
+        id,
+        enabled,
+        on_click,
+    )
+}

@@ -2,17 +2,19 @@ use std::time::SystemTime;
 
 use chrono::Utc;
 use gitvane_gpui::copy;
-use gitvane_gpui::model::DashboardModel;
+use gitvane_gpui::model::{AttentionGroupView, DashboardModel};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use workspace_runtime::dashboard::{
-    BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState,
+    AttentionKind, BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState,
+    UnavailableReason,
 };
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter};
 use workspace_runtime::dashboard_view::ViewFilter;
 
 const CLEAN: &str = "/work/clean";
 const DIRTY: &str = "/work/dirty";
+const GONE: &str = "/work/gone";
 
 fn entry(path: &str) -> RecentRepositoryEntry {
     RecentRepositoryEntry { path: path.to_owned(), opened_at: 1, availability: None, remote: None }
@@ -111,4 +113,29 @@ fn filter_with_no_matching_rows_reports_filter_empty_not_no_repositories() {
     let settled = DashboardSnapshot { generation: 1, ..DashboardSnapshot::default() };
     let none = model_for(&settled, ViewFilter::Attention);
     assert_eq!(none.empty, Some(EmptyReason::NoRepositories));
+}
+
+#[test]
+fn unavailable_rows_are_counted_and_listed_for_reopen() {
+    let mut snapshot = snapshot();
+    snapshot.rows.push(DashboardRow {
+        entry: entry(GONE),
+        state: RowState::Unavailable(UnavailableReason::AccessNeeded),
+    });
+    let model = model_for(&snapshot, ViewFilter::Repositories);
+    let unavailable: Vec<&AttentionGroupView> =
+        model.groups.iter().filter(|group| group.kind == AttentionKind::Unavailable).collect();
+    assert_eq!(unavailable.len(), 1);
+    let items = &unavailable[0].items;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, GONE);
+    assert_eq!(items[0].button, copy::REOPEN);
+    assert_eq!(items[0].label, copy::ACCESS_NEEDED);
+    assert_eq!(unavailable[0].heading, copy::ATTENTION_UNAVAILABLE);
+    let attention = model.tabs.iter().find(|tab| tab.filter == ViewFilter::Attention);
+    assert_eq!(attention.map(|tab| tab.count.as_str()), Some("2"));
+    assert_eq!(model.attention_count, 2);
+    let narrowed = model_for(&snapshot, ViewFilter::Attention);
+    let paths: Vec<&str> = narrowed.rows.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(paths, vec![DIRTY, GONE]);
 }

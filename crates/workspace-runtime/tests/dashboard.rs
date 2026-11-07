@@ -642,6 +642,26 @@ fn attention_prioritises_conflicts_then_changes_then_detached_heads() {
 }
 
 #[test]
+fn unavailable_rows_are_listed_for_attention_and_reopen() {
+    let unavailable = [UnavailableReason::NotChecked, UnavailableReason::NotChecked];
+    let mut rows: Vec<DashboardRow> = unavailable
+        .iter()
+        .enumerate()
+        .map(|(index, reason)| DashboardRow {
+            entry: entry(&format!("/work/gone{index}")),
+            state: RowState::Unavailable(reason.clone()),
+        })
+        .collect();
+    rows.push(ready_row("/work/clean", clean()));
+    let groups = attention_groups(&rows);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].kind, AttentionKind::Unavailable);
+    assert_eq!(groups[0].items.len(), unavailable.len());
+    assert!(groups[0].items.iter().all(|item| item.action == AttentionAction::ReopenUnavailable));
+    assert!(groups[0].items.iter().all(|item| !item.stale && !item.checking));
+}
+
+#[test]
 fn retry_delay_doubles_and_is_capped_at_the_last_attempt() {
     let policy = RetryPolicy::STANDARD;
     let delays: Vec<Duration> = (0..5).map(|retry| policy.delay(retry)).collect();

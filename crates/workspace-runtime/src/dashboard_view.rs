@@ -68,7 +68,7 @@ impl DashboardSummary {
     }
 
     pub fn attention_count(&self) -> Count {
-        if !self.has_status || (self.attention == 0 && !self.valid) {
+        if self.attention == 0 && (!self.has_status || !self.valid) {
             Count::Unknown
         } else {
             Count::Known(self.attention)

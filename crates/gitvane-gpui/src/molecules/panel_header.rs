@@ -1,0 +1,16 @@
+use gpui::prelude::*;
+use gpui::{Div, SharedString, div};
+
+use crate::atoms::section_title;
+use crate::theme;
+
+pub fn panel_header(title: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px(gpui::px(theme::PANEL_PADDING_X_PX))
+        .py_3()
+        .child(section_title(title))
+}

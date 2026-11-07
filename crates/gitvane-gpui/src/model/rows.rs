@@ -56,15 +56,21 @@ pub struct RowView {
     pub title: String,
     pub display_path: String,
     pub status: StatusTone,
-    pub opened_at: Option<String>,
     pub body: RowBody,
-    pub needs_attention: bool,
     pub actions: RecentActions,
     pub failure: Option<RowFailureSource>,
 }
 
 pub(crate) fn title_of(row: &DashboardRow) -> String {
     display_name(row).to_owned()
+}
+
+pub(crate) fn unavailable_label(row: &DashboardRow) -> Option<&'static str> {
+    match &row.state {
+        RowState::Unavailable(reason) => Some(unavailable_copy(reason)),
+        RowState::RemoteClosed => Some(copy::REMOTE_CLOSED),
+        _ => None,
+    }
 }
 
 fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
@@ -158,9 +164,7 @@ where
         title: title_of(row),
         display_path: describe(&row.entry),
         status,
-        opened_at: times::opened_label(row.entry.opened_at, zone),
         body,
-        needs_attention: workspace_runtime::dashboard::attention_item(row).is_some(),
         actions: recent_actions(row),
         failure: snapshot.row_failure(row.path()).map(|failure| failure.source),
     }

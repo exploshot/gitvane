@@ -73,7 +73,8 @@ fn next_kind(kind: Option<&AttentionKind>) -> Option<AttentionKind> {
         None => Some(AttentionKind::Conflicts),
         Some(AttentionKind::Conflicts) => Some(AttentionKind::Changes),
         Some(AttentionKind::Changes) => Some(AttentionKind::Branches),
-        Some(AttentionKind::Branches) => None,
+        Some(AttentionKind::Branches) => Some(AttentionKind::Unavailable),
+        Some(AttentionKind::Unavailable) => None,
     }
 }
 
@@ -165,6 +166,7 @@ fn action_for(kind: AttentionKind) -> AttentionAction {
         AttentionKind::Conflicts => AttentionAction::ResolveConflicts { files: 1 },
         AttentionKind::Changes => AttentionAction::ReviewChanges { files: 1 },
         AttentionKind::Branches => AttentionAction::InspectDetachedHead,
+        AttentionKind::Unavailable => AttentionAction::ReopenUnavailable,
     }
 }
 
@@ -173,6 +175,7 @@ fn expected_kind(kind: AttentionKind) -> AttentionActionKind {
         AttentionKind::Conflicts => AttentionActionKind::Conflicts,
         AttentionKind::Changes => AttentionActionKind::Changes,
         AttentionKind::Branches => AttentionActionKind::Branches,
+        AttentionKind::Unavailable => AttentionActionKind::Reopen,
     }
 }
 

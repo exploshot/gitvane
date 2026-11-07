@@ -21,6 +21,18 @@ const PNPM_LEGACY_PEER_SEPARATOR: char = '_';
 const PUBLIC_NPM_HOST: &str = "registry.npmjs.org";
 const HTTPS_SCHEME: &str = "https";
 const MAX_LOCKFILE_VERSION_COMPONENTS: usize = 2;
+const PNPM_SETTINGS_KEY: &str = "settings";
+const PNPM_IMPORTERS_KEY: &str = "importers";
+const PNPM_ENV_IMPORTER_KEYS: [&str; 2] = ["configDependencies", "packageManagerDependencies"];
+const NO_LOCKFILE_DOCUMENT: &str = "YAML stream holds no document";
+const UNSELECTABLE_DOCUMENTS: &str =
+    "multi-document lockfile needs exactly one environment and one project document";
+
+#[derive(PartialEq, Eq)]
+enum PnpmDocumentRole {
+    Environment,
+    Project,
+}
 
 pub(super) struct ParsedLockfile<'a> {
     pub document: Document<'a>,
@@ -49,7 +61,9 @@ impl<'a> ParsedLockfile<'a> {
         };
         let (value, pnpm) = match file {
             PACKAGE_LOCK | SHRINKWRAP_LOCK => (document.json(input.bytes)?, false),
-            PNPM_LOCK => (document.yaml(input.bytes)?, true),
+            PNPM_LOCK => {
+                (select_pnpm_document(document, document.yaml_documents(input.bytes)?)?, true)
+            }
             _ => return Err(document.error(UNSUPPORTED_LOCKFILE)),
         };
         let object = document.object(&value)?;
@@ -305,6 +319,42 @@ impl<'a> ParsedLockfile<'a> {
         }
         Ok(Some(Locked { name: name.to_owned(), version: Some(version), source }))
     }
+}
+
+fn select_pnpm_document(document: Document<'_>, mut documents: Vec<Value>) -> Result<Value> {
+    if documents.len() <= 1 {
+        return documents.pop().ok_or_else(|| document.error(NO_LOCKFILE_DOCUMENT));
+    }
+    let mut roles = Vec::with_capacity(documents.len());
+    for candidate in &documents {
+        roles.push(pnpm_document_role(document, candidate)?);
+    }
+    let environments = roles.iter().filter(|role| **role == PnpmDocumentRole::Environment).count();
+    let projects = roles.iter().filter(|role| **role == PnpmDocumentRole::Project).count();
+    if environments != 1 || projects != 1 {
+        return Err(document.error(UNSELECTABLE_DOCUMENTS));
+    }
+    let index = roles
+        .iter()
+        .position(|role| *role == PnpmDocumentRole::Project)
+        .ok_or_else(|| document.error(UNSELECTABLE_DOCUMENTS))?;
+    Ok(documents.swap_remove(index))
+}
+
+fn pnpm_document_role(document: Document<'_>, candidate: &Value) -> Result<PnpmDocumentRole> {
+    let object = document.object(candidate)?;
+    document.required(object, "lockfileVersion")?;
+    if object.contains_key(PNPM_SETTINGS_KEY) {
+        return Ok(PnpmDocumentRole::Project);
+    }
+    let importers = document.object(document.required(object, PNPM_IMPORTERS_KEY)?)?;
+    for importer in importers.values() {
+        let importer = document.object(importer)?;
+        if importer.keys().any(|key| !PNPM_ENV_IMPORTER_KEYS.contains(&key.as_str())) {
+            return Err(document.error(UNSELECTABLE_DOCUMENTS));
+        }
+    }
+    Ok(PnpmDocumentRole::Environment)
 }
 
 fn location_source(document: Document<'_>, raw: &str) -> Result<PackageSource> {

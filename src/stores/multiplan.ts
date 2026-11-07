@@ -2,10 +2,11 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { multiplanApi } from '@/api/multiplan'
 import type { MultiplanQuestionDraft } from '@/api/multiplan'
-import { MULTIPLAN_COPY as copy } from '@/constants/multiplan'
+import { MULTIPLAN_COPY as copy, MULTIPLAN_GUIDE, MULTIPLAN_GUIDE_STORAGE_KEY } from '@/constants/multiplan'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { errorMessage } from '@/utils/ipcError'
+import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import type { Multiplan, MultiplanAnalysis, MultiplanBuildWindow, MultiplanPr, MultiplanSuggestionResolution, ProviderPrIdentity } from '@/types/generated/bindings'
 
 export const useMultiplanStore = defineStore('multiplan', () => {
@@ -20,6 +21,8 @@ export const useMultiplanStore = defineStore('multiplan', () => {
   const nearby = ref<MultiplanPr[]>([])
   const nearbyLoading = ref(false)
   const nearbyLoaded = ref(false)
+  const searchQuery = ref('')
+  const guideDismissed = ref(readStoredJson(MULTIPLAN_GUIDE_STORAGE_KEY, (value): value is boolean => typeof value === 'boolean') === true)
   let selectionVersion = 0
   let loadVersion = 0
   let listVersion = 0
@@ -30,6 +33,13 @@ export const useMultiplanStore = defineStore('multiplan', () => {
   const selectedIndex = computed(() => analysis.value?.snapshot.prs.findIndex(pr => pr.id === selectedPrId.value) ?? -1)
   const previousKey = computed(() => selectedIndex.value > 0 ? analysis.value?.snapshot.prs[selectedIndex.value - 1]?.id ?? null : null)
   const nextKey = computed(() => selectedIndex.value < 0 ? null : analysis.value?.snapshot.prs[selectedIndex.value + 1]?.id ?? null)
+
+  function setGuideDismissed(dismissed: boolean): void {
+    guideDismissed.value = dismissed
+    if (!writeStoredJson(MULTIPLAN_GUIDE_STORAGE_KEY, dismissed)) tasks.recordFailure({ kind: 'component-progress',
+      subject: MULTIPLAN_GUIDE.persistenceFailed, identityKey: MULTIPLAN_GUIDE_STORAGE_KEY },
+    MULTIPLAN_GUIDE.persistenceFailed, null, true)
+  }
 
   function report(reason: unknown, operation: string = copy.failed): void {
     const subject = JSON.stringify(['multiplan', selectedId.value, operation])
@@ -110,6 +120,7 @@ export const useMultiplanStore = defineStore('multiplan', () => {
     nearby.value = []
     nearbyLoaded.value = false
     nearbyLoading.value = false
+    searchQuery.value = ''
     loading.value = false
     return id === null ? true : load()
   }
@@ -256,6 +267,20 @@ export const useMultiplanStore = defineStore('multiplan', () => {
     return true
   }
 
+  async function addProviders(identities: ProviderPrIdentity[]): Promise<boolean> {
+    if (identities.length === 0) return false
+    const task = tasks.begin({ kind: 'component-progress', subject: copy.bulkAdd, identityKey: selectedId.value ?? copy.bulkAdd })
+    try {
+      for (const identity of identities) {
+        if (!await mutate(value => multiplanApi.addProvider(value.snapshot.multiplan.id, identity, value.snapshot.multiplan.revision))) return false
+      }
+      return true
+    } finally {
+      tasks.settle(task)
+      await loadNearby()
+    }
+  }
+
   async function create(title: string, stack: { repositoryPath: string; stackId: string } | null = null): Promise<boolean> {
     if (pending.value || title.trim().length === 0) return false
     ++listVersion
@@ -291,6 +316,6 @@ export const useMultiplanStore = defineStore('multiplan', () => {
   }
 
   return { multiplans, analysis, selectedId, selectedPrId, selectedPr, previousKey, nextKey, loading, listing,
-    pending, loaded, nearby, nearbyLoading, nearbyLoaded, initialize, select, load, openPr, closePr, answer, ask, resolveSuggestion,
-    approve, markRead, saveWindow, create, addProvider, report }
+    pending, loaded, nearby, nearbyLoading, nearbyLoaded, searchQuery, guideDismissed, setGuideDismissed, initialize, select, load, openPr, closePr, answer, ask, resolveSuggestion,
+    approve, markRead, saveWindow, create, addProvider, addProviders, report }
 })

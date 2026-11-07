@@ -455,4 +455,41 @@ describe('Multiplan store', () => {
     expect(store.nearbyLoading).toBe(false)
     expect(store.nearbyLoaded).toBe(false)
   })
+
+  it('adds selected identities sequentially at advancing revisions and refreshes nearby once', async () => {
+    const store = useMultiplanStore()
+    await store.initialize()
+    vi.mocked(multiplanApi.nearby).mockClear()
+    const identities = ['one', 'two'].map(id => ({ providerAccountId: 'account', repositoryRemoteId: 'remote', remotePullRequestId: id }))
+    const first = multiplanAnalysis()
+    first.snapshot.multiplan.revision = 2
+    const second = multiplanAnalysis()
+    second.snapshot.multiplan.revision = 3
+    vi.mocked(multiplanApi.addProvider).mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+    expect(await store.addProviders(identities)).toBe(true)
+    expect(multiplanApi.addProvider).toHaveBeenCalledTimes(identities.length)
+    expect(vi.mocked(multiplanApi.addProvider).mock.calls.map(call => call[1])).toEqual(identities)
+    expect(vi.mocked(multiplanApi.addProvider).mock.calls.map(call => call[2])).toEqual([1, 2])
+    expect(multiplanApi.nearby).toHaveBeenCalledOnce()
+  })
+
+  it('stops bulk add at the first failure and reports it through the message centre', async () => {
+    const store = useMultiplanStore()
+    await store.initialize()
+    const identities = ['one', 'two', 'three'].map(id => ({ providerAccountId: 'account', repositoryRemoteId: 'remote', remotePullRequestId: id }))
+    vi.mocked(multiplanApi.addProvider).mockRejectedValueOnce(new Error('provider refused'))
+    expect(await store.addProviders(identities)).toBe(false)
+    expect(multiplanApi.addProvider).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items.some(item => item.text === 'provider refused')).toBe(true)
+  })
+
+  it('persists the guidance dismissal and restores it in a new store', () => {
+    localStorage.clear()
+    const store = useMultiplanStore()
+    expect(store.guideDismissed).toBe(false)
+    store.setGuideDismissed(true)
+    setActivePinia(createPinia())
+    expect(useMultiplanStore().guideDismissed).toBe(true)
+    localStorage.clear()
+  })
 })

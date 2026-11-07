@@ -6,7 +6,7 @@ import GcMultiplanApprovalControl from '@/components/organisms/GcMultiplanApprov
 import { MULTIPLAN_COPY } from '@/constants/multiplan'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMultiplanStore } from '@/stores/multiplan'
-import { multiplanSnapshot } from '@/tests/support/multiplanFixtures'
+import { multiplanAnalysis, multiplanSnapshot } from '@/tests/support/multiplanFixtures'
 
 const api = vi.hoisted(() => ({
   approveMultiplanPr: vi.fn(), queuedMultiplanBuilds: vi.fn(), startMultiplanBuild: vi.fn(),
@@ -150,4 +150,32 @@ it('loads nothing while no multiplan is selected', async () => {
   expect(useMultiplanStore().selectedId).toBeNull()
   expect(api.showMultiplan).not.toHaveBeenCalled()
   expect(wrapper.get('[data-ui="multiplan.pr"]').attributes('disabled')).toBeDefined()
+})
+
+it('explains why approval is disabled until a PR is chosen and confirmed', async () => {
+  const wrapper = mount(GcMultiplanApprovalControl, { props: { repositoryPath: '/repo' } })
+  useMultiplanStore().selectedId = 'multiplan-1'
+  await openControl(wrapper)
+  await flushPromises()
+  expect(wrapper.get('[data-ui="multiplan.approve"]').attributes('title')).toBe(MULTIPLAN_COPY.approveNeedsPr)
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveNeedsPr)
+  await wrapper.get('[data-ui="multiplan.pr"]').setValue('pr-2')
+  await flushPromises()
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveNeedsConfirmation)
+  await wrapper.get('[data-ui="multiplan.confirm"]').setValue(true)
+  expect(wrapper.find('[data-ui="multiplan.approve-hint"]').exists()).toBe(false)
+})
+
+it('names a blocking cycle as the reason approval is disabled', async () => {
+  const store = useMultiplanStore()
+  const analysis = multiplanAnalysis()
+  analysis.graph.blockingCycle = { edgeIds: ['edge-1'] }
+  store.analysis = analysis
+  store.selectedId = analysis.snapshot.multiplan.id
+  const wrapper = mount(GcMultiplanApprovalControl, { props: { repositoryPath: '/repo' } })
+  await openControl(wrapper)
+  await flushPromises()
+  await wrapper.get('[data-ui="multiplan.pr"]').setValue('pr-2')
+  await flushPromises()
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveCycle)
 })

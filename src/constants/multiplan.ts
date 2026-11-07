@@ -44,6 +44,20 @@ export const MULTIPLAN_COPY = {
   nearbyEmpty: 'No nearby open PRs',
   nearbySearch: 'Key, title or repository',
   add: 'Add to multiplan',
+  repositoryFilter: 'Repository',
+  allRepositories: 'All repositories',
+  addSelected: (count: number) => `Add selected (${count})`,
+  addSelectedNone: 'Select at least one PR to add',
+  addSelectedBusy: 'Another multiplan change is in progress',
+  selectCandidate: (key: string) => `Select ${key}`,
+  bulkAdd: 'Add selected PRs',
+  createNameRequired: 'Enter a multiplan name to create it',
+  approveNeedsPr: 'Select a PR to approve',
+  approveCycle: 'Resolve the blocking cycle before approving',
+  approveNeedsConfirmation: 'Tick the confirmation to approve',
+  approveAlready: 'This PR is already approved',
+  approveBranch: (prefix: string) => `Target branch must start with ${prefix}`,
+  approveUnavailable: 'The repository is unavailable',
   name: 'Multiplan name',
   refresh: 'Refresh',
   loading: 'Load multiplan',
@@ -66,7 +80,10 @@ export const MULTIPLAN_COPY = {
   totals: (prs: number, repositories: number, approvals: number) => `${prs} PRs · ${repositories} repositories · ${approvals} approved`,
 } as const
 
+export const MULTIPLAN_GUIDE_STORAGE_KEY = 'gc.multiplan.guideDismissed'
+
 export const MULTIPLAN_GUIDE = {
+  persistenceFailed: 'Could not save the guidance preference',
   title: 'How multiplans work',
   help: 'How multiplans work',
   hide: 'Hide guidance',

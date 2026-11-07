@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -15,7 +15,7 @@ import type { MultiplanAnalysis, MultiplanBucket, MultiplanPr } from '@/types/ge
 
 const props = defineProps<{ analysis: MultiplanAnalysis }>()
 const emit = defineEmits<{ 'open-pr': [prId: string]; 'open-graph': [] }>()
-const query = ref('')
+const query = defineModel<string>('query', { default: '' })
 const total = computed(() => props.analysis.board.reduce((count, group) => count + group.prIds.length, 0))
 const groups = computed(() => props.analysis.board.map(group => ({
   bucket: group.bucket,

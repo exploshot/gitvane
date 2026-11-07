@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import GcMultiplanNearbyPrs from '@/components/molecules/GcMultiplanNearbyPrs.vue'
+import { MULTIPLAN_COPY } from '@/constants/multiplan'
 import { MULTIPLAN_REPOSITORY_COPY } from '@/constants/multiplanRepository'
 import { multiplanPr } from '@/tests/support/multiplanFixtures'
 import type { MultiplanPr } from '@/types/generated/bindings'
@@ -55,5 +56,33 @@ describe('GcMultiplanNearbyPrs', () => {
     const wrapper = render([providerPr('pr-a', 'acme/web#3', { repositoryState: { kind: 'unavailable', reason: 'missing' } })])
     expect(wrapper.get('[data-ui="multiplan.repository-unavailable"]').text()).toBe(MULTIPLAN_REPOSITORY_COPY.missing)
     expect(wrapper.get('[data-ui="multiplan.repository-action"]').text()).toBe(MULTIPLAN_REPOSITORY_COPY.open)
+  })
+
+  it('filters by repository and selects visible rows for one bulk add', async () => {
+    const prs = [providerPr('pr-a', 'acme/web#1'), providerPr('pr-b', 'acme/web#2'), providerPr('pr-c', 'acme/api#3')]
+    const wrapper = render(prs)
+    const addSelected = () => wrapper.get('[data-ui="multiplan.nearby-add-selected"]')
+    expect(addSelected().attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="multiplan.nearby-add-selected-hint"]').text()).toBe(MULTIPLAN_COPY.addSelectedNone)
+    const selects = wrapper.findAll('[data-ui="multiplan.nearby-select"]')
+    expect(selects).toHaveLength(prs.length)
+    await selects[0]!.setValue(true)
+    await selects[2]!.setValue(true)
+    expect(addSelected().text()).toBe(MULTIPLAN_COPY.addSelected(2))
+    await addSelected().trigger('click')
+    expect(wrapper.emitted('add-many')).toEqual([[[prs[0]!.source, prs[2]!.source].map(source => source.kind === 'provider' ? source.identity : null)]])
+  })
+
+  it('shares one query through the query model', async () => {
+    const wrapper = mount(GcMultiplanNearbyPrs, { props: { prs: [providerPr('pr-a', 'acme/web#1'), providerPr('pr-b', 'acme/api#2')], pending: false, loaded: true, query: 'api' }, global: { plugins: [createPinia()] } })
+    expect(wrapper.findAll('[data-nearby-id]').map(row => row.attributes('data-nearby-id'))).toEqual(['pr-b'])
+    await wrapper.get('input[type="search"]').setValue('web')
+    expect(wrapper.emitted('update:query')).toEqual([['web']])
+  })
+
+  it('blocks bulk add with a reason while a change is pending', () => {
+    const wrapper = mount(GcMultiplanNearbyPrs, { props: { prs: [providerPr('pr-a', 'acme/web#1')], pending: true, loaded: true }, global: { plugins: [createPinia()] } })
+    expect(wrapper.get('[data-ui="multiplan.nearby-add-selected"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="multiplan.nearby-add-selected-hint"]').text()).toBe(MULTIPLAN_COPY.addSelectedBusy)
   })
 })

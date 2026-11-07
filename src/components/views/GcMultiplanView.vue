@@ -31,7 +31,7 @@ useBackgroundStatusTask({ kind: 'component-progress', subject: () => copy.stack,
   active: () => stackCreation.value && stackState.value.loadState === 'loading' })
 const section = ref<typeof MULTIPLAN_SECTIONS[number]>('multiplan')
 const title = ref('')
-const guideRequested = ref(false)
+const guideOverride = ref<boolean | null>(null)
 const tabs = [{ id: 'multiplan', label: copy.title }, { id: 'dependencies', label: copy.dependencies }] as const
 const totals = computed(() => {
   const snapshot = store.analysis?.snapshot
@@ -42,11 +42,18 @@ const totals = computed(() => {
 const approvalEligible = computed(() => store.analysis !== null && store.analysis.graph.blockingCycle === null
   && store.analysis.board.some(group => (group.bucket === 'needsApproval' || group.bucket === 'readyToBuild')
     && group.prIds.includes(store.selectedPrId ?? '')))
-const guideVisible = computed(() => guideRequested.value
-  || (store.loaded && store.multiplans.length === 0)
-  || (store.analysis !== null && store.analysis.snapshot.prs.length === 0))
+const guideAutomatic = computed(() => !store.guideDismissed && ((store.loaded && store.multiplans.length === 0)
+  || (store.analysis !== null && store.analysis.snapshot.prs.length === 0)))
+const guideVisible = computed(() => guideOverride.value ?? guideAutomatic.value)
+const hasPrs = computed(() => store.analysis !== null && store.analysis.snapshot.prs.length > 0)
+const createDisabledReason = computed(() => title.value.trim().length === 0 ? copy.createNameRequired : undefined)
 onMounted(() => { void store.initialize() })
 
+function toggleGuide(): void {
+  const next = !guideVisible.value
+  guideOverride.value = next
+  store.setGuideDismissed(!next)
+}
 async function create(): Promise<void> {
   if (await store.create(title.value)) title.value = ''
 }
@@ -88,12 +95,13 @@ function approve(): void {
       <span>{{ totals }}</span>
       <GcMultiplanWindow v-if="store.analysis !== null" :multiplan-id="store.analysis.snapshot.multiplan.id"
         :window="store.analysis.snapshot.buildWindow" :pending="store.pending" @save="store.saveWindow" />
-      <GcButton size="sm" class="multiplan-help" data-ui="multiplan.help" :aria-pressed="guideRequested" @click="guideRequested = !guideRequested">{{ guideRequested ? MULTIPLAN_GUIDE.hide : MULTIPLAN_GUIDE.help }}</GcButton>
+      <GcButton size="sm" class="multiplan-help" data-ui="multiplan.help" :aria-pressed="guideVisible" @click="toggleGuide">{{ guideVisible ? MULTIPLAN_GUIDE.hide : MULTIPLAN_GUIDE.help }}</GcButton>
     </header>
     <GcEmptyState v-if="store.loaded && store.multiplans.length === 0" icon="pullRequests" :line="copy.empty">
       <form class="multiplan-create" @submit.prevent="create">
         <GcFormField :label="copy.name"><GcTextInput v-model="title" required :disabled="store.pending" /></GcFormField>
-        <GcButton type="submit" :disabled="store.pending || title.trim().length === 0">{{ copy.create }}</GcButton>
+        <GcButton type="submit" :disabled="store.pending || createDisabledReason !== undefined" :title="createDisabledReason" data-ui="multiplan.create">{{ copy.create }}</GcButton>
+        <small v-if="createDisabledReason !== undefined" data-ui="multiplan.create-hint">{{ createDisabledReason }}</small>
         <GcButton type="button" :disabled="store.pending || repository.repoPath === null" @click="chooseStack">{{ copy.createFromStack }}</GcButton>
         <template v-if="stackCreation">
           <GcFormField :label="copy.stack"><GcSelect v-model="stackId" :disabled="store.pending"
@@ -109,9 +117,9 @@ function approve(): void {
       <div class="multiplan-content">
         <div class="multiplan-main">
           <template v-if="section === 'multiplan'">
-            <GcMultiplanOverview :analysis="store.analysis" @open-pr="store.openPr" @open-graph="section = 'dependencies'" />
-            <GcMultiplanNearbyPrs :prs="store.nearby" :pending="store.pending || store.nearbyLoading" :loaded="store.nearbyLoaded" @add="store.addProvider" />
-            <GcMultiplanApprovalControl :repository-path="repository.repoPath" />
+            <GcMultiplanOverview v-model:query="store.searchQuery" :analysis="store.analysis" @open-pr="store.openPr" @open-graph="section = 'dependencies'" />
+            <GcMultiplanNearbyPrs v-model:query="store.searchQuery" :prs="store.nearby" :pending="store.pending || store.nearbyLoading" :loaded="store.nearbyLoaded" @add="store.addProvider" @add-many="store.addProviders" />
+            <GcMultiplanApprovalControl v-if="hasPrs" :repository-path="repository.repoPath" />
           </template>
           <GcMultiplanGraph v-else :graph="store.analysis.graph" :selected-key="store.selectedPrId" :questions="store.analysis.snapshot.questions"
             @select-pr="store.openPr" @invalid-graph="store.report" />

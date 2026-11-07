@@ -18,7 +18,7 @@ import { useMultiplanOperationsStore } from '@/stores/multiplanOperations'
 const props = defineProps<{ repositoryPath: string | null }>()
 const operations = useMultiplanOperationsStore()
 const { snapshot, approvalStates } = storeToRefs(operations)
-const { selectedId } = storeToRefs(useMultiplanStore())
+const { selectedId, analysis } = storeToRefs(useMultiplanStore())
 const multiplanId = computed(() => selectedId.value ?? '')
 const opened = ref(false)
 const prId = ref('')
@@ -39,6 +39,15 @@ const canStart = computed(() => canBuild.value && approvalState.value === 'appro
   && selectedPr.value?.status !== 'ready-merge')
 const canApprove = computed(() => canBuild.value && confirmed.value && approvalState.value !== undefined
   && approvalState.value !== 'approved' && selectedPr.value?.status !== 'merged')
+const approveDisabledReason = computed<string | undefined>(() => {
+  if (selectedPr.value === null) return copy.approveNeedsPr
+  if ((analysis.value?.graph.blockingCycle ?? null) !== null) return copy.approveCycle
+  if (props.repositoryPath === null || selectedPr.value.repositoryState.kind !== 'available') return copy.approveUnavailable
+  if (!targetBranch.value.startsWith(LOCAL_BRANCH_REF_PREFIX)) return copy.approveBranch(LOCAL_BRANCH_REF_PREFIX)
+  if (approvalState.value === 'approved') return copy.approveAlready
+  if (!confirmed.value) return copy.approveNeedsConfirmation
+  return undefined
+})
 
 function toggleControl(event: Event): void {
   if (event.currentTarget instanceof HTMLDetailsElement) opened.value = event.currentTarget.open
@@ -123,9 +132,10 @@ async function refresh(): Promise<void> {
       </GcFormField>
     </template>
     <div class="multiplan-approval__actions">
-      <GcButton :disabled="!canApprove" data-ui="multiplan.approve" @click="void approve()">{{ copy.approveAction }}</GcButton>
+      <GcButton :disabled="!canApprove" :title="canApprove ? undefined : approveDisabledReason" data-ui="multiplan.approve" @click="void approve()">{{ copy.approveAction }}</GcButton>
       <GcButton :disabled="!canStart" data-ui="multiplan.start" @click="void start()">{{ copy.startAction }}</GcButton>
       <GcButton :disabled="busy || multiplanId.length === 0" data-ui="multiplan.refresh" @click="void refresh()">{{ copy.refreshAction }}</GcButton>
+      <small v-if="!canApprove && approveDisabledReason !== undefined" data-ui="multiplan.approve-hint">{{ approveDisabledReason }}</small>
     </div>
   </details>
 </template>
@@ -134,5 +144,6 @@ async function refresh(): Promise<void> {
 .multiplan-approval { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); padding: var(--gc-size-8); }
 .multiplan-approval summary { cursor: pointer; color: var(--gc-tx2); font-size: var(--gc-size-12); }
 .multiplan-approval__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--gc-size-180), 1fr)); gap: var(--gc-size-8); padding-top: var(--gc-size-8); }
+.multiplan-approval__actions small { flex-basis: 100%; color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .multiplan-approval__actions { display: flex; flex-wrap: wrap; gap: var(--gc-size-8); padding-top: var(--gc-size-8); }
 </style>

@@ -98,4 +98,12 @@ describe('GcMultiplanOverview', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]!.get('[data-ui="multiplan.read-mark"]').attributes('data-state')).toBe('unread')
   })
+
+  it('filters the work queue by the shared query model', async () => {
+    const analysis = multiplanAnalysis()
+    const wrapper = mount(GcMultiplanOverview, { global: { plugins: [createPinia()] }, props: { analysis, query: 'no-such-pr' } })
+    expect(wrapper.findAll('[data-ui="multiplan.board"] [data-pr-id]')).toHaveLength(0)
+    await wrapper.get('[data-ui="multiplan.search"]').setValue('CORE')
+    expect(wrapper.emitted('update:query')).toEqual([['CORE']])
+  })
 })

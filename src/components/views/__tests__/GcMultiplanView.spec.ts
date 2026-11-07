@@ -1,7 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MULTIPLAN_GUIDE } from '@/constants/multiplan'
+import { MULTIPLAN_COPY, MULTIPLAN_GUIDE } from '@/constants/multiplan'
 import GcMultiplanView from '@/components/views/GcMultiplanView.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { useMultiplanStore } from '@/stores/multiplan'
@@ -55,6 +55,7 @@ async function fillQuestion(wrapper: Awaited<ReturnType<typeof openPanel>>) {
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
+  localStorage.clear()
   setActivePinia(createPinia())
   vi.resetAllMocks()
   const fixture = multiplanAnalysis()
@@ -153,5 +154,62 @@ describe('GcMultiplanView guidance', () => {
     expect(wrapper.find('[data-ui="multiplan.guide"]').exists()).toBe(true)
     await wrapper.get('[data-ui="multiplan.help"]').trigger('click')
     expect(wrapper.find('[data-ui="multiplan.guide"]').exists()).toBe(false)
+  })
+})
+
+describe('GcMultiplanView usability', () => {
+  it('lets the user hide the guide with no multiplan and keeps it hidden after reload', async () => {
+    mockCommands.multiplanListForRepository.mockResolvedValue(ok([]))
+    const wrapper = mount(GcMultiplanView)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="multiplan.guide"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="multiplan.help"]').trigger('click')
+    expect(wrapper.find('[data-ui="multiplan.guide"]').exists()).toBe(false)
+    wrapper.unmount()
+    setActivePinia(createPinia())
+    const reloaded = mount(GcMultiplanView)
+    await flushPromises()
+    expect(reloaded.find('[data-ui="multiplan.guide"]').exists()).toBe(false)
+  })
+
+  it('lets the user hide the guide for a multiplan with zero PRs', async () => {
+    const empty = multiplanAnalysis()
+    empty.snapshot.prs = []
+    empty.board = []
+    empty.next = []
+    mockCommands.multiplanShow.mockResolvedValue(ok(empty))
+    const wrapper = mount(GcMultiplanView)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="multiplan.guide"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="multiplan.approval"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="multiplan.help"]').trigger('click')
+    expect(wrapper.find('[data-ui="multiplan.guide"]').exists()).toBe(false)
+  })
+
+  it('shows the approval panel once the multiplan has PRs', async () => {
+    const wrapper = mount(GcMultiplanView)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="multiplan.approval"]').exists()).toBe(true)
+  })
+
+  it('explains why Create empty multiplan is disabled until a name is entered', async () => {
+    mockCommands.multiplanListForRepository.mockResolvedValue(ok([]))
+    const wrapper = mount(GcMultiplanView)
+    await flushPromises()
+    const create = wrapper.get('[data-ui="multiplan.create"]')
+    expect(create.attributes('disabled')).toBeDefined()
+    expect(create.attributes('title')).toBe(MULTIPLAN_COPY.createNameRequired)
+    expect(wrapper.get('[data-ui="multiplan.create-hint"]').text()).toBe(MULTIPLAN_COPY.createNameRequired)
+    await wrapper.get('input').setValue('Release')
+    expect(wrapper.get('[data-ui="multiplan.create"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-ui="multiplan.create-hint"]').exists()).toBe(false)
+  })
+
+  it('shares one search query between the work queue and the candidate list', async () => {
+    const wrapper = mount(GcMultiplanView)
+    await flushPromises()
+    await wrapper.get('[data-ui="multiplan.search"]').setValue('shared-term')
+    const nearbyInput = wrapper.get('[data-ui="multiplan.nearby"] input')
+    expect((nearbyInput.element as HTMLInputElement).value).toBe('shared-term')
   })
 })

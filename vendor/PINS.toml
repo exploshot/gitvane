@@ -13,7 +13,6 @@ repository = "https://github.com/longbridge/gpui-component"
 rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
-local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-2274)"
 
 [[crate]]
 name = "gpui-component-macros"

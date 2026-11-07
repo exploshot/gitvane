@@ -208,7 +208,7 @@ const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const APP_PACKAGE = 'ngg'
 const APP_GENERATE_TYPES_FEATURE = `${APP_PACKAGE}/generate-types`
-const PRODUCTION_PACKAGES = [APP_PACKAGE, CLI_PACKAGE, DAEMON_PACKAGE]
+const PRODUCTION_CHECKS = [['-p', APP_PACKAGE, '--features', APP_GENERATE_TYPES_FEATURE], ['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
@@ -1529,9 +1529,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async productionCheck(source: Directory, runId: string, cargoJobs: number): Promise<string> {
-    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId)
-      .withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...PRODUCTION_PACKAGES.flatMap(name => ['-p', name]), '--features', APP_GENERATE_TYPES_FEATURE])
-      .stdout()
+    return PRODUCTION_CHECKS.reduce(
+      (container, selection) => container.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection]),
+      this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId),
+    ).stdout()
   }
 
   @func()

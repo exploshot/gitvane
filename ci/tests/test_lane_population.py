@@ -456,7 +456,11 @@ class LaneWiring(unittest.TestCase):
             constant: tomllib.loads((ROOT / path / 'Cargo.toml').read_text())
             for constant, path in (('APP_PACKAGE', 'src-tauri'), ('CLI_PACKAGE', 'crates/cli'), ('DAEMON_PACKAGE', 'crates/daemon'))
         }
-        self.assertEqual(len(manifests), 3)
+        checks = re.search(r"^const PRODUCTION_CHECKS = (\[.*\])$", self.text, re.MULTILINE)
+        self.assertIsNotNone(checks)
+        selected = re.findall(r"\['-p', (\w+)", checks.group(1))
+        self.assertEqual(len(selected), len(set(selected)))
+        self.assertEqual(set(selected), set(manifests))
         unified = 0
         for constant, manifest in manifests.items():
             with self.subTest(package=constant):
@@ -465,7 +469,7 @@ class LaneWiring(unittest.TestCase):
                             if isinstance(dependency, dict) for feature in dependency.get('features', [])]
                 unified += sum(1 for feature in features if feature.startswith('test-'))
         self.assertGreater(unified, 0)
-        self.assertIn('const PRODUCTION_PACKAGES = [APP_PACKAGE, CLI_PACKAGE, DAEMON_PACKAGE]', self.text)
+        self.assertIn("['-p', APP_PACKAGE, '--features', APP_GENERATE_TYPES_FEATURE]", checks.group(1))
         app = manifests['APP_PACKAGE']
         generator = [binary for binary in app['bin'] if binary.get('required-features')]
         self.assertEqual(len(generator), 1)
@@ -473,9 +477,8 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('generate-types', app['features'])
         self.assertIn("const APP_GENERATE_TYPES_FEATURE = `${APP_PACKAGE}/generate-types`", self.text)
         body = self.lane('productionCheck')
-        command = re.search(r"\.withExec\(\[\.\.\.CARGO_SNAPSHOT, ([^\n]*)\]\)", body)
-        self.assertIsNotNone(command)
-        self.assertIn("'check', '--locked', ...PRODUCTION_PACKAGES.flatMap(name => ['-p', name]), '--features', APP_GENERATE_TYPES_FEATURE", command.group(1))
+        self.assertIn('PRODUCTION_CHECKS.reduce(', body)
+        self.assertIn("container.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection])", body)
         for widening in ('--all-targets', '--tests', '--workspace', '--all-features', '--benches', '--examples'):
             self.assertNotIn(widening, body)
         self.assertIn('this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId)', body)

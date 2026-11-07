@@ -16,6 +16,8 @@ pub struct AgentHistoryRetentionTask(pub Mutex<Option<RetentionTask>>);
 
 pub struct AgentBusRetentionTask(pub Mutex<Option<RetentionTask>>);
 
+pub struct AgentBusReconcilerTask(pub Mutex<Option<RetentionTask>>);
+
 impl RetentionTask {
     pub fn new(handle: JoinHandle<()>, stop: watch::Sender<bool>, label: &'static str) -> Self {
         Self { handle, stop, label }

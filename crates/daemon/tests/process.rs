@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "process/bus_receipts.rs"]
+mod bus_receipts;
 #[path = "../../workspace-runtime/tests/support/installed_guest_image.rs"]
 mod installed_guest_image;
 #[path = "process/merge_recovery.rs"]

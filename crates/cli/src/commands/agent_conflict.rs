@@ -15,12 +15,13 @@ use shared_types::agent_runtime::{AgentRun, AgentRunId, RunState};
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
-use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_bus::{BusReconcileReport, BusReconciler, BusService};
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 
+const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const AVAILABLE_ABOUT: &str = "Show whether a conflict agent lane is available";
 const BUNDLE_ABOUT: &str = "Show the sealed conflicts for a paused stack node";
 const DISPATCH_ABOUT: &str = "Dispatch an agent for a paused stack node";
@@ -421,10 +422,31 @@ async fn available_lane(
     Ok(conflict_agent::eligible_conflict_lane(&snapshot, &family))
 }
 
-pub async fn initialize_host(global: &GlobalArgs) -> Result<Arc<RunServices>, Failure> {
+pub struct ConflictHost {
+    services: Arc<RunServices>,
+    reconciler: BusReconciler,
+}
+
+impl ConflictHost {
+    pub fn services(&self) -> &RunServices {
+        self.services.as_ref()
+    }
+
+    pub async fn shutdown(mut self) -> Result<(), Error> {
+        self.reconciler.stop().await
+    }
+}
+
+pub async fn initialize_host(global: &GlobalArgs) -> Result<ConflictHost, Failure> {
     let target = Target::open(global).await.map_err(|_| unavailable())?;
     let local = target.local().map_err(|_| unavailable())?;
-    initialize_host_for_local(local).await
+    let services = initialize_host_for_local(local).await?;
+    let report: BusReconcileReport = Arc::new(|error: &Error| {
+        eprintln!("{BUS_RECONCILE_RETRYING}: {}", Failure::from(error).message());
+    });
+    let reconciler =
+        services.bus().ok_or_else(host_unavailable)?.spawn_cross_process_reconciler(report)?;
+    Ok(ConflictHost { services, reconciler })
 }
 
 async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Failure> {

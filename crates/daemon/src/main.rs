@@ -19,7 +19,7 @@ use providers_remote::{
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
     RemoteServer, TransportLimits, daemon_ready_line,
 };
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::daemon_probe::{
     DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES,
 };
@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
-use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_bus::{BusReconcileReport, BusService};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
@@ -57,6 +57,8 @@ const APP_DATA_MODE: u32 = 0o700;
 const APP_DATA_MODE_BITS: u32 = 0o7777;
 const FAILED: &str = "GitVane daemon refused startup or shutdown";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
+const BUS_RECONCILER_UNAVAILABLE: &str = "agent bus cross-process reconciler unavailable";
+const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
@@ -430,7 +432,22 @@ async fn recover_agent_run_host(
         .await
     {
         eprintln!("agent run host unavailable: {error}");
+        return;
     }
+    if let Err(error) = reconcile_peer_commits(&host).await {
+        eprintln!("{BUS_RECONCILER_UNAVAILABLE}: {error}");
+    }
+}
+
+async fn reconcile_peer_commits(host: &AgentRunHost) -> Result<()> {
+    let (services, _) = host.current()?;
+    let bus = services.bus().ok_or(Error::AgentRunHostUnavailable {
+        reason: RunHostUnavailableReason::InitializationFailed,
+    })?;
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let report: BusReconcileReport =
+        Arc::new(|error: &Error| eprintln!("{BUS_RECONCILE_RETRYING}: {error}"));
+    bus.run_cross_process_reconciler(stopped, &report).await
 }
 
 async fn initialize_agent_runs(

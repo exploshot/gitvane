@@ -36,9 +36,9 @@ use crate::secure_fs::{
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationRow, StoredBusDelivery,
-    StoredBusMailbox, StoredBusMailboxRevision, StoredBusPageRow, StoredBusRetentionOutcome,
-    StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
-    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+    StoredBusMailbox, StoredBusMailboxRevision, StoredBusPageRow, StoredBusReceiptState,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{SQL_READER_POOL_SIZE, checkpoint, establish, establish_reader};
@@ -57,6 +57,7 @@ use crate::sql::open::{
     sql_database_path, with_migration_lock, with_migration_lock_mode,
 };
 use crate::sql::presets::PresetSeedOutcome;
+use crate::sql::profile_changes::ProfileChangeWatcher;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
 use crate::sql::pull_request_cache::{
     self, ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
@@ -427,6 +428,7 @@ pub struct SqlStore {
     bus_enabled: bool,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
     bus_receipt_changes: watch::Sender<u64>,
+    profile_changes: ProfileChangeWatcher,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
@@ -1239,6 +1241,7 @@ fn start_store(
         },
     )?;
     let readers = spawn_readers(&read_lane, &path, peer, &lifecycle)?;
+    let profile_changes = ProfileChangeWatcher::new(path.clone());
     Ok(SqlStore {
         path,
         writer_lanes,
@@ -1252,6 +1255,7 @@ fn start_store(
         bus_enabled,
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
         bus_receipt_changes,
+        profile_changes,
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
@@ -1325,6 +1329,7 @@ impl Drop for SqlStore {
                 drop(worker.join());
             }
         }
+        drop(self.profile_changes.join());
         self.writer_lanes.close();
         self.read_lane.close();
         for reader in self.readers.drain(..) {
@@ -1343,6 +1348,38 @@ impl Drop for SqlStore {
 impl GuiBusStore {
     pub fn receipt_changes(&self) -> watch::Sender<u64> {
         self.store.bus_receipt_changes.clone()
+    }
+
+    pub fn profile_changes(&self) -> watch::Receiver<u64> {
+        self.store.profile_changes()
+    }
+
+    pub fn profile_change_status(&self) -> watch::Receiver<Result<()>> {
+        self.store.profile_changes.status()
+    }
+
+    pub fn activate_profile_changes(&self) {
+        self.store.profile_changes.activate();
+    }
+
+    pub fn deactivate_profile_changes(&self) {
+        self.store.profile_changes.deactivate();
+    }
+
+    pub fn ensure_profile_changes(&self) {
+        self.store.profile_changes.ensure_running();
+    }
+
+    pub fn profile_changes_open(&self) -> Result<bool> {
+        self.store.profile_changes.is_open()
+    }
+
+    pub async fn gui_receipt_states(&self, human_id: String) -> Result<Vec<StoredBusReceiptState>> {
+        self.store
+            .with_unlocked_writer_state(move |state| {
+                bus::gui_receipt_states(state.connection()?, &human_id)
+            })
+            .await
     }
 
     pub async fn register_gui_human(&self) -> Result<String> {
@@ -1771,6 +1808,24 @@ impl SqlStore {
 
     pub fn pull_request_inbox_lock(&self) -> crate::PullRequestInboxLock {
         crate::PullRequestInboxLock::new(self.path.clone())
+    }
+
+    pub fn profile_changes(&self) -> watch::Receiver<u64> {
+        self.profile_changes.changes()
+    }
+
+    pub fn profile_change_status(&self) -> watch::Receiver<Result<()>> {
+        self.profile_changes.status()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_profile_change_polls_for_test(&self, count: u32) {
+        self.profile_changes.fail_next_polls_for_test(count);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn profile_change_polls_for_test(&self) -> watch::Receiver<u64> {
+        self.profile_changes.polls_for_test()
     }
 
     pub(crate) fn notify_bus_receipt_changes(&self) -> Result<()> {
@@ -3366,21 +3421,24 @@ impl SqlStore {
 
     pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
         let cache = Arc::clone(&self.review_page_cache);
-        self.with_unlocked_writer_state(move |state| {
-            restore_database(state, &source)?;
-            cache
-                .lock()
-                .map_err(|_| {
-                    sql_failure(
-                        REVIEW_ANALYSIS_DECODE_OPERATION,
-                        SQL_DATABASE_SUBJECT,
-                        "review analysis page cache lock is poisoned".to_owned(),
-                    )
-                })?
-                .clear();
-            Ok(())
-        })
-        .await
+        let restored = self
+            .with_unlocked_writer_state(move |state| {
+                restore_database(state, &source)?;
+                cache
+                    .lock()
+                    .map_err(|_| {
+                        sql_failure(
+                            REVIEW_ANALYSIS_DECODE_OPERATION,
+                            SQL_DATABASE_SUBJECT,
+                            "review analysis page cache lock is poisoned".to_owned(),
+                        )
+                    })?
+                    .clear();
+                Ok(())
+            })
+            .await;
+        let reopened = self.profile_changes.reopen();
+        restored.and(reopened)
     }
 
     pub async fn list_repository_configurations(
@@ -3408,7 +3466,8 @@ impl SqlStore {
         if let Some(watcher) = &self.recovery_watcher {
             watcher.stop();
         }
-        self.with_unlocked_writer_state(WorkerState::close).await
+        let stopped = self.profile_changes.stop();
+        self.with_unlocked_writer_state(WorkerState::close).await.and(stopped)
     }
 
     pub fn review_draft_recovery_status(&self) -> Result<bool> {

@@ -2375,6 +2375,10 @@ impl RunServices {
         self
     }
 
+    pub fn bus(&self) -> Option<&BusService> {
+        self.bus.as_ref()
+    }
+
     fn spawn_idle_wake(&self, run_id: AgentRunId) {
         let Some(bus) = self.bus.clone() else {
             return;

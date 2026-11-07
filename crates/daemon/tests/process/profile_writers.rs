@@ -2,6 +2,7 @@ use super::{
     APP_DATA_DIRECTORY_ENVIRONMENT, DEADLINE, Running, daemon_command, setup, wait_for_run_host,
 };
 use shared_errors::Error;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -15,7 +16,7 @@ const CHILD_DATA_DIR_ENV: &str = "GITVANE_TEST_PROFILE_WRITER_DATA_DIR";
 const CHILD_INDEX_ENV: &str = "GITVANE_TEST_PROFILE_WRITER_INDEX";
 const CHILD_WRITES_ENV: &str = "GITVANE_TEST_PROFILE_WRITER_WRITES";
 const REPORT_PREFIX: &str = "profile-writer-report";
-const READY_MARKER: &str = "profile-writer-ready";
+pub(super) const READY_MARKER: &str = "self-exec-child-ready";
 const START_SIGNAL: &str = "start";
 const COMMITTED_FIELD: &str = "committed";
 const BUSY_FIELD: &str = "busy";
@@ -45,14 +46,14 @@ struct ChildReport {
     last_write_micros: u128,
 }
 
-struct Writer {
+pub(super) struct Writer {
     process: Child,
     start: Option<ChildStdin>,
     ready: Receiver<()>,
     output: Option<JoinHandle<String>>,
 }
 
-struct Writers(Vec<Writer>);
+pub(super) struct Writers(pub(super) Vec<Writer>);
 
 impl Writers {
     fn terminate(&mut self) {
@@ -74,11 +75,11 @@ impl Drop for Writers {
     }
 }
 
-fn now_micros() -> u128 {
+pub(super) fn now_micros() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after epoch").as_micros()
 }
 
-fn record(prefix: &str, index: usize) -> RepositoryRecord {
+pub(super) fn record(prefix: &str, index: usize) -> RepositoryRecord {
     RepositoryRecord {
         id: RecordId::parse(&format!("{index:0width$x}", width = RECORD_ID_LENGTH))
             .expect("record id"),
@@ -118,16 +119,27 @@ fn parse_report(output: &str) -> ChildReport {
 }
 
 fn spawn_writer(data: &Path, child: usize) -> Writer {
+    let index = (child * CHILD_INDEX_STRIDE).to_string();
+    let writes = WRITES_PER_CHILD.to_string();
+    spawn_child(
+        CHILD_TEST_NAME,
+        &[
+            (CHILD_DATA_DIR_ENV, data.as_os_str()),
+            (CHILD_INDEX_ENV, OsStr::new(&index)),
+            (CHILD_WRITES_ENV, OsStr::new(&writes)),
+        ],
+    )
+}
+
+pub(super) fn spawn_child(test_name: &str, environment: &[(&str, &OsStr)]) -> Writer {
     let mut process = Command::new(std::env::current_exe().expect("test executable"))
-        .args([CHILD_TEST_NAME, "--exact", "--nocapture"])
-        .env(CHILD_DATA_DIR_ENV, data)
-        .env(CHILD_INDEX_ENV, (child * CHILD_INDEX_STRIDE).to_string())
-        .env(CHILD_WRITES_ENV, WRITES_PER_CHILD.to_string())
+        .args([test_name, "--exact", "--nocapture"])
+        .envs(environment.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("profile writer child");
+        .expect("self-exec child");
     let stdout = process.stdout.take().expect("child stdout");
     let start = process.stdin.take();
     let (announce, ready) = channel();
@@ -147,16 +159,16 @@ fn spawn_writer(data: &Path, child: usize) -> Writer {
     Writer { process, start, ready, output: Some(output) }
 }
 
-fn wait_until_ready(writers: &mut Writers, deadline: Instant) {
+pub(super) fn wait_until_ready(writers: &mut Writers, deadline: Instant) {
     for index in 0..writers.0.len() {
         loop {
             match writers.0[index].ready.try_recv() {
                 Ok(()) => break,
                 Err(TryRecvError::Disconnected) => {
-                    writers.fail("profile writer child exited before ready")
+                    writers.fail("self-exec child exited before ready")
                 }
                 Err(TryRecvError::Empty) if Instant::now() >= deadline => {
-                    writers.fail("profile writer child never became ready")
+                    writers.fail("self-exec child never became ready")
                 }
                 Err(TryRecvError::Empty) => std::thread::sleep(POLL_INTERVAL),
             }
@@ -164,7 +176,7 @@ fn wait_until_ready(writers: &mut Writers, deadline: Instant) {
     }
 }
 
-fn release_writers(writers: &mut Writers) {
+pub(super) fn release_writers(writers: &mut Writers) {
     for writer in &mut writers.0 {
         let mut start = writer.start.take().expect("child start pipe");
         writeln!(start, "{START_SIGNAL}").expect("start signal");
@@ -173,27 +185,31 @@ fn release_writers(writers: &mut Writers) {
 }
 
 fn collect_reports(writers: &mut Writers, deadline: Instant) -> Vec<ChildReport> {
-    let mut reports = Vec::with_capacity(writers.0.len());
+    collect_outputs(writers, deadline).iter().map(String::as_str).map(parse_report).collect()
+}
+
+pub(super) fn collect_outputs(writers: &mut Writers, deadline: Instant) -> Vec<String> {
+    let mut outputs = Vec::with_capacity(writers.0.len());
     for index in 0..writers.0.len() {
         loop {
             match writers.0[index].process.try_wait().expect("child status") {
                 Some(status) => {
-                    assert!(status.success(), "profile writer child failed");
+                    assert!(status.success(), "self-exec child failed");
                     break;
                 }
                 None if Instant::now() >= deadline => {
-                    writers.fail("profile writer child exceeded its deadline")
+                    writers.fail("self-exec child exceeded its deadline")
                 }
                 None => std::thread::sleep(POLL_INTERVAL),
             }
         }
         let output = writers.0[index].output.take().expect("child output thread");
-        reports.push(parse_report(&output.join().expect("child output joined")));
+        outputs.push(output.join().expect("child output joined"));
     }
-    reports
+    outputs
 }
 
-fn p99(samples: &mut [Duration]) -> Duration {
+pub(super) fn p99(samples: &mut [Duration]) -> Duration {
     samples.sort();
     let rank = (samples.len() * P99_PERCENT).div_ceil(PERCENT);
     samples[rank - 1]

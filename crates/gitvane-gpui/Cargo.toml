@@ -9,6 +9,9 @@ license.workspace = true
 name = "gitvane_gpui"
 path = "src/lib.rs"
 
+[features]
+runtime-shaders = ["gpui_platform/runtime_shaders"]
+
 [[bin]]
 name = "gitvane-gpui"
 path = "src/main.rs"

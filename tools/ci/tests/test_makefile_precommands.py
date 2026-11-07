@@ -21,6 +21,7 @@ KNOWN_SITES = (
     (664, 'TAURI_MACOS_SCRIPT', 'xcrun'),
     (666, 'TAURI_MACOS_SCRIPT', 'git'),
     (716, 'tauri-bundle', 'xcrun'),
+    (775, 'gpui-macos-binary', 'xcrun'),
 )
 BUILTINS = {
     ':', '.', '[', 'break', 'cd', 'command', 'continue', 'echo', 'eval',

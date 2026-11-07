@@ -187,6 +187,21 @@ jobs:
           set -euo pipefail
           python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-aarch64-apple-darwin" --directory dist/bundle
 
+      - name: Cross-build the GPUI binary
+        run: |
+          set -euo pipefail
+          dagger --mod ci call --progress plain gpui-macos-release-binary --source=. --macos-sdk=dist/macos-sdk --source-revision="$GITHUB_SHA" export --path=dist/gpui-macos
+          test "$(cat dist/gpui-macos/source-revision.txt)" = "$GITHUB_SHA"
+          (cd dist/gpui-macos && sha256sum -c gitvane-gpui.sha256)
+
+      - name: Store GPUI binary in tailnet registry
+        env:
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
+          no_proxy: ''
+        run: |
+          set -euo pipefail
+          python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-gpui-aarch64-apple-darwin" --directory dist/gpui-macos
+
       - name: Leave tailnet
         if: always() && steps.tailnet_join.outcome == 'failure'
         run: python3 tools/ci/tailnet_ci.py stop

@@ -43,6 +43,11 @@ const MACOS_DEPLOYMENT_TARGET = '11.0'
 const TAURI_MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
 const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
 const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
+const GPUI_PACKAGE = 'gitvane-gpui'
+const GPUI_MACOS_FEATURES = ['runtime-shaders']
+const GPUI_MACOS_OUTPUT = '/gpui-macos-output'
+const GPUI_MACOS_METADATA_FILE = 'build-metadata.json'
+const GPUI_MACOS_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
 const DAEMON_BINARY = 'gitvane-daemon'
 const DAEMON_PROBE_TIMEOUT_SECONDS = '15'
@@ -2106,6 +2111,31 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return resources.withExec(args)
   }
 
+  private macosCrossToolchain(source: Directory, macosSdk: Directory, cargoJobs: number, target: string): Container {
+    return dag.container().from(RUST_IMAGE)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
+      .withExec(['python3', '-m', 'venv', '/opt/zig'])
+      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
+      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${target}'], check=True)`])
+      .withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)
+      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+      .withEnvVariable('SDKROOT', '/opt/macos-sdk')
+      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
+      .withEnvVariable('OPENSSL_STATIC', '1')
+      .withEnvVariable('LIBZ_SYS_STATIC', '1')
+      .withMountedDirectory('/opt/macos-sdk', macosSdk)
+      .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(CARGO_CACHE_LOCK_LINKS)
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
+      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
+  }
+
   @func()
   async tauriMacosExperimentalBuild(
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
@@ -2143,28 +2173,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     if (qaMcp) args.push('--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json')
     args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
     const profile = qaMcp ? 'debug' : 'release'
-    const container = dag.container().from(RUST_IMAGE)
-      .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
-      .withExec(['python3', '-m', 'venv', '/opt/zig'])
-      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
-      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
-      .withWorkdir(TOOLCHAIN_PATH)
-      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${target}'], check=True)`])
-      .withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)
-      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
-      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
-      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
-      .withEnvVariable('SDKROOT', '/opt/macos-sdk')
-      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
-      .withEnvVariable('OPENSSL_STATIC', '1')
-      .withEnvVariable('LIBZ_SYS_STATIC', '1')
-      .withMountedDirectory('/opt/macos-sdk', macosSdk)
-      .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
-      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withExec(CARGO_CACHE_LOCK_LINKS)
-      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
-      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
+    const container = this.macosCrossToolchain(source, macosSdk, cargoJobs, target)
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .with(current => qaMcp ? current : TAURI_MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), current))
@@ -2278,6 +2287,44 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/usr/local/bin/mkdmg', dmg.file('/go/bin/mkdmg'))
       .withExec(['bash', '/src/tools/ci/macos_sign_package.sh', '/bundle', '/package', target])
     return packager.directory('/package')
+  }
+
+  @func()
+  async gpuiMacosReleaseBinary(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    macosSdk: Directory,
+    sourceRevision: string,
+  ): Promise<Directory> {
+    await this.fetchCargoRegistry(source)
+    return this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision)
+  }
+
+  private async gpuiMacosReleaseBinaryBody(
+    source: Directory,
+    macosSdk: Directory,
+    sourceRevision: string,
+  ): Promise<Directory> {
+    this.requireSourceRevision(sourceRevision)
+    const cargoJobs = await this.probedReleaseCargoJobs(source)
+    const target = TAURI_MACOS_EXPERIMENTAL_TARGET
+    const architecture = TAURI_MACOS_ARCHITECTURES[target]
+    if (architecture === undefined) throw new Error(TAURI_MACOS_TARGET_UNSUPPORTED)
+    const features = GPUI_MACOS_FEATURES.join(',')
+    const container = this.macosCrossToolchain(source, macosSdk, cargoJobs, target)
+      .withWorkdir('/src')
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+    const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`)
+      .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', GPUI_PACKAGE, '--target', target, '--features', features])
+      .withExec(['sh', '-ec', `file target/${target}/release/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
+      .withExec(['install', '-D', '-m', '0755', `target/${target}/release/${GPUI_PACKAGE}`, `${GPUI_MACOS_OUTPUT}/${GPUI_PACKAGE}`])
+      .withWorkdir(GPUI_MACOS_OUTPUT)
+      .withExec(['sh', '-ec', `sha256sum ${GPUI_PACKAGE} > ${GPUI_MACOS_CHECKSUM_FILE}`])
+    const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: 'release', features: GPUI_MACOS_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
+    return dag.directory()
+      .withFile(GPUI_PACKAGE, builder.file(`${GPUI_MACOS_OUTPUT}/${GPUI_PACKAGE}`))
+      .withFile(GPUI_MACOS_CHECKSUM_FILE, builder.file(`${GPUI_MACOS_OUTPUT}/${GPUI_MACOS_CHECKSUM_FILE}`))
+      .withNewFile(GPUI_MACOS_METADATA_FILE, `${JSON.stringify(metadata, null, 2)}\n`)
+      .withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
   @func()

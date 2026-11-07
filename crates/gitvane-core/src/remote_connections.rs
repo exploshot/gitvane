@@ -149,9 +149,19 @@ pub async fn provision_remote_resources(
 
 pub struct HeadlessRemoteConnection {
     owned: OwnedRemoteConnection<RepositoryOperation, RepositoryResult>,
+    resource_bundle_status: ResourceBundleStatus,
 }
 
 impl HeadlessRemoteConnection {
+    pub fn resource_bundle_status(&self) -> ResourceBundleStatus {
+        self.resource_bundle_status
+    }
+
+    pub fn with_resource_bundle_status(mut self, status: ResourceBundleStatus) -> Self {
+        self.resource_bundle_status = status;
+        self
+    }
+
     pub fn catalog(&self) -> &RemoteConnectionCatalog {
         self.owned.catalog()
     }
@@ -349,7 +359,7 @@ pub async fn connect_headless_with_resources(
             .await?
         }
     };
-    Ok(HeadlessRemoteConnection { owned })
+    Ok(HeadlessRemoteConnection { owned, resource_bundle_status: ResourceBundleStatus::Unknown })
 }
 
 pub async fn connect_headless_staged(
@@ -362,9 +372,25 @@ pub async fn connect_headless_staged(
         config.resource_dir.clone(),
     )
     .await?;
-    match provision_remote_resources(config, &intent, connection.connected_destination()).await {
-        Ok(_) => Ok(connection),
-        Err(primary) => match connection.shutdown().await {
+    let staged =
+        provision_remote_resources(config, &intent, connection.connected_destination()).await;
+    let (connection, status) =
+        settle_staged_connection(connection, staged, HeadlessRemoteConnection::shutdown).await?;
+    Ok(connection.with_resource_bundle_status(status))
+}
+
+pub async fn settle_staged_connection<C, S, F>(
+    connection: C,
+    staged: Result<ResourceBundleStatus, RemoteConnectError>,
+    shutdown: S,
+) -> Result<(C, ResourceBundleStatus), RemoteConnectError>
+where
+    S: FnOnce(C) -> F,
+    F: Future<Output = Result<(), RemoteConnectError>>,
+{
+    match staged {
+        Ok(status) => Ok((connection, status)),
+        Err(primary) => match shutdown(connection).await {
             Ok(()) => Err(primary),
             Err(cleanup) => Err(RemoteConnectError::CleanupFailed {
                 primary: Box::new(primary),

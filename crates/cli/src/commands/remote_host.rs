@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass, SshDirectoryError, SshHostSpecsError};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
 use shared_types::remote_connect::{RemoteDirectoryRequest, SshConfigHosts};
-use shared_types::remote_consent::{RemoteDeploymentConsentRequest, RemoteDeploymentTarget};
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
+};
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_protocol::ProtocolText;
 use std::path::PathBuf;
@@ -40,11 +42,17 @@ const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
 const NO_CONNECTED_REPOSITORY: &str = "connected host has no repository grant";
 const CONNECT_PROBE_KIND: &str = "probe";
 const CONNECT_PROBE_SUCCEEDED: &str = "Connection probe succeeded\n";
+const RESOURCE_BUNDLE_LABEL: &str = "Resource bundle";
+const RESOURCE_BUNDLE_UNKNOWN: &str = "unknown";
+const RESOURCE_BUNDLE_MISSING: &str = "missing";
+const RESOURCE_BUNDLE_FAILED_VERIFICATION: &str = "failed verification";
+const RESOURCE_BUNDLE_AVAILABLE: &str = "available";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteHostProbe {
     kind: &'static str,
+    resource_bundle_status: ResourceBundleStatus,
     repositories: Vec<RemoteHostProbeRepository>,
 }
 
@@ -56,7 +64,10 @@ struct RemoteHostProbeRepository {
 }
 
 impl RemoteHostProbe {
-    pub fn from_catalog(catalog: &RemoteConnectionCatalog) -> Self {
+    pub fn from_catalog(
+        catalog: &RemoteConnectionCatalog,
+        resource_bundle_status: ResourceBundleStatus,
+    ) -> Self {
         let repositories = catalog
             .repositories()
             .iter()
@@ -65,15 +76,28 @@ impl RemoteHostProbe {
                 repository_path: repository.repository_path().to_owned(),
             })
             .collect();
-        Self { kind: CONNECT_PROBE_KIND, repositories }
+        Self { kind: CONNECT_PROBE_KIND, resource_bundle_status, repositories }
     }
 
     pub fn text(&self) -> String {
         let mut text = CONNECT_PROBE_SUCCEEDED.to_owned();
+        text.push_str(&format!(
+            "{RESOURCE_BUNDLE_LABEL}: {}\n",
+            resource_bundle_text(self.resource_bundle_status)
+        ));
         for repository in &self.repositories {
             text.push_str(&format!("{}\t{}\n", repository.label, repository.repository_path));
         }
         text
+    }
+}
+
+fn resource_bundle_text(status: ResourceBundleStatus) -> &'static str {
+    match status {
+        ResourceBundleStatus::Unknown => RESOURCE_BUNDLE_UNKNOWN,
+        ResourceBundleStatus::Missing => RESOURCE_BUNDLE_MISSING,
+        ResourceBundleStatus::FailedVerification => RESOURCE_BUNDLE_FAILED_VERIFICATION,
+        ResourceBundleStatus::Available => RESOURCE_BUNDLE_AVAILABLE,
     }
 }
 
@@ -200,7 +224,10 @@ pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Outp
     match command {
         RemoteHostCommand::Connect { connection } => {
             let connected = connect(connection).await?;
-            let probe = RemoteHostProbe::from_catalog(connected.catalog());
+            let probe = RemoteHostProbe::from_catalog(
+                connected.catalog(),
+                connected.resource_bundle_status(),
+            );
             connected.shutdown().await.map_err(connect_failure)?;
             Output::new(CONNECT_COMMAND, &probe, probe.text())
         }

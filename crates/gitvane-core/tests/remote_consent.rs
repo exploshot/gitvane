@@ -5,14 +5,19 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gitvane_core::remote_connections::{RemoteTransportConfig, provision_remote_resources};
+use gitvane_core::remote_connections::{
+    RemoteTransportConfig, provision_remote_resources, settle_staged_connection,
+};
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use providers_remote::{
     DAEMON_ARTIFACT_TARGETS, DaemonDeploymentConsent, RejectedDaemonArtifact, TransportLimits,
     VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
-use shared_errors::{DaemonArtifactProtocolMismatch, Error, RemoteConnectError};
+use shared_errors::{
+    DaemonArtifactProtocolMismatch, Error, RemoteConnectError, RemoteConnectPhase,
+};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::{REMOTE_CONNECT_SCHEMA_VERSION, decode_remote_connect_intent};
 use shared_types::remote_consent::{
@@ -655,4 +660,74 @@ async fn transport_config_without_loaded_artifacts_reports_rejections() {
         config(Vec::new()).resolve(),
         Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactUnavailable))
     ));
+}
+
+struct StagedFixture {
+    shutdowns: Arc<AtomicUsize>,
+}
+
+const STAGED_STATUSES: [ResourceBundleStatus; 4] = [
+    ResourceBundleStatus::Unknown,
+    ResourceBundleStatus::Missing,
+    ResourceBundleStatus::FailedVerification,
+    ResourceBundleStatus::Available,
+];
+
+async fn settle(
+    staged: Result<ResourceBundleStatus, RemoteConnectError>,
+    cleanup: Result<(), RemoteConnectError>,
+) -> (Result<(StagedFixture, ResourceBundleStatus), RemoteConnectError>, usize) {
+    let shutdowns = Arc::new(AtomicUsize::new(0));
+    let connection = StagedFixture { shutdowns: Arc::clone(&shutdowns) };
+    let settled = settle_staged_connection(connection, staged, |connection| async move {
+        connection.shutdowns.fetch_add(1, Ordering::SeqCst);
+        cleanup
+    })
+    .await;
+    (settled, shutdowns.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn staged_connection_carries_every_provisioned_status_without_shutdown() {
+    let mut carried = Vec::new();
+    for status in STAGED_STATUSES {
+        let (settled, shutdowns) = settle(Ok(status), Ok(())).await;
+        let (_, carried_status) = settled.unwrap();
+        assert_eq!(shutdowns, 0);
+        carried.push(carried_status);
+    }
+    assert_eq!(carried.len(), STAGED_STATUSES.len());
+    assert_eq!(carried, STAGED_STATUSES);
+}
+
+#[tokio::test]
+async fn staged_connection_failure_returns_the_primary_after_one_shutdown() {
+    let (settled, shutdowns) =
+        settle(Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Upload }), Ok(()))
+            .await;
+    assert!(matches!(
+        settled.err(),
+        Some(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Upload })
+    ));
+    assert_eq!(shutdowns, 1);
+}
+
+#[tokio::test]
+async fn staged_connection_cleanup_failure_keeps_primary_and_cleanup() {
+    let (settled, shutdowns) = settle(
+        Err(RemoteConnectError::ConsentMissing),
+        Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+    )
+    .await;
+    match settled.err() {
+        Some(RemoteConnectError::CleanupFailed { primary, cleanup }) => {
+            assert!(matches!(*primary, RemoteConnectError::ConsentMissing));
+            assert!(matches!(
+                *cleanup,
+                RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }
+            ));
+        }
+        other => panic!("unexpected settlement {other:?}"),
+    }
+    assert_eq!(shutdowns, 1);
 }

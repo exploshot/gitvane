@@ -5,7 +5,7 @@ import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, ret
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_MESSAGE_PREFIX, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
-  REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, REMOTE_RESOURCE_STAGING_CANCEL_REASON,
+  REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY,
   SSH_CONFIG_PORT,
   remoteConnectFailureCleanupDetail,
   remoteConnectFailureDetails, remoteDisconnectMessageKey, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
@@ -17,6 +17,7 @@ import { REMOTE_CONSENT_COPY, remoteDeploymentConsentKey } from '@/constants/rem
 import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
+import { cancelResourceStaging, publishStagingFailure } from '@/composables/remoteResourceStaging'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryTabState } from '@/stores/repository'
@@ -27,19 +28,6 @@ import type {
   RemoteDisconnectReason, RemoteHostSpecs, RemoteLossCause, RemoteRepositoryEvent,
   ResourceBundleStatus,
 } from '@/types/generated/bindings'
-
-function publishStagingFailure(job: JobId, text: string): void {
-  useMessagesStore().add({ key: `${job.queryKey}:${text}`, severity: 'error',
-    source: REMOTE_CONNECT_COPY.stagingResources, text })
-}
-
-function cancelResourceStaging(job: JobId): void {
-  void commands.cancelJob({ job, reason: REMOTE_RESOURCE_STAGING_CANCEL_REASON }).then(result => {
-    if (result.status === 'error' && result.error.code !== BACKGROUND_TASK_JOB_NOT_FOUND_CODE) {
-      publishStagingFailure(job, errorMessage(result.error, REMOTE_CONNECT_COPY.stagingCancelFailed))
-    }
-  }, (reason: unknown) => publishStagingFailure(job, errorMessage(reason, REMOTE_CONNECT_COPY.stagingCancelFailed)))
-}
 
 async function trackResourceStaging(catalog: RemoteConnectionCatalog): Promise<void> {
   const job = catalog.resourceStagingJob
@@ -87,6 +75,7 @@ export interface RemoteConnectionRecord {
   incarnation: string
   daemonVersion: string
   resourceBundleStatus: ResourceBundleStatus
+  stagingJob: JobId
   health: RemoteConnectionHealth
 }
 
@@ -472,6 +461,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             incarnation: result.data.incarnation,
             daemonVersion: result.data.daemonVersion,
             resourceBundleStatus: connectedResourceBundleStatus,
+            stagingJob: result.data.resourceStagingJob,
             health: { status: 'connected' },
           }
         }
@@ -644,6 +634,10 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         record.health = { status: 'reconnecting' }
         return
       }
+      if (event.event.type === 'stagingJobRegistered') {
+        record.stagingJob = event.event.job
+        return
+      }
       if (event.event.type === 'reconnected') {
         const binding = event.event.catalog.repositories[0]
         const resourceBundleStatus = catalogResourceBundleStatus(event.event.catalog)
@@ -672,6 +666,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           ...record, endpoint: binding.endpoint, sessionId: event.event.catalog.sessionId,
           incarnation: event.event.catalog.incarnation, daemonVersion: event.event.catalog.daemonVersion,
           resourceBundleStatus,
+          stagingJob: event.event.catalog.resourceStagingJob,
           health: { status: 'connected' },
         }
         if (resourceBundleStatus === 'failedVerification'
@@ -688,7 +683,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         record.health = { status: 'disconnected', reason: event.event.reason, cause: event.event.cause }
           const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
         if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
-      } else if (remoteInvalidationAllowed(record.health.status)) {
+      } else if (event.event.type === 'invalidated' && remoteInvalidationAllowed(record.health.status)) {
         record.health = { status: 'invalidated', kind: event.event.kind }
       }
     },

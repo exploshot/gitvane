@@ -835,3 +835,24 @@ fn missing_artifact_failure_stays_distinct_from_incompatible() {
     let value = serde_json::to_value(&missing).unwrap();
     assert!(value.get("artifactTarget").is_none());
 }
+
+#[test]
+fn staging_job_registration_event_carries_the_live_job_for_the_bound_endpoint() {
+    let (welcome, catalog) = catalog();
+    let connected =
+        RemoteConnectionCatalog::from_authenticated(&welcome, &catalog, &text("0.1.0")).unwrap();
+    let live = shared_types::JobId {
+        query_key: connected.resource_staging_job().query_key.clone(),
+        sequence: connected.resource_staging_job().sequence + 1,
+    };
+    let event = connected.staging_job_registered(live.clone()).unwrap();
+    assert_eq!(event.endpoint(), connected.repositories()[0].endpoint());
+    assert!(matches!(
+        event.event(),
+        RemoteRepositoryEventKind::StagingJobRegistered { job } if *job == live
+    ));
+    let wire = serde_json::to_value(event).unwrap();
+    assert_eq!(wire["event"]["type"], "stagingJobRegistered");
+    assert_eq!(wire["event"]["job"]["sequence"], live.sequence);
+    assert_ne!(live, *connected.resource_staging_job());
+}

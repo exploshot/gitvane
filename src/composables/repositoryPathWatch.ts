@@ -101,7 +101,7 @@ async function start(entry: Entry): Promise<void> {
         } else if (event.payload.event.type === 'reconnected') {
           entry.remoteStatus = 'connected'
           emit(entry, { kind: 'changed' })
-        } else if (remoteInvalidationAllowed(entry.remoteStatus)) {
+        } else if (event.payload.event.type === 'invalidated' && remoteInvalidationAllowed(entry.remoteStatus)) {
           entry.remoteStatus = 'invalidated'
           emit(entry, { kind: 'changed' })
         }

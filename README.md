@@ -102,3 +102,4 @@ make verify
 - NGG-A-1 master plan
 - [`docs/plans/phase4-implementation.md`](docs/plans/phase4-implementation.md) — Phase 4 status and plan
 - [`docs/plans/phase4/`](docs/plans/phase4/) — Phase 4 design notes and specifications
+- [`docs/plans/phase4.5-native-ui.md`](docs/plans/phase4.5-native-ui.md) — Phase 4.5 plan: native GPUI frontend replacing Tauri (proposed)

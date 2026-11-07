@@ -47,6 +47,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "8c0bea8ffa563d3a1ada533e148bb55be7fb873c178979e889a3d1204f8e1b91"
+local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders (NGG-2274)"
 
 [[crate]]
 name = "gpui-pre-bench-metrics"

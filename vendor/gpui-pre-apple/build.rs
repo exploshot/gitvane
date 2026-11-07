@@ -2,11 +2,13 @@
 #![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
 
 fn main() {
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    apple_build::run();
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS")
+        .expect("Cargo sets CARGO_CFG_TARGET_OS for build scripts");
+    if matches!(target_os.as_str(), "macos" | "ios") {
+        apple_build::run();
+    }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_build {
     #[cfg(not(feature = "runtime_shaders"))]
     use std::ffi::OsString;

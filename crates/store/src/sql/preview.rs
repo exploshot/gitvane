@@ -841,47 +841,52 @@ impl SqlStore {
         let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
         let adapter_json = encode(&adapter)?;
         let changed_paths_json = encode(&changed_paths)?;
-        self.write_blocking(payload_bytes_of(&())?, move |connection| {
-            write_transaction(connection, SESSION_OPERATION, MAPPING_TABLE, |connection| {
-                let Some(session) = load_session(connection, &identity)? else {
-                    return Ok(false);
-                };
-                if i64::try_from(session.generation).map_err(|_| corrupt(SESSIONS_TABLE))?
-                    != generation
-                    || !matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
-                {
-                    return Ok(false);
-                }
-                diesel::insert_into(preview_mapping::table)
-                    .values(NewMapping {
-                        repository_identity: &identity.repository_identity,
-                        provider_repository_id: &identity.provider_repository_id,
-                        pull_request_id: &identity.pull_request_id,
-                        revision: &identity.revision,
-                        generation,
-                        source_prefix: &source_prefix,
-                        adapter_json: &adapter_json,
-                        changed_paths_json: &changed_paths_json,
-                    })
-                    .on_conflict((
-                        preview_mapping::repository_identity,
-                        preview_mapping::provider_repository_id,
-                        preview_mapping::pull_request_id,
-                        preview_mapping::revision,
-                    ))
-                    .do_update()
-                    .set((
-                        preview_mapping::generation.eq(excluded(preview_mapping::generation)),
-                        preview_mapping::source_prefix.eq(excluded(preview_mapping::source_prefix)),
-                        preview_mapping::adapter_json.eq(excluded(preview_mapping::adapter_json)),
-                        preview_mapping::changed_paths_json
-                            .eq(excluded(preview_mapping::changed_paths_json)),
-                    ))
-                    .execute(connection)
-                    .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
-                Ok(true)
-            })
-        })
+        self.write_blocking(
+            payload_bytes_of(&(&identity, &source_prefix, &adapter_json, &changed_paths_json))?,
+            move |connection| {
+                write_transaction(connection, SESSION_OPERATION, MAPPING_TABLE, |connection| {
+                    let Some(session) = load_session(connection, &identity)? else {
+                        return Ok(false);
+                    };
+                    if i64::try_from(session.generation).map_err(|_| corrupt(SESSIONS_TABLE))?
+                        != generation
+                        || !matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+                    {
+                        return Ok(false);
+                    }
+                    diesel::insert_into(preview_mapping::table)
+                        .values(NewMapping {
+                            repository_identity: &identity.repository_identity,
+                            provider_repository_id: &identity.provider_repository_id,
+                            pull_request_id: &identity.pull_request_id,
+                            revision: &identity.revision,
+                            generation,
+                            source_prefix: &source_prefix,
+                            adapter_json: &adapter_json,
+                            changed_paths_json: &changed_paths_json,
+                        })
+                        .on_conflict((
+                            preview_mapping::repository_identity,
+                            preview_mapping::provider_repository_id,
+                            preview_mapping::pull_request_id,
+                            preview_mapping::revision,
+                        ))
+                        .do_update()
+                        .set((
+                            preview_mapping::generation.eq(excluded(preview_mapping::generation)),
+                            preview_mapping::source_prefix
+                                .eq(excluded(preview_mapping::source_prefix)),
+                            preview_mapping::adapter_json
+                                .eq(excluded(preview_mapping::adapter_json)),
+                            preview_mapping::changed_paths_json
+                                .eq(excluded(preview_mapping::changed_paths_json)),
+                        ))
+                        .execute(connection)
+                        .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
+                    Ok(true)
+                })
+            },
+        )
     }
 
     pub fn clear_preview_mapping(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {

@@ -144,7 +144,7 @@ fn producer_panic_after_a_row_rolls_back_rows_and_completion_marker() {
             .unwrap();
         panic!("producer stopped after sending a row");
     });
-    let imported = store.write_blocking(payload_bytes_of(&source)?, move |connection| {
+    let imported = store.write_blocking(payload_bytes_of(&source).unwrap(), move |connection| {
         import_legacy_rows(connection, &source, receiver).map(drop)
     });
     assert!(producer.join().is_err());

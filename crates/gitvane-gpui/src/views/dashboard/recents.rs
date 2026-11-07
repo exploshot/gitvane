@@ -93,14 +93,10 @@ impl DashboardView {
             .gap_4()
             .child(section_title(copy::RECENT_TITLE))
             .children(filters)
-            .children(
-                self.model
-                    .empty
-                    .map(|reason| match empty_copy(reason) {
-                        Some((line, detail)) => empty_state(line, detail, RECENTS_EMPTY_SELECTOR),
-                        None => div(),
-                    }),
-            )
+            .children(self.model.empty.map(|reason| match empty_copy(reason) {
+                Some((line, detail)) => empty_state(line, detail, RECENTS_EMPTY_SELECTOR),
+                None => div(),
+            }))
             .child(
                 div()
                     .debug_selector(|| DASHBOARD_ROWS_SELECTOR.to_owned())

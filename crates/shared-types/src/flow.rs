@@ -208,6 +208,8 @@ pub struct FlowExecution {
     pub version: u32,
     pub definition: FlowDefinition,
     pub package: FlowPackage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiplan_build_local_pr_id: Option<String>,
     pub plan: Vec<String>,
     pub state: FlowExecutionState,
     pub current_node_id: String,

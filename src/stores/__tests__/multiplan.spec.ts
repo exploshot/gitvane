@@ -5,6 +5,7 @@ import type { MultiplanQuestionDraft } from '@/api/multiplan'
 import { useMultiplanStore } from '@/stores/multiplan'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { MULTIPLAN_COPY } from '@/constants/multiplan'
 import { multiplanAnalysis, multiplanPr, multiplanQuestion } from '@/tests/support/multiplanFixtures'
 import type { MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanPr } from '@/types/generated/bindings'
 
@@ -42,6 +43,19 @@ function contextAnalysis(currentPrId: string | null): MultiplanAnalysis {
   const template = value.next[0]!
   value.next = CONTEXT_RANKINGS[currentPrId ?? 'none']!.map(([prId, contextSwitchCost]) =>
     ({ ...template, prId, key: value.snapshot.prs.find(pr => pr.id === prId)!.key, reason: { ...template.reason, contextSwitchCost } }))
+  return value
+}
+
+function providerIdentity(remotePullRequestId: string) {
+  return { providerAccountId: 'account', repositoryRemoteId: 'remote', remotePullRequestId }
+}
+
+function withProviderPrs(identities: ReturnType<typeof providerIdentity>[], revision: number): MultiplanAnalysis {
+  const value = multiplanAnalysis()
+  value.snapshot.multiplan.revision = revision
+  value.snapshot.prs = [...value.snapshot.prs, ...identities.map(identity => multiplanPr({
+    id: `provider-${identity.remotePullRequestId}`, key: `GH-${identity.remotePullRequestId}`,
+    source: { kind: 'provider', identity } }))]
   return value
 }
 
@@ -456,31 +470,80 @@ describe('Multiplan store', () => {
     expect(store.nearbyLoaded).toBe(false)
   })
 
-  it('adds selected identities sequentially at advancing revisions and refreshes nearby once', async () => {
+  it('adds selected identities sequentially at advancing revisions inside one job and refreshes nearby once', async () => {
     const store = useMultiplanStore()
     await store.initialize()
     vi.mocked(multiplanApi.nearby).mockClear()
-    const identities = ['one', 'two'].map(id => ({ providerAccountId: 'account', repositoryRemoteId: 'remote', remotePullRequestId: id }))
-    const first = multiplanAnalysis()
-    first.snapshot.multiplan.revision = 2
-    const second = multiplanAnalysis()
-    second.snapshot.multiplan.revision = 3
+    const begin = vi.spyOn(useBackgroundTasksStore(), 'begin')
+    const identities = ['one', 'two'].map(providerIdentity)
+    const first = withProviderPrs(identities.slice(0, 1), 2)
+    const second = withProviderPrs(identities, 3)
     vi.mocked(multiplanApi.addProvider).mockResolvedValueOnce(first).mockResolvedValueOnce(second)
     expect(await store.addProviders(identities)).toBe(true)
     expect(multiplanApi.addProvider).toHaveBeenCalledTimes(identities.length)
     expect(vi.mocked(multiplanApi.addProvider).mock.calls.map(call => call[1])).toEqual(identities)
     expect(vi.mocked(multiplanApi.addProvider).mock.calls.map(call => call[2])).toEqual([1, 2])
     expect(multiplanApi.nearby).toHaveBeenCalledOnce()
+    const saveJobs = begin.mock.calls.map(call => call[0].subject).filter(subject => subject !== MULTIPLAN_COPY.nearby)
+    expect(saveJobs).toEqual([MULTIPLAN_COPY.bulkAdd])
+    expect(store.analysis?.snapshot.multiplan.revision).toBe(3)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('stops bulk add at the first failure and reports it through the message centre', async () => {
     const store = useMultiplanStore()
     await store.initialize()
-    const identities = ['one', 'two', 'three'].map(id => ({ providerAccountId: 'account', repositoryRemoteId: 'remote', remotePullRequestId: id }))
+    const identities = ['one', 'two', 'three'].map(providerIdentity)
     vi.mocked(multiplanApi.addProvider).mockRejectedValueOnce(new Error('provider refused'))
     expect(await store.addProviders(identities)).toBe(false)
     expect(multiplanApi.addProvider).toHaveBeenCalledOnce()
     expect(useMessagesStore().items.some(item => item.text === 'provider refused')).toBe(true)
+    expect(store.analysis?.snapshot.multiplan.revision).toBe(1)
+  })
+
+  it('keeps the PRs added before a later bulk add failure and reports that failure', async () => {
+    const store = useMultiplanStore()
+    await store.initialize()
+    const identities = ['one', 'two', 'three'].map(providerIdentity)
+    vi.mocked(multiplanApi.addProvider).mockResolvedValueOnce(withProviderPrs(identities.slice(0, 1), 2))
+      .mockRejectedValueOnce(new Error('second refused'))
+    expect(await store.addProviders(identities)).toBe(false)
+    expect(multiplanApi.addProvider).toHaveBeenCalledTimes(2)
+    expect(store.analysis?.snapshot.multiplan.revision).toBe(2)
+    const sources = store.analysis?.snapshot.prs.map(pr => pr.source) ?? []
+    expect(sources).toContainEqual({ kind: 'provider', identity: identities[0] })
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]!.text).toBe('second refused')
+  })
+
+  it('reports a bulk add refused while another save is pending without calling the provider', async () => {
+    const store = useMultiplanStore()
+    await store.initialize()
+    const save = deferred<MultiplanAnalysis>()
+    vi.mocked(multiplanApi.addProvider).mockReturnValueOnce(save.promise)
+    const running = store.addProvider(providerIdentity('first'))
+    expect(store.pending).toBe(true)
+    expect(await store.addProviders(['two'].map(providerIdentity))).toBe(false)
+    expect(multiplanApi.addProvider).toHaveBeenCalledOnce()
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]!.text).toBe(MULTIPLAN_COPY.bulkAddRefused)
+    save.resolve(withProviderPrs([providerIdentity('first')], 2))
+    expect(await running).toBe(true)
+  })
+
+  it('reports a bulk add whose snapshot lacks a requested PR as invalid', async () => {
+    const store = useMultiplanStore()
+    await store.initialize()
+    const identities = ['one', 'two'].map(providerIdentity)
+    vi.mocked(multiplanApi.addProvider).mockResolvedValueOnce(withProviderPrs(identities.slice(0, 1), 2))
+      .mockResolvedValueOnce(withProviderPrs(identities.slice(0, 1), 3))
+    expect(await store.addProviders(identities)).toBe(false)
+    expect(multiplanApi.addProvider).toHaveBeenCalledTimes(2)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]!.text).toBe(MULTIPLAN_COPY.invalidSnapshot)
   })
 
   it('persists the guidance dismissal and restores it in a new store', () => {

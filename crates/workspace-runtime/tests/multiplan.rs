@@ -18,8 +18,8 @@ use shared_types::multiplan::{
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::multiplan::{
     analyse_multiplan, approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
-    multiplan_build_local_pr_id, multiplan_local_pr_id, queued_builds, ready_build_package,
-    require_flow_merge_identity, require_flow_package, start_ready_build,
+    mint_build_local_pr_id, multiplan_build_local_pr_id, multiplan_local_pr_id, queued_builds,
+    ready_build_package, require_flow_merge_identity, require_flow_package, start_ready_build,
 };
 
 const MULTIPLAN_ID: &str = "multiplan-1";
@@ -415,16 +415,45 @@ fn one_multiplan_approval_cannot_merge_another_local_pr() {
     ));
     let bound = multiplan_build_local_pr_id(&execution).expect("local PR binding");
     require_flow_merge_identity(&execution, &bound).expect("same PR");
-    let mut changed = execution.clone();
-    changed.package.target_branch = "refs/heads/other".to_owned();
-    assert_ne!(multiplan_build_local_pr_id(&changed).expect("target identity"), bound);
-    changed = execution.clone();
-    changed.package.multiplan_approval.as_mut().expect("gate").approved_content_hash =
+    let minted = mint_build_local_pr_id(&execution.id, &execution.package).expect("same identity");
+    assert_eq!(minted.as_deref(), Some(bound.as_str()));
+    let mut changed = execution.package.clone();
+    changed.target_branch = "refs/heads/other".to_owned();
+    let target = mint_build_local_pr_id(&execution.id, &changed).expect("target identity");
+    assert_ne!(target.as_deref(), Some(bound.as_str()));
+    changed = execution.package.clone();
+    changed.multiplan_approval.as_mut().expect("gate").approved_content_hash =
         FIRST_HASH.to_owned();
-    assert_ne!(multiplan_build_local_pr_id(&changed).expect("hash identity"), bound);
-    changed = execution;
-    changed.id = "22222222222222222222222222222222".to_owned();
-    assert_ne!(multiplan_build_local_pr_id(&changed).expect("build identity"), bound);
+    let hash = mint_build_local_pr_id(&execution.id, &changed).expect("hash identity");
+    assert_ne!(hash.as_deref(), Some(bound.as_str()));
+    let build = mint_build_local_pr_id("22222222222222222222222222222222", &execution.package)
+        .expect("build identity");
+    assert_ne!(build.as_deref(), Some(bound.as_str()));
+    let mut retargeted = execution;
+    retargeted.package.target_branch = "refs/heads/other".to_owned();
+    assert_eq!(multiplan_build_local_pr_id(&retargeted).expect("persisted identity"), bound);
+}
+
+#[test]
+fn unbound_multiplan_execution_has_no_build_identity() {
+    let snapshot = fixture();
+    let gate = MultiplanFlowApproval {
+        multiplan_id: MULTIPLAN_ID.to_owned(),
+        pr_id: SECOND_ID.to_owned(),
+        approved_content_hash: snapshot.prs[1].content_hash.clone(),
+    };
+    let mut execution = bound_execution(gate);
+    execution.multiplan_build_local_pr_id = None;
+    assert!(matches!(
+        multiplan_build_local_pr_id(&execution),
+        Err(Error::Multiplan { reason: MultiplanRejection::BuildUnavailable })
+    ));
+    execution.package.multiplan_approval = None;
+    assert!(matches!(
+        multiplan_build_local_pr_id(&execution),
+        Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
+    ));
+    assert_eq!(mint_build_local_pr_id(&execution.id, &execution.package).expect("no gate"), None);
 }
 
 struct MultiplanFlowRunner {

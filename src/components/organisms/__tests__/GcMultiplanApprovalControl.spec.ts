@@ -166,7 +166,7 @@ it('explains why approval is disabled until a PR is chosen and confirmed', async
   expect(wrapper.find('[data-ui="multiplan.approve-hint"]').exists()).toBe(false)
 })
 
-it('names a blocking cycle as the reason approval is disabled', async () => {
+it('keeps approval available beside a blocking cycle because the cycle only blocks builds', async () => {
   const store = useMultiplanStore()
   const analysis = multiplanAnalysis()
   analysis.graph.blockingCycle = { edgeIds: ['edge-1'] }
@@ -174,8 +174,46 @@ it('names a blocking cycle as the reason approval is disabled', async () => {
   store.selectedId = analysis.snapshot.multiplan.id
   const wrapper = mount(GcMultiplanApprovalControl, { props: { repositoryPath: '/repo' } })
   await openControl(wrapper)
-  await flushPromises()
   await wrapper.get('[data-ui="multiplan.pr"]').setValue('pr-2')
   await flushPromises()
-  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveCycle)
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveNeedsConfirmation)
+  await wrapper.get('[data-ui="multiplan.confirm"]').setValue(true)
+  expect(wrapper.find('[data-ui="multiplan.approve-hint"]').exists()).toBe(false)
+  expect(wrapper.get('[data-ui="multiplan.approve"]').attributes('disabled')).toBeUndefined()
+})
+
+it('names a merged PR as the reason approval is disabled even after confirmation', async () => {
+  const snapshot = multiplanSnapshot()
+  expect(snapshot.prs).toHaveLength(1)
+  snapshot.prs[0]!.status = 'merged'
+  api.showMultiplan.mockResolvedValue(snapshot)
+  const wrapper = await openApproval()
+  await flushPromises()
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveMerged)
+  await wrapper.get('[data-ui="multiplan.confirm"]').setValue(true)
+  expect(wrapper.get('[data-ui="multiplan.approve"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('[data-ui="multiplan.approve"]').attributes('title')).toBe(MULTIPLAN_COPY.approveMerged)
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveMerged)
+})
+
+it('names the snapshot load as the reason approval is disabled while it is in flight', async () => {
+  let resolve!: (value: ReturnType<typeof multiplanSnapshot>) => void
+  api.showMultiplan.mockReturnValue(new Promise(done => { resolve = done }))
+  useMultiplanStore().selectedId = 'multiplan-1'
+  const wrapper = mount(GcMultiplanApprovalControl, { props: { repositoryPath: '/repo' } })
+  await openControl(wrapper)
+  expect(wrapper.get('[data-ui="multiplan.approve"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveLoading)
+  resolve(multiplanSnapshot())
+  await flushPromises()
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveNeedsPr)
+})
+
+it('reports an unavailable approval state once the snapshot load has failed', async () => {
+  api.showMultiplan.mockRejectedValue(new Error('snapshot unavailable'))
+  useMultiplanStore().selectedId = 'multiplan-1'
+  const wrapper = mount(GcMultiplanApprovalControl, { props: { repositoryPath: '/repo' } })
+  await openControl(wrapper)
+  await flushPromises()
+  expect(wrapper.get('[data-ui="multiplan.approve-hint"]').text()).toBe(MULTIPLAN_COPY.approveStateUnavailable)
 })

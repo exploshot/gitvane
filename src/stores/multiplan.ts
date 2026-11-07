@@ -168,7 +168,7 @@ export const useMultiplanStore = defineStore('multiplan', () => {
     return selectedPrId.value === null ? value : multiplanApi.show(value.snapshot.multiplan.id, selectedPrId.value)
   }
 
-  async function mutate(run: (value: MultiplanAnalysis) => Promise<MultiplanAnalysis>): Promise<boolean> {
+  async function mutate(run: (value: MultiplanAnalysis) => Promise<MultiplanAnalysis>, subject: string = copy.saving): Promise<boolean> {
     const value = analysis.value
     if (value === null || pending.value) return false
     const selection = selectionVersion
@@ -178,7 +178,7 @@ export const useMultiplanStore = defineStore('multiplan', () => {
     nearbyLoading.value = false
     loading.value = false
     pending.value = true
-    const task = tasks.begin({ kind: 'component-progress', subject: copy.saving, identityKey: value.snapshot.multiplan.id })
+    const task = tasks.begin({ kind: 'component-progress', subject, identityKey: value.snapshot.multiplan.id })
     try {
       const updated = await run(value)
       if (selection !== selectionVersion) return false
@@ -251,13 +251,17 @@ export const useMultiplanStore = defineStore('multiplan', () => {
     return mutate(async value => ranked(await multiplanApi.window(value.snapshot.multiplan.id, window, value.snapshot.multiplan.revision)))
   }
 
-  async function addProvider(identity: ProviderPrIdentity): Promise<boolean> {
-    const updated = await mutate(value => multiplanApi.addProvider(value.snapshot.multiplan.id, identity, value.snapshot.multiplan.revision))
-    if (!updated) return false
-    const added = analysis.value?.snapshot.prs.find(pr => pr.source.kind === 'provider'
+  function findProvider(identity: ProviderPrIdentity): MultiplanPr | undefined {
+    return analysis.value?.snapshot.prs.find(pr => pr.source.kind === 'provider'
       && pr.source.identity.providerAccountId === identity.providerAccountId
       && pr.source.identity.repositoryRemoteId === identity.repositoryRemoteId
       && pr.source.identity.remotePullRequestId === identity.remotePullRequestId)
+  }
+
+  async function addProvider(identity: ProviderPrIdentity): Promise<boolean> {
+    const updated = await mutate(value => multiplanApi.addProvider(value.snapshot.multiplan.id, identity, value.snapshot.multiplan.revision))
+    if (!updated) return false
+    const added = findProvider(identity)
     if (added === undefined) {
       report(new Error(copy.invalidSnapshot))
       return false
@@ -269,16 +273,35 @@ export const useMultiplanStore = defineStore('multiplan', () => {
 
   async function addProviders(identities: ProviderPrIdentity[]): Promise<boolean> {
     if (identities.length === 0) return false
-    const task = tasks.begin({ kind: 'component-progress', subject: copy.bulkAdd, identityKey: selectedId.value ?? copy.bulkAdd })
-    try {
-      for (const identity of identities) {
-        if (!await mutate(value => multiplanApi.addProvider(value.snapshot.multiplan.id, identity, value.snapshot.multiplan.revision))) return false
-      }
-      return true
-    } finally {
-      tasks.settle(task)
-      await loadNearby()
+    if (analysis.value === null || pending.value) {
+      report(new Error(copy.bulkAddRefused), copy.bulkAdd)
+      return false
     }
+    const failures: unknown[] = []
+    const updated = await mutate(async value => {
+      let current = value
+      for (const identity of identities) {
+        try {
+          current = await multiplanApi.addProvider(current.snapshot.multiplan.id, identity, current.snapshot.multiplan.revision)
+        } catch (reason: unknown) {
+          if (current === value) throw reason
+          failures.push(reason)
+          break
+        }
+      }
+      return current
+    }, copy.bulkAdd)
+    if (updated) await loadNearby()
+    if (failures.length > 0) {
+      report(failures[0], copy.bulkAdd)
+      return false
+    }
+    if (!updated) return false
+    if (identities.some(identity => findProvider(identity) === undefined)) {
+      report(new Error(copy.invalidSnapshot), copy.bulkAdd)
+      return false
+    }
+    return true
   }
 
   async function create(title: string, stack: { repositoryPath: string; stackId: string } | null = null): Promise<boolean> {

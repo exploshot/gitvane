@@ -203,6 +203,7 @@ pub(crate) fn update_flow_execution_in_transaction(
         || prior.version != execution.version
         || prior.definition != execution.definition
         || prior.package != execution.package
+        || prior.multiplan_build_local_pr_id != execution.multiplan_build_local_pr_id
         || (!prior.plan.is_empty() && prior.plan != execution.plan)
         || prior.revision != expected_revision
         || execution.revision <= expected_revision

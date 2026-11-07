@@ -18,13 +18,14 @@ import { useMultiplanOperationsStore } from '@/stores/multiplanOperations'
 const props = defineProps<{ repositoryPath: string | null }>()
 const operations = useMultiplanOperationsStore()
 const { snapshot, approvalStates } = storeToRefs(operations)
-const { selectedId, analysis } = storeToRefs(useMultiplanStore())
+const { selectedId } = storeToRefs(useMultiplanStore())
 const multiplanId = computed(() => selectedId.value ?? '')
 const opened = ref(false)
 const prId = ref('')
 const targetBranch = ref('')
 const confirmed = ref(false)
 const busy = ref(false)
+const snapshotLoads = ref(0)
 const currentSnapshot = computed(() => snapshot.value?.multiplan.id === multiplanId.value ? snapshot.value : null)
 const selectedPr = computed(() => currentSnapshot.value?.prs.find(pr => pr.id === prId.value) ?? null)
 const { kindFor } = useMultiplanRepositoryKind()
@@ -37,17 +38,19 @@ const canBuild = computed(() => !busy.value && props.repositoryPath !== null
 const canStart = computed(() => canBuild.value && approvalState.value === 'approved'
   && selectedPr.value?.status !== 'in-progress' && selectedPr.value?.status !== 'merged'
   && selectedPr.value?.status !== 'ready-merge')
-const canApprove = computed(() => canBuild.value && confirmed.value && approvalState.value !== undefined
-  && approvalState.value !== 'approved' && selectedPr.value?.status !== 'merged')
 const approveDisabledReason = computed<string | undefined>(() => {
+  if (busy.value) return copy.approveBusy
+  if (currentSnapshot.value === null) return snapshotLoads.value > 0 ? copy.approveLoading : copy.approveStateUnavailable
   if (selectedPr.value === null) return copy.approveNeedsPr
-  if ((analysis.value?.graph.blockingCycle ?? null) !== null) return copy.approveCycle
+  if (approvalState.value === undefined) return copy.approveStateUnavailable
+  if (selectedPr.value.status === 'merged') return copy.approveMerged
+  if (approvalState.value === 'approved') return copy.approveAlready
   if (props.repositoryPath === null || selectedPr.value.repositoryState.kind !== 'available') return copy.approveUnavailable
   if (!targetBranch.value.startsWith(LOCAL_BRANCH_REF_PREFIX)) return copy.approveBranch(LOCAL_BRANCH_REF_PREFIX)
-  if (approvalState.value === 'approved') return copy.approveAlready
   if (!confirmed.value) return copy.approveNeedsConfirmation
   return undefined
 })
+const canApprove = computed(() => approveDisabledReason.value === undefined)
 
 function toggleControl(event: Event): void {
   if (event.currentTarget instanceof HTMLDetailsElement) opened.value = event.currentTarget.open
@@ -58,7 +61,9 @@ watch(multiplanId, () => {
   confirmed.value = false
 })
 watch([multiplanId, opened], ([id, open]) => {
-  if (open && id.length > 0) void operations.loadSnapshot(id).catch(() => undefined)
+  if (!open || id.length === 0) return
+  snapshotLoads.value += 1
+  void operations.loadSnapshot(id).catch(() => undefined).finally(() => { snapshotLoads.value -= 1 })
 }, { immediate: true })
 watch(selectedPr, pr => {
   targetBranch.value = pr?.source.kind === 'local' ? pr.source.branchRef : ''
@@ -132,10 +137,10 @@ async function refresh(): Promise<void> {
       </GcFormField>
     </template>
     <div class="multiplan-approval__actions">
-      <GcButton :disabled="!canApprove" :title="canApprove ? undefined : approveDisabledReason" data-ui="multiplan.approve" @click="void approve()">{{ copy.approveAction }}</GcButton>
+      <GcButton :disabled="!canApprove" :title="approveDisabledReason" data-ui="multiplan.approve" @click="void approve()">{{ copy.approveAction }}</GcButton>
       <GcButton :disabled="!canStart" data-ui="multiplan.start" @click="void start()">{{ copy.startAction }}</GcButton>
       <GcButton :disabled="busy || multiplanId.length === 0" data-ui="multiplan.refresh" @click="void refresh()">{{ copy.refreshAction }}</GcButton>
-      <small v-if="!canApprove && approveDisabledReason !== undefined" data-ui="multiplan.approve-hint">{{ approveDisabledReason }}</small>
+      <small v-if="approveDisabledReason !== undefined" data-ui="multiplan.approve-hint">{{ approveDisabledReason }}</small>
     </div>
   </details>
 </template>

@@ -24,7 +24,7 @@ const OUTCOME_RESUMED: &str = "resumed";
 const OUTCOME_APPROVED: &str = "approved";
 pub const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
 const MULTIPLAN_ID_BYTES: usize = 256;
-const SHA256_HEX_BYTES: usize = 64;
+pub(crate) const SHA256_HEX_BYTES: usize = 64;
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -259,12 +259,14 @@ pub fn start(
         Some(plan) => plan.clone(),
         None => Vec::new(),
     };
+    let multiplan_build_local_pr_id = crate::multiplan::mint_build_local_pr_id(&id, &package)?;
     Ok(FlowExecution {
         id,
         flow_id: definition.id.clone(),
         version,
         definition,
         package,
+        multiplan_build_local_pr_id,
         plan,
         state: FlowExecutionState::Running,
         current_node_id: trigger,

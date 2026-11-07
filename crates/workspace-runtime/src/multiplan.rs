@@ -656,14 +656,35 @@ pub fn require_flow_merge_identity(execution: &FlowExecution, local_pr_id: &str)
 }
 
 pub fn multiplan_build_local_pr_id(execution: &FlowExecution) -> Result<String> {
-    let gate = execution
-        .package
-        .multiplan_approval
-        .as_ref()
-        .ok_or_else(|| rejected(MultiplanRejection::ApprovalRequired))?;
-    let binding = serde_json::to_vec(&(&execution.id, gate, &execution.package.target_branch))
-        .map_err(|_| rejected(MultiplanRejection::BuildUnavailable))?;
-    Ok(format!("{:x}", Sha256::digest(binding)))
+    if execution.package.multiplan_approval.is_none() {
+        return Err(rejected(MultiplanRejection::ApprovalRequired));
+    }
+    match &execution.multiplan_build_local_pr_id {
+        Some(id)
+            if id.len() == flow_execution::SHA256_HEX_BYTES
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) =>
+        {
+            Ok(id.clone())
+        }
+        _ => Err(rejected(MultiplanRejection::BuildUnavailable)),
+    }
+}
+
+pub fn mint_build_local_pr_id(execution_id: &str, package: &FlowPackage) -> Result<Option<String>> {
+    let Some(gate) = &package.multiplan_approval else {
+        return Ok(None);
+    };
+    let binding = serde_json::to_vec(&(
+        execution_id,
+        &gate.multiplan_id,
+        &gate.pr_id,
+        &gate.approved_content_hash,
+        &package.target_branch,
+    ))
+    .map_err(|_| rejected(MultiplanRejection::BuildUnavailable))?;
+    Ok(Some(format!("{:x}", Sha256::digest(binding))))
 }
 
 pub(crate) async fn reconcile_merged_artifact(

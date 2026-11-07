@@ -117,6 +117,8 @@ const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown fail
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
 const ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 const BUS_RETENTION_ALREADY_MANAGED: &str = "agent bus retention task is already managed";
+const BUS_RECONCILER_ALREADY_MANAGED: &str = "agent bus reconciler task is already managed";
+const BUS_RECONCILE_EVENT_UNAVAILABLE: &str = "agent bus reconcile failure could not reach the UI";
 const AGENT_HISTORY_RETENTION_ALREADY_MANAGED: &str =
     "agent history retention task is already managed";
 const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already managed";
@@ -268,10 +270,16 @@ fn register_remote_transport(
     app: &tauri::App,
     sql_store: Arc<store::SqlStore>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let resource_dir = ngg::remote_resource_dir::resolve_remote_resource_dir(
-        || app.path().resource_dir(),
-        |error| eprintln!("{REMOTE_RESOURCE_DIR_UNAVAILABLE}: {error}"),
-    );
+    let resource_dir = match gitvane_core::agent_run_setup::resolve_gui_resource_directory(
+        app.path().resource_dir(),
+        gitvane_core::agent_run_setup::discover_daemon_resource_directory,
+    ) {
+        Ok(directory) => Some(directory),
+        Err(error) => {
+            eprintln!("{REMOTE_RESOURCE_DIR_UNAVAILABLE}: {error}");
+            None
+        }
+    };
     #[cfg(debug_assertions)]
     let daemon_artifact_base = Some(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -288,14 +296,18 @@ fn register_remote_transport(
     let daemon_artifact_targets = &providers_remote::DAEMON_ARTIFACT_TARGETS;
     #[cfg(not(debug_assertions))]
     let daemon_artifact_targets = DAEMON_ARTIFACT_PACKAGED_TARGETS;
-    let daemon_artifacts = match daemon_artifact_base.as_deref() {
+    let daemon_catalog = match daemon_artifact_base.as_deref() {
         Some(base) => providers_remote::load_daemon_artifact_catalog_for_targets(
             base,
             env!("CARGO_PKG_VERSION"),
             daemon_artifact_targets,
         ),
-        None => Vec::new(),
+        None => providers_remote::DaemonArtifactCatalog::default(),
     };
+    let providers_remote::DaemonArtifactCatalog {
+        artifacts: daemon_artifacts,
+        rejected: rejected_daemon_artifacts,
+    } = daemon_catalog;
     let daemon_artifact_base_label = match daemon_artifact_base.as_deref() {
         Some(base) => base.display().to_string(),
         None => DAEMON_ARTIFACT_BASE_UNAVAILABLE.to_owned(),
@@ -305,17 +317,21 @@ fn register_remote_transport(
         daemon_artifacts.len(),
         daemon_artifact_base_label
     );
-    let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
-        sql_store,
-        daemon_artifacts.clone(),
-        resource_dir.clone(),
-        store::DurableGrantee::Gui,
-    ));
+    let deployment_consent = Arc::new(
+        ngg::remote_consent::DeploymentConsentService::new(
+            sql_store,
+            daemon_artifacts.clone(),
+            resource_dir.clone(),
+            store::DurableGrantee::Gui,
+        )
+        .with_rejected_artifacts(rejected_daemon_artifacts.clone()),
+    );
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     // see NGG-273
     let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()?,
         artifacts: daemon_artifacts,
+        rejected_artifacts: rejected_daemon_artifacts,
         resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
@@ -564,7 +580,9 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(host);
     let reconciliation = Arc::clone(&run_services);
     let bus_reconciliation = bus_service.clone();
+    let bus_reconciler = bus_service.clone();
     let (bus_stop, bus_stopped) = tokio::sync::watch::channel(false);
+    let (reconciler_stop, reconciler_stopped) = tokio::sync::watch::channel(false);
     let history_service = workspace_runtime::agent_history::AgentHistoryService::new(
         Arc::clone(&sql_store),
         app_data_dir.clone(),
@@ -613,6 +631,35 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             ),
         ))),
         BUS_RETENTION_ALREADY_MANAGED,
+    )?;
+    let reconcile_app = app.handle().clone();
+    let bus_reconcile_report: workspace_runtime::agent_bus::BusReconcileReport =
+        Arc::new(move |error: &shared_errors::Error| {
+            if let Err(emit_error) = reconcile_app.emit(
+                workspace_runtime::agent_bus::AGENT_BUS_RECONCILE_FAILED_EVENT,
+                error.to_string(),
+            ) {
+                eprintln!("{BUS_RECONCILE_EVENT_UNAVAILABLE}: {error}: {emit_error}");
+            }
+        });
+    let bus_reconciler_task = tauri::async_runtime::spawn(async move {
+        if let Err(error) = bus_reconciler
+            .run_cross_process_reconciler(reconciler_stopped, &bus_reconcile_report)
+            .await
+        {
+            bus_reconcile_report(&error);
+        }
+    });
+    manage_once(
+        app,
+        ngg::retention_task::AgentBusReconcilerTask(std::sync::Mutex::new(Some(
+            ngg::retention_task::RetentionTask::new(
+                bus_reconciler_task,
+                reconciler_stop,
+                ngg::agent_bus_commands::BUS_RECONCILER_TASK_LABEL,
+            ),
+        ))),
+        BUS_RECONCILER_ALREADY_MANAGED,
     )?;
     tauri::async_runtime::spawn(async move {
         if let Err(error) = bus_reconciliation.reconcile_startup().await {
@@ -873,6 +920,16 @@ fn handle_run_event(
                     Err(error) => eprintln!("agent bus retention shutdown failed: {error}"),
                 }
             }
+            if let Some(task) = app.try_state::<ngg::retention_task::AgentBusReconcilerTask>() {
+                match task.0.lock() {
+                    Ok(mut handle) => {
+                        if let Some(handle) = handle.take() {
+                            tauri::async_runtime::block_on(handle.stop());
+                        }
+                    }
+                    Err(error) => eprintln!("agent bus reconciler shutdown failed: {error}"),
+                }
+            }
             if let Some(scheduler) =
                 app.try_state::<std::sync::Mutex<Option<AdvisorySchedulerTask>>>()
             {
@@ -899,6 +956,7 @@ fn handle_run_event(
                         .await
                         .map_err(|_| shared_errors::RemoteConnectError::Timeout {
                             phase: shared_errors::RemoteConnectPhase::Shutdown,
+                            budget: REMOTE_CONNECTION_SHUTDOWN_DEADLINE,
                         })?
                 });
                 if let Err(error) = result {

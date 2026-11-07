@@ -10,6 +10,7 @@ use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
     WORKSPACE_SESSION_CURRENT_SLOT,
 };
+use crate::sql::PayloadBytes;
 use crate::sql::durable_records;
 use crate::sql::tables::{DURABLE_APP_SETTINGS_TABLE, DURABLE_WORKSPACE_SESSION_TABLE};
 
@@ -98,7 +99,7 @@ fn read_record<T: DeserializeOwned + Send + 'static>(
     key: &str,
 ) -> Result<Option<T>, Error> {
     let key = key.to_owned();
-    store.call_blocking(move |connection| {
+    store.read_blocking(move |connection| {
         durable_records::get(connection, table, &key)?
             .map(|value| decode_record(table, &value))
             .transpose()
@@ -113,7 +114,9 @@ fn write_record<T: Serialize>(
 ) -> Result<(), Error> {
     let encoded = encode_record(table, record)?;
     let key = key.to_owned();
-    store.call_blocking(move |connection| durable_records::put(connection, table, &key, &encoded))
+    store.write_blocking(PayloadBytes::measured(encoded.len()), move |connection| {
+        durable_records::put(connection, table, &key, &encoded)
+    })
 }
 
 fn encode_record<T: Serialize>(table: &'static str, record: &T) -> Result<Vec<u8>, Error> {
@@ -166,7 +169,7 @@ pub(crate) fn validate_legacy_workspace_session(bytes: &[u8]) -> Result<(), Erro
 }
 
 fn count_records(store: &SqlStore, table: &'static str) -> Result<u64, Error> {
-    store.call_blocking(move |connection| durable_records::count(connection, table))
+    store.read_blocking(move |connection| durable_records::count(connection, table))
 }
 
 fn validate_workspace_session(session: &WorkspaceSession) -> Result<(), Error> {

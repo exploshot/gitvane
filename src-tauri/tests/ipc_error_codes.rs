@@ -55,29 +55,29 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 #[test]
-fn stale_programme_rejection_keeps_a_typed_conflict_code() {
-    let failure = Error::Programme { reason: shared_errors::ProgrammeRejection::StaleRevision };
-    assert_eq!(failure.code(), "programme_stale_revision");
+fn stale_multiplan_rejection_keeps_a_typed_conflict_code() {
+    let failure = Error::Multiplan { reason: shared_errors::MultiplanRejection::StaleRevision };
+    assert_eq!(failure.code(), "multiplan_stale_revision");
     assert_eq!(failure.class(), shared_errors::ErrorClass::Conflict);
     let ipc = IpcError::from(failure);
-    assert_eq!(ipc.code, IpcErrorCode::ProgrammeRevisionStale);
+    assert_eq!(ipc.code, IpcErrorCode::MultiplanRevisionStale);
 }
 
 #[test]
-fn stale_programme_revision_keeps_a_typed_conflict_code() {
-    let failure = Error::ProgrammeRevisionStale {
-        programme_id: "programme".to_owned(),
+fn stale_multiplan_revision_keeps_a_typed_conflict_code() {
+    let failure = Error::MultiplanRevisionStale {
+        multiplan_id: "multiplan".to_owned(),
         expected_revision: Some(1),
         actual_revision: Some(2),
     };
-    assert_eq!(failure.code(), "programme_revision_stale");
+    assert_eq!(failure.code(), "multiplan_revision_stale");
     assert_eq!(failure.class(), shared_errors::ErrorClass::Conflict);
     let ipc = IpcError::from(failure);
-    assert_eq!(ipc.code, IpcErrorCode::ProgrammeRevisionStale);
+    assert_eq!(ipc.code, IpcErrorCode::MultiplanRevisionStale);
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 32;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 33;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 const MERGE_CLEANUP_PATH: &str = "/fixture/merge-cleanup-journal.json";
@@ -192,6 +192,7 @@ fn credential_store_unavailable_preserves_its_reason_in_the_ipc_code() {
             shared_errors::CredentialStoreUnavailableReason::PromptPending,
             IpcErrorCode::CredentialStorePending,
         ),
+        (shared_errors::CredentialStoreUnavailableReason::Slow, IpcErrorCode::CredentialStoreBusy),
         (
             shared_errors::CredentialStoreUnavailableReason::Locked,
             IpcErrorCode::CredentialStoreLocked,
@@ -253,7 +254,12 @@ fn repository_checkout_coordination_busy_keeps_holder_and_distinct_ipc_code() {
     let ipc = IpcError::from(&generic);
     assert_eq!(ipc.code, IpcErrorCode::Busy);
     assert_eq!(ipc.message, "repository lease is busy; holder: unknown");
-    assert!(ipc.refusal.is_none());
+    assert_eq!(
+        ipc.refusal,
+        Some(ngg::error::refusal::IpcRefusal::Busy {
+            reason: ngg::error::refusal::IpcBusyRefusal::RepositoryLease
+        })
+    );
 }
 
 #[test]
@@ -293,6 +299,13 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
                 attempts: LIMIT_ATTEMPTS,
             },
             IpcErrorCode::AgentRunLimitAttemptsExhausted,
+        ),
+        (
+            AgentRunError::PoolBindingCapExceeded {
+                run_id: "run".into(),
+                bindings: LIMIT_ATTEMPTS,
+            },
+            IpcErrorCode::AgentRunPoolBindingCapExceeded,
         ),
         (
             AgentRunError::IsolationUnavailable {

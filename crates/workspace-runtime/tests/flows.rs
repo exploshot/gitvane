@@ -502,7 +502,7 @@ fn package() -> FlowPackage {
         brief: "Build and review this change".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Implement change".to_owned()]),
-        programme_approval: None,
+        multiplan_approval: None,
     }
 }
 

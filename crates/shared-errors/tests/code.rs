@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    FlowRejection, HistoryIndexRetry, JobCancellationCause, ProgrammeRejection,
+    FlowRejection, HistoryIndexRetry, JobCancellationCause, MultiplanRejection,
     PullRequestStartRejection, RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
 };
 
@@ -66,9 +66,9 @@ fn error_codes_are_unique_and_cover_every_variant() {
 }
 
 #[test]
-fn programme_timestamp_failure_has_an_unavailable_code() {
-    let error = Error::Programme { reason: ProgrammeRejection::TimestampUnavailable };
-    assert_eq!(error.code(), "programme_timestamp_unavailable");
+fn multiplan_timestamp_failure_has_an_unavailable_code() {
+    let error = Error::Multiplan { reason: MultiplanRejection::TimestampUnavailable };
+    assert_eq!(error.code(), "multiplan_timestamp_unavailable");
     assert_eq!(error.class(), ErrorClass::Unavailable);
     assert_eq!(shared_errors::error_class_for_code(error.code()), Some(error.class()));
 }
@@ -224,131 +224,131 @@ fn flow_execution_failures_have_typed_codes_and_classes() {
 }
 
 #[test]
-fn programme_rejections_have_distinct_registered_codes_and_classes() {
+fn multiplan_rejections_have_distinct_registered_codes_and_classes() {
     let cases = [
         (
-            ProgrammeRejection::InvalidDependency,
-            "programme_invalid_dependency",
+            MultiplanRejection::InvalidDependency,
+            "multiplan_invalid_dependency",
             ErrorClass::InvalidInput,
         ),
         (
-            ProgrammeRejection::DependencyCycle,
-            "programme_dependency_cycle",
+            MultiplanRejection::DependencyCycle,
+            "multiplan_dependency_cycle",
             ErrorClass::InvalidInput,
         ),
-        (ProgrammeRejection::NotFound, "programme_not_found", ErrorClass::NotFound),
+        (MultiplanRejection::NotFound, "multiplan_not_found", ErrorClass::NotFound),
         (
-            ProgrammeRejection::DuplicatePr { pr_id: "pr".into() },
-            "programme_duplicate_pr",
+            MultiplanRejection::DuplicatePr { pr_id: "pr".into() },
+            "multiplan_duplicate_pr",
             ErrorClass::Conflict,
         ),
         (
-            ProgrammeRejection::DuplicateGroup { group_id: "group".into() },
-            "programme_duplicate_group",
+            MultiplanRejection::DuplicateGroup { group_id: "group".into() },
+            "multiplan_duplicate_group",
             ErrorClass::Conflict,
         ),
         (
-            ProgrammeRejection::UnknownGroup { pr_id: "pr".into(), group_id: "group".into() },
-            "programme_unknown_group",
+            MultiplanRejection::UnknownGroup { pr_id: "pr".into(), group_id: "group".into() },
+            "multiplan_unknown_group",
             ErrorClass::InvalidInput,
         ),
         (
-            ProgrammeRejection::UnknownEndpoint { pr_id: "pr".into() },
-            "programme_unknown_endpoint",
+            MultiplanRejection::UnknownEndpoint { pr_id: "pr".into() },
+            "multiplan_unknown_endpoint",
             ErrorClass::InvalidInput,
         ),
         (
-            ProgrammeRejection::SelfEdge { pr_id: "pr".into() },
-            "programme_self_edge",
+            MultiplanRejection::SelfEdge { pr_id: "pr".into() },
+            "multiplan_self_edge",
             ErrorClass::InvalidInput,
         ),
         (
-            ProgrammeRejection::DuplicateDependencyId { edge_id: "edge".into() },
-            "programme_duplicate_dependency_id",
+            MultiplanRejection::DuplicateDependencyId { edge_id: "edge".into() },
+            "multiplan_duplicate_dependency_id",
             ErrorClass::Conflict,
         ),
         (
-            ProgrammeRejection::CrossRepositoryStack,
-            "programme_cross_repository_stack",
+            MultiplanRejection::CrossRepositoryStack,
+            "multiplan_cross_repository_stack",
             ErrorClass::Refused,
         ),
         (
-            ProgrammeRejection::InvalidStackRelation {
+            MultiplanRejection::InvalidStackRelation {
                 from_pr_id: "a".into(),
                 to_pr_id: "b".into(),
             },
-            "programme_invalid_stack_relation",
+            "multiplan_invalid_stack_relation",
             ErrorClass::Refused,
         ),
         (
-            ProgrammeRejection::UnknownWorkContext { pr_id: "pr".into() },
-            "programme_unknown_work_context",
+            MultiplanRejection::UnknownWorkContext { pr_id: "pr".into() },
+            "multiplan_unknown_work_context",
             ErrorClass::NotFound,
         ),
         (
-            ProgrammeRejection::InvalidEstimatedMinutes { pr_id: "pr".into() },
-            "programme_invalid_estimated_minutes",
+            MultiplanRejection::InvalidEstimatedMinutes { pr_id: "pr".into() },
+            "multiplan_invalid_estimated_minutes",
             ErrorClass::InvalidInput,
         ),
         (
-            ProgrammeRejection::CriticalPathOverflow,
-            "programme_critical_path_overflow",
+            MultiplanRejection::CriticalPathOverflow,
+            "multiplan_critical_path_overflow",
             ErrorClass::InvalidInput,
         ),
-        (ProgrammeRejection::PullRequestNotFound, "programme_pr_not_found", ErrorClass::NotFound),
+        (MultiplanRejection::PullRequestNotFound, "multiplan_pr_not_found", ErrorClass::NotFound),
         (
-            ProgrammeRejection::AmbiguousPullRequestKey,
-            "programme_pr_key_ambiguous",
+            MultiplanRejection::AmbiguousPullRequestKey,
+            "multiplan_pr_key_ambiguous",
             ErrorClass::Conflict,
         ),
         (
-            ProgrammeRejection::QuestionNotFound,
-            "programme_question_not_found",
+            MultiplanRejection::QuestionNotFound,
+            "multiplan_question_not_found",
             ErrorClass::NotFound,
         ),
         (
-            ProgrammeRejection::StaleQuestionHash,
-            "programme_stale_question_hash",
+            MultiplanRejection::StaleQuestionHash,
+            "multiplan_stale_question_hash",
             ErrorClass::Conflict,
         ),
         (
-            ProgrammeRejection::InvalidQuestion,
-            "programme_invalid_question",
+            MultiplanRejection::InvalidQuestion,
+            "multiplan_invalid_question",
             ErrorClass::InvalidInput,
         ),
-        (ProgrammeRejection::InvalidOption, "programme_invalid_option", ErrorClass::InvalidInput),
-        (ProgrammeRejection::InvalidState, "programme_invalid_state", ErrorClass::Conflict),
+        (MultiplanRejection::InvalidOption, "multiplan_invalid_option", ErrorClass::InvalidInput),
+        (MultiplanRejection::InvalidState, "multiplan_invalid_state", ErrorClass::Conflict),
         (
-            ProgrammeRejection::AgentSuggestionsDisabled,
-            "programme_agent_suggestions_disabled",
+            MultiplanRejection::AgentSuggestionsDisabled,
+            "multiplan_agent_suggestions_disabled",
             ErrorClass::Refused,
         ),
         (
-            ProgrammeRejection::DuplicateQuestion,
-            "programme_duplicate_question",
+            MultiplanRejection::DuplicateQuestion,
+            "multiplan_duplicate_question",
             ErrorClass::Conflict,
         ),
         (
-            ProgrammeRejection::RandomUnavailable,
-            "programme_random_unavailable",
+            MultiplanRejection::RandomUnavailable,
+            "multiplan_random_unavailable",
             ErrorClass::Unavailable,
         ),
-        (ProgrammeRejection::InvalidClock, "programme_invalid_clock", ErrorClass::InvalidInput),
+        (MultiplanRejection::InvalidClock, "multiplan_invalid_clock", ErrorClass::InvalidInput),
     ];
     let cases: Vec<_> = cases
         .into_iter()
-        .map(|(reason, code, class)| (Error::Programme { reason }, code, class))
+        .map(|(reason, code, class)| (Error::Multiplan { reason }, code, class))
         .chain([(
-            Error::ProgrammeRevisionStale {
-                programme_id: "programme".to_owned(),
+            Error::MultiplanRevisionStale {
+                multiplan_id: "multiplan".to_owned(),
                 expected_revision: Some(1),
                 actual_revision: Some(2),
             },
-            "programme_revision_stale",
+            "multiplan_revision_stale",
             ErrorClass::Conflict,
         )])
         .collect();
-    let registered_count = ERROR_CODES.iter().filter(|code| code.starts_with("programme_")).count();
+    let registered_count = ERROR_CODES.iter().filter(|code| code.starts_with("multiplan_")).count();
     assert!(registered_count > 0);
     assert_eq!(registered_count, cases.len());
     let distinct_codes: HashSet<_> = cases.iter().map(|(_, code, _)| *code).collect();
@@ -439,6 +439,15 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
+        (Error::RemoteReopenGuardPoisoned, "remote_reopen_guard_poisoned", ErrorClass::Internal),
+        (
+            Error::RemoteDaemonArtifactIncompatible {
+                target: "x86_64-unknown-linux-musl".into(),
+                protocol_mismatch: None,
+            },
+            "remote_daemon_artifact_incompatible",
+            ErrorClass::Transport,
+        ),
         (Error::RemoteGrantRevoked, "remote_grant_revoked", ErrorClass::Refused),
         (Error::RemotePeerClosed, "remote_peer_closed", ErrorClass::Transport),
         (Error::RemoteSessionUnavailable, "remote_session_unavailable", ErrorClass::Unavailable),
@@ -509,6 +518,13 @@ fn representative_variants_carry_their_code_and_class() {
         (
             Error::AgentRun { reason: AgentRunError::PoolNoAccounts },
             "agent_run_pool_no_accounts",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::AgentRun {
+                reason: AgentRunError::PoolBindingCapExceeded { run_id: "run".into(), bindings: 1 },
+            },
+            "agent_run_pool_binding_cap_exceeded",
             ErrorClass::Refused,
         ),
         (
@@ -590,13 +606,13 @@ fn stale_hunk_selection_has_a_distinct_code_and_conflict_class() {
 }
 
 #[test]
-fn programme_revision_stale_has_registered_conflict_code() {
-    let error = Error::ProgrammeRevisionStale {
-        programme_id: "programme".to_owned(),
+fn multiplan_revision_stale_has_registered_conflict_code() {
+    let error = Error::MultiplanRevisionStale {
+        multiplan_id: "multiplan".to_owned(),
         expected_revision: Some(1),
         actual_revision: Some(2),
     };
-    assert_eq!(error.code(), "programme_revision_stale");
+    assert_eq!(error.code(), "multiplan_revision_stale");
     assert_eq!(error.class(), ErrorClass::Conflict);
     assert!(ERROR_CODES.contains(&error.code()));
 }

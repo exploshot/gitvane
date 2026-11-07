@@ -4,9 +4,32 @@ pub enum RemoteConnectPhase {
     Upload,
     Preparation,
     Launch,
+    Tunnel,
     Authentication,
     Catalog,
     Shutdown,
+}
+
+impl std::fmt::Display for RemoteConnectPhase {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Capability => "capability",
+            Self::Upload => "upload",
+            Self::Preparation => "preparation",
+            Self::Launch => "launch",
+            Self::Tunnel => "tunnel",
+            Self::Authentication => "authentication",
+            Self::Catalog => "catalog",
+            Self::Shutdown => "shutdown",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteConnectDiagnostics {
+    pub host: String,
+    pub elapsed: std::time::Duration,
+    pub budget: Option<std::time::Duration>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -21,6 +44,12 @@ pub enum RemoteConnectError {
     AppArmorProfileUnavailable { profile: &'static str },
     #[error("remote packaged resource {path} is missing or untrusted")]
     ResourceDirectoryUnavailable { path: &'static str },
+    #[error("{}", .source.staging_failure_detail_in(.host, .phase))]
+    ResourceStagingFailed {
+        host: String,
+        phase: RemoteConnectPhase,
+        source: std::sync::Arc<RemoteConnectError>,
+    },
     #[error("remote host has no recorded deployment consent")]
     ConsentMissing,
     #[error("recorded deployment consent does not cover the offered artifacts and resources")]
@@ -50,23 +79,23 @@ pub enum RemoteConnectError {
     InvalidCatalog,
     #[error("remote event does not belong to the registered endpoint")]
     InvalidEvent,
-    #[error("remote connection {phase:?} operation {operation} failed: {source}")]
+    #[error("remote connection {phase} operation {operation} failed: {source}")]
     Io { phase: RemoteConnectPhase, operation: &'static str, source: std::io::Error },
-    #[error("remote connection {phase:?} exceeded its deadline")]
-    Timeout { phase: RemoteConnectPhase },
-    #[error("remote connection {phase:?} output exceeded its byte limit")]
+    #[error("remote connection {phase} exceeded its deadline")]
+    Timeout { phase: RemoteConnectPhase, budget: std::time::Duration },
+    #[error("remote connection {phase} output exceeded its byte limit")]
     OutputTooLarge { phase: RemoteConnectPhase },
-    #[error("remote connection {phase:?} process exited with status {code:?}")]
+    #[error("remote connection {phase} process exited with status {code:?}")]
     Exited { phase: RemoteConnectPhase, code: Option<i32> },
     #[error("remote launcher exited")]
     LauncherExited,
-    #[error("remote host key changed during {phase:?}")]
+    #[error("remote host key changed during {phase}")]
     HostKeyChanged { phase: RemoteConnectPhase },
-    #[error("remote host key could not be verified during {phase:?}")]
+    #[error("remote host key could not be verified during {phase}")]
     HostKeyUnverified { phase: RemoteConnectPhase },
-    #[error("remote SSH authentication was refused during {phase:?}")]
+    #[error("remote SSH authentication was refused during {phase}")]
     AuthenticationRefused { phase: RemoteConnectPhase },
-    #[error("remote host was unreachable during {phase:?}")]
+    #[error("remote host was unreachable during {phase}")]
     HostUnreachable { phase: RemoteConnectPhase },
     #[error("remote connection was cancelled")]
     Cancelled,
@@ -82,9 +111,96 @@ pub enum RemoteConnectError {
     },
     #[error("remote staging cleanup at {path} failed: {source}")]
     StagingCleanup { path: String, source: Box<RemoteConnectError> },
+    #[error("{source} (host {}, elapsed {} ms)", .diagnostics.host, .diagnostics.elapsed.as_millis())]
+    Diagnosed { diagnostics: Box<RemoteConnectDiagnostics>, source: Box<RemoteConnectError> },
 }
 
 impl RemoteConnectError {
+    pub fn diagnosed(self, diagnostics: RemoteConnectDiagnostics) -> Self {
+        match self {
+            Self::Diagnosed { .. } => self,
+            source => {
+                Self::Diagnosed { diagnostics: Box::new(diagnostics), source: Box::new(source) }
+            }
+        }
+    }
+    pub fn without_diagnostics(&self) -> &Self {
+        match self {
+            Self::Diagnosed { source, .. } => source.without_diagnostics(),
+            other => other,
+        }
+    }
+    pub fn into_undiagnosed(self) -> Self {
+        match self {
+            Self::Diagnosed { source, .. } => source.into_undiagnosed(),
+            other => other,
+        }
+    }
+    pub fn is_timeout(&self) -> bool {
+        match self {
+            Self::Timeout { .. } | Self::Tunnel(crate::SshTunnelError::StartTimeout) => true,
+            Self::CleanupFailed { primary, .. } => primary.is_timeout(),
+            Self::StagingCleanup { source, .. } | Self::Diagnosed { source, .. } => {
+                source.is_timeout()
+            }
+            _ => false,
+        }
+    }
+    pub fn is_cancelled(&self) -> bool {
+        match self {
+            Self::Cancelled => true,
+            Self::CleanupFailed { primary, .. } => primary.is_cancelled(),
+            Self::StagingCleanup { source, .. } | Self::Diagnosed { source, .. } => {
+                source.is_cancelled()
+            }
+            _ => false,
+        }
+    }
+    pub fn staging_failure_detail(&self, host: &str) -> String {
+        self.staging_failure_detail_in(host, &self.phase())
+    }
+    pub fn staging_failure_detail_in(&self, host: &str, phase: &RemoteConnectPhase) -> String {
+        format!("resource staging on {host} failed in the {phase} phase: {self}")
+    }
+    pub fn phase(&self) -> RemoteConnectPhase {
+        match self {
+            Self::ResourceStagingFailed { phase, .. }
+            | Self::Io { phase, .. }
+            | Self::Timeout { phase, .. }
+            | Self::OutputTooLarge { phase }
+            | Self::Exited { phase, .. }
+            | Self::HostKeyChanged { phase }
+            | Self::HostKeyUnverified { phase }
+            | Self::AuthenticationRefused { phase }
+            | Self::HostUnreachable { phase } => *phase,
+            Self::StagingCleanup { source, .. } => source.phase(),
+            Self::CleanupFailed { primary, .. } => primary.phase(),
+            Self::Diagnosed { source, .. } => source.phase(),
+            Self::Preparation(_) => RemoteConnectPhase::Preparation,
+            Self::Tunnel(_) => RemoteConnectPhase::Tunnel,
+            Self::InvalidIntent { .. }
+            | Self::InputTooLarge
+            | Self::UnsupportedHost
+            | Self::AppArmorProfileUnavailable { .. }
+            | Self::ResourceDirectoryUnavailable { .. }
+            | Self::ConsentMissing
+            | Self::ConsentArtifactUnapproved
+            | Self::ConsentUnreadable
+            | Self::ResourceBundleUnavailable
+            | Self::ResourceBundleFailedVerification
+            | Self::InvalidSshPort { .. }
+            | Self::Artifact(_)
+            | Self::Protocol(_)
+            | Self::VersionMismatch
+            | Self::InvalidCatalog
+            | Self::InvalidEvent
+            | Self::LauncherExited
+            | Self::Cancelled
+            | Self::SupervisorStopped
+            | Self::CleanupRetentionLimitReached => RemoteConnectPhase::Upload,
+        }
+    }
+
     pub fn typed_code_class(&self) -> (&'static str, crate::ErrorClass) {
         use crate::ErrorClass as Class;
         match self {
@@ -97,6 +213,7 @@ impl RemoteConnectError {
             Self::ResourceDirectoryUnavailable { .. } => {
                 ("remote_connect_resource_directory_unavailable", Class::Refused)
             }
+            Self::ResourceStagingFailed { source, .. } => source.typed_code_class(),
             Self::ConsentMissing => ("remote_connect_consent_missing", Class::Refused),
             Self::ConsentArtifactUnapproved => {
                 ("remote_connect_consent_artifact_unapproved", Class::Refused)
@@ -135,7 +252,9 @@ impl RemoteConnectError {
                 ("remote_connect_cleanup_retention_limit_reached", Class::Unavailable)
             }
             Self::CleanupFailed { primary, .. } => primary.typed_code_class(),
-            Self::StagingCleanup { source, .. } => source.typed_code_class(),
+            Self::StagingCleanup { source, .. } | Self::Diagnosed { source, .. } => {
+                source.typed_code_class()
+            }
         }
     }
 }

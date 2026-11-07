@@ -8,6 +8,7 @@ use crate::SqlStore;
 use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;
+use crate::sql::payload_bytes_of;
 use crate::sql::tables::DURABLE_PROVIDER_PROFILES_TABLE;
 
 pub const PROVIDER_PROFILE_ENCODING_VERSION: u8 = 2;
@@ -285,7 +286,7 @@ fn encode_profile(profile: &ProviderProfile) -> Result<Vec<u8>> {
 pub fn preflight_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Result<()> {
     let _encoded = encode_profile(profile)?;
     let id = profile.account.connection_id.clone();
-    store.call_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&id, &profile))?, move |connection| {
         let exists =
             durable_records::get(connection, DURABLE_PROVIDER_PROFILES_TABLE, &id)?.is_some();
         let population = durable_records::count(connection, DURABLE_PROVIDER_PROFILES_TABLE)?;
@@ -303,7 +304,7 @@ pub fn preflight_provider_profile(store: &SqlStore, profile: &ProviderProfile) -
 pub fn put_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Result<()> {
     let value = encode_profile(profile)?;
     let id = profile.account.connection_id.clone();
-    store.call_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&id, &profile, &value))?, move |connection| {
         write_transaction(
             connection,
             PUT_OPERATION,
@@ -330,7 +331,7 @@ pub fn put_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Resu
 pub fn get_provider_profile(store: &SqlStore, id: &str) -> Result<Option<ProviderProfile>> {
     validate_key(id)?;
     let id = id.to_owned();
-    let value = store.call_blocking({
+    let value = store.read_blocking({
         let id = id.clone();
         move |connection| durable_records::get(connection, DURABLE_PROVIDER_PROFILES_TABLE, &id)
     })?;
@@ -338,7 +339,7 @@ pub fn get_provider_profile(store: &SqlStore, id: &str) -> Result<Option<Provide
 }
 
 pub fn list_provider_profiles(store: &SqlStore) -> Result<ProviderProfileLoad> {
-    let rows = store.call_blocking(|connection| {
+    let rows = store.read_blocking(|connection| {
         durable_records::list(connection, DURABLE_PROVIDER_PROFILES_TABLE)
     })?;
     if rows.len() as u64 > PROVIDER_PROFILE_LIMIT {
@@ -363,7 +364,7 @@ pub fn list_provider_profiles(store: &SqlStore) -> Result<ProviderProfileLoad> {
 pub fn remove_provider_profile(store: &SqlStore, id: &str) -> Result<()> {
     validate_key(id)?;
     let id = id.to_owned();
-    store.call_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&id)?, move |connection| {
         if !durable_records::remove(connection, DURABLE_PROVIDER_PROFILES_TABLE, &id)? {
             return Err(store_failure(
                 VALIDATION_OPERATION,

@@ -96,6 +96,9 @@ use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
+#[path = "contained_output.rs"]
+mod contained_output;
+
 struct AllowRunStartFence;
 
 impl RunStartFence for AllowRunStartFence {
@@ -4443,7 +4446,7 @@ fn resource_limits_refuse_zero_and_out_of_envelope_values() {
     );
     assert_eq!(cli_ack_timeout(Some(&reference), base_ack).expect("runtime cap"), base_ack);
     let maximum = ConflictBundleFile {
-        bytes: agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES,
+        bytes: shared_types::conflict_agent::MAX_CONFLICT_AGENT_CONTENT_BYTES,
         ..reference
     };
     assert!(cli_ack_timeout(Some(&maximum), runtime).expect("maximum deadline") > snapshot_ack);
@@ -10230,6 +10233,38 @@ fn recovery_identity(
 }
 
 #[cfg(target_os = "linux")]
+fn proven_recovery_identity(
+    session: &MicroVmSessionId,
+    vm_pid: u32,
+    sidecar_pid: u32,
+    path: &Path,
+) -> String {
+    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+        session,
+        vm_pid,
+        proc_start_ticks(vm_pid),
+        sidecar_pid,
+        proc_start_ticks(sidecar_pid),
+        path,
+    ))
+    .expect("session identity");
+    let mut backend: serde_json::Value =
+        serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+            .expect("backend proof");
+    for (role, pid) in [("vm", vm_pid), ("virtiofsd", sidecar_pid)] {
+        let process: serde_json::Value = serde_json::from_str(
+            &agents::process_identity_json_for_test(pid).expect("live process identity"),
+        )
+        .expect("process identity");
+        assert!(process["executable"].is_object());
+        backend[role]["executable"] = process["executable"].clone();
+        backend[role]["boot_id"] = process["boot_id"].clone();
+    }
+    identity["backend"] = serde_json::json!(backend.to_string());
+    identity.to_string()
+}
+
+#[cfg(target_os = "linux")]
 enum RecoveryDirectoryFormat {
     Short,
     Full,
@@ -10267,14 +10302,7 @@ fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
         session: description,
         run_fence: FENCE,
         sidecar_digest: None,
-        process_identity: recovery_identity(
-            &id,
-            vm.id(),
-            proc_start_ticks(vm.id()),
-            sidecar.id(),
-            proc_start_ticks(sidecar.id()),
-            &runtime,
-        ),
+        process_identity: proven_recovery_identity(&id, vm.id(), sidecar.id(), &runtime),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
         worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
@@ -10310,91 +10338,98 @@ fn recovery_reaps_proven_processes_from_legacy_full_session_directory() {
 }
 
 #[cfg(target_os = "linux")]
+fn assert_unrelated_processes_survive_blank_scratch_recovery(previous_boot: bool) {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let runtime_root = fixture._root.path().join("runtime");
+    fs::create_dir(&runtime_root).expect("runtime root");
+    let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
+    fs::create_dir(&runtime).expect("runtime session");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut unrelated =
+        std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
+    let mut other = std::process::Command::new("sleep").arg("30").spawn().expect("second child");
+    let pid = unrelated.id();
+    let other_pid = other.id();
+    let start_ticks = proc_start_ticks(pid);
+    let other_start_ticks = proc_start_ticks(other_pid);
+    assert!(start_ticks > 0);
+    assert!(other_start_ticks > 0);
+    let (recorded_start, other_recorded_start) = if previous_boot {
+        (start_ticks, other_start_ticks)
+    } else {
+        (start_ticks + 1, other_start_ticks + 1)
+    };
+    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+        &id,
+        pid,
+        recorded_start,
+        other_pid,
+        other_recorded_start,
+        &runtime,
+    ))
+    .expect("identity");
+    if previous_boot {
+        let mut backend: serde_json::Value =
+            serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+                .expect("backend proof");
+        backend["boot_id"] = serde_json::json!("different-boot-id");
+        identity["backend"] = serde_json::json!(backend.to_string());
+    }
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Ready;
+    let record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: identity.to_string(),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(runtime.is_dir());
+    assert!(scratch_path.is_file());
+    let report =
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("blank scratch recovery");
+    assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
+    assert!(report.guest_stopped);
+    assert!(report.sidecars_reaped);
+    assert!(report.mounts_released);
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+    assert!(!runtime.exists());
+    assert!(!scratch_path.exists());
+    assert_eq!(proc_start_ticks(pid), start_ticks);
+    assert_eq!(proc_start_ticks(other_pid), other_start_ticks);
+    assert!(unrelated.try_wait().expect("child status").is_none());
+    assert!(other.try_wait().expect("second child status").is_none());
+    unrelated.kill().expect("kill unrelated child");
+    other.kill().expect("kill second child");
+    unrelated.wait().expect("reap unrelated child");
+    other.wait().expect("reap second child");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn reused_pid_remains_running_while_blank_scratch_reconciles() {
-    for previous_boot in [false, true] {
-        let fixture = Fixture::new(None);
-        let id = fixture.spec.description().session_id.clone();
-        let runtime_root = fixture._root.path().join("runtime");
-        fs::create_dir(&runtime_root).expect("runtime root");
-        let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
-        fs::create_dir(&runtime).expect("runtime session");
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
-        let scratch = ScratchLayer::create(
-            &id,
-            &fixture.scratch_root,
-            &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
-            ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
-        )
-        .expect("scratch");
-        let scratch_path = scratch.scratch_path();
-        let mut unrelated =
-            std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
-        let mut other =
-            std::process::Command::new("sleep").arg("30").spawn().expect("second child");
-        let pid = unrelated.id();
-        let other_pid = other.id();
-        let start_ticks = proc_start_ticks(pid);
-        let other_start_ticks = proc_start_ticks(other_pid);
-        assert!(start_ticks > 0);
-        assert!(other_start_ticks > 0);
-        let (recorded_start, other_recorded_start) = if previous_boot {
-            (start_ticks, other_start_ticks)
-        } else {
-            (start_ticks + 1, other_start_ticks + 1)
-        };
-        let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
-            &id,
-            pid,
-            recorded_start,
-            other_pid,
-            other_recorded_start,
-            &runtime,
-        ))
-        .expect("identity");
-        if previous_boot {
-            let mut backend: serde_json::Value =
-                serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
-                    .expect("backend proof");
-            backend["boot_id"] = serde_json::json!("different-boot-id");
-            identity["backend"] = serde_json::json!(backend.to_string());
-        }
-        let mut description = fixture.spec.description().clone();
-        description.state = MicroVmState::Ready;
-        let record = MicroVmRecord {
-            session: description,
-            run_fence: FENCE,
-            sidecar_digest: None,
-            process_identity: identity.to_string(),
-            scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-            worktree_identity: persisted_worktree_identity(&fixture.worktree),
-            created_at_ms: 0,
-            updated_at_ms: 0,
-            oauth_revoked_at_ms: None,
-            residue: Vec::new(),
-        };
-        assert!(runtime.is_dir());
-        assert!(scratch_path.is_file());
-        let report = NativeSessionBackend
-            .recover(&record, RunAttempt::new(1))
-            .expect("blank scratch recovery");
-        assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
-        assert!(report.guest_stopped);
-        assert!(report.sidecars_reaped);
-        assert!(report.mounts_released);
-        assert!(report.overlay_removed);
-        assert!(report.residue.is_empty());
-        assert!(!runtime.exists());
-        assert!(!scratch_path.exists());
-        assert_eq!(proc_start_ticks(pid), start_ticks);
-        assert_eq!(proc_start_ticks(other_pid), other_start_ticks);
-        assert!(unrelated.try_wait().expect("child status").is_none());
-        assert!(other.try_wait().expect("second child status").is_none());
-        unrelated.kill().expect("kill unrelated child");
-        other.kill().expect("kill second child");
-        unrelated.wait().expect("reap unrelated child");
-        other.wait().expect("reap second child");
-    }
+    assert_unrelated_processes_survive_blank_scratch_recovery(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn previous_boot_processes_remain_running_while_blank_scratch_reconciles() {
+    assert_unrelated_processes_survive_blank_scratch_recovery(true);
 }
 
 #[tokio::test]
@@ -12196,6 +12231,175 @@ async fn live_guest_agent_with_environment_overlay_cannot_change_staged_conflict
 #[ignore = "NGG-2106 live acceptance requires a rebuilt guest image"]
 async fn live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle() {
     assert_live_guest_agent_cannot_change_staged_conflict_bundle(false).await;
+}
+
+const BUNDLE_MEMORY_SCRIPT: &str =
+    include_str!("../../../../tools/ci/tests/guest_bundle_memory.py");
+const BUNDLE_MEMORY_SCRIPT_NAME: &str = "bundle-memory-probe.py";
+const BUNDLE_MEMORY_SCRIPT_PATH: &str = "/worktree/bundle-memory-probe.py";
+const BUNDLE_MEMORY_MIB: usize = 1024 * 1024;
+const BUNDLE_MEMORY_PAYLOADS: [usize; 3] =
+    [BUNDLE_MEMORY_MIB, 25 * BUNDLE_MEMORY_MIB, 49 * BUNDLE_MEMORY_MIB];
+const BUNDLE_MEMORY_LIMIT: u64 = 32 * BUNDLE_MEMORY_MIB as u64;
+const BUNDLE_MEMORY_GROWTH_ALLOWANCE: u64 = 8 * BUNDLE_MEMORY_MIB as u64;
+const BUNDLE_MEMORY_STREAM: &str = "stream";
+const BUNDLE_MEMORY_ANON: &str = "retain-anon";
+const BUNDLE_MEMORY_MEMFD: &str = "retain-memfd";
+
+#[derive(Debug, serde::Deserialize)]
+struct BundleMemorySnapshot {
+    peak_bytes: u64,
+    current_bytes: u64,
+    anon: u64,
+    file: u64,
+    shmem: u64,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct BundleMemoryProbe {
+    mode: String,
+    bytes: usize,
+    sha256: String,
+    verification: BundleMemorySnapshot,
+    completed: BundleMemorySnapshot,
+    retained_anon_bytes: usize,
+    retained_file_bytes: usize,
+}
+
+fn bundle_memory_is_bounded(probe: &BundleMemoryProbe) -> bool {
+    probe.completed.peak_bytes <= BUNDLE_MEMORY_LIMIT
+}
+
+async fn live_bundle_memory_probe(
+    payload_bytes: usize,
+    mode: &str,
+) -> std::result::Result<BundleMemoryProbe, Box<dyn std::error::Error>> {
+    let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
+        start_live_acceptance_session(None).await;
+    let measured = async {
+        fs::write(worktree.join(BUNDLE_MEMORY_SCRIPT_NAME), BUNDLE_MEMORY_SCRIPT)?;
+        let installation =
+            live_acceptance_task(MEASURED_IO_PROGRAM, &[BUNDLE_MEMORY_SCRIPT_PATH, "install"]);
+        let installed = session.run_guest_task(&installation).await?;
+        if installed.exit_code != 0 {
+            return Err(std::io::Error::other(format!(
+                "bundle probe installation exited {}: {}",
+                installed.exit_code,
+                String::from_utf8_lossy(&installed.stderr),
+            ))
+            .into());
+        }
+        let bundle = shared_types::ConflictAgentBundle::seal(
+            shared_types::ConflictAgentNodeIdentity {
+                stack_id: shared_types::StackId::new("stack-2138".to_owned()),
+                operation_id: shared_types::StackOperationId::new("memory-2138".to_owned()),
+                branch_name: "feature/memory-2138".to_owned(),
+            },
+            vec![shared_types::ConflictAgentPath {
+                path: "bundle-memory.txt".to_owned(),
+                stages: shared_types::ConflictAgentStages {
+                    ancestor: Some(shared_types::ConflictBlob {
+                        oid: "ancestor".to_owned(),
+                        mode: 0o100644,
+                        content: vec![b'A'; payload_bytes],
+                    }),
+                    ours: None,
+                    theirs: None,
+                },
+            }],
+        )?;
+        let descriptor = agents::conflict_delivery::describe_conflict_bundle(&bundle)?;
+        let input =
+            AgentRunInput::new(BoundedText::new("measure bundle memory".to_owned())?, vec![])?
+                .with_conflict_bundle(bundle);
+        let command = GuestCommandSpec {
+            program: "/bin/codex",
+            arguments: vec![BUNDLE_MEMORY_SCRIPT_PATH.to_owned(), mode.to_owned()],
+            environment: Vec::new(),
+            stdin: agents::conflict_delivery::guest_stdin_bytes(&input)?,
+            stdin_mode: GuestStdinMode::ClosedAfterPayload,
+            input,
+            resume_session: None,
+        };
+        let result = session.run_guest_cli_for_test(&command).await?;
+        Ok::<_, Box<dyn std::error::Error>>((descriptor, result))
+    }
+    .await;
+    let stopped = session.stop(STOP_GRACE).await?;
+    assert!(stopped.guest_stopped);
+    let (descriptor, result) = measured?;
+    assert_eq!(result.exit_code, 0, "{}", String::from_utf8_lossy(&result.stderr));
+    let probe: BundleMemoryProbe = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(probe.mode, mode);
+    assert_eq!(probe.bytes, descriptor.bytes);
+    assert_eq!(probe.sha256, descriptor.sha256);
+    assert!(probe.verification.anon > 0);
+    assert!(probe.verification.current_bytes > 0);
+    assert!(probe.verification.peak_bytes >= probe.verification.current_bytes);
+    assert!(probe.completed.peak_bytes >= probe.verification.peak_bytes);
+    assert!(probe.completed.peak_bytes >= probe.completed.current_bytes);
+    assert!(probe.completed.file >= probe.completed.shmem);
+    eprintln!("GITVANE_BUNDLE_MEMORY={}", String::from_utf8(result.stdout)?);
+    Ok(probe)
+}
+
+#[tokio::test]
+#[ignore = "NGG-2138 requires a rebuilt guest image and native VM"]
+async fn live_guest_bundle_verification_has_bounded_memory()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut samples = Vec::new();
+    for payload_bytes in BUNDLE_MEMORY_PAYLOADS {
+        samples.push(live_bundle_memory_probe(payload_bytes, BUNDLE_MEMORY_STREAM).await?);
+    }
+    assert!(samples.len() >= 3);
+    assert!(samples.iter().all(bundle_memory_is_bounded), "{samples:?}");
+    assert!(samples[1].bytes > BUNDLE_MEMORY_LIMIT as usize);
+    assert!(samples[2].bytes > samples[1].bytes);
+    let mut smallest = u64::MAX;
+    let mut largest = 0;
+    for sample in &samples {
+        assert_eq!(sample.retained_anon_bytes, 0);
+        assert_eq!(sample.retained_file_bytes, 0);
+        smallest = smallest.min(sample.completed.peak_bytes);
+        largest = largest.max(sample.completed.peak_bytes);
+    }
+    assert!(largest - smallest <= BUNDLE_MEMORY_GROWTH_ALLOWANCE, "{samples:?}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "NGG-2138 requires a rebuilt guest image and native VM"]
+async fn live_guest_bundle_memory_controls_reject_retained_content()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut controls = 0;
+    for mode in [BUNDLE_MEMORY_ANON, BUNDLE_MEMORY_MEMFD] {
+        let mut samples = Vec::new();
+        for payload_bytes in BUNDLE_MEMORY_PAYLOADS.into_iter().skip(1) {
+            let probe = live_bundle_memory_probe(payload_bytes, mode).await?;
+            assert!(probe.verification.peak_bytes <= BUNDLE_MEMORY_LIMIT, "{probe:?}");
+            assert!(!bundle_memory_is_bounded(&probe), "{probe:?}");
+            if mode == BUNDLE_MEMORY_ANON {
+                assert_eq!(probe.retained_anon_bytes, probe.bytes);
+                assert!(probe.completed.anon >= probe.bytes as u64);
+            } else {
+                assert_eq!(mode, BUNDLE_MEMORY_MEMFD);
+                assert_eq!(probe.retained_file_bytes, probe.bytes);
+                assert!(probe.completed.shmem >= probe.bytes as u64);
+                assert!(probe.completed.file >= probe.bytes as u64);
+            }
+            samples.push(probe);
+            controls += 1;
+        }
+        assert!(samples.len() >= 2);
+        assert!(samples[1].bytes > samples[0].bytes);
+        assert!(
+            samples[1].completed.peak_bytes
+                > samples[0].completed.peak_bytes + BUNDLE_MEMORY_GROWTH_ALLOWANCE,
+            "{samples:?}"
+        );
+    }
+    assert!(controls >= 4);
+    Ok(())
 }
 
 #[tokio::test]

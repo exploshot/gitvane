@@ -181,6 +181,8 @@ mod structural_helper_bundle;
 mod submodule_wire_contract;
 #[path = "../subtree_merge_conflict_error.rs"]
 mod subtree_merge_conflict_error;
+#[path = "../unreachable_recents.rs"]
+mod unreachable_recents;
 #[path = "../unused_ipc_commands.rs"]
 mod unused_ipc_commands;
 #[path = "../worker_channel_bindings.rs"]

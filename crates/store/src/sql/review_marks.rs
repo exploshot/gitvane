@@ -10,7 +10,7 @@ use crate::sql::schema::{
     provider_account, provider_repository, pull_request, pull_request_review_comparison,
     review_mark, review_mark_head,
 };
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const MAX_REVIEW_MARK_NODE_ID_BYTES: usize = 256;
 pub const MAX_REVIEW_MARKS_PER_PR: i64 = 4096;
@@ -370,7 +370,7 @@ impl SqlStore {
         node_id: ReviewNodeId,
         content_anchor: Option<String>,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(payload_bytes_of(&(&content_anchor, &node_id, &scope))?, move |connection| {
             set_review_mark(connection, &scope, &node_id, content_anchor.as_deref())
         })
         .await
@@ -382,7 +382,7 @@ impl SqlStore {
         node_id: ReviewNodeId,
         content_anchor: Option<String>,
     ) -> Result<()> {
-        self.call(move |connection| {
+        self.write(payload_bytes_of(&(&content_anchor, &node_id, &scope))?, move |connection| {
             set_review_mark_for_current_scope(
                 connection,
                 &scope,
@@ -398,14 +398,23 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         node_id: ReviewNodeId,
     ) -> Result<()> {
-        self.call(move |connection| clear_review_mark(connection, &scope, &node_id)).await
+        self.write(payload_bytes_of(&(&node_id, &scope))?, move |connection| {
+            clear_review_mark(connection, &scope, &node_id)
+        })
+        .await
     }
 
     pub async fn list_review_marks(&self, scope: ReviewAnalysisScope) -> Result<ReviewMarkSet> {
-        self.call(move |connection| list_review_marks(connection, &scope)).await
+        self.write(payload_bytes_of(&scope)?, move |connection| {
+            list_review_marks(connection, &scope)
+        })
+        .await
     }
 
     pub async fn prune_review_marks(&self, scope: ReviewAnalysisScope) -> Result<usize> {
-        self.call(move |connection| prune_review_marks(connection, &scope)).await
+        self.maintenance(payload_bytes_of(&scope)?, move |connection| {
+            prune_review_marks(connection, &scope)
+        })
+        .await
     }
 }

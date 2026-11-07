@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -12,7 +12,7 @@ use gitvane_core::remote_loss::{
 };
 use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, ClientWorkerOutput, OwnedRemoteDaemon,
-    RemoteClient, SshTunnel,
+    RemoteClient, SshTunnel, StagedFiles,
 };
 use shared_errors::{
     Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
@@ -25,7 +25,7 @@ use shared_types::remote_clone::{
 use shared_types::remote_connect::{
     REMOTE_REPOSITORY_EVENT, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
     RemoteDirectoryListing, RemoteDirectoryRequest, RemoteDisconnectReason, RemoteLossCause,
-    RemoteLossLimit, RemoteRepositoryEvent, SshConfigHosts,
+    RemoteLossLimit, RemoteRepositoryEvent, SshConfigHosts, resource_staging_query_key,
 };
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_events::RepositoryInvalidation;
@@ -45,10 +45,12 @@ use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 use workspace_runtime::flow_remote::FlowOperation;
 use workspace_runtime::local_check_remote::LocalCheckOperation;
+use workspace_runtime::recent_repositories::RemoteRecentLocation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::error::{IpcError, IpcErrorCode};
+use crate::unreachable_recents::UnreachableRecents;
 
 const MAX_CONNECTIONS: usize = 16;
 const MAX_RETAINED_CLEANUP_ERRORS: usize = MAX_CONNECTIONS;
@@ -154,6 +156,16 @@ impl Drop for Session {
     }
 }
 impl Session {
+    fn recent_location(&self) -> Option<RemoteRecentLocation> {
+        let destination = self.connected_destination.as_ref()?;
+        let repository = self.catalog.repositories().first()?;
+        Some(RemoteRecentLocation::new(
+            destination.host(),
+            destination.user(),
+            destination.port(),
+            repository.repository_path(),
+        ))
+    }
     fn request_stop(&self) {
         self.active.store(false, Ordering::Release);
         self.stop.request();
@@ -183,6 +195,7 @@ struct Connections {
     retired_sessions: HashMap<(String, String), Vec<Weak<()>>>,
     endpoints: HashMap<String, Binding>,
     retired_endpoints: HashMap<String, Vec<Weak<()>>>,
+    unreachable: UnreachableRecents,
     jobs: read_jobs::ReadJobs,
     closed: bool,
 }
@@ -218,6 +231,34 @@ impl Connections {
     }
     fn admit_repository(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<()> {
         self.read_binding(owner, endpoint).map(|_| ())
+    }
+    fn live_endpoints(&self, owner: &RemoteWindow) -> HashSet<String> {
+        self.endpoints
+            .keys()
+            .filter(|endpoint| self.bound(owner, endpoint).is_ok())
+            .cloned()
+            .collect()
+    }
+    fn unreachable_locations(&self, owner: &RemoteWindow) -> HashSet<RemoteRecentLocation> {
+        self.unreachable.locations(&owner.identity)
+    }
+    fn live_locations(&self, owner: &Arc<()>) -> HashSet<RemoteRecentLocation> {
+        self.sessions
+            .values()
+            .filter(|session| {
+                Arc::ptr_eq(&session.owner.identity, owner)
+                    && session.published.load(Ordering::Acquire)
+                    && session.alive.load(Ordering::Acquire)
+            })
+            .filter_map(|session| session.recent_location())
+            .collect()
+    }
+    fn remember_unreachable(&mut self, session: &Session) {
+        let Some(location) = session.recent_location() else {
+            return;
+        };
+        let live = self.live_locations(&session.owner.identity);
+        self.unreachable.remember(&session.owner.identity, location, &live);
     }
     fn read_binding(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
         if let EndpointGrant::Current(binding) = self.grant(owner, endpoint)
@@ -305,9 +346,12 @@ impl RemotePublication {
     pub fn catalog(&self) -> &RemoteConnectionCatalog {
         &self.session.catalog
     }
+    pub fn connected_destination(&self) -> Option<RemoteDeploymentTarget> {
+        self.session.connected_destination.clone()
+    }
     pub fn commit(mut self) -> ConnectResult<RemoteConnectionCatalog> {
         let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
-        let state = lock(&state)?;
+        let mut state = lock(&state)?;
         let key = session_key(&self.session.catalog);
         let current =
             state.sessions.get(&key).ok_or_else(|| refused("remote candidate retired"))?;
@@ -321,6 +365,9 @@ impl RemotePublication {
         }
         self.session.published.store(true, Ordering::Release);
         self.session.active.store(true, Ordering::Release);
+        if let Some(location) = self.session.recent_location() {
+            state.unreachable.forget(&self.session.owner.identity, &location);
+        }
         self.session.activation.notify_one();
         self.committed = true;
         Ok(self.session.catalog.clone())
@@ -335,6 +382,22 @@ impl Drop for RemotePublication {
 }
 
 impl RemoteConnections {
+    pub(crate) fn live_endpoints(
+        &self,
+        owner: &RemoteWindow,
+    ) -> shared_errors::Result<HashSet<String>> {
+        Ok(self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.live_endpoints(owner))
+    }
+    pub(crate) fn unreachable_locations(
+        &self,
+        owner: &RemoteWindow,
+    ) -> shared_errors::Result<HashSet<RemoteRecentLocation>> {
+        Ok(self
+            .state
+            .lock()
+            .map_err(|_| transport(STATE_UNAVAILABLE))?
+            .unreachable_locations(owner))
+    }
     pub(crate) fn admit_repository(
         &self,
         owner: &RemoteWindow,
@@ -681,6 +744,43 @@ impl RemoteConnections {
         reply
     }
 
+    pub(crate) fn register_staging_job(
+        &self,
+        owner: &RemoteWindow,
+        key: &(String, String),
+    ) -> ConnectResult<StagingJob> {
+        let mut state = lock(&self.state)?;
+        let session = state
+            .sessions
+            .get(key)
+            .filter(|session| Arc::ptr_eq(&session.owner.identity, &owner.identity))
+            .cloned()
+            .ok_or_else(|| refused("remote session unavailable for staging"))?;
+        let job = state
+            .jobs
+            .next_staging_job(&resource_staging_query_key(&key.0, &key.1))
+            .map_err(ConnectError::Protocol)?;
+        let local_known =
+            crate::ipc::dispatch::local_job_known(&job).map_err(ConnectError::Protocol)?;
+        let (stop, registration) = state
+            .jobs
+            .register(
+                &job,
+                &owner.identity,
+                Arc::downgrade(&session),
+                local_known,
+                read_jobs::JobKind::Staging,
+            )
+            .map_err(ConnectError::Protocol)?;
+        drop(state);
+        let staging = StagingJob { state: Arc::downgrade(&self.state), job, registration, stop };
+        if session.published.load(Ordering::Acquire) {
+            let event = session.catalog.staging_job_registered(staging.job.clone())?;
+            (session.owner.emit)(event)?;
+        }
+        Ok(staging)
+    }
+
     pub fn poll_job(
         &self,
         owner: Option<&RemoteWindow>,
@@ -940,6 +1040,69 @@ impl Drop for AbandonOnDrop {
     }
 }
 
+pub(crate) struct StagingJob {
+    state: Weak<Mutex<Connections>>,
+    job: JobId,
+    registration: read_jobs::ReadRegistration,
+    stop: Cancellation,
+}
+impl StagingJob {
+    pub(crate) async fn interrupted(&self) {
+        self.stop.cancelled().await;
+    }
+
+    pub(crate) fn report(&self, files: StagedFiles) {
+        if let Some(state) = self.state.upgrade() {
+            recover(&state).jobs.progress(&self.job, self.registration, files.staged, files.total);
+        }
+    }
+
+    pub(crate) fn settle(
+        &self,
+        host: &str,
+        outcome: &ConnectResult<ResourceBundleStatus>,
+    ) -> ConnectResult<()> {
+        let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
+        let mut state = lock(&state)?;
+        if self.stop.requested() {
+            state.jobs.interrupted(&self.job, self.registration).map_err(ConnectError::Protocol)?;
+            return Ok(());
+        }
+        let failure = match outcome {
+            Ok(ResourceBundleStatus::Available) => None,
+            Ok(status) => Some(staging_failure(host, &staging_status_error(*status))?),
+            Err(error) => Some(staging_failure(host, error)?),
+        };
+        state
+            .jobs
+            .complete(&self.job, self.registration, true, failure)
+            .map_err(ConnectError::Protocol)
+    }
+}
+impl Drop for StagingJob {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.upgrade() {
+            recover(&state).jobs.abandon(&self.job, self.registration);
+        }
+    }
+}
+
+fn staging_status_error(status: ResourceBundleStatus) -> ConnectError {
+    match status {
+        ResourceBundleStatus::FailedVerification => ConnectError::ResourceBundleFailedVerification,
+        ResourceBundleStatus::Available
+        | ResourceBundleStatus::Missing
+        | ResourceBundleStatus::Unknown => ConnectError::ResourceBundleUnavailable,
+    }
+}
+
+fn staging_failure(host: &str, error: &ConnectError) -> ConnectResult<(String, String)> {
+    let code = serde_json::to_value(IpcErrorCode::RemoteConnect)
+        .map_err(|_| refused(INVALID_JOB_FAILURE_CODE))?;
+    let code = code.as_str().ok_or_else(|| refused(INVALID_JOB_FAILURE_CODE))?.to_owned();
+    Ok((error.staging_failure_detail(host), code))
+}
+
 pub struct LocalJobReservation {
     state: Weak<Mutex<Connections>>,
     job: JobId,
@@ -974,6 +1137,13 @@ impl Drop for Connections {
 }
 fn session_key(catalog: &RemoteConnectionCatalog) -> (String, String) {
     (catalog.session_id().as_str().to_owned(), catalog.incarnation().as_str().to_owned())
+}
+fn remember_unreachable(state: &Weak<Mutex<Connections>>, session: &Session) -> ConnectResult<()> {
+    let Some(state) = state.upgrade() else {
+        return Ok(());
+    };
+    lock(&state)?.remember_unreachable(session);
+    Ok(())
 }
 fn retire(state: &Weak<Mutex<Connections>>, session: &Arc<Session>) -> ConnectResult<()> {
     retire_session(state, session, LockPoison::Propagate)
@@ -1020,6 +1190,9 @@ async fn supervise(
     result = merge(result, retire(&state, &session));
     if let Some(cause) = &cause {
         result = merge(result, record_loss(&session, cause).await);
+        if session.published.load(Ordering::Acquire) {
+            result = merge(result, remember_unreachable(&state, &session));
+        }
     }
     if session.published.load(Ordering::Acquire) {
         for event in session.catalog.disconnected(reason, cause) {
@@ -1090,7 +1263,10 @@ async fn cleanup(
         outcome,
         match joined {
             Ok(result) => result.map_err(ConnectError::Protocol),
-            Err(_) => Err(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+            Err(_) => Err(ConnectError::Timeout {
+                phase: RemoteConnectPhase::Shutdown,
+                budget: CLIENT_GRACE,
+            }),
         },
     );
     outcome = merge(outcome, tunnel.shutdown().await.map(|_| ()).map_err(ConnectError::Tunnel));
@@ -1107,7 +1283,10 @@ where
 {
     tokio::time::timeout(deadline, shutdown())
         .await
-        .map_err(|_| ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown })?
+        .map_err(|_| ConnectError::Timeout {
+            phase: RemoteConnectPhase::Shutdown,
+            budget: deadline,
+        })?
         .map_err(ConnectError::Protocol)
 }
 fn lock<T>(state: &Mutex<T>) -> ConnectResult<MutexGuard<'_, T>> {
@@ -1229,12 +1408,13 @@ fn refused(reason: &'static str) -> ConnectError {
 }
 
 pub(crate) fn ipc_error(error: ConnectError) -> IpcError {
-    let remote_connect = Some(RemoteConnectFailure::from_error(&error));
-    match error {
+    let remote_connect = Some(Box::new(RemoteConnectFailure::from_error(&error)));
+    let message = error.to_string();
+    match error.into_undiagnosed() {
         ConnectError::Protocol(source) => IpcError { remote_connect, ..IpcError::from(source) },
-        other => IpcError {
+        _ => IpcError {
             code: IpcErrorCode::RemoteConnect,
-            message: other.to_string(),
+            message,
             remote_connect,
             remote_clone: None,
             refusal: None,
@@ -1683,6 +1863,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_limit_attempts_exhausted" => Ok(IpcErrorCode::AgentRunLimitAttemptsExhausted),
         "agent_run_pool_cooling" => Ok(IpcErrorCode::AgentRunPoolCooling),
         "agent_run_pool_no_accounts" => Ok(IpcErrorCode::AgentRunPoolNoAccounts),
+        "agent_run_pool_binding_cap_exceeded" => Ok(IpcErrorCode::AgentRunPoolBindingCapExceeded),
         "agent_run_isolation_unavailable" => Ok(IpcErrorCode::AgentRunIsolationUnavailable),
         "agent_run_filtered_worktree_unavailable" => {
             Ok(IpcErrorCode::AgentRunFilteredWorktreeUnavailable)
@@ -1760,43 +1941,43 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "validation" => Ok(IpcErrorCode::Validation),
         "preview_draft_stale" => Ok(IpcErrorCode::PreviewDraftStale),
         "preview_proposal_stale" => Ok(IpcErrorCode::PreviewProposalStale),
-        "programme_stale" => Ok(IpcErrorCode::ProgrammeStale),
-        "programme_questions_open" => Ok(IpcErrorCode::ProgrammeQuestionsOpen),
-        "programme_approval_required" => Ok(IpcErrorCode::ProgrammeApprovalRequired),
-        "programme_build_blocked" => Ok(IpcErrorCode::ProgrammeBuildBlocked),
-        "programme_already_merged" => Ok(IpcErrorCode::ProgrammeAlreadyMerged),
-        "programme_repository_unavailable" => Ok(IpcErrorCode::ProgrammeRepositoryUnavailable),
-        "programme_build_unavailable" => Ok(IpcErrorCode::ProgrammeBuildUnavailable),
-        "programme_timestamp_unavailable" => Ok(IpcErrorCode::ProgrammeTimestampUnavailable),
-        "programme_not_found" => Ok(IpcErrorCode::ProgrammeNotFound),
-        "programme_stale_revision" => Ok(IpcErrorCode::ProgrammeRevisionStale),
-        "programme_duplicate_pr" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_duplicate_group" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_unknown_group" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_unknown_endpoint" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_self_edge" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_duplicate_dependency_id" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_cross_repository_stack" => Ok(IpcErrorCode::ProgrammeCrossRepositoryStack),
-        "programme_invalid_stack_relation" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_unknown_work_context" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_invalid_estimated_minutes" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_critical_path_overflow" => Ok(IpcErrorCode::ProgrammeRejected),
-        "programme_pr_not_found" => Ok(IpcErrorCode::ProgrammePrNotFound),
-        "programme_pr_key_ambiguous" => Ok(IpcErrorCode::ProgrammePrKeyAmbiguous),
-        "programme_question_not_found" => Ok(IpcErrorCode::ProgrammeQuestionNotFound),
-        "programme_stale_question_hash" => Ok(IpcErrorCode::ProgrammeStaleQuestionHash),
-        "programme_invalid_question" => Ok(IpcErrorCode::ProgrammeInvalidQuestion),
-        "programme_invalid_option" => Ok(IpcErrorCode::ProgrammeInvalidOption),
-        "programme_invalid_state" => Ok(IpcErrorCode::ProgrammeInvalidState),
-        "programme_agent_suggestions_disabled" => {
-            Ok(IpcErrorCode::ProgrammeAgentSuggestionsDisabled)
+        "multiplan_stale" => Ok(IpcErrorCode::MultiplanStale),
+        "multiplan_questions_open" => Ok(IpcErrorCode::MultiplanQuestionsOpen),
+        "multiplan_approval_required" => Ok(IpcErrorCode::MultiplanApprovalRequired),
+        "multiplan_build_blocked" => Ok(IpcErrorCode::MultiplanBuildBlocked),
+        "multiplan_already_merged" => Ok(IpcErrorCode::MultiplanAlreadyMerged),
+        "multiplan_repository_unavailable" => Ok(IpcErrorCode::MultiplanRepositoryUnavailable),
+        "multiplan_build_unavailable" => Ok(IpcErrorCode::MultiplanBuildUnavailable),
+        "multiplan_timestamp_unavailable" => Ok(IpcErrorCode::MultiplanTimestampUnavailable),
+        "multiplan_not_found" => Ok(IpcErrorCode::MultiplanNotFound),
+        "multiplan_stale_revision" => Ok(IpcErrorCode::MultiplanRevisionStale),
+        "multiplan_duplicate_pr" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_duplicate_group" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_unknown_group" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_unknown_endpoint" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_self_edge" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_duplicate_dependency_id" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_cross_repository_stack" => Ok(IpcErrorCode::MultiplanCrossRepositoryStack),
+        "multiplan_invalid_stack_relation" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_unknown_work_context" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_invalid_estimated_minutes" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_critical_path_overflow" => Ok(IpcErrorCode::MultiplanRejected),
+        "multiplan_pr_not_found" => Ok(IpcErrorCode::MultiplanPrNotFound),
+        "multiplan_pr_key_ambiguous" => Ok(IpcErrorCode::MultiplanPrKeyAmbiguous),
+        "multiplan_question_not_found" => Ok(IpcErrorCode::MultiplanQuestionNotFound),
+        "multiplan_stale_question_hash" => Ok(IpcErrorCode::MultiplanStaleQuestionHash),
+        "multiplan_invalid_question" => Ok(IpcErrorCode::MultiplanInvalidQuestion),
+        "multiplan_invalid_option" => Ok(IpcErrorCode::MultiplanInvalidOption),
+        "multiplan_invalid_state" => Ok(IpcErrorCode::MultiplanInvalidState),
+        "multiplan_agent_suggestions_disabled" => {
+            Ok(IpcErrorCode::MultiplanAgentSuggestionsDisabled)
         }
-        "programme_duplicate_question" => Ok(IpcErrorCode::ProgrammeDuplicateQuestion),
-        "programme_random_unavailable" => Ok(IpcErrorCode::ProgrammeRandomUnavailable),
-        "programme_invalid_clock" => Ok(IpcErrorCode::ProgrammeInvalidClock),
-        "programme_invalid_dependency" => Ok(IpcErrorCode::ProgrammeInvalidDependency),
-        "programme_dependency_cycle" => Ok(IpcErrorCode::ProgrammeDependencyCycle),
-        "programme_revision_stale" => Ok(IpcErrorCode::ProgrammeRevisionStale),
+        "multiplan_duplicate_question" => Ok(IpcErrorCode::MultiplanDuplicateQuestion),
+        "multiplan_random_unavailable" => Ok(IpcErrorCode::MultiplanRandomUnavailable),
+        "multiplan_invalid_clock" => Ok(IpcErrorCode::MultiplanInvalidClock),
+        "multiplan_invalid_dependency" => Ok(IpcErrorCode::MultiplanInvalidDependency),
+        "multiplan_dependency_cycle" => Ok(IpcErrorCode::MultiplanDependencyCycle),
+        "multiplan_revision_stale" => Ok(IpcErrorCode::MultiplanRevisionStale),
         "history_index_retry" => Ok(IpcErrorCode::Busy),
         "history_index_references_changed" => Ok(IpcErrorCode::RepositoryMetadataChanged),
         "revision_not_found" => Ok(IpcErrorCode::NotFound),
@@ -1824,6 +2005,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
             Ok(IpcErrorCode::RepositoryCheckoutCoordinationBusy)
         }
         "repository_lease_busy" => Ok(IpcErrorCode::Busy),
+        "owned_remote_data_busy" => Ok(IpcErrorCode::Busy),
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "agent_lease_advisory_busy" => Ok(IpcErrorCode::AgentLeaseAdvisoryBusy),
@@ -1876,9 +2058,11 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "remote_protocol_version_mismatch" => Ok(IpcErrorCode::RemoteProtocolVersionMismatch),
         "remote_watch_retries_exhausted" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_cleanup_lock_poisoned" => Ok(IpcErrorCode::RemoteProtocol),
+        "remote_reopen_guard_poisoned" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_clone" | "remote_clone_invalid_destination" => Ok(IpcErrorCode::RemoteClone),
         "account_registry" => Ok(IpcErrorCode::AccountRegistry),
         "remote_daemon_artifact_unavailable" => Ok(IpcErrorCode::RemoteDaemonArtifactUnavailable),
+        "remote_daemon_artifact_incompatible" => Ok(IpcErrorCode::RemoteDaemonArtifactIncompatible),
         "repo" => Ok(IpcErrorCode::Repo),
         "cli_output_closed" => Ok(IpcErrorCode::CliOutputClosed),
         "repository_not_found" => Ok(IpcErrorCode::RepositoryNotFound),
@@ -1942,6 +2126,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "job_not_found" => Ok(IpcErrorCode::JobNotFound),
         "process_state_unavailable" => Ok(IpcErrorCode::Refused),
         "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
+        "job_queue_deadline_exceeded" => Ok(IpcErrorCode::JobQueueDeadlineExceeded),
+        "job_run_deadline_exceeded" => Ok(IpcErrorCode::JobRunDeadlineExceeded),
         "review_precompute_failed" => Ok(IpcErrorCode::ReviewPrecomputeFailed),
         "history_pin_retirement_overflow" => Ok(IpcErrorCode::HistoryPinRetirementOverflow),
         "remote_request_capacity_busy" => Ok(IpcErrorCode::RemoteRequestCapacityBusy),

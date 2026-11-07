@@ -97,10 +97,14 @@ pub enum MutationOperation {
         #[serde(default)]
         resolution_paths: Vec<String>,
         #[serde(default)]
+        message: Option<String>,
+        #[serde(default)]
         cleanup: bool,
     },
     AbortMerge {
         expected: shared_types::MergeRecoveryToken,
+        #[serde(default)]
+        discard: bool,
     },
     IntegrateBranches {
         request: BranchIntegrationRequest,
@@ -170,6 +174,7 @@ pub enum MutationOperation {
         name: String,
         worktree_path: String,
         commit_oid: String,
+        placement: WorktreePlacement,
     },
     RemoveWorktree {
         worktree_path: String,
@@ -422,6 +427,14 @@ impl shared_types::remote_protocol::RpcOperation for MutationOperation {
 }
 
 impl MutationOperation {
+    pub fn cleanup_branch_name(&self) -> Option<&str> {
+        match self {
+            Self::CleanupBranch { candidate, .. } => Some(candidate.branch_name.as_str()),
+            Self::RemoveBranchAndWorktree { request, .. } => Some(request.branch_name.as_str()),
+            _ => None,
+        }
+    }
+
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::SaveWorkingFile { .. } => "save_working_file",
@@ -704,9 +717,15 @@ pub type MutationPublicationOperation<'operation> = dyn for<'checkpoint> FnMut(
     ) -> Result<(), Error>
     + 'operation;
 
+pub trait HeldPublication: Send {
+    fn checkpoint(&self) -> Result<(), Error>;
+    fn release(self: Box<Self>) -> Result<(), Error>;
+}
+
 pub trait MutationGuard: Send {
     fn checkpoint(&self) -> Result<(), Error>;
     fn release(self: Box<Self>) -> Result<(), Error>;
+    fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error>;
     fn execute_with_publication(
         self: Box<Self>,
         operation: &mut MutationPublicationOperation<'_>,
@@ -973,7 +992,7 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::StartMerge(outcome))
         }
-        MutationOperation::ContinueMerge { expected, resolution_paths, cleanup } => {
+        MutationOperation::ContinueMerge { expected, resolution_paths, message, cleanup } => {
             let candidate = match git_engine::read_merge_cleanup_record(path)? {
                 Some(candidate) => Some(candidate),
                 None if cleanup => Some(git_engine::merge_cleanup_candidate(path)?),
@@ -983,6 +1002,7 @@ fn dispatch_mutation(
                 path,
                 &expected,
                 &resolution_paths,
+                message.as_deref(),
                 environment,
                 crate::repository_settings::policy_at(path)?,
             )?;
@@ -1000,8 +1020,12 @@ fn dispatch_mutation(
             }
             Ok(MutationResult::ContinueMerge(outcome))
         }
-        MutationOperation::AbortMerge { expected } => {
-            let outcome = git_engine::abort_merge_recovery(path, &expected, environment)?;
+        MutationOperation::AbortMerge { expected, discard } => {
+            let outcome = if discard {
+                git_engine::discard_merge_recovery(path, &expected, environment)?
+            } else {
+                git_engine::abort_merge_recovery(path, &expected, environment)?
+            };
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
         }
@@ -1119,9 +1143,16 @@ fn dispatch_mutation(
             environment,
         )
         .map(MutationResult::AddWorktreeAtRevision),
-        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid } => {
-            git_engine::add_detached_worktree(path, &name, &worktree_path, &commit_oid, environment)
-                .map(MutationResult::AddDetachedWorktree)
+        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid, placement } => {
+            git_engine::add_detached_worktree(
+                path,
+                &name,
+                &worktree_path,
+                &commit_oid,
+                placement,
+                environment,
+            )
+            .map(MutationResult::AddDetachedWorktree)
         }
         MutationOperation::RemoveWorktree { worktree_path, force } => {
             git_engine::remove_worktree(path, &worktree_path, force)
@@ -1356,7 +1387,7 @@ fn dispatch_mutation(
             git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
         }
         MutationOperation::MergeLocalPullRequest { .. } => {
-            Err(Error::Programme { reason: shared_errors::ProgrammeRejection::ApprovalRequired })
+            Err(Error::Multiplan { reason: shared_errors::MultiplanRejection::ApprovalRequired })
         }
     }
 }

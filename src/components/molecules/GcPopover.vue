@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
+import { useNestedLayers } from '@/composables/useNestedLayers'
 import { CONTEXT_MENU_GEOMETRY } from '@/constants/contextMenu'
 
 defineOptions({ inheritAttrs: false })
@@ -8,16 +9,18 @@ defineOptions({ inheritAttrs: false })
 const props = withDefaults(defineProps<{
   open?: boolean
   anchor?: HTMLElement | null
-  label: string
+  label?: string
   focusOnOpen?: boolean
   restoreFocus?: boolean
   placement?: 'belowEnd' | 'belowStart'
   inline?: boolean
   surfaceVariant?: 'island' | 'menu'
-}>(), { open: true, anchor: null, focusOnOpen: false, restoreFocus: true, inline: false, surfaceVariant: 'island' })
+  layer?: number
+}>(), { open: true, anchor: null, label: undefined, focusOnOpen: false, restoreFocus: true, inline: false, surfaceVariant: 'island', layer: CONTEXT_MENU_GEOMETRY.layer })
 const emit = defineEmits<{ close: [restoreFocus: boolean]; element: [element: HTMLElement | null] }>()
 const panel = ref<InstanceType<typeof GcSurface> | null>(null)
 const panelElement = computed(() => panel.value?.getElement() ?? null)
+const layers = useNestedLayers(() => panelElement.value)
 const headingId = `gc-popover-heading-${useId()}`
 const position = ref<Record<string, string>>({})
 
@@ -31,7 +34,7 @@ function place(): void {
     position: 'fixed',
     left: `${Math.max(margin, Math.min(left, window.innerWidth - width - margin))}px`,
     top: `${Math.max(margin, Math.min(rect.bottom + CONTEXT_MENU_GEOMETRY.triggerGap, window.innerHeight - panelElement.value.offsetHeight - margin))}px`,
-    zIndex: String(CONTEXT_MENU_GEOMETRY.layer),
+    zIndex: String(props.layer),
   }
 }
 
@@ -42,11 +45,11 @@ function dismiss(restore: boolean): void {
   })
 }
 function onPointerDown(event: PointerEvent): void {
-  if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
+  if (!(event.target instanceof Node) || layers.contains(event.target) || props.anchor?.contains(event.target)) return
   dismiss(false)
 }
 function onFocusIn(event: FocusEvent): void {
-  if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
+  if (!(event.target instanceof Node) || layers.contains(event.target) || props.anchor?.contains(event.target)) return
   if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return
   dismiss(false)
 }
@@ -87,13 +90,13 @@ defineExpose({ focus: () => panelElement.value?.focus() })
 </script>
 
 <template>
-  <GcSurface :variant="surfaceVariant" v-if="inline && open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
-    <span :id="headingId" class="sr-only">{{ label }}</span>
+  <GcSurface :variant="surfaceVariant" v-if="inline && open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="label ? headingId : undefined" v-bind="$attrs" :style="position">
+    <span v-if="label" :id="headingId" class="sr-only">{{ label }}</span>
     <slot />
   </GcSurface>
   <Teleport v-else-if="!inline" to="body">
-    <GcSurface :variant="surfaceVariant" v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
-      <span :id="headingId" class="sr-only">{{ label }}</span>
+    <GcSurface :variant="surfaceVariant" v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="label ? headingId : undefined" v-bind="$attrs" :style="position">
+      <span v-if="label" :id="headingId" class="sr-only">{{ label }}</span>
       <slot />
     </GcSurface>
   </Teleport>

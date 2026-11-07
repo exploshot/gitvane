@@ -11,6 +11,7 @@ import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useProvidersStore } from '@/stores/providers'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
   RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
@@ -24,9 +25,10 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const { loadRecentRepositories, replaceRecentRepositories, listProviderAccounts, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
-  registerWindow, connect, listSshConfigHosts, listRemoteDirectory } = vi.hoisted(() => ({
+  registerWindow, connect, listSshConfigHosts, listRemoteDirectory, getJobProgress } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
   listProviderAccounts: vi.fn(),
@@ -37,6 +39,7 @@ const { loadRecentRepositories, replaceRecentRepositories, listProviderAccounts,
   connect: vi.fn(),
   listSshConfigHosts: vi.fn(),
   listRemoteDirectory: vi.fn(),
+  getJobProgress: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
@@ -44,11 +47,12 @@ vi.mock('@/types/generated/bindings', async (importOriginal) => {
   return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories,
     listProviderAccounts,
     openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect, listSshConfigHosts,
-    listRemoteDirectory } }
+    listRemoteDirectory, getJobProgress } }
 })
 
 const REMOTE_DRAFT = { host: 'remote-host', user: 'ada', port: 22, path: '/home/ada/repo', label: 'Remote repo' }
 const REMOTE_RECENT_URI = remoteRecentRepositoryUri(REMOTE_DRAFT)
+const LIVE_DISPLAY_PATH = `${REMOTE_DRAFT.host}:${REMOTE_DRAFT.port}:${REMOTE_DRAFT.path}`
 const REMOTE_SESSION_ID = 'session_a_1234567'
 const REMOTE_ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 const RECONNECTED_SESSION_ID = 'session_b_1234567'
@@ -58,7 +62,7 @@ const THIRD_ENDPOINT = `remote://${THIRD_SESSION_ID.length}-${THIRD_SESSION_ID}-
 
 function remoteCatalog(sessionId: string, endpoint: string) {
   return { status: 'ok', data: { schemaVersion: 1, sessionId,
-    incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+    incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
     repositories: [{ endpoint, grantId: 'grant_12345678901',
       label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } }
 }
@@ -74,6 +78,7 @@ beforeEach(() => {
   listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
   registerWindow.mockReset().mockResolvedValue({ status: 'ok', data: null })
   connect.mockReset()
+  getJobProgress.mockReset().mockResolvedValue({ status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } })
   listSshConfigHosts.mockReset().mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
   listRemoteDirectory.mockReset().mockResolvedValue({ status: 'error', error: {
     code: 'remote_directory', message: 'Directory listing unavailable in fixture' } })
@@ -119,7 +124,7 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, repository } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
@@ -155,7 +160,7 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, repository, messages } = mountRecent()
     recent.repositories = [{ path: shorthand, openedAt: 1 }]
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: 'repo', repositoryPath: REMOTE_DRAFT.path }] } })
     vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
@@ -180,7 +185,7 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, repository, pinia } = mountRecent()
     recent.repositories = [{ path: uri, openedAt: 1 }]
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: draft.label, repositoryPath: draft.path }] } })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
@@ -207,7 +212,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...draft, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     recent.recordRepository(REMOTE_ENDPOINT, 1)
     await recent.flush()
@@ -219,7 +224,7 @@ describe('GcRecentRepositories', () => {
     expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [{ path: uri, openedAt: 1 }])
     expect(parseRemoteRecentRepositoryUri(uri)).toEqual(draft)
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: draft.label, repositoryPath: draft.path }] } })
     vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
@@ -270,7 +275,7 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, repository, messages, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     const catalog = { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] }
     let finishConnect!: (result: { status: 'ok'; data: typeof catalog }) => void
@@ -317,7 +322,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
     repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
@@ -334,11 +339,156 @@ describe('GcRecentRepositories', () => {
     expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
   })
 
+  it('shows the host label and remote path from the typed descriptor of a remote recent', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1,
+      remote: { host: REMOTE_DRAFT.host, remotePath: REMOTE_DRAFT.path, label: REMOTE_DRAFT.label } }]
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.displayName).toBe(REMOTE_DRAFT.label)
+    expect(rows[0]?.displayPath).toBe(`${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`)
+    expect(rows[0]?.phase).toBe('remoteClosed')
+    const card = wrapper.getComponent(GcRepoCard)
+    expect(card.text()).toContain(REMOTE_DRAFT.label)
+    expect(card.text()).toContain(`${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`)
+    expect(card.text()).not.toContain('remote://')
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+  })
+
+  it('shows a typed unavailable state for a remote recent whose session ended', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1, availability: 'remoteSessionExpired' }]
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.phase).toBe('unavailable')
+    expect(rows[0]?.displayPath).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
+    const card = wrapper.getComponent(GcRepoCard)
+    expect(card.text()).not.toContain(REMOTE_SESSION_ID)
+    expect(card.text()).toContain(WORKSPACE_COPY.remoteSessionExpiredName)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-unavailable-reason"]').exists()).toBe(false)
+  })
+
+  it('shows the recorded port in the remote display path', async () => {
+    const { wrapper, recent } = mountRecent()
+    const port = 2222
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1,
+      remote: { host: REMOTE_DRAFT.host, port, remotePath: REMOTE_DRAFT.path, label: REMOTE_DRAFT.label } }]
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.displayPath).toBe(`${REMOTE_DRAFT.host}:${port}:${REMOTE_DRAFT.path}`)
+  })
+
+  it('shows a typed unavailable state for a named host whose connection was lost', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'disconnected', reason: 'transportLost', cause: null },
+    }
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.phase).toBe('unavailable')
+    expect(rows[0]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-unavailable-reason"]').exists()).toBe(false)
+  })
+
+  it('prefers a live session over stale expired availability', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1, availability: 'remoteSessionExpired' }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
+    }
+    useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
+      status: { head: 'main', headSha: null, detached: false, entries: [] } })
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.phase).not.toBe('unavailable')
+    expect(rows[0]?.message).not.toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteSessionExpired)
+    expect(rows[0]?.displayPath).toBe(LIVE_DISPLAY_PATH)
+    expect(rows[0]?.displayName).toBe(REMOTE_DRAFT.label)
+  })
+
+  it('shows the host and path of a live legacy session endpoint instead of its session id', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
+    }
+    useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
+      status: { head: 'main', headSha: null, detached: false, entries: [] } })
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.displayPath).toBe(LIVE_DISPLAY_PATH)
+    expect(rows[0]?.displayName).toBe(REMOTE_DRAFT.label)
+    expect(wrapper.getComponent(GcRepoCard).text()).not.toContain(REMOTE_SESSION_ID)
+  })
+
+  it('shows the typed unreachable state the backend reports for a named host', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1, availability: 'remoteHostUnreachable',
+      remote: { host: REMOTE_DRAFT.host, remotePath: REMOTE_DRAFT.path, label: REMOTE_DRAFT.label } }]
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    const expectedRows = 1
+    expect(rows).toHaveLength(expectedRows)
+    expect(rows[0]?.phase).toBe('unavailable')
+    expect(rows[0]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
+    expect(rows[0]?.displayName).toBe(REMOTE_DRAFT.label)
+    expect(rows[0]?.displayPath).toBe(`${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(true)
+  })
+
+  it('prefers a live session over backend unreachable availability', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1, availability: 'remoteHostUnreachable' }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
+    }
+    useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
+      status: { head: 'main', headSha: null, detached: false, entries: [] } })
+    await wrapper.vm.$nextTick()
+
+    const rows = useDashboardRepositoriesStore().rows
+    expect(rows[0]?.phase).not.toBe('unavailable')
+    expect(rows[0]?.message).not.toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.remoteHostUnreachable)
+  })
+
   it('keeps a failed bundle verification under the recent URI alone', async () => {
     const { wrapper, recent, messages } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'failedVerification',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'failedVerification', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
     await wrapper.vm.$nextTick()
@@ -361,7 +511,7 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, repository, messages } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
     const failure = { code: 'ipc' as const, message: 'Remote config unavailable' }
@@ -404,7 +554,7 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, repository, messages, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
     const refused = { code: 'repository_not_in_session' as const, message: 'Remote session closed' }
@@ -834,7 +984,7 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, repository, messages, pinia } = mountRecent()
     const newEndpoint = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_67890/grant_12345678901`
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_67890', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_67890', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: newEndpoint, grantId: 'grant_12345678901',
         label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
@@ -886,7 +1036,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
       repository.$patch({ repoPath, loadState: 'ready' })
@@ -914,7 +1064,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     const tabId = useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
     const tab = repository.resolveTab(tabId)
@@ -955,10 +1105,10 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore(pinia).connections[REMOTE_ENDPOINT] = {
       ...draft, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: draft.label, repositoryPath: draft.path }] } })
     const workspace = useWorkspaceStore(pinia)

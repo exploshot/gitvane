@@ -8,6 +8,7 @@ mod bus;
 pub mod conditional_validators;
 pub mod conflict_agent_drafts;
 pub(crate) mod connection;
+pub(crate) mod database_identity;
 mod db_models;
 mod dropped_entity_change;
 pub(crate) mod durable_records;
@@ -15,6 +16,8 @@ pub(crate) mod error;
 mod filter;
 pub mod flow_executions;
 pub mod flows;
+mod job_budget;
+mod lane_queue;
 mod limits;
 pub mod local_agent_reviews;
 mod local_checks;
@@ -26,12 +29,13 @@ mod model_pool_history;
 #[cfg(test)]
 #[path = "../../tests/unit/model_pool_history.rs"]
 mod model_pool_history_tests;
+pub mod multiplan;
+mod multiplan_flow_executions;
 pub mod network_mount;
 mod open;
 mod pool_history_retention;
 mod presets;
-pub mod programme;
-mod programme_flow_executions;
+mod profile_changes;
 pub mod provider_account_teams;
 pub mod pull_request_cache;
 pub mod pull_request_inbox;
@@ -47,6 +51,7 @@ pub mod pull_request_sync;
 mod recent_repositories;
 mod records;
 mod repositories;
+mod repository_command_options;
 mod repository_settings;
 pub mod review_marks;
 pub mod schema;
@@ -59,6 +64,7 @@ mod store;
 pub(crate) mod tables;
 mod types;
 mod worker;
+pub(crate) mod writer_lock;
 
 #[cfg(test)]
 #[path = "../../tests/unit/sql_error.rs"]
@@ -68,10 +74,10 @@ pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusConversationReceipt, StoredBusConversationRow,
     StoredBusDelivery, StoredBusExisting, StoredBusMailbox, StoredBusMailboxRevision,
-    StoredBusPageRow, StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind,
-    StoredBusRefusalReceipt, StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend,
-    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
-    SystemBusClock,
+    StoredBusPageRow, StoredBusReceiptState, StoredBusRecipient, StoredBusRecipientContext,
+    StoredBusRefusalKind, StoredBusRefusalReceipt, StoredBusRetentionOutcome,
+    StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
+    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use conditional_validators::{
     DELETE_CONDITIONAL_VALIDATOR_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
@@ -80,6 +86,7 @@ pub use conditional_validators::{
     load_conditional_validators, upsert_conditional_validator,
 };
 pub use connection::{BUSY_TIMEOUT_MILLISECONDS, WAL_AUTOCHECKPOINT_PAGES};
+pub use database_identity::DATABASE_REPLACED;
 pub use error::REJECTED_VALUE_PREFIX_CHARS;
 pub use filter::{
     SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
@@ -89,6 +96,9 @@ pub use filter::{
     UnsupportedPredicate, parse_persisted_filter, unsupported_predicate,
     unsupported_predicate_error, validate_supported,
 };
+#[cfg(feature = "test-support")]
+pub use job_budget::OverBudgetJob;
+pub use job_budget::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 pub use limits::{
     DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT, MAX_CONFIGURED_REVIEW_TEAMMATES,
     MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
@@ -112,8 +122,8 @@ pub use local_task_launch_profile::{
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use model_account_pool::{
-    AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
-    ModelPoolBindingLane, PoolTransitionContext,
+    AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN,
+    MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext,
 };
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use open::with_migration_lock_for_test;
@@ -133,6 +143,7 @@ pub use presets::{
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PresetSeedOutcome, default_presets, preset_id,
 };
+pub use profile_changes::BUS_CROSS_PROCESS_POLL_INTERVAL;
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
     find_provider_account_team_refresh, replace_provider_account_teams,
@@ -190,6 +201,9 @@ pub use repositories::review_analysis::backfill_review_analysis_sections;
 pub use repositories::review_analysis::take_review_analysis_page_decode_count;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+};
+pub use repository_command_options::{
+    get_repository_command_options, put_repository_command_options,
 };
 pub use repository_settings::{get_repository_settings, put_repository_settings};
 pub use stack::{
@@ -291,7 +305,12 @@ pub use types::{
 };
 pub use worker::{
     CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
-    ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
+    READER_SLOT_POISONED, ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY,
+    SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, contain_job_panic,
     open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store, try_open_cli_bus_sql_store,
     try_open_peer_sql_store,
 };
+pub(crate) use worker::{PayloadBytes, payload_bytes_of};
+#[cfg(all(unix, feature = "test-fixtures"))]
+pub use writer_lock::{HeldWriterLock, hold_writer_lock_for_test};
+pub use writer_lock::{PEER_PRESENCE_LOCK_SUFFIX, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT};

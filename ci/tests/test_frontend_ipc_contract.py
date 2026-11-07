@@ -187,23 +187,23 @@ class FrontendIpcContractTests(unittest.TestCase):
     def test_removed_and_duplicate_frontend_error_codes_fail(self):
         expected = rust_error_codes(ERROR_SOURCE.read_text())
         source = FRONTEND_ERROR_SOURCE.read_text()
-        removed = source.replace("  'programme_rejected',\n", '', 1)
-        with self.assertRaisesRegex(AssertionError, 'programme_rejected'):
+        removed = source.replace("  'multiplan_rejected',\n", '', 1)
+        with self.assertRaisesRegex(AssertionError, 'multiplan_rejected'):
             assert_coverage(self, expected, frontend_error_codes(removed), ERROR_CODE_FLOOR)
-        duplicated = source.replace("'programme_rejected',", "'programme_rejected', 'programme_rejected',", 1)
+        duplicated = source.replace("'multiplan_rejected',", "'multiplan_rejected', 'multiplan_rejected',", 1)
         with self.assertRaisesRegex(AssertionError, 'duplicate frontend'):
             assert_coverage(self, expected, frontend_error_codes(duplicated), ERROR_CODE_FLOOR)
 
     def test_removed_fixture_fails(self):
         source = HARNESS_SOURCE.read_text().replace(
-            "  programmeShow: notFixtured('programmeShow'),\n", '', 1)
-        with self.assertRaisesRegex(AssertionError, 'programmeShow'):
+            "  multiplanShow: notFixtured('multiplanShow'),\n", '', 1)
+        with self.assertRaisesRegex(AssertionError, 'multiplanShow'):
             assert_coverage(self, rust_commands(REGISTRATION_SOURCE.read_text()),
                             fixture_commands(source), COMMAND_FLOOR)
 
     def test_removed_qa_fixture_fails(self):
         expected = CONTRACT.registered_commands(REGISTRATION_SOURCE.read_text())
-        for command in ('programme_show', 'put_local_check_definition',
+        for command in ('multiplan_show', 'put_local_check_definition',
                         'list_local_check_definitions', 'remove_local_check_definition'):
             with self.subTest(command=command):
                 source = QA_SOURCE.read_text().replace(
@@ -213,7 +213,7 @@ class FrontendIpcContractTests(unittest.TestCase):
 
     def test_extra_qa_fixture_fails(self):
         source = QA_SOURCE.read_text().replace(
-            '  programme_show:', '  contract_probe: unavailableQaCommand,\n  programme_show:', 1)
+            '  multiplan_show:', '  contract_probe: unavailableQaCommand,\n  multiplan_show:', 1)
         with self.assertRaisesRegex(AssertionError, 'contract_probe'):
             assert_coverage(self, CONTRACT.registered_commands(REGISTRATION_SOURCE.read_text()),
                             qa_fixture_commands(source), COMMAND_FLOOR)

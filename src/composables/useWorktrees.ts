@@ -7,7 +7,7 @@ import { visibleRecoveryText } from '@/utils/visibleRepositoryText'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, MergeCleanupRecoveryOutcome, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
-  'programme_rejected',
+  'multiplan_rejected',
   'flow_version', 'flow_identity', 'flow_limits', 'flow_size', 'flow_node_id',
   'flow_node_shape', 'flow_settings', 'flow_trigger', 'flow_worker',
   'flow_unknown_node', 'flow_unknown_outcome', 'flow_duplicate_outcome',
@@ -15,14 +15,14 @@ export const IPC_ERROR_CODES = [
   'flow_yaml', 'flow_simulation_choice', 'flow_simulation_limit',
   'flow_not_found', 'flow_version_not_found', 'flow_duplicate_id',
   'flow_package', 'flow_execution_not_found', 'flow_checkpoint', 'flow_execution_changed', 'flow_execution_unavailable', 'flow_agent_run_failed',
-  'programme_not_found', 'programme_pr_not_found', 'programme_stale', 'programme_questions_open',
-  'programme_approval_required', 'programme_build_blocked', 'programme_dependency_cycle',
-  'programme_cross_repository_stack', 'programme_invalid_dependency', 'programme_already_merged',
-  'programme_repository_unavailable', 'programme_build_unavailable', 'programme_timestamp_unavailable',
-  'programme_pr_key_ambiguous', 'programme_question_not_found',
-  'programme_stale_question_hash', 'programme_invalid_question', 'programme_invalid_option',
-  'programme_invalid_state', 'programme_agent_suggestions_disabled', 'programme_duplicate_question',
-  'programme_random_unavailable', 'programme_invalid_clock', 'programme_revision_stale',
+  'multiplan_not_found', 'multiplan_pr_not_found', 'multiplan_stale', 'multiplan_questions_open',
+  'multiplan_approval_required', 'multiplan_build_blocked', 'multiplan_dependency_cycle',
+  'multiplan_cross_repository_stack', 'multiplan_invalid_dependency', 'multiplan_already_merged',
+  'multiplan_repository_unavailable', 'multiplan_build_unavailable', 'multiplan_timestamp_unavailable',
+  'multiplan_pr_key_ambiguous', 'multiplan_question_not_found',
+  'multiplan_stale_question_hash', 'multiplan_invalid_question', 'multiplan_invalid_option',
+  'multiplan_invalid_state', 'multiplan_agent_suggestions_disabled', 'multiplan_duplicate_question',
+  'multiplan_random_unavailable', 'multiplan_invalid_clock', 'multiplan_revision_stale',
   'preview_draft_stale', 'preview_proposal_stale',
   'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
   'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',
@@ -59,13 +59,13 @@ export const IPC_ERROR_CODES = [
   'refused', 'busy', 'internal',
   'agent_lease_not_found', 'agent_lease_advisory_busy', 'agent_lease_advisory_invalid_file',
   'agent_lease_owner_stale',
-  'remote_grant_revoked', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory', 'remote_host_specs',
+  'remote_grant_revoked', 'remote_connect', 'remote_daemon_artifact_unavailable', 'remote_daemon_artifact_incompatible', 'ssh_config', 'remote_directory', 'remote_host_specs',
   'file_inspection_refused', 'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
   'workdir_file_replaced', 'repository_configuration', 'account_registry', 'review_anchor_rejected',
   'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'branch_removal', 'lease_settlement', 'history_purge_refused', 'history_purge_ref_moved', 'history_purge_plan_changed', 'history_purge_malformed_remote_ref',
   'submodule_url_unusable', 'submodule_removal_refused', 'subtree_trailer_malformed', 'subtree_mutation_refused', 'subtree_rollback_failed', 'git_ref_not_found', 'stash_mutation_refused',
   'credential', 'transport', 'remote_peer_closed', 'remote_session_unavailable', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
-  'graph_cursor', IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, 'job_not_found', 'scheduler_saturated', 'review_precompute_failed', 'history_pin_retirement_overflow', 'remote_request_capacity_busy', 'review_precompute_capacity_busy', 'review_precompute_runtime_unavailable', 'view_state_recovery',
+  'graph_cursor', IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, 'job_not_found', 'scheduler_saturated', 'job_queue_deadline_exceeded', 'job_run_deadline_exceeded', 'review_precompute_failed', 'history_pin_retirement_overflow', 'remote_request_capacity_busy', 'review_precompute_capacity_busy', 'review_precompute_runtime_unavailable', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
   'reset_refused', 'branch_rename_refused', 'branch_fast_forward_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
@@ -83,7 +83,7 @@ export const IPC_ERROR_CODES = [
   'agent_run_invalid_request', 'agent_run_invalid_request_field', 'agent_run_model_required', 'agent_run_not_found',
   'agent_run_invalid_transition', 'agent_run_revision_conflict',
   'agent_run_already_admitted',
-  'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_limit_attempts_exhausted', 'agent_run_isolation_unavailable', 'agent_run_filtered_worktree_unavailable', 'agent_run_lease_occupied',
+  'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_pool_binding_cap_exceeded', 'agent_run_limit_attempts_exhausted', 'agent_run_isolation_unavailable', 'agent_run_filtered_worktree_unavailable', 'agent_run_lease_occupied',
   'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_failed', 'agent_run_stop_unconfirmed',
   'agent_run_persistence', 'agent_run_random_unavailable', 'agent_run_session_unavailable',
   'agent_run_host_busy', 'agent_run_host_starting', 'agent_run_host_unavailable',
@@ -94,7 +94,7 @@ export const IPC_ERROR_CODES = [
   'agent_run_output_retention_capacity', 'conflict_agent_refused',
   'agent_history_invalid_request', 'agent_history_invalid_retention_settings', 'agent_history_artifact_missing',
   'agent_history_artifact_digest_mismatch', 'agent_history_artifact_capacity', 'agent_history_storage_unavailable',
-  'credential_store_unavailable', 'credential_store_pending', 'credential_store_locked', 'credential_store_denied', 'credential_store_service_missing', 'credential_store_unrecognised', 'model_provider_login_busy', 'model_provider_login_failed',
+  'credential_store_unavailable', 'credential_store_pending', 'credential_store_busy', 'credential_store_locked', 'credential_store_denied', 'credential_store_service_missing', 'credential_store_unrecognised', 'model_provider_login_busy', 'model_provider_login_failed',
   'model_provider_login_unavailable', 'review_analysis_stale', 'signing',
 ] as const satisfies readonly IpcErrorCode[]
 
@@ -205,7 +205,9 @@ export function isWorktreePruneResult(value: unknown): value is WorktreePruneRes
   if (!paths.every(path => typeof path === 'string' && path.trim().length > 0)) return false
   if (!value.stagedPathOutcomes.every(outcome => isRecord(outcome)
     && typeof outcome.path === 'string' && outcome.path.trim().length > 0
-    && (outcome.status === 'completed' || outcome.status === 'requiresAttention'))) return false
+    && (outcome.status === 'completed' || outcome.status === 'requiresAttention')
+    && (outcome.reason === undefined
+      || typeof outcome.reason === 'string' && Object.hasOwn(WORKTREE_COPY.stagedPathReasons, outcome.reason)))) return false
   const outcomes = new Map(value.stagedPathOutcomes.map(outcome => [outcome.path, outcome.status]))
   return outcomes.size === value.stagedPathOutcomes.length
     && value.unrecoveredStagedPaths.every(path => outcomes.get(path) === 'requiresAttention')
@@ -216,7 +218,8 @@ export function worktreePruneAttention(result: WorktreePruneResult): IpcError | 
   const cleanup = worktreeCleanupAttention(result.cleanupRecovery)
   const paths = result.stagedPathOutcomes
     .filter(outcome => outcome.status === 'requiresAttention')
-    .map(outcome => visibleRecoveryText(outcome.path))
+    .map(outcome => WORKTREE_COPY.stagedPathAttention(visibleRecoveryText(outcome.path),
+      outcome.reason === undefined ? null : WORKTREE_COPY.stagedPathReasons[outcome.reason]))
   if (paths.length === 0) return cleanup
   return {
     code: 'worktree_prune_requires_attention',

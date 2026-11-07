@@ -60,6 +60,30 @@ fn guest_setup_merge_rejects_entry_added_before_delete_walk() {
     assert!(error.to_string().contains(&unexpected.display().to_string()));
     assert!(unexpected.is_file());
     assert!(stage.is_dir());
+    let building = stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING);
+    assert!(building.is_file());
+    std::fs::remove_file(&unexpected).expect("remove early entry");
+    let error = git_engine::staged_directory_removal::remove_staged_directory_tree_no_follow_with(
+        &stage,
+        (metadata.dev(), metadata.ino()),
+        |path| {
+            if path == building {
+                std::fs::write(&unexpected, b"retained")?;
+            }
+            Ok(())
+        },
+    )
+    .expect_err("late entry must retain the recovery marker");
+    assert!(error.to_string().contains(&unexpected.display().to_string()));
+    assert!(building.is_file());
+    assert_eq!(std::fs::read(&unexpected).expect("late entry retained"), b"retained");
+    std::fs::remove_file(&unexpected).expect("remove late entry");
+    git_engine::staged_directory_removal::remove_staged_directory_tree_no_follow(
+        &stage,
+        (metadata.dev(), metadata.ino()),
+    )
+    .expect("retry stage removal");
+    assert!(!stage.exists());
 }
 
 #[cfg(unix)]
@@ -91,6 +115,13 @@ fn guest_setup_merge_rejects_nested_entry_vanishing_before_unlink() {
     .expect_err("vanished nested entry must stop recovery");
     assert!(error.to_string().contains(&nested.display().to_string()));
     assert!(stage.is_dir());
+    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING).is_file());
+    git_engine::staged_directory_removal::remove_staged_directory_tree_no_follow(
+        &stage,
+        (metadata.dev(), metadata.ino()),
+    )
+    .expect("retry after vanished entry");
+    assert!(!stage.exists());
 }
 
 #[path = "../src/staged_admin_removal.rs"]
@@ -191,6 +222,16 @@ const STAGED_DELETE_QUARANTINE_PREFIX: &str = "gitvane-staged-prune-";
 const QUARANTINE_STAGE_TOKEN_FILE: &str = "stage-token";
 #[cfg(unix)]
 const SAVED_QUARANTINE_NAME: &str = "saved-quarantine";
+#[cfg(unix)]
+const STAGED_TREE_DEPTH_CAP: usize = 128;
+#[cfg(unix)]
+const STAGED_TREE_DEPTH_COMPONENT: &str = "d";
+#[cfg(unix)]
+const STAGED_TREE_DEPTH_DETAIL_TEXT: &str = "staged tree reaches the maximum depth";
+#[cfg(unix)]
+const MERGE_CLEANUP_WORDING: &str = "merge cleanup";
+#[cfg(unix)]
+const EXPECTED_DEPTH_CAPPED_COUNT: usize = 1;
 #[cfg(unix)]
 const TEST_QUARANTINE_RECORD_FILE: &str = "quarantine-record";
 #[cfg(unix)]
@@ -915,6 +956,7 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
         vec![git_engine::StagedPathOutcome {
             path: root.to_str().unwrap().to_owned(),
             status: git_engine::StagedPathStatus::Completed,
+            reason: None,
         }]
     );
     assert!(result.unrecovered_staged_paths.is_empty());
@@ -936,6 +978,7 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
         vec![git_engine::StagedPathOutcome {
             path: root.to_str().unwrap().to_owned(),
             status: git_engine::StagedPathStatus::Completed,
+            reason: None,
         }]
     );
 }
@@ -1011,6 +1054,7 @@ fn prune_reports_exhausted_legacy_root_removal() {
         vec![git_engine::StagedPathOutcome {
             path: root.to_str().unwrap().to_owned(),
             status: git_engine::StagedPathStatus::RequiresAttention,
+            reason: None,
         }]
     );
 }
@@ -1052,6 +1096,7 @@ fn prune_reports_only_owned_children_of_a_legacy_staging_root() {
         vec![git_engine::StagedPathOutcome {
             path: owned.to_str().unwrap().to_owned(),
             status: git_engine::StagedPathStatus::RequiresAttention,
+            reason: None,
         }]
     );
 }
@@ -6144,4 +6189,155 @@ fn prune_read_only_scenario() {
 #[test]
 fn prune_collects_a_stale_staging_directory_containing_read_only_directories() {
     run_without_root(PRUNE_READ_ONLY_TEST, prune_read_only_scenario);
+}
+
+#[cfg(unix)]
+fn create_depth_capped_tree(root: &Path) -> PathBuf {
+    let deepest = (0..STAGED_TREE_DEPTH_CAP)
+        .fold(root.to_path_buf(), |path, _| path.join(STAGED_TREE_DEPTH_COMPONENT));
+    std::fs::create_dir_all(&deepest).expect("depth-capped tree must be created");
+    let depth = deepest.strip_prefix(root).expect("tree below root").components().count();
+    assert_eq!(depth, STAGED_TREE_DEPTH_CAP);
+    deepest
+}
+
+#[cfg(unix)]
+fn add_stale_registration(fixture: &Fixture) -> String {
+    git_engine::add_worktree(
+        repo_path(fixture),
+        PRUNABLE_WORKTREE_NAME,
+        PRUNABLE_WORKTREE_PATH,
+        PRUNABLE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("stale registration worktree must be created");
+    let checkout = worktree_path(fixture, PRUNABLE_WORKTREE_PATH);
+    std::fs::remove_dir_all(&checkout).expect("stale registration checkout must be removable");
+    checkout.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+fn assert_depth_capped_entry_needs_attention(
+    result: &git_engine::WorktreePruneResult,
+    removal: &RecordedRemoval,
+) {
+    assert!(result.cleanup_recovery.is_empty(), "{result:?}");
+    let marker = removal.marker.to_string_lossy().into_owned();
+    let capped = result
+        .staged_path_outcomes
+        .iter()
+        .filter(|staged| staged.reason == Some(git_engine::StagedPathReason::StagedTreeDepth))
+        .collect::<Vec<_>>();
+    assert_eq!(capped.len(), EXPECTED_DEPTH_CAPPED_COUNT, "{result:?}");
+    assert_eq!(capped[0].path, marker, "{result:?}");
+    assert_eq!(capped[0].status, git_engine::StagedPathStatus::RequiresAttention, "{result:?}");
+    assert!(result.unrecovered_staged_paths.contains(&marker), "{result:?}");
+    assert!(result.recovered_staged_paths.is_empty(), "{result:?}");
+}
+
+#[cfg(unix)]
+fn assert_prune_reports_depth_capped_entry_and_carries_on(
+    fixture: &Fixture,
+    removal: &RecordedRemoval,
+    deepest: &Path,
+    stale_checkout: &str,
+) {
+    let first = git_engine::prune_worktrees(repo_path(fixture))
+        .expect("a depth-capped staged checkout must not fail the whole prune");
+    assert!(first.pruned_registrations.len() >= EXPECTED_PRUNED_WORKTREE_COUNT, "{first:?}");
+    assert!(
+        first.pruned_registrations.iter().any(|pruned| pruned.path == stale_checkout),
+        "{first:?}"
+    );
+    assert_depth_capped_entry_needs_attention(&first, removal);
+    assert!(deepest.is_dir());
+    assert!(removal.marker.is_file());
+
+    let second = git_engine::prune_worktrees(repo_path(fixture))
+        .expect("a second prune must behave the same");
+    assert_depth_capped_entry_needs_attention(&second, removal);
+    assert!(deepest.is_dir());
+    assert!(removal.marker.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_worktree_refuses_a_staged_tree_at_the_depth_cap_naming_the_depth() {
+    let fixture = build_fixture("remove-depth-cap");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = PathBuf::from(&added.worktree.path);
+    let deepest = create_depth_capped_tree(&checkout);
+
+    let Err(error) = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+    else {
+        panic!("a tree at the depth cap must be refused");
+    };
+
+    let Error::WorktreeStagedDeletionFailed { staging_path, detail, cause } = &error else {
+        panic!("expected a staged deletion refusal, got {error:?}");
+    };
+    assert_eq!(*cause, shared_errors::StagedDeletionCause::StagedTreeDepth);
+    assert!(detail.contains(STAGED_TREE_DEPTH_DETAIL_TEXT), "{detail}");
+    assert!(!detail.contains(MERGE_CLEANUP_WORDING), "{detail}");
+    assert!(staging_path.starts_with(checkout.parent().expect("checkout parent")), "{error:?}");
+    let relative = deepest.strip_prefix(&checkout).expect("tree below checkout");
+    assert!(staging_path.join(relative).is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_reports_a_recorded_staged_checkout_at_the_depth_cap_and_carries_on() {
+    let fixture = build_fixture("recorded-removal-depth-cap");
+    let removal = recorded_removal(&fixture);
+    let staged = removal.staging.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::rename(&removal.checkout, &staged).expect("checkout must be staged");
+    let deepest = create_depth_capped_tree(&staged);
+    let stale_checkout = add_stale_registration(&fixture);
+
+    assert_prune_reports_depth_capped_entry_and_carries_on(
+        &fixture,
+        &removal,
+        &deepest,
+        &stale_checkout,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_reports_a_provenance_staged_checkout_at_the_depth_cap_and_carries_on() {
+    let fixture = build_fixture("provenance-removal-depth-cap");
+    let outside = tempfile::tempdir().expect("outside parent must be created");
+    let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
+    let removal = recorded_removal_at(&fixture, checkout.to_str().unwrap());
+    let token = removal.staging.file_name().unwrap().to_str().unwrap();
+    std::fs::write(removal.staging.join(REMOVAL_PROVENANCE_FILE), token)
+        .expect("staging provenance must be written");
+    let provenance = serde_json::json!({
+        "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
+        "original_checkout": removal.checkout,
+        "admin": removal.admin,
+        "staging_directory": removal.staging,
+        "token": token,
+    });
+    std::fs::write(&removal.marker, serde_json::to_vec(&provenance).unwrap())
+        .expect("provenance marker must be written");
+    let staged = removal.staging.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::rename(&removal.checkout, &staged).expect("checkout must be staged");
+    std::fs::remove_dir_all(&removal.admin).expect("admin must be deleted");
+    let deepest = create_depth_capped_tree(&staged);
+    let stale_checkout = add_stale_registration(&fixture);
+
+    assert_prune_reports_depth_capped_entry_and_carries_on(
+        &fixture,
+        &removal,
+        &deepest,
+        &stale_checkout,
+    );
 }

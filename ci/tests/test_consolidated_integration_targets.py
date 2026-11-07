@@ -6,6 +6,7 @@ import importlib.util
 import glob
 import re
 import tempfile
+import tomllib
 import unittest
 
 
@@ -13,15 +14,15 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 164),
-    'crates/store': ('store', 122),
-    'src-tauri': ('ngg', 92),
-    'crates/providers': ('providers', 57),
+    'crates/store': ('store', 131),
+    'src-tauri': ('ngg', 93),
+    'crates/providers': ('providers', 58),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 97),
-    'crates/cli': ('cli', 90),
+    'crates/workspace-runtime': ('workspace-runtime', 107),
+    'crates/cli': ('cli', 92),
 }
-EXPECTED_MIGRATION_DIRECTORIES = 127
-LATEST_MIGRATION_VERSION = 128
+EXPECTED_MIGRATION_DIRECTORIES = 131
+LATEST_MIGRATION_VERSION = 132
 RESERVED_MIGRATION_VERSIONS = {90}
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
@@ -30,7 +31,7 @@ MIN_PATH_MODULES = 500
 MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 24
 AGENTS_INTEGRATION_MODULE_FILES = 19
-EXPECTED_AGENT_ROOT_FILES = 18
+EXPECTED_AGENT_ROOT_FILES = 19
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
@@ -89,13 +90,29 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
             account_pool = root / 'crates/agents/tests/account_pool.rs'
             account_pool.parent.mkdir(parents=True)
             account_pool.write_text('#[test]\nfn account() {}\n')
-            source = "EXPECTED_MODULES = {'crates/sample': ('sample', 1)}\nACCOUNT_POOL_TEST_COUNT = 1\n"
+            source = (
+                "EXPECTED_MODULES = {'crates/sample': ('sample', 1)}\n"
+                "ACCOUNT_POOL_TEST_COUNT = 1\n"
+                "EXPECTED_AGENT_ROOT_FILES = 1\n"
+            )
             with patch.object(repin, 'ROOT', root):
                 self.assertEqual(repin.ci_target_pins(source), source)
                 (tests / 'second.rs').write_text('#[test]\nfn second() {}\n')
                 updated = repin.ci_target_pins(source)
                 account_pool.write_text('#[test]\nfn account() {}\n#[test]\nfn another() {}\n')
                 updated_account_pool = repin.ci_target_pins(source)
+                standalone = account_pool.parent / 'standalone.rs'
+                standalone.write_text('#[test]\nfn standalone() {}\n')
+                updated_agent_roots = repin.ci_target_pins(updated_account_pool)
+                self.assertEqual(len(list(account_pool.parent.glob('*.rs'))), 2)
+                self.assertEqual(
+                    repin.assignment_value(updated_agent_roots, 'EXPECTED_AGENT_ROOT_FILES'), 2)
+                self.assertEqual(repin.ci_target_pins(updated_agent_roots), updated_agent_roots)
+                standalone.unlink()
+                self.assertEqual(repin.ci_target_pins(updated_agent_roots), updated_account_pool)
+                account_pool.unlink()
+                with self.assertRaisesRegex(ValueError, 'agents: empty module population'):
+                    repin.ci_target_pins(updated_account_pool)
             self.assertIn("'crates/sample': ('sample', 2)", updated)
             self.assertNotEqual(source, updated)
             self.assertIn('ACCOUNT_POOL_TEST_COUNT = 2', updated_account_pool)
@@ -165,6 +182,10 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 self.assertEqual(set(modules), sources)
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
+        manifest = tomllib.loads((ROOT / 'crates/agents/Cargo.toml').read_text())
+        self.assertTrue(manifest['package'].get('autotests', True))
+        self.assertIn(
+            {'name': 'agents_integration', 'path': 'tests/agents/main.rs'}, manifest['test'])
         main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
         modules = re.findall(r'(?m)^mod ([a-z_][a-z_0-9]*);$', main)
         self.assertGreater(len(modules), 0)

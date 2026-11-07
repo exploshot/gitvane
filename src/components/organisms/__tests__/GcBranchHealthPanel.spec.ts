@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import { BRANCH_HEALTH_COPY, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_BUSY_BLOCKERS, BRANCH_HEALTH_COPY, BRANCH_HEALTH_OCCUPIED_CODE, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -214,6 +214,63 @@ it('requires confirmation before bulk deletion through the hygiene mutation', as
     branchName: 'recent', observedTipOid: recentTip, observedVerdict: verdict,
   })
   expect(commands.removeBranchAndWorktree).toHaveBeenCalledTimes(2)
+})
+
+const OCCUPIED_MESSAGE = 'worktree /linked is occupied by an agent'
+const LEASE_BUSY_MESSAGE = 'repository lease is busy; holder: unknown'
+
+const skippedCases = [
+  { name: 'repository lease busy', error: { code: 'busy', message: LEASE_BUSY_MESSAGE,
+    refusal: { kind: 'busy', reason: 'repositoryLease' } },
+  blocker: BRANCH_HEALTH_BUSY_BLOCKERS.get('busy') },
+  { name: 'worktree locked by an agent', error: { code: 'worktree_locked_by_agent', message: 'locked' },
+    blocker: BRANCH_HEALTH_BUSY_BLOCKERS.get('worktree_locked_by_agent') },
+  { name: 'worktree occupied by an agent', error: { code: BRANCH_HEALTH_OCCUPIED_CODE, message: OCCUPIED_MESSAGE },
+    blocker: OCCUPIED_MESSAGE },
+] as const
+
+const failedCases = [
+  { name: 'owned remote data busy', error: { code: 'busy', message: 'owned remote data is busy',
+    refusal: { kind: 'busy', reason: 'ownedRemoteData' } } },
+  { name: 'history index retry', error: { code: 'busy', message: 'history index workers are busy' } },
+  { name: 'unrelated error', error: { code: 'validation', message: 'invalid branch' } },
+] as const
+
+async function removeSelectedWith(error: unknown): Promise<string[]> {
+  commands.removeBranchAndWorktree.mockImplementation(async (_path: string, _base: string, request: { branchName: string }) => (
+    request.branchName === 'old'
+      ? { status: 'error', error }
+      : { status: 'ok', data: { branchName: request.branchName } }))
+  const wrapper = mountPanel()
+  vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+  await flushPromises()
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('old')}"]`).setValue(true)
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('recent')}"]`).setValue(true)
+  expect(wrapper.get('[data-ui="branch-health.delete-selected"]').text()).toBe(BRANCH_HEALTH_COPY.deleteSelected(2))
+  await wrapper.get('[data-ui="branch-health.delete-selected"]').trigger('click')
+  await confirmDelete()
+  expect(wrapper.text()).not.toContain(BRANCH_HEALTH_COPY.skippedBusy('old', ''))
+  return commands.removeBranchAndWorktree.mock.calls.map(call => call[2].branchName)
+}
+
+it.each(skippedCases)('skips a candidate refused as $name naming its blocker and removes the idle one', async ({ error, blocker }) => {
+  expect(blocker).toBeDefined()
+  expect(skippedCases.length).toBe(new Set(skippedCases.map(item => item.name)).size)
+  const attempted = await removeSelectedWith(error)
+  expect(attempted).toEqual(['old', 'recent'])
+  const messages = useMessagesStore().items
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ severity: 'warning', text: BRANCH_HEALTH_COPY.skippedBusy('old', blocker ?? '') })
+  expect(messages.some(item => item.severity === 'error')).toBe(false)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+})
+
+it.each(failedCases)('records a candidate refused as $name as a failure and stops', async ({ error }) => {
+  expect(failedCases.length).toBe(new Set(failedCases.map(item => item.name)).size)
+  const attempted = await removeSelectedWith(error)
+  expect(attempted).toEqual(['old'])
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  expect(useMessagesStore().items.some(item => item.severity === 'warning')).toBe(false)
 })
 
 it('allows selecting a gone branch whose content landed without unique commits', async () => {

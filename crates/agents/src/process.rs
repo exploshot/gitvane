@@ -1,4 +1,4 @@
-use crate::microvm::task_protocol::FRAME_DRAIN;
+use crate::microvm::task_protocol::{FRAME_DRAIN, MAX_OUTPUT_BYTES};
 use crate::session_event_sequence::is_valid_next_session_event;
 use crate::worker::{
     OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerSpec, WorkerStartChecks,
@@ -58,6 +58,10 @@ pub const WORKER_PROCESS_DIRECTORY_OPERATION: &str = "worker_process_directory";
 const AGENT: &str = "worker-process";
 const MONITOR_NAME: &str = "gitvane-worker-process";
 const READ_CHUNK: usize = 4096;
+const MAX_UTF8_TAIL_BYTES: usize = 3;
+const CONTAINED_OUTPUT_STREAMS: usize = 2;
+const UTF8_REPLACEMENT: &str = "\u{fffd}";
+const MIN_UTF8_CHUNK_BYTES: usize = MAX_WORKER_OUTPUT_CHUNK_BYTES - MAX_UTF8_TAIL_BYTES;
 const READS_PER_POLL: usize = 64;
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const RETAIN_INTERVAL: Duration = Duration::from_millis(100);
@@ -80,6 +84,7 @@ const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
 const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
 const PROCESS_IDENTITY_JSON_MAX_BYTES: usize = 512;
+const EXECUTABLE_UUID_BYTES: usize = 16;
 #[cfg(target_os = "linux")]
 const PROCESS_START_FIELD_INDEX: usize = 19;
 #[cfg(target_os = "macos")]
@@ -90,6 +95,27 @@ pub(crate) struct ProcessIdentity {
     pub(crate) pid: u32,
     pub(crate) start_time: u64,
     pub(crate) boot_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) executable: Option<ExecutableIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum ExecutableIdentity {
+    MachO { uuid: [u8; EXECUTABLE_UUID_BYTES] },
+    File { device: u64, inode: u64 },
+}
+
+impl ExecutableIdentity {
+    pub(crate) fn validate(&self) -> WorkerResult<()> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::MachO { uuid } if *uuid != [0; EXECUTABLE_UUID_BYTES] => Ok(()),
+            #[cfg(target_os = "linux")]
+            Self::File { inode, .. } if *inode != 0 => Ok(()),
+            _ => Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED)),
+        }
+    }
 }
 
 pub(crate) type ProcessIdentityRecorder =
@@ -204,11 +230,65 @@ pub(crate) fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
     let start_time = process_start_time(pid)?
         .filter(|start| *start > 0)
         .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
-    Ok(ProcessIdentity { pid, start_time, boot_id })
+    Ok(ProcessIdentity { pid, start_time, boot_id, executable: None })
+}
+
+pub(crate) fn process_executable_identity(pid: u32) -> WorkerResult<Option<ExecutableIdentity>> {
+    #[cfg(target_os = "linux")]
+    {
+        match std::fs::metadata(format!("/proc/{pid}/exe")) {
+            Ok(metadata) => {
+                Ok(Some(ExecutableIdentity::File { device: metadata.dev(), inode: metadata.ino() }))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                if process_start_time(pid)?.is_none() {
+                    return Ok(None);
+                }
+                Err(fault(WORKER_PROCESS_WAIT_OPERATION, error))
+            }
+            Err(error) => Err(fault(WORKER_PROCESS_WAIT_OPERATION, error)),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let raw_pid =
+            i32::try_from(pid).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let mut info = unsafe { std::mem::zeroed::<libc::rusage_info_v0>() };
+        let result = unsafe {
+            libc::proc_pid_rusage(
+                raw_pid,
+                libc::RUSAGE_INFO_V0,
+                (&mut info as *mut libc::rusage_info_v0).cast(),
+            )
+        };
+        if result != 0 {
+            let error = std::io::Error::last_os_error();
+            if process_start_time(pid)?.is_none() {
+                return Ok(None);
+            }
+            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, error));
+        }
+        if info.ri_uuid == [0; EXECUTABLE_UUID_BYTES] {
+            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        }
+        Ok(Some(ExecutableIdentity::MachO { uuid: info.ri_uuid }))
+    }
+}
+
+pub(crate) fn process_identity_with_executable(pid: u32) -> WorkerResult<ProcessIdentity> {
+    let mut identity = process_identity(pid)?;
+    identity.executable = Some(
+        process_executable_identity(pid)?
+            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?,
+    );
+    if process_start_time(pid)? != Some(identity.start_time) {
+        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+    }
+    Ok(identity)
 }
 
 pub fn current_process_identity_json() -> WorkerResult<String> {
-    serde_json::to_string(&process_identity(std::process::id())?)
+    serde_json::to_string(&process_identity_with_executable(std::process::id())?)
         .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
 }
 
@@ -221,13 +301,25 @@ pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
     if identity.pid == 0 || identity.start_time == 0 || identity.boot_id.is_empty() {
         return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
     }
-    Ok(process_boot_id()? == identity.boot_id
-        && process_start_time(identity.pid)? == Some(identity.start_time))
+    if let Some(executable) = &identity.executable {
+        executable.validate()?;
+    }
+    if process_boot_id()? != identity.boot_id
+        || process_start_time(identity.pid)? != Some(identity.start_time)
+    {
+        return Ok(false);
+    }
+    if let Some(executable) = identity.executable
+        && process_executable_identity(identity.pid)? != Some(executable)
+    {
+        return Ok(false);
+    }
+    Ok(process_start_time(identity.pid)? == Some(identity.start_time))
 }
 
 #[cfg(feature = "test-support")]
 pub fn process_identity_json_for_test(pid: u32) -> WorkerResult<String> {
-    serde_json::to_string(&process_identity(pid)?)
+    serde_json::to_string(&process_identity_with_executable(pid)?)
         .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
 }
 
@@ -767,9 +859,17 @@ fn contained_events(
 ) -> WorkerResult<WorkerOutcome> {
     let started = Instant::now();
     let mut last_sequence = None;
-    let mut emitted_updates = 0;
-    let update_limit = task.limits().output_updates - 1;
-    loop {
+    let mut output = ContainedOutput {
+        runtime,
+        sender,
+        deadline: task.limits().drain_deadline,
+        emitted_updates: 0,
+        update_limit: task.limits().output_updates - 1,
+        received_bytes: 0,
+        stdout: ContainedText::default(),
+        stderr: ContainedText::default(),
+    };
+    let result = (|| loop {
         context.checkpoint()?;
         if started.elapsed() >= task.limits().max_runtime.saturating_add(FRAME_DRAIN) {
             return Err(WorkerError::Operation(Error::MicroVmRefused {
@@ -791,85 +891,152 @@ fn contained_events(
         last_sequence = Some(event.sequence());
         match event {
             SessionEvent::Stdout { bytes, .. } => {
-                contained_output(
-                    runtime,
-                    sender,
-                    WorkerStream::Stdout,
-                    bytes.as_slice(),
-                    task.limits().drain_deadline,
-                    &mut emitted_updates,
-                    update_limit,
-                )?;
+                output.push(WorkerStream::Stdout, bytes.as_slice())?;
             }
             SessionEvent::Stderr { bytes, .. } => {
-                contained_output(
-                    runtime,
-                    sender,
-                    WorkerStream::Stderr,
-                    bytes.as_slice(),
-                    task.limits().drain_deadline,
-                    &mut emitted_updates,
-                    update_limit,
-                )?;
+                output.push(WorkerStream::Stderr, bytes.as_slice())?;
             }
             SessionEvent::OutputTruncated { dropped_bytes, .. } => {
                 let dropped_bytes =
                     WorkerDroppedBytes::new(dropped_bytes).map_err(|_| protocol_refusal())?;
-                send_contained_update(
-                    runtime,
-                    sender,
-                    WorkerOutputUpdate::Truncated { dropped_bytes },
-                    task.limits().drain_deadline,
-                    &mut emitted_updates,
-                    update_limit,
-                )?;
+                output.finish()?;
+                output.send(WorkerOutputUpdate::Truncated { dropped_bytes })?;
             }
             SessionEvent::OutputFrameLimitExceeded { .. } => {
-                send_contained_update(
-                    runtime,
-                    sender,
-                    WorkerOutputUpdate::FrameLimitExceeded {},
-                    task.limits().drain_deadline,
-                    &mut emitted_updates,
-                    update_limit,
-                )?;
+                output.finish()?;
+                output.send(WorkerOutputUpdate::FrameLimitExceeded {})?;
             }
             SessionEvent::Exited { outcome, .. } => return contained_outcome(outcome),
             SessionEvent::EgressDenied { .. } => {}
             SessionEvent::EgressAllowed { .. } => {}
         }
+    })();
+    let finished = output.finish();
+    let outcome = result?;
+    finished?;
+    Ok(outcome)
+}
+
+#[derive(Default)]
+struct ContainedText {
+    tail: [u8; MAX_UTF8_TAIL_BYTES],
+    tail_len: usize,
+    text: String,
+}
+
+impl ContainedText {
+    fn decode(&mut self, bytes: &[u8]) -> WorkerResult<String> {
+        let mut pending = Vec::with_capacity(self.tail_len + bytes.len());
+        pending.extend_from_slice(&self.tail[..self.tail_len]);
+        pending.extend_from_slice(bytes);
+        let complete = complete_len(&pending);
+        let tail = &pending[complete..];
+        if tail.len() > MAX_UTF8_TAIL_BYTES {
+            return Err(protocol_refusal());
+        }
+        self.tail_len = tail.len();
+        self.tail[..self.tail_len].copy_from_slice(tail);
+        Ok(String::from_utf8_lossy(&pending[..complete]).into_owned())
     }
 }
 
-fn contained_output(
-    runtime: &tokio::runtime::Handle,
-    sender: &Sender<WorkerOutputUpdate>,
-    stream: WorkerStream,
-    bytes: &[u8],
+struct ContainedOutput<'a> {
+    runtime: &'a tokio::runtime::Handle,
+    sender: &'a Sender<WorkerOutputUpdate>,
     deadline: Duration,
-    emitted_updates: &mut usize,
+    emitted_updates: usize,
     update_limit: usize,
-) -> WorkerResult<()> {
-    let output = String::from_utf8_lossy(bytes);
-    let mut text = output.as_ref();
-    while !text.is_empty() {
-        let mut end = text.len().min(MAX_WORKER_OUTPUT_CHUNK_BYTES);
-        while !text.is_char_boundary(end) {
-            end -= 1;
+    received_bytes: usize,
+    stdout: ContainedText,
+    stderr: ContainedText,
+}
+
+impl ContainedOutput<'_> {
+    fn stream(&mut self, stream: WorkerStream) -> &mut ContainedText {
+        match stream {
+            WorkerStream::Stdout => &mut self.stdout,
+            WorkerStream::Stderr => &mut self.stderr,
         }
-        let chunk =
-            WorkerOutputText::try_from(text[..end].to_owned()).map_err(|_| protocol_refusal())?;
-        send_contained_update(
-            runtime,
-            sender,
-            WorkerOutputUpdate::Chunk { stream, text: chunk },
-            deadline,
-            emitted_updates,
-            update_limit,
-        )?;
-        text = &text[end..];
     }
-    Ok(())
+
+    fn push(&mut self, stream: WorkerStream, bytes: &[u8]) -> WorkerResult<()> {
+        self.received_bytes =
+            self.received_bytes.checked_add(bytes.len()).ok_or_else(protocol_refusal)?;
+        if self.received_bytes > MAX_OUTPUT_BYTES {
+            return Err(protocol_refusal());
+        }
+        let text = self.stream(stream).decode(bytes)?;
+        self.append(stream, &text)?;
+        let unsent = MAX_OUTPUT_BYTES - self.received_bytes
+            + self.stdout.text.len()
+            + self.stderr.text.len()
+            + self.stdout.tail_len
+            + self.stderr.tail_len
+            + CONTAINED_OUTPUT_STREAMS * (UTF8_REPLACEMENT.len() - 1)
+            - self.stream(stream).text.len();
+        let reserved =
+            unsent / MIN_UTF8_CHUNK_BYTES + CONTAINED_OUTPUT_STREAMS + RESERVED_OUTPUT_UPDATES - 1;
+        if self
+            .update_limit
+            .checked_sub(self.emitted_updates + 1)
+            .is_some_and(|spare| spare >= reserved)
+        {
+            self.flush(stream)?;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, stream: WorkerStream, mut text: &str) -> WorkerResult<()> {
+        while !text.is_empty() {
+            let buffered = &mut self.stream(stream).text;
+            let mut end = text.len().min(MAX_WORKER_OUTPUT_CHUNK_BYTES - buffered.len());
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            buffered.push_str(&text[..end]);
+            text = &text[end..];
+            if buffered.len() == MAX_WORKER_OUTPUT_CHUNK_BYTES || !text.is_empty() {
+                self.flush(stream)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self, stream: WorkerStream) -> WorkerResult<()> {
+        let text = &mut self.stream(stream).text;
+        if text.is_empty() {
+            return Ok(());
+        }
+        let text =
+            WorkerOutputText::try_from(std::mem::take(text)).map_err(|_| protocol_refusal())?;
+        self.send(WorkerOutputUpdate::Chunk { stream, text })
+    }
+
+    fn flush_streams(&mut self) -> WorkerResult<()> {
+        self.flush(WorkerStream::Stdout)?;
+        self.flush(WorkerStream::Stderr)
+    }
+
+    fn finish(&mut self) -> WorkerResult<()> {
+        for stream in [WorkerStream::Stdout, WorkerStream::Stderr] {
+            if self.stream(stream).tail_len != 0 {
+                self.stream(stream).tail_len = 0;
+                self.append(stream, UTF8_REPLACEMENT)?;
+            }
+        }
+        self.flush_streams()
+    }
+
+    fn send(&mut self, update: WorkerOutputUpdate) -> WorkerResult<()> {
+        send_contained_update(
+            self.runtime,
+            self.sender,
+            update,
+            self.deadline,
+            &mut self.emitted_updates,
+            self.update_limit,
+        )
+    }
 }
 
 fn send_contained_update(
@@ -922,6 +1089,7 @@ pub struct WorkerProcessProfile {
     environment: Vec<(OsString, OsString)>,
     working_directory: Option<Arc<File>>,
     os_sandbox_worktree: Option<PathBuf>,
+    os_sandbox_denied_paths: Vec<PathBuf>,
 }
 impl WorkerProcessProfile {
     pub fn executable(&self) -> &Path {
@@ -960,6 +1128,7 @@ impl WorkerProcessProfile {
             environment,
             working_directory: None,
             os_sandbox_worktree: None,
+            os_sandbox_denied_paths: Vec::new(),
         })
     }
 
@@ -968,8 +1137,9 @@ impl WorkerProcessProfile {
         self
     }
 
-    pub fn with_os_sandbox(mut self, worktree: PathBuf) -> Self {
+    pub fn with_os_sandbox(mut self, worktree: PathBuf, denied_paths: Vec<PathBuf>) -> Self {
         self.os_sandbox_worktree = Some(worktree);
+        self.os_sandbox_denied_paths = denied_paths;
         self
     }
 }
@@ -1681,8 +1851,13 @@ fn spawn(
         {
             return Err(WorkerError::Operation(crate::os_sandbox::unavailable()));
         }
-        crate::os_sandbox::command(worktree, &profile.executable, &profile.arguments)
-            .map_err(WorkerError::Operation)?
+        crate::os_sandbox::command(
+            worktree,
+            &profile.executable,
+            &profile.arguments,
+            &profile.os_sandbox_denied_paths,
+        )
+        .map_err(WorkerError::Operation)?
     } else {
         let mut command = Command::new(&profile.executable);
         command.args(&profile.arguments);

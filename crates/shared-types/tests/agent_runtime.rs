@@ -607,6 +607,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::AccountCredentialUnavailable,
         AgentRunError::SubscriptionRefreshFailed,
         AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
+        AgentRunError::PoolBindingCapExceeded { run_id: RUN_HEX.into(), bindings: LIMIT_ATTEMPTS },
         AgentRunError::IsolationUnavailable { required: "microVm".into(), micro_vm_refusal: None },
         AgentRunError::FilteredWorktreeUnavailable { driver: "filter".into(), path_count: 1 },
         AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
@@ -670,6 +671,18 @@ fn source_unavailable_failure_round_trips_as_typed_state() {
     assert_eq!(encoded["failure"], json!("sourceUnavailable"));
     let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded failed run");
     assert_eq!(decoded.failure, Some(RunFailure::SourceUnavailable));
+}
+
+#[test]
+fn parent_flow_ended_failure_round_trips_as_typed_state() {
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::ParentFlowEnded);
+    failed.disposition = WorktreeDisposition::RetainedUnknown;
+    let encoded = serde_json::to_value(&failed).expect("typed orphaned run");
+    assert_eq!(encoded["failure"], json!("parentFlowEnded"));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded orphaned run");
+    assert_eq!(decoded, failed);
 }
 
 #[test]
@@ -815,6 +828,13 @@ fn pool_refusals_match_their_error_codes() {
     let cases = [
         (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),
         (shared_errors::AgentRunError::PoolNoAccounts, IpcAgentRunRefusal::PoolNoAccounts),
+        (
+            shared_errors::AgentRunError::PoolBindingCapExceeded {
+                run_id: RUN_HEX.into(),
+                bindings: LIMIT_ATTEMPTS,
+            },
+            IpcAgentRunRefusal::PoolBindingCapExceeded,
+        ),
         (
             shared_errors::AgentRunError::AccountCredentialUnavailable,
             IpcAgentRunRefusal::AccountCredentialUnavailable,

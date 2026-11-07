@@ -25,7 +25,7 @@ const EXPECTED_SIZE_TEST_STEPS: usize = 6;
 const OVERSIZED_REBASE_STDERR_BYTES: usize = 131072;
 const HOOKS_CONFIG_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
 const OVERSIZED_HOOKS_PATH_BYTES: usize = HOOKS_CONFIG_OUTPUT_LIMIT_BYTES + 1;
-const REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
+const REBASE_REFLOG: &str = "rebase (finish): apply sequencer result";
 
 struct Fixture {
     directory: TempDir,

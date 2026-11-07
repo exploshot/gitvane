@@ -1,6 +1,6 @@
 use crate::daemon_probe::DAEMON_PROBE_PRODUCT;
 use crate::remote_protocol::REMOTE_PROTOCOL_VERSION;
-use shared_errors::DaemonArtifactError;
+use shared_errors::{DaemonArtifactError, DaemonArtifactProtocolMismatch};
 
 pub const DAEMON_ARTIFACT_FILENAME: &str = "gitvane-daemon";
 pub const DAEMON_ARTIFACT_SCHEMA_VERSION: u16 = 1;
@@ -117,7 +117,10 @@ pub fn decode_daemon_artifact_manifest(
         return Err(DaemonArtifactError::UnexpectedProduct);
     }
     if manifest.protocol_version != REMOTE_PROTOCOL_VERSION {
-        return Err(DaemonArtifactError::UnsupportedProtocol);
+        return Err(DaemonArtifactError::UnsupportedProtocol(DaemonArtifactProtocolMismatch {
+            found: manifest.protocol_version,
+            expected: REMOTE_PROTOCOL_VERSION,
+        }));
     }
     if !valid_version(&manifest.binary_version) {
         return Err(DaemonArtifactError::InvalidManifest);

@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result, StackRejection};
 
-use crate::sql::error::{SqlTransactionError, unwrap_transaction};
+use crate::sql::error::{SqlTransactionError, immediate_transaction, unwrap_transaction};
 use crate::sql::repositories::stack::StackRepository;
 use crate::sql::repositories::stack_operation::StackOperationRepository;
 use crate::sql::stack_records::{
@@ -28,6 +28,7 @@ const COMPLETED_STACK_IMPORT_MISMATCH: &str =
 const COMPLETED_STACK_OPERATION_MISMATCH: &str =
     "the completed stack is not the restacked stack of the completing operation";
 
+#[derive(Debug)]
 pub struct StackRestackCompletion {
     pub operation_id: RecordId,
     pub repository_identity: String,
@@ -96,7 +97,7 @@ pub fn complete_stack_restack(
     unwrap_transaction(
         COMPLETE_STACK_RESTACK,
         STACK_OPERATION_TABLE,
-        connection.immediate_transaction::<StackOperationRecord, SqlTransactionError, _>(|conn| {
+        immediate_transaction::<StackOperationRecord, SqlTransactionError, _>(connection, |conn| {
             let completed = StackOperationRepository::transition_state(
                 conn,
                 &completion.operation_id,

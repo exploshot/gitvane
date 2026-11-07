@@ -5,7 +5,7 @@ use shared_types::{ConflictAgentBundle, ConflictAgentProposal};
 
 use crate::sql::error::{sql_err, sql_failure};
 use crate::sql::schema::conflict_agent_drafts;
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const TABLE: &str = "conflict_agent_drafts";
 const RECORD: &str = "record_conflict_agent_run";
@@ -57,20 +57,29 @@ pub async fn record_conflict_agent_run(
     let operation_id = bundle.node().operation_id.as_str().to_owned();
     let branch_name = bundle.node().branch_name.clone();
     store
-        .call(move |connection| {
-            diesel::insert_into(conflict_agent_drafts::table)
-                .values((
-                    conflict_agent_drafts::run_id.eq(run_id.to_hex()),
-                    conflict_agent_drafts::repository_identity.eq(repository_identity),
-                    conflict_agent_drafts::operation_id.eq(operation_id),
-                    conflict_agent_drafts::branch_name.eq(branch_name),
-                    conflict_agent_drafts::bundle_json.eq(bundle_json),
-                    conflict_agent_drafts::state.eq(PENDING),
-                ))
-                .execute(connection)
-                .map_err(sql_err(RECORD, TABLE))?;
-            Ok(())
-        })
+        .write(
+            payload_bytes_of(&(
+                &branch_name,
+                &bundle_json,
+                &operation_id,
+                &repository_identity,
+                &run_id,
+            ))?,
+            move |connection| {
+                diesel::insert_into(conflict_agent_drafts::table)
+                    .values((
+                        conflict_agent_drafts::run_id.eq(run_id.to_hex()),
+                        conflict_agent_drafts::repository_identity.eq(repository_identity),
+                        conflict_agent_drafts::operation_id.eq(operation_id),
+                        conflict_agent_drafts::branch_name.eq(branch_name),
+                        conflict_agent_drafts::bundle_json.eq(bundle_json),
+                        conflict_agent_drafts::state.eq(PENDING),
+                    ))
+                    .execute(connection)
+                    .map_err(sql_err(RECORD, TABLE))?;
+                Ok(())
+            },
+        )
         .await
 }
 
@@ -84,32 +93,40 @@ pub async fn save_conflict_agent_draft(
     let bundle_json = serde_json::to_string(&bundle).map_err(|_| invalid(SAVE))?;
     let proposal_json = serde_json::to_string(&proposal).map_err(|_| invalid(SAVE))?;
     store
-        .call(move |connection| {
-            let row: DraftRow = conflict_agent_drafts::table
-                .filter(conflict_agent_drafts::run_id.eq(run_id.to_hex()))
-                .filter(conflict_agent_drafts::repository_identity.eq(repository_identity))
-                .filter(conflict_agent_drafts::state.eq(PENDING))
-                .select(DraftRow::as_select())
-                .first(connection)
-                .optional()
-                .map_err(sql_err(SAVE, TABLE))?
-                .ok_or(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })?;
-            if row.bundle_json != bundle_json
-                || row.proposal_json.as_deref().is_some_and(|saved| saved != proposal_json.as_str())
-            {
-                return Err(invalid(SAVE));
-            }
-            diesel::update(
-                conflict_agent_drafts::table
+        .write(
+            payload_bytes_of(&(&bundle_json, &proposal_json, &repository_identity, &run_id))?,
+            move |connection| {
+                let row: DraftRow = conflict_agent_drafts::table
                     .filter(conflict_agent_drafts::run_id.eq(run_id.to_hex()))
+                    .filter(conflict_agent_drafts::repository_identity.eq(repository_identity))
                     .filter(conflict_agent_drafts::state.eq(PENDING))
-                    .filter(conflict_agent_drafts::proposal_json.is_null()),
-            )
-            .set(conflict_agent_drafts::proposal_json.eq(proposal_json))
-            .execute(connection)
-            .map_err(sql_err(SAVE, TABLE))?;
-            Ok(())
-        })
+                    .select(DraftRow::as_select())
+                    .first(connection)
+                    .optional()
+                    .map_err(sql_err(SAVE, TABLE))?
+                    .ok_or(Error::ConflictAgentRefused {
+                        reason: ConflictAgentRefusal::Unavailable,
+                    })?;
+                if row.bundle_json != bundle_json
+                    || row
+                        .proposal_json
+                        .as_deref()
+                        .is_some_and(|saved| saved != proposal_json.as_str())
+                {
+                    return Err(invalid(SAVE));
+                }
+                diesel::update(
+                    conflict_agent_drafts::table
+                        .filter(conflict_agent_drafts::run_id.eq(run_id.to_hex()))
+                        .filter(conflict_agent_drafts::state.eq(PENDING))
+                        .filter(conflict_agent_drafts::proposal_json.is_null()),
+                )
+                .set(conflict_agent_drafts::proposal_json.eq(proposal_json))
+                .execute(connection)
+                .map_err(sql_err(SAVE, TABLE))?;
+                Ok(())
+            },
+        )
         .await
 }
 
@@ -118,7 +135,7 @@ pub async fn get_conflict_agent_draft(
     run_id: AgentRunId,
 ) -> Result<Option<StoredConflictAgentDraft>> {
     store
-        .call(move |connection| {
+        .read(move |connection| {
             conflict_agent_drafts::table
                 .filter(conflict_agent_drafts::run_id.eq(run_id.to_hex()))
                 .filter(conflict_agent_drafts::state.eq(PENDING))
@@ -139,7 +156,7 @@ pub async fn latest_conflict_agent_draft(
     branch_name: String,
 ) -> Result<Option<StoredConflictAgentDraft>> {
     store
-        .call(move |connection| {
+        .read(move |connection| {
             // see NGG-1951
             conflict_agent_drafts::table
                 .filter(conflict_agent_drafts::repository_identity.eq(repository_identity))
@@ -163,7 +180,7 @@ pub async fn settle_conflict_agent_draft(
     accepted: bool,
 ) -> Result<bool> {
     store
-        .call(move |connection| {
+        .write(payload_bytes_of(&(&accepted, &run_id))?, move |connection| {
             let state = if accepted { ACCEPTED } else { DISCARDED };
             diesel::update(
                 conflict_agent_drafts::table

@@ -1,0 +1,187 @@
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, MultiplanRejection, Result};
+use shared_types::multiplan::{
+    Multiplan, MultiplanAnalysis, MultiplanBuildWindow, MultiplanPr, MultiplanRankedPr,
+    MultiplanReadMark, MultiplanSnapshot,
+};
+use store::SqlStore;
+
+use crate::multiplan::load_and_analyse_multiplan;
+use crate::multiplan_imports::current_analysis;
+use crate::multiplan_questions::LOCAL_DECISION_ACTOR;
+
+pub const NEXT_LIMIT: usize = 5;
+const ID_RANDOM_BYTES: usize = 16;
+const INITIAL_REVISION: i64 = 1;
+
+fn refused(reason: MultiplanRejection) -> Error {
+    Error::Multiplan { reason }
+}
+
+pub fn create(store: &SqlStore, title: String, now_ms: i64) -> Result<MultiplanAnalysis> {
+    let snapshot = new_snapshot(title, now_ms)?;
+    save_new(store, snapshot)
+}
+
+pub(crate) fn new_snapshot(title: String, now_ms: i64) -> Result<MultiplanSnapshot> {
+    if now_ms < 0 {
+        return Err(refused(MultiplanRejection::InvalidClock));
+    }
+    let mut random = [0_u8; ID_RANDOM_BYTES];
+    getrandom::fill(&mut random).map_err(|_| refused(MultiplanRejection::RandomUnavailable))?;
+    let mut snapshot = MultiplanSnapshot {
+        multiplan: Multiplan {
+            id: format!("multiplan-{:x}", Sha256::digest(random)),
+            title,
+            revision: INITIAL_REVISION,
+            content_hash: String::new(),
+            repository_ids: Vec::new(),
+            agent_questions_enabled: false,
+            created_at_ms: now_ms,
+            updated_at_ms: now_ms,
+        },
+        groups: Vec::new(),
+        prs: Vec::new(),
+        dependencies: Vec::new(),
+        questions: Vec::new(),
+        decisions: Vec::new(),
+        approvals: Vec::new(),
+        read_marks: Vec::new(),
+        build_window: None,
+    };
+    store::refresh_multiplan_content_hashes(&mut snapshot)?;
+    Ok(snapshot)
+}
+
+pub(crate) fn save_new(
+    store: &SqlStore,
+    mut snapshot: MultiplanSnapshot,
+) -> Result<MultiplanAnalysis> {
+    store::refresh_multiplan_content_hashes(&mut snapshot)?;
+    let analysis = crate::multiplan::analyse_multiplan(&snapshot, None)?;
+    if analysis.graph.blocking_cycle.is_some() {
+        return Err(refused(MultiplanRejection::DependencyCycle));
+    }
+    store::save_multiplan_at_revision(store, snapshot, None)?;
+    Ok(analysis)
+}
+
+pub async fn list(store: &SqlStore, repository_id: Option<&str>) -> Result<Vec<Multiplan>> {
+    let mut multiplans = Vec::new();
+    for saved in store::list_multiplans(store)? {
+        let multiplan = current_analysis(store, &saved.id, None).await?.snapshot.multiplan;
+        if repository_id.is_none_or(|id| multiplan.repository_ids.iter().any(|repo| repo == id)) {
+            multiplans.push(multiplan);
+        }
+    }
+    Ok(multiplans)
+}
+
+pub async fn next(
+    store: &SqlStore,
+    multiplan_id: &str,
+    current_pr_id: Option<&str>,
+    limit: usize,
+) -> Result<Vec<MultiplanRankedPr>> {
+    if limit == 0 || limit > NEXT_LIMIT {
+        return Err(refused(MultiplanRejection::InvalidState));
+    }
+    let mut analysis = current_analysis(store, multiplan_id, current_pr_id).await?;
+    analysis.next.truncate(limit);
+    Ok(analysis.next)
+}
+
+fn stale(snapshot: &MultiplanSnapshot, expected_revision: i64) -> Error {
+    Error::MultiplanRevisionStale {
+        multiplan_id: snapshot.multiplan.id.clone(),
+        expected_revision: Some(expected_revision),
+        actual_revision: Some(snapshot.multiplan.revision),
+    }
+}
+
+pub(crate) async fn checked_analysis(
+    store: &SqlStore,
+    multiplan_id: &str,
+    expected_revision: i64,
+) -> Result<MultiplanAnalysis> {
+    let analysis = current_analysis(store, multiplan_id, None).await?;
+    if analysis.snapshot.multiplan.revision != expected_revision {
+        return Err(stale(&analysis.snapshot, expected_revision));
+    }
+    Ok(analysis)
+}
+
+fn checked_pr<'a>(
+    snapshot: &'a MultiplanSnapshot,
+    pr_id: &str,
+    expected_revision: i64,
+    expected_content_hash: &str,
+) -> Result<&'a MultiplanPr> {
+    let pr = snapshot
+        .prs
+        .iter()
+        .find(|pr| pr.id == pr_id)
+        .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+    if pr.content_hash != expected_content_hash {
+        return Err(stale(snapshot, expected_revision));
+    }
+    Ok(pr)
+}
+
+pub(crate) fn commit(
+    store: &SqlStore,
+    mut snapshot: MultiplanSnapshot,
+    expected_revision: i64,
+    now_ms: i64,
+) -> Result<MultiplanAnalysis> {
+    if now_ms < 0 {
+        return Err(refused(MultiplanRejection::InvalidClock));
+    }
+    snapshot.multiplan.revision =
+        expected_revision.checked_add(1).ok_or_else(|| stale(&snapshot, expected_revision))?;
+    snapshot.multiplan.updated_at_ms = now_ms.max(snapshot.multiplan.updated_at_ms);
+    store::refresh_multiplan_content_hashes(&mut snapshot)?;
+    let analysis = crate::multiplan::analyse_multiplan(&snapshot, None)?;
+    store::save_multiplan_at_revision(store, snapshot, expected_revision)?;
+    Ok(analysis)
+}
+
+pub async fn mark_read(
+    store: &SqlStore,
+    multiplan_id: &str,
+    pr_id: &str,
+    expected_revision: i64,
+    expected_content_hash: &str,
+    now_ms: i64,
+) -> Result<MultiplanAnalysis> {
+    let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
+    checked_pr(&snapshot, pr_id, expected_revision, expected_content_hash)?;
+    snapshot.read_marks.retain(|mark| mark.pr_id != pr_id || mark.read_by != LOCAL_DECISION_ACTOR);
+    snapshot.read_marks.push(MultiplanReadMark {
+        pr_id: pr_id.to_owned(),
+        read_content_hash: expected_content_hash.to_owned(),
+        read_by: LOCAL_DECISION_ACTOR.to_owned(),
+        read_at_ms: now_ms,
+    });
+    commit(store, snapshot, expected_revision, now_ms)
+}
+
+pub fn window_get(store: &SqlStore, multiplan_id: &str) -> Result<Option<MultiplanBuildWindow>> {
+    Ok(load_and_analyse_multiplan(store, multiplan_id, None)?.snapshot.build_window)
+}
+
+pub async fn window_set(
+    store: &SqlStore,
+    multiplan_id: &str,
+    window: MultiplanBuildWindow,
+    expected_revision: i64,
+    now_ms: i64,
+) -> Result<MultiplanAnalysis> {
+    if window.multiplan_id != multiplan_id {
+        return Err(refused(MultiplanRejection::InvalidState));
+    }
+    store::validate_multiplan_build_window(&window)?;
+    let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
+    snapshot.build_window = Some(window);
+    commit(store, snapshot, expected_revision, now_ms)
+}

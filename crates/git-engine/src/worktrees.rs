@@ -14,14 +14,16 @@ use git2::{
 };
 #[cfg(unix)]
 use rustix::{fs::Access, io::Errno};
-use shared_errors::Error;
+use shared_errors::{Error, StagedDeletionCause};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
     OperationConsequence, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
     WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
 };
 
-pub use shared_types::{StagedPathOutcome, StagedPathStatus, WorktreePruneResult};
+pub use shared_types::{
+    StagedPathOutcome, StagedPathReason, StagedPathStatus, WorktreePruneResult,
+};
 
 use crate::{
     agent_worktrees::agent_checkout_path,
@@ -80,6 +82,8 @@ const NOT_LOCKED: &str = "worktree is not locked";
 const NO_MATCHING_WORKTREE: &str = "no worktree matches the requested path";
 const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
+#[cfg(unix)]
+const STAGED_TREE_DEPTH_REFUSAL: &str = "staged tree reaches the maximum depth";
 const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
@@ -648,6 +652,7 @@ pub fn add_detached_worktree(
     name: &str,
     worktree_path: &str,
     commit_oid: &str,
+    placement: WorktreePlacement,
     environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     let oid = validated_oid(commit_oid)?;
@@ -659,7 +664,7 @@ pub fn add_detached_worktree(
         worktree_path,
         oid,
         DetachedAddPolicy {
-            placement: AddPlacement::Public(WorktreePlacement::ContainedInRepository),
+            placement: AddPlacement::Public(placement),
             environment,
             post_checkout: PostCheckoutHook::Run,
             verify_run: None,
@@ -1855,6 +1860,7 @@ fn remove_worktree_internal(
             Error::WorktreeStagedDeletionFailed {
                 staging_path: staged_admin.clone(),
                 detail: format!("{}: {error}", staged_admin.display()),
+                cause: StagedDeletionCause::Other,
             }
         })?;
         remove_removal_record(&record_path, REMOVE_OPERATION)?;
@@ -1958,6 +1964,7 @@ fn remove_worktree_internal(
         return Err(Error::WorktreeStagedDeletionFailed {
             staging_path: staged,
             detail: INVALID_WORKTREE_GITLINK.to_owned(),
+            cause: StagedDeletionCause::Other,
         });
     }
     before_staged_deletion(&staged_admin);
@@ -1982,18 +1989,16 @@ fn remove_worktree_internal(
         Error::WorktreeStagedDeletionFailed {
             staging_path: staged_admin.clone(),
             detail: format!("{}: {error}", staged_admin.display()),
+            cause: StagedDeletionCause::Other,
         }
     })?;
-    remove_recorded_checkout(&record, &record_path).map_err(|error| {
-        Error::WorktreeStagedDeletionFailed {
-            staging_path: staged.clone(),
-            detail: format!("{}: {error}", staged.display()),
-        }
-    })?;
+    remove_recorded_checkout(&record, &record_path)
+        .map_err(|error| staged_deletion_failure(&staged, &error))?;
     if !remove_recorded_staging_directory(&record, &record_path)? {
         return Err(Error::WorktreeStagedDeletionFailed {
             staging_path: staging_dir,
             detail: INVALID_REMOVAL_STAGING_DIRECTORY.to_owned(),
+            cause: StagedDeletionCause::Other,
         });
     }
     remove_removal_record(&record_path, REMOVE_OPERATION)?;
@@ -2114,12 +2119,13 @@ fn remove_checkout_with_retry(
         match attempt() {
             Ok(()) => Ok(true),
             Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::DirectoryNotEmpty
-                        | std::io::ErrorKind::InvalidData
-                        | std::io::ErrorKind::NotFound
-                ) =>
+                if !crate::merge_cleanup::is_staged_tree_depth_error(&error)
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::DirectoryNotEmpty
+                            | std::io::ErrorKind::InvalidData
+                            | std::io::ErrorKind::NotFound
+                    ) =>
             {
                 Ok(false)
             }
@@ -2944,7 +2950,11 @@ fn prune_worktrees_inner(
         }
     }
 
-    let (mut recovered_staged_paths, mut unrecovered_staged_paths) = recover_staged_removals(
+    let StagedRemovalRecovery {
+        recovered: mut recovered_staged_paths,
+        unrecovered: mut unrecovered_staged_paths,
+        depth_capped,
+    } = recover_staged_removals(
         &common,
         &mut checkout_parents,
         &mut unproved_listing_parents,
@@ -3047,15 +3057,20 @@ fn prune_worktrees_inner(
     unrecovered_staged_paths.dedup();
     let mut staged_path_outcomes = recovered_staged_paths
         .iter()
-        .map(|path| StagedPathOutcome { path: path.clone(), status: StagedPathStatus::Completed })
-        .chain(
-            completed_legacy_roots
-                .into_iter()
-                .map(|path| StagedPathOutcome { path, status: StagedPathStatus::Completed }),
-        )
+        .map(|path| StagedPathOutcome {
+            path: path.clone(),
+            status: StagedPathStatus::Completed,
+            reason: None,
+        })
+        .chain(completed_legacy_roots.into_iter().map(|path| StagedPathOutcome {
+            path,
+            status: StagedPathStatus::Completed,
+            reason: None,
+        }))
         .chain(unrecovered_staged_paths.iter().map(|path| StagedPathOutcome {
             path: path.clone(),
             status: StagedPathStatus::RequiresAttention,
+            reason: depth_capped.contains(path).then_some(StagedPathReason::StagedTreeDepth),
         }))
         .collect::<Vec<_>>();
     staged_path_outcomes.sort_by(|left, right| left.path.cmp(&right.path));
@@ -3076,13 +3091,18 @@ fn recover_staged_removals(
     checkout_parents: &mut HashSet<PathBuf>,
     unproved_listing_parents: &mut HashSet<PathBuf>,
     before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
-) -> Result<(Vec<String>, Vec<String>), Error> {
+) -> Result<StagedRemovalRecovery, Error> {
     let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
         Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Ok((Vec::new(), vec![path_as_string(&recovery, PRUNE_OPERATION)?])),
+        Ok(_) => {
+            return Ok(StagedRemovalRecovery {
+                unrecovered: vec![path_as_string(&recovery, PRUNE_OPERATION)?],
+                ..StagedRemovalRecovery::default()
+            });
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(StagedRemovalRecovery::default());
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     }
@@ -3090,6 +3110,7 @@ fn recover_staged_removals(
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     let mut recovered = Vec::new();
     let mut unrecovered = Vec::new();
+    let mut depth_capped = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
         let name = entry.file_name();
@@ -3116,7 +3137,11 @@ fn recover_staged_removals(
                 unproved_listing_parents.insert(parent.to_path_buf());
                 before_recovery(&record.staging)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let result = recover_staged_removal(&record, &marker, before_recovery)?;
+                let result = record_staged_depth_refusal(
+                    recover_staged_removal(&record, &marker, before_recovery),
+                    &marker,
+                    &mut depth_capped,
+                )?;
                 #[cfg(unix)]
                 if result.is_none()
                     && let Some(quarantine) = &record.quarantine
@@ -3136,13 +3161,17 @@ fn recover_staged_removals(
                 recover_staged_admin(&record, &marker)?
             }
             RemovalRecordRead::Provenance(provenance) => {
-                let result = recover_provenance_removal(
-                    common,
+                let result = record_staged_depth_refusal(
+                    recover_provenance_removal(
+                        common,
+                        &marker,
+                        &provenance,
+                        checkout_parents,
+                        unproved_listing_parents,
+                        before_recovery,
+                    ),
                     &marker,
-                    &provenance,
-                    checkout_parents,
-                    unproved_listing_parents,
-                    before_recovery,
+                    &mut depth_capped,
                 )?;
                 #[cfg(unix)]
                 if result.is_none()
@@ -3169,7 +3198,14 @@ fn recover_staged_removals(
     }
     recovered.sort();
     unrecovered.sort();
-    Ok((recovered, unrecovered))
+    Ok(StagedRemovalRecovery { recovered, unrecovered, depth_capped })
+}
+
+#[derive(Default)]
+struct StagedRemovalRecovery {
+    recovered: Vec<String>,
+    unrecovered: Vec<String>,
+    depth_capped: Vec<String>,
 }
 
 fn read_removal_record(path: &Path) -> RemovalRecordRead {
@@ -3469,6 +3505,10 @@ fn recover_staged_removal(
         let removal = remove_recorded_checkout(record, marker);
         match removal {
             Ok(()) => {}
+            #[cfg(unix)]
+            Err(error) if crate::merge_cleanup::is_staged_tree_depth_error(&error) => {
+                return Err(staged_tree_io_error(&record.staging, &error));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
                 return Ok(None);
             }
@@ -3482,7 +3522,7 @@ fn recover_staged_removal(
             {
                 return Ok(None);
             }
-            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+            Err(error) => return Err(staged_tree_io_error(&record.staging, &error)),
         }
     }
     if staging == RemovalMatch::Present && !remove_recorded_staging_directory(record, marker)? {
@@ -3564,6 +3604,59 @@ fn staging_provenance_matches(staging: &Path, marker: &Path) -> Result<bool, Err
     }
 }
 
+#[cfg(unix)]
+fn staged_tree_depth_refusal(staging_path: &Path, error: &std::io::Error) -> Option<Error> {
+    let deep_path = crate::merge_cleanup::staged_tree_depth_path(error)?;
+    Some(Error::WorktreeStagedDeletionFailed {
+        staging_path: staging_path.to_path_buf(),
+        detail: format!(
+            "{STAGED_TREE_DEPTH_REFUSAL} of {} components at {}",
+            crate::staged_directory_removal::MAX_STAGED_TREE_DEPTH,
+            deep_path.display()
+        ),
+        cause: StagedDeletionCause::StagedTreeDepth,
+    })
+}
+
+fn staged_deletion_failure(staging_path: &Path, error: &std::io::Error) -> Error {
+    #[cfg(unix)]
+    if let Some(refusal) = staged_tree_depth_refusal(staging_path, error) {
+        return refusal;
+    }
+    Error::WorktreeStagedDeletionFailed {
+        staging_path: staging_path.to_path_buf(),
+        detail: format!("{}: {error}", staging_path.display()),
+        cause: StagedDeletionCause::Other,
+    }
+}
+
+fn staged_tree_io_error(staging_path: &Path, error: &std::io::Error) -> Error {
+    #[cfg(unix)]
+    if let Some(refusal) = staged_tree_depth_refusal(staging_path, error) {
+        return refusal;
+    }
+    #[cfg(not(unix))]
+    let _ = staging_path;
+    worktree_err(PRUNE_OPERATION, &error.to_string())
+}
+
+fn record_staged_depth_refusal(
+    result: Result<Option<String>, Error>,
+    marker: &Path,
+    depth_capped: &mut Vec<String>,
+) -> Result<Option<String>, Error> {
+    match result {
+        Err(Error::WorktreeStagedDeletionFailed {
+            cause: StagedDeletionCause::StagedTreeDepth,
+            ..
+        }) => {
+            depth_capped.push(path_as_string(marker, PRUNE_OPERATION)?);
+            Ok(None)
+        }
+        other => other,
+    }
+}
+
 fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> Result<bool, Error> {
     remove_staging_repository_identity(&record.staging, marker)?;
     #[cfg(not(unix))]
@@ -3596,7 +3689,7 @@ fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> R
         record.provenance_file.then_some(REMOVAL_PROVENANCE_FILE),
         MACOS_FINDER_FILE,
     );
-    let removed = removed.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    let removed = removed.map_err(|error| staged_tree_io_error(&record.staging, &error))?;
     #[cfg(unix)]
     if removed {
         let RemovalRecordRead::Checkout(updated) = read_removal_record(marker) else {
@@ -3689,12 +3782,13 @@ fn remove_identity_bound_staging_tree(
         match attempt() {
             Ok(()) => Ok(true),
             Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::DirectoryNotEmpty
-                        | std::io::ErrorKind::InvalidData
-                        | std::io::ErrorKind::NotFound
-                ) =>
+                if !crate::merge_cleanup::is_staged_tree_depth_error(&error)
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::DirectoryNotEmpty
+                            | std::io::ErrorKind::InvalidData
+                            | std::io::ErrorKind::NotFound
+                    ) =>
             {
                 Ok(false)
             }
@@ -3835,7 +3929,7 @@ fn recover_provenance_removal(
         Some(REMOVAL_PROVENANCE_FILE),
         MACOS_FINDER_FILE,
     );
-    if !removed.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))? {
+    if !removed.map_err(|error| staged_tree_io_error(&provenance.staging_directory, &error))? {
         return Ok(None);
     }
     #[cfg(unix)]
@@ -3967,6 +4061,9 @@ fn recover_staged_checkout(
         before_attempt,
     ) {
         Ok(()) => Ok(true),
+        Err(error) if crate::merge_cleanup::is_staged_tree_depth_error(&error) => {
+            Err(staged_tree_io_error(staging, &error))
+        }
         Err(error)
             if matches!(
                 error.kind(),
@@ -3978,7 +4075,7 @@ fn recover_staged_checkout(
         {
             Ok(false)
         }
-        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        Err(error) => Err(staged_tree_io_error(staging, &error)),
     }
 }
 
@@ -4243,6 +4340,9 @@ fn validated_removal_provenance_at(
                 );
                 checkout_entries = match recorded {
                     Ok(entries) => entries,
+                    Err(error) if crate::merge_cleanup::is_staged_tree_depth_error(&error) => {
+                        return Err(staged_tree_io_error(staging_directory, &error));
+                    }
                     Err(error)
                         if matches!(
                             error.kind(),
@@ -4253,7 +4353,7 @@ fn validated_removal_provenance_at(
                     {
                         return Ok(None);
                     }
-                    Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+                    Err(error) => return Err(staged_tree_io_error(staging_directory, &error)),
                 };
             }
             true

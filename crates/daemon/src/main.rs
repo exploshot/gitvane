@@ -17,22 +17,22 @@ use daemon_binding::{AgentRunHost, DaemonReadBinding, WorkerHost};
 use providers_remote::{
     APPARMOR_PROFILE_LABEL, APPARMOR_REFUSAL_EXIT, APPARMOR_REFUSAL_MARKER, APPARMOR_REQUIRED_ENV,
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
-    RemoteServer, TransportLimits, daemon_ready_line,
+    OWNED_DATA_BUSY_EXIT, OWNED_DATA_BUSY_MARKER, RemoteServer, TransportLimits, daemon_ready_line,
 };
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::daemon_probe::{
     DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES,
 };
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId};
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
-use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_bus::{BusReconcileReport, BusService};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
@@ -57,10 +57,10 @@ const APP_DATA_MODE: u32 = 0o700;
 const APP_DATA_MODE_BITS: u32 = 0o7777;
 const FAILED: &str = "GitVane daemon refused startup or shutdown";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
+const BUS_RECONCILER_UNAVAILABLE: &str = "agent bus cross-process reconciler unavailable";
+const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
-const APP_DATA_DIRECTORY: &str = "gitvane-data";
-const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
 const MICRO_VM_ISOLATION_UNAVAILABLE: &str = "agent run microVM isolation unavailable";
 #[cfg(feature = "test-support")]
@@ -81,10 +81,11 @@ fn worker_bundle(
     config_directory: &Path,
     owned: bool,
 ) -> shared_errors::Result<workspace_runtime::agent_run_microvm::MicroVmBundle> {
-    let resources = packaged_resource_directory()?.ok_or(shared_errors::Error::MicroVmRefused {
-        stage: shared_errors::MicroVmStage::Artifact,
-        reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
-    })?;
+    let resources =
+        packaged_resource_directory(owned)?.ok_or(shared_errors::Error::MicroVmRefused {
+            stage: shared_errors::MicroVmStage::Artifact,
+            reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+        })?;
     let data = daemon_data_directory(config_directory, owned)?;
     workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resources, &data)
 }
@@ -100,16 +101,7 @@ fn runtime_data_directory(config_directory: &Path) -> Result<PathBuf> {
         stage: shared_errors::MicroVmStage::Artifact,
         reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
     })?;
-    let data = parent.join(APP_DATA_DIRECTORY);
-    match std::fs::DirBuilder::new().mode(APP_DATA_MODE).create(&data) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => {
-            return Err(shared_errors::Error::Ipc {
-                detail: format!("{APP_DATA_CREATE_FAILED} {}: {error}", data.display()),
-            });
-        }
-    }
+    let data = parent.join(store::OWNED_REMOTE_DATA_DIRECTORY);
     let metadata = std::fs::symlink_metadata(&data).map_err(|error| shared_errors::Error::Ipc {
         detail: format!("{APP_DATA_METADATA_FAILED} {}: {error}", data.display()),
     })?;
@@ -126,7 +118,10 @@ fn runtime_data_directory(config_directory: &Path) -> Result<PathBuf> {
     Ok(data)
 }
 
-fn packaged_resource_directory() -> Result<Option<PathBuf>> {
+fn packaged_resource_directory(owned: bool) -> Result<Option<PathBuf>> {
+    if owned {
+        return Ok(gitvane_core::agent_run_setup::owned_daemon_resource_directory());
+    }
     gitvane_core::agent_run_setup::discover_daemon_resource_directory()
 }
 
@@ -134,7 +129,7 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|argument| argument == OWNED_ARGUMENT)
         && let Err(error) = verify_required_profile()
     {
-        profile_refusal(error);
+        launch_refusal(APPARMOR_REFUSAL_MARKER, APPARMOR_REFUSAL_EXIT, error);
     }
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
         eprintln!("{FAILED}: {error}");
@@ -147,9 +142,24 @@ fn main() {
         }
         return;
     }
-    if let Err(error) = run() {
-        eprintln!("{FAILED}: {error}");
-        std::process::exit(1);
+    match run() {
+        Ok(()) => {}
+        Err(error) if owned_data_busy(&error) => {
+            launch_refusal(OWNED_DATA_BUSY_MARKER, OWNED_DATA_BUSY_EXIT, error)
+        }
+        Err(error) => {
+            eprintln!("{FAILED}: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+fn owned_data_busy(error: &shared_errors::DaemonBootstrapError) -> bool {
+    match error {
+        shared_errors::DaemonBootstrapError::OwnedRemoteDataBusy => true,
+        shared_errors::DaemonBootstrapError::CleanupFailed { primary, .. } => {
+            owned_data_busy(primary)
+        }
+        _ => false,
     }
 }
 fn verify_required_profile() -> std::result::Result<(), shared_errors::RemoteConnectError> {
@@ -174,7 +184,7 @@ fn verify_required_profile() -> std::result::Result<(), shared_errors::RemoteCon
     }
     Ok(())
 }
-fn profile_refusal(error: shared_errors::RemoteConnectError) -> ! {
+fn launch_refusal(marker: &str, exit: i32, error: impl std::fmt::Display) -> ! {
     match std::env::var(DAEMON_READY_NONCE_ENV) {
         Ok(nonce)
             if nonce.len() == DAEMON_READY_NONCE_HEX_BYTES
@@ -182,12 +192,12 @@ fn profile_refusal(error: shared_errors::RemoteConnectError) -> ! {
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
         {
-            eprintln!("{APPARMOR_REFUSAL_MARKER} {nonce}");
+            eprintln!("{marker} {nonce}");
         }
         Ok(_) | Err(_) => eprintln!("{FAILED}: invalid readiness nonce"),
     }
     eprintln!("{FAILED}: {error}");
-    std::process::exit(APPARMOR_REFUSAL_EXIT)
+    std::process::exit(exit)
 }
 fn run_preparation() -> std::result::Result<(), shared_errors::DaemonBootstrapError> {
     if std::env::args_os().nth(2).is_some() {
@@ -243,6 +253,8 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
         if owned { Some(owner_channel::OwnerChannel::retain(std::io::stdin())?) } else { None };
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
     let startup = (|| -> owned_runtime::Result<_> {
+        runtime.claim_data()?;
+        runtime.inherit_data_lock_into_runtime_children()?;
         let credentials = Arc::new(host_transport::prepare()?);
         let workers = worker_catalog::host()?
             .with_contained_backend(worker_backend(&runtime.config.path, owned));
@@ -426,7 +438,22 @@ async fn recover_agent_run_host(
         .await
     {
         eprintln!("agent run host unavailable: {error}");
+        return;
     }
+    if let Err(error) = reconcile_peer_commits(&host).await {
+        eprintln!("{BUS_RECONCILER_UNAVAILABLE}: {error}");
+    }
+}
+
+async fn reconcile_peer_commits(host: &AgentRunHost) -> Result<()> {
+    let (services, _) = host.current()?;
+    let bus = services.bus().ok_or(Error::AgentRunHostUnavailable {
+        reason: RunHostUnavailableReason::InitializationFailed,
+    })?;
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let report: BusReconcileReport =
+        Arc::new(|error: &Error| eprintln!("{BUS_RECONCILE_RETRYING}: {error}"));
+    bus.run_cross_process_reconciler(stopped, &report).await
 }
 
 async fn initialize_agent_runs(
@@ -452,7 +479,7 @@ async fn initialize_agent_runs(
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         Arc::clone(&store),
         &app_data_dir,
-        packaged_resource_directory(),
+        packaged_resource_directory(owned),
         scope,
         scheduler,
         leases,
@@ -556,6 +583,7 @@ async fn serve_listener(
         Err(std::env::VarError::NotPresent) => DAEMON_READY_LINE.to_vec(),
         Err(std::env::VarError::NotUnicode(_)) => return Err(owned_runtime::lifecycle(invalid())),
     };
+    runtime.published()?;
     output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
     output.flush().map_err(|error| owned_runtime::io("ready", error))?;
     let outcome = loop {

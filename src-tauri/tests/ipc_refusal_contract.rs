@@ -49,6 +49,22 @@ fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) 
 }
 
 #[test]
+fn busy_refusals_keep_the_busy_code_and_name_their_cause() {
+    let cases = [
+        (Error::RepositoryLeaseBusy, "repositoryLease"),
+        (Error::OwnedRemoteDataBusy, "ownedRemoteData"),
+    ];
+    for (error, reason) in cases {
+        assert_mapping(error, IpcErrorCode::Busy, "busy", reason);
+    }
+    let unnamed = IpcError::from(Error::HistoryIndexRetry {
+        reason: shared_errors::HistoryIndexRetry::WorkersBusy,
+    });
+    assert_eq!(unnamed.code, IpcErrorCode::Busy);
+    assert!(unnamed.refusal.is_none());
+}
+
+#[test]
 fn microvm_errors_have_distinct_ipc_codes_and_redacted_messages() {
     let session_id =
         MicroVmSessionId::try_from("0123456789abcdef0123456789abcdef".to_owned()).unwrap();
@@ -608,8 +624,11 @@ fn borrowed_errors_preserve_the_owned_wire_contract() {
 
 #[test]
 fn provider_rate_limit_status_error_maps_to_provider_ipc_error() {
-    let error =
-        Error::RateLimited { provider: "gitlab".to_owned(), detail: "rate limited".to_owned() };
+    let error = Error::RateLimited {
+        provider: "gitlab".to_owned(),
+        detail: "rate limited".to_owned(),
+        reset_at: None,
+    };
     let ipc = IpcError::from(&error);
     assert_eq!(ipc.code, IpcErrorCode::Provider);
     assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "provider");

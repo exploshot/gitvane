@@ -1,6 +1,6 @@
 use dependency_insights::npm::{
-    MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, NpmLockfile,
-    RegistryContext, RegistryProvenance, parse_manifest,
+    MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, MAX_NPM_YAML_DOCUMENTS,
+    NpmLockfile, RegistryContext, RegistryProvenance, parse_manifest,
 };
 use dependency_insights::selection::select;
 use shared_errors::{DependencyInsightsRejection, Error};
@@ -16,6 +16,34 @@ const MANIFEST: &str = r#"{
   "optionalDependencies": {"platform": "*"}
 }"#;
 const PNPM: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react:\n        specifier: ^18.0.0\n        version: 18.3.1(peer@1.0.0)\n      '@scope/widgets':\n        specifier: ~2.0.0\n        version: 2.0.7\n    devDependencies:\n      tool:\n        specifier: 3.0.0\n        version: 3.0.0\n    optionalDependencies:\n      platform:\n        specifier: '*'\n        version: 4.0.1\n";
+
+const PNPM_ENVIRONMENT_DOCUMENT: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    configDependencies:\n      env-tool:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  env-tool@1.0.0:\n    resolution: {integrity: sha512-env}\nsnapshots:\n  env-tool@1.0.0: {}\n";
+const PNPM_PROJECT_SETTINGS: &str =
+    "settings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n";
+
+fn pnpm_project_document() -> String {
+    format!("{PNPM_PROJECT_SETTINGS}{PNPM}")
+}
+
+fn pnpm_stream(documents: &[String]) -> String {
+    documents.iter().map(|document| format!("---\n{document}")).collect()
+}
+
+fn parse_rejected_lock(lock: &str) {
+    let error = parse_manifest(
+        "package.json",
+        MANIFEST.as_bytes(),
+        Some(NpmLockfile { path: "pnpm-lock.yaml", bytes: lock.as_bytes() }),
+        &public_registry(),
+    )
+    .expect_err("rejected multi-document lock");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::LockfileParseFailed { .. }
+        }
+    ));
+}
 
 fn public_registry() -> RegistryContext {
     RegistryContext { default: RegistryProvenance::PublicNpm, ..RegistryContext::default() }
@@ -201,6 +229,62 @@ fn malformed_pnpm_lock_yields_typed_parse_rejection() {
         rejected += 1;
     }
     assert!(rejected >= 5);
+}
+
+#[test]
+fn two_document_pnpm_lock_reads_dependencies_from_the_project_document() {
+    let environment = PNPM_ENVIRONMENT_DOCUMENT.to_owned();
+    let project = pnpm_project_document();
+    for documents in [[environment.clone(), project.clone()], [project, environment]] {
+        let rows = parse(MANIFEST, Some(&pnpm_stream(&documents)));
+        let baseline = parse(MANIFEST, Some(PNPM));
+        assert!(rows.len() >= 4);
+        let react = rows.iter().find(|row| row.identity.name == "react").expect("react row");
+        assert_eq!(react.resolved.as_ref().expect("react version").version, "18.3.1");
+        assert_eq!(rows.len(), baseline.len());
+        for row in &rows {
+            assert_eq!(row.resolution_state, ResolutionState::Resolved);
+            let expected = baseline
+                .iter()
+                .find(|candidate| candidate.identity == row.identity)
+                .expect("baseline row");
+            assert_eq!(row.resolved, expected.resolved);
+        }
+    }
+}
+
+#[test]
+fn multi_document_pnpm_lock_with_unexpected_shape_is_rejected() {
+    let environment = PNPM_ENVIRONMENT_DOCUMENT.to_owned();
+    let project = pnpm_project_document();
+    let unexpected = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react:\n        specifier: ^18.0.0\n        version: 17.0.0\n".to_owned();
+    let cases = [
+        vec![environment.clone(), project.clone(), unexpected.clone()],
+        vec![environment.clone(), project.clone(), environment.clone()],
+        vec![project.clone(), project.clone()],
+        vec![environment.clone(), environment.clone()],
+        vec![environment.clone(), unexpected.clone()],
+        vec![environment.clone(), "other: document\n".to_owned()],
+        vec![environment.clone(), "- list\n".to_owned()],
+        vec![environment.clone(), String::new()],
+    ];
+    let mut rejected = 0;
+    for documents in cases {
+        parse_rejected_lock(&pnpm_stream(&documents));
+        rejected += 1;
+    }
+    assert_eq!(rejected, 8);
+}
+
+#[test]
+fn pnpm_lock_over_the_document_bound_is_rejected() {
+    let environment = PNPM_ENVIRONMENT_DOCUMENT.to_owned();
+    let mut documents = vec![environment, pnpm_project_document()];
+    while documents.len() <= MAX_NPM_YAML_DOCUMENTS {
+        documents.push(PNPM_ENVIRONMENT_DOCUMENT.to_owned());
+    }
+    assert_eq!(documents.len(), MAX_NPM_YAML_DOCUMENTS + 1);
+    parse_rejected_lock(&pnpm_stream(&documents));
 }
 
 #[test]

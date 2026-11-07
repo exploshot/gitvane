@@ -24,7 +24,7 @@ use crate::sql::tables::{
     AGENT_RUN_STEPS_TABLE, AGENT_RUNS_TABLE, MODEL_POOL_BINDINGS_TABLE,
     MODEL_POOL_CAPACITY_SAMPLES_TABLE,
 };
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const MODEL_POOL_WINDOW_MS: i64 = 60 * 60 * 1_000;
 pub const MODEL_POOL_READ_LIMIT: i64 = 256;
@@ -250,7 +250,7 @@ impl SqlStore {
         now_ms: i64,
     ) -> Result<ModelPoolObservability> {
         let window_start_ms = now_ms.checked_sub(MODEL_POOL_WINDOW_MS).ok_or_else(unavailable)?;
-        self.call(move |connection| {
+        self.write(payload_bytes_of(&(&run_id, &window_start_ms))?, move |connection| {
             let state: Option<Option<String>> = agent_runs::table
                 .filter(agent_runs::run_id.eq(run_id.to_hex()))
                 .left_join(

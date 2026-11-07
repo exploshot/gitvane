@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::sql::error::{
-    SqlTransactionError, sql_err, sql_failure, unwrap_transaction, write_transaction,
+    SqlTransactionError, immediate_transaction, sql_err, sql_failure, unwrap_transaction,
+    write_transaction,
 };
 use crate::sql::schema::{
     agent_runs, bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes, bus_messages,
@@ -24,6 +25,7 @@ const EXPIRE_OPERATION: &str = "store_expire_bus_leases";
 const CONTEXT_OPERATION: &str = "store_bus_send_context";
 const PAGE_OPERATION: &str = "store_bus_page";
 const PENDING_OPERATION: &str = "store_bus_pending_delivery_sequences";
+const RECEIPT_STATE_OPERATION: &str = "store_bus_gui_receipt_states";
 const RELEASE_HELD_OPERATION: &str = "store_release_held_bus_delivery";
 const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
 const MAILBOX_OPERATION: &str = "store_set_bus_mailbox_mode";
@@ -1733,7 +1735,7 @@ fn clock_transaction<T>(
     operation: &'static str,
     action: impl FnOnce(&mut SqliteConnection) -> core::result::Result<T, SqlTransactionError>,
 ) -> Result<T> {
-    let outcome = connection.immediate_transaction::<_, SqlTransactionError, _>(|connection| {
+    let outcome = immediate_transaction::<_, SqlTransactionError, _>(connection, |connection| {
         advance_clock(connection, now_ms)?;
         match connection.transaction::<T, SqlTransactionError, _>(action) {
             Ok(value) => Ok(Ok(value)),
@@ -2093,6 +2095,35 @@ pub(crate) fn pending_bus_delivery_sequences(
         .order(bus_deliveries::message_seq.asc())
         .load(connection)
         .map_err(sql_err(PENDING_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Queryable)]
+pub struct StoredBusReceiptState {
+    pub state: String,
+    pub deliveries: i64,
+    pub claim_generation: Option<i64>,
+    pub claimed_at_ms: Option<i64>,
+    pub acked_at_ms: Option<i64>,
+}
+
+pub(crate) fn gui_receipt_states(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+) -> Result<Vec<StoredBusReceiptState>> {
+    bus_deliveries::table
+        .inner_join(bus_messages::table.on(bus_messages::id.eq(bus_deliveries::message_id)))
+        .filter(bus_messages::sender_id.eq(human_id).or(bus_deliveries::recipient_id.eq(human_id)))
+        .group_by(bus_deliveries::state)
+        .select((
+            bus_deliveries::state,
+            diesel::dsl::count_star(),
+            diesel::dsl::max(bus_deliveries::claim_generation),
+            diesel::dsl::max(bus_deliveries::claimed_at_ms),
+            diesel::dsl::max(bus_deliveries::acked_at_ms),
+        ))
+        .order(bus_deliveries::state.asc())
+        .load(connection)
+        .map_err(sql_err(RECEIPT_STATE_OPERATION, SQL_DATABASE_SUBJECT))
 }
 
 pub(crate) fn held_bus_page(

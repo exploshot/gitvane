@@ -1,9 +1,9 @@
-use shared_errors::{Error, FlowRejection, ProgrammeRejection, Result};
+use shared_errors::{Error, FlowRejection, MultiplanRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeState, FlowNodeType, FlowPackage,
 };
-use shared_types::programme::{ProgrammeApprovalState, ProgrammePrStatus};
+use shared_types::multiplan::{MultiplanApprovalState, MultiplanPrStatus};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -29,7 +29,7 @@ fn now_ms() -> Result<i64> {
     crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
 }
 
-fn successful_programme_build(execution: &FlowExecution) -> bool {
+fn successful_multiplan_build(execution: &FlowExecution) -> bool {
     let latest_stage_event = |kind| {
         execution.events.iter().rev().find(|event| {
             execution
@@ -73,7 +73,7 @@ fn successful_programme_build(execution: &FlowExecution) -> bool {
     true
 }
 
-fn programme_status(execution: &FlowExecution) -> ProgrammePrStatus {
+fn multiplan_status(execution: &FlowExecution) -> MultiplanPrStatus {
     let integrated = execution.definition.nodes.iter().any(|node| {
         node.kind == FlowNodeType::DeliveryIntegrate
             && execution
@@ -82,25 +82,25 @@ fn programme_status(execution: &FlowExecution) -> ProgrammePrStatus {
                 .any(|entry| entry.node_id == node.id && entry.state == FlowNodeState::Completed)
     });
     if integrated {
-        return ProgrammePrStatus::Merged;
+        return MultiplanPrStatus::Merged;
     }
     match execution.state {
         FlowExecutionState::WaitingDelivery | FlowExecutionState::Completed
-            if successful_programme_build(execution) =>
+            if successful_multiplan_build(execution) =>
         {
-            ProgrammePrStatus::ReadyMerge
+            MultiplanPrStatus::ReadyMerge
         }
         FlowExecutionState::WaitingDelivery | FlowExecutionState::Completed => {
-            ProgrammePrStatus::NeedsFix
+            MultiplanPrStatus::NeedsFix
         }
         FlowExecutionState::Running
         | FlowExecutionState::WaitingReview
-        | FlowExecutionState::WaitingGateRetry => ProgrammePrStatus::InProgress,
+        | FlowExecutionState::WaitingGateRetry => MultiplanPrStatus::InProgress,
         FlowExecutionState::Interrupted
         | FlowExecutionState::Rejected
         | FlowExecutionState::Stopped
         | FlowExecutionState::NeedsAttention
-        | FlowExecutionState::Unavailable => ProgrammePrStatus::NotStarted,
+        | FlowExecutionState::Unavailable => MultiplanPrStatus::NotStarted,
     }
 }
 
@@ -119,9 +119,9 @@ async fn persist_execution(
     {
         return Err(rejected(FlowRejection::ExecutionChanged));
     }
-    let saved = if execution.package.programme_approval.is_some() {
-        let status = programme_status(&execution);
-        store.update_programme_flow_execution(execution, expected_revision, status).await?
+    let saved = if execution.package.multiplan_approval.is_some() {
+        let status = multiplan_status(&execution);
+        store.update_multiplan_flow_execution(execution, expected_revision, status).await?
     } else {
         store.update_flow_execution(execution, expected_revision).await?
     };
@@ -131,14 +131,14 @@ async fn persist_execution(
     Ok(saved)
 }
 
-fn programme_revision(store: &store::SqlStore, package: &FlowPackage) -> Result<Option<i64>> {
-    let Some(gate) = &package.programme_approval else {
+fn multiplan_revision(store: &store::SqlStore, package: &FlowPackage) -> Result<Option<i64>> {
+    let Some(gate) = &package.multiplan_approval else {
         return Ok(None);
     };
-    let snapshot = store::load_programme(store, &gate.programme_id)?
-        .ok_or(Error::Programme { reason: ProgrammeRejection::NotFound })?;
-    crate::programme::approval_gate(&snapshot, gate)?;
-    Ok(Some(snapshot.programme.revision))
+    let snapshot = store::load_multiplan(store, &gate.multiplan_id)?
+        .ok_or(Error::Multiplan { reason: MultiplanRejection::NotFound })?;
+    crate::multiplan::approval_gate(&snapshot, gate)?;
+    Ok(Some(snapshot.multiplan.revision))
 }
 
 pub struct FlowService {
@@ -465,41 +465,45 @@ impl FlowService {
         execution: FlowExecution,
         driven: Result<()>,
     ) -> Result<FlowExecution> {
-        match driven {
-            Ok(()) => Ok(execution),
+        let execution = match driven {
+            Ok(()) => execution,
             Err(
                 error
                 @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
-            ) => self.unavailable_execution(execution.id, &error).await,
+            ) => self.unavailable_execution(execution.id, &error).await?,
             Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                 if self.runner.cancel_requested() {
-                    return self.unavailable_execution(execution.id, &error).await;
-                }
-                match self.runner.admit_repository(&execution.package.repository_path) {
-                    Ok(()) => Err(rejected(FlowRejection::ExecutionChanged)),
-                    Err(
-                        cause @ (Error::RepositoryPathUnavailable { .. }
-                        | Error::RepositoryNotFound { .. }
-                        | Error::RepositoryNotInSession { .. }
-                        | Error::RemoteGrantRevoked),
-                    ) => self.unavailable_execution(execution.id, &cause).await,
-                    Err(error) => Err(error),
+                    self.unavailable_execution(execution.id, &error).await?
+                } else {
+                    match self.runner.admit_repository(&execution.package.repository_path) {
+                        Ok(()) => return Err(rejected(FlowRejection::ExecutionChanged)),
+                        Err(
+                            cause @ (Error::RepositoryPathUnavailable { .. }
+                            | Error::RepositoryNotFound { .. }
+                            | Error::RepositoryNotInSession { .. }
+                            | Error::RemoteGrantRevoked),
+                        ) => self.unavailable_execution(execution.id, &cause).await?,
+                        Err(error) => return Err(error),
+                    }
                 }
             }
             Err(error) if self.admission.is_some() => {
                 tracing::error!(%error, execution_id = %execution.id, "{REMOTE_FLOW_FAILED}");
                 let persisted = self.store.get_flow_execution(execution.id).await?;
                 if persisted.state == FlowExecutionState::Running {
-                    self.unavailable_execution(persisted.id, &error).await
+                    self.unavailable_execution(persisted.id, &error).await?
                 } else {
-                    Err(error)
+                    return Err(error);
                 }
             }
             Err(error) => {
-                self.unavailable_execution(execution.id, &error).await?;
-                Err(error)
+                let unavailable = self.unavailable_execution(execution.id, &error).await?;
+                self.runner.settle_local_tasks(&unavailable).await?;
+                return Err(error);
             }
-        }
+        };
+        self.runner.settle_local_tasks(&execution).await?;
+        Ok(execution)
     }
 
     pub async fn start(
@@ -531,11 +535,11 @@ impl FlowService {
         }
         self.store.ensure_schema_compatible().await?;
         reconcile_running(self.store.as_ref()).await?;
-        if let Some(gate) = &package.programme_approval {
-            reconcile_programme_builds(self.store.as_ref(), &gate.programme_id).await?;
+        if let Some(gate) = &package.multiplan_approval {
+            reconcile_multiplan_builds(self.store.as_ref(), &gate.multiplan_id).await?;
         }
-        let expected_programme_revision = programme_revision(self.store.as_ref(), &package)?;
-        crate::programme::require_flow_package(self.store.as_ref(), &package).await?;
+        let expected_multiplan_revision = multiplan_revision(self.store.as_ref(), &package)?;
+        crate::multiplan::require_flow_package(self.store.as_ref(), &package).await?;
         let repository_missing = match self.runner.admit_repository(&package.repository_path) {
             Ok(()) => false,
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,
@@ -568,10 +572,10 @@ impl FlowService {
         if repository_missing {
             flow_execution::unavailable(&mut execution, now_ms()?)?;
         }
-        execution = match expected_programme_revision {
+        execution = match expected_multiplan_revision {
             Some(revision) => {
                 self.store
-                    .admit_programme_flow_execution(
+                    .admit_multiplan_flow_execution(
                         execution,
                         revision,
                         synchronize,
@@ -772,8 +776,8 @@ impl FlowService {
         ) {
             return Err(rejected(FlowRejection::Checkpoint));
         }
-        if pending.package.programme_approval.is_some() {
-            crate::programme::require_bound_flow_package(self.store.as_ref(), &pending.package)
+        if pending.package.multiplan_approval.is_some() {
+            crate::multiplan::require_bound_flow_package(self.store.as_ref(), &pending.package)
                 .await?;
         }
         match self.runner.admit_repository(&pending.package.repository_path) {
@@ -916,16 +920,22 @@ impl FlowService {
         let current_revision = execution.revision;
         if !acknowledged || self.runner.cleanup_stopped(&execution).await.is_err() {
             if execution.state == FlowExecutionState::Unavailable {
+                self.runner.settle_local_tasks(&execution).await?;
                 return Ok(execution);
             }
             flow_execution::unavailable(&mut execution, now_ms()?)?;
-            return persist_execution(&self.store, execution, current_revision).await;
+            let execution = persist_execution(&self.store, execution, current_revision).await?;
+            self.runner.settle_local_tasks(&execution).await?;
+            return Ok(execution);
         }
         if execution.state == FlowExecutionState::Unavailable {
+            self.runner.settle_local_tasks(&execution).await?;
             return Ok(execution);
         }
         flow_execution::stop(&mut execution, now_ms()?)?;
-        persist_execution(&self.store, execution, current_revision).await
+        let execution = persist_execution(&self.store, execution, current_revision).await?;
+        self.runner.settle_local_tasks(&execution).await?;
+        Ok(execution)
     }
 
     pub async fn resume(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
@@ -955,7 +965,7 @@ impl FlowService {
             }
             Err(error) => return Err(error),
         }
-        crate::programme::require_resumable_flow_execution(self.store.as_ref(), &execution).await?;
+        crate::multiplan::require_resumable_flow_execution(self.store.as_ref(), &execution).await?;
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             expected_revision,
@@ -996,12 +1006,12 @@ pub async fn reconcile_execution(store: &store::SqlStore, id: String) -> Result<
     }
 }
 
-pub async fn reconcile_programme_builds(store: &store::SqlStore, programme_id: &str) -> Result<()> {
-    let snapshot = store::load_programme(store, programme_id)?
-        .ok_or(Error::Programme { reason: ProgrammeRejection::NotFound })?;
+pub async fn reconcile_multiplan_builds(store: &store::SqlStore, multiplan_id: &str) -> Result<()> {
+    let snapshot = store::load_multiplan(store, multiplan_id)?
+        .ok_or(Error::Multiplan { reason: MultiplanRejection::NotFound })?;
     for pr in &snapshot.prs {
         let executions =
-            store.list_programme_flow_executions(programme_id.to_owned(), pr.id.clone()).await?;
+            store.list_multiplan_flow_executions(multiplan_id.to_owned(), pr.id.clone()).await?;
         let Some(latest) = executions.into_iter().next() else {
             continue;
         };
@@ -1009,24 +1019,24 @@ pub async fn reconcile_programme_builds(store: &store::SqlStore, programme_id: &
             continue;
         };
         let mut execution = store.get_flow_execution(latest.id).await?;
-        if crate::programme::reconcile_merged_artifact(store, &execution).await? {
+        if crate::multiplan::reconcile_merged_artifact(store, &execution).await? {
             continue;
         }
-        let snapshot = store::load_programme(store, programme_id)?
-            .ok_or(Error::Programme { reason: ProgrammeRejection::NotFound })?;
+        let snapshot = store::load_multiplan(store, multiplan_id)?
+            .ok_or(Error::Multiplan { reason: MultiplanRejection::NotFound })?;
         let pr = snapshot
             .prs
             .iter()
             .find(|current| current.id == pr.id)
-            .ok_or(Error::Programme { reason: ProgrammeRejection::PullRequestNotFound })?;
+            .ok_or(Error::Multiplan { reason: MultiplanRejection::PullRequestNotFound })?;
         let gate = execution
             .package
-            .programme_approval
+            .multiplan_approval
             .as_ref()
-            .ok_or(Error::Programme { reason: ProgrammeRejection::ApprovalRequired })?;
+            .ok_or(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })?;
         let stale = gate.approved_content_hash != pr.content_hash
-            || crate::programme::approval_state(&snapshot, &pr.id)?
-                != ProgrammeApprovalState::Approved;
+            || crate::multiplan::approval_state(&snapshot, &pr.id)?
+                != MultiplanApprovalState::Approved;
         if stale
             && matches!(
                 execution.state,
@@ -1039,10 +1049,10 @@ pub async fn reconcile_programme_builds(store: &store::SqlStore, programme_id: &
             let revision = execution.revision;
             flow_execution::unavailable(&mut execution, now_ms()?)?;
             store
-                .retire_stale_programme_flow_execution(
+                .retire_stale_multiplan_flow_execution(
                     execution,
                     revision,
-                    snapshot.programme.revision,
+                    snapshot.multiplan.revision,
                 )
                 .await?;
         } else if execution.state == FlowExecutionState::Running {
@@ -1050,8 +1060,8 @@ pub async fn reconcile_programme_builds(store: &store::SqlStore, programme_id: &
             flow_execution::interrupt(&mut execution, now_ms()?)?;
             persist_execution(store, execution, revision).await?;
         } else {
-            let status = programme_status(&execution);
-            store.reconcile_programme_flow_status(execution, status).await?;
+            let status = multiplan_status(&execution);
+            store.reconcile_multiplan_flow_status(execution, status).await?;
         }
     }
     Ok(())

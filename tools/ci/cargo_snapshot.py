@@ -29,6 +29,9 @@ LEGACY_MARKER = '.gitvane-source-v1'
 LOCK = '.gitvane-source.lock'
 # NGG-265
 RECOVERY_JOURNAL = '.gitvane-recovery-v1'
+# NGG-2239
+LEGACY_JOURNAL_VERSION = 1
+JOURNAL_VERSION = 2
 OWNED_TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 CACHE_TAG = 'CACHEDIR.TAG'
 CACHE_SIGNATURE = b'Signature: 8a477f597d28d172789f06886806bc55'
@@ -121,7 +124,8 @@ def parse_scope_selectors(scope_key):
 def validate_journal(data):
     if not isinstance(data, dict):
         raise ValueError('Cargo recovery journal must be a JSON object')
-    if data.get('version') != 1:
+    version = data.get('version')
+    if type(version) is not int or version not in (LEGACY_JOURNAL_VERSION, JOURNAL_VERSION):
         raise ValueError('Cargo recovery journal has an unsupported version')
     last_success = data.get('last_success')
     if not isinstance(last_success, dict):
@@ -149,6 +153,26 @@ def validate_journal(data):
         if not isinstance(scope_key, str) or not isinstance(dirty_list, list) or not all(isinstance(item, str) for item in dirty_list):
             raise ValueError('Cargo recovery journal dirty_by_scope entries must map strings to string lists')
         parse_scope_selectors(scope_key)
+
+
+def write_journal(path, last_success, attempted_packages, dirty_by_scope):
+    atomic_write_json(path, {
+        'version': JOURNAL_VERSION,
+        'last_success': last_success,
+        'attempted_packages': attempted_packages,
+        'dirty_by_scope': dirty_by_scope,
+    })
+
+
+def journaled_dirty_by_scope(journal, last_success):
+    if journal['version'] == JOURNAL_VERSION:
+        return dict(journal['dirty_by_scope'])
+    attempted = journal['attempted_packages']
+    return {
+        scope: sorted(spec for spec in dirty if attempted.get(spec)
+                      != last_success.get(scope, {}).get('packages', {}).get(spec))
+        for scope, dirty in journal['dirty_by_scope'].items()
+    }
 
 
 def validate_marker(data):
@@ -244,6 +268,7 @@ def stabilize_mtimes(root, target, paths, now_ns, recorded, content, content_act
     ledger = target / MTIME_LEDGER
     entries = {}
     restamped = 0
+    fingerprint_started = time.monotonic()
     for path in paths:
         relative = path.relative_to(root).as_posix()
         fingerprint = entry_fingerprint(root, path)
@@ -265,10 +290,18 @@ def stabilize_mtimes(root, target, paths, now_ns, recorded, content, content_act
                     restamped += 1
         entries[relative] = [fingerprint, mtime_ns]
     atomic_write_json(ledger, {'version': MTIME_LEDGER_VERSION, 'entries': entries})
+    utime_started = time.monotonic()
+    touched = 0
     for path in paths:
         mtime_ns = entries[path.relative_to(root).as_posix()][1]
-        os.utime(path, ns=(mtime_ns, mtime_ns), follow_symlinks=False)
-    return len(entries), restamped
+        if path.lstat().st_mtime_ns != mtime_ns:
+            os.utime(path, ns=(mtime_ns, mtime_ns), follow_symlinks=False)
+            touched += 1
+    return {
+        'entries': len(entries), 'restamped': restamped, 'touched': touched,
+        'fingerprint_s': round(utime_started - fingerprint_started, 3),
+        'utime_s': round(time.monotonic() - utime_started, 3),
+    }
 
 
 def source_digest(root, names=SOURCE_ROOTS):
@@ -528,22 +561,17 @@ def compile_snapshot(arguments):
         if journal_data is not None:
             last_success = dict(journal_data['last_success'])
             attempted_packages = dict(journal_data['attempted_packages'])
-            dirty_by_scope = dict(journal_data['dirty_by_scope'])
             if recorded_marker.get('scopes'):
                 for m_scope, m_val in recorded_marker['scopes'].items():
                     last_success[m_scope] = m_val
+            dirty_by_scope = journaled_dirty_by_scope(journal_data, last_success)
         else:
             last_success = dict(recorded_marker.get('scopes', {}))
             attempted_packages = {}
             dirty_by_scope = {}
 
         if marker.exists():
-            atomic_write_json(journal_file, {
-                'version': 1,
-                'last_success': last_success,
-                'attempted_packages': attempted_packages,
-                'dirty_by_scope': dirty_by_scope,
-            })
+            write_journal(journal_file, last_success, attempted_packages, dirty_by_scope)
             marker.unlink(missing_ok=True)
 
         trace('global_hash_start')
@@ -627,15 +655,8 @@ def compile_snapshot(arguments):
                 raise ValueError('cargo metadata contains no local packages to invalidate')
 
         trace('clean_selection', needed=needs_clean, packages={spec: clean_reasons[spec] for spec in packages_to_clean})
-        attempt_dirty = sorted(set(packages_to_clean) | set(workspace_specs))
-        dirty_by_scope[scope] = attempt_dirty
-
-        atomic_write_json(journal_file, {
-            'version': 1,
-            'last_success': last_success,
-            'attempted_packages': attempted_packages,
-            'dirty_by_scope': dirty_by_scope,
-        })
+        dirty_by_scope[scope] = packages_to_clean
+        write_journal(journal_file, last_success, attempted_packages, dirty_by_scope)
 
         if needs_clean:
             clean = ['cargo', 'clean', '--target-dir', str(target), *selectors]
@@ -650,10 +671,10 @@ def compile_snapshot(arguments):
             trace('cleanup_done')
 
         source_files, source_directories = source_tree(root)
-        stabilized, restamped = stabilize_mtimes(
+        stabilized = stabilize_mtimes(
             root, target, [*source_files, *source_directories], now_ns,
             recorded_mtimes, recorded_content, content_active)
-        trace('mtimes_stabilized', entries=stabilized, restamped=restamped)
+        trace('mtimes_stabilized', **stabilized)
         cargo_started = time.monotonic()
         if cli_integration_requires_helper(arguments):
             subprocess.run([
@@ -691,12 +712,7 @@ def compile_snapshot(arguments):
         if not dirty_by_scope:
             journal_file.unlink(missing_ok=True)
         else:
-            atomic_write_json(journal_file, {
-                'version': 1,
-                'last_success': last_success,
-                'attempted_packages': attempted_packages,
-                'dirty_by_scope': dirty_by_scope,
-            })
+            write_journal(journal_file, last_success, attempted_packages, dirty_by_scope)
 
 
 if __name__ == '__main__':

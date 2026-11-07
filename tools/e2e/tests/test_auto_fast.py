@@ -29,6 +29,7 @@ FULL_SPEC.loader.exec_module(auto_fast_full)
 
 
 TEST_RUN_TOKEN = 'test-run-token'
+UNREADABLE_PID = 99999993
 SIGNAL_TEST_TIMEOUT_SECONDS = 5
 SIGNAL_TEST_POLL_SECONDS = 0.02
 FAKE_FIXTURE_DELAY_SECONDS = 0.2
@@ -531,12 +532,13 @@ else:
                                   side_effect=lambda value: root if value == '/proc' else Path(value)):
                     with patch.object(Path, 'read_bytes', autospec=True,
                                       side_effect=protected_read):
-                        self.assertEqual(app_runner.scan_runner_processes(token),
-                                         [app_runner.ProcessIdentity(int(owned.name), '123')])
+                        with self.assertRaises(app_runner.UnreadableRunnerProcess) as foreign:
+                            app_runner.scan_runner_processes(token)
+                        self.assertEqual(foreign.exception.pid, int(protected.name))
                         (protected / 'stat').write_bytes(
                             process_stat(protected.name, os.getpid()))
-                        with self.assertRaisesRegex(app_runner.UnreadableChildProcess,
-                                                    f'Cannot audit E2E child PID {protected.name}') as caught:
+                        with self.assertRaisesRegex(app_runner.UnreadableRunnerProcess,
+                                                    f'Cannot audit live E2E process PID {protected.name}') as caught:
                             app_runner.scan_runner_processes(token)
                         self.assertEqual(caught.exception.pid, int(protected.name))
                         self.assertEqual(set(app_runner.DEAD_PROCESS_STATES), {'Z', 'X'})
@@ -551,6 +553,184 @@ else:
                         retire_on_read = True
                         self.assertEqual(app_runner.scan_runner_processes(token),
                                          [app_runner.ProcessIdentity(int(owned.name), '123')])
+
+    def unreadable_proc_fixture(self, root, parent, state='S', started=b'123'):
+        process = root / str(UNREADABLE_PID)
+        process.mkdir()
+        (process / 'environ').touch()
+        self.write_proc_stat(process, parent, state, started)
+        return process
+
+    def write_proc_stat(self, process, parent, state='S', started=b'123'):
+        fields = [b'0'] * (app_runner.LINUX_PROC_START_FIELD + 1)
+        fields[app_runner.LINUX_PROC_STATE_FIELD] = state.encode()
+        fields[app_runner.LINUX_PROC_PARENT_FIELD] = str(parent).encode()
+        fields[app_runner.LINUX_PROC_START_FIELD] = started
+        (process / 'stat').write_bytes(f'{process.name} (fixture) '.encode() + b' '.join(fields))
+
+    def scan_unreadable(self, root, token, on_denied=None):
+        real_read = Path.read_bytes
+
+        def read_bytes(path):
+            if path.name == 'environ' and path.parent.name == str(UNREADABLE_PID):
+                if on_denied is not None:
+                    on_denied()
+                raise PermissionError('protected environment')
+            return real_read(path)
+
+        with patch.object(app_runner.sys, 'platform', 'linux'):
+            with patch.object(app_runner, 'Path',
+                              side_effect=lambda value: root if value == '/proc' else Path(value)):
+                with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                    return app_runner.scan_runner_processes(token)
+
+    def test_linux_process_scan_fails_closed_for_unreadable_live_foreign_parent(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        for parent in (1, os.getpid() + 1, os.getpid()):
+            with self.subTest(parent=parent), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.unreadable_proc_fixture(root, parent)
+                self.assertEqual(len(list(root.iterdir())), 1)
+                with self.assertRaises(app_runner.UnreadableRunnerProcess) as caught:
+                    self.scan_unreadable(root, token)
+                self.assertEqual(caught.exception.pid, UNREADABLE_PID)
+                self.assertIn(str(UNREADABLE_PID), str(caught.exception))
+
+    def test_linux_process_scan_skips_unreadable_process_only_after_verified_death(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        for state in app_runner.DEAD_PROCESS_STATES:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                process = self.unreadable_proc_fixture(root, 1)
+                self.assertEqual(self.scan_unreadable(
+                    root, token, lambda: self.write_proc_stat(process, 1, state)), [])
+
+    def test_linux_process_scan_skips_unreadable_process_that_vanishes_before_reprobe(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        for error in (FileNotFoundError, ProcessLookupError):
+            with self.subTest(error=error.__name__), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                process = self.unreadable_proc_fixture(root, 1)
+                real_read = Path.read_bytes
+                denied = False
+
+                def read_bytes(path, error=error):
+                    nonlocal denied
+                    if path == process / 'environ':
+                        denied = True
+                        raise PermissionError('protected environment')
+                    if path == process / 'stat' and denied:
+                        raise error()
+                    return real_read(path)
+
+                with patch.object(app_runner.sys, 'platform', 'linux'):
+                    with patch.object(app_runner, 'Path',
+                                      side_effect=lambda value: root if value == '/proc' else Path(value)):
+                        with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                            self.assertEqual(app_runner.scan_runner_processes(token), [])
+                self.assertTrue(denied)
+
+    def test_linux_process_scan_reprobes_unreadable_process_after_pid_reuse(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.unreadable_proc_fixture(root, 1)
+            real_read = Path.read_bytes
+            reads = []
+
+            def read_bytes(path):
+                if path == process / 'environ':
+                    reads.append(path)
+                    if len(reads) == 1:
+                        self.write_proc_stat(process, 1, started=b'456')
+                        raise PermissionError('protected environment')
+                    return b'PATH=/bin\0'
+                return real_read(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path',
+                                  side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token), [])
+            self.assertEqual(len(reads), 2)
+
+    def test_linux_process_scan_reports_token_of_process_that_reused_unreadable_pid(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.unreadable_proc_fixture(root, 1)
+            real_read = Path.read_bytes
+            reads = []
+
+            def read_bytes(path):
+                if path == process / 'environ':
+                    reads.append(path)
+                    if len(reads) == 1:
+                        self.write_proc_stat(process, 1, started=b'456')
+                        raise PermissionError('protected environment')
+                    return f'{app_runner.RUN_TOKEN_ENV}={token}\0'.encode()
+                return real_read(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path',
+                                  side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token),
+                                         [app_runner.ProcessIdentity(UNREADABLE_PID, '456')])
+
+    def test_linux_process_scan_fails_closed_when_unreadable_pid_keeps_being_reused(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.unreadable_proc_fixture(root, 1)
+            reads = []
+
+            def reuse():
+                reads.append(None)
+                self.write_proc_stat(process, 1, started=str(len(reads)).encode())
+
+            with self.assertRaises(app_runner.UnreadableRunnerProcess) as caught:
+                self.scan_unreadable(root, token, reuse)
+            self.assertEqual(caught.exception.pid, UNREADABLE_PID)
+            self.assertEqual(len(reads), app_runner.UNREADABLE_PROBE_ATTEMPTS)
+
+    def test_host_audit_fails_closed_for_unreadable_live_process_instead_of_reporting_clean(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.unreadable_proc_fixture(root, os.getpid() + 1)
+            with patch.object(app_runner.os, 'kill') as kill:
+                with self.assertRaises(app_runner.UnreadableRunnerProcess) as caught:
+                    with patch.object(app_runner.sys, 'platform', 'linux'):
+                        real_read = Path.read_bytes
+
+                        def read_bytes(path):
+                            if path.name == 'environ':
+                                raise PermissionError('protected environment')
+                            return real_read(path)
+
+                        with patch.object(app_runner, 'Path',
+                                          side_effect=lambda value: root if value == '/proc' else Path(value)):
+                            with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                                app_runner.audit_host_processes(token)
+            self.assertEqual(caught.exception.pid, UNREADABLE_PID)
+            kill.assert_not_called()
+
+    def test_stop_app_cleanup_fails_closed_for_unreadable_live_process_and_still_reaps_leader(self):
+        process = Mock(pid=42)
+        unreadable = app_runner.UnreadableRunnerProcess(UNREADABLE_PID)
+        with patch.object(app_runner, 'SHUTDOWN_SECONDS', 0):
+            with patch.object(app_runner.os, 'killpg'):
+                with patch.object(app_runner, 'group_has_live_members', return_value=False):
+                    with patch.object(app_runner.sys, 'platform', 'linux'):
+                        with patch.object(app_runner, 'linux_processes', return_value=iter(())):
+                            with patch.object(app_runner, 'scan_runner_processes',
+                                              side_effect=unreadable):
+                                with patch.object(app_runner, 'app_exit_status', return_value=None):
+                                    with self.assertRaises(app_runner.UnreadableRunnerProcess) as caught:
+                                        app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+        self.assertEqual(caught.exception.pid, UNREADABLE_PID)
+        process.wait.assert_called_once_with(timeout=0)
 
     def test_linux_process_scan_discards_pid_reused_while_reading_token(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
@@ -717,15 +897,15 @@ else:
             with patch.object(app_runner.sys, 'platform', 'linux'):
                 with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
                     with patch.object(app_runner, 'process_is_owned',
-                                      side_effect=app_runner.UnreadableChildProcess(42)):
+                                      side_effect=app_runner.UnreadableRunnerProcess(42)):
                         with patch.object(app_runner.time, 'monotonic', return_value=0):
                             with patch.object(app_runner.time, 'sleep', side_effect=lambda _: write_stat(b'Z')) as slept:
                                 with patch.object(app_runner.os, 'waitpid') as waitpid:
                                     self.assertFalse(app_runner.wait_for_owned_process(
                                         identity, 'token', SIGNAL_TEST_TIMEOUT_SECONDS))
                     with patch.object(app_runner, 'process_is_owned',
-                                      side_effect=app_runner.UnreadableChildProcess(43)):
-                        with self.assertRaises(app_runner.UnreadableChildProcess):
+                                      side_effect=app_runner.UnreadableRunnerProcess(43)):
+                        with self.assertRaises(app_runner.UnreadableRunnerProcess):
                             app_runner.wait_for_owned_process(
                                 identity, 'token', SIGNAL_TEST_TIMEOUT_SECONDS)
             slept.assert_called_once_with(app_runner.POLL_SECONDS)

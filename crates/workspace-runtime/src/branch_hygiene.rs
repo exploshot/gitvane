@@ -72,6 +72,7 @@ pub fn worktree_logical_bytes(path: &Path) -> SharedResult<u64> {
 pub enum BranchCleanupSkipReason {
     Fresh,
     InUse,
+    Busy,
     Head,
     Base,
     DependentWorktree,
@@ -92,6 +93,7 @@ impl fmt::Display for BranchCleanupSkipReason {
         let reason = match self {
             Self::Fresh => "fresh",
             Self::InUse => "in use",
+            Self::Busy => "busy",
             Self::Head => "HEAD",
             Self::Base => "base",
             Self::DependentWorktree => "base of another worktree",
@@ -115,6 +117,7 @@ impl BranchCleanupSkipReason {
         match self {
             Self::Fresh => "fresh",
             Self::InUse => "inUse",
+            Self::Busy => "busy",
             Self::Head => "head",
             Self::Base => "base",
             Self::DependentWorktree => "dependentWorktree",

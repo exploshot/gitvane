@@ -14,9 +14,9 @@ use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
-    QuarantineReconciliation, SnapshotRemovalPhase, StagedQuarantineIdentity,
-    reconcile_recorded_snapshot_quarantine, record_staged_checkout_snapshot,
-    remove_empty_directory_identity_bound, remove_recorded_snapshot_directory,
+    MAX_STAGED_TREE_DEPTH, QuarantineReconciliation, SNAPSHOT_ROOT_QUARANTINE_NAME,
+    SnapshotRemovalPhase, StagedQuarantineIdentity, reconcile_recorded_snapshot_quarantine,
+    record_staged_checkout_snapshot, remove_recorded_snapshot_directory,
     remove_snapshot_directory_recorded_with,
 };
 use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind};
@@ -49,6 +49,11 @@ const MULTIPLE_WORKTREES: &str = "the branch is checked out in multiple worktree
 const MULTIPLE_BRANCHES: &str = "multiple local branches match MERGE_HEAD";
 const NO_BRANCH: &str = "no local branch matches MERGE_HEAD";
 const OPERATION_ACTIVE: &str = "another worktree has an operation in progress";
+const REBASE_DIRECTORIES: [&str; 2] = ["rebase-merge", "rebase-apply"];
+const REBASE_HEAD_NAME: &str = "head-name";
+const BISECT_START: &str = "BISECT_START";
+const MAX_OPERATION_FILE_BYTES: u64 = 4096;
+const OPERATION_FILE_TOO_LARGE: &str = "operation state file exceeds its bound";
 const UPDATE_REF: &str = "update-ref";
 const NO_DEREF: &str = "--no-deref";
 const DELETE_REF: &str = "-d";
@@ -111,7 +116,7 @@ const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 
 #[cfg(unix)]
-mod cleanup_check {
+pub(crate) mod cleanup_check {
     pub const JSON_DECODE: &str = "cleanup record JSON decoding";
     pub const JSON_ENCODE: &str = "cleanup record JSON encoding";
     pub const RECORD_OPEN: &str = "cleanup record open without following symlinks";
@@ -183,16 +188,35 @@ mod cleanup_check {
     pub const SNAPSHOT_PRESENT: &str = "checkout snapshot is recorded";
     pub const QUARANTINE_STAGED: &str = "pending quarantine reconciles to the staged checkout";
     pub const QUARANTINE_REMOVED: &str = "recorded quarantine reconciles to removed";
+    pub const FOREIGN_ENTRY: &str = "cleanup staging holds only recorded entries; inspect the named entry and remove it manually, then rerun the cleanup";
     pub const STAGED_ABSENT: &str = "quarantined checkout has no staged checkout sibling";
     pub const SINGLE_CHECKOUT: &str = "staged checkout and recovery are not both present";
+    pub const STAGED_TREE_DEPTH: &str = "staged tree entry stays within the maximum depth";
 }
 
 #[cfg(unix)]
-fn invalid_cleanup(path: &std::path::Path, check: &'static str) -> std::io::Error {
+pub(crate) fn invalid_cleanup(path: &std::path::Path, check: &'static str) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
         Error::MergeCleanupValidation { path: path.to_path_buf(), check },
     )
+}
+
+#[cfg(unix)]
+pub(crate) fn staged_tree_depth_path(error: &std::io::Error) -> Option<&std::path::Path> {
+    match error.get_ref().and_then(|inner| inner.downcast_ref::<Error>()) {
+        Some(Error::MergeCleanupValidation { path, check })
+            if *check == cleanup_check::STAGED_TREE_DEPTH =>
+        {
+            Some(path)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn is_staged_tree_depth_error(error: &std::io::Error) -> bool {
+    staged_tree_depth_path(error).is_some()
 }
 
 #[cfg(unix)]
@@ -458,18 +482,165 @@ fn remove_merge_cleanup_intent(
 }
 
 #[cfg(unix)]
+struct ForeignEntrySearch<'a> {
+    roots: &'a [&'a std::path::Path],
+    snapshot: &'a [SnapshotEntry],
+    quarantine: Option<&'a std::path::Path>,
+}
+
+#[cfg(unix)]
+fn is_finder_metadata_file(
+    directory: &std::path::Path,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<bool> {
+    if name.as_encoded_bytes() != FINDER_FILE.as_bytes() {
+        return Ok(false);
+    }
+    let path = directory.join(name);
+    let metadata = std::fs::symlink_metadata(&path)
+        .map_err(|error| cleanup_step(&path, cleanup_check::METADATA, error))?;
+    Ok(metadata.file_type().is_file())
+}
+
+#[cfg(unix)]
+fn sorted_directory_names(
+    directory: &std::path::Path,
+) -> std::io::Result<Option<Vec<std::ffi::OsString>>> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        names.push(entry?.file_name());
+    }
+    names.sort();
+    Ok(Some(names))
+}
+
+#[cfg(unix)]
+fn first_unrecorded_entry(
+    directory: &std::path::Path,
+    relative: &std::path::Path,
+    recorded: &std::collections::BTreeSet<&std::path::Path>,
+    depth: usize,
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    if depth >= MAX_STAGED_TREE_DEPTH {
+        return Err(invalid_cleanup(directory, cleanup_check::STAGED_TREE_DEPTH));
+    }
+    let Some(names) = sorted_directory_names(directory)? else {
+        return Ok(None);
+    };
+    for name in names {
+        if is_finder_metadata_file(directory, &name)? {
+            continue;
+        }
+        let path = directory.join(&name);
+        let name_relative = relative.join(&name);
+        if !recorded.contains(name_relative.as_path()) {
+            return Ok(Some(path));
+        }
+        if std::fs::symlink_metadata(&path)?.file_type().is_dir()
+            && let Some(found) = first_unrecorded_entry(&path, &name_relative, recorded, depth + 1)?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(unix)]
+fn first_unrecorded_quarantine_entry(
+    quarantine: &std::path::Path,
+    snapshot: &[SnapshotEntry],
+    recorded: &std::collections::BTreeSet<&std::path::Path>,
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    let Some(names) = sorted_directory_names(quarantine)? else {
+        return Ok(None);
+    };
+    let recorded_indices = snapshot
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (index.to_string(), entry))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for name in names {
+        let path = quarantine.join(&name);
+        let indexed = name.to_str().and_then(|name| recorded_indices.get(name));
+        if let Some(entry) = indexed {
+            if std::fs::symlink_metadata(&path)?.file_type().is_dir()
+                && let Some(found) = first_unrecorded_entry(
+                    &path,
+                    &entry.relative,
+                    recorded,
+                    entry.relative.components().count(),
+                )?
+            {
+                return Ok(Some(found));
+            }
+        } else if name.to_str() != Some(SNAPSHOT_ROOT_QUARANTINE_NAME)
+            && !is_finder_metadata_file(quarantine, &name)?
+        {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(unix)]
+fn first_foreign_entry(search: &ForeignEntrySearch) -> std::io::Result<Option<std::path::PathBuf>> {
+    let recorded = search
+        .snapshot
+        .iter()
+        .map(|entry| entry.relative.as_path())
+        .collect::<std::collections::BTreeSet<_>>();
+    for root in search.roots {
+        if let Some(found) = first_unrecorded_entry(root, std::path::Path::new(""), &recorded, 0)? {
+            return Ok(Some(found));
+        }
+    }
+    match search.quarantine {
+        Some(quarantine) => {
+            first_unrecorded_quarantine_entry(quarantine, search.snapshot, &recorded)
+        }
+        None => Ok(None),
+    }
+}
+
+#[cfg(unix)]
+fn blocked_by_foreign_entry(
+    search: &ForeignEntrySearch,
+    path: &std::path::Path,
+    check: &'static str,
+    source: std::io::Error,
+) -> std::io::Error {
+    if source.kind() != std::io::ErrorKind::DirectoryNotEmpty {
+        return cleanup_step(path, check, source);
+    }
+    match first_foreign_entry(search) {
+        Ok(Some(entry)) => invalid_cleanup(&entry, cleanup_check::FOREIGN_ENTRY),
+        Ok(None) => cleanup_step(path, check, source),
+        Err(enumeration) => cleanup_step(path, cleanup_check::DIRECTORY_READ, enumeration),
+    }
+}
+
+#[cfg(unix)]
 fn remove_unrecorded_merge_cleanup_staging(
     staging: &std::path::Path,
     identity: (u64, u64),
 ) -> std::io::Result<()> {
+    let roots = [staging];
+    let search = ForeignEntrySearch { roots: &roots, snapshot: &[], quarantine: None };
     if remove_staged_directory_until_done(|| {
         remove_staged_directory_without_checkout(staging, None, FINDER_FILE, identity)
     })
-    .map_err(|error| cleanup_step(staging, cleanup_check::STAGING_REMOVAL, error))?
-    {
+    .map_err(|error| {
+        blocked_by_foreign_entry(&search, staging, cleanup_check::STAGING_REMOVAL, error)
+    })? {
         Ok(())
     } else {
-        Err(cleanup_step(
+        Err(blocked_by_foreign_entry(
+            &search,
             staging,
             cleanup_check::STAGING_REMOVAL,
             std::io::ErrorKind::DirectoryNotEmpty.into(),
@@ -618,6 +789,63 @@ pub enum BranchCleanupCondition {
         verdict: Box<BranchHygieneVerdict>,
         include_ignored: bool,
     },
+}
+
+fn operation_holds_branch(
+    repo: &mut Repository,
+    candidate: &MergeCleanupCandidate,
+) -> Result<bool, Error> {
+    match repo.state() {
+        RepositoryState::Merge => {
+            let mut merge_heads = Vec::new();
+            repo.mergehead_foreach(|oid| {
+                merge_heads.push(*oid);
+                true
+            })
+            .map_err(|error| git_err(OPERATION, error))?;
+            let tip =
+                Oid::from_str(&candidate.tip_oid).map_err(|error| git_err(OPERATION, error))?;
+            Ok(merge_heads.contains(&tip))
+        }
+        RepositoryState::Rebase
+        | RepositoryState::RebaseInteractive
+        | RepositoryState::RebaseMerge => {
+            let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
+            for directory in REBASE_DIRECTORIES {
+                let head_name = repo.path().join(directory).join(REBASE_HEAD_NAME);
+                if read_operation_file(&head_name)?
+                    .is_some_and(|name| name.trim_end() == branch_ref)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        RepositoryState::Bisect => Ok(read_operation_file(&repo.path().join(BISECT_START))?
+            .is_some_and(|name| name.trim_end() == candidate.branch_name)),
+        _ => Ok(false),
+    }
+}
+
+fn read_operation_file(path: &std::path::Path) -> Result<Option<String>, Error> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_OPERATION_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    if bytes.len() as u64 > MAX_OPERATION_FILE_BYTES {
+        return Err(Error::Git {
+            operation: OPERATION,
+            detail: OPERATION_FILE_TOO_LARGE.to_owned(),
+        });
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {
@@ -1830,8 +2058,20 @@ fn replay_merge_cleanup_record(
             &identity,
             snapshot,
         )
-        .map_err(|error| cleanup_step(&quarantine.path, cleanup_check::QUARANTINE_REMOVED, error))?
-        {
+        .map_err(|error| {
+            let moved_root = quarantine.path.join(SNAPSHOT_ROOT_QUARANTINE_NAME);
+            let search = ForeignEntrySearch {
+                roots: &[recovery.as_path(), moved_root.as_path()],
+                snapshot,
+                quarantine: Some(quarantine.path.as_path()),
+            };
+            blocked_by_foreign_entry(
+                &search,
+                &quarantine.path,
+                cleanup_check::QUARANTINE_REMOVED,
+                error,
+            )
+        })? {
             QuarantineReconciliation::Removed => {}
             QuarantineReconciliation::Staged | QuarantineReconciliation::Unrecovered => {
                 return Err(invalid_cleanup(&quarantine.path, cleanup_check::QUARANTINE_REMOVED));
@@ -1921,9 +2161,7 @@ fn replay_merge_cleanup_record(
                     cleanup_step(&backup.path, cleanup_check::SNAPSHOT_REMOVAL, error)
                 })?;
             }
-            remove_empty_directory_identity_bound(backup_staging, directory_identity).map_err(
-                |error| cleanup_step(backup_staging, cleanup_check::STAGING_REMOVAL, error),
-            )?;
+            remove_unrecorded_merge_cleanup_staging(backup_staging, directory_identity)?;
         }
     }
     finish_merge_cleanup_stage(repo, &staging)
@@ -2855,7 +3093,7 @@ fn cleanup_branch_inner(
     environment: GitEnvironmentPolicy,
     after_move_phase: impl FnMut(MergeCleanupMovePhase, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<MergeCleanup, Error> {
-    let repo = open_repository(repo_path)?;
+    let mut repo = open_repository(repo_path)?;
     let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     #[cfg(unix)]
     let recovery = replay_merge_cleanup_quarantines(&repo)?;
@@ -2863,7 +3101,10 @@ fn cleanup_branch_inner(
     if let Err(error) = recovery.check_target(&repo, None, Some(&candidate.branch_name)) {
         return Ok(recovery.skipped(error));
     }
-    if repo.state() != RepositoryState::Clean {
+    if repo.state() != RepositoryState::Clean
+        && (matches!(condition, BranchCleanupCondition::Head)
+            || operation_holds_branch(&mut repo, candidate)?)
+    {
         return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
     }
     let current = validate_merge_cleanup_branch(repo_path, &candidate.branch_name)?;
@@ -2968,14 +3209,19 @@ fn cleanup_branch_inner(
             if state.worktree.locked {
                 return Err(Error::WorktreeRemoveLocked { worktree_path: worktree.path.clone() });
             }
+            if linked.state() != RepositoryState::Clean {
+                return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
+            }
             check_cleanup_worktree(&linked, &worktree.path, environment, allow_ignored)?;
             if bound.is_some() {
                 return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
             }
             bound = Some((worktree.path.clone(), false));
         } else if worktree.path != repo_path && !missing {
-            let other = open_repository(&worktree.path)?;
-            if other.state() != RepositoryState::Clean {
+            let mut other = open_repository(&worktree.path)?;
+            if other.state() != RepositoryState::Clean
+                && operation_holds_branch(&mut other, candidate)?
+            {
                 return Err(Error::BranchMutationRefused {
                     branch_name: candidate.branch_name.clone(),
                     detail: format!("{OPERATION_ACTIVE}: {}", worktree.path),

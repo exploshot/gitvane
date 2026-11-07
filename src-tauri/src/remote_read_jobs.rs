@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
+use shared_types::remote_connect::RESOURCE_STAGING_FIRST_SEQUENCE;
 use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, JobProgress,
 };
@@ -35,6 +36,7 @@ pub(super) struct ReadRegistration(u64);
 pub(super) enum JobKind {
     Read,
     Transport,
+    Staging,
 }
 
 pub(super) enum TransportSettlement {
@@ -109,7 +111,7 @@ impl ReadJobs {
                 }
                 return Err(cancelled(job, JobCancellationReason::SupersededByNewerRequest));
             }
-            let exclusive = kind == JobKind::Transport || entry.kind == JobKind::Transport;
+            let exclusive = kind != JobKind::Read || entry.kind != JobKind::Read;
             if exclusive && !terminal(&entry.progress.phase) {
                 return Err(invalid(TRANSPORT_RUNNING));
             }
@@ -189,6 +191,14 @@ impl ReadJobs {
         Ok((stop, registration))
     }
 
+    pub(super) fn next_staging_job(&self, query_key: &str) -> Result<JobId> {
+        let sequence = match self.sequences.get(query_key) {
+            Some(watermark) => watermark.checked_add(1).ok_or_else(|| invalid(EXHAUSTED))?,
+            None => RESOURCE_STAGING_FIRST_SEQUENCE,
+        };
+        Ok(JobId { query_key: query_key.to_owned(), sequence })
+    }
+
     fn registered(&mut self, job: &JobId, registration: ReadRegistration) -> Result<&mut ReadJob> {
         self.jobs
             .get_mut(job)
@@ -255,6 +265,22 @@ impl ReadJobs {
         Ok(())
     }
 
+    pub(super) fn progress(
+        &mut self,
+        job: &JobId,
+        registration: ReadRegistration,
+        completed_units: u32,
+        total_units: u32,
+    ) {
+        let entry = self.jobs.get_mut(job).filter(|entry| entry.registration == registration);
+        if let Some(entry) = entry
+            && !terminal(&entry.progress.phase)
+        {
+            entry.progress.completed_units = completed_units;
+            entry.progress.total_units = Some(total_units);
+        }
+    }
+
     pub(super) fn abandon(&mut self, job: &JobId, registration: ReadRegistration) {
         let entry = self.jobs.get_mut(job).filter(|entry| entry.registration == registration);
         if let Some(entry) = entry
@@ -262,7 +288,7 @@ impl ReadJobs {
         {
             let reason = *entry.cancellation.get_or_insert(JobCancellationReason::RequestedByUser);
             entry.progress.phase = match entry.kind {
-                JobKind::Read => {
+                JobKind::Read | JobKind::Staging => {
                     JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint }
                 }
                 JobKind::Transport => outcome_unknown(),

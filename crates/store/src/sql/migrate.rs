@@ -1,15 +1,21 @@
+use std::path::Path;
+use std::time::Instant;
+
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use shared_errors::{Error, Result};
 
+use crate::sql::database_identity::DatabaseWitness;
 use crate::sql::error::{sql_boxed_err, sql_err, sql_failure};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::review_analysis::{
     backfill_review_analysis_file_index, backfill_review_analysis_sections,
+    review_analysis_file_index_backfill_pending, review_analysis_sections_backfill_pending,
 };
 use crate::sql::sqlite_catalog::sqlite_master;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::writer_lock::{acquire_verified_writer_lock_until, writer_lock_deadline};
 
 pub const DIESEL_MIGRATION_TABLE: &str = "__diesel_schema_migrations";
 pub const SQLITE_INTERNAL_TABLE_PATTERN: &str = "sqlite_%";
@@ -33,6 +39,42 @@ diesel::table! {
     migration_journal (version) {
         version -> Text,
     }
+}
+
+pub(crate) fn apply_migrations_under_writer_lock(
+    connection: &mut SqliteConnection,
+    database_path: &Path,
+    witness: &DatabaseWitness,
+) -> Result<()> {
+    let writer = if open_work_pending(connection)? {
+        Some(acquire_verified_writer_lock_until(
+            database_path,
+            writer_lock_deadline(Instant::now()),
+            witness,
+        )?)
+    } else {
+        None
+    };
+    let applied = apply_migrations(connection);
+    drop(writer);
+    applied
+}
+
+fn open_work_pending(connection: &mut SqliteConnection) -> Result<bool> {
+    if !migration_table_present(connection)? {
+        return Ok(true);
+    }
+    if applied_migration_count(connection)? > embedded_migration_count()? {
+        return Ok(false);
+    }
+    if connection
+        .has_pending_migration(MIGRATIONS)
+        .map_err(sql_boxed_err(MIGRATE_OPERATION, SQL_DATABASE_SUBJECT))?
+    {
+        return Ok(true);
+    }
+    Ok(review_analysis_file_index_backfill_pending(connection)?
+        || review_analysis_sections_backfill_pending(connection)?)
 }
 
 pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> {
@@ -94,14 +136,18 @@ fn peer_schema_counts(connection: &mut SqliteConnection) -> Result<(u32, u32)> {
     ))
 }
 
-pub(crate) fn apply_peer_migrations(connection: &mut SqliteConnection) -> Result<()> {
+pub(crate) fn apply_peer_migrations(
+    connection: &mut SqliteConnection,
+    database_path: &Path,
+    witness: &DatabaseWitness,
+) -> Result<()> {
     if migration_table_present(connection)? {
         let (applied, embedded) = peer_schema_counts(connection)?;
         if applied == embedded {
             return ProviderAccountRepository::verify_host_conformance(connection);
         }
     }
-    apply_migrations(connection)
+    apply_migrations_under_writer_lock(connection, database_path, witness)
 }
 
 pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()> {

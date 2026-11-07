@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import { useMenuInteraction } from '@/composables/useMenuInteraction'
+import { useNestedLayers } from '@/composables/useNestedLayers'
 import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS, withoutEmptySeparatorGroups } from '@/constants/contextMenu'
 import type { ContextMenuAction, ContextMenuCommand } from '@/constants/contextMenu'
 
@@ -18,6 +19,7 @@ const top = ref(0)
 const panel = ref<InstanceType<typeof GcSurface> | null>(null)
 const panelElement = computed(() => panel.value?.getElement() ?? null)
 const trigger = ref<HTMLElement | null>(null)
+const layers = useNestedLayers(() => panelElement.value)
 const requested = ref({ x: 0, y: 0 })
 const reasonPrefix = `gc-menu-reason-${useId()}`
 const interaction = useMenuInteraction({ panel: panelElement, invoker: () => trigger.value, dismiss: () => close(true) })
@@ -47,7 +49,7 @@ function close(restore = false): void {
 }
 
 function onOutside(event: Event): void {
-  if (event.target instanceof Node && panelElement.value?.contains(event.target) === true) return
+  if (event.target instanceof Node && layers.contains(event.target)) return
   close(true)
 }
 

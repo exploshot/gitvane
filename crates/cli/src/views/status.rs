@@ -1,6 +1,7 @@
 use super::{render_table, sanitize};
 use crate::reply::Failure;
 use crate::target::PathDisplay;
+use shared_types::profile_writer::{ProfilePeerUnknownCause, ProfileWriterState};
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 
 const TITLE: &str = "Changes";
@@ -17,6 +18,36 @@ const SOURCE_UNKNOWN: &str = "unknown source";
 const TARGET_UNKNOWN: &str = "unknown target";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
+const PROFILE_WRITERS: &str = "Profile writers:";
+const PROFILE_DAEMON_PEER: &str = "shared with a live daemon";
+const PROFILE_UNKNOWN: &str = "peer state unknown";
+const CAUSE_UNTRUSTED_RUNTIME: &str = "daemon runtime directory is not private";
+const CAUSE_DISCOVERY_OVERFLOW: &str = "too many daemon runtime directories";
+const CAUSE_RUNTIME_UNREADABLE: &str = "daemon runtime directory is unreadable";
+const CAUSE_SOCKET_UNREADABLE: &str = "daemon socket is unreadable";
+const CAUSE_PROBE_TIMED_OUT: &str = "daemon socket probe timed out";
+
+pub fn profile_writer(state: ProfileWriterState) -> Option<String> {
+    match state {
+        ProfileWriterState::Alone => None,
+        ProfileWriterState::DaemonPeer => {
+            Some(format!("{PROFILE_WRITERS} {PROFILE_DAEMON_PEER}\n"))
+        }
+        ProfileWriterState::Unknown { cause } => {
+            Some(format!("{PROFILE_WRITERS} {PROFILE_UNKNOWN} ({})\n", cause_text(cause)))
+        }
+    }
+}
+
+fn cause_text(cause: ProfilePeerUnknownCause) -> &'static str {
+    match cause {
+        ProfilePeerUnknownCause::UntrustedRuntime => CAUSE_UNTRUSTED_RUNTIME,
+        ProfilePeerUnknownCause::DiscoveryOverflow => CAUSE_DISCOVERY_OVERFLOW,
+        ProfilePeerUnknownCause::RuntimeUnreadable => CAUSE_RUNTIME_UNREADABLE,
+        ProfilePeerUnknownCause::SocketUnreadable => CAUSE_SOCKET_UNREADABLE,
+        ProfilePeerUnknownCause::ProbeTimedOut => CAUSE_PROBE_TIMED_OUT,
+    }
+}
 
 pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
     let mut output = format!("{}\n", head(status));

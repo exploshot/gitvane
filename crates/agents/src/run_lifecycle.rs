@@ -1169,8 +1169,10 @@ impl AgentRunner for DirectProcessRunner {
                 })
                 .await
                 .map_err(|_| crate::os_sandbox::unavailable())??;
-                launch.profile =
-                    Arc::new(launch.profile.as_ref().clone().with_os_sandbox(worktree));
+                let denied_paths = crate::os_sandbox::profile_lock_sidecars(store.database_path());
+                launch.profile = Arc::new(
+                    launch.profile.as_ref().clone().with_os_sandbox(worktree, denied_paths),
+                );
             }
             let input = serde_json::to_string(&context.input).map_err(|_| {
                 run_error(AgentRunError::InvalidRequest {
@@ -1460,6 +1462,7 @@ pub enum RunTransition {
         session_id: CliSessionId,
     },
     Failed(RunFailure),
+    ParentFlowEnded,
     RecoveryBlocked(RunFailure),
     Requeued,
     RetryAfterLimit {
@@ -1527,6 +1530,7 @@ pub fn apply_run_transition(
         (Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
+        (Idle, RunTransition::ParentFlowEnded) => (Failed, RunStepKind::Reconcile),
         (
             Running,
             RunTransition::Failed(
@@ -1699,6 +1703,16 @@ pub fn apply_run_transition(
                 next.resume_session_id = None;
             }
         }
+        RunTransition::ParentFlowEnded => {
+            if current.run.kind != RunKind::LocalTask || current.owner_instance_id.is_some() {
+                return Err(invalid_transition(from, transition));
+            }
+            next.run.failure = Some(RunFailure::ParentFlowEnded);
+            next.resume_session_id = None;
+            if next.run.worktree_id.is_some() {
+                next.run.disposition = WorktreeDisposition::RetainedUnknown;
+            }
+        }
         RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {
             if !matches!(next.run.failure, Some(RunFailure::RunnerHostRejected { .. })) {
                 next.run.failure = Some(reason.clone());
@@ -1753,14 +1767,14 @@ pub fn apply_run_transition(
         revision: next.run.revision,
         run_state: to,
         kind,
-        state: if matches!(to, Failed | RecoveryBlocked) {
-            RunStepState::Failed
-        } else {
-            RunStepState::Succeeded
+        state: match transition {
+            RunTransition::Failed(_) | RunTransition::RecoveryBlocked(_) => RunStepState::Failed,
+            _ => RunStepState::Succeeded,
         },
         started_at_ms: now_ms,
         finished_at_ms: Some(now_ms),
         failure: match transition {
+            RunTransition::Cleanup(_) => None,
             RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {
                 Some(reason.clone())
             }

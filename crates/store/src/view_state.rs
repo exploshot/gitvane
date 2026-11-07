@@ -17,6 +17,7 @@ use crate::schema::{WORKTREE_VIEW_STATE_TABLE, worktree_view_state_key};
 use crate::sql::DURABLE_RECORD_LIST_LIMIT;
 use crate::sql::durable_records;
 use crate::sql::error::{sql_err, write_transaction};
+use crate::sql::payload_bytes_of;
 use crate::sql::schema::durable_worktree_view_state;
 use crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE;
 
@@ -129,7 +130,7 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
             reason: "worktree path is not valid UTF-8".to_string(),
         })?;
 
-    store.call_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&canonical, &key))?, move |connection| {
         write_transaction(
             connection,
             PUT_OPERATION,
@@ -161,7 +162,7 @@ pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) ->
             reason: "worktree path is not valid UTF-8".to_string(),
         })?;
     let changes = patch.changes.clone();
-    store.call_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&canonical_path, &changes, &key))?, move |connection| {
         write_transaction(
             connection,
             PATCH_OPERATION,
@@ -318,7 +319,7 @@ pub fn get_worktree_view_state(
     let key = worktree_view_state_key(worktree_path)?;
     let requested_path = std::fs::canonicalize(worktree_path)
         .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?;
-    store.call_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&key, &requested_path))?, move |connection| {
         write_transaction(
             connection,
             GET_OPERATION,
@@ -379,7 +380,7 @@ pub fn get_worktree_view_state(
 }
 
 pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLoad, Error> {
-    store.call_blocking(|connection| {
+    store.write_blocking(payload_bytes_of(&())?, |connection| {
         write_transaction(
             connection,
             LOAD_OPERATION,

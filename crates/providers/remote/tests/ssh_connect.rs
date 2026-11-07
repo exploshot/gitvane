@@ -1,13 +1,15 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
     AuthSecret, Cancellation, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DaemonDeploymentConsent,
-    DeploymentConsentToken, ReadHandler, RemoteServer, SshConnectConfig, SshStagingConfig,
-    StagedDaemon, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
-    connect_owned_remote, connect_owned_remote_with_resources, daemon_deployment_consent_request,
-    daemon_ready_line, discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle,
+    DeploymentConsentToken, ReadHandler, RejectedDaemonArtifact, RemoteServer, SshConnectConfig,
+    SshStagingConfig, StagedDaemon, TransportLimits, VerifiedDaemonArtifact,
+    VerifiedResourceBundle, connect_owned_remote, connect_owned_remote_with_resources,
+    daemon_deployment_consent_request, daemon_ready_line, discover_ssh_host, stage_daemon,
+    verify_daemon_artifact_bundle,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_errors::{DaemonArtifactProtocolMismatch, Error, RemoteProtocolRefusal, Result};
+use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -25,6 +27,8 @@ use std::time::Duration;
 mod bootstrap;
 #[path = "support/resources.rs"]
 mod resources;
+#[path = "support/trace_capture.rs"]
+mod trace_capture;
 const HELPER: &str = "connect_process_helper";
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
@@ -43,6 +47,9 @@ const PRE_READY_OBSERVATION: Duration = Duration::from_secs(5);
 const REPEATED_OWNED_ATTEMPTS: usize = 4;
 const REPEATED_READ_VALUE: u32 = 284;
 const GRANTED_AT: i64 = 1;
+const READY_BUDGET_MS: u64 = 30_000;
+const OTHER_TARGET_BUNDLE: &str = "other-target-bundle";
+const STALE_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -196,6 +203,7 @@ fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
         ssh_binary: fixture.config.ssh_binary.clone(),
         known_hosts: fixture.config.known_hosts.clone(),
         artifacts: vec![artifact],
+        rejected_artifacts: Vec::new(),
         client_version: ProtocolText::try_from("coordinator-test".to_owned()).unwrap(),
         limits: TransportLimits::default(),
         consent: Arc::new(FixtureDeploymentConsent),
@@ -333,10 +341,16 @@ async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authent
     )
     .await;
     match result {
-        Err(shared_errors::RemoteConnectError::Timeout {
-            phase: shared_errors::RemoteConnectPhase::Launch,
-        }) => {}
-        Err(error) => panic!("unexpected readiness refusal: {error}"),
+        Err(error) => assert!(
+            matches!(
+                error.without_diagnostics(),
+                shared_errors::RemoteConnectError::Timeout {
+                    phase: shared_errors::RemoteConnectPhase::Launch,
+                    ..
+                }
+            ),
+            "unexpected readiness refusal: {error}"
+        ),
         Ok(owned) => {
             owned.shutdown_complete().await.unwrap();
             panic!("daemon with invalid readiness connected");
@@ -551,7 +565,10 @@ async fn failed_authentication_stops_owner_before_removing_its_tunnel() {
     let result =
         connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
             .await;
-    assert!(matches!(result, Err(shared_errors::RemoteConnectError::Protocol(_))));
+    assert!(matches!(
+        result.map_err(shared_errors::RemoteConnectError::into_undiagnosed),
+        Err(shared_errors::RemoteConnectError::Protocol(_))
+    ));
     fixture.marker(OWNER_BEFORE_TUNNEL_MARKER).await;
     assert!(!fixture.runtime().exists());
     let local =
@@ -569,7 +586,7 @@ async fn authentication_version_and_catalog_failures_never_handoff_and_cleanup_o
                 .await;
         let error = match result {
             Ok(_) => panic!("invalid peer cannot handoff"),
-            Err(error) => error,
+            Err(error) => error.into_undiagnosed(),
         };
         match mode {
             "authfail" => assert!(matches!(error, shared_errors::RemoteConnectError::Protocol(_))),
@@ -588,6 +605,51 @@ async fn authentication_version_and_catalog_failures_never_handoff_and_cleanup_o
     }
     assert_eq!(results.len(), 3);
 }
+fn other_target_artifact(
+    fixture: &bootstrap::Fixture,
+    host: DaemonArtifactTarget,
+) -> Arc<VerifiedDaemonArtifact> {
+    let other = [
+        DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+        DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
+    ]
+    .into_iter()
+    .find(|target| *target != host)
+    .unwrap();
+    let source = fixture.root.path().join("bundle");
+    let directory = fixture.root.path().join(OTHER_TARGET_BUNDLE);
+    fs::create_dir(&directory).unwrap();
+    fs::copy(source.join("gitvane-daemon"), directory.join("gitvane-daemon")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(source.join("manifest.json")).unwrap()).unwrap();
+    manifest["target"] = serde_json::to_value(other).unwrap();
+    fs::write(directory.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    Arc::new(verify_daemon_artifact_bundle(&directory, other, env!("CARGO_PKG_VERSION")).unwrap())
+}
+#[tokio::test]
+async fn host_whose_artifact_was_rejected_is_incompatible_and_stages_nothing() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "normal").unwrap();
+    let mut config = config(&fixture);
+    let host = config.artifacts[0].manifest().target();
+    config.artifacts = vec![other_target_artifact(&fixture, host)];
+    config.rejected_artifacts = vec![RejectedDaemonArtifact::new(
+        host,
+        Some(DaemonArtifactProtocolMismatch {
+            found: STALE_PROTOCOL_VERSION,
+            expected: REMOTE_PROTOCOL_VERSION,
+        }),
+    )];
+    let result =
+        connect_owned_remote::<Operation, u32>(config, fixture.config.intent.clone()).await;
+    assert!(matches!(
+        result,
+        Err(shared_errors::RemoteConnectError::Protocol(
+            Error::RemoteDaemonArtifactIncompatible { target, .. }
+        )) if target == host.as_str()
+    ));
+    assert!(fixture.stages().is_empty());
+}
 #[tokio::test]
 async fn same_label_grant_for_a_different_repository_path_is_rejected() {
     let fixture = bootstrap::Fixture::new("normal", HELPER);
@@ -595,7 +657,10 @@ async fn same_label_grant_for_a_different_repository_path_is_rejected() {
     let result =
         connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
             .await;
-    assert!(matches!(result, Err(shared_errors::RemoteConnectError::InvalidCatalog)));
+    assert!(matches!(
+        result.map_err(shared_errors::RemoteConnectError::into_undiagnosed),
+        Err(shared_errors::RemoteConnectError::InvalidCatalog)
+    ));
     fixture.marker("stopped").await;
     assert!(!fixture.runtime().exists());
     assert!(fixture.stages().is_empty());
@@ -637,4 +702,72 @@ async fn dropping_authenticated_owner_keeps_joined_background_cleanup() {
     assert!(!fixture.runtime().exists());
     assert!(!local.parent().unwrap().exists());
     assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn launch_timeout_fills_phase_host_elapsed_budget_and_emits_phase_events() {
+    let capture = trace_capture::TraceCapture::default();
+    let _subscriber = tracing::subscriber::set_default(capture.clone());
+    let invalid_ready = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(invalid_ready.root.path().join("test-mode"), INVALID_READY_MODE).unwrap();
+    fs::write(invalid_ready.root.path().join("shim-startup-ready"), DAEMON_READY_LINE).unwrap();
+    let host = invalid_ready.config.intent.host().to_owned();
+    let result = connect_owned_remote::<Operation, u32>(
+        config(&invalid_ready),
+        invalid_ready.config.intent.clone(),
+    )
+    .await;
+    let error = match result {
+        Err(error) => error,
+        Ok(owned) => {
+            owned.shutdown_complete().await.unwrap();
+            panic!("daemon with invalid readiness connected");
+        }
+    };
+    assert!(error.is_timeout());
+    let failure = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+    assert_eq!(
+        failure.phase(),
+        Some(shared_types::remote_connect::RemoteConnectFailurePhase::Launch)
+    );
+    assert_eq!(failure.host(), Some(host.as_str()));
+    let elapsed = failure.elapsed_ms().unwrap();
+    let budget = failure.budget_ms().unwrap();
+    assert!(elapsed > 0 && elapsed <= budget + WAIT.as_millis() as u64);
+    assert_eq!(budget, READY_BUDGET_MS);
+
+    let events = capture.events();
+    let for_phase = |phase: &str, message: &str| {
+        events
+            .iter()
+            .filter(|event| {
+                event.fields.get("phase").map(String::as_str) == Some(phase)
+                    && event.fields.get("message").map(String::as_str) == Some(message)
+                    && event.fields.get("host").map(String::as_str) == Some(host.as_str())
+            })
+            .count()
+    };
+    for phase in ["Capability", "Upload", "Preparation"] {
+        assert!(for_phase(phase, "remote connect phase started") >= 1, "{phase} start");
+    }
+    for phase in ["Capability", "Upload"] {
+        assert!(for_phase(phase, "remote connect phase finished") >= 1, "{phase} end");
+    }
+    assert_eq!(for_phase("Launch", "remote connect phase timed out"), 1);
+    assert_eq!(for_phase("Preparation", "remote connect phase timed out"), 0);
+    let timed_out = events
+        .iter()
+        .filter(|event| {
+            event.fields.get("message").map(String::as_str)
+                == Some("remote connect phase timed out")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(timed_out.len(), 1);
+    assert_eq!(timed_out[0].level, tracing::Level::WARN);
+    assert!(timed_out[0].fields.contains_key("elapsed_ms"));
+    assert!(timed_out[0].fields.contains_key("budget_ms"));
+    assert!(timed_out[0].fields.contains_key("code"));
+    assert!(events.iter().all(|event| {
+        event.fields.keys().all(|key| !matches!(key.as_str(), "secret" | "token" | "key"))
+    }));
 }

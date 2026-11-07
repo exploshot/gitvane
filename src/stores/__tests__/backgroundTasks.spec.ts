@@ -2,14 +2,16 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS, BACKGROUND_TASK_DEADLINE_MS, BACKGROUND_TASK_EXPIRY_CANCEL_REASON, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS } from '@/constants/backgroundTasks'
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { supersededJob } from '@/utils/jobSupersession'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
-import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_QUEUE_DEADLINE_ERROR_CODE, IPC_JOB_RUN_DEADLINE_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
@@ -18,12 +20,18 @@ import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
 const getJobProgress = vi.hoisted(() => vi.fn())
+const cancelJob = vi.hoisted(() => vi.fn())
+const EXPIRING_JOB = { queryKey: 'expiring-read', sequence: 1 }
+const FIRST_PROGRESS = 1
+const PROGRESS_TOTAL = 5
 
-vi.mock('@/api/ipcCommands', () => ({ commands: { getJobProgress } }))
+vi.mock('@/api/ipcCommands', () => ({ commands: { getJobProgress, cancelJob } }))
 
 beforeEach(() => {
   vi.useFakeTimers()
   getJobProgress.mockReset()
+  cancelJob.mockReset()
+  cancelJob.mockResolvedValue({ status: 'ok', data: null })
   setActivePinia(createPinia())
 })
 afterEach(() => {
@@ -1179,5 +1187,207 @@ describe('background tasks store', () => {
     expect(messages.items.map(item => [item.text, item.count])).toEqual([['stale', 1]])
     tasks.warn(start, 'unavailable')
     expect(messages.items.map(item => [item.text, item.count])).toEqual([['unavailable', 2]])
+  })
+})
+
+describe('background task deadlines', () => {
+  it('fails a stuck keychain approval row into the message centre so it cannot starve other rows', () => {
+    const tasks = useBackgroundTasksStore()
+    const stuck = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
+    const read = tasks.begin({ kind: 'issues', repoPath: REPO, subject: 'Issue trackers' })
+    expect(tasks.tasks).toHaveLength(2)
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS)
+
+    expect(tasks.tasks.map(task => task.id)).toEqual([read])
+    expect(tasks.tasks.some(task => task.id === stuck)).toBe(false)
+    const items = useMessagesStore().items
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ text: BACKGROUND_TASK_COPY.credentialDeadlineExceeded,
+      failure: { code: IPC_JOB_QUEUE_DEADLINE_ERROR_CODE } })
+  })
+
+  it('fails a read row that never completes with the run deadline code', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'running' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    vi.advanceTimersByTime(1)
+    expect(tasks.tasks).toHaveLength(0)
+    const items = useMessagesStore().items
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ failure: { code: IPC_JOB_RUN_DEADLINE_ERROR_CODE } })
+    expect(items[0]?.text).toBe(BACKGROUND_TASK_COPY.deadlineExceeded(BACKGROUND_TASK_COPY.label('refresh', null)))
+  })
+
+  it('fails a queued read row with the queue deadline code', () => {
+    const tasks = useBackgroundTasksStore()
+    tasks.begin({ kind: 'localPullRequests', repoPath: REPO, phase: 'queued' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([IPC_JOB_QUEUE_DEADLINE_ERROR_CODE])
+  })
+
+  it('does not fail a row that settled before its deadline', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'running' })
+    tasks.settle(id)
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS * 2)
+
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('leaves long-running mutations without a deadline', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'fetch', repoPath: REPO, phase: 'running' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS * 4)
+
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('restarts the deadline when progress advances but not when a poll repeats it', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'component-progress', repoPath: REPO, phase: 'running' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    tasks.report(id, FIRST_PROGRESS, PROGRESS_TOTAL)
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+    tasks.report(id, FIRST_PROGRESS, PROGRESS_TOTAL)
+    vi.advanceTimersByTime(1)
+
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([IPC_JOB_RUN_DEADLINE_ERROR_CODE])
+  })
+
+  it('keeps a progressing row alive across several deadline windows', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'repository-load', repoPath: REPO, phase: 'running' })
+
+    for (let step = 0; step < 4; step += 1) {
+      vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+      tasks.report(id, step + 1, null)
+    }
+
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('restarts the deadline when a queued row starts running', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'queued' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    tasks.setPhase(id, 'running')
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS - 1)
+    expect(tasks.tasks.map(task => task.id)).toEqual([id])
+
+    vi.advanceTimersByTime(1)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([IPC_JOB_RUN_DEADLINE_ERROR_CODE])
+  })
+
+  it('cancels the backend job of an expired row and says cancellation was requested', () => {
+    const tasks = useBackgroundTasksStore()
+    tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'running', job: EXPIRING_JOB })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(cancelJob).toHaveBeenCalledOnce()
+    expect(cancelJob).toHaveBeenCalledWith({ job: EXPIRING_JOB, reason: BACKGROUND_TASK_EXPIRY_CANCEL_REASON })
+    expect(useMessagesStore().items[0]?.text)
+      .toBe(BACKGROUND_TASK_COPY.deadlineCancelled(BACKGROUND_TASK_COPY.label('refresh', null)))
+  })
+
+  it('runs the owner cancel callback of an expired row instead of cancelling the job twice', () => {
+    const tasks = useBackgroundTasksStore()
+    const cancelOwner = vi.fn()
+    tasks.begin({ kind: 'component-progress', repoPath: REPO, phase: 'running', job: EXPIRING_JOB, cancel: cancelOwner })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(cancelOwner).toHaveBeenCalledOnce()
+    expect(cancelJob).not.toHaveBeenCalled()
+  })
+
+  it('does not claim a cancellation for an expired row that has nothing to cancel', () => {
+    const tasks = useBackgroundTasksStore()
+    tasks.begin({ kind: 'refresh', repoPath: REPO, phase: 'running' })
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(cancelJob).not.toHaveBeenCalled()
+    expect(useMessagesStore().items[0]?.text)
+      .toBe(BACKGROUND_TASK_COPY.deadlineExceeded(BACKGROUND_TASK_COPY.label('refresh', null)))
+  })
+
+  it('shares one row between identical in-flight reads and expires it once', () => {
+    const tasks = useBackgroundTasksStore()
+    const owners = Array.from({ length: 6 }, () => tasks.begin({ kind: 'issues', repoPath: REPO, subject: 'Issue trackers' }))
+    expect(new Set(owners).size).toBe(6)
+    expect(tasks.tasks).toHaveLength(1)
+
+    vi.advanceTimersByTime(BACKGROUND_TASK_DEADLINE_MS)
+
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(1)
+  })
+
+  it('settles a remote staging row as failed once after a bounded job_not_found streak', async () => {
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    const limit = BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS['remote-resource-staging']
+    if (limit === undefined) throw new Error('remote-resource-staging has no not-found streak limit')
+    expect(limit).toBeGreaterThan(1)
+    getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: BACKGROUND_TASK_JOB_NOT_FOUND_CODE, message: 'Job is not registered',
+    } })
+    const id = tasks.begin({ phase: 'running', kind: 'remote-resource-staging', job: REMOTE_STAGING_JOB_FIXTURE,
+      subject: REMOTE_CONNECT_COPY.stagingResources, identityKey: 'fixture-host' })
+    tasks.submitted(id, REMOTE_STAGING_JOB_FIXTURE, () => undefined)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * (limit - 1))
+    expect(getJobProgress).toHaveBeenCalledTimes(limit - 1)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.kind).toBe('remote-resource-staging')
+    expect(messages.items).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ kind: 'remote-resource-staging',
+      message: BACKGROUND_TASK_COPY.jobLost(REMOTE_CONNECT_COPY.stagingResources) })
+    expect(messages.items).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * limit)
+    expect(getJobProgress).toHaveBeenCalledTimes(limit)
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+  })
+
+  it('keeps tolerating job_not_found for a guest-layer row', async () => {
+    const tasks = useBackgroundTasksStore()
+    const limit = BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS['remote-resource-staging']
+    if (limit === undefined) throw new Error('remote-resource-staging has no not-found streak limit')
+    expect(BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS['guest-layer']).toBeUndefined()
+    const job = { queryKey: 'guest-layer-not-found', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: BACKGROUND_TASK_JOB_NOT_FOUND_CODE, message: 'Job is not registered',
+    } })
+    const id = tasks.begin({ phase: 'running', kind: 'guest-layer', job })
+    tasks.submitted(id, job, () => undefined)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * limit * 2)
+    expect(getJobProgress).toHaveBeenCalledTimes(limit * 2)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
   })
 })

@@ -496,7 +496,7 @@ describe('linked review repository ownership without a repository tab', () => {
       schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
       event: { type: 'reconnected', catalog: {
         schemaVersion: 1, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
-        daemonVersion: 'daemon-1', resourceBundleStatus: 'available', repositories: [{
+        daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{
           endpoint: REMOTE_REPO, grantId: REMOTE_GRANT, label: 'linked review', repositoryPath: '/repository',
         }],
       } },
@@ -529,7 +529,7 @@ describe('linked review repository ownership without a repository tab', () => {
       schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
       event: { type: 'reconnected', catalog: {
         schemaVersion: 1, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
-        daemonVersion: 'daemon-1', resourceBundleStatus: 'available', repositories: [{
+        daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{
           endpoint: REMOTE_REPO, grantId: REMOTE_GRANT, label: 'linked review', repositoryPath: '/repository',
         }],
       } },
@@ -566,7 +566,7 @@ describe('linked review repository ownership without a repository tab', () => {
       schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
       event: { type: 'reconnected', catalog: {
         schemaVersion: 1, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
-        daemonVersion: 'daemon-1', resourceBundleStatus: 'available', repositories: [{
+        daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 }, repositories: [{
           endpoint: REMOTE_REPO, grantId: REMOTE_GRANT, label: 'linked review', repositoryPath: '/repository',
         }],
       } },

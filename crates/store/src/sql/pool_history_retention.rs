@@ -9,7 +9,7 @@ use crate::sql::model_account_pool::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
 };
 use crate::sql::schema::pool_history_retention_settings;
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const DEFAULT_POOL_HISTORY_RETENTION: PoolHistoryRetentionSettings =
     PoolHistoryRetentionSettings {
@@ -167,7 +167,7 @@ fn write_settings_on_connection(
 
 impl SqlStore {
     pub fn load_pool_history_retention_outcome(&self) -> Result<PoolHistoryRetentionOutcome> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let Some(row) = load_optional_row(connection)? else {
                 return Ok(PoolHistoryRetentionOutcome {
                     settings: DEFAULT_POOL_HISTORY_RETENTION,
@@ -180,7 +180,7 @@ impl SqlStore {
     }
 
     pub fn pending_pool_history_retention_generation(&self) -> Result<Option<u64>> {
-        self.call_blocking(|connection| {
+        self.read_blocking(|connection| {
             let Some(row) = load_optional_row(connection)? else {
                 return Ok(None);
             };
@@ -196,7 +196,7 @@ impl SqlStore {
         settings: PoolHistoryRetentionSettings,
     ) -> Result<(PoolHistoryRetentionSettings, u64)> {
         let settings = validate(settings)?;
-        self.call_blocking(move |connection| {
+        self.maintenance_blocking(payload_bytes_of(&settings)?, move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 write_settings_on_connection(connection, settings)?;
                 let changed = diesel::update(
@@ -229,23 +229,26 @@ impl SqlStore {
     ) -> Result<()> {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
-        self.call_blocking(move |connection| {
-            let changed = diesel::update(
-                pool_history_retention_settings::table
-                    .find(RECORD_KEY)
-                    .filter(pool_history_retention_settings::sweep_generation.eq(generation)),
-            )
-            .set((
-                pool_history_retention_settings::sweep_status.eq(status),
-                pool_history_retention_settings::sweep_failure_reason.eq(reason),
-            ))
-            .execute(connection)
-            .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
-            if changed != EXPECTED_SWEEP_ROWS {
-                return Err(unavailable());
-            }
-            Ok(())
-        })
+        self.maintenance_blocking(
+            payload_bytes_of(&(&generation, &reason, &status))?,
+            move |connection| {
+                let changed = diesel::update(
+                    pool_history_retention_settings::table
+                        .find(RECORD_KEY)
+                        .filter(pool_history_retention_settings::sweep_generation.eq(generation)),
+                )
+                .set((
+                    pool_history_retention_settings::sweep_status.eq(status),
+                    pool_history_retention_settings::sweep_failure_reason.eq(reason),
+                ))
+                .execute(connection)
+                .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
+                if changed != EXPECTED_SWEEP_ROWS {
+                    return Err(unavailable());
+                }
+                Ok(())
+            },
+        )
     }
 
     pub fn finish_pending_pool_history_retention_sweep(
@@ -255,25 +258,28 @@ impl SqlStore {
     ) -> Result<()> {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
-        self.call_blocking(move |connection| {
-            diesel::update(
-                pool_history_retention_settings::table
-                    .find(RECORD_KEY)
-                    .filter(pool_history_retention_settings::sweep_generation.eq(generation))
-                    .filter(pool_history_retention_settings::sweep_status.eq(PENDING)),
-            )
-            .set((
-                pool_history_retention_settings::sweep_status.eq(status),
-                pool_history_retention_settings::sweep_failure_reason.eq(reason),
-            ))
-            .execute(connection)
-            .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
-            Ok(())
-        })
+        self.maintenance_blocking(
+            payload_bytes_of(&(&generation, &reason, &status))?,
+            move |connection| {
+                diesel::update(
+                    pool_history_retention_settings::table
+                        .find(RECORD_KEY)
+                        .filter(pool_history_retention_settings::sweep_generation.eq(generation))
+                        .filter(pool_history_retention_settings::sweep_status.eq(PENDING)),
+                )
+                .set((
+                    pool_history_retention_settings::sweep_status.eq(status),
+                    pool_history_retention_settings::sweep_failure_reason.eq(reason),
+                ))
+                .execute(connection)
+                .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
+                Ok(())
+            },
+        )
     }
 
     pub fn load_pool_history_retention(&self) -> Result<PoolHistoryRetentionSettings> {
-        self.call_blocking(load_on_connection)
+        self.read_blocking(load_on_connection)
     }
 
     pub fn set_pool_history_retention(
@@ -281,7 +287,7 @@ impl SqlStore {
         settings: PoolHistoryRetentionSettings,
     ) -> Result<PoolHistoryRetentionSettings> {
         let settings = validate(settings)?;
-        self.call_blocking(move |connection| {
+        self.write_blocking(payload_bytes_of(&settings)?, move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 write_settings_on_connection(connection, settings)?;
                 Ok(settings)

@@ -7,7 +7,8 @@ use crate::sql::db_models::{
     DbProviderAccount, DbProviderRepository, DbPullRequest, DbPullRequestSyncState,
 };
 use crate::sql::error::{
-    SqlTransactionError, bounded_value, list_limit_exceeded, unwrap_transaction,
+    SqlTransactionError, bounded_value, immediate_transaction, list_limit_exceeded,
+    unwrap_transaction,
 };
 use crate::sql::limits::{
     PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
@@ -382,7 +383,8 @@ pub fn register_pull_request_cache(
     unwrap_transaction(
         REGISTER_CACHE_OPERATION,
         PROVIDER_ACCOUNT_TABLE,
-        connection.immediate_transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(
+        immediate_transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(
+            connection,
             |conn| {
                 let account = register_account(conn, &account_registration)?;
                 let repository = register_account_repository(

@@ -1,5 +1,5 @@
 use crate::Cancellation;
-use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port};
+use crate::ssh_invocation::{add_hardened_arguments, add_pinned_host, add_port};
 use crate::ssh_spawn::spawn_with_retry;
 use crate::ssh_tail::SshStderrTail;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -43,6 +43,8 @@ const APPARMOR_EXEC: &str = "/usr/bin/aa-exec";
 pub const APPARMOR_REQUIRED_ENV: &str = "GITVANE_REQUIRED_APPARMOR_PROFILE";
 pub const APPARMOR_REFUSAL_MARKER: &str = "GITVANE_APPARMOR_PROFILE_UNAVAILABLE";
 pub const APPARMOR_REFUSAL_EXIT: i32 = 93;
+pub const OWNED_DATA_BUSY_MARKER: &str = "GITVANE_OWNED_REMOTE_DATA_BUSY";
+pub const OWNED_DATA_BUSY_EXIT: i32 = 95;
 pub const DAEMON_READY_NONCE_ENV: &str = "GITVANE_READY_NONCE";
 pub const DAEMON_READY_NONCE_HEX_BYTES: usize = 32;
 const DAEMON_READY_NONCE_BYTES: usize = DAEMON_READY_NONCE_HEX_BYTES / 2;
@@ -104,7 +106,10 @@ impl SshDaemonLauncher {
             .map_err(|_| io(Phase::Launch, "ready_nonce", std::io::ErrorKind::Other.into()))?;
         let nonce: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
         let ready_line = daemon_ready_line(&nonce);
-        let mut refusals = vec![RefusalMarker::new(LaunchRefusal::Profile, &nonce)];
+        let mut refusals = vec![
+            RefusalMarker::new(LaunchRefusal::Profile, &nonce),
+            RefusalMarker::new(LaunchRefusal::OwnedDataBusy, &nonce),
+        ];
         refusals.extend(LINUX_RESOURCE_PATHS.map(|(name, path)| {
             RefusalMarker::new(LaunchRefusal::Resources { name, path }, &nonce)
         }));
@@ -187,7 +192,7 @@ impl SshDaemonLauncher {
         match tokio::time::timeout(self.shutdown_limit, &mut supervisor).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(Error::SupervisorStopped),
-            Err(_) => Err(Error::Timeout { phase: Phase::Shutdown }),
+            Err(_) => Err(Error::Timeout { phase: Phase::Shutdown, budget: self.shutdown_limit }),
         }
     }
 }
@@ -205,24 +210,28 @@ enum Stream {
 #[derive(Clone, Copy)]
 pub(crate) enum LaunchRefusal {
     Profile,
+    OwnedDataBusy,
     Resources { name: &'static str, path: &'static str },
 }
 impl LaunchRefusal {
     fn exit_code(self) -> i32 {
         match self {
             Self::Profile => APPARMOR_REFUSAL_EXIT,
+            Self::OwnedDataBusy => OWNED_DATA_BUSY_EXIT,
             Self::Resources { .. } => RESOURCE_REFUSAL_EXIT,
         }
     }
     fn error(self) -> Error {
         match self {
             Self::Profile => Error::AppArmorProfileUnavailable { profile: APPARMOR_PROFILE },
+            Self::OwnedDataBusy => Error::Protocol(shared_errors::Error::OwnedRemoteDataBusy),
             Self::Resources { path, .. } => Error::ResourceDirectoryUnavailable { path },
         }
     }
     pub(crate) fn marker(self, nonce: &str) -> String {
         match self {
             Self::Profile => format!("{APPARMOR_REFUSAL_MARKER} {nonce}"),
+            Self::OwnedDataBusy => format!("{OWNED_DATA_BUSY_MARKER} {nonce}"),
             Self::Resources { name, .. } => format!("{RESOURCE_REFUSAL_MARKER} {nonce} {name}"),
         }
     }
@@ -327,7 +336,7 @@ async fn supervise(
         None => match tokio::time::timeout(grace, child.wait()).await {
             Ok(status) => status,
             Err(_) => {
-                append(&mut failure, Error::Timeout { phase: Phase::Shutdown });
+                append(&mut failure, Error::Timeout { phase: Phase::Shutdown, budget: grace });
                 if let Err(error) = child.start_kill() {
                     append(&mut failure, io(Phase::Shutdown, "kill_launcher", error));
                 }
@@ -366,7 +375,9 @@ async fn supervise(
     match drained {
         Ok(Ok(())) => {}
         Ok(Err(error)) => append(&mut failure, error),
-        Err(_) => append(&mut failure, Error::Timeout { phase: Phase::Shutdown }),
+        Err(_) => {
+            append(&mut failure, Error::Timeout { phase: Phase::Shutdown, budget: PIPE_LIMIT })
+        }
     }
     readers.abort_all();
     while readers.join_next().await.is_some() {}
@@ -492,7 +503,7 @@ fn command(
     safe_path(resources, "resource")?;
     let resources = resources.to_str().ok_or(invalid("resource"))?;
     let mut command = Command::new(&config.ssh_binary);
-    command.args(HARDENED_SSH_ARGUMENTS);
+    add_hardened_arguments(&mut command);
     if let Some(host) = &config.pinned_host {
         add_pinned_host(
             &mut command,
@@ -506,6 +517,8 @@ fn command(
         command.arg("-l").arg(user);
     }
     let resource_names = LINUX_RESOURCE_PATHS.map(|(name, _)| name).join(" ");
+    let executable = receipt.executable_path();
+    let runtime = receipt.runtime_directory();
     let remote = format!(
         "{DAEMON_READY_NONCE_ENV}='{nonce}'; {RESOURCE_DIRECTORY_ENV}='{resources}'; \
          PATH='{LAUNCH_PATH}'; export PATH; \
@@ -513,7 +526,10 @@ fn command(
          resource_name=.; gitvane_resource_refusal() {{ printf '%s %s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' \"$resource_name\" >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
          platform=$(uname -s) || gitvane_resource_refusal; \
          case \"$platform\" in \
-           Linux) {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; \
+           Linux) if [ ! -e '{LINUX_RESOURCE_DIRECTORY}' ] && [ ! -L '{LINUX_RESOURCE_DIRECTORY}' ]; then \
+               exec '{executable}' --serve-owned '{runtime}'; \
+             fi; \
+             {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; \
              root_uid={ROOT_UID}; non_root_write_mode={NON_ROOT_WRITE_MODE}; single_link={SINGLE_LINK}; \
              for resource_name in {resource_names}; do \
                resource_path=\"${RESOURCE_DIRECTORY_ENV}\"; \
@@ -539,7 +555,7 @@ fn command(
            case \"$(cat {APPARMOR_ENABLED})\" in \
               Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} && [ -x {APPARMOR_EXEC} ] || gitvane_profile_refusal; \
                  {APPARMOR_REQUIRED_ENV}='{APPARMOR_PROFILE_LABEL}'; export {APPARMOR_REQUIRED_ENV}; \
-                 {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{}' --serve-owned '{}'; status=$?; \
+                 {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{executable}' --serve-owned '{runtime}'; status=$?; \
                  if [ \"$status\" -eq 0 ]; then exit 0; fi; \
                  if [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES}; then exit \"$status\"; fi; \
                  gitvane_profile_refusal ;; \
@@ -547,11 +563,7 @@ fn command(
              *) gitvane_profile_refusal ;; \
            esac; \
          fi; \
-         exec '{}' --serve-owned '{}'",
-        receipt.executable_path(),
-        receipt.runtime_directory(),
-        receipt.executable_path(),
-        receipt.runtime_directory()
+         exec '{executable}' --serve-owned '{runtime}'"
     );
     command
         .arg("--")

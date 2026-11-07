@@ -20,7 +20,7 @@ async fn second_client_shutdown_wait_has_a_deadline() {
         .expect("bounded retry returned before the test limit");
     assert!(matches!(
         result,
-        Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown })
+        Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown, .. })
     ));
 }
 

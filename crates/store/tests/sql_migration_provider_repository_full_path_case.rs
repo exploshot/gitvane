@@ -19,7 +19,6 @@ const DROPPED_ENTITY_VERSION: &str = "00000000000039";
 const CACHE_REVISION_VERSION: &str = "00000000000040";
 const DURABLE_PAYLOAD_LIMIT_VERSION: &str = "00000000000041";
 const PROJECTION_GENERATION_VERSION: &str = "00000000000042";
-const LATEST_VERSION: &str = "00000000000128";
 const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
 const SECOND_REPOSITORY_SEED: &str = "d5";
 const SECOND_REMOTE_ID: &str = "99002";
@@ -206,7 +205,10 @@ fn provider_repository_case_precedes_the_latest_gap_free_migration_and_reverts_c
     let mut connection = open_in(directory.path());
     let applied = applied_migration_versions(&mut connection);
     assert_eq!(applied.len(), MIGRATION_COUNT);
-    assert_eq!(applied.last().map(String::as_str), Some(LATEST_VERSION));
+    assert_eq!(
+        applied.last().map(String::as_str),
+        Some(crate::sql_support::latest_migration_version().as_str())
+    );
     revert_after(&mut connection, CASE_VERSION);
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert provider repository case");

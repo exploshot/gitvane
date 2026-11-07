@@ -24,7 +24,6 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::OnceCell;
-use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
@@ -458,20 +457,35 @@ pub async fn serve(
     );
     let mut receipts = PreviewReceipts::default();
     let conflict_host = OnceCell::new();
-    while let Some(frame) = read_frame(&mut input)? {
-        let response = match frame {
-            Ok(bytes) => {
-                process(&bytes, global, &tools, &mut receipts, &conflict_host, host_network_allowed)
+    let served = async {
+        while let Some(frame) = read_frame(&mut input)? {
+            let response = match frame {
+                Ok(bytes) => {
+                    process(
+                        &bytes,
+                        global,
+                        &tools,
+                        &mut receipts,
+                        &conflict_host,
+                        host_network_allowed,
+                    )
                     .await?
+                }
+                Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
+                Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
+            };
+            if let Some(response) = response {
+                write_frame(&mut output, &response)?;
             }
-            Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
-            Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
-        };
-        if let Some(response) = response {
-            write_frame(&mut output, &response)?;
         }
+        Ok::<(), Error>(())
     }
-    Ok(())
+    .await;
+    let stopped = match conflict_host.into_inner() {
+        Some(host) => host.shutdown().await,
+        None => Ok(()),
+    };
+    served.and(stopped)
 }
 
 fn tools(
@@ -897,7 +911,7 @@ async fn process(
     global: &GlobalArgs,
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
-    conflict_host: &OnceCell<Arc<RunServices>>,
+    conflict_host: &OnceCell<agent_conflict::ConflictHost>,
     host_network_allowed: bool,
 ) -> Result<Option<Value>, Error> {
     let value: Value = match serde_json::from_slice(bytes) {
@@ -955,7 +969,7 @@ async fn call(
     global: &GlobalArgs,
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
-    conflict_host: &OnceCell<Arc<RunServices>>,
+    conflict_host: &OnceCell<agent_conflict::ConflictHost>,
     host_network_allowed: bool,
 ) -> Result<Value, Error> {
     let mut call: ToolCall = match params {
@@ -1684,7 +1698,7 @@ async fn run_tool(
     arguments: Vec<String>,
     global: &GlobalArgs,
     tools: &[Tool],
-    conflict_host: &OnceCell<Arc<RunServices>>,
+    conflict_host: &OnceCell<agent_conflict::ConflictHost>,
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     let cli = parse_tool(name, arguments, global)?;
@@ -1697,7 +1711,7 @@ async fn run_tool(
                         | agent_conflict::ConflictCommand::Dispatch { .. }),
                 },
         } => {
-            let services = conflict_host
+            let host = conflict_host
                 .get_or_try_init(|| agent_conflict::initialize_host(&cli.global))
                 .await?;
             let target = Target::open(&cli.global).await?;
@@ -1705,7 +1719,7 @@ async fn run_tool(
             agent_conflict::run_with_services(
                 command,
                 local,
-                Some(services.as_ref()),
+                Some(host.services()),
                 agent_conflict::DispatchResponse::Submitted,
             )
             .await

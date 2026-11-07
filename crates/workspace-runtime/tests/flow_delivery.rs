@@ -270,7 +270,7 @@ async fn deliver_with_authors(
             brief: LABEL.to_owned(),
             target_branch: TARGET_BRANCH.to_owned(),
             plan: None,
-            programme_approval: None,
+            multiplan_approval: None,
         },
         START_TIME,
     )?;

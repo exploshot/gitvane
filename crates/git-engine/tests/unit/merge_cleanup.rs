@@ -1040,6 +1040,502 @@ fn merge_cleanup_replays_record_after_root_rename() {
 }
 
 #[cfg(unix)]
+struct VanishedQuarantineFixture {
+    _root: tempfile::TempDir,
+    repo_path: std::path::PathBuf,
+    checkout: std::path::PathBuf,
+    staging: std::path::PathBuf,
+    recovery: std::path::PathBuf,
+    record: std::path::PathBuf,
+    quarantine: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+const FINDER_METADATA: &str = ".DS_Store";
+#[cfg(unix)]
+const TRACKED_FILE: &str = "tracked";
+#[cfg(unix)]
+const TRACKED_BYTES: &[u8] = b"tracked";
+#[cfg(unix)]
+const NESTED_RECORDED_DIRECTORIES: &[&str] = &["crates", "crates/inner"];
+#[cfg(unix)]
+const FINDER_RECORDED_BYTES: &[u8] = b"recorded finder metadata";
+#[cfg(unix)]
+const FINDER_REWRITTEN_BYTES: &[u8] = b"finder rewrote this metadata file after the snapshot";
+
+#[cfg(unix)]
+fn vanished_quarantine_fixture() -> VanishedQuarantineFixture {
+    vanished_quarantine_fixture_over(&[], &[(TRACKED_FILE, TRACKED_BYTES)])
+}
+
+#[cfg(unix)]
+fn vanished_quarantine_fixture_with(finder_drift: bool) -> VanishedQuarantineFixture {
+    if !finder_drift {
+        return vanished_quarantine_fixture();
+    }
+    let fixture = vanished_quarantine_fixture_over(
+        &[],
+        &[(TRACKED_FILE, TRACKED_BYTES), (FINDER_METADATA, FINDER_RECORDED_BYTES)],
+    );
+    std::fs::write(fixture.recovery.join(FINDER_METADATA), FINDER_REWRITTEN_BYTES)
+        .expect("finder rewrites recorded metadata file");
+    std::fs::write(fixture.staging.join(FINDER_METADATA), FINDER_REWRITTEN_BYTES)
+        .expect("finder metadata beside the recovery checkout");
+    fixture
+}
+
+#[cfg(unix)]
+fn vanished_quarantine_fixture_over(
+    directories: &[&str],
+    files: &[(&str, &[u8])],
+) -> VanishedQuarantineFixture {
+    let fixture = recorded_quarantine_fixture_over(directories, files);
+    std::fs::remove_dir(&fixture.quarantine).expect("vanish recorded quarantine");
+    fixture
+}
+
+#[cfg(unix)]
+fn recorded_quarantine_fixture_over(
+    directories: &[&str],
+    files: &[(&str, &[u8])],
+) -> VanishedQuarantineFixture {
+    use git_engine::staged_directory_removal::SnapshotRemovalPhase;
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    let repo = git2::Repository::init(&repo_path).expect("repository");
+    let checkout = root.path().join("checkout");
+    std::fs::create_dir(&checkout).expect("checkout");
+    for directory in directories {
+        std::fs::create_dir(checkout.join(directory)).expect("recorded directory");
+    }
+    for (name, bytes) in files {
+        std::fs::write(checkout.join(name), bytes).expect("recorded file");
+    }
+    let staged = git_engine::stage_merge_cleanup_worktree_with(
+        &repo,
+        checkout.to_str().expect("checkout path"),
+        "feature",
+        "refs/heads/feature",
+        |_, _| Ok(()),
+    )
+    .expect("stage checkout");
+    let staging = staged.parent().expect("staging").to_path_buf();
+    let recovery = staging.join("recovery");
+    std::fs::rename(&staged, &recovery).expect("recovery checkout");
+    let mut entries = directories
+        .iter()
+        .map(|directory| SnapshotEntry::new((*directory).into(), SnapshotKind::Directory))
+        .chain(files.iter().map(|(name, _)| SnapshotEntry::new((*name).into(), SnapshotKind::File)))
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), directories.len() + files.len());
+    record_entries(&recovery, &mut entries);
+    let record = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
+    let mut quarantine = None;
+    let result =
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, path| {
+            if matches!(phase, SnapshotRemovalPhase::Recorded) {
+                quarantine = Some(path.to_path_buf());
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+    assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::Interrupted));
+    let quarantine = quarantine.expect("recorded quarantine");
+    assert!(quarantine.is_dir());
+    assert!(recovery.is_dir());
+    VanishedQuarantineFixture {
+        _root: root,
+        repo_path,
+        checkout,
+        staging,
+        recovery,
+        record,
+        quarantine,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_retires_journal_whose_quarantine_already_vanished() {
+    let fixture = vanished_quarantine_fixture();
+    assert!(fixture.record.is_file());
+
+    git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("replay retires the stale journal");
+
+    assert!(!fixture.checkout.exists());
+    assert!(!fixture.recovery.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.staging.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_with_vanished_quarantine_preserves_unrecorded_child() {
+    let fixture = vanished_quarantine_fixture();
+    let late = fixture.recovery.join("late-file");
+    std::fs::write(&late, b"keep").expect("unrecorded child");
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("independent recovery outcomes");
+
+    assert_recovery_requires_attention(&result);
+    assert!(fixture.record.is_file());
+    assert_eq!(std::fs::read(&late).expect("late file"), b"keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_completes_when_quarantine_is_gone_and_finder_metadata_drifted() {
+    let fixture = vanished_quarantine_fixture_with(true);
+    assert!(fixture.record.is_file());
+    assert!(fixture.recovery.join(FINDER_METADATA).is_file());
+    assert!(fixture.staging.join(FINDER_METADATA).is_file());
+    let repository = fixture.repo_path.to_str().expect("repository path");
+
+    let first = git_engine::prune_worktrees(repository).expect("replay completes");
+
+    assert!(!first.cleanup_recovery.is_empty(), "runtime recovery population");
+    assert!(
+        first
+            .cleanup_recovery
+            .iter()
+            .all(|outcome| outcome.status == shared_types::StagedPathStatus::Completed),
+        "{:?}",
+        first.cleanup_recovery
+    );
+    assert!(!fixture.checkout.exists());
+    assert!(!fixture.recovery.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.staging.exists());
+
+    let second = git_engine::prune_worktrees(repository).expect("second replay is clean");
+    assert!(second.cleanup_recovery.is_empty(), "{:?}", second.cleanup_recovery);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_names_the_foreign_entry_that_blocks_recovery() {
+    let fixture = vanished_quarantine_fixture();
+    let late = fixture.recovery.join("late-file");
+    std::fs::write(&late, b"keep").expect("unrecorded child");
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("independent recovery outcomes");
+
+    assert_recovery_requires_attention(&result);
+    let detail = result
+        .cleanup_recovery
+        .iter()
+        .find_map(|outcome| outcome.detail.as_deref())
+        .expect("blocked detail");
+    assert!(detail.contains(late.to_str().expect("late path")), "{detail}");
+    assert!(detail.contains("remove it manually"), "{detail}");
+    assert_eq!(std::fs::read(&late).expect("late file"), b"keep");
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+const UNSEARCHABLE_DIRECTORY_MODE: u32 = 0o600;
+
+#[cfg(unix)]
+const SEARCHABLE_DIRECTORY_MODE: u32 = 0o700;
+
+#[cfg(unix)]
+const CLEANUP_METADATA_CHECK_TEXT: &str = "cleanup path metadata read";
+
+#[cfg(unix)]
+struct DirectoryModeRestore(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for DirectoryModeRestore {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let restored = std::fs::set_permissions(
+            &self.0,
+            std::fs::Permissions::from_mode(SEARCHABLE_DIRECTORY_MODE),
+        );
+        assert!(restored.is_ok() || std::thread::panicking(), "restore directory permissions");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_reports_a_metadata_read_failure_instead_of_naming_finder_metadata() {
+    use std::os::unix::fs::PermissionsExt;
+
+    assert_ne!(unsafe { libc::geteuid() }, 0, "requires a non-root test runner");
+    let fixture = vanished_quarantine_fixture_over(&["crates"], &[(TRACKED_FILE, TRACKED_BYTES)]);
+    let recorded = fixture.recovery.join("crates");
+    let finder = recorded.join(FINDER_METADATA);
+    let late = recorded.join("late-file");
+    std::fs::write(&finder, b"finder").expect("Finder metadata");
+    std::fs::write(&late, b"keep").expect("unrecorded child");
+    let restore = DirectoryModeRestore(recorded.clone());
+    std::fs::set_permissions(
+        &recorded,
+        std::fs::Permissions::from_mode(UNSEARCHABLE_DIRECTORY_MODE),
+    )
+    .expect("drop search permission");
+    assert_eq!(
+        std::fs::metadata(&recorded).expect("recorded directory").permissions().mode() & 0o777,
+        UNSEARCHABLE_DIRECTORY_MODE
+    );
+    assert_eq!(std::fs::read_dir(&recorded).expect("readable directory").count(), 2);
+    assert!(std::fs::symlink_metadata(&finder).is_err(), "lstat must fail without search");
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("independent recovery outcomes");
+
+    assert_recovery_requires_attention(&result);
+    let detail = result
+        .cleanup_recovery
+        .iter()
+        .find_map(|outcome| outcome.detail.as_deref())
+        .expect("blocked detail");
+    assert!(detail.contains(CLEANUP_METADATA_CHECK_TEXT), "{detail}");
+    assert!(detail.contains(finder.to_str().expect("finder path")), "{detail}");
+    assert!(!detail.contains("remove it manually"), "{detail}");
+    drop(restore);
+    assert_eq!(std::fs::read(&late).expect("late file"), b"keep");
+    assert!(finder.is_file());
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_names_a_foreign_file_nested_under_a_recorded_directory() {
+    let fixture = vanished_quarantine_fixture_over(
+        NESTED_RECORDED_DIRECTORIES,
+        &[(TRACKED_FILE, TRACKED_BYTES)],
+    );
+    let recorded_parent = fixture.recovery.join("crates");
+    let recorded_leaf = recorded_parent.join("inner");
+    let late = recorded_leaf.join("late-file");
+    std::fs::write(&late, b"keep").expect("unrecorded nested child");
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("independent recovery outcomes");
+
+    assert_recovery_requires_attention(&result);
+    let detail = result
+        .cleanup_recovery
+        .iter()
+        .find_map(|outcome| outcome.detail.as_deref())
+        .expect("blocked detail");
+    let late_path = late.to_str().expect("late path");
+    assert!(detail.contains(late_path), "{detail}");
+    assert!(detail.contains("remove it manually"), "{detail}");
+    let without_named_entry = detail.replace(late_path, "");
+    assert!(
+        !without_named_entry.contains(recorded_parent.to_str().expect("parent path")),
+        "{detail}"
+    );
+    assert!(recorded_leaf.is_dir());
+    assert_eq!(std::fs::read(&late).expect("late file"), b"keep");
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_removes_unrecorded_finder_metadata_nested_in_recovery() {
+    let fixture = vanished_quarantine_fixture_over(
+        NESTED_RECORDED_DIRECTORIES,
+        &[(TRACKED_FILE, TRACKED_BYTES)],
+    );
+    let finder_files = [
+        fixture.recovery.join(FINDER_METADATA),
+        fixture.recovery.join("crates").join(FINDER_METADATA),
+        fixture.recovery.join("crates").join("inner").join(FINDER_METADATA),
+    ];
+    for finder in &finder_files {
+        std::fs::write(finder, FINDER_REWRITTEN_BYTES).expect("unrecorded finder metadata");
+    }
+    assert_eq!(finder_files.iter().filter(|finder| finder.is_file()).count(), 3);
+    assert!(fixture.record.is_file());
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("replay completes");
+
+    assert!(!result.cleanup_recovery.is_empty(), "runtime recovery population");
+    assert!(
+        result
+            .cleanup_recovery
+            .iter()
+            .all(|outcome| outcome.status == shared_types::StagedPathStatus::Completed),
+        "{:?}",
+        result.cleanup_recovery
+    );
+    assert!(!fixture.recovery.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.staging.exists());
+}
+
+#[cfg(unix)]
+const QUARANTINED_DIRECTORY: &str = "crates";
+#[cfg(unix)]
+const QUARANTINED_INDEX: &str = "0";
+#[cfg(unix)]
+const OVER_DEPTH_COMPONENT: &str = "d";
+#[cfg(unix)]
+const RECOVERY_DEPTH_CAP: usize = 128;
+#[cfg(unix)]
+const OVER_CAP_JOURNAL_DEPTH: usize = RECOVERY_DEPTH_CAP + 2;
+
+#[cfg(unix)]
+fn fixture_with_directory_in_numbered_quarantine() -> (VanishedQuarantineFixture, std::path::PathBuf)
+{
+    let fixture = recorded_quarantine_fixture_over(
+        &[QUARANTINED_DIRECTORY],
+        &[(TRACKED_FILE, TRACKED_BYTES)],
+    );
+    let numbered = fixture.quarantine.join(QUARANTINED_INDEX);
+    std::fs::rename(fixture.recovery.join(QUARANTINED_DIRECTORY), &numbered)
+        .expect("crash window: recorded directory renamed into numbered quarantine");
+    assert!(numbered.is_dir());
+    assert!(!fixture.recovery.join(QUARANTINED_DIRECTORY).exists());
+    assert!(fixture.record.is_file());
+    (fixture, numbered)
+}
+
+#[cfg(unix)]
+fn nested_directory_names(depth: usize) -> Vec<String> {
+    (1..=depth).map(|level| vec![OVER_DEPTH_COMPONENT; level].join("/")).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_removes_lone_unrecorded_finder_metadata_in_numbered_quarantine_entry() {
+    let (fixture, numbered) = fixture_with_directory_in_numbered_quarantine();
+    let finder = numbered.join(FINDER_METADATA);
+    std::fs::write(&finder, FINDER_REWRITTEN_BYTES).expect("unrecorded finder metadata");
+    assert!(finder.is_file());
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("replay completes");
+
+    assert!(!result.cleanup_recovery.is_empty(), "runtime recovery population");
+    assert!(
+        result
+            .cleanup_recovery
+            .iter()
+            .all(|outcome| outcome.status == shared_types::StagedPathStatus::Completed),
+        "{:?}",
+        result.cleanup_recovery
+    );
+    assert!(!fixture.quarantine.exists());
+    assert!(!fixture.recovery.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.staging.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_names_a_foreign_entry_inside_a_numbered_quarantine_entry() {
+    let (fixture, numbered) = fixture_with_directory_in_numbered_quarantine();
+    let late = numbered.join("late-file");
+    std::fs::write(&late, b"keep").expect("unrecorded child");
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("independent recovery outcomes");
+
+    assert_recovery_requires_attention(&result);
+    let detail = result
+        .cleanup_recovery
+        .iter()
+        .find_map(|outcome| outcome.detail.as_deref())
+        .expect("blocked detail");
+    assert!(detail.contains(late.to_str().expect("late path")), "{detail}");
+    assert!(detail.contains("remove it manually"), "{detail}");
+    assert_eq!(std::fs::read(&late).expect("late file"), b"keep");
+    assert!(numbered.is_dir());
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_names_the_entry_where_the_depth_cap_was_hit() {
+    let directories = nested_directory_names(OVER_CAP_JOURNAL_DEPTH);
+    assert_eq!(directories.len(), OVER_CAP_JOURNAL_DEPTH);
+    let directory_refs = directories.iter().map(String::as_str).collect::<Vec<_>>();
+    let fixture = vanished_quarantine_fixture_over(&directory_refs, &[]);
+    let deepest = fixture.recovery.join(&directories[OVER_CAP_JOURNAL_DEPTH - 1]);
+    let late = deepest.join("late-file");
+    std::fs::write(&late, b"keep").expect("unrecorded child below the cap");
+    let capped = fixture.recovery.join(&directories[RECOVERY_DEPTH_CAP - 1]);
+    assert_eq!(
+        capped.strip_prefix(&fixture.recovery).expect("relative").components().count(),
+        RECOVERY_DEPTH_CAP
+    );
+
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("independent recovery outcomes");
+
+    assert_recovery_requires_attention(&result);
+    let detail = result
+        .cleanup_recovery
+        .iter()
+        .find_map(|outcome| outcome.detail.as_deref())
+        .expect("blocked detail");
+    let capped_path = capped.to_str().expect("capped path");
+    assert!(detail.contains(capped_path), "{detail}");
+    let capped_child = capped.join(OVER_DEPTH_COMPONENT);
+    assert!(!detail.contains(capped_child.to_str().expect("child path")), "{detail}");
+    assert_eq!(std::fs::read(&late).expect("late file"), b"keep");
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+fn record_nested_checkout_snapshot(
+    depth: usize,
+) -> (std::io::Result<Vec<SnapshotEntry>>, std::path::PathBuf, tempfile::TempDir) {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let staging = root.path().join("staging");
+    let checkout = staging.join("checkout");
+    let deepest = (0..depth).fold(checkout.clone(), |path, _| path.join(OVER_DEPTH_COMPONENT));
+    std::fs::create_dir_all(&deepest).expect("nested checkout");
+    let staging_metadata = std::fs::symlink_metadata(&staging).expect("staging metadata");
+    let checkout_metadata = std::fs::symlink_metadata(&checkout).expect("checkout metadata");
+    let result = record_staged_checkout_snapshot(
+        &staging,
+        "checkout",
+        (staging_metadata.dev(), staging_metadata.ino()),
+        (checkout_metadata.dev(), checkout_metadata.ino()),
+    );
+    (result, deepest, root)
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_capture_accepts_a_tree_one_level_below_the_depth_cap() {
+    let (result, _, _root) = record_nested_checkout_snapshot(RECOVERY_DEPTH_CAP - 1);
+
+    let entries = result.expect("tree below the cap records");
+
+    assert_eq!(entries.len(), RECOVERY_DEPTH_CAP - 1);
+    assert!(entries.iter().all(|entry| matches!(entry.kind, SnapshotKind::Directory)));
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_capture_refuses_a_tree_at_the_depth_cap_and_names_the_entry() {
+    let (result, deepest, _root) = record_nested_checkout_snapshot(RECOVERY_DEPTH_CAP);
+
+    let Err(error) = result else {
+        panic!("tree at the cap is refused");
+    };
+
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    let detail = error.to_string();
+    assert!(detail.contains(deepest.to_str().expect("deepest path")), "{detail}");
+    assert!(deepest.is_dir());
+}
+
+#[cfg(unix)]
 #[test]
 fn merge_cleanup_replay_preserves_child_added_after_recorded_snapshot_phase() {
     use git_engine::staged_directory_removal::SnapshotRemovalPhase;

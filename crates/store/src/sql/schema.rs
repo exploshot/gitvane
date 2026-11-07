@@ -925,6 +925,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    repository_command_options (repository_identity) {
+        repository_identity -> Text,
+        fetch_remote -> Nullable<Text>,
+        fetch_prune -> Bool,
+        fetch_tags -> Bool,
+        pull_policy -> Text,
+        push_remote -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
     repository_settings (repository_identity) {
         repository_identity -> Text,
         structural_merge_enabled -> Bool,
@@ -1313,7 +1324,7 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::table! {
-    programme (id) {
+    multiplan (id) {
         id -> Text,
         title -> Text,
         revision -> BigInt,
@@ -1326,18 +1337,18 @@ diesel::table! {
 }
 
 diesel::table! {
-    programme_group (id) {
+    multiplan_group (id) {
         id -> Text,
-        programme_id -> Text,
+        multiplan_id -> Text,
         label -> Text,
         sort_order -> BigInt,
     }
 }
 
 diesel::table! {
-    programme_pr (id) {
+    multiplan_pr (id) {
         id -> Text,
-        programme_id -> Text,
+        multiplan_id -> Text,
         key -> Text,
         provider_account_id -> Nullable<Text>,
         repository_remote_id -> Nullable<Text>,
@@ -1360,8 +1371,8 @@ diesel::table! {
 }
 
 diesel::table! {
-    programme_dependency (programme_id, from_pr_id, to_pr_id, kind) {
-        programme_id -> Text,
+    multiplan_dependency (multiplan_id, from_pr_id, to_pr_id, kind) {
+        multiplan_id -> Text,
         from_pr_id -> Text,
         to_pr_id -> Text,
         kind -> Text,
@@ -1371,9 +1382,9 @@ diesel::table! {
 }
 
 diesel::table! {
-    programme_question (id) {
+    multiplan_question (id) {
         id -> Text,
-        programme_id -> Text,
+        multiplan_id -> Text,
         pr_id -> Nullable<Text>,
         prompt -> Text,
         options_json -> Text,
@@ -1388,7 +1399,7 @@ diesel::table! {
 }
 
 diesel::table! {
-    programme_decision (question_id) {
+    multiplan_decision (question_id) {
         question_id -> Text,
         option_id -> Text,
         note -> Nullable<Text>,
@@ -1399,7 +1410,7 @@ diesel::table! {
 }
 
 diesel::table! {
-    programme_approval (pr_id) {
+    multiplan_approval (pr_id) {
         pr_id -> Text,
         approved_content_hash -> Text,
         approved_by -> Text,
@@ -1409,7 +1420,7 @@ diesel::table! {
 }
 
 diesel::table! {
-    programme_read_mark (pr_id, read_by) {
+    multiplan_read_mark (pr_id, read_by) {
         pr_id -> Text,
         read_content_hash -> Text,
         read_by -> Text,
@@ -1418,8 +1429,8 @@ diesel::table! {
 }
 
 diesel::table! {
-    programme_build_window (programme_id) {
-        programme_id -> Text,
+    multiplan_build_window (multiplan_id) {
+        multiplan_id -> Text,
         zone -> Text,
         local_start -> Text,
         local_end -> Nullable<Text>,
@@ -1428,27 +1439,27 @@ diesel::table! {
     }
 }
 
-diesel::joinable!(programme_group -> programme (programme_id));
-diesel::joinable!(programme_pr -> programme (programme_id));
-diesel::joinable!(programme_pr -> programme_group (group_id));
-diesel::joinable!(programme_dependency -> programme (programme_id));
-diesel::joinable!(programme_question -> programme (programme_id));
-diesel::joinable!(programme_question -> programme_pr (pr_id));
-diesel::joinable!(programme_decision -> programme_question (question_id));
-diesel::joinable!(programme_approval -> programme_pr (pr_id));
-diesel::joinable!(programme_read_mark -> programme_pr (pr_id));
-diesel::joinable!(programme_build_window -> programme (programme_id));
+diesel::joinable!(multiplan_group -> multiplan (multiplan_id));
+diesel::joinable!(multiplan_pr -> multiplan (multiplan_id));
+diesel::joinable!(multiplan_pr -> multiplan_group (group_id));
+diesel::joinable!(multiplan_dependency -> multiplan (multiplan_id));
+diesel::joinable!(multiplan_question -> multiplan (multiplan_id));
+diesel::joinable!(multiplan_question -> multiplan_pr (pr_id));
+diesel::joinable!(multiplan_decision -> multiplan_question (question_id));
+diesel::joinable!(multiplan_approval -> multiplan_pr (pr_id));
+diesel::joinable!(multiplan_read_mark -> multiplan_pr (pr_id));
+diesel::joinable!(multiplan_build_window -> multiplan (multiplan_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
-    programme,
-    programme_group,
-    programme_pr,
-    programme_dependency,
-    programme_question,
-    programme_decision,
-    programme_approval,
-    programme_read_mark,
-    programme_build_window,
+    multiplan,
+    multiplan_group,
+    multiplan_pr,
+    multiplan_dependency,
+    multiplan_question,
+    multiplan_decision,
+    multiplan_approval,
+    multiplan_read_mark,
+    multiplan_build_window,
     preview_settings,
     preview_sessions,
     preview_mapping,
@@ -1531,6 +1542,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     pull_request_sync_state,
     repository,
     repository_provider_link,
+    repository_command_options,
     repository_settings,
     review_draft,
     local_pull_request_projection,

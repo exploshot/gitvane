@@ -5,7 +5,7 @@ use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, Flow
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::flows::{get_flow, synchronize_remote_flow_version_in_transaction};
 use crate::sql::schema::{flow_execution_agent_runs, flow_executions};
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const EXECUTION_TABLE: &str = "flow_executions";
 const EXECUTION_RUN_TABLE: &str = "flow_execution_agent_runs";
@@ -203,6 +203,7 @@ pub(crate) fn update_flow_execution_in_transaction(
         || prior.version != execution.version
         || prior.definition != execution.definition
         || prior.package != execution.package
+        || prior.multiplan_build_local_pr_id != execution.multiplan_build_local_pr_id
         || (!prior.plan.is_empty() && prior.plan != execution.plan)
         || prior.revision != expected_revision
         || execution.revision <= expected_revision
@@ -254,7 +255,7 @@ impl SqlStore {
         synchronize: bool,
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowExecution> {
-        self.call(move |connection| {
+        self.write(payload_bytes_of(&(&execution, &synchronize))?, move |connection| {
             write_transaction(
                 connection,
                 EXECUTION_CREATE_OPERATION,
@@ -281,22 +282,25 @@ impl SqlStore {
     }
 
     pub async fn create_flow_execution(&self, execution: FlowExecution) -> Result<FlowExecution> {
-        self.call(move |connection| create_flow_execution(connection, &execution)).await
+        self.write(payload_bytes_of(&execution)?, move |connection| {
+            create_flow_execution(connection, &execution)
+        })
+        .await
     }
 
     pub async fn get_flow_execution(&self, id: String) -> Result<FlowExecution> {
-        self.call(move |connection| get_flow_execution(connection, &id)).await
+        self.read(move |connection| get_flow_execution(connection, &id)).await
     }
 
     pub async fn get_flow_execution_for_run(
         &self,
         run_id: String,
     ) -> Result<Option<FlowExecution>> {
-        self.call(move |connection| get_flow_execution_for_run(connection, &run_id)).await
+        self.read(move |connection| get_flow_execution_for_run(connection, &run_id)).await
     }
 
     pub async fn list_flow_executions(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
-        self.call(move |connection| list_flow_executions(connection, &flow_id)).await
+        self.read(move |connection| list_flow_executions(connection, &flow_id)).await
     }
 
     pub async fn list_flow_executions_page(
@@ -304,11 +308,11 @@ impl SqlStore {
         flow_id: String,
         offset: u64,
     ) -> Result<Vec<FlowExecution>> {
-        self.call(move |connection| list_flow_executions_page(connection, &flow_id, offset)).await
+        self.read(move |connection| list_flow_executions_page(connection, &flow_id, offset)).await
     }
 
     pub async fn list_running_flow_executions(&self) -> Result<Vec<FlowExecution>> {
-        self.call(list_running_flow_executions).await
+        self.read(list_running_flow_executions).await
     }
 
     pub async fn update_flow_execution(
@@ -316,7 +320,7 @@ impl SqlStore {
         execution: FlowExecution,
         expected_revision: u64,
     ) -> Result<FlowExecution> {
-        self.call(move |connection| {
+        self.write(payload_bytes_of(&(&execution, &expected_revision))?, move |connection| {
             update_flow_execution(connection, &execution, expected_revision)
         })
         .await

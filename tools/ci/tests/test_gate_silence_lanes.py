@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from process_bounds import PROCESS_START_SECONDS
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,7 +18,6 @@ TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')
 MIN_DAGGER_TARGETS = 61
 OVERRIDE_VALUE = 'printf unwatched'
 STANDALONE_SILENCE_SECONDS = '1'
-CHILD_EXIT_WAIT_SECONDS = 3
 
 
 def recipes(source):
@@ -130,14 +130,14 @@ class GateSilenceLaneTests(unittest.TestCase):
                  STANDALONE_SILENCE_SECONDS, '--',
                  sys.executable, '-c', parent, str(child_pid), child,
                  '-m', 'ci', 'history-index-tests', '--source=.'],
-                cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
+                cwd=ROOT, capture_output=True, text=True, timeout=PROCESS_START_SECONDS, check=False,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('running for over 60 seconds', result.stdout)
             self.assertIn('gate-silence:', result.stderr)
             self.assertTrue(child_pid.exists(), result.stderr)
             pid = int(child_pid.read_text())
-            deadline = time.monotonic() + CHILD_EXIT_WAIT_SECONDS
+            deadline = time.monotonic() + PROCESS_START_SECONDS
             while time.monotonic() < deadline:
                 if sys.platform == 'linux':
                     status = Path('/proc') / str(pid) / 'stat'
@@ -180,7 +180,7 @@ class GateSilenceLaneTests(unittest.TestCase):
                 [sys.executable, str(wrapper), 'develop', '--command', sys.executable,
                  str(GATE), 'lane', '--silence-seconds', '1', '--',
                  sys.executable, '-c', child, str(group)],
-                cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
+                cwd=ROOT, capture_output=True, text=True, timeout=PROCESS_START_SECONDS, check=False,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertGreaterEqual(result.stdout.count('wrapper keepalive'), 3)
@@ -198,7 +198,7 @@ class GateSilenceLaneTests(unittest.TestCase):
                 result = subprocess.run(
                     [sys.executable, str(GATE), 'lane', '--silence-seconds', value,
                      '--', sys.executable, '-c', 'print("spawned")'],
-                    cwd=ROOT, capture_output=True, text=True, timeout=5, check=False,
+                    cwd=ROOT, capture_output=True, text=True, timeout=PROCESS_START_SECONDS, check=False,
                 )
                 self.assertEqual(result.returncode, 2)
                 self.assertIn('GATE_SILENCE_SECONDS must be a finite positive number',
@@ -229,7 +229,7 @@ class GateSilenceLaneTests(unittest.TestCase):
                      sys.executable, '-c',
                      'import pathlib,sys;pathlib.Path(sys.argv[1]).touch()', str(marker)],
                     cwd=ROOT, env=environment, capture_output=True, text=True,
-                    timeout=5, check=False)
+                    timeout=PROCESS_START_SECONDS, check=False)
                 self.assertLess(time.monotonic() - started, 4)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(marker.exists())
@@ -259,7 +259,7 @@ class GateSilenceLaneTests(unittest.TestCase):
                 ['make', '-n', 'print-cli-target',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234'], cwd=root,
                 env={**os.environ, 'PATH': str(binary) + os.pathsep + os.environ['PATH']},
-                capture_output=True, text=True, timeout=5, check=False)
+                capture_output=True, text=True, timeout=PROCESS_START_SECONDS, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('printf', result.stdout)
             self.assertFalse((root / '.git').exists())

@@ -136,13 +136,13 @@ pub struct FlowPackage {
     pub target_branch: String,
     pub plan: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub programme_approval: Option<ProgrammeFlowApproval>,
+    pub multiplan_approval: Option<MultiplanFlowApproval>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ProgrammeFlowApproval {
-    pub programme_id: String,
+pub struct MultiplanFlowApproval {
+    pub multiplan_id: String,
     pub pr_id: String,
     pub approved_content_hash: String,
 }
@@ -208,6 +208,8 @@ pub struct FlowExecution {
     pub version: u32,
     pub definition: FlowDefinition,
     pub package: FlowPackage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiplan_build_local_pr_id: Option<String>,
     pub plan: Vec<String>,
     pub state: FlowExecutionState,
     pub current_node_id: String,

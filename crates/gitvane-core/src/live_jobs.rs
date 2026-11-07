@@ -1,8 +1,8 @@
 use crate::remote_connections::{
-    self, HeadlessRemoteConnection, RemoteCloneFailure, RemoteWorkerFailure,
+    self, HeadlessRemoteConnection, RemoteCloneFailure, RemoteTransportConfig, RemoteWorkerFailure,
 };
 use crate::remote_consent::DeploymentConsentService;
-use providers_remote::{SshConnectConfig, TransportLimits};
+use providers_remote::TransportLimits;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -29,6 +29,7 @@ const SUBSCRIPTION_MISSING: &str = "live worker subscription is unavailable";
 const CURSOR_EXPIRED: &str = "live clone progress cursor expired";
 const PROGRESS_FAILED: &str = "live clone progress is unavailable";
 const STORE_UNAVAILABLE: &str = "live job durable store is unavailable";
+const REGISTRATION_NOT_ROUTED: &str = "repository registration is handled by the daemon binding";
 const RANDOM_EXHAUSTED: &str = "worker subscription ids are exhausted";
 const CONTROLLER_OWNER: &str = "the running gitvane-daemon process";
 const SUBSCRIPTION_ATTEMPTS: usize = 8;
@@ -240,6 +241,7 @@ impl LiveJobController {
             LiveOperation::Flow { .. } => {
                 Err(Error::Flow { reason: shared_errors::FlowRejection::Checkpoint })
             }
+            LiveOperation::RegisterRepository { .. } => Err(unavailable(REGISTRATION_NOT_ROUTED)),
         }
     }
 
@@ -584,35 +586,34 @@ async fn connect(
     connection: LiveConnection,
     database: Arc<store::SqlStore>,
 ) -> Result<HeadlessRemoteConnection> {
-    let artifacts = providers_remote::load_daemon_artifact_catalog(
+    let catalog = providers_remote::load_daemon_artifact_catalog(
         &connection.artifact_dir,
         env!("CARGO_PKG_VERSION"),
     );
-    if artifacts.is_empty() {
-        return Err(Error::RemoteDaemonArtifactUnavailable);
-    }
-    let consent = Arc::new(DeploymentConsentService::new(
-        database,
-        artifacts.clone(),
-        connection.resource_dir.clone(),
-        store::DurableGrantee::Cli,
-    ));
-    let config = SshConnectConfig {
-        ssh_binary: remote_connections::discover_ssh_binary()?,
+    let rejected_artifacts = catalog.rejected.clone();
+    let artifacts = catalog.require_artifacts()?;
+    let consent = Arc::new(
+        DeploymentConsentService::new(
+            database,
+            artifacts.clone(),
+            connection.resource_dir.clone(),
+            store::DurableGrantee::Cli,
+        )
+        .with_rejected_artifacts(rejected_artifacts.clone()),
+    );
+    let config = RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()
             .map_err(|error| Error::RemoteConnection { message: error.to_string() })?,
         artifacts,
+        rejected_artifacts,
+        resource_dir: connection.resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent,
     };
-    remote_connections::connect_headless_with_resources(
-        config,
-        connection.intent,
-        connection.resource_dir,
-    )
-    .await
-    .map_err(connection_failure)
+    remote_connections::connect_headless_staged(&config, connection.intent)
+        .await
+        .map_err(connection_failure)
 }
 
 pub fn clone_failure(error: RemoteCloneFailure) -> Error {
@@ -630,11 +631,12 @@ pub fn worker_failure(error: RemoteWorkerFailure) -> Error {
 }
 
 pub fn connection_failure(error: shared_errors::RemoteConnectError) -> Error {
-    match error {
+    let message = error.to_string();
+    match error.into_undiagnosed() {
         shared_errors::RemoteConnectError::Protocol(source) => source,
         other => {
             let (code, class) = other.typed_code_class();
-            Error::RemoteCall { code, class, message: other.to_string() }
+            Error::RemoteCall { code, class, message }
         }
     }
 }

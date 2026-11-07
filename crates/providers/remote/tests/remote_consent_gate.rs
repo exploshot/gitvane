@@ -181,6 +181,7 @@ impl Fixture {
             ssh_binary: self.ssh_binary.clone(),
             known_hosts: self.known_hosts.clone(),
             artifacts,
+            rejected_artifacts: Vec::new(),
             client_version: ProtocolText::try_from("consent-gate-test".to_owned()).unwrap(),
             limits: TransportLimits::default(),
             consent,

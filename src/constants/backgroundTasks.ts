@@ -1,5 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { UI_LOCALE } from '@/constants/locale'
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 
 export type BackgroundTaskKind =
   | 'refresh' | 'diff' | 'fetch' | 'pull' | 'push' | 'indexing'
@@ -18,15 +20,28 @@ export type BackgroundTaskKind =
   | 'user-layer'
   | 'guest-layer'
   | 'credential-approval'
+  | 'credential-busy'
   | 'issue-tracker-mutation'
+  | 'remote-resource-staging'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_JOB_POLL_MS = 40
 export const BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS = 4
 export const BACKGROUND_TASK_JOB_FAILED_CODE = 'job_failed'
 export const BACKGROUND_TASK_JOB_NOT_FOUND_CODE = 'job_not_found'
+export const BACKGROUND_TASK_JOB_NOT_FOUND_STREAK_LIMITS: Partial<Record<BackgroundTaskKind, number>> = {
+  'remote-resource-staging': 25,
+}
 export const BACKGROUND_TASK_UNSCHEDULED_PHASE = 'running' as const
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
+export const BACKGROUND_TASK_DEADLINE_MS = 240 * MILLISECONDS_PER_SECOND
+export const BACKGROUND_TASK_EXPIRY_CANCEL_REASON = 'requestedByUser' as const
+export const BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS = 120 * MILLISECONDS_PER_SECOND
+export const BACKGROUND_TASK_UNBOUNDED_KINDS: readonly BackgroundTaskKind[] = [
+  'fetch', 'pull', 'push', 'indexing', 'flows', 'review-analysis', 'review-analysis-page', 'preview',
+  'workspace-restore', 'history-purge', 'agent-mailbox-refresh', 'clone', 'user-layer', 'guest-layer',
+  'issue-tracker-mutation', 'remote-resource-staging',
+]
 export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
 export const BACKGROUND_TASK_TERMINAL_LIMIT = 5
 export const BACKGROUND_TASK_PERCENT = 100
@@ -46,6 +61,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'push': return subject === null ? 'Pushing' : `Pushing to ${subject}`
     case 'indexing': return 'Indexing history'
     case 'credential-approval': return 'Waiting for keychain approval'
+    case 'credential-busy': return subject ?? CREDENTIAL_STORE_COPY.busy
     case 'issue-tracker-mutation': return subject === null ? 'Waiting to update issue tracker' : `Waiting to update issue tracker ${subject}`
     case 'history-search': return 'Searching code history'
     case 'worktree-prune': return 'Pruning stale worktrees'
@@ -75,6 +91,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'repository-load': return 'Loading repository'
     case 'repository-status': return 'Scanning repository status'
     case 'component-progress': return subject ?? 'Working'
+    case 'remote-resource-staging': return subject ?? REMOTE_CONNECT_COPY.stagingResources
   }
 }
 
@@ -106,6 +123,10 @@ export const BACKGROUND_TASK_COPY = {
   retryElsewhere: 'Switch to this repository and wait for running commands to finish to retry.',
   dismiss: 'Dismiss',
   unknownFailure: 'The background task failed.',
+  deadlineExceeded: (label: string) => `${label} made no progress in time. Retry it.`,
+  jobLost: (label: string) => `${label} stopped reporting progress before it finished. Retry it.`,
+  deadlineCancelled: (label: string) => `${label} made no progress in time and cancellation was requested. Retry it.`,
+  credentialDeadlineExceeded: 'The keychain approval request timed out. Approve the keychain prompt and retry.',
   cancelTask: (label: string) => `Cancel ${label}`,
   inRepository: (label: string, repository: string) => `${label} in ${repository}`,
   retryTask: (label: string) => `Retry ${label}`,

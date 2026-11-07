@@ -47,6 +47,7 @@ mod local_pull_request_merge;
 pub mod managed_review;
 mod merge;
 mod merge_cleanup;
+mod merge_discard;
 mod merge_recovery;
 mod native_rebase;
 pub mod network_timeouts;
@@ -233,7 +234,10 @@ pub use merge_cleanup::{
     merge_cleanup_journal_path, move_merge_cleanup_recovery_with, recovery_checkout_with,
     remove_merge_cleanup_snapshot_with, stage_merge_cleanup_worktree_with,
 };
-pub use merge_recovery::{abort_merge_recovery, merge_recovery_state, resume_merge};
+pub use merge_discard::MERGE_DISCARD_WORKING_PATCH;
+pub use merge_recovery::{
+    abort_merge_recovery, discard_merge_recovery, merge_recovery_state, resume_merge,
+};
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,
@@ -250,7 +254,8 @@ pub use preview_snapshot::{
     materialize_preview_revision_with_record, recover_preview_snapshot,
 };
 pub use pull::{
-    configured_pull_policy, pull_branch, pull_branch_aborting_conflicts, pull_remote_name,
+    PullCheckpoint, configured_pull_policy, pull_branch, pull_branch_aborting_conflicts,
+    pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
 };
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;
@@ -345,9 +350,10 @@ pub use working_file::{
 #[cfg(unix)]
 pub use worktrees::prune_worktrees_with_root_remove;
 pub use worktrees::{
-    INTEGRATION_BASE_CONFIG, MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathStatus,
-    WorktreeBranch, WorktreePlacement, WorktreePruneResult, add_detached_worktree, add_worktree,
-    add_worktree_at_revision, add_worktree_at_revision_with_placement, add_worktree_from_start,
+    INTEGRATION_BASE_CONFIG, MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathReason,
+    StagedPathStatus, WorktreeBranch, WorktreePlacement, WorktreePruneResult,
+    add_detached_worktree, add_worktree, add_worktree_at_revision,
+    add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states, list_worktrees,
     preview_worktree_removal_with_branch, prune_worktrees, prune_worktrees_with, remove_worktree,

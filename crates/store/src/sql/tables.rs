@@ -32,6 +32,7 @@ pub const AGENT_RUN_USER_LAYERS_TABLE: &str = "agent_run_user_layers";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
 pub const REPOSITORY_SETTINGS_TABLE: &str = "repository_settings";
+pub const REPOSITORY_COMMAND_OPTIONS_TABLE: &str = "repository_command_options";
 pub const RECENT_REPOSITORY_TABLE: &str = "recent_repository";
 pub const RECENT_REPOSITORY_IMPORT_TABLE: &str = "recent_repository_import";
 pub const WORKTREE_TABLE: &str = "worktree";
@@ -112,26 +113,26 @@ pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
 pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
 pub const PREVIEW_MAPPING_TABLE: &str = "preview_mapping";
 pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const PROGRAMME_TABLE: &str = "programme";
-pub const PROGRAMME_GROUP_TABLE: &str = "programme_group";
-pub const PROGRAMME_PR_TABLE: &str = "programme_pr";
-pub const PROGRAMME_DEPENDENCY_TABLE: &str = "programme_dependency";
-pub const PROGRAMME_QUESTION_TABLE: &str = "programme_question";
-pub const PROGRAMME_DECISION_TABLE: &str = "programme_decision";
-pub const PROGRAMME_APPROVAL_TABLE: &str = "programme_approval";
-pub const PROGRAMME_READ_MARK_TABLE: &str = "programme_read_mark";
-pub const PROGRAMME_BUILD_WINDOW_TABLE: &str = "programme_build_window";
+pub const MULTIPLAN_TABLE: &str = "multiplan";
+pub const MULTIPLAN_GROUP_TABLE: &str = "multiplan_group";
+pub const MULTIPLAN_PR_TABLE: &str = "multiplan_pr";
+pub const MULTIPLAN_DEPENDENCY_TABLE: &str = "multiplan_dependency";
+pub const MULTIPLAN_QUESTION_TABLE: &str = "multiplan_question";
+pub const MULTIPLAN_DECISION_TABLE: &str = "multiplan_decision";
+pub const MULTIPLAN_APPROVAL_TABLE: &str = "multiplan_approval";
+pub const MULTIPLAN_READ_MARK_TABLE: &str = "multiplan_read_mark";
+pub const MULTIPLAN_BUILD_WINDOW_TABLE: &str = "multiplan_build_window";
 
-pub const SQL_TABLE_NAMES: [&str; 120] = [
-    PROGRAMME_TABLE,
-    PROGRAMME_GROUP_TABLE,
-    PROGRAMME_PR_TABLE,
-    PROGRAMME_DEPENDENCY_TABLE,
-    PROGRAMME_QUESTION_TABLE,
-    PROGRAMME_DECISION_TABLE,
-    PROGRAMME_APPROVAL_TABLE,
-    PROGRAMME_READ_MARK_TABLE,
-    PROGRAMME_BUILD_WINDOW_TABLE,
+pub const SQL_TABLE_NAMES: [&str; 121] = [
+    MULTIPLAN_TABLE,
+    MULTIPLAN_GROUP_TABLE,
+    MULTIPLAN_PR_TABLE,
+    MULTIPLAN_DEPENDENCY_TABLE,
+    MULTIPLAN_QUESTION_TABLE,
+    MULTIPLAN_DECISION_TABLE,
+    MULTIPLAN_APPROVAL_TABLE,
+    MULTIPLAN_READ_MARK_TABLE,
+    MULTIPLAN_BUILD_WINDOW_TABLE,
     FLOW_EXECUTIONS_TABLE,
     FLOW_EXECUTION_AGENT_RUNS_TABLE,
     PREVIEW_SETTINGS_TABLE,
@@ -193,6 +194,7 @@ pub const SQL_TABLE_NAMES: [&str; 120] = [
     DURABLE_IMPORT_COMPLETION_TABLE,
     REPOSITORY_TABLE,
     REPOSITORY_SETTINGS_TABLE,
+    REPOSITORY_COMMAND_OPTIONS_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,
     PROVIDER_REPOSITORY_TABLE,

@@ -5,13 +5,13 @@ mod branch_upstream;
 mod conflict_agent;
 mod flow;
 mod insight_unavailability;
-mod programme;
+mod multiplan;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
 pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
-pub use programme::ProgrammeRejection;
+pub use multiplan::MultiplanRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
@@ -72,6 +72,12 @@ pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StagedDeletionCause {
+    StagedTreeDepth,
+    Other,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobCancellationCause {
@@ -154,6 +160,7 @@ pub enum TransportCause {
 pub enum CredentialStoreUnavailableReason {
     Locked,
     PromptPending,
+    Slow,
     Denied,
     ServiceMissing,
     Unrecognised,
@@ -164,6 +171,7 @@ impl std::fmt::Display for CredentialStoreUnavailableReason {
         formatter.write_str(match self {
             Self::Locked => "locked",
             Self::PromptPending => "waiting for approval",
+            Self::Slow => "slow",
             Self::Denied => "denied",
             Self::ServiceMissing => "service missing",
             Self::Unrecognised => "unrecognised failure",
@@ -253,15 +261,17 @@ pub enum Error {
     ModelProviderLoginFailed,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
+    #[error("owned remote data is held by a live daemon")]
+    OwnedRemoteDataBusy,
     #[error("preview draft changed since it was read")]
     PreviewDraftStale,
     #[error("preview proposal changed since it was reviewed")]
     PreviewProposalStale,
     #[error(
-        "programme {programme_id} changed since revision {expected_revision:?}; current revision {actual_revision:?}"
+        "multiplan {multiplan_id} changed since revision {expected_revision:?}; current revision {actual_revision:?}"
     )]
-    ProgrammeRevisionStale {
-        programme_id: String,
+    MultiplanRevisionStale {
+        multiplan_id: String,
         expected_revision: Option<i64>,
         actual_revision: Option<i64>,
     },
@@ -285,8 +295,8 @@ pub enum Error {
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
-    #[error("programme refused: {reason}")]
-    Programme { reason: ProgrammeRejection },
+    #[error("multiplan refused: {reason}")]
+    Multiplan { reason: MultiplanRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]
@@ -393,10 +403,17 @@ pub enum Error {
     AccountRegistry { reason: AccountRegistryRejection },
     #[error("no gitvane daemon artifact is packaged for this build")]
     RemoteDaemonArtifactUnavailable,
+    #[error("the packaged gitvane daemon artifact for {target} is incompatible with this build")]
+    RemoteDaemonArtifactIncompatible {
+        target: String,
+        protocol_mismatch: Option<DaemonArtifactProtocolMismatch>,
+    },
     #[error("remote watcher failed after {attempts} attempts: {reason}")]
     RemoteWatchRetriesExhausted { attempts: u32, reason: String },
     #[error("remote cleanup mutex is poisoned")]
     RemoteCleanupLockPoisoned,
+    #[error("remote reopen guard mutex is poisoned")]
+    RemoteReopenGuardPoisoned,
     #[error("remote repository grant was revoked")]
     RemoteGrantRevoked,
     #[error("repository {operation} failed: {detail}")]
@@ -566,7 +583,7 @@ pub enum Error {
     ProviderRepositoryIdentityChanged { full_path: String },
 
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
-    RateLimited { provider: String, detail: String },
+    RateLimited { provider: String, detail: String, reset_at: Option<i64> },
 
     #[error("YouTrack issue rate limit exceeded; retry after {retry_after_seconds} seconds")]
     YouTrackRateLimited { retry_after_seconds: u64 },
@@ -754,6 +771,12 @@ pub enum Error {
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
 
+    #[error("job {query_key} waited {seconds}s for a scheduler slot and was abandoned")]
+    JobQueueDeadlineExceeded { query_key: String, seconds: u64 },
+
+    #[error("job {query_key} ran longer than {seconds}s and was abandoned")]
+    JobRunDeadlineExceeded { query_key: String, seconds: u64 },
+
     #[error("retired pin failures exceeded capacity {limit}; dropped {dropped}")]
     HistoryPinRetirementOverflow { limit: usize, dropped: usize },
 
@@ -856,7 +879,11 @@ pub enum Error {
     WorktreeRemoveSymlink { worktree_path: String },
 
     #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
-    WorktreeStagedDeletionFailed { staging_path: PathBuf, detail: String },
+    WorktreeStagedDeletionFailed {
+        staging_path: PathBuf,
+        detail: String,
+        cause: StagedDeletionCause,
+    },
 
     #[error("branch '{branch_name}' is already checked out in worktree '{worktree_path}'")]
     WorktreeBranchCheckedOut { branch_name: String, worktree_path: String },
@@ -1041,13 +1068,13 @@ mod ssh_probe;
 pub use ssh_probe::SshProbeError;
 
 mod daemon_artifact;
-pub use daemon_artifact::DaemonArtifactError;
+pub use daemon_artifact::{DaemonArtifactError, DaemonArtifactProtocolMismatch};
 
 mod daemon_bootstrap;
 pub use daemon_bootstrap::DaemonBootstrapError;
 
 mod remote_connect;
-pub use remote_connect::{RemoteConnectError, RemoteConnectPhase};
+pub use remote_connect::{RemoteConnectDiagnostics, RemoteConnectError, RemoteConnectPhase};
 
 mod ssh_config;
 pub use ssh_config::SshConfigError;

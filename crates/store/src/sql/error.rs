@@ -1,5 +1,6 @@
 use std::error::Error as StdError;
 
+use diesel::connection::TransactionManager;
 use diesel::result::DatabaseErrorKind;
 use diesel::{Connection, SqliteConnection};
 use shared_errors::Error;
@@ -235,8 +236,27 @@ pub(crate) fn write_transaction<T>(
     unwrap_transaction(
         operation,
         subject,
-        connection.immediate_transaction::<T, SqlTransactionError, _>(|connection| {
+        immediate_transaction::<T, SqlTransactionError, _>(connection, |connection| {
             work(connection).map_err(SqlTransactionError::Domain)
         }),
     )
+}
+
+pub(crate) fn immediate_transaction<T, E, F>(
+    connection: &mut SqliteConnection,
+    work: F,
+) -> core::result::Result<T, E>
+where
+    F: FnOnce(&mut SqliteConnection) -> core::result::Result<T, E>,
+    E: From<diesel::result::Error>,
+{
+    let depth =
+        <SqliteConnection as Connection>::TransactionManager::transaction_manager_status_mut(
+            connection,
+        )
+        .transaction_depth()?;
+    match depth {
+        Some(_) => connection.transaction(work),
+        None => connection.immediate_transaction(work),
+    }
 }

@@ -5,13 +5,19 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gitvane_core::remote_connections::{RemoteTransportConfig, provision_remote_resources};
+use gitvane_core::remote_connections::{
+    RemoteTransportConfig, provision_remote_resources, settle_staged_connection,
+};
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use providers_remote::{
-    DaemonDeploymentConsent, TransportLimits, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
+    DAEMON_ARTIFACT_TARGETS, DaemonDeploymentConsent, RejectedDaemonArtifact, TransportLimits,
+    VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
-use shared_errors::{Error, RemoteConnectError};
+use shared_errors::{
+    DaemonArtifactProtocolMismatch, Error, RemoteConnectError, RemoteConnectPhase,
+};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::{REMOTE_CONNECT_SCHEMA_VERSION, decode_remote_connect_intent};
 use shared_types::remote_consent::{
@@ -21,12 +27,15 @@ use shared_types::remote_consent::{
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
 use store::DurableGrantee;
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const HOST: &str = "consent.example.test";
 const CHANGED_HOST: &str = "changed.example.test";
 const USER: &str = "operator";
 const PORT: u16 = 2222;
 const FIRST_BODY: &str = "first daemon build";
 const SECOND_BODY: &str = "second daemon build";
+const OTHER_TARGET_BODY: &str = "other target daemon build";
+const STALE_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
 const PREVIEW_EXPIRATION: std::time::Duration = std::time::Duration::from_secs(300);
 const KERNEL_BYTES: &[u8] = b"fixture kernel";
 const ROOTFS_BYTES: &[u8] = b"fixture rootfs";
@@ -93,7 +102,20 @@ fn host_target() -> DaemonArtifactTarget {
     }
 }
 
+fn other_target() -> DaemonArtifactTarget {
+    DAEMON_ARTIFACT_TARGETS.iter().copied().find(|target| *target != host_target()).unwrap()
+}
+
 fn artifact(root: &Path, name: &str, body: &str) -> Arc<VerifiedDaemonArtifact> {
+    artifact_for_target(root, name, body, host_target())
+}
+
+fn artifact_for_target(
+    root: &Path,
+    name: &str,
+    body: &str,
+    target: DaemonArtifactTarget,
+) -> Arc<VerifiedDaemonArtifact> {
     let directory = root.join(name);
     fs::create_dir(&directory).unwrap();
     let image = format!("#!/bin/sh\nexit 0\n{body}\n");
@@ -107,14 +129,21 @@ fn artifact(root: &Path, name: &str, body: &str) -> Arc<VerifiedDaemonArtifact> 
         "product": "gitvane-daemon",
         "binaryVersion": env!("CARGO_PKG_VERSION"),
         "protocolVersion": REMOTE_PROTOCOL_VERSION,
-        "target": host_target(),
+        "target": target,
         "byteLength": image.len(),
         "sha256": digest,
     });
     fs::write(directory.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
-    Arc::new(
-        verify_daemon_artifact_bundle(&directory, host_target(), env!("CARGO_PKG_VERSION"))
-            .unwrap(),
+    Arc::new(verify_daemon_artifact_bundle(&directory, target, env!("CARGO_PKG_VERSION")).unwrap())
+}
+
+fn stale_rejection(target: DaemonArtifactTarget) -> RejectedDaemonArtifact {
+    RejectedDaemonArtifact::new(
+        target,
+        Some(DaemonArtifactProtocolMismatch {
+            found: STALE_PROTOCOL_VERSION,
+            expected: REMOTE_PROTOCOL_VERSION,
+        }),
     )
 }
 
@@ -177,6 +206,24 @@ impl Fixture {
             resource_dir,
             grantee,
         )
+    }
+
+    fn rejecting_service(
+        &self,
+        artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+        rejected: Vec<RejectedDaemonArtifact>,
+    ) -> DeploymentConsentService {
+        DeploymentConsentService::new(
+            Arc::clone(&self.database),
+            artifacts,
+            None,
+            DurableGrantee::Gui,
+        )
+        .with_rejected_artifacts(rejected)
+    }
+
+    fn other_target_artifact(&self) -> Arc<VerifiedDaemonArtifact> {
+        artifact_for_target(self._root.path(), "other", OTHER_TARGET_BODY, other_target())
     }
 
     async fn preview(&self, service: &DeploymentConsentService) -> RemoteDeploymentConsentRequest {
@@ -381,6 +428,7 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
     let config = RemoteTransportConfig {
         known_hosts: fixture.known_hosts.clone(),
         artifacts: vec![Arc::clone(&fixture.first_artifact)],
+        rejected_artifacts: Vec::new(),
         resource_dir: Some(resources),
         client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
         limits: TransportLimits::default(),
@@ -397,13 +445,13 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
     fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(RESOURCE_DIRECTORY_MODE))
         .unwrap();
     assert!(matches!(
-        provision_remote_resources(&config, &intent, &target()).await,
+        provision_remote_resources(&config, &intent, &target(), None).await,
         Err(RemoteConnectError::InvalidCatalog)
     ));
     assert!(!installed.join("guest-image/kernel").exists());
     fs::remove_file(&fixture.ssh_binary).unwrap();
     std::os::unix::fs::symlink(SSH_SHIM, &fixture.ssh_binary).unwrap();
-    let first = provision_remote_resources(&config, &intent, &target()).await;
+    let first = provision_remote_resources(&config, &intent, &target(), None).await;
     assert!(matches!(first, Err(RemoteConnectError::ConsentArtifactUnapproved)));
     assert!(!installed.join("guest-image/kernel").exists());
 
@@ -415,7 +463,7 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
     assert!(!resource_preview.resources().is_empty());
     service.grant(resource_preview).unwrap();
     assert_eq!(
-        provision_remote_resources(&config, &intent, &target()).await.unwrap(),
+        provision_remote_resources(&config, &intent, &target(), None).await.unwrap(),
         ResourceBundleStatus::Available
     );
     assert_eq!(fs::read(staged_guest.join("kernel")).unwrap(), KERNEL_BYTES);
@@ -528,4 +576,167 @@ async fn revalidated_grant_preserves_alias_proxy_settings() {
         .await
         .unwrap();
     assert!(grant.authorizes(&approved));
+}
+
+#[tokio::test]
+async fn preview_refuses_a_discovered_host_whose_artifact_was_rejected() {
+    let fixture = Fixture::new();
+    let service = fixture.rejecting_service(
+        vec![fixture.other_target_artifact()],
+        vec![stale_rejection(host_target())],
+    );
+    let result =
+        service.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
+    assert!(matches!(
+        result,
+        Err(ConsentPreviewFailure::Discovery(RemoteConnectError::Protocol(
+            Error::RemoteDaemonArtifactIncompatible { target, protocol_mismatch },
+        ))) if target == host_target().as_str()
+            && protocol_mismatch.map(|mismatch| mismatch.found) == Some(STALE_PROTOCOL_VERSION)
+    ));
+    assert_eq!(service.list().unwrap().grants.len(), 0);
+}
+
+#[tokio::test]
+async fn preview_keeps_an_unloaded_unrejected_host_unsupported() {
+    let fixture = Fixture::new();
+    let service = fixture.rejecting_service(
+        vec![fixture.other_target_artifact()],
+        vec![stale_rejection(other_target())],
+    );
+    let result =
+        service.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
+    assert!(matches!(
+        result,
+        Err(ConsentPreviewFailure::Discovery(RemoteConnectError::UnsupportedHost))
+    ));
+}
+
+#[tokio::test]
+async fn preview_without_loaded_artifacts_names_every_rejected_target() {
+    let fixture = Fixture::new();
+    let service = fixture.rejecting_service(
+        Vec::new(),
+        vec![stale_rejection(host_target()), stale_rejection(other_target())],
+    );
+    let result =
+        service.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
+    assert!(matches!(
+        result,
+        Err(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactIncompatible {
+            target,
+            ..
+        })) if target == format!("{}, {}", host_target().as_str(), other_target().as_str())
+    ));
+    let unrejected = fixture.rejecting_service(Vec::new(), Vec::new());
+    let result =
+        unrejected.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
+    assert!(matches!(
+        result,
+        Err(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactUnavailable))
+    ));
+}
+
+#[tokio::test]
+async fn transport_config_without_loaded_artifacts_reports_rejections() {
+    let fixture = Fixture::new();
+    let consent = Arc::new(fixture.rejecting_service(Vec::new(), Vec::new()));
+    let config = |rejected| RemoteTransportConfig {
+        known_hosts: fixture.known_hosts.clone(),
+        artifacts: Vec::new(),
+        rejected_artifacts: rejected,
+        resource_dir: None,
+        client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
+        limits: TransportLimits::default(),
+        consent: consent.clone(),
+    };
+    assert!(matches!(
+        config(vec![stale_rejection(host_target()), stale_rejection(other_target())]).resolve(),
+        Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactIncompatible {
+            target,
+            ..
+        })) if target == format!("{}, {}", host_target().as_str(), other_target().as_str())
+    ));
+    assert!(matches!(
+        config(Vec::new()).resolve(),
+        Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactUnavailable))
+    ));
+}
+
+struct StagedFixture {
+    shutdowns: Arc<AtomicUsize>,
+}
+
+const STAGED_STATUSES: [ResourceBundleStatus; 4] = [
+    ResourceBundleStatus::Unknown,
+    ResourceBundleStatus::Missing,
+    ResourceBundleStatus::FailedVerification,
+    ResourceBundleStatus::Available,
+];
+
+async fn settle(
+    staged: Result<ResourceBundleStatus, RemoteConnectError>,
+    cleanup: Result<(), RemoteConnectError>,
+) -> (Result<(StagedFixture, ResourceBundleStatus), RemoteConnectError>, usize) {
+    let shutdowns = Arc::new(AtomicUsize::new(0));
+    let connection = StagedFixture { shutdowns: Arc::clone(&shutdowns) };
+    let settled = settle_staged_connection(connection, staged, |connection| async move {
+        connection.shutdowns.fetch_add(1, Ordering::SeqCst);
+        cleanup
+    })
+    .await;
+    (settled, shutdowns.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn staged_connection_carries_every_provisioned_status_without_shutdown() {
+    let mut carried = Vec::new();
+    for status in STAGED_STATUSES {
+        let (settled, shutdowns) = settle(Ok(status), Ok(())).await;
+        let (_, carried_status) = settled.unwrap();
+        assert_eq!(shutdowns, 0);
+        carried.push(carried_status);
+    }
+    assert_eq!(carried.len(), STAGED_STATUSES.len());
+    assert_eq!(carried, STAGED_STATUSES);
+}
+
+#[tokio::test]
+async fn staged_connection_failure_returns_the_primary_after_one_shutdown() {
+    let (settled, shutdowns) = settle(
+        Err(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Upload,
+            budget: TIMEOUT_BUDGET,
+        }),
+        Ok(()),
+    )
+    .await;
+    assert!(matches!(
+        settled.err(),
+        Some(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Upload, .. })
+    ));
+    assert_eq!(shutdowns, 1);
+}
+
+#[tokio::test]
+async fn staged_connection_cleanup_failure_keeps_primary_and_cleanup() {
+    let (settled, shutdowns) = settle(
+        Err(RemoteConnectError::ConsentMissing),
+        Err(RemoteConnectError::Timeout {
+            phase: RemoteConnectPhase::Shutdown,
+            budget: TIMEOUT_BUDGET,
+        }),
+    )
+    .await;
+    match settled.err() {
+        Some(RemoteConnectError::CleanupFailed { primary, cleanup }) => {
+            assert!(matches!(*primary, RemoteConnectError::ConsentMissing));
+            assert!(matches!(
+                *cleanup,
+                RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown, .. }
+            ));
+        }
+        other => panic!("unexpected settlement {other:?}"),
+    }
+    assert_eq!(shutdowns, 1);
 }

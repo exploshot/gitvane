@@ -10,11 +10,25 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["command"], "schema");
     let exits = reply["result"]["exitCodes"].as_array().unwrap();
-    assert_eq!(exits.len(), 1 + shared_errors::ErrorClass::ALL.len());
+    assert_eq!(exits.len(), 4 + shared_errors::ErrorClass::ALL.len());
     let mut codes: Vec<_> = exits.iter().map(|entry| entry["code"].as_u64().unwrap()).collect();
     codes.sort_unstable();
     codes.dedup();
-    assert_eq!(codes, (0..=9).collect::<Vec<u64>>());
+    let expected_codes: Vec<u64> =
+        (0..=10).chain([u64::from(gitvane_cli::reply::EXIT_GIT_PATHSPEC_UNMATCHED)]).collect();
+    assert_eq!(codes, expected_codes);
+    let partial_busy: Vec<_> =
+        exits.iter().filter(|entry| entry["class"] == "partial_busy").collect();
+    assert_eq!(partial_busy.len(), 1);
+    assert_eq!(partial_busy[0]["code"], u64::from(gitvane_cli::reply::EXIT_PARTIAL_BUSY));
+    for (class, code) in [
+        ("git_pathspec_unmatched", gitvane_cli::reply::EXIT_GIT_PATHSPEC_UNMATCHED),
+        ("git_mainline_required", gitvane_cli::reply::EXIT_GIT_MAINLINE_REQUIRED),
+    ] {
+        let entries: Vec<_> = exits.iter().filter(|entry| entry["class"] == class).collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["code"], u64::from(code));
+    }
     let errors = reply["result"]["errorCodes"].as_array().unwrap();
     assert_eq!(errors.len(), shared_errors::ERROR_CODES.len() + 1);
     assert!(errors.len() >= 88);

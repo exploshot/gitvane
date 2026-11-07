@@ -2,14 +2,18 @@ use crate::reply::{Failure, Output};
 use crate::{GlobalArgs, data_dir, live_client};
 use clap::{Args, Subcommand};
 use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
-use gitvane_core::remote_connections::{HeadlessRemoteConnection, RemoteWorkerFailure};
+use gitvane_core::remote_connections::{
+    HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure,
+};
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
-use providers_remote::{SshConnectConfig, TransportLimits};
+use providers_remote::TransportLimits;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass, SshDirectoryError, SshHostSpecsError};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
 use shared_types::remote_connect::{RemoteDirectoryRequest, SshConfigHosts};
-use shared_types::remote_consent::{RemoteDeploymentConsentRequest, RemoteDeploymentTarget};
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
+};
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_protocol::ProtocolText;
 use std::path::PathBuf;
@@ -38,11 +42,17 @@ const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
 const NO_CONNECTED_REPOSITORY: &str = "connected host has no repository grant";
 const CONNECT_PROBE_KIND: &str = "probe";
 const CONNECT_PROBE_SUCCEEDED: &str = "Connection probe succeeded\n";
+const RESOURCE_BUNDLE_LABEL: &str = "Resource bundle";
+const RESOURCE_BUNDLE_UNKNOWN: &str = "unknown";
+const RESOURCE_BUNDLE_MISSING: &str = "missing";
+const RESOURCE_BUNDLE_FAILED_VERIFICATION: &str = "failed verification";
+const RESOURCE_BUNDLE_AVAILABLE: &str = "available";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteHostProbe {
     kind: &'static str,
+    resource_bundle_status: ResourceBundleStatus,
     repositories: Vec<RemoteHostProbeRepository>,
 }
 
@@ -54,7 +64,10 @@ struct RemoteHostProbeRepository {
 }
 
 impl RemoteHostProbe {
-    pub fn from_catalog(catalog: &RemoteConnectionCatalog) -> Self {
+    pub fn from_catalog(
+        catalog: &RemoteConnectionCatalog,
+        resource_bundle_status: ResourceBundleStatus,
+    ) -> Self {
         let repositories = catalog
             .repositories()
             .iter()
@@ -63,15 +76,28 @@ impl RemoteHostProbe {
                 repository_path: repository.repository_path().to_owned(),
             })
             .collect();
-        Self { kind: CONNECT_PROBE_KIND, repositories }
+        Self { kind: CONNECT_PROBE_KIND, resource_bundle_status, repositories }
     }
 
     pub fn text(&self) -> String {
         let mut text = CONNECT_PROBE_SUCCEEDED.to_owned();
+        text.push_str(&format!(
+            "{RESOURCE_BUNDLE_LABEL}: {}\n",
+            resource_bundle_text(self.resource_bundle_status)
+        ));
         for repository in &self.repositories {
             text.push_str(&format!("{}\t{}\n", repository.label, repository.repository_path));
         }
         text
+    }
+}
+
+fn resource_bundle_text(status: ResourceBundleStatus) -> &'static str {
+    match status {
+        ResourceBundleStatus::Unknown => RESOURCE_BUNDLE_UNKNOWN,
+        ResourceBundleStatus::Missing => RESOURCE_BUNDLE_MISSING,
+        ResourceBundleStatus::FailedVerification => RESOURCE_BUNDLE_FAILED_VERIFICATION,
+        ResourceBundleStatus::Available => RESOURCE_BUNDLE_AVAILABLE,
     }
 }
 
@@ -198,7 +224,10 @@ pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Outp
     match command {
         RemoteHostCommand::Connect { connection } => {
             let connected = connect(connection).await?;
-            let probe = RemoteHostProbe::from_catalog(connected.catalog());
+            let probe = RemoteHostProbe::from_catalog(
+                connected.catalog(),
+                connected.resource_bundle_status(),
+            );
             connected.shutdown().await.map_err(connect_failure)?;
             Output::new(CONNECT_COMMAND, &probe, probe.text())
         }
@@ -328,30 +357,31 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
     let intent: RemoteConnectIntent = serde_json::from_str(&args.intent)
         .map_err(|_| Error::Validation { reason: CONNECT_INTENT_INVALID.to_owned() })?;
     let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let artifacts = providers_remote::load_daemon_artifact_catalog(
+    let catalog = providers_remote::load_daemon_artifact_catalog(
         &args.artifact_dir,
         env!("CARGO_PKG_VERSION"),
     );
-    if artifacts.is_empty() {
-        return Err(Error::RemoteDaemonArtifactUnavailable.into());
-    }
-    let consent = Arc::new(DeploymentConsentService::new(
-        database,
-        artifacts.clone(),
-        args.resource_dir.clone(),
-        store::DurableGrantee::Cli,
-    ));
-    let config = SshConnectConfig {
-        ssh_binary: remote_connections::discover_ssh_binary()?,
+    let rejected_artifacts = catalog.rejected.clone();
+    let artifacts = catalog.require_artifacts()?;
+    let consent = Arc::new(
+        DeploymentConsentService::new(
+            database,
+            artifacts.clone(),
+            args.resource_dir.clone(),
+            store::DurableGrantee::Cli,
+        )
+        .with_rejected_artifacts(rejected_artifacts.clone()),
+    );
+    let config = RemoteTransportConfig {
         known_hosts: known_hosts()?,
         artifacts,
+        rejected_artifacts,
+        resource_dir: args.resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent,
     };
-    remote_connections::connect_headless_with_resources(config, intent, args.resource_dir)
-        .await
-        .map_err(connect_failure)
+    remote_connections::connect_headless_staged(&config, intent).await.map_err(connect_failure)
 }
 
 fn primary_endpoint(connection: &HeadlessRemoteConnection) -> Result<String, Failure> {
@@ -449,20 +479,19 @@ fn consent_service(
     resource_dir: Option<PathBuf>,
 ) -> Result<DeploymentConsentService, Failure> {
     let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let artifacts = match artifact_dir {
+    let (artifacts, rejected_artifacts) = match artifact_dir {
         Some(directory) => {
-            let artifacts = providers_remote::load_daemon_artifact_catalog(
+            let catalog = providers_remote::load_daemon_artifact_catalog(
                 &directory,
                 env!("CARGO_PKG_VERSION"),
             );
-            if artifacts.is_empty() {
-                return Err(Error::RemoteDaemonArtifactUnavailable.into());
-            }
-            artifacts
+            let rejected = catalog.rejected.clone();
+            (catalog.require_artifacts()?, rejected)
         }
-        None => Vec::new(),
+        None => (Vec::new(), Vec::new()),
     };
-    Ok(DeploymentConsentService::new(database, artifacts, resource_dir, store::DurableGrantee::Cli))
+    Ok(DeploymentConsentService::new(database, artifacts, resource_dir, store::DurableGrantee::Cli)
+        .with_rejected_artifacts(rejected_artifacts))
 }
 
 fn consent_target(host: HostArgs) -> Result<RemoteDeploymentTarget, Failure> {

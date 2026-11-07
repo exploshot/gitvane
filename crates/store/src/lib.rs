@@ -4,11 +4,17 @@ mod agent_environment_cache;
 mod agent_stats_cache;
 pub mod guest_layer_cache;
 #[cfg(unix)]
+mod owned_remote_data;
+#[cfg(unix)]
 pub use agent_environment_cache::{
     AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES, AgentEnvironmentCache, AgentEnvironmentCacheStatus,
     SelectedAgentEnvironmentSnapshot,
 };
 pub use agent_stats_cache::{get_agent_run_stats_cache, put_agent_run_stats_cache};
+#[cfg(unix)]
+pub use owned_remote_data::{
+    OWNED_REMOTE_DATA_DIRECTORY, OWNED_REMOTE_DATA_LOCK_FILE, OwnedRemoteData,
+};
 mod commit_index;
 #[cfg(feature = "test-support")]
 pub use commit_index::corrupt_commit_index_status_for_test;
@@ -96,6 +102,9 @@ pub use tracker_preview_version::{
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+#[cfg(feature = "test-support")]
+pub use sql::OverBudgetJob;
+pub use sql::READER_SLOT_POISONED;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
 };
@@ -119,8 +128,8 @@ pub use sql::local_agent_reviews::{
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use sql::with_migration_lock_for_test;
 pub use sql::{
-    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane,
-    PoolTransitionContext,
+    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
+    ModelPoolBindingLane, PoolTransitionContext,
 };
 pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
@@ -130,6 +139,10 @@ pub use sql::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
+#[cfg(all(unix, feature = "test-fixtures"))]
+pub use sql::{HeldWriterLock, hold_writer_lock_for_test};
+pub use sql::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
+pub use sql::{PEER_PRESENCE_LOCK_SUFFIX, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT};
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(
     connection: &mut diesel::SqliteConnection,
@@ -248,15 +261,15 @@ pub use sql::flows::{
     set_flow_archived,
 };
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
+pub use sql::multiplan::{
+    delete_multiplan, list_multiplans, load_multiplan, multiplan_prs_for_repository,
+    pr_content_hash, question_content_hash, refresh_multiplan_content_hashes,
+    save_multiplan_at_revision, validate_multiplan_build_window, with_multiplan_merge_guard,
+    with_multiplan_revision_guard,
+};
 pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
     require_local_macos_filesystem,
-};
-pub use sql::programme::{
-    delete_programme, list_programmes, load_programme, pr_content_hash,
-    programme_prs_for_repository, question_content_hash, refresh_programme_content_hashes,
-    save_programme_at_revision, validate_programme_build_window, with_programme_merge_guard,
-    with_programme_revision_guard,
 };
 pub use sql::review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
@@ -298,7 +311,7 @@ pub use sql::{
     BUSY_TIMEOUT_MILLISECONDS, CONDITIONAL_REQUEST_VALIDATOR_TABLE, CONNECTION_CLOSED,
     CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
     CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommitOid, CredentialReference,
-    DEFAULT_PRESET_COUNT, DELETE_CONDITIONAL_VALIDATOR_OPERATION,
+    DATABASE_REPLACED, DEFAULT_PRESET_COUNT, DELETE_CONDITIONAL_VALIDATOR_OPERATION,
     DELETE_SAVED_INBOX_FILTER_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
     DIESEL_MIGRATION_TABLE, DRAFT_COMMENT_LIST_LIMIT, DRAFT_COMMENT_TABLE,
     DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed, DiffSide, DraftCommentRecord,
@@ -348,11 +361,12 @@ pub use sql::{
     SAVED_PR_VIEW_TABLE, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
     SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SET_LAST_USED_INBOX_FILTER_OPERATION, SHM_SIDECAR_SUFFIX,
     SHORT_OID_LENGTH, SQL_DATABASE_FILE_NAME, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT,
-    SQL_TABLE_NAMES, SQL_WORKER_QUEUE_CAPACITY, SQLITE_INTERNAL_TABLE_PATTERN,
-    SavedPrInboxFilterLoad, SavedPrInboxFilterRecord, SavedPrViewDefect, SavedPrViewFailure,
-    SavedPrViewLoad, SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRecord,
-    SavedPrViewRepository, SavedViewFilter, SqlStore, StoredDeployment, StoredDraftComment,
-    StoredProviderKind, UNDECODABLE_FILTER_MESSAGE, UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS,
+    SQL_TABLE_NAMES, SQL_WORKER_QUEUE_CAPACITY, SQL_WRITER_BATCH_BYTE_LIMIT,
+    SQL_WRITER_BATCH_JOB_LIMIT, SQLITE_INTERNAL_TABLE_PATTERN, SavedPrInboxFilterLoad,
+    SavedPrInboxFilterRecord, SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad,
+    SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRecord, SavedPrViewRepository,
+    SavedViewFilter, SqlStore, StoredDeployment, StoredDraftComment, StoredProviderKind,
+    UNDECODABLE_FILTER_MESSAGE, UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS,
     UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED, UNSUPPORTED_PREDICATE_MESSAGE,
     UPSERT_CONDITIONAL_VALIDATOR_OPERATION, UPSERT_SAVED_INBOX_FILTER_OPERATION,
     UnsupportedPredicate, WAL_AUTOCHECKPOINT_PAGES, WAL_SIDECAR_SUFFIX, WORKTREE_LIST_LIMIT,
@@ -411,13 +425,13 @@ pub use sql::{
     validate_local_check_definition, validate_supported, validate_text_field,
 };
 pub use sql::{
-    BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
-    StoredBusAck, StoredBusClaim, StoredBusConversationReceipt, StoredBusConversationRow,
-    StoredBusDelivery, StoredBusExisting, StoredBusMailbox, StoredBusMailboxRevision,
-    StoredBusPageRow, StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind,
-    StoredBusRefusalReceipt, StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend,
-    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
-    SystemBusClock,
+    BUS_CROSS_PROCESS_POLL_INTERVAL, BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES,
+    BUS_RETENTION_BATCH_SIZE, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationReceipt,
+    StoredBusConversationRow, StoredBusDelivery, StoredBusExisting, StoredBusMailbox,
+    StoredBusMailboxRevision, StoredBusPageRow, StoredBusReceiptState, StoredBusRecipient,
+    StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, list_recent_repositories,
@@ -428,7 +442,10 @@ pub use sql::{
     backfill_review_analysis_file_index, backfill_review_analysis_sections,
     take_review_analysis_page_decode_count,
 };
-pub use sql::{get_repository_settings, put_repository_settings};
+pub use sql::{
+    get_repository_command_options, get_repository_settings, put_repository_command_options,
+    put_repository_settings,
+};
 #[cfg(feature = "test-fixtures")]
 pub use sql::{upsert_provider_repository, upsert_repository};
 

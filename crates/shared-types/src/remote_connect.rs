@@ -6,14 +6,14 @@ use crate::remote_protocol::{
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, ServerWelcome,
 };
-use crate::{RepositoryEndpoint, parse_repository_endpoint};
+use crate::{JobId, RepositoryEndpoint, parse_repository_endpoint};
 use serde::{Deserialize, Serialize};
 use shared_errors::RemoteConnectError as Error;
 use shared_errors::SshDirectoryError;
 use specta::Type;
 
 pub const REMOTE_CONNECT_SCHEMA_VERSION: u16 = 1;
-pub const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION: u16 = 2;
+pub const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION: u16 = 3;
 pub const REMOTE_REPOSITORY_EVENT: &str = "remote-repository-event";
 pub const MAX_REMOTE_CONNECT_BYTES: usize = 8192;
 pub const HOST_BYTES: usize = 253;
@@ -23,6 +23,12 @@ const PATH_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES;
 const SINGLE_REPOSITORY: usize = 1;
 pub const SSH_CONFIG_SCHEMA_VERSION: u16 = 1;
 pub const MAX_SSH_CONFIG_HOSTS: usize = 512;
+const RESOURCE_STAGING_QUERY_PREFIX: &str = "remote-resource-staging";
+pub const RESOURCE_STAGING_FIRST_SEQUENCE: u32 = 1;
+
+pub fn resource_staging_query_key(session_id: &str, incarnation: &str) -> String {
+    format!("{RESOURCE_STAGING_QUERY_PREFIX}:{session_id}:{incarnation}")
+}
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -167,6 +173,7 @@ pub struct RemoteConnectionCatalog {
     daemon_version: ProtocolText,
     repositories: Vec<RemoteRepositoryBinding>,
     resource_bundle_status: ResourceBundleStatus,
+    resource_staging_job: JobId,
 }
 impl RemoteConnectionCatalog {
     pub fn from_authenticated(
@@ -206,6 +213,13 @@ impl RemoteConnectionCatalog {
                 repository_path: repository.repository_path.clone(),
             });
         }
+        let resource_staging_job = JobId {
+            query_key: resource_staging_query_key(
+                catalog.session_id.as_str(),
+                catalog.incarnation.as_str(),
+            ),
+            sequence: RESOURCE_STAGING_FIRST_SEQUENCE,
+        };
         Ok(Self {
             schema_version: REMOTE_CONNECT_SCHEMA_VERSION,
             session_id: catalog.session_id.clone(),
@@ -213,6 +227,7 @@ impl RemoteConnectionCatalog {
             daemon_version: welcome.daemon_version.clone(),
             repositories,
             resource_bundle_status: ResourceBundleStatus::Unknown,
+            resource_staging_job,
         })
     }
     pub fn with_resource_bundle_status(mut self, status: ResourceBundleStatus) -> Self {
@@ -221,6 +236,9 @@ impl RemoteConnectionCatalog {
     }
     pub fn resource_bundle_status(&self) -> ResourceBundleStatus {
         self.resource_bundle_status
+    }
+    pub fn resource_staging_job(&self) -> &JobId {
+        &self.resource_staging_job
     }
     pub fn session_id(&self) -> &RemoteSessionId {
         &self.session_id
@@ -250,6 +268,10 @@ impl RemoteConnectionCatalog {
                 kind: event.kind.clone(),
             },
         ))
+    }
+    pub fn staging_job_registered(&self, job: JobId) -> Result<RemoteRepositoryEvent> {
+        let repository = self.repositories.first().ok_or(Error::InvalidCatalog)?;
+        Ok(self.event(repository, RemoteRepositoryEventKind::StagingJobRegistered { job }))
     }
     pub fn disconnected(
         &self,
@@ -335,6 +357,9 @@ pub enum RemoteRepositoryEventKind {
         generation: RequestId,
         kind: InvalidationKind,
     },
+    StagingJobRegistered {
+        job: JobId,
+    },
     Disconnected {
         reason: RemoteDisconnectReason,
         cause: Option<RemoteLossCause>,
@@ -401,6 +426,7 @@ pub enum RemoteConnectFailureCode {
     InvalidSshPort,
     ArtifactRejected,
     ArtifactUnavailable,
+    ArtifactIncompatible,
     ResourceBundleUnavailable,
     ResourceBundleFailedVerification,
     PreparationFailed,
@@ -430,6 +456,7 @@ pub enum RemoteConnectFailurePhase {
     Upload,
     Preparation,
     Launch,
+    Tunnel,
     Authentication,
     Catalog,
     Shutdown,
@@ -442,11 +469,19 @@ impl From<shared_errors::RemoteConnectPhase> for RemoteConnectFailurePhase {
             Phase::Upload => Self::Upload,
             Phase::Preparation => Self::Preparation,
             Phase::Launch => Self::Launch,
+            Phase::Tunnel => Self::Tunnel,
             Phase::Authentication => Self::Authentication,
             Phase::Catalog => Self::Catalog,
             Phase::Shutdown => Self::Shutdown,
         }
     }
+}
+const MILLIS_PER_SECOND: u64 = 1000;
+pub fn duration_ms(value: std::time::Duration) -> u64 {
+    value
+        .as_secs()
+        .saturating_mul(MILLIS_PER_SECOND)
+        .saturating_add(u64::from(value.subsec_millis()))
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -457,12 +492,18 @@ pub struct RemoteConnectFailure {
     exit_code: Option<i32>,
     cleanup_code: Option<RemoteConnectFailureCode>,
     staging_path: Option<String>,
+    host: Option<String>,
+    elapsed_ms: Option<u64>,
+    budget_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     server_version: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     client_version: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    artifact_target: Option<String>,
 }
 impl RemoteConnectFailure {
     pub fn from_error(error: &Error) -> Self {
@@ -490,10 +531,17 @@ impl RemoteConnectFailure {
             Error::InvalidSshPort { .. } => (Code::InvalidSshPort, Some(Phase::Capability)),
             Error::Artifact(_) => (Code::ArtifactRejected, None),
             Error::Preparation(_) => (Code::PreparationFailed, Some(Phase::Preparation)),
-            Error::Tunnel(_) => (Code::TunnelFailed, Some(Phase::Launch)),
+            Error::Tunnel(shared_errors::SshTunnelError::StartTimeout) => {
+                (Code::TimedOut, Some(Phase::Tunnel))
+            }
+            Error::Tunnel(_) => (Code::TunnelFailed, Some(Phase::Tunnel)),
             // see NGG-269
             Error::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {
                 (Code::ArtifactUnavailable, None)
+            }
+            // see NGG-2210
+            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible { .. }) => {
+                (Code::ArtifactIncompatible, None)
             }
             Error::Protocol(shared_errors::Error::RemoteProtocolVersionMismatch { .. }) => {
                 (Code::ProtocolVersionMismatch, None)
@@ -503,7 +551,7 @@ impl RemoteConnectFailure {
             Error::InvalidCatalog => (Code::InvalidCatalog, Some(Phase::Catalog)),
             Error::InvalidEvent => (Code::InvalidEvent, None),
             Error::Io { phase, .. } => (Code::IoFailed, Some((*phase).into())),
-            Error::Timeout { phase } => (Code::TimedOut, Some((*phase).into())),
+            Error::Timeout { phase, .. } => (Code::TimedOut, Some((*phase).into())),
             Error::OutputTooLarge { phase } => (Code::OutputTooLarge, Some((*phase).into())),
             Error::Exited { phase, .. } => (Code::ProcessExited, Some((*phase).into())),
             Error::LauncherExited => (Code::ProcessExited, Some(Phase::Launch)),
@@ -523,9 +571,21 @@ impl RemoteConnectFailure {
                 failure.staging_path = secondary.staging_path.or(failure.staging_path);
                 return failure;
             }
+            Error::ResourceStagingFailed { phase, source, .. } => {
+                let mut failure = Self::from_error(source);
+                failure.phase = Some((*phase).into());
+                return failure;
+            }
             Error::StagingCleanup { path, source } => {
                 let mut failure = Self::from_error(source);
                 failure.staging_path = Some(path.clone());
+                return failure;
+            }
+            Error::Diagnosed { diagnostics, source } => {
+                let mut failure = Self::from_error(source);
+                failure.host = Some(diagnostics.host.clone());
+                failure.elapsed_ms = Some(duration_ms(diagnostics.elapsed));
+                failure.budget_ms = diagnostics.budget.map(duration_ms);
                 return failure;
             }
         };
@@ -538,7 +598,18 @@ impl RemoteConnectFailure {
                 server_version,
                 client_version,
             }) => (Some(*server_version), Some(*client_version)),
+            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible {
+                protocol_mismatch: Some(mismatch),
+                ..
+            }) => (Some(mismatch.found), Some(mismatch.expected)),
             _ => (None, None),
+        };
+        let artifact_target = match error {
+            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible {
+                target,
+                ..
+            }) => Some(target.clone()),
+            _ => None,
         };
         Self {
             schema_version: REMOTE_CONNECT_FAILURE_SCHEMA_VERSION,
@@ -547,8 +618,12 @@ impl RemoteConnectFailure {
             exit_code,
             cleanup_code: None,
             staging_path: None,
+            host: None,
+            elapsed_ms: None,
+            budget_ms: None,
             server_version,
             client_version,
+            artifact_target,
         }
     }
     pub fn code(&self) -> RemoteConnectFailureCode {
@@ -566,11 +641,23 @@ impl RemoteConnectFailure {
     pub fn staging_path(&self) -> Option<&str> {
         self.staging_path.as_deref()
     }
+    pub fn host(&self) -> Option<&str> {
+        self.host.as_deref()
+    }
+    pub fn elapsed_ms(&self) -> Option<u64> {
+        self.elapsed_ms
+    }
+    pub fn budget_ms(&self) -> Option<u64> {
+        self.budget_ms
+    }
     pub fn server_version(&self) -> Option<u16> {
         self.server_version
     }
     pub fn client_version(&self) -> Option<u16> {
         self.client_version
+    }
+    pub fn artifact_target(&self) -> Option<&str> {
+        self.artifact_target.as_deref()
     }
 }
 

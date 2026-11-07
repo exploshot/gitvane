@@ -11,6 +11,7 @@ use crate::SqlStore;
 use crate::error::store_err;
 use crate::sql::durable_records;
 use crate::sql::error::{transaction, write_transaction};
+use crate::sql::payload_bytes_of;
 use crate::sql::tables::{DURABLE_TRACKER_BINDINGS_TABLE, DURABLE_TRACKER_CONNECTIONS_TABLE};
 
 pub const TRACKER_ENCODING_VERSION: u8 = 1;
@@ -146,7 +147,7 @@ pub(crate) fn validate_legacy_tracker_binding(key: &str, bytes: &[u8]) -> Result
 pub fn get_tracker_connection(store: &SqlStore, id: &str) -> Result<Option<TrackerConnection>> {
     validate_id(id)?;
     let id = id.to_owned();
-    store.call_blocking(move |connection| {
+    store.read_blocking(move |connection| {
         bounded(
             durable_records::count(connection, DURABLE_TRACKER_CONNECTIONS_TABLE)?,
             TRACKER_CONNECTION_LIMIT,
@@ -158,7 +159,7 @@ pub fn get_tracker_connection(store: &SqlStore, id: &str) -> Result<Option<Track
 }
 
 pub fn list_tracker_connections(store: &SqlStore) -> Result<Vec<TrackerConnection>> {
-    store.call_blocking(|connection| {
+    store.read_blocking(|connection| {
         let rows = durable_records::list(connection, DURABLE_TRACKER_CONNECTIONS_TABLE)?;
         bounded(rows.len() as u64, TRACKER_CONNECTION_LIMIT)?;
         rows.into_iter().map(|row| decode_connection(&row.record_key, &row.payload)).collect()
@@ -175,7 +176,7 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
     let connection_id = canonical.connection_id.clone();
     let base_url = canonical.base_url.clone();
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, &connection_id)?;
-    store.call_blocking(move |sql| {
+    store.write_blocking(payload_bytes_of(&(&base_url, &bytes, &connection_id))?, move |sql| {
         write_transaction(
             sql,
             CONNECTION_WRITE_OPERATION,
@@ -206,7 +207,7 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
     validate_id(id)?;
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, id)?;
     let id = id.to_owned();
-    store.call_blocking(move |sql| {
+    store.write_blocking(payload_bytes_of(&id)?, move |sql| {
         write_transaction(
             sql,
             CONNECTION_REMOVE_OPERATION,
@@ -281,7 +282,7 @@ pub fn get_repository_tracker_bindings(
     let repository = PinnedRepository::open(repository_path)?;
     let prefix = format!("{}{KEY_SEPARATOR}", repository.identity.as_str());
     let path = repository.path_string()?;
-    let found = store.call_blocking(move |sql| {
+    let found = store.write_blocking(payload_bytes_of(&(&path, &prefix))?, move |sql| {
         transaction(sql, BINDINGS_READ_OPERATION, DURABLE_TRACKER_BINDINGS_TABLE, |sql| {
             bounded(
                 durable_records::count(sql, DURABLE_TRACKER_CONNECTIONS_TABLE)?,
@@ -331,7 +332,7 @@ pub fn put_repository_tracker_binding(
     let prefix = format!("{}{KEY_SEPARATOR}", repository.identity.as_str());
     let _preview_update =
         crate::tracker_preview_version::begin_data_update(store, &record.binding.connection_id)?;
-    store.call_blocking(move |sql| {
+    store.write_blocking(payload_bytes_of(&(&bytes, &key, &prefix))?, move |sql| {
         write_transaction(sql, BINDING_WRITE_OPERATION, DURABLE_TRACKER_BINDINGS_TABLE, |sql| {
             bounded(
                 durable_records::count(sql, DURABLE_TRACKER_CONNECTIONS_TABLE)?,
@@ -379,7 +380,7 @@ pub fn remove_repository_tracker_binding(
     let repository = PinnedRepository::open(repository_path)?;
     let key = binding_key(repository.identity.as_str(), connection_id)?;
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, connection_id)?;
-    store.call_blocking(move |sql| {
+    store.write_blocking(payload_bytes_of(&key)?, move |sql| {
         if !durable_records::remove(sql, DURABLE_TRACKER_BINDINGS_TABLE, &key)? {
             return Err(invalid(INVALID_BINDING));
         }

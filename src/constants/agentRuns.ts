@@ -291,6 +291,7 @@ export const AGENT_RUN_COPY = {
   inboxRelayUnavailable: 'The agent inbox relay is unavailable.',
   userLayerBaseIncompatible: 'The user layer is incompatible with the base image.',
   runnerLost: 'The agent runner was lost.',
+  parentFlowEnded: 'The parent flow ended. The agent worktree is retained for recovery.',
   runnerFailed: 'The agent runner failed.',
   runnerHostRejected: (phase: string, operation: string, predicate: string) =>
     `The host rejected the agent runner at ${phase}: ${operation} (${predicate}).`,
@@ -509,7 +510,7 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<AgentRunFailureCode, Agen
   environmentNetworkUnavailable: 'preflight', environmentLayerUnavailable: 'preflight',
   environmentRestoreUnavailable: 'preflight', environmentOverlayUnavailable: 'preflight',
   leaseOccupied: 'preflight', leaseFenced: 'preflight', worktreeChanged: 'worktree',
-  sourceUnavailable: 'preflight', userLayerBaseIncompatible: 'preflight',
+  sourceUnavailable: 'preflight', userLayerBaseIncompatible: 'preflight', parentFlowEnded: 'recovering',
   stagedBundleMismatch: 'preflight',
   modelRejected: 'running', toolDenied: 'running', toolStaleGrant: 'running', toolTimedOut: 'running',
   toolCancelled: 'running', toolResultRejected: 'running', toolPathRejected: 'running',
@@ -621,6 +622,7 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'inboxRelayUnavailable': return AGENT_RUN_COPY.inboxRelayUnavailable
     case 'userLayerBaseIncompatible': return AGENT_RUN_COPY.userLayerBaseIncompatible
     case 'runnerLost': return AGENT_RUN_COPY.runnerLost
+    case 'parentFlowEnded': return AGENT_RUN_COPY.parentFlowEnded
     case 'runnerFailed': return AGENT_RUN_COPY.runnerFailed
     case 'egressSocketStalled': return AGENT_RUN_COPY.egressSocketStalled
     case 'limitAttemptsExhausted': return AGENT_RUN_COPY.limitAttemptsExhausted

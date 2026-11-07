@@ -243,6 +243,36 @@ describe('repository worktree slice', () => {
       && item.failure?.code === 'worktree_prune_requires_attention')).toBe(true)
   })
 
+  it('validates a prune result holding a depth-capped staged tree and names the reason', async () => {
+    const stage = '/repo/gitvane-worktree-removal-capped'
+    const capped = {
+      prunedRegistrations: [stale], recoveredStagedPaths: [], unrecoveredStagedPaths: [stage],
+      stagedPathOutcomes: [{ path: stage, status: 'requiresAttention', reason: 'stagedTreeDepth' }],
+    }
+    const roundTwoOutput = {
+      ...capped,
+      stagedPathOutcomes: [{ path: stage, status: 'requiresAttention' }],
+      cleanupRecovery: [{
+        path: stage, status: 'requiresAttention', errorCode: 'worktree_staged_deletion_failed',
+        detail: 'staged tree reaches the maximum depth of 128 components', recoveryCommand: [],
+      }],
+    }
+    expect(isWorktreePruneResult(roundTwoOutput)).toBe(false)
+    expect(isWorktreePruneResult(capped)).toBe(true)
+    expect(isWorktreePruneResult({
+      ...capped, stagedPathOutcomes: [{ path: stage, status: 'requiresAttention', reason: 'unknown' }],
+    })).toBe(false)
+    commands.pruneWorktrees.mockResolvedValueOnce({ status: 'ok', data: capped })
+
+    await useRepositoryStore().pruneStaleWorktreesOnOpen('/repo')
+
+    const items = useMessagesStore().items
+    expect(items.some(item => item.text === WORKTREE_COPY.invalid)).toBe(false)
+    expect(items.some(item => item.text.includes(stage)
+      && item.text.includes(WORKTREE_COPY.stagedPathReasons.stagedTreeDepth)
+      && item.failure?.code === 'worktree_prune_requires_attention')).toBe(true)
+  })
+
   it('reports confirmed prune path outcomes and reloads registrations', async () => {
     const store = await readyStore()
     const stage = '/repo/gitvane-worktree-removal-pending'

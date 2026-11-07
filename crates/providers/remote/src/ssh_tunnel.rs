@@ -14,8 +14,9 @@ use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::ssh_invocation::{add_pinned_host, add_port};
+use crate::ssh_invocation::{add_liveness_options, add_pinned_host, add_port};
 
+const TUNNEL_FAILURE_PHASE: RemoteConnectPhase = RemoteConnectPhase::Tunnel;
 const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 const REAP_LIMIT: Duration = Duration::from_secs(4);
@@ -57,7 +58,7 @@ type Supervisor = JoinHandle<Result<SshTunnelExit, SshTunnelError>>;
 fn classify_tunnel_failure(primary: SshTunnelError, stderr: &[u8]) -> RemoteConnectError {
     match primary {
         SshTunnelError::Exited { code: Some(ssh_capture::SSH_FAILURE_EXIT) } => {
-            match ssh_capture::session_connect_error(stderr, RemoteConnectPhase::Launch) {
+            match ssh_capture::session_connect_error(stderr, TUNNEL_FAILURE_PHASE) {
                 Some(classified) => classified,
                 None => SshTunnelError::Exited { code: Some(ssh_capture::SSH_FAILURE_EXIT) }.into(),
             }
@@ -165,6 +166,7 @@ impl SshTunnel {
             "-o",
             "StreamLocalBindUnlink=no",
         ]);
+        add_liveness_options(&mut command);
         add_port(&mut command, config.port);
         if let Some(host) = &config.pinned_host {
             add_pinned_host(

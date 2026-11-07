@@ -141,7 +141,21 @@ async fn generated_review_prompt_passes_agent_run_input_validation() {
     .await
     .expect("review input is valid");
     assert!(matches!(outcome, LocalAgentReviewOutcome::Available(_)));
-    assert_eq!(fake.requests.lock().expect("requests").len(), 1);
+    let requests = fake.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 1);
+    requests[0].input.validate().expect("review input validation");
+    let instructions = requests[0].input.instructions().as_str();
+    assert!(instructions.contains("base-tail"));
+    assert!(instructions.contains("head-tail"));
+    let diff = instructions.lines().last().expect("prompt diff");
+    let files: Vec<serde_json::Value> = serde_json::from_str(diff).expect("structured prompt diff");
+    assert_eq!(files.len(), 1);
+    let lines = files[0]["lines"].as_array().expect("diff lines");
+    assert!(!lines.is_empty());
+    assert_eq!(
+        lines.iter().filter(|line| line["content"].as_str() == Some("base-tail\n")).count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -613,5 +627,36 @@ fn reviewer_capability_propagates_durable_pool_failure() {
     assert!(matches!(
         services.local_reviewer_available(),
         Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
+}
+
+#[tokio::test]
+async fn completing_review_preserves_unconfirmed_cancellation_error_and_run_id() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let prepared = workspace_runtime::local_agent_review::prepare_local_agent_review(
+        StartLocalAgentReviewRequest {
+            repository_path: path,
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid),
+        },
+    )
+    .expect("prepare review")
+    .expect("review available");
+    let submitted = prepared.run_request().run_id;
+    let error = workspace_runtime::local_agent_review::complete_local_agent_review(
+        &store,
+        prepared,
+        Err(Error::AgentRun {
+            reason: AgentRunError::StopUnconfirmed { run_id: submitted.to_hex() },
+        }),
+    )
+    .await
+    .expect_err("unconfirmed stop must not be hidden as unavailable");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id } }
+            if run_id == submitted.to_hex()
     ));
 }

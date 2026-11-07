@@ -9,11 +9,12 @@ use crate::secure_fs::{
     restrict_optional_sqlite_file,
 };
 use crate::sql::connection::establish;
+use crate::sql::database_identity::DatabaseWitness;
 #[cfg(unix)]
 use crate::sql::error::sql_err;
 #[cfg(not(unix))]
 use crate::sql::error::sql_failure;
-use crate::sql::migrate::apply_migrations;
+use crate::sql::migrate::apply_migrations_under_writer_lock;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 
 pub const SQL_DATABASE_FILE_NAME: &str = "state.sqlite3";
@@ -109,6 +110,10 @@ pub fn sql_database_path(app_data_dir: &Path) -> PathBuf {
 }
 
 pub fn open_migrated(path: &Path) -> Result<SqliteConnection> {
+    open_migrated_witnessed(path).map(|(connection, _)| connection)
+}
+
+pub(crate) fn open_migrated_witnessed(path: &Path) -> Result<(SqliteConnection, DatabaseWitness)> {
     with_migration_lock(path, || open_migrated_unlocked(path))
 }
 
@@ -118,14 +123,15 @@ pub(crate) enum MigrationLockMode {
     Try,
 }
 
-pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
+fn open_migrated_unlocked(path: &Path) -> Result<(SqliteConnection, DatabaseWitness)> {
     create_private_sqlite_file(path)?;
+    let witness = DatabaseWitness::open(path)?;
     let mut connection = establish(path)?;
     restrict_existing_sqlite_file(path)?;
     restrict_sidecars(path)?;
-    apply_migrations(&mut connection)?;
+    apply_migrations_under_writer_lock(&mut connection, path, &witness)?;
     restrict_sidecars(path)?;
-    Ok(connection)
+    Ok((connection, witness))
 }
 
 #[cfg(unix)]

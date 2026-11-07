@@ -31,11 +31,7 @@ impl DashboardModel {
     pub fn from_snapshot(snapshot: &DashboardSnapshot) -> Self {
         let rows: Vec<RowView> =
             snapshot.rows.iter().map(|row| rows::row_view(row, snapshot)).collect();
-        let groups: Vec<AttentionGroupView> = snapshot
-            .attention()
-            .iter()
-            .map(|group| attention::group_view(group, &snapshot.rows))
-            .collect();
+        let groups: Vec<AttentionGroupView> = attention::group_views(&snapshot.rows);
         let attention = if !groups.is_empty() {
             AttentionState::Groups
         } else if snapshot.checking() {

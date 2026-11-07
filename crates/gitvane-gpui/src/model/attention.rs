@@ -1,5 +1,5 @@
 use workspace_runtime::dashboard::{
-    AttentionAction, AttentionGroup, AttentionItem, AttentionKind, DashboardRow,
+    AttentionAction, AttentionItem, AttentionKind, DashboardRow, attention_groups, attention_item,
 };
 use workspace_runtime::dashboard_actions::{AttentionActionKind, attention_action_kind};
 
@@ -53,15 +53,11 @@ fn action_copy(action: AttentionAction) -> (String, &'static str) {
     }
 }
 
-fn item_view(item: &AttentionItem, rows: &[DashboardRow]) -> AttentionView {
-    let title = match rows.iter().find(|row| row.entry.path == item.path) {
-        Some(row) => title_of(row),
-        None => RowTitle::Unnamed(item.path.clone()),
-    };
+fn item_view(item: &AttentionItem, row: &DashboardRow) -> AttentionView {
     let (label, button) = action_copy(item.action);
     AttentionView {
         path: item.path.clone(),
-        title,
+        title: title_of(row),
         label,
         button,
         kind: attention_action_kind(item),
@@ -70,9 +66,18 @@ fn item_view(item: &AttentionItem, rows: &[DashboardRow]) -> AttentionView {
     }
 }
 
-pub(crate) fn group_view(group: &AttentionGroup, rows: &[DashboardRow]) -> AttentionGroupView {
-    AttentionGroupView {
-        heading: heading_of(group.kind),
-        items: group.items.iter().map(|item| item_view(item, rows)).collect(),
-    }
+pub(crate) fn group_views(rows: &[DashboardRow]) -> Vec<AttentionGroupView> {
+    let items: Vec<(&DashboardRow, AttentionItem)> =
+        rows.iter().filter_map(|row| attention_item(row).map(|item| (row, item))).collect();
+    attention_groups(rows)
+        .iter()
+        .map(|group| AttentionGroupView {
+            heading: heading_of(group.kind),
+            items: items
+                .iter()
+                .filter(|(_, item)| item.action.kind() == group.kind)
+                .map(|(row, item)| item_view(item, row))
+                .collect(),
+        })
+        .collect()
 }

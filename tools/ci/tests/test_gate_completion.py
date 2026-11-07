@@ -73,6 +73,16 @@ class GateCompletionTests(unittest.TestCase):
             f'sys.exit({status})\n'
         )
 
+    def exited_child(self):
+        start_child = gate.start_child
+
+        def started_and_exited(command, **options):
+            process = start_child(command, **options)
+            process.wait(timeout=TEST_DEADLINE_SECONDS)
+            return process
+
+        return mock.patch.object(gate, 'start_child', started_and_exited)
+
     def stop_detached(self, marker):
         if marker.exists():
             try:
@@ -99,7 +109,8 @@ class GateCompletionTests(unittest.TestCase):
             root = Path(temporary)
             marker = root / 'holder.pid'
             args = self.arguments(root, self.pipe_holder(False), marker)
-            self.assertEqual(self.run_gate(args), 0)
+            with self.exited_child():
+                self.assertEqual(self.run_gate(args), 0)
             self.assertTrue(marker.exists())
             self.assert_output(args)
             self.assertFalse(args.log.exists())
@@ -112,7 +123,8 @@ class GateCompletionTests(unittest.TestCase):
             marker = root / 'holder.pid'
             args = self.arguments(root, self.pipe_holder(True), marker)
             try:
-                self.assertEqual(self.run_gate(args), 0)
+                with self.exited_child():
+                    self.assertEqual(self.run_gate(args), 0)
                 self.assertTrue(marker.exists())
                 self.assert_output(args)
                 self.assertFalse(args.log.exists())
@@ -281,13 +293,41 @@ class GateCompletionTests(unittest.TestCase):
             marker = root / 'holder.pid'
             args = self.arguments(root, self.pipe_holder(True, status=7), marker)
             try:
-                self.assertEqual(self.run_gate(args), 7)
+                with self.exited_child():
+                    self.assertEqual(self.run_gate(args), 7)
                 self.assertTrue(marker.exists())
                 self.assert_output(args)
                 self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
                 self.assertIn('exited 7', args.log.read_text())
             finally:
                 self.stop_detached(marker)
+
+    def test_exit_at_silence_expiry_keeps_status(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = self.arguments(root, 'import sys\nsys.exit(7)\n',
+                                  activity_path=root / 'exports')
+            real_monotonic = time.monotonic
+            expiring = []
+
+            def exited_then_silent(_path):
+                args.process.wait(timeout=TEST_DEADLINE_SECONDS)
+                expiring.append(True)
+                return {}
+
+            def monotonic():
+                if expiring:
+                    expiring.clear()
+                    return real_monotonic() + UNBOUNDED_SECONDS
+                return real_monotonic()
+
+            with mock.patch.object(gate, 'export_sizes', exited_then_silent), \
+                    mock.patch.object(gate.time, 'monotonic', monotonic):
+                self.assertEqual(self.run_gate(args), 7)
+            self.assertFalse(args.timed_out)
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+            self.assertIn('exited 7', args.log.read_text())
+            self.assertNotIn('still running', args.log.read_text())
 
     def test_success_drains_large_stdout_and_stderr_exactly(self):
         with tempfile.TemporaryDirectory() as temporary:

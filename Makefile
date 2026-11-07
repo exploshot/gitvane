@@ -15,7 +15,9 @@ override parse-silence = $(if $(filter file,$(origin GATE_SILENCE_SECONDS)),$(va
 override GATE_PRECOMMAND := python3 tools/ci/gate.py precommand --label make-recipe --silence-seconds $(call shell-quote,$(parse-silence)) --
 
 override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-override read-dagger-var = $(if $(wildcard .git $(DAGGER_ENV_FILES)),$(strip $(shell python3 tools/ci/gate.py precommand --label dagger-settings --sentinel __INVALID_DAGGER_VAR__ --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES))))
+override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES VERIFY_REPORT_ALL
+override DAGGER_SETTINGS := $(if $(wildcard .git $(DAGGER_ENV_FILES)),$(strip $(shell python3 tools/ci/gate.py precommand --label dagger-settings --sentinel __INVALID_DAGGER_VAR__ --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 tools/ci/read_dagger_var.py --settings $(DAGGER_SETTING_NAMES) -- $(DAGGER_ENV_FILES))))
+override read-dagger-var = $(patsubst $(1)=%,%,$(filter $(1)=%,$(DAGGER_SETTINGS)))
 override GATE_PATH_RESULT :=
 override git-path = $(eval override GATE_PATH_RESULT := $(strip $(shell python3 tools/ci/gate.py precommand --label git-path --sentinel __INVALID_GIT_PATH__ --silence-seconds $(call shell-quote,$(parse-silence)) -- git rev-parse --git-path "$(1)")))$(if $(filter __INVALID_GIT_PATH__,$(GATE_PATH_RESULT)),$(error Cannot resolve Git path $(1)),$(if $(GATE_PATH_RESULT),$(GATE_PATH_RESULT),$(error Empty Git path $(1))))
 
@@ -74,7 +76,6 @@ override GATE_LOG := .gate.log
 override GATE_SHA := .gate.sha
 override GATE_FAST_LOG := .gate.fast.log
 override GATE_FAST_SHA := .gate.fast.sha
-override GATE_HOST_OS = $(shell $(GATE_PRECOMMAND) uname -s)
 TE_GATE_LOCK_WAIT ?= 0
 export TE_GATE_LOCK_WAIT
 override GATE_CARGO_JOBS := $(call read-dagger-var,GATE_CARGO_JOBS)
@@ -82,10 +83,10 @@ override GATE_LANES := $(call read-dagger-var,GATE_LANES)
 override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)
 override GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
 override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
-ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL)),)
+ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
 $(error Invalid .env.dagger assignment)
 endif
-ifneq ($(findstring __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL)),)
+ifneq ($(filter __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
 $(error Dagger main worktree is unavailable)
 endif
 ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
@@ -115,8 +116,10 @@ repin:
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
 
-CLI_HOST_OS ?= $(shell $(GATE_PRECOMMAND) uname -s)
-CLI_HOST_ARCH ?= $(shell $(GATE_PRECOMMAND) uname -m)
+override GATE_HOST_OS := $(shell $(GATE_PRECOMMAND) uname -s)
+override GATE_HOST_ARCH := $(shell $(GATE_PRECOMMAND) uname -m)
+CLI_HOST_OS ?= $(GATE_HOST_OS)
+CLI_HOST_ARCH ?= $(GATE_HOST_ARCH)
 CLI_HOST_TARGET = $(if $(filter Darwin,$(CLI_HOST_OS)),aarch64-apple-darwin,$(if $(filter Linux,$(CLI_HOST_OS)),$(if $(filter x86_64 amd64,$(CLI_HOST_ARCH)),x86_64-unknown-linux-gnu,$(if $(filter aarch64 arm64,$(CLI_HOST_ARCH)),aarch64-unknown-linux-gnu,)),))
 CLI_TARGET ?= $(CLI_HOST_TARGET)
 export MACOS_SDK
@@ -352,7 +355,9 @@ test-ci:
 
 GUEST_IMAGE_ARCH ?=
 GUEST_IMAGE_REBUILD ?= false
-GUEST_IMAGE_DEV_REGISTRY ?= $(shell $(GATE_PRECOMMAND) python3 tools/ci/read_guest_registry.py .env.guest-registry)
+ifeq ($(origin GUEST_IMAGE_DEV_REGISTRY),undefined)
+GUEST_IMAGE_DEV_REGISTRY := $(shell $(GATE_PRECOMMAND) python3 tools/ci/read_guest_registry.py .env.guest-registry)
+endif
 export GUEST_IMAGE_DEV_REGISTRY
 .PHONY: guest-image
 guest-image:
@@ -502,7 +507,7 @@ _ci-inspect-failure-session:
 DAEMON_TARGET_X86_64 := x86_64-unknown-linux-musl
 DAEMON_TARGET_AARCH64 := aarch64-unknown-linux-musl
 DAEMON_TARGET_MACOS := aarch64-apple-darwin
-DAEMON_HOST_ARCH = $(shell $(GATE_PRECOMMAND) uname -m)
+DAEMON_HOST_ARCH = $(GATE_HOST_ARCH)
 DAEMON_TARGET ?= $(if $(filter x86_64,$(DAEMON_HOST_ARCH)),$(DAEMON_TARGET_X86_64),$(if $(filter aarch64 arm64,$(DAEMON_HOST_ARCH)),$(DAEMON_TARGET_AARCH64),))
 export DAEMON_TARGET
 

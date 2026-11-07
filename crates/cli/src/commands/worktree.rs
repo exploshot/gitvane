@@ -25,6 +25,7 @@ const ADD_DETACHED_COMMAND: &str = "worktree.add-detached";
 const REMOVE_COMMAND: &str = "worktree.remove";
 const REMOVE_REGISTRATION_COMMAND: &str = "worktree.remove-registration";
 const PRUNE_COMMAND: &str = "worktree.prune";
+const PRUNE_INVOCATION: [&str; 2] = ["worktree", "prune"];
 const STAGED_REMOVAL_COMPLETED: &str = "Completed staged removal";
 const STAGING_REQUIRES_ATTENTION: &str = "Staging path requires attention";
 const LOCK_COMMAND: &str = "worktree.lock";
@@ -324,7 +325,10 @@ async fn prune(target: &Target) -> Result<Output, Failure> {
         };
         human.push_str(&format!("{label} {}\n", views::sanitize(&outcome.path)));
     }
-    human.push_str(&views::merge_cleanup_recovery(&pruned.cleanup_recovery));
+    human.push_str(&views::merge_cleanup_recovery_hinting(
+        &pruned.cleanup_recovery,
+        &PRUNE_INVOCATION,
+    ));
     Output::new(PRUNE_COMMAND, &result, human)
 }
 

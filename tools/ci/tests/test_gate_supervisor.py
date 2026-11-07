@@ -14,6 +14,7 @@ import time
 import shutil
 import threading
 from types import SimpleNamespace
+from process_bounds import PROCESS_START_SECONDS
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -21,10 +22,8 @@ CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
                      'verify', '--source=.', '--run-id=']
 RED_TOLERANCE_SECONDS = 0.5
 ARCHIVE_PREPARATION_SECONDS = 10.0
-ARCHIVE_READY_SECONDS = 5.0
 ARCHIVE_POLL_SECONDS = 0.01
 ARCHIVE_ALARM_SECONDS = 0.25
-CHILD_READY_SECONDS = 10.0
 CHILD_READY_POLL_SECONDS = 0.01
 DETACHED_STOP_SECONDS = 2
 SPEC = importlib.util.spec_from_file_location('gate', SOURCE)
@@ -43,7 +42,7 @@ class GateSupervisorTests(unittest.TestCase):
 
         def ready_child(command, **options):
             process = start_child(command, **options)
-            deadline = time.monotonic() + CHILD_READY_SECONDS
+            deadline = time.monotonic() + PROCESS_START_SECONDS
             while not ready(process) and time.monotonic() < deadline:
                 time.sleep(CHILD_READY_POLL_SECONDS)
             started.append(time.monotonic())
@@ -485,7 +484,7 @@ class GateSupervisorTests(unittest.TestCase):
                  '--silence-seconds', '1', '--', 'xcrun', '--sdk', 'macosx',
                  '--show-sdk-path'],
                 cwd=SOURCE.parents[2], env=environment, capture_output=True, text=True,
-                timeout=5, check=False)
+                timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1)
             self.assertLess(elapsed, 3)
@@ -832,7 +831,7 @@ class GateSupervisorTests(unittest.TestCase):
             def start_archive(command, **options):
                 process = start_child(command, **options)
                 if command[:2] == ['git', 'archive']:
-                    ready = time.monotonic() + ARCHIVE_READY_SECONDS
+                    ready = time.monotonic() + PROCESS_START_SECONDS
                     while not pid.exists() and time.monotonic() < ready:
                         time.sleep(ARCHIVE_POLL_SECONDS)
                     if not pid.exists():
@@ -1422,12 +1421,12 @@ class GateSupervisorTests(unittest.TestCase):
                 with mock.patch.object(gate, 'alive', return_value=False):
                     self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
                     os.killpg(child.pid, signal.SIGTERM)
-                    child.wait(timeout=5)
+                    child.wait(timeout=PROCESS_START_SECONDS)
                     self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
             finally:
                 if child.poll() is None:
                     os.killpg(child.pid, signal.SIGKILL)
-                    child.wait(timeout=5)
+                    child.wait(timeout=PROCESS_START_SECONDS)
 
     def test_group_registration_requires_current_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1496,7 +1495,7 @@ class GateSupervisorTests(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertTrue(child.exists())
                 process.send_signal(signal.SIGTERM)
-                self.assertEqual(process.wait(timeout=5), 128 + signal.SIGTERM)
+                self.assertEqual(process.wait(timeout=PROCESS_START_SECONDS), 128 + signal.SIGTERM)
                 self.assertFalse(gate.alive(int(child.read_text())))
             finally:
                 if process.poll() is None:

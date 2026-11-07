@@ -10,6 +10,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from process_bounds import PROCESS_START_SECONDS
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -78,7 +79,7 @@ class GateCompletionTests(unittest.TestCase):
 
         def started_and_exited(command, **options):
             process = start_child(command, **options)
-            process.wait(timeout=TEST_DEADLINE_SECONDS)
+            process.wait(timeout=PROCESS_START_SECONDS)
             return process
 
         return mock.patch.object(gate, 'start_child', started_and_exited)
@@ -311,7 +312,7 @@ class GateCompletionTests(unittest.TestCase):
             expiring = []
 
             def exited_then_silent(_path):
-                args.process.wait(timeout=TEST_DEADLINE_SECONDS)
+                args.process.wait(timeout=PROCESS_START_SECONDS)
                 expiring.append(True)
                 return {}
 

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from process_bounds import PROCESS_START_SECONDS
 
 
 MODULE_PATH = Path(__file__).resolve().parents[3] / 'nix/guest-conflict-bundle-reader.py'
@@ -70,7 +71,7 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
                 'offset': len(payload), 'count': 1}}, metadata=metadata))
             process = subprocess.run([sys.executable, '-I', '-c', BOOTSTRAP,
                                       str(MODULE_PATH), str(path), str(len(payload))],
-                                     input=b''.join(frames), capture_output=True, timeout=15)
+                                     input=b''.join(frames), capture_output=True, timeout=PROCESS_START_SECONDS)
             self.assertEqual(process.returncode, 0, process.stderr)
             responses = [json.loads(line) for line in process.stdout.splitlines()]
             self.assertEqual(len(responses), len(offsets) + 4)
@@ -256,7 +257,7 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
         checked_processes = 0
         for arguments in cases:
             process = subprocess.run([sys.executable, '-I', str(MODULE_PATH), *arguments],
-                                     capture_output=True, timeout=5)
+                                     capture_output=True, timeout=PROCESS_START_SECONDS)
             self.assertNotEqual(process.returncode, 0)
             self.assertEqual(process.stdout, b'')
             checked_processes += 1

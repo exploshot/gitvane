@@ -31,6 +31,13 @@ pub fn render_state(state: &WorktreeState) -> String {
 }
 
 pub fn recovery(outcomes: &[MergeCleanupRecoveryOutcome]) -> String {
+    recovery_hinting(outcomes, &[])
+}
+
+pub fn recovery_hinting(
+    outcomes: &[MergeCleanupRecoveryOutcome],
+    suppressed_command: &[&str],
+) -> String {
     let mut text = String::new();
     for outcome in outcomes {
         let label = match outcome.status {
@@ -45,7 +52,14 @@ pub fn recovery(outcomes: &[MergeCleanupRecoveryOutcome]) -> String {
             text.push_str(&format!(": {}", sanitize(detail)));
         }
         text.push('\n');
-        if !outcome.recovery_command.is_empty() {
+        let repeats_running_command = !suppressed_command.is_empty()
+            && outcome.recovery_command.len() >= suppressed_command.len()
+            && outcome.recovery_command
+                [outcome.recovery_command.len() - suppressed_command.len()..]
+                .iter()
+                .zip(suppressed_command)
+                .all(|(argument, suppressed)| argument == suppressed);
+        if !outcome.recovery_command.is_empty() && !repeats_running_command {
             let command = outcome
                 .recovery_command
                 .iter()

@@ -37,7 +37,7 @@ pub const QUARANTINE_CLEANUP_PREFIX: &str = "gitvane-quarantine-cleanup-";
 #[cfg(unix)]
 const STAGED_DIRECTORY_CHANGED: &str = "staged directory changed during removal";
 #[cfg(unix)]
-const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
+pub(crate) const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
 #[cfg(unix)]
 const MAX_STAGED_TREE_DEPTH: usize = 128;
 
@@ -2293,6 +2293,11 @@ fn recorded_entry_is_present(
     validate_snapshot_kind(entry.kind, FileType::from_raw_mode(metadata.st_mode))?;
     let recorded = entry.metadata.ok_or(io::ErrorKind::InvalidData)?;
     let current = SnapshotMetadata::try_from(&metadata)?;
+    if matches!(entry.kind, SnapshotKind::File)
+        && entry.relative.file_name() == Some(OsStr::new(QUARANTINE_FINDER_FILE))
+    {
+        return Ok(true);
+    }
     if matches!(entry.kind, SnapshotKind::Directory) {
         if (current.device, current.inode) != (recorded.device, recorded.inode) {
             return Err(io::ErrorKind::InvalidData.into());
@@ -2364,30 +2369,6 @@ pub(crate) fn remove_recorded_snapshot_directory(
     }
     unlinkat(&parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
     std::fs::File::open(parent_path)?.sync_all()
-}
-
-#[cfg(unix)]
-pub(crate) fn remove_empty_directory_identity_bound(
-    path: &Path,
-    expected: (u64, u64),
-) -> io::Result<()> {
-    let parent_path = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let parent = open(
-        parent_path,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(io::Error::from)?;
-    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let present = observed_bound_directory(&parent, name, expected)?;
-    match present {
-        Some(false) => Ok(()),
-        Some(true) => {
-            unlinkat(&parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
-            std::fs::File::open(parent_path)?.sync_all()
-        }
-        None => Err(io::ErrorKind::InvalidData.into()),
-    }
 }
 
 #[cfg(unix)]

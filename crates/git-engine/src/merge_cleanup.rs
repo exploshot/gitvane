@@ -14,9 +14,9 @@ use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
-    QuarantineReconciliation, SnapshotRemovalPhase, StagedQuarantineIdentity,
-    reconcile_recorded_snapshot_quarantine, record_staged_checkout_snapshot,
-    remove_empty_directory_identity_bound, remove_recorded_snapshot_directory,
+    QuarantineReconciliation, SNAPSHOT_ROOT_QUARANTINE_NAME, SnapshotRemovalPhase,
+    StagedQuarantineIdentity, reconcile_recorded_snapshot_quarantine,
+    record_staged_checkout_snapshot, remove_recorded_snapshot_directory,
     remove_snapshot_directory_recorded_with,
 };
 use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind};
@@ -188,6 +188,7 @@ mod cleanup_check {
     pub const SNAPSHOT_PRESENT: &str = "checkout snapshot is recorded";
     pub const QUARANTINE_STAGED: &str = "pending quarantine reconciles to the staged checkout";
     pub const QUARANTINE_REMOVED: &str = "recorded quarantine reconciles to removed";
+    pub const FOREIGN_ENTRY: &str = "cleanup staging holds only recorded entries; inspect the named entry and remove it manually, then rerun the cleanup";
     pub const STAGED_ABSENT: &str = "quarantined checkout has no staged checkout sibling";
     pub const SINGLE_CHECKOUT: &str = "staged checkout and recovery are not both present";
 }
@@ -463,18 +464,63 @@ fn remove_merge_cleanup_intent(
 }
 
 #[cfg(unix)]
+fn first_foreign_entry(
+    directories: &[&std::path::Path],
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    for directory in directories {
+        let entries = match std::fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let name = entry?.file_name();
+            if name.as_encoded_bytes() != FINDER_FILE.as_bytes() {
+                names.push(name);
+            }
+        }
+        names.sort();
+        if let Some(name) = names.into_iter().next() {
+            return Ok(Some(directory.join(name)));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(unix)]
+fn blocked_by_foreign_entry(
+    directories: &[&std::path::Path],
+    path: &std::path::Path,
+    check: &'static str,
+    source: std::io::Error,
+) -> std::io::Error {
+    if source.kind() != std::io::ErrorKind::DirectoryNotEmpty {
+        return cleanup_step(path, check, source);
+    }
+    match first_foreign_entry(directories) {
+        Ok(Some(entry)) => invalid_cleanup(&entry, cleanup_check::FOREIGN_ENTRY),
+        Ok(None) => cleanup_step(path, check, source),
+        Err(enumeration) => cleanup_step(path, cleanup_check::DIRECTORY_READ, enumeration),
+    }
+}
+
+#[cfg(unix)]
 fn remove_unrecorded_merge_cleanup_staging(
     staging: &std::path::Path,
     identity: (u64, u64),
 ) -> std::io::Result<()> {
+    let directories = [staging];
     if remove_staged_directory_until_done(|| {
         remove_staged_directory_without_checkout(staging, None, FINDER_FILE, identity)
     })
-    .map_err(|error| cleanup_step(staging, cleanup_check::STAGING_REMOVAL, error))?
-    {
+    .map_err(|error| {
+        blocked_by_foreign_entry(&directories, staging, cleanup_check::STAGING_REMOVAL, error)
+    })? {
         Ok(())
     } else {
-        Err(cleanup_step(
+        Err(blocked_by_foreign_entry(
+            &directories,
             staging,
             cleanup_check::STAGING_REMOVAL,
             std::io::ErrorKind::DirectoryNotEmpty.into(),
@@ -1892,8 +1938,15 @@ fn replay_merge_cleanup_record(
             &identity,
             snapshot,
         )
-        .map_err(|error| cleanup_step(&quarantine.path, cleanup_check::QUARANTINE_REMOVED, error))?
-        {
+        .map_err(|error| {
+            let moved_root = quarantine.path.join(SNAPSHOT_ROOT_QUARANTINE_NAME);
+            blocked_by_foreign_entry(
+                &[recovery.as_path(), moved_root.as_path()],
+                &quarantine.path,
+                cleanup_check::QUARANTINE_REMOVED,
+                error,
+            )
+        })? {
             QuarantineReconciliation::Removed => {}
             QuarantineReconciliation::Staged | QuarantineReconciliation::Unrecovered => {
                 return Err(invalid_cleanup(&quarantine.path, cleanup_check::QUARANTINE_REMOVED));
@@ -1983,9 +2036,7 @@ fn replay_merge_cleanup_record(
                     cleanup_step(&backup.path, cleanup_check::SNAPSHOT_REMOVAL, error)
                 })?;
             }
-            remove_empty_directory_identity_bound(backup_staging, directory_identity).map_err(
-                |error| cleanup_step(backup_staging, cleanup_check::STAGING_REMOVAL, error),
-            )?;
+            remove_unrecorded_merge_cleanup_staging(backup_staging, directory_identity)?;
         }
     }
     finish_merge_cleanup_stage(repo, &staging)

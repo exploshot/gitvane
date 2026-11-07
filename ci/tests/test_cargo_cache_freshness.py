@@ -20,6 +20,7 @@ CACHE_BUILDER_METHODS = (
     'rustToolchainContainer',
     'macosClippy',
     'tauriMacosExperimentalBuildBody',
+    'gpuiMacosReleaseBinaryBody',
 )
 CRATES = ('alpha', 'beta')
 MANIFEST = '.gitvane-cargo-content-v3.json'

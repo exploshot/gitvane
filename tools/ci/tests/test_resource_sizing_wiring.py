@@ -103,7 +103,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('await this.probedCargoJobs(source)', body)
         self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))", body)
         self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))",
-                      self.method(source, 'tauriMacosExperimentalBuild'))
+                      self.method(source, 'macosCrossToolchain'))
+        for name in ['tauriMacosExperimentalBuild', 'gpuiMacosReleaseBinary']:
+            self.assertIn('this.macosCrossToolchain(source, macosSdk, cargoJobs, target)',
+                          self.method(source, name))
         for name in ['cliBuildLinux', 'clippy', 'test']:
             self.assertIn('await this.probedCargoJobs(source)', self.method(source, name))
         for name in ['vitest', 'typecheck']:
@@ -121,7 +124,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         source = SOURCE.read_text()
         release_helper = self.method(source, 'probedReleaseCargoJobs')
         self.assertIn('sizeReleaseBuild(await this.engineCapacity(source))', release_helper)
-        release_only = ['daemonBuild', 'daemonMacosBuild', 'tauriLinuxBundle',
+        release_only = ['daemonBuild', 'daemonMacosBuild', 'gpuiMacosReleaseBinary', 'tauriLinuxBundle',
                         'restackRenameMeasurement', 'restackRepresentativeMeasurement',
                         'historyIndexRangeBenchmark']
         profile_split = 'await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))'

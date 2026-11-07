@@ -6,6 +6,7 @@ use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ROWS_SELECTOR, UNDO_REMOVE_ACTION_ID, UNDO_REMOVE_ACTION_SELECTOR,
 };
+use crate::model::RecentsState;
 use crate::organisms::{CardActionHandler, repository_card};
 use crate::views::DashboardView;
 
@@ -26,7 +27,11 @@ impl DashboardView {
                 })
             })
             .collect::<Vec<_>>();
-        let empty = cards.is_empty();
+        let empty_message = match self.model.recents {
+            RecentsState::Populated => None,
+            RecentsState::NoRepositories => Some(copy::RECENT_EMPTY),
+            RecentsState::FilterEmpty => Some(copy::RECENT_FILTER_EMPTY),
+        };
         let undo = self.last_removed.is_some().then(|| {
             div().debug_selector(|| UNDO_REMOVE_ACTION_SELECTOR.to_owned()).child(action_button(
                 UNDO_REMOVE_ACTION_ID,
@@ -47,7 +52,7 @@ impl DashboardView {
                     .child(section_title(copy::RECENT_TITLE))
                     .children(undo),
             )
-            .children(empty.then(|| muted_text(copy::RECENT_EMPTY)))
+            .children(empty_message.map(muted_text))
             .child(
                 div()
                     .debug_selector(|| DASHBOARD_ROWS_SELECTOR.to_owned())

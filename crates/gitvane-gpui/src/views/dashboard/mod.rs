@@ -25,7 +25,6 @@ use crate::element_ids::{
 use crate::instrumentation::FirstFrameProbe;
 use crate::messages::MessageCentre;
 use crate::model::DashboardModel;
-use crate::organisms::pull_request_card_slot;
 use crate::runtime::DashboardRuntime;
 use crate::theme;
 
@@ -91,10 +90,6 @@ impl DashboardView {
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
         let summary = SharedString::from(summary.to_owned());
         self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
-    }
-
-    pub fn filter(&self) -> ViewFilter {
-        self.filter
     }
 
     pub fn select_filter(&mut self, filter: ViewFilter, cx: &mut Context<Self>) {
@@ -257,12 +252,6 @@ impl DashboardView {
     }
 }
 
-impl Drop for DashboardView {
-    fn drop(&mut self) {
-        self.runtime.deactivate();
-    }
-}
-
 struct Notice {
     summary: &'static str,
     detail: Option<String>,
@@ -384,8 +373,7 @@ impl Render for DashboardView {
                             .flex_1()
                             .gap_5()
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
-                            .child(self.render_attention(cx))
-                            .child(pull_request_card_slot()),
+                            .child(self.render_attention(cx)),
                     ),
             )
     }

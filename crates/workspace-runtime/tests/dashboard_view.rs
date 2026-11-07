@@ -10,7 +10,6 @@ use workspace_runtime::dashboard_view::{AttentionCoverage, Count, DashboardSumma
 const CLEAN: &str = "/work/clean";
 const DIRTY: &str = "/work/dirty";
 const MISSING: &str = "/work/missing";
-const EXPECTED_FILTERS: usize = 4;
 
 fn entry(path: &str) -> RecentRepositoryEntry {
     RecentRepositoryEntry { path: path.to_owned(), opened_at: 1, availability: None, remote: None }
@@ -62,7 +61,15 @@ fn paths(rows: Vec<&DashboardRow>) -> Vec<String> {
 
 #[test]
 fn every_filter_is_enumerated_and_only_attention_narrows_recents() {
-    assert_eq!(ViewFilter::ALL.len(), EXPECTED_FILTERS);
+    for variant in [
+        ViewFilter::Repositories,
+        ViewFilter::Attention,
+        ViewFilter::AwaitingReview,
+        ViewFilter::Authored,
+    ] {
+        let occurrences = ViewFilter::ALL.iter().filter(|filter| **filter == variant).count();
+        assert_eq!(occurrences, 1, "{variant:?}");
+    }
     let snapshot = snapshot(false);
     let mut narrowing = 0;
     for filter in ViewFilter::ALL {
@@ -78,26 +85,9 @@ fn every_filter_is_enumerated_and_only_attention_narrows_recents() {
 }
 
 #[test]
-fn attention_groups_only_hold_visible_rows_for_every_filter() {
-    let snapshot = snapshot(false);
-    let mut populated = 0;
-    for filter in ViewFilter::ALL {
-        let visible = paths(filter.rows(&snapshot));
-        for group in filter.groups(&snapshot) {
-            assert!(!group.items.is_empty());
-            for item in group.items {
-                populated += 1;
-                assert!(visible.contains(&item.path), "{filter:?}");
-            }
-        }
-    }
-    assert!(populated >= ViewFilter::ALL.len());
-}
-
-#[test]
 fn summary_counts_checked_attention_and_unavailable_rows() {
     let summary = DashboardSummary::from_snapshot(&snapshot(false));
-    assert_eq!((summary.total, summary.ready, summary.unavailable), (3, 2, 1));
+    assert_eq!((summary.total, summary.ready), (3, 2));
     assert_eq!(summary.attention, 1);
     assert_eq!(summary.repositories(), Count::Known(3));
     assert_eq!(summary.attention_count(), Count::Known(1));

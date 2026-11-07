@@ -1,3 +1,4 @@
+pub const RECENT_FILTER_EMPTY: &str = "No repositories match this view.";
 pub const SUMMARY_LABEL: &str = "Workspace overview";
 pub const SUMMARY_REPOSITORIES: &str = "Repositories";
 pub const SUMMARY_ATTENTION: &str = "Needs attention";

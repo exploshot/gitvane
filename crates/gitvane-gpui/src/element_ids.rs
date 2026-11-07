@@ -15,7 +15,6 @@ pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
 pub const MESSAGE_LIST_ID: &str = "message-list";
 pub const MESSAGE_LIST_SELECTOR: &str = "message-list";
 pub const SUMMARY_TABS_SELECTOR: &str = "summary-tabs";
-pub const PULL_REQUEST_CARD_SLOT_SELECTOR: &str = "pull-request-card-slot";
 pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
 pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";

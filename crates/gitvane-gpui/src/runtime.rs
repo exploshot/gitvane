@@ -7,6 +7,7 @@ use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -91,11 +92,11 @@ impl DashboardRuntime {
         });
     }
 
-    pub fn deactivate(&self) {
+    pub fn deactivate(&self) -> JoinHandle<()> {
         let service = self.service.clone();
         self.handle.spawn(async move {
             service.deactivate().await;
-        });
+        })
     }
 
     pub fn refresh(&self) {

@@ -1,7 +1,7 @@
 use std::time::SystemTime;
 
 use gitvane_gpui::copy;
-use gitvane_gpui::model::DashboardModel;
+use gitvane_gpui::model::{DashboardModel, RecentsState};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use workspace_runtime::dashboard::{
@@ -80,4 +80,28 @@ fn tabs_cover_every_filter_with_counts_and_unknown_pull_request_chips() {
         assert_eq!(tab.as_ref().map(|tab| tab.count.as_str()), Some(copy::UNKNOWN));
         assert_eq!(tab.as_ref().map(|tab| tab.detail.as_str()), Some(copy::UNKNOWN));
     }
+}
+
+#[test]
+fn every_filter_selects_exactly_its_own_tab() {
+    let snapshot = snapshot();
+    for filter in ViewFilter::ALL {
+        let model = DashboardModel::from_snapshot(&snapshot, filter);
+        let selected: Vec<ViewFilter> =
+            model.tabs.iter().filter(|tab| tab.selected).map(|tab| tab.filter).collect();
+        assert_eq!(selected, vec![filter]);
+    }
+}
+
+#[test]
+fn filter_with_no_matching_rows_reports_filter_empty_not_no_repositories() {
+    let mut clean = snapshot();
+    clean.rows.retain(|row| row.path() == CLEAN);
+    let filtered = DashboardModel::from_snapshot(&clean, ViewFilter::Attention);
+    assert!(filtered.rows.is_empty());
+    assert_eq!(filtered.recents, RecentsState::FilterEmpty);
+    let everything = DashboardModel::from_snapshot(&clean, ViewFilter::Repositories);
+    assert_eq!(everything.recents, RecentsState::Populated);
+    let none = DashboardModel::from_snapshot(&DashboardSnapshot::default(), ViewFilter::Attention);
+    assert_eq!(none.recents, RecentsState::NoRepositories);
 }

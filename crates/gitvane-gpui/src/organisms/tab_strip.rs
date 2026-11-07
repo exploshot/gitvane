@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
+use crate::atoms::tab_pill;
 use crate::copy;
 use crate::theme;
 
@@ -13,13 +14,5 @@ pub fn tab_strip() -> Div {
         .border_b_1()
         .border_color(rgb(theme::BORDER))
         .bg(rgb(theme::SURFACE))
-        .child(
-            div()
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .bg(rgb(theme::SURFACE_RAISED))
-                .text_sm()
-                .child(copy::TAB_DASHBOARD),
-        )
+        .child(tab_pill(div().text_sm().child(copy::TAB_DASHBOARD), true))
 }

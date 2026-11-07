@@ -9,10 +9,17 @@ pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use rows::{ReadySummary, RowBody, RowTitle, RowView};
 pub use summary::SummaryTabView;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecentsState {
+    Populated,
+    NoRepositories,
+    FilterEmpty,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {
-    pub filter: ViewFilter,
     pub tabs: Vec<SummaryTabView>,
+    pub recents: RecentsState,
     pub rows: Vec<RowView>,
     pub groups: Vec<AttentionGroupView>,
     pub attention: AttentionState,
@@ -24,7 +31,7 @@ pub struct DashboardModel {
 impl DashboardModel {
     pub fn empty() -> Self {
         Self {
-            filter: ViewFilter::default(),
+            recents: RecentsState::NoRepositories,
             tabs: summary::summary_tabs(
                 &DashboardSummary::from_snapshot(&DashboardSnapshot::default()),
                 ViewFilter::default(),
@@ -41,7 +48,14 @@ impl DashboardModel {
     pub fn from_snapshot(snapshot: &DashboardSnapshot, filter: ViewFilter) -> Self {
         let visible = filter.rows(snapshot);
         let rows: Vec<RowView> = visible.iter().map(|row| rows::row_view(row, snapshot)).collect();
-        let groups: Vec<AttentionGroupView> = attention::group_views(snapshot, filter);
+        let groups: Vec<AttentionGroupView> = attention::group_views(&visible);
+        let recents = if !rows.is_empty() {
+            RecentsState::Populated
+        } else if snapshot.rows.is_empty() {
+            RecentsState::NoRepositories
+        } else {
+            RecentsState::FilterEmpty
+        };
         let attention = if !groups.is_empty() {
             AttentionState::Groups
         } else if snapshot.checking() {
@@ -56,7 +70,7 @@ impl DashboardModel {
             && local_rows.peek().is_some()
             && local_rows.all(|row| row.state.phase() != RowPhase::Loading);
         Self {
-            filter,
+            recents,
             tabs: summary::summary_tabs(&DashboardSummary::from_snapshot(snapshot), filter),
             rows,
             groups,

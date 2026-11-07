@@ -51,6 +51,7 @@ fn main() {
     };
     let runtime = DashboardRuntime::from_session(tokio_runtime.handle().clone(), session);
     runtime.activate();
+    let lifecycle = runtime.clone();
     application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)), cx);
         let options = WindowOptions {
@@ -72,4 +73,7 @@ fn main() {
             Err(error) => fail(STAGE_WINDOW, error),
         }
     });
+    if let Err(error) = tokio_runtime.block_on(lifecycle.deactivate()) {
+        tracing::warn!(%error, "dashboard deactivation did not complete");
+    }
 }

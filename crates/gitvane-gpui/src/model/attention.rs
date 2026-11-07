@@ -1,10 +1,7 @@
-use std::collections::HashMap;
-
 use workspace_runtime::dashboard::{
-    AttentionAction, AttentionItem, AttentionKind, DashboardRow, DashboardSnapshot,
+    ATTENTION_ORDER, AttentionAction, AttentionItem, AttentionKind, DashboardRow, attention_item,
 };
 use workspace_runtime::dashboard_actions::{AttentionActionKind, attention_action_kind};
-use workspace_runtime::dashboard_view::ViewFilter;
 
 use crate::copy;
 use crate::model::rows::{RowTitle, title_of};
@@ -69,25 +66,19 @@ fn item_view(item: &AttentionItem, row: &DashboardRow) -> AttentionView {
     }
 }
 
-pub(crate) fn group_views(
-    snapshot: &DashboardSnapshot,
-    filter: ViewFilter,
-) -> Vec<AttentionGroupView> {
-    let rows_by_path: HashMap<&str, &DashboardRow> =
-        snapshot.rows.iter().map(|row| (row.path(), row)).collect();
-    filter
-        .groups(snapshot)
+pub(crate) fn group_views(rows: &[&DashboardRow]) -> Vec<AttentionGroupView> {
+    let items: Vec<(&DashboardRow, AttentionItem)> =
+        rows.iter().filter_map(|row| attention_item(row).map(|item| (*row, item))).collect();
+    ATTENTION_ORDER
         .iter()
-        .filter_map(|group| {
-            let items: Vec<AttentionView> = group
-                .items
+        .map(|kind| AttentionGroupView {
+            heading: heading_of(*kind),
+            items: items
                 .iter()
-                .filter_map(|item| {
-                    rows_by_path.get(item.path.as_str()).map(|row| item_view(item, row))
-                })
-                .collect();
-            (!items.is_empty())
-                .then(|| AttentionGroupView { heading: heading_of(group.kind), items })
+                .filter(|(_, item)| item.action.kind() == *kind)
+                .map(|(row, item)| item_view(item, row))
+                .collect(),
         })
+        .filter(|group| !group.items.is_empty())
         .collect()
 }

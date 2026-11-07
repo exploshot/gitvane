@@ -1,8 +1,4 @@
-use std::collections::HashSet;
-
-use crate::dashboard::{
-    AttentionGroup, DashboardRow, DashboardSnapshot, RowPhase, attention_groups, attention_item,
-};
+use crate::dashboard::{DashboardRow, DashboardSnapshot, RowPhase, attention_item};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ViewFilter {
@@ -28,22 +24,6 @@ impl ViewFilter {
             .filter(|row| !self.narrows_repositories() || attention_item(row).is_some())
             .collect()
     }
-
-    pub fn groups(self, snapshot: &DashboardSnapshot) -> Vec<AttentionGroup> {
-        let visible: HashSet<&str> = self.rows(snapshot).iter().map(|row| row.path()).collect();
-        attention_groups(&snapshot.rows)
-            .into_iter()
-            .map(|group| AttentionGroup {
-                kind: group.kind,
-                items: group
-                    .items
-                    .into_iter()
-                    .filter(|item| visible.contains(item.path.as_str()))
-                    .collect(),
-            })
-            .filter(|group| !group.items.is_empty())
-            .collect()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +43,6 @@ pub enum AttentionCoverage {
 pub struct DashboardSummary {
     pub total: usize,
     pub ready: usize,
-    pub unavailable: usize,
     pub attention: usize,
     pub valid: bool,
     pub has_status: bool,
@@ -77,7 +56,6 @@ impl DashboardSummary {
         Self {
             total,
             ready,
-            unavailable: total - ready,
             attention: snapshot.rows.iter().filter(|row| attention_item(row).is_some()).count(),
             valid: snapshot.valid(),
             has_status: snapshot.rows.iter().any(|row| row.summary().is_some()),
@@ -103,7 +81,7 @@ impl DashboardSummary {
         } else if self.valid {
             AttentionCoverage::Complete { total: self.total }
         } else {
-            AttentionCoverage::Partial { checked: self.total - self.unavailable }
+            AttentionCoverage::Partial { checked: self.ready }
         }
     }
 

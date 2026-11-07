@@ -3,6 +3,7 @@ async getGuestLayerStatus(job: JobId) : Promise<Result<GuestLayerStatus[], IpcEr
 async fetchGuestLayer(name: string, job: JobId) : Promise<Result<GuestLayerStatus, IpcError>> {
 async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number, IpcError>> {
 async pruneGuestLayers(job: JobId) : Promise<Result<number, IpcError>> {
+async getProfileWriterState() : Promise<Result<ProfileWriterState, IpcError>> {
 async listFlows() : Promise<Result<FlowSummary[], IpcError>> {
 async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {
 async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {

@@ -25,6 +25,7 @@ pub mod local_review_thread_commands;
 pub mod oauth_commands;
 pub mod platform_commands;
 pub mod preview_commands;
+pub mod profile_writer_commands;
 pub mod programme_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
@@ -136,6 +137,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             guest_layer_commands::fetch_guest_layer,
             guest_layer_commands::remove_guest_layer,
             guest_layer_commands::prune_guest_layers,
+            profile_writer_commands::get_profile_writer_state,
             flow_commands::list_flows,
             flow_commands::list_flow_executions,
             flow_commands::get_flow_execution,

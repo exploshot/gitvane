@@ -24,6 +24,7 @@ pub mod guest_manifest;
 pub mod microvm;
 pub mod model_pool_history;
 pub mod preview;
+pub mod profile_writer;
 pub mod programme;
 pub mod user_guest_layer;
 pub use agent_bus::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};

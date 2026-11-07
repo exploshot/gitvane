@@ -5,6 +5,7 @@ pub const PR_UNAVAILABLE: &str = "Pull requests are unavailable right now.";
 pub const PR_LOAD_FAILED: &str = "Could not load pull requests";
 pub const PR_RESTORE_FAILED: &str = "Could not restore provider accounts";
 pub const PR_SYNC_FAILED: &str = "Could not sync pull requests";
+pub const PR_TARGET_LISTING_FAILED: &str = "Could not list pull request targets";
 pub const PR_POLL_FAILED: &str = "Pull request updates stopped";
 pub const PR_OPEN_FAILED: &str = "Could not open the pull request in the browser";
 pub const PR_FILTER_ALL: &str = "All";

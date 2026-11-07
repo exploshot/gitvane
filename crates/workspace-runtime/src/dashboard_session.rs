@@ -62,14 +62,6 @@ fn utf8_path(path: &Path) -> Result<&str> {
 }
 
 impl DashboardSession {
-    pub fn open_in_app_data(
-        profile: RecentRepositoryProfile,
-        reopener: Arc<dyn RemoteReopener>,
-    ) -> Result<Self> {
-        let directory = crate::app_data::app_data_dir()?;
-        Self::open(Arc::new(store::open_app_sql_store(&directory)?), profile, reopener)
-    }
-
     pub fn open(
         store: Arc<store::SqlStore>,
         profile: RecentRepositoryProfile,

@@ -3362,6 +3362,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
+ "providers",
  "providers-remote",
  "shared-errors",
  "shared-types",

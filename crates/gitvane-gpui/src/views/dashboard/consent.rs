@@ -5,11 +5,10 @@ use gpui::{
     AsyncApp, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, WeakEntity, Window,
     div,
 };
-use shared_errors::Error;
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::copy;
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, deliver_from_task};
 use crate::organisms::consent_dialog;
 use crate::remote::RemoteRuntime;
 
@@ -27,15 +26,6 @@ pub struct ConsentDialog {
 }
 
 impl EventEmitter<ConsentOutcome> for ConsentDialog {}
-
-fn report(
-    messages: &Entity<MessageCentre>,
-    summary: &'static str,
-    error: &Error,
-    cx: &mut AsyncApp,
-) {
-    messages.update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
-}
 
 impl ConsentDialog {
     pub fn new(
@@ -56,22 +46,19 @@ impl ConsentDialog {
                 }
             }
             Err(error) => {
-                report(&failure_messages, copy::CONSENT_PREPARE_FAILED, &error, cx);
                 if let Some(dialog) = this.upgrade() {
+                    deliver_from_task(
+                        &failure_messages,
+                        copy::CONSENT_PREPARE_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
                     dialog.update(cx, |_, cx| cx.emit(ConsentOutcome::Closed));
                 }
             }
         })
         .detach();
         Self { remote, messages, path, request: None, deciding: false }
-    }
-
-    pub fn is_deciding(&self) -> bool {
-        self.deciding
-    }
-
-    pub fn request(&self) -> Option<&RemoteDeploymentConsentRequest> {
-        self.request.as_ref()
     }
 
     pub fn approve(&mut self, cx: &mut Context<Self>) {
@@ -90,7 +77,12 @@ impl ConsentDialog {
             let outcome = match approving.await {
                 Ok(()) => ConsentOutcome::Approved(path),
                 Err(error) => {
-                    report(&messages, copy::CONSENT_APPROVE_FAILED, &error, cx);
+                    deliver_from_task(
+                        &messages,
+                        copy::CONSENT_APPROVE_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
                     ConsentOutcome::Closed
                 }
             };
@@ -102,19 +94,25 @@ impl ConsentDialog {
     }
 
     pub fn decline(&mut self, cx: &mut Context<Self>) {
-        let Some(request) = self.request.clone() else {
-            return;
-        };
         if self.deciding {
             return;
         }
+        let Some(request) = self.request.clone() else {
+            cx.emit(ConsentOutcome::Closed);
+            return;
+        };
         self.deciding = true;
         cx.notify();
         let declining = self.remote.decline(request);
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Err(error) = declining.await {
-                report(&messages, copy::CONSENT_DECLINE_FAILED, &error, cx);
+                deliver_from_task(
+                    &messages,
+                    copy::CONSENT_DECLINE_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
             }
             if let Some(dialog) = this.upgrade() {
                 dialog.update(cx, |_, cx| cx.emit(ConsentOutcome::Closed));

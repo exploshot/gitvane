@@ -12,7 +12,6 @@ use std::time::Duration;
 
 #[cfg(not(debug_assertions))]
 use shared_types::daemon_artifact::DaemonArtifactTarget;
-use shared_types::remote_protocol::ProtocolText;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -317,17 +316,15 @@ fn register_remote_transport(
         daemon_artifact_base_label
     );
     // see NGG-273
-    let transport = gitvane_core::remote_connections::consented_transport(
-        gitvane_core::remote_connections::ConsentedTransportInputs {
+    let transport = gitvane_core::remote_connections::consented_release_transport(
+        gitvane_core::remote_connections::ReleaseTransportInputs {
             database: sql_store,
             artifacts: daemon_artifacts,
             rejected_artifacts: rejected_daemon_artifacts,
             resource_dir,
             grantee: store::DurableGrantee::Gui,
-            known_hosts: providers_remote::user_known_hosts()?,
-            client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         },
-    );
+    )?;
     manage_once(app, transport.consent, DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     let remote_service = ngg::remote_connections::service::RemoteConnectionService::new(
         tauri::async_runtime::handle().inner().clone(),

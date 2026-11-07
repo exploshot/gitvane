@@ -1,6 +1,6 @@
 use gpui::{
-    ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AsyncApp, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
 use crate::atoms::action_button;
@@ -10,6 +10,15 @@ use crate::element_ids::{
     toast_dismiss_id,
 };
 use crate::theme;
+
+pub fn deliver_from_task(
+    messages: &Entity<MessageCentre>,
+    summary: impl Into<SharedString>,
+    detail: Option<String>,
+    cx: &mut AsyncApp,
+) {
+    messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {

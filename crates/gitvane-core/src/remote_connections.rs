@@ -88,6 +88,30 @@ pub struct ConsentedTransport {
     pub config: RemoteTransportConfig,
 }
 
+pub struct ReleaseTransportInputs {
+    pub database: Arc<store::SqlStore>,
+    pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
+    pub resource_dir: Option<PathBuf>,
+    pub grantee: store::DurableGrantee,
+}
+
+pub fn consented_release_transport(
+    inputs: ReleaseTransportInputs,
+) -> Result<ConsentedTransport, Error> {
+    let known_hosts = providers_remote::user_known_hosts()
+        .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
+    Ok(consented_transport(ConsentedTransportInputs {
+        database: inputs.database,
+        artifacts: inputs.artifacts,
+        rejected_artifacts: inputs.rejected_artifacts,
+        resource_dir: inputs.resource_dir,
+        grantee: inputs.grantee,
+        known_hosts,
+        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
+    }))
+}
+
 pub fn consented_transport(inputs: ConsentedTransportInputs) -> ConsentedTransport {
     let consent = Arc::new(
         DeploymentConsentService::new(

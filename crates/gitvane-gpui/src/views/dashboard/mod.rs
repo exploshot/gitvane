@@ -21,7 +21,7 @@ use workspace_runtime::dashboard_reopen::ReopenOutcome;
 use crate::copy;
 use crate::element_ids::DASHBOARD_ROOT_ID;
 use crate::instrumentation::FirstFrameProbe;
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::DashboardModel;
 use crate::remote::RemoteRuntime;
 use crate::runtime::DashboardRuntime;
@@ -85,10 +85,6 @@ impl DashboardView {
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
         self.remote = Some(remote);
         self
-    }
-
-    pub fn consent_dialog(&self) -> Option<&Entity<ConsentDialog>> {
-        self.consent.as_ref()
     }
 
     pub fn model(&self) -> &DashboardModel {
@@ -317,7 +313,7 @@ impl Notice {
 }
 
 fn deliver(messages: &Entity<MessageCentre>, notice: Notice, cx: &mut AsyncApp) {
-    messages.update(cx, |messages, cx| messages.push(notice.summary, notice.detail, cx));
+    deliver_from_task(messages, notice.summary, notice.detail, cx);
 }
 
 async fn open_and_report(

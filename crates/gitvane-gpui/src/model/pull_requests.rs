@@ -8,9 +8,14 @@ use shared_types::pull_request_ipc::PrReviewDecision;
 use crate::atoms::BadgeTone;
 use crate::copy;
 
+const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
 const SECONDS_PER_MINUTE: i64 = 60;
 const SECONDS_PER_HOUR: i64 = 3_600;
 const SECONDS_PER_DAY: i64 = 86_400;
+
+pub fn is_browsable(url: &str) -> bool {
+    BROWSABLE_SCHEMES.iter().any(|scheme| url.starts_with(scheme))
+}
 
 pub fn updated_ago(now_seconds: i64, updated_seconds: i64) -> String {
     let elapsed = now_seconds.saturating_sub(updated_seconds).max(0);

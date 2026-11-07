@@ -1,18 +1,17 @@
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, DashboardPullRequests};
+use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
 use gpui::{AsyncApp, ClickEvent, Context, Entity, IntoElement, Render, WeakEntity, Window, div};
-use shared_errors::Error;
+use shared_errors::Result;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::copy;
-use crate::messages::MessageCentre;
-use crate::model::{PullRequestCardState, PullRequestRowView};
-use crate::organisms::{PullRequestCardHandlers, pull_request_card};
+use crate::messages::{MessageCentre, deliver_from_task};
+use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable};
+use crate::organisms::{CardActionHandler, PullRequestCardHandlers, pull_request_card};
 use crate::pull_requests::{PullRequestRuntime, now_seconds};
-
-const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
@@ -22,19 +21,7 @@ pub struct PullRequestPanel {
     filter: DashboardPullRequestFilter,
     state: PullRequestCardState,
     syncing: bool,
-}
-
-fn report(
-    messages: &Entity<MessageCentre>,
-    summary: &'static str,
-    error: &Error,
-    cx: &mut AsyncApp,
-) {
-    messages.update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
-}
-
-fn is_browsable(url: &str) -> bool {
-    BROWSABLE_SCHEMES.iter().any(|scheme| url.starts_with(scheme))
+    generation: u64,
 }
 
 impl PullRequestPanel {
@@ -51,12 +38,18 @@ impl PullRequestPanel {
             filter: DashboardPullRequestFilter::default(),
             state: PullRequestCardState::Loading,
             syncing: false,
+            generation: 0,
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Err(error) = restoring.await {
-                report(&initial_messages, copy::PR_RESTORE_FAILED, &error, cx);
+                deliver_from_task(
+                    &initial_messages,
+                    copy::PR_RESTORE_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
             }
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| panel.reload(true, cx));
@@ -73,27 +66,28 @@ impl PullRequestPanel {
             }
         })
         .detach();
+        let refreshes = runtime.refreshes();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                let Some(event) = refreshes.lock().await.recv().await else {
+                    break;
+                };
+                match this.upgrade() {
+                    Some(panel) => panel.update(cx, |panel, cx| panel.on_fact_refresh(event, cx)),
+                    None => break,
+                }
+            }
+        })
+        .detach();
         let (failures, mut failed) = unbounded_channel();
         runtime.start_polling(failures);
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Some(error) = failed.recv().await {
-                report(&messages, copy::PR_POLL_FAILED, &error, cx);
+                deliver_from_task(&messages, copy::PR_POLL_FAILED, Some(error.to_string()), cx);
             }
         })
         .detach();
         panel
-    }
-
-    pub fn state(&self) -> &PullRequestCardState {
-        &self.state
-    }
-
-    pub fn filter(&self) -> DashboardPullRequestFilter {
-        self.filter
-    }
-
-    pub fn is_syncing(&self) -> bool {
-        self.syncing
     }
 
     fn rebuild(&mut self) {
@@ -106,38 +100,79 @@ impl PullRequestPanel {
         }
     }
 
-    pub fn set_filter(&mut self, filter: DashboardPullRequestFilter, cx: &mut Context<Self>) {
+    fn set_filter(&mut self, filter: DashboardPullRequestFilter, cx: &mut Context<Self>) {
         self.filter = filter;
         self.rebuild();
         cx.notify();
     }
 
+    fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
+        match event.outcome {
+            PrFactRefreshOutcome::Succeeded => self.reload(false, cx),
+            PrFactRefreshOutcome::SyncFailed { error_code } => {
+                let detail = match error_code {
+                    Some(code) => format!("{}: {code}", event.provider_account_id),
+                    None => event.provider_account_id,
+                };
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::PR_SYNC_FAILED, Some(detail), cx)
+                });
+            }
+            PrFactRefreshOutcome::TargetListingFailed => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(
+                        copy::PR_TARGET_LISTING_FAILED,
+                        Some(event.provider_account_id),
+                        cx,
+                    )
+                });
+            }
+        }
+    }
+
     fn reload(&mut self, sweep_when_needed: bool, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
         let loading = self.runtime.load();
-        let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));
-            let needs_sweep = match outcome {
-                Ok((loaded, now)) => {
-                    let needs_sweep = sweep_when_needed && loaded.needs_initial_sweep;
-                    if let Some(panel) = this.upgrade() {
-                        panel.update(cx, |panel, cx| panel.apply(loaded, now, cx));
-                    }
-                    needs_sweep
-                }
-                Err(error) => {
-                    report(&messages, copy::PR_LOAD_FAILED, &error, cx);
-                    if let Some(panel) = this.upgrade() {
-                        panel.update(cx, |panel, cx| panel.mark_unavailable(cx));
-                    }
-                    false
-                }
+            let Some(panel) = this.upgrade() else {
+                return;
             };
-            if needs_sweep && let Some(panel) = this.upgrade() {
+            let needs_sweep = panel.update(cx, |panel, cx| {
+                panel.finish_reload(generation, outcome, sweep_when_needed, cx)
+            });
+            if needs_sweep {
                 panel.update(cx, |panel, cx| panel.sweep(cx));
             }
         })
         .detach();
+    }
+
+    fn finish_reload(
+        &mut self,
+        generation: u64,
+        outcome: Result<(DashboardPullRequests, i64)>,
+        sweep_when_needed: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        match outcome {
+            Ok((loaded, now)) => {
+                let needs_sweep = sweep_when_needed && loaded.needs_initial_sweep;
+                self.apply(loaded, now, cx);
+                needs_sweep
+            }
+            Err(error) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::PR_LOAD_FAILED, Some(error.to_string()), cx)
+                });
+                self.mark_unavailable(cx);
+                false
+            }
+        }
     }
 
     fn apply(&mut self, loaded: DashboardPullRequests, now: i64, cx: &mut Context<Self>) {
@@ -154,7 +189,7 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    pub fn sweep(&mut self, cx: &mut Context<Self>) {
+    fn sweep(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
         }
@@ -165,7 +200,7 @@ impl PullRequestPanel {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = sweeping.await;
             if let Err(error) = &outcome {
-                report(&messages, copy::PR_SYNC_FAILED, error, cx);
+                deliver_from_task(&messages, copy::PR_SYNC_FAILED, Some(error.to_string()), cx);
             }
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| {
@@ -189,14 +224,13 @@ impl PullRequestPanel {
 
 impl Render for PullRequestPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let on_filter = |filter: DashboardPullRequestFilter| -> Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App)> {
+        let on_filter = |filter: DashboardPullRequestFilter| -> CardActionHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_filter(filter, cx)))
         };
-        let on_row =
-            |row: &PullRequestRowView| -> Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App)> {
-                let row = row.clone();
-                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_row(&row, cx)))
-            };
+        let on_row = |row: &PullRequestRowView| -> CardActionHandler {
+            let row = row.clone();
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_row(&row, cx)))
+        };
         let handlers = PullRequestCardHandlers {
             on_filter: &on_filter,
             on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),

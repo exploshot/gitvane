@@ -324,6 +324,16 @@ REQUIRED_TEST_NAMES = {
     ),
 }
 ADDED_TEST_NAMES = {
+    'gitvane-gpui': (
+        'pull_request_card::updated_ago_picks_the_largest_unit',
+        'pull_request_card::filters_select_the_matching_groups',
+        'pull_request_card::only_http_and_https_urls_are_browsable',
+        'pull_request_card::connected_row_maps_account_pills_and_age',
+        'pull_request_card::connected_row_hides_the_login_for_a_single_account',
+        'pull_request_card::unavailable_account_row_has_no_web_url',
+        'pull_request_card::card_is_hidden_without_provider_accounts',
+        'pull_request_card::group_views_carry_notices_and_empty_lines',
+    ),
     'git-engine': (
         'graph_pages::delayed_streamed_graph_render_retains_state_and_resume_reports_expiry',
         'graph_pages::streamed_graph_externalizes_state_at_the_negotiated_cursor_budget',

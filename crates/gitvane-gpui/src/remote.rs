@@ -1,21 +1,23 @@
-use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gitvane_core::remote_connections::{ConsentedTransportInputs, consented_transport};
+use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
+use gitvane_core::remote_connections::{ReleaseTransportInputs, consented_release_transport};
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
 };
 use gitvane_core::remote_reopen::{SessionRemoteReopener, consent_target_for_recent};
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
-use shared_types::remote_protocol::ProtocolText;
 use tokio::runtime::Handle;
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_source::RemoteSessionsProvider;
 
 use crate::runtime::{RuntimeFuture, run_on};
 
-const DAEMON_ARTIFACT_SUBDIR: &str = "daemon-bundles";
+const SHUTDOWN_BUDGET: Duration = Duration::from_millis(150);
+const SHUTDOWN_TIMED_OUT: &str = "remote session shutdown exceeded its budget";
+const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 
 fn preview_failure(failure: ConsentPreviewFailure) -> Error {
     match failure {
@@ -33,25 +35,22 @@ pub struct RemoteRuntime {
 }
 
 impl RemoteRuntime {
-    pub fn build(
-        handle: Handle,
-        database: Arc<store::SqlStore>,
-        data_dir: PathBuf,
-    ) -> Result<Self> {
-        let catalog = providers_remote::load_daemon_artifact_catalog(
-            &data_dir.join(DAEMON_ARTIFACT_SUBDIR),
-            env!("CARGO_PKG_VERSION"),
-        );
-        let transport = consented_transport(ConsentedTransportInputs {
+    pub fn build(handle: Handle, database: Arc<store::SqlStore>) -> Result<Self> {
+        let resource_dir = discover_daemon_resource_directory()?;
+        let catalog = match &resource_dir {
+            Some(directory) => providers_remote::load_daemon_artifact_catalog(
+                &directory.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR),
+                env!("CARGO_PKG_VERSION"),
+            ),
+            None => providers_remote::DaemonArtifactCatalog::default(),
+        };
+        let transport = consented_release_transport(ReleaseTransportInputs {
             database,
             artifacts: catalog.artifacts,
             rejected_artifacts: catalog.rejected,
-            resource_dir: None,
+            resource_dir,
             grantee: store::DurableGrantee::Gui,
-            known_hosts: providers_remote::user_known_hosts()
-                .map_err(|error| Error::RemoteConnection { message: error.to_string() })?,
-            client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
-        });
+        })?;
         let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));
         Ok(Self { handle, consent: transport.consent, reopener })
     }
@@ -92,10 +91,12 @@ impl RemoteRuntime {
     pub fn shutdown(&self) -> RuntimeFuture<()> {
         let reopener = Arc::clone(&self.reopener);
         run_on(&self.handle, async move {
-            reopener
-                .shutdown_all()
-                .await
-                .map_err(|error| Error::RemoteConnection { message: error.to_string() })
+            match tokio::time::timeout(SHUTDOWN_BUDGET, reopener.shutdown_all()).await {
+                Ok(outcome) => {
+                    outcome.map_err(|error| Error::RemoteConnection { message: error.to_string() })
+                }
+                Err(_) => Err(Error::RemoteConnection { message: SHUTDOWN_TIMED_OUT.to_owned() }),
+            }
         })
     }
 }

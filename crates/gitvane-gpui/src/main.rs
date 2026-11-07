@@ -61,7 +61,7 @@ fn main() {
         Err(error) => fail(STAGE_STORE, error),
     };
     let handle = tokio_runtime.handle().clone();
-    let remote = match RemoteRuntime::build(handle.clone(), Arc::clone(&store), data_dir) {
+    let remote = match RemoteRuntime::build(handle.clone(), Arc::clone(&store)) {
         Ok(remote) => Arc::new(remote),
         Err(error) => fail(STAGE_REMOTE, error),
     };

@@ -29,6 +29,7 @@ gitvane-core = { workspace = true }
 gpui = { workspace = true }
 gpui-component = { workspace = true }
 gpui_platform = { workspace = true }
+providers = { workspace = true }
 providers-remote = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

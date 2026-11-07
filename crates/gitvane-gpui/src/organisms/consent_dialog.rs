@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
+use gpui::{Div, SharedString, div, rgb};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::atoms::{action_button, muted_text, section_title};
@@ -8,9 +8,8 @@ use crate::element_ids::{
     CONSENT_APPROVE_ID, CONSENT_APPROVE_SELECTOR, CONSENT_DECLINE_ID, CONSENT_DECLINE_SELECTOR,
     CONSENT_DIALOG_SELECTOR,
 };
+use crate::organisms::CardActionHandler;
 use crate::theme;
-
-type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn detail(label: &str, value: String) -> Div {
     div()
@@ -28,6 +27,14 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
         .child(detail(copy::CONSENT_HOST, request.host().to_owned()))
         .children(request.user().map(|user| detail(copy::CONSENT_USER, user.to_owned())))
         .child(detail(copy::CONSENT_PORT, request.port().to_string()))
+        .children(
+            request
+                .proxy_command()
+                .map(|command| detail(copy::CONSENT_PROXY_COMMAND, command.to_owned())),
+        )
+        .children(
+            request.proxy_jump().map(|jump| detail(copy::CONSENT_PROXY_JUMP, jump.to_owned())),
+        )
         .children(request.artifacts().iter().map(|artifact| {
             detail(
                 copy::CONSENT_ARTIFACT,
@@ -46,14 +53,15 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
 pub fn consent_dialog(
     request: Option<&RemoteDeploymentConsentRequest>,
     deciding: bool,
-    on_approve: ClickHandler,
-    on_decline: ClickHandler,
+    on_approve: CardActionHandler,
+    on_decline: CardActionHandler,
 ) -> Div {
     let body = match request {
         Some(request) => request_details(request),
         None => div().child(muted_text(copy::CONSENT_PREPARING)),
     };
-    let decidable = request.is_some() && !deciding;
+    let approvable = request.is_some() && !deciding;
+    let declinable = !deciding;
     div()
         .debug_selector(|| CONSENT_DIALOG_SELECTOR.to_owned())
         .flex()
@@ -74,7 +82,7 @@ pub fn consent_dialog(
                     action_button(
                         CONSENT_APPROVE_ID,
                         copy::CONSENT_APPROVE,
-                        decidable,
+                        approvable,
                         move |event, window, cx| on_approve(event, window, cx),
                     ),
                 ))
@@ -82,7 +90,7 @@ pub fn consent_dialog(
                     action_button(
                         CONSENT_DECLINE_ID,
                         copy::CONSENT_DECLINE,
-                        decidable,
+                        declinable,
                         move |event, window, cx| on_decline(event, window, cx),
                     ),
                 )),

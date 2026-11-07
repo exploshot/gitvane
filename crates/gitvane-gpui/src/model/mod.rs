@@ -7,7 +7,7 @@ use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase};
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
-    filter_label, notice_text, updated_ago,
+    filter_label, is_browsable, notice_text, updated_ago,
 };
 pub use rows::{ReadySummary, RowBody, RowTitle, RowView};
 

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, rgb};
 
-use crate::atoms::{BadgeTone, Icon, action_button, badge, icon};
+use crate::atoms::{BadgeTone, IconName, action_button, badge, icon};
 use crate::copy;
 use crate::element_ids::{attention_action_id, attention_action_selector, attention_row_selector};
 use crate::model::AttentionView;
@@ -9,7 +9,7 @@ use crate::theme;
 
 pub fn attention_row(
     item: &AttentionView,
-    glyph: Icon,
+    glyph: IconName,
     urgent: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {

@@ -3358,6 +3358,7 @@ dependencies = [
 name = "gitvane-gpui"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gitvane-core",
  "gpui-component",
  "gpui-pre",

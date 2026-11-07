@@ -4,7 +4,7 @@ pub const OPEN: &str = "Open";
 pub const REOPEN: &str = "Reopen";
 pub const REOPENING: &str = "Opening…";
 pub const REMOVE_RECENT: &str = "Remove from recents";
-pub const UNDO_REMOVE: &str = "Undo remove";
+pub const UNDO_REMOVE: &str = "Undo";
 pub const LOADING: &str = "Loading repository status…";
 pub const CHECKING: &str = "Checking status…";
 pub const STALE: &str = "Showing the last saved status.";
@@ -49,4 +49,31 @@ pub fn ahead(count: u32) -> String {
 
 pub fn behind(count: u32) -> String {
     format!("{count} behind")
+}
+
+pub const SEARCH_PLACEHOLDER: &str = "Search recent repositories";
+pub const SHOW_ALL: &str = "All repositories";
+pub const SHOW_PREVIEW: &str = "Show fewer";
+pub const COLUMN_BRANCH: &str = "Branch";
+pub const COLUMN_CHANGES: &str = "Changes";
+pub const COLUMN_SYNC: &str = "Sync";
+pub const PILL_STATUS_ISSUES: &str = "Status issues";
+pub const PILL_ATTENTION_ONLY: &str = "Needs attention";
+pub const EMPTY_NO_MATCHES: &str = "No repositories match your search.";
+pub const EMPTY_LOADING: &str = "Loading recent repositories…";
+pub const EMPTY_STATUS_CLEAR: &str = "No repositories have status issues.";
+pub const EMPTY_ATTENTION_CHECKING: &str = "Checking which repositories need attention…";
+pub const EMPTY_ATTENTION_CLEAR: &str = "No local changes or conflicts need attention.";
+pub const EMPTY_ATTENTION_PARTIAL: &str = "No changes or conflicts in the repositories we checked.";
+pub const EMPTY_ATTENTION_UNAVAILABLE: &str = "No repository could be checked for attention.";
+pub const SEPARATOR: &str = " · ";
+pub const OPENED_FORMAT: &str = "%b %-d, %Y";
+pub const CHECKED_FORMAT: &str = "%-I:%M %p";
+
+pub fn opened_at(date: &str) -> String {
+    format!("Last opened {date}")
+}
+
+pub fn checked_at(time: &str) -> String {
+    format!("Checked {time}")
 }

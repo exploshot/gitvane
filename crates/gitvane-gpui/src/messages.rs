@@ -1,13 +1,15 @@
+use std::rc::Rc;
+
 use gpui::{
-    ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    App, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
 use crate::atoms::action_button;
 use crate::copy;
 use crate::element_ids::{
-    MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, message_entry_selector,
-    toast_dismiss_id,
+    MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, TOAST_ACTION_ID,
+    TOAST_ACTION_SELECTOR, message_entry_selector, toast_dismiss_id,
 };
 use crate::theme;
 
@@ -18,15 +20,28 @@ pub struct Message {
     pub detail: Option<SharedString>,
 }
 
+#[derive(Clone)]
+pub struct ToastAction {
+    label: &'static str,
+    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+impl ToastAction {
+    pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self { label, handler: Rc::new(handler) }
+    }
+}
+
 pub struct MessageCentre {
     entries: Vec<Message>,
     toast: Option<u64>,
+    toast_action: Option<ToastAction>,
     next_id: u64,
 }
 
 impl MessageCentre {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), toast: None, next_id: 0 }
+        Self { entries: Vec::new(), toast: None, toast_action: None, next_id: 0 }
     }
 
     pub fn entries(&self) -> &[Message] {
@@ -52,16 +67,45 @@ impl MessageCentre {
             detail: detail.map(SharedString::from),
         });
         self.toast = Some(id);
+        self.toast_action = None;
         cx.notify();
+    }
+
+    pub fn push_with_action(
+        &mut self,
+        summary: impl Into<SharedString>,
+        detail: Option<String>,
+        action: ToastAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.push(summary, detail, cx);
+        self.toast_action = Some(action);
+    }
+
+    pub fn toast_action_label(&self) -> Option<&'static str> {
+        self.toast_action.as_ref().map(|action| action.label)
     }
 
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
         self.toast = None;
+        self.toast_action = None;
         cx.notify();
     }
 
-    fn toast_card(message: &Message, cx: &mut Context<Self>) -> Div {
+    fn toast_card(message: &Message, action: Option<ToastAction>, cx: &mut Context<Self>) -> Div {
         let id = message.id;
+        let action = action.map(|action| {
+            let handler = action.handler.clone();
+            div().debug_selector(|| TOAST_ACTION_SELECTOR.to_owned()).child(action_button(
+                TOAST_ACTION_ID,
+                action.label,
+                true,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    handler(window, cx);
+                    this.dismiss_toast(cx);
+                }),
+            ))
+        });
         div()
             .debug_selector(|| MESSAGE_TOAST_SELECTOR.to_owned())
             .flex()
@@ -75,12 +119,12 @@ impl MessageCentre {
             .border_color(rgb(theme::DANGER))
             .bg(rgb(theme::SURFACE_RAISED))
             .child(div().child(message.summary.clone()))
-            .child(action_button(
+            .child(div().flex().gap_2().children(action).child(action_button(
                 toast_dismiss_id(id),
                 copy::DISMISS,
                 true,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_toast(cx)),
-            ))
+            )))
     }
 
     fn entry_row(message: &Message) -> Div {
@@ -108,13 +152,14 @@ impl Default for MessageCentre {
 impl Render for MessageCentre {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toast = self.toast().cloned();
+        let action = self.toast_action.clone();
         let list = self.entries.iter().rev().map(Self::entry_row).collect::<Vec<_>>();
         let empty = list.is_empty();
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .children(toast.map(|message| Self::toast_card(&message, cx)))
+            .children(toast.map(|message| Self::toast_card(&message, action, cx)))
             .child(
                 div()
                     .id(MESSAGE_LIST_ID)

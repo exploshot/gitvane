@@ -1,0 +1,132 @@
+use std::path::Path;
+
+use crate::dashboard::{DashboardRow, DashboardSnapshot, RowState, attention_item};
+
+pub const RECENT_PREVIEW_LIMIT: usize = store::RECENT_REPOSITORY_LIMIT;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RecentScope {
+    #[default]
+    All,
+    StatusIssues,
+    AttentionOnly,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecentFilter {
+    pub query: String,
+    pub scope: RecentScope,
+    pub show_all: bool,
+}
+
+impl RecentFilter {
+    pub fn showing_all() -> Self {
+        Self { show_all: true, ..Self::default() }
+    }
+
+    pub fn scoped(scope: RecentScope) -> Self {
+        Self { scope, ..Self::default() }
+    }
+
+    fn lists_every_match(&self) -> bool {
+        self.show_all || self.scope != RecentScope::All || !self.query.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyReason {
+    Loading,
+    NoRepositories,
+    AttentionChecking,
+    StatusFilterClear,
+    AttentionClear,
+    AttentionPartiallyClear,
+    AttentionUnavailable,
+    NoMatches,
+}
+
+#[derive(Debug)]
+pub struct RecentSelection<'a> {
+    pub rows: Vec<&'a DashboardRow>,
+    pub total: usize,
+    pub scope_total: usize,
+    pub more_available: bool,
+    pub empty: Option<EmptyReason>,
+}
+
+pub fn display_name(row: &DashboardRow) -> &str {
+    match (&row.entry.remote, Path::new(&row.entry.path).file_name().and_then(|name| name.to_str()))
+    {
+        (Some(remote), _) => &remote.label,
+        (None, Some(name)) => name,
+        (None, None) => &row.entry.path,
+    }
+}
+
+fn in_scope(row: &DashboardRow, scope: RecentScope) -> bool {
+    match scope {
+        RecentScope::All => true,
+        RecentScope::StatusIssues => matches!(row.state, RowState::Unavailable(_)),
+        RecentScope::AttentionOnly => attention_item(row).is_some(),
+    }
+}
+
+fn matches_query(row: &DashboardRow, needle: &str) -> bool {
+    needle.is_empty()
+        || display_name(row).to_lowercase().contains(needle)
+        || row.entry.path.to_lowercase().contains(needle)
+}
+
+fn empty_reason(
+    snapshot: &DashboardSnapshot,
+    scope: RecentScope,
+    scope_total: usize,
+    none_visible: bool,
+) -> Option<EmptyReason> {
+    if snapshot.rows.is_empty() {
+        return Some(if snapshot.generation == 0 {
+            EmptyReason::Loading
+        } else {
+            EmptyReason::NoRepositories
+        });
+    }
+    if !none_visible {
+        return None;
+    }
+    let has_status = snapshot.rows.iter().any(|row| row.summary().is_some());
+    Some(match scope {
+        RecentScope::AttentionOnly if snapshot.checking() => EmptyReason::AttentionChecking,
+        RecentScope::StatusIssues if scope_total == 0 => EmptyReason::StatusFilterClear,
+        RecentScope::AttentionOnly if scope_total == 0 && snapshot.valid() => {
+            EmptyReason::AttentionClear
+        }
+        RecentScope::AttentionOnly if scope_total == 0 && has_status => {
+            EmptyReason::AttentionPartiallyClear
+        }
+        RecentScope::AttentionOnly if scope_total == 0 => EmptyReason::AttentionUnavailable,
+        RecentScope::All | RecentScope::StatusIssues | RecentScope::AttentionOnly => {
+            EmptyReason::NoMatches
+        }
+    })
+}
+
+pub fn select_recents<'a>(
+    snapshot: &'a DashboardSnapshot,
+    filter: &RecentFilter,
+) -> RecentSelection<'a> {
+    let scoped: Vec<&DashboardRow> =
+        snapshot.rows.iter().filter(|row| in_scope(row, filter.scope)).collect();
+    let needle = filter.query.trim().to_lowercase();
+    let matching: Vec<&DashboardRow> =
+        scoped.iter().copied().filter(|row| matches_query(row, &needle)).collect();
+    let limit = if filter.lists_every_match() { matching.len() } else { RECENT_PREVIEW_LIMIT };
+    let rows: Vec<&DashboardRow> = matching.iter().copied().take(limit).collect();
+    let empty = empty_reason(snapshot, filter.scope, scoped.len(), rows.is_empty());
+    RecentSelection {
+        more_available: matching.len() > rows.len(),
+        total: snapshot.rows.len(),
+        scope_total: scoped.len(),
+        rows,
+        empty,
+    }
+}

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    MESSAGE_TOAST_SELECTOR, REFRESH_ACTION_SELECTOR, UNDO_REMOVE_ACTION_SELECTOR,
+    MESSAGE_TOAST_SELECTOR, PILL_ATTENTION_SELECTOR, PILL_STATUS_ISSUES_SELECTOR,
+    RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_SELECTOR, SEARCH_FIELD_SELECTOR, TOAST_ACTION_SELECTOR,
     attention_action_selector, message_entry_selector, repository_action_selector,
     repository_card_selector, unavailable_state_selector,
 };
@@ -28,10 +29,12 @@ use workspace_runtime::dashboard::{
     RowFailureSource,
 };
 use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
+use workspace_runtime::dashboard_filter::RecentScope;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 const PRESENT: &str = "/work/present";
+const EXTRA_ROWS: usize = 3;
 const VANISHED: &str = "/work/vanished";
 const REMOTE: &str = "ssh://builder.test/srv/remote";
 const REMOTE_LABEL: &str = "remote";
@@ -499,19 +502,22 @@ fn remove_then_undo_restores_the_removed_entry() {
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    assert!(mounted.bounds(UNDO_REMOVE_ACTION_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_none());
     mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
     mounted.wait_until("removed entry kept for undo", |mounted| {
         mounted.dashboard.read_with(&*mounted.cx, |view, _| view.last_removed().is_some())
     });
-    mounted.click(UNDO_REMOVE_ACTION_SELECTOR.to_owned());
+    mounted.wait_until("undo action on the toast", |mounted| {
+        mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_some()
+    });
+    mounted.click(TOAST_ACTION_SELECTOR.to_owned());
     mounted.wait_until("entry restored", |mounted| {
         mounted.dashboard.read_with(&*mounted.cx, |view, _| view.last_removed().is_none())
     });
     let restored = fixture.actions.restored();
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].path, PRESENT);
-    assert!(mounted.message_summaries().is_empty());
+    assert_eq!(mounted.message_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
 }
 
 #[test]
@@ -536,4 +542,34 @@ fn attention_click_dispatches_by_kind_and_reports_an_attention_failure() {
     assert_eq!(fixture.actions.opened(), vec![PathBuf::from(PRESENT)]);
     assert_eq!(mounted.row_failure(PRESENT), Some(RowFailureSource::Attention));
     assert_eq!(mounted.message_summaries(), vec![copy::ATTENTION_OPEN_FAILED.to_owned()]);
+}
+
+#[test]
+fn search_pills_and_show_all_filter_the_recent_list() {
+    let entries: Vec<_> =
+        (0..EXTRA_ROWS).map(|index| local_entry(&format!("/work/extra-{index}"))).collect();
+    let fixture = fixture(entries);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows present", |mounted| mounted.rows_present());
+    let shown = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().rows.len());
+    assert!(shown > 0);
+    assert!(mounted.bounds(SEARCH_FIELD_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(PILL_STATUS_ISSUES_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(PILL_ATTENTION_SELECTOR.to_owned()).is_some());
+    mounted
+        .dashboard
+        .update(&mut *mounted.cx, |view, cx| view.set_query("no-such-repository".to_owned(), cx));
+    mounted.wait_until("no matches", |mounted| {
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().rows.is_empty())
+    });
+    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
+    mounted.dashboard.update(&mut *mounted.cx, |view, cx| view.set_query(String::new(), cx));
+    mounted.click(PILL_STATUS_ISSUES_SELECTOR.to_owned());
+    mounted.wait_until("status issue scope", |mounted| {
+        mounted
+            .dashboard
+            .read_with(&*mounted.cx, |view, _| view.filter().scope == RecentScope::StatusIssues)
+    });
 }

@@ -6,6 +6,7 @@ pub const TEXT: u32 = 0xe6e8ee;
 pub const TEXT_MUTED: u32 = 0x8b93a5;
 pub const WARNING: u32 = 0xe0a64a;
 pub const DANGER: u32 = 0xe5646e;
+pub const SUCCESS: u32 = 0x4fb477;
 
 pub const RAIL_WIDTH_PX: f32 = 56.0;
 pub const TAB_STRIP_HEIGHT_PX: f32 = 36.0;
@@ -14,3 +15,6 @@ pub const CONTENT_PADDING_PX: f32 = 24.0;
 pub const TOAST_WIDTH_PX: f32 = 360.0;
 pub const MESSAGE_LIST_MAX_HEIGHT_PX: f32 = 240.0;
 pub const DISABLED_OPACITY: f32 = 0.4;
+pub const STATUS_DOT_PX: f32 = 8.0;
+pub const SEARCH_FIELD_WIDTH_PX: f32 = 280.0;
+pub const COLUMN_WIDTH_PX: f32 = 160.0;

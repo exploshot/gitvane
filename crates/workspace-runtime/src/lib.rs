@@ -22,6 +22,7 @@ pub mod credential_settlement;
 pub mod daemon_runtime;
 pub mod dashboard;
 pub mod dashboard_actions;
+pub mod dashboard_filter;
 pub mod dashboard_reopen;
 pub mod dashboard_session;
 pub mod dashboard_source;

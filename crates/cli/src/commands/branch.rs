@@ -64,8 +64,8 @@ const CLEANUP_LOGICAL_BYTES: &str = "logical bytes estimated";
 const CLEANUP_MEASUREMENT_FAILED: &str = "Worktree measurement failed";
 const CLEANUP_REPORT_UNAVAILABLE: &str = "Post-cleanup report unavailable";
 const CLEANUP_SUMMARY_FAILED: &str = "failed";
-const BLOCKER_WORKTREE_LOCKED: &str = "worktree locked by an agent";
-const BLOCKER_REPOSITORY_MUTATION_LEASE: &str =
+pub const BLOCKER_WORKTREE_LOCKED: &str = "worktree locked by an agent";
+pub const BLOCKER_REPOSITORY_MUTATION_LEASE: &str =
     "repository mutation lease held by another operation";
 
 const LIST_COMMAND: &str = "branch.list";

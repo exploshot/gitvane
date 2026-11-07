@@ -2759,6 +2759,7 @@ fn typed_daemon_refusals_round_trip_each_payload_kind() {
             "dependency_insights",
             serde_json::json!({"kind": "dependencyInsights", "reason": "bundleOverBudget"}),
         ),
+        ("repository_lease_busy", serde_json::json!({"kind": "busy", "reason": "repositoryLease"})),
     ];
     let source = syn::parse_file(include_str!("../../../crates/shared-types/src/ipc_refusal.rs"))
         .expect("valid refusal source");

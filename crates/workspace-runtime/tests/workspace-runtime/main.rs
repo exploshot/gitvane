@@ -114,6 +114,8 @@ mod merge_recovery_protocol;
 mod message_insights;
 #[path = "../microvm_launch.rs"]
 mod microvm_launch;
+#[path = "../missing_worktree_identity.rs"]
+mod missing_worktree_identity;
 #[path = "../multiplan.rs"]
 mod multiplan;
 #[path = "../multiplan_actions.rs"]

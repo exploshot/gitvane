@@ -581,6 +581,33 @@ fn non_runtime_agent_lease_on_another_worktree_never_fails_or_names_a_ref_only_b
 }
 
 #[test]
+fn ref_only_cleanup_is_busy_while_a_branch_with_its_own_worktree_proceeds() {
+    let (fixture, held) = agent_lease_elsewhere();
+    let admission = Arc::new(fixture.scope.admit(&fixture.main).unwrap());
+    let worktrees = git_engine::list_worktrees(fixture.main.to_str().unwrap()).unwrap();
+    let owning = |branch: &str| {
+        worktrees.iter().filter(|worktree| worktree.branch_name.as_deref() == Some(branch)).count()
+    };
+    assert!(worktrees.len() >= MINIMUM_WORKTREE_POPULATION);
+    assert_eq!(owning(REF_ONLY_BRANCH), 0);
+    assert_eq!(owning(IDLE_OWN_WORKTREE_BRANCH), 1);
+    let cleanup = |branch: &str| MutationOperation::CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate {
+            branch_name: branch.to_owned(),
+            tip_oid: fixture.tip.clone(),
+        },
+        condition: git_engine::BranchCleanupCondition::Head,
+    };
+    let ref_only =
+        fixture.gate.acquire_for_operation(Arc::clone(&admission), &cleanup(REF_ONLY_BRANCH));
+    assert!(matches!(ref_only, Err(Error::RepositoryLeaseBusy)));
+    let own =
+        fixture.gate.acquire_for_operation(admission, &cleanup(IDLE_OWN_WORKTREE_BRANCH)).unwrap();
+    own.release().unwrap();
+    held.release().unwrap();
+}
+
+#[test]
 fn remove_branch_and_worktree_with_a_lease_on_another_worktree_does_not_name_it() {
     let (fixture, held) = agent_lease_elsewhere();
     let admission = Arc::new(fixture.scope.admit(&fixture.main).unwrap());

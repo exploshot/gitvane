@@ -77,6 +77,9 @@ pub enum IpcRefusal {
     DependencyInsights {
         reason: IpcDependencyInsightsRefusal,
     },
+    Busy {
+        reason: IpcBusyRefusal,
+    },
 }
 
 impl IpcRefusal {
@@ -116,6 +119,7 @@ impl IpcRefusal {
             Self::PullRequestStart { .. } => code == "pull_request_start",
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
+            Self::Busy { reason } => code == reason.code(),
         }
     }
 }
@@ -822,6 +826,23 @@ impl From<&shared_errors::BranchUpstreamRejection> for IpcBranchUpstreamRefusal 
             shared_errors::BranchUpstreamRejection::OperationInProgress => {
                 Self::OperationInProgress
             }
+        }
+    }
+}
+
+// see NGG-2266: the IPC code stays busy; this names which busy refusal it was
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcBusyRefusal {
+    RepositoryLease,
+    OwnedRemoteData,
+}
+
+impl IpcBusyRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RepositoryLease => "repository_lease_busy",
+            Self::OwnedRemoteData => "owned_remote_data_busy",
         }
     }
 }
@@ -1573,6 +1594,12 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::BranchIntegration { reason } => {
             Some(IpcRefusal::BranchIntegration { reason: reason.into() })
+        }
+        shared_errors::Error::RepositoryLeaseBusy => {
+            Some(IpcRefusal::Busy { reason: IpcBusyRefusal::RepositoryLease })
+        }
+        shared_errors::Error::OwnedRemoteDataBusy => {
+            Some(IpcRefusal::Busy { reason: IpcBusyRefusal::OwnedRemoteData })
         }
         shared_errors::Error::LeaseSettlement { .. } => None,
         _ => None,

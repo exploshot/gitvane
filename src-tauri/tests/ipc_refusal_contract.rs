@@ -49,6 +49,25 @@ fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) 
 }
 
 #[test]
+fn busy_refusals_keep_the_busy_code_and_name_their_cause() {
+    let cases = [
+        (Error::RepositoryLeaseBusy, "repositoryLease"),
+        (Error::OwnedRemoteDataBusy, "ownedRemoteData"),
+    ];
+    let busy_codes: std::collections::HashSet<_> =
+        cases.iter().map(|(error, _)| IpcError::from(error).code).collect();
+    assert_eq!(busy_codes.len(), 1);
+    for (error, reason) in cases {
+        assert_mapping(error, IpcErrorCode::Busy, "busy", reason);
+    }
+    let unnamed = IpcError::from(Error::HistoryIndexRetry {
+        reason: shared_errors::HistoryIndexRetry::WorkersBusy,
+    });
+    assert_eq!(unnamed.code, IpcErrorCode::Busy);
+    assert!(unnamed.refusal.is_none());
+}
+
+#[test]
 fn microvm_errors_have_distinct_ipc_codes_and_redacted_messages() {
     let session_id =
         MicroVmSessionId::try_from("0123456789abcdef0123456789abcdef".to_owned()).unwrap();

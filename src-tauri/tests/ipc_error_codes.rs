@@ -254,7 +254,12 @@ fn repository_checkout_coordination_busy_keeps_holder_and_distinct_ipc_code() {
     let ipc = IpcError::from(&generic);
     assert_eq!(ipc.code, IpcErrorCode::Busy);
     assert_eq!(ipc.message, "repository lease is busy; holder: unknown");
-    assert!(ipc.refusal.is_none());
+    assert_eq!(
+        ipc.refusal,
+        Some(ngg::error::refusal::IpcRefusal::Busy {
+            reason: ngg::error::refusal::IpcBusyRefusal::RepositoryLease
+        })
+    );
 }
 
 #[test]

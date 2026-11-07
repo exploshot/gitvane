@@ -398,7 +398,7 @@ impl MutationAdmission for LeaseMutationAdmission {
         self.acquire_repository(admission)
     }
 }
-fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
+pub fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Ok(path.to_path_buf());
     };
@@ -410,6 +410,8 @@ fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
 }
 
 impl LeaseMutationAdmission {
+    // see NGG-2266: ref-only branches are busy under a foreign lease;
+    // branches with their own worktree proceed
     fn acquire_ref_only_cleanup(
         &self,
         admission: Arc<RepositoryAdmission>,

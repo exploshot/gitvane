@@ -24,6 +24,9 @@ ARCHIVE_PREPARATION_SECONDS = 10.0
 ARCHIVE_READY_SECONDS = 5.0
 ARCHIVE_POLL_SECONDS = 0.01
 ARCHIVE_ALARM_SECONDS = 0.25
+CHILD_READY_SECONDS = 10.0
+CHILD_READY_POLL_SECONDS = 0.01
+DETACHED_STOP_SECONDS = 2
 SPEC = importlib.util.spec_from_file_location('gate', SOURCE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
@@ -35,6 +38,19 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
+    def started_when(self, ready, started):
+        start_child = gate.start_child
+
+        def ready_child(command, **options):
+            process = start_child(command, **options)
+            deadline = time.monotonic() + CHILD_READY_SECONDS
+            while not ready(process) and time.monotonic() < deadline:
+                time.sleep(CHILD_READY_POLL_SECONDS)
+            started.append(time.monotonic())
+            return process
+
+        return mock.patch.object(gate, 'start_child', ready_child)
+
     def test_linux_group_alive_requires_a_live_member(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1274,9 +1290,11 @@ class GateSupervisorTests(unittest.TestCase):
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=1, stream=True,
                              command=[sys.executable, '-c', 'print("fixture output", flush=True)'])
+            exited = self.started_when(lambda process: process.poll() is not None, [])
             with tempfile.TemporaryFile() as terminal:
                 with mock.patch.object(gate.sys, 'stdout', SimpleNamespace(buffer=terminal)):
-                    self.assertEqual(gate.run(args), 0)
+                    with exited:
+                        self.assertEqual(gate.run(args), 0)
                 terminal.seek(0)
                 self.assertEqual(terminal.read(), b'fixture output\n')
             self.assertEqual(args.raw.read_text(), 'fixture output\n')
@@ -1547,10 +1565,13 @@ class GateSupervisorTests(unittest.TestCase):
                              silence_seconds=0.2, stream=False,
                              preserve_stderr=True,
                              command=[sys.executable, '-c', script, str(marker)])
+            started = []
+            detached = self.started_when(lambda _process: marker.exists() and marker.read_text(),
+                                         started)
             try:
-                started = time.monotonic()
-                self.assertEqual(gate.run(args), 1)
-                self.assertLess(time.monotonic() - started, 2)
+                with detached:
+                    self.assertEqual(gate.run(args), 1)
+                self.assertLess(time.monotonic() - started[0], DETACHED_STOP_SECONDS)
                 self.assertTrue(marker.exists())
                 verdict = args.log.read_text()
                 self.assertEqual(verdict.splitlines()[0], gate.RED)

@@ -188,6 +188,7 @@ struct PoolLifecycle {
     completion_sequence: AtomicU64,
     #[cfg(feature = "test-support")]
     grouped_writer_transactions: AtomicU64,
+    #[cfg(feature = "test-support")]
     writer_lock_acquisitions: AtomicU64,
 }
 
@@ -202,11 +203,13 @@ impl PoolLifecycle {
             completion_sequence: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             grouped_writer_transactions: AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
             writer_lock_acquisitions: AtomicU64::new(0),
         }
     }
 
     fn record_writer_lock_acquisition(&self) {
+        #[cfg(feature = "test-support")]
         self.writer_lock_acquisitions.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -1919,6 +1922,7 @@ impl SqlStore {
         self.lifecycle.grouped_writer_transactions.load(Ordering::SeqCst)
     }
 
+    #[cfg(feature = "test-support")]
     pub fn writer_lock_acquisitions(&self) -> u64 {
         self.lifecycle.writer_lock_acquisitions.load(Ordering::SeqCst)
     }

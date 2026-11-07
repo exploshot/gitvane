@@ -7,11 +7,13 @@ import { storeToRefs } from 'pinia'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import GcMessages from '@/components/organisms/GcMessages.vue'
+import GcProfileWriterBadge from '@/components/molecules/GcProfileWriterBadge.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { isMacOsPlatform } from '@/composables/usePlatform'
 import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT, resolvedKeyboardShortcut } from '@/constants/keyboardShortcuts'
+import { useProfileWriterStore } from '@/stores/profileWriter'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useSettingsStore } from '@/stores/settings'
@@ -19,6 +21,7 @@ import { useSettingsStore } from '@/stores/settings'
 const { displayRepositoryPath, loadState, status, currentBranch, branchLoadError, refreshError } = storeToRefs(useRepositoryStore())
 const branchUnavailable = computed(() => loadState.value === 'error' || branchLoadError.value !== null
   || (refreshError.value !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(refreshError.value.code)))
+const { state: profileWriterState } = storeToRefs(useProfileWriterStore())
 const shell = useShellStore()
 const { shortcutsModalOpen } = storeToRefs(shell)
 const settings = useSettingsStore()
@@ -56,6 +59,7 @@ const reviewLabel = computed(() => {
     <span v-else class="truncate font-mono">{{ displayRepositoryPath ?? SHELL_COPY.noRepository }}</span>
     <GcBackgroundTasks />
     <GcMessages />
+    <GcProfileWriterBadge v-if="profileWriterState !== null" :state="profileWriterState" />
     <span class="min-w-0 flex-1" aria-hidden="true" />
     <span class="font-mono">{{ SHELL_COPY.encoding }}</span>
     <GcButton size="text" variant="ghost" type="button" data-ui="status-bar.shortcuts" class="shrink-0 font-mono hover:text-tx" @click="openShortcutsModal">{{ shortcutsButtonLabel }}</GcButton>

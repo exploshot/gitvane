@@ -346,6 +346,7 @@ async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authent
                 error.without_diagnostics(),
                 shared_errors::RemoteConnectError::Timeout {
                     phase: shared_errors::RemoteConnectPhase::Launch,
+                    ..
                 }
             ),
             "unexpected readiness refusal: {error}"
@@ -752,7 +753,8 @@ async fn launch_timeout_fills_phase_host_elapsed_budget_and_emits_phase_events()
     for phase in ["Capability", "Upload"] {
         assert!(for_phase(phase, "remote connect phase finished") >= 1, "{phase} end");
     }
-    assert_eq!(for_phase("Preparation", "remote connect phase timed out"), 1);
+    assert_eq!(for_phase("Launch", "remote connect phase timed out"), 1);
+    assert_eq!(for_phase("Preparation", "remote connect phase timed out"), 0);
     let timed_out = events
         .iter()
         .filter(|event| {

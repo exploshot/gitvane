@@ -13,6 +13,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const POLICY_REFUSAL_EXIT: i32 = 125;
@@ -682,7 +683,7 @@ fn secondary_failures_preserve_primary_cancellation_exit_and_both_reader_errors(
     use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
     let cases = [
         Error::Cancelled,
-        Error::Timeout { phase: Phase::Upload },
+        Error::Timeout { phase: Phase::Upload, budget: TIMEOUT_BUDGET },
         Error::Exited { phase: Phase::Upload, code: Some(42) },
     ];
     let outcomes: Vec<_> = cases

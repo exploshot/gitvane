@@ -476,8 +476,8 @@ impl From<shared_errors::RemoteConnectPhase> for RemoteConnectFailurePhase {
         }
     }
 }
-pub const MILLIS_PER_SECOND: u64 = 1000;
-fn duration_ms(value: std::time::Duration) -> u64 {
+const MILLIS_PER_SECOND: u64 = 1000;
+pub fn duration_ms(value: std::time::Duration) -> u64 {
     value
         .as_secs()
         .saturating_mul(MILLIS_PER_SECOND)

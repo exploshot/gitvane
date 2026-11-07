@@ -402,7 +402,7 @@ pub async fn stage_daemon(
     });
     tokio::time::timeout(OBSERVER_LIMIT, receiver)
         .await
-        .map_err(|_| Error::Timeout { phase: Phase::Upload })?
+        .map_err(|_| Error::Timeout { phase: Phase::Upload, budget: OBSERVER_LIMIT })?
         .map_err(|_| Error::SupervisorStopped)?
 }
 
@@ -658,7 +658,7 @@ async fn execute(
                 if status.success() { Ok(()) } else { Err(Error::Exited { phase, code: status.code() }) }
             }); },
             _ = stop.cancelled() => break Err(Error::Cancelled),
-            _ = &mut deadline => break Err(Error::Timeout { phase }),
+            _ = &mut deadline => break Err(Error::Timeout { phase, budget: limit }),
             result = &mut writer, if !writer_done => {
                 writer_done = true;
                 match result {
@@ -733,12 +733,20 @@ async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) ->
             match task.await {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
-                    return Err(combine(Error::Timeout { phase }, io(phase, "read_output", error)));
+                    return Err(combine(
+                        Error::Timeout { phase, budget: PIPE_LIMIT },
+                        io(phase, "read_output", error),
+                    ));
                 }
                 Err(error) if error.is_cancelled() => {}
-                Err(_) => return Err(combine(Error::Timeout { phase }, Error::SupervisorStopped)),
+                Err(_) => {
+                    return Err(combine(
+                        Error::Timeout { phase, budget: PIPE_LIMIT },
+                        Error::SupervisorStopped,
+                    ));
+                }
             }
-            Err(Error::Timeout { phase })
+            Err(Error::Timeout { phase, budget: PIPE_LIMIT })
         }
     }
 }
@@ -746,7 +754,7 @@ async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) ->
 async fn observe<T>(task: JoinHandle<Result<T>>, phase: Phase) -> Result<T> {
     tokio::time::timeout(OBSERVER_LIMIT, task)
         .await
-        .map_err(|_| Error::Timeout { phase })?
+        .map_err(|_| Error::Timeout { phase, budget: OBSERVER_LIMIT })?
         .map_err(|_| Error::SupervisorStopped)?
 }
 fn validate(config: &SshStagingConfig) -> Result<Trust> {

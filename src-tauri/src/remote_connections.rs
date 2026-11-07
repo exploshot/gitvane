@@ -1256,7 +1256,10 @@ async fn cleanup(
         outcome,
         match joined {
             Ok(result) => result.map_err(ConnectError::Protocol),
-            Err(_) => Err(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+            Err(_) => Err(ConnectError::Timeout {
+                phase: RemoteConnectPhase::Shutdown,
+                budget: CLIENT_GRACE,
+            }),
         },
     );
     outcome = merge(outcome, tunnel.shutdown().await.map(|_| ()).map_err(ConnectError::Tunnel));
@@ -1273,7 +1276,10 @@ where
 {
     tokio::time::timeout(deadline, shutdown())
         .await
-        .map_err(|_| ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown })?
+        .map_err(|_| ConnectError::Timeout {
+            phase: RemoteConnectPhase::Shutdown,
+            budget: deadline,
+        })?
         .map_err(ConnectError::Protocol)
 }
 fn lock<T>(state: &Mutex<T>) -> ConnectResult<MutexGuard<'_, T>> {

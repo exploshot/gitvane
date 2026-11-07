@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge", "vendor/*"]
+exclude = ["tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge", "vendor"]
 members = [
     "src-tauri",
     "crates/shared-errors",

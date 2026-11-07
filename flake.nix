@@ -102,6 +102,17 @@
               gsettings-desktop-schemas
             ];
 
+          linuxGpuiDeps = with pkgs;
+            lib.optionals stdenv.isLinux [
+              libxkbcommon
+              wayland
+              libxcb
+              libx11
+              vulkan-loader
+              fontconfig
+              freetype
+            ];
+
           darwinTauriDeps = with pkgs;
             lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
@@ -154,7 +165,7 @@
               pkgs.python3
               pkgs.oras
               pkgs.cosign
-            ] ++ linuxTauriDeps ++ darwinTauriDeps
+            ] ++ linuxTauriDeps ++ linuxGpuiDeps ++ darwinTauriDeps
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
@@ -163,6 +174,7 @@
               NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
               export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
+              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
               export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
               export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"

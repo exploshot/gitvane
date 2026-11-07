@@ -796,3 +796,21 @@ async fn a_second_reopen_of_the_same_path_is_refused_while_one_is_in_flight() {
     assert!(matches!(first.await.unwrap(), ReopenOutcome::Reopened { .. }));
     assert!(!service.is_reopening(REMOTE).unwrap());
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_aborted_reopen_releases_its_claim() {
+    let hold = Arc::new(Notify::new());
+    let mut held = Reopener::new(Connect::Endpoint, vec![Reply::Ok(())]);
+    held.hold = Some(Arc::clone(&hold));
+    let (_, service) = reopen(held);
+    let service = Arc::new(service);
+    let first = tokio::spawn({
+        let service = Arc::clone(&service);
+        async move { service.reopen(REMOTE).await }
+    });
+    tokio::task::yield_now().await;
+    assert!(service.is_reopening(REMOTE).unwrap());
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    assert!(!service.is_reopening(REMOTE).unwrap());
+}

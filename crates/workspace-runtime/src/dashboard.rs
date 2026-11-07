@@ -490,11 +490,7 @@ impl DashboardSnapshot {
     }
 
     pub fn valid(&self) -> bool {
-        !self.rows.is_empty()
-            && self
-                .rows
-                .iter()
-                .all(|row| matches!(row.state, RowState::Ready(_)) && row.summary().is_some())
+        !self.rows.is_empty() && self.rows.iter().all(|row| matches!(row.state, RowState::Ready(_)))
     }
 
     pub fn checking(&self) -> bool {

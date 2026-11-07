@@ -59,9 +59,11 @@ pub struct ReopenGuard {
     in_flight: Mutex<HashSet<String>>,
 }
 
+#[must_use]
 pub struct ReopenClaim<'a> {
     guard: &'a ReopenGuard,
     path: String,
+    released: bool,
 }
 
 impl ReopenGuard {
@@ -71,7 +73,7 @@ impl ReopenGuard {
 
     pub fn claim(&self, path: &str) -> Result<Option<ReopenClaim<'_>>> {
         let inserted = self.paths()?.insert(path.to_owned());
-        Ok(inserted.then(|| ReopenClaim { guard: self, path: path.to_owned() }))
+        Ok(inserted.then(|| ReopenClaim { guard: self, path: path.to_owned(), released: false }))
     }
 
     pub fn is_reopening(&self, path: &str) -> Result<bool> {
@@ -80,9 +82,24 @@ impl ReopenGuard {
 }
 
 impl ReopenClaim<'_> {
-    pub fn release(self) -> Result<()> {
+    pub fn release(mut self) -> Result<()> {
         self.guard.paths()?.remove(&self.path);
+        self.released = true;
         Ok(())
+    }
+}
+
+impl Drop for ReopenClaim<'_> {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        match self.guard.paths() {
+            Ok(mut paths) => {
+                paths.remove(&self.path);
+            }
+            Err(error) => eprintln!("remote reopen claim release failed: {error}"),
+        }
     }
 }
 

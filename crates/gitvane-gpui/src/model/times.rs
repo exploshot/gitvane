@@ -1,16 +1,21 @@
+use std::fmt::Display;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, TimeZone, Utc};
 
 use crate::copy;
 
-pub(crate) fn opened_label(millis: i64) -> String {
-    match DateTime::from_timestamp_millis(millis) {
-        Some(utc) => utc.with_timezone(&Local).format(copy::OPENED_FORMAT).to_string(),
-        None => copy::UNKNOWN.to_owned(),
-    }
+pub fn opened_label<Tz: TimeZone>(millis: i64, zone: &Tz) -> Option<String>
+where
+    Tz::Offset: Display,
+{
+    DateTime::from_timestamp_millis(millis)
+        .map(|utc| utc.with_timezone(zone).format(copy::OPENED_FORMAT).to_string())
 }
 
-pub(crate) fn checked_label(at: SystemTime) -> String {
-    DateTime::<Local>::from(at).format(copy::CHECKED_FORMAT).to_string()
+pub fn checked_label<Tz: TimeZone>(at: SystemTime, zone: &Tz) -> String
+where
+    Tz::Offset: Display,
+{
+    DateTime::<Utc>::from(at).with_timezone(zone).format(copy::CHECKED_FORMAT).to_string()
 }

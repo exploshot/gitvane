@@ -2,12 +2,11 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, div};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
 
-use crate::atoms::{action_button, search_field, section_title};
+use crate::atoms::{search_field, section_title};
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ROWS_SELECTOR, PILL_ATTENTION_ID, PILL_ATTENTION_SELECTOR, PILL_STATUS_ISSUES_ID,
-    PILL_STATUS_ISSUES_SELECTOR, SEARCH_FIELD_ID, SEARCH_FIELD_SELECTOR, SHOW_ALL_ACTION_ID,
-    SHOW_ALL_ACTION_SELECTOR,
+    PILL_STATUS_ISSUES_SELECTOR, RECENTS_EMPTY_SELECTOR, SEARCH_FIELD_ID, SEARCH_FIELD_SELECTOR,
 };
 use crate::molecules::{empty_state, filter_pill};
 use crate::organisms::{CardActionHandler, repository_card};
@@ -84,15 +83,6 @@ impl DashboardView {
                 })
             })
             .collect::<Vec<_>>();
-        let show_all = (self.model.more_available || self.filter().show_all).then(|| {
-            let label = if self.filter().show_all { copy::SHOW_PREVIEW } else { copy::SHOW_ALL };
-            div().debug_selector(|| SHOW_ALL_ACTION_SELECTOR.to_owned()).child(action_button(
-                SHOW_ALL_ACTION_ID,
-                label,
-                true,
-                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_all(cx)),
-            ))
-        });
         let filters = (self.model.total_rows > 0).then(|| self.render_filters(search_focused, cx));
         div()
             .flex()
@@ -100,7 +90,11 @@ impl DashboardView {
             .gap_4()
             .child(section_title(copy::RECENT_TITLE))
             .children(filters)
-            .children(self.model.empty.map(|reason| empty_state(empty_copy(reason))))
+            .children(
+                self.model
+                    .empty
+                    .map(|reason| empty_state(empty_copy(reason), RECENTS_EMPTY_SELECTOR)),
+            )
             .child(
                 div()
                     .debug_selector(|| DASHBOARD_ROWS_SELECTOR.to_owned())
@@ -109,6 +103,5 @@ impl DashboardView {
                     .gap_3()
                     .children(cards),
             )
-            .children(show_all)
     }
 }

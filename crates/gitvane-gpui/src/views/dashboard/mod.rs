@@ -5,6 +5,7 @@ mod recents;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use chrono::Local;
 use gpui::prelude::*;
 use gpui::{
     AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, Render, SharedString,
@@ -90,7 +91,7 @@ impl DashboardView {
     }
 
     fn apply(&mut self, snapshot: DashboardSnapshot, cx: &mut Context<Self>) {
-        let model = DashboardModel::from_snapshot(&snapshot, &self.filter);
+        let model = DashboardModel::from_snapshot(&snapshot, &self.filter, &Local);
         self.snapshot = snapshot;
         if model.recent_failure != self.reported_failure {
             if let Some(failure) = &model.recent_failure {
@@ -103,7 +104,7 @@ impl DashboardView {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        self.model = DashboardModel::from_snapshot(&self.snapshot, &self.filter);
+        self.model = DashboardModel::from_snapshot(&self.snapshot, &self.filter, &Local);
         cx.notify();
     }
 
@@ -117,11 +118,6 @@ impl DashboardView {
         self.rebuild(cx);
     }
 
-    pub fn toggle_show_all(&mut self, cx: &mut Context<Self>) {
-        self.filter.show_all = !self.filter.show_all;
-        self.rebuild(cx);
-    }
-
     pub fn filter(&self) -> &RecentFilter {
         &self.filter
     }
@@ -129,7 +125,7 @@ impl DashboardView {
     fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        if modifiers.control || modifiers.platform || modifiers.alt {
+        if modifiers.control || modifiers.platform {
             return;
         }
         let mut query = self.filter.query.clone();
@@ -218,19 +214,13 @@ impl DashboardView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
             Ok(entry) => match this.upgrade() {
                 Some(view) => {
-                    let detail = entry.path.clone();
                     view.update(cx, |view, cx| {
                         view.last_removed = Some(entry);
                         cx.notify();
                     });
                     let action = undo_action(this.clone(), messages.clone());
                     messages.update(cx, |messages, cx| {
-                        messages.push_with_action(
-                            copy::REMOVED_FROM_RECENTS,
-                            Some(detail),
-                            action,
-                            cx,
-                        )
+                        messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
                     });
                 }
                 None => deliver(&messages, Notice::removed_without_undo(entry), cx),

@@ -29,12 +29,12 @@ use workspace_runtime::dashboard::{
     RowFailureSource,
 };
 use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
-use workspace_runtime::dashboard_filter::RecentScope;
+use workspace_runtime::dashboard_filter::EmptyReason;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 const PRESENT: &str = "/work/present";
-const EXTRA_ROWS: usize = 3;
+const EXTRA_MISSING: &str = "/work/extra-missing";
 const VANISHED: &str = "/work/vanished";
 const REMOTE: &str = "ssh://builder.test/srv/remote";
 const REMOTE_LABEL: &str = "remote";
@@ -258,6 +258,21 @@ impl Mounted<'_> {
 
     fn rows_present(&mut self) -> bool {
         self.dashboard.read_with(&*self.cx, |view, _| !view.model().rows.is_empty())
+    }
+
+    fn row_paths(&mut self) -> Vec<String> {
+        self.dashboard.read_with(&*self.cx, |view, _| {
+            view.model().rows.iter().map(|row| row.path.clone()).collect()
+        })
+    }
+
+    fn empty_reason(&mut self) -> Option<EmptyReason> {
+        self.dashboard.read_with(&*self.cx, |view, _| view.model().empty)
+    }
+
+    fn set_query(&mut self, query: &str) {
+        self.dashboard.update(&mut *self.cx, |view, cx| view.set_query(query.to_owned(), cx));
+        self.redraw();
     }
 
     fn bounds(&mut self, selector: String) -> Option<gpui::Bounds<gpui::Pixels>> {
@@ -510,6 +525,11 @@ fn remove_then_undo_restores_the_removed_entry() {
     mounted.wait_until("undo action on the toast", |mounted| {
         mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_some()
     });
+    let toast = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages.toast_summary().map(|summary| summary.to_string())
+    });
+    assert_eq!(toast.as_deref(), Some(copy::REMOVED_FROM_RECENTS));
+    assert!(mounted.message_summaries().is_empty());
     mounted.click(TOAST_ACTION_SELECTOR.to_owned());
     mounted.wait_until("entry restored", |mounted| {
         mounted.dashboard.read_with(&*mounted.cx, |view, _| view.last_removed().is_none())
@@ -517,7 +537,7 @@ fn remove_then_undo_restores_the_removed_entry() {
     let restored = fixture.actions.restored();
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].path, PRESENT);
-    assert_eq!(mounted.message_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
+    assert!(mounted.message_summaries().is_empty());
 }
 
 #[test]
@@ -545,31 +565,30 @@ fn attention_click_dispatches_by_kind_and_reports_an_attention_failure() {
 }
 
 #[test]
-fn search_pills_and_show_all_filter_the_recent_list() {
-    let entries: Vec<_> =
-        (0..EXTRA_ROWS).map(|index| local_entry(&format!("/work/extra-{index}"))).collect();
-    let fixture = fixture(entries);
+fn search_and_pills_narrow_the_recent_list() {
+    let fixture =
+        fixture(vec![local_entry(PRESENT), local_entry(VANISHED), local_entry(EXTRA_MISSING)]);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
-    mounted.wait_until("rows present", |mounted| mounted.rows_present());
-    let shown = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().rows.len());
-    assert!(shown > 0);
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert_eq!(mounted.row_paths(), vec![PRESENT, VANISHED, EXTRA_MISSING]);
     assert!(mounted.bounds(SEARCH_FIELD_SELECTOR.to_owned()).is_some());
-    assert!(mounted.bounds(PILL_STATUS_ISSUES_SELECTOR.to_owned()).is_some());
-    assert!(mounted.bounds(PILL_ATTENTION_SELECTOR.to_owned()).is_some());
-    mounted
-        .dashboard
-        .update(&mut *mounted.cx, |view, cx| view.set_query("no-such-repository".to_owned(), cx));
-    mounted.wait_until("no matches", |mounted| {
-        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().rows.is_empty())
-    });
+    mounted.set_query("no-such-repository");
+    assert!(mounted.row_paths().is_empty());
     assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
-    mounted.dashboard.update(&mut *mounted.cx, |view, cx| view.set_query(String::new(), cx));
+    assert_eq!(mounted.empty_reason(), Some(EmptyReason::NoMatches));
+    mounted.set_query("EXTRA");
+    assert_eq!(mounted.row_paths(), vec![EXTRA_MISSING]);
+    mounted.set_query("");
     mounted.click(PILL_STATUS_ISSUES_SELECTOR.to_owned());
     mounted.wait_until("status issue scope", |mounted| {
-        mounted
-            .dashboard
-            .read_with(&*mounted.cx, |view, _| view.filter().scope == RecentScope::StatusIssues)
+        mounted.row_paths() == vec![VANISHED, EXTRA_MISSING]
     });
+    mounted.click(PILL_STATUS_ISSUES_SELECTOR.to_owned());
+    mounted.wait_until("scope cleared", |mounted| mounted.row_paths().len() == 3);
+    mounted.click(PILL_ATTENTION_SELECTOR.to_owned());
+    mounted.wait_until("attention scope", |mounted| mounted.row_paths().is_empty());
+    assert_eq!(mounted.empty_reason(), Some(EmptyReason::AttentionPartiallyClear));
+    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
 }

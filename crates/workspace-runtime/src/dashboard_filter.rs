@@ -16,20 +16,15 @@ pub enum RecentScope {
 pub struct RecentFilter {
     pub query: String,
     pub scope: RecentScope,
-    pub show_all: bool,
 }
 
 impl RecentFilter {
-    pub fn showing_all() -> Self {
-        Self { show_all: true, ..Self::default() }
-    }
-
     pub fn scoped(scope: RecentScope) -> Self {
         Self { scope, ..Self::default() }
     }
 
     fn lists_every_match(&self) -> bool {
-        self.show_all || self.scope != RecentScope::All || !self.query.is_empty()
+        self.scope != RecentScope::All || !self.query.is_empty()
     }
 }
 
@@ -49,8 +44,6 @@ pub enum EmptyReason {
 pub struct RecentSelection<'a> {
     pub rows: Vec<&'a DashboardRow>,
     pub total: usize,
-    pub scope_total: usize,
-    pub more_available: bool,
     pub empty: Option<EmptyReason>,
 }
 
@@ -60,6 +53,16 @@ pub fn display_name(row: &DashboardRow) -> &str {
         (Some(remote), _) => &remote.label,
         (None, Some(name)) => name,
         (None, None) => &row.entry.path,
+    }
+}
+
+pub fn display_path(row: &DashboardRow) -> String {
+    match &row.entry.remote {
+        Some(remote) => match remote.port {
+            Some(port) => format!("{}:{port}:{}", remote.host, remote.remote_path),
+            None => format!("{}:{}", remote.host, remote.remote_path),
+        },
+        None => row.entry.path.clone(),
     }
 }
 
@@ -74,7 +77,7 @@ fn in_scope(row: &DashboardRow, scope: RecentScope) -> bool {
 fn matches_query(row: &DashboardRow, needle: &str) -> bool {
     needle.is_empty()
         || display_name(row).to_lowercase().contains(needle)
-        || row.entry.path.to_lowercase().contains(needle)
+        || display_path(row).to_lowercase().contains(needle)
 }
 
 fn empty_reason(
@@ -84,7 +87,7 @@ fn empty_reason(
     none_visible: bool,
 ) -> Option<EmptyReason> {
     if snapshot.rows.is_empty() {
-        return Some(if snapshot.generation == 0 {
+        return Some(if snapshot.generation == 0 || snapshot.refreshing {
             EmptyReason::Loading
         } else {
             EmptyReason::NoRepositories
@@ -122,11 +125,5 @@ pub fn select_recents<'a>(
     let limit = if filter.lists_every_match() { matching.len() } else { RECENT_PREVIEW_LIMIT };
     let rows: Vec<&DashboardRow> = matching.iter().copied().take(limit).collect();
     let empty = empty_reason(snapshot, filter.scope, scoped.len(), rows.is_empty());
-    RecentSelection {
-        more_available: matching.len() > rows.len(),
-        total: snapshot.rows.len(),
-        scope_total: scoped.len(),
-        rows,
-        empty,
-    }
+    RecentSelection { total: snapshot.rows.len(), rows, empty }
 }

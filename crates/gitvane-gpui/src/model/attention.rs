@@ -4,12 +4,12 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::{AttentionActionKind, attention_action_kind};
 
 use crate::copy;
-use crate::model::rows::{RowTitle, title_of};
+use crate::model::rows::title_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttentionView {
     pub path: String,
-    pub title: RowTitle,
+    pub title: String,
     pub label: String,
     pub button: &'static str,
     pub kind: AttentionActionKind,

@@ -1,10 +1,12 @@
-use std::path::Path;
+use std::fmt::Display;
 
+use chrono::TimeZone;
 use workspace_runtime::dashboard::{
     DashboardRow, DashboardSnapshot, RepositoryReport, RepositorySummary, RowFailureSource,
     RowState, Tracking, UnavailableReason,
 };
 use workspace_runtime::dashboard_actions::{RecentActions, recent_actions};
+use workspace_runtime::dashboard_filter::display_name;
 
 use crate::copy;
 use crate::model::times;
@@ -48,39 +50,19 @@ pub enum RowBody {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RowTitle {
-    Remote(String),
-    Directory(String),
-    Unnamed(String),
-}
-
-impl RowTitle {
-    pub fn text(&self) -> &str {
-        match self {
-            Self::Remote(text) | Self::Directory(text) | Self::Unnamed(text) => text,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowView {
     pub path: String,
-    pub title: RowTitle,
+    pub title: String,
     pub status: StatusTone,
-    pub opened_at: String,
+    pub opened_at: Option<String>,
     pub body: RowBody,
     pub needs_attention: bool,
     pub actions: RecentActions,
     pub failure: Option<RowFailureSource>,
 }
 
-pub(crate) fn title_of(row: &DashboardRow) -> RowTitle {
-    match (&row.entry.remote, Path::new(&row.entry.path).file_name().and_then(|name| name.to_str()))
-    {
-        (Some(remote), _) => RowTitle::Remote(remote.label.clone()),
-        (None, Some(name)) => RowTitle::Directory(name.to_owned()),
-        (None, None) => RowTitle::Unnamed(row.entry.path.clone()),
-    }
+pub(crate) fn title_of(row: &DashboardRow) -> String {
+    display_name(row).to_owned()
 }
 
 fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
@@ -119,14 +101,17 @@ fn sync_label(summary: &RepositorySummary) -> String {
     }
 }
 
-fn ready_summary(report: &RepositoryReport) -> ReadySummary {
+fn ready_summary<Tz: TimeZone>(report: &RepositoryReport, zone: &Tz) -> ReadySummary
+where
+    Tz::Offset: Display,
+{
     let summary = &report.summary;
     ReadySummary {
         head: head_label(summary),
         dirty: (summary.changed > 0).then(|| copy::changed_files(summary.changed)),
         conflicts: (summary.conflicts > 0).then(|| copy::conflict_files(summary.conflicts)),
         sync: sync_label(summary),
-        checked_at: times::checked_label(report.checked_at),
+        checked_at: times::checked_label(report.checked_at, zone),
     }
 }
 
@@ -141,26 +126,36 @@ fn status_of(body: &RowBody) -> StatusTone {
     }
 }
 
-fn body_of(row: &DashboardRow) -> RowBody {
+fn body_of<Tz: TimeZone>(row: &DashboardRow, zone: &Tz) -> RowBody
+where
+    Tz::Offset: Display,
+{
     match &row.state {
         RowState::Loading { previous: None } => RowBody::Loading,
         RowState::Loading { previous: Some(report) } | RowState::Stale { report, .. } => {
-            RowBody::Stale(ready_summary(report))
+            RowBody::Stale(ready_summary(report, zone))
         }
-        RowState::Ready(report) => RowBody::Ready(ready_summary(report)),
+        RowState::Ready(report) => RowBody::Ready(ready_summary(report, zone)),
         RowState::Unavailable(reason) => RowBody::Unavailable(unavailable_copy(reason)),
         RowState::RemoteClosed => RowBody::RemoteClosed,
     }
 }
 
-pub(crate) fn row_view(row: &DashboardRow, snapshot: &DashboardSnapshot) -> RowView {
-    let body = body_of(row);
+pub(crate) fn row_view<Tz: TimeZone>(
+    row: &DashboardRow,
+    snapshot: &DashboardSnapshot,
+    zone: &Tz,
+) -> RowView
+where
+    Tz::Offset: Display,
+{
+    let body = body_of(row, zone);
     let status = status_of(&body);
     RowView {
         path: row.entry.path.clone(),
         title: title_of(row),
         status,
-        opened_at: times::opened_label(row.entry.opened_at),
+        opened_at: times::opened_label(row.entry.opened_at, zone),
         body,
         needs_attention: workspace_runtime::dashboard::attention_item(row).is_some(),
         actions: recent_actions(row),

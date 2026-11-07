@@ -24,6 +24,13 @@ fn ready_element(summary: &ReadySummary) -> Div {
         .child(muted_text(SharedString::from(copy::checked_at(&summary.checked_at))))
 }
 
+fn opened_line(opened_at: Option<&str>) -> String {
+    match opened_at {
+        Some(date) => copy::opened_at(date),
+        None => copy::OPENED_UNAVAILABLE.to_owned(),
+    }
+}
+
 fn status_color(tone: StatusTone) -> u32 {
     match tone {
         StatusTone::Clean => theme::SUCCESS,
@@ -125,14 +132,14 @@ pub fn repository_card(
                         .items_center()
                         .gap_2()
                         .child(status_dot(status_color(row.status)))
-                        .child(section_title(SharedString::from(row.title.text().to_owned()))),
+                        .child(section_title(SharedString::from(row.title.clone()))),
                 )
                 .children(
                     row.needs_attention.then(|| badge(copy::ATTENTION_BADGE, BadgeTone::Warning)),
                 ),
         )
         .child(muted_text(SharedString::from(row.path.clone())))
-        .child(muted_text(SharedString::from(copy::opened_at(&row.opened_at))))
+        .child(muted_text(SharedString::from(opened_line(row.opened_at.as_deref()))))
         .child(body_element(&row.body, &row.path))
         .child(actions)
 }

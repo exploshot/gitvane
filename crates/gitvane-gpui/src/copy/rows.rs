@@ -51,9 +51,7 @@ pub fn behind(count: u32) -> String {
     format!("{count} behind")
 }
 
-pub const SEARCH_PLACEHOLDER: &str = "Search recent repositories";
-pub const SHOW_ALL: &str = "All repositories";
-pub const SHOW_PREVIEW: &str = "Show fewer";
+pub const SEARCH_PLACEHOLDER: &str = "Filter repositories by name or path";
 pub const COLUMN_BRANCH: &str = "Branch";
 pub const COLUMN_CHANGES: &str = "Changes";
 pub const COLUMN_SYNC: &str = "Sync";
@@ -61,14 +59,17 @@ pub const PILL_STATUS_ISSUES: &str = "Status issues";
 pub const PILL_ATTENTION_ONLY: &str = "Needs attention";
 pub const EMPTY_NO_MATCHES: &str = "No repositories match your search.";
 pub const EMPTY_LOADING: &str = "Loading recent repositories…";
-pub const EMPTY_STATUS_CLEAR: &str = "No repositories have status issues.";
-pub const EMPTY_ATTENTION_CHECKING: &str = "Checking which repositories need attention…";
+pub const EMPTY_STATUS_CLEAR: &str = "No repositories to show.";
+pub const EMPTY_ATTENTION_CHECKING: &str = "Checking repositories…";
 pub const EMPTY_ATTENTION_CLEAR: &str = "No local changes or conflicts need attention.";
 pub const EMPTY_ATTENTION_PARTIAL: &str = "No changes or conflicts in the repositories we checked.";
-pub const EMPTY_ATTENTION_UNAVAILABLE: &str = "No repository could be checked for attention.";
+pub const EMPTY_ATTENTION_UNAVAILABLE: &str =
+    "Open a repository from the list to check its status.";
 pub const SEPARATOR: &str = " · ";
-pub const OPENED_FORMAT: &str = "%b %-d, %Y";
+pub const OPENED_FORMAT: &str = "%b %-d";
 pub const CHECKED_FORMAT: &str = "%-I:%M %p";
+
+pub const OPENED_UNAVAILABLE: &str = "Last opened date unavailable";
 
 pub fn opened_at(date: &str) -> String {
     format!("Last opened {date}")

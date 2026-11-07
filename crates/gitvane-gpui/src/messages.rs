@@ -34,25 +34,43 @@ impl ToastAction {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToastTone {
+    Failure,
+    Success,
+}
+
+#[derive(Clone)]
+struct Toast {
+    id: u64,
+    summary: SharedString,
+    tone: ToastTone,
+    action: Option<ToastAction>,
+}
+
 pub struct MessageCentre {
     entries: Vec<Message>,
-    toast: Option<u64>,
-    toast_action: Option<ToastAction>,
+    toast: Option<Toast>,
     next_id: u64,
 }
 
 impl MessageCentre {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), toast: None, toast_action: None, next_id: 0 }
+        Self { entries: Vec::new(), toast: None, next_id: 0 }
     }
 
     pub fn entries(&self) -> &[Message] {
         &self.entries
     }
 
-    pub fn toast(&self) -> Option<&Message> {
-        let id = self.toast?;
-        self.entries.iter().find(|message| message.id == id)
+    pub fn toast_summary(&self) -> Option<&SharedString> {
+        self.toast.as_ref().map(|toast| &toast.summary)
+    }
+
+    fn next_toast_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
     }
 
     pub fn push(
@@ -61,42 +79,45 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.next_toast_id();
+        let summary = summary.into();
         self.entries.push(Message {
             id,
-            summary: summary.into(),
+            summary: summary.clone(),
             detail: detail.map(SharedString::from),
         });
-        self.toast = Some(id);
-        self.toast_action = None;
+        self.toast = Some(Toast { id, summary, tone: ToastTone::Failure, action: None });
         cx.notify();
     }
 
-    pub fn push_with_action(
+    pub fn confirm_with_action(
         &mut self,
         summary: impl Into<SharedString>,
-        detail: Option<String>,
         action: ToastAction,
         cx: &mut Context<Self>,
     ) {
-        self.push(summary, detail, cx);
-        self.toast_action = Some(action);
-    }
-
-    pub fn toast_action_label(&self) -> Option<&'static str> {
-        self.toast_action.as_ref().map(|action| action.label)
+        let id = self.next_toast_id();
+        self.toast = Some(Toast {
+            id,
+            summary: summary.into(),
+            tone: ToastTone::Success,
+            action: Some(action),
+        });
+        cx.notify();
     }
 
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
         self.toast = None;
-        self.toast_action = None;
         cx.notify();
     }
 
-    fn toast_card(message: &Message, action: Option<ToastAction>, cx: &mut Context<Self>) -> Div {
-        let id = message.id;
-        let action = action.map(|action| {
+    fn toast_card(toast: Toast, cx: &mut Context<Self>) -> Div {
+        let id = toast.id;
+        let border = match toast.tone {
+            ToastTone::Failure => theme::DANGER,
+            ToastTone::Success => theme::BORDER,
+        };
+        let action = toast.action.map(|action| {
             let handler = action.handler.clone();
             div().debug_selector(|| TOAST_ACTION_SELECTOR.to_owned()).child(action_button(
                 TOAST_ACTION_ID,
@@ -118,9 +139,9 @@ impl MessageCentre {
             .p_3()
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::DANGER))
+            .border_color(rgb(border))
             .bg(rgb(theme::SURFACE_RAISED))
-            .child(div().child(message.summary.clone()))
+            .child(div().child(toast.summary))
             .child(div().flex().gap_2().children(action).child(action_button(
                 toast_dismiss_id(id),
                 copy::DISMISS,
@@ -153,15 +174,14 @@ impl Default for MessageCentre {
 
 impl Render for MessageCentre {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let toast = self.toast().cloned();
-        let action = self.toast_action.clone();
+        let toast = self.toast.clone();
         let list = self.entries.iter().rev().map(Self::entry_row).collect::<Vec<_>>();
         let empty = list.is_empty();
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .children(toast.map(|message| Self::toast_card(&message, action, cx)))
+            .children(toast.map(|toast| Self::toast_card(toast, cx)))
             .child(
                 div()
                     .id(MESSAGE_LIST_ID)

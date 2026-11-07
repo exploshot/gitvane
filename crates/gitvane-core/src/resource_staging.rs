@@ -13,6 +13,7 @@ pub enum ResourceStagingEvent {
     Progress(StagedFiles),
     Completed(ResourceBundleStatus),
     Failed { host: String, phase: RemoteConnectPhase },
+    Cancelled,
 }
 
 pub type ResourceStagingSink = Arc<dyn Fn(ResourceStagingEvent) + Send + Sync>;
@@ -57,6 +58,7 @@ impl ResourceStagingJob {
             let outcome = staging.await.map_err(Arc::new);
             sink(match &outcome {
                 Ok(status) => ResourceStagingEvent::Completed(*status),
+                Err(source) if source.is_cancelled() => ResourceStagingEvent::Cancelled,
                 Err(source) => {
                     ResourceStagingEvent::Failed { host: failed_host, phase: source.phase() }
                 }

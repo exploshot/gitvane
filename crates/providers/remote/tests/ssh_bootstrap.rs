@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    DaemonDeploymentConsent, DeploymentConsentToken, STAGING_UPLOAD_CONCURRENCY, SshStagingConfig,
-    StagedDaemon, VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
+    DaemonDeploymentConsent, DeploymentConsentToken, ResourceStagedObserver,
+    STAGING_UPLOAD_CONCURRENCY, SshStagingConfig, StagedDaemon, StagedFiles,
+    VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
     daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
     prepare_and_launch_with_resources, stage_daemon, stage_remote_resources,
     verify_daemon_artifact_bundle,
@@ -12,7 +13,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 #[path = "support/resources.rs"]
 mod resources;
@@ -898,6 +899,14 @@ async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete()
 }
 
 async fn stage_directly(fixture: &Fixture, resources: &Path) -> Result<(), RemoteConnectError> {
+    stage_observed(fixture, resources, None).await
+}
+
+async fn stage_observed(
+    fixture: &Fixture,
+    resources: &Path,
+    observer: Option<&ResourceStagedObserver>,
+) -> Result<(), RemoteConnectError> {
     let bundle = VerifiedResourceBundle::open(resources, resource_target()).unwrap();
     let consent = resource_token(fixture, &bundle);
     let capabilities = discover_ssh_host(&fixture.config, &consent).await.unwrap();
@@ -909,8 +918,15 @@ async fn stage_directly(fixture: &Fixture, resources: &Path) -> Result<(), Remot
         )
         .unwrap(),
     );
-    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent, None)
-        .await
+    stage_remote_resources(
+        fixture.config.clone(),
+        capabilities,
+        artifact,
+        bundle,
+        &consent,
+        observer,
+    )
+    .await
 }
 
 fn script_count(fixture: &Fixture, header: &str) -> usize {
@@ -983,4 +999,27 @@ async fn staging_uploads_stay_within_the_concurrency_limit() {
     assert_eq!(running, 0);
     assert!(peak > 1, "uploads never overlapped");
     assert!(peak <= STAGING_UPLOAD_CONCURRENCY, "peak {peak} exceeds the limit");
+}
+
+#[tokio::test]
+async fn staging_reports_monotonic_progress_ending_at_staged_equal_to_total() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let writer = Arc::clone(&recorded);
+    let observer: ResourceStagedObserver =
+        Arc::new(move |files| writer.lock().unwrap().push(files));
+    stage_observed(&fixture, &resources, Some(&observer)).await.unwrap();
+
+    let reported = recorded.lock().unwrap().clone();
+    let total = script_count(&fixture, PROBE_SCRIPT_HEADER);
+    assert_eq!(total, BUNDLE_FILE_COUNT);
+    let total = u32::try_from(total).unwrap();
+    let expected: Vec<StagedFiles> =
+        (0..=total).map(|staged| StagedFiles { staged, total }).collect();
+    assert_eq!(reported, expected);
+    assert!(reported.windows(2).all(|pair| pair[0].staged < pair[1].staged));
+    let last = reported.last().unwrap();
+    assert_eq!(last.staged, last.total);
 }

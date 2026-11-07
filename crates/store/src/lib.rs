@@ -4,11 +4,15 @@ mod agent_environment_cache;
 mod agent_stats_cache;
 pub mod guest_layer_cache;
 #[cfg(unix)]
+mod owned_remote_data;
+#[cfg(unix)]
 pub use agent_environment_cache::{
     AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES, AgentEnvironmentCache, AgentEnvironmentCacheStatus,
     SelectedAgentEnvironmentSnapshot,
 };
 pub use agent_stats_cache::{get_agent_run_stats_cache, put_agent_run_stats_cache};
+#[cfg(unix)]
+pub use owned_remote_data::{OWNED_REMOTE_DATA_DIRECTORY, OwnedRemoteData};
 mod commit_index;
 #[cfg(feature = "test-support")]
 pub use commit_index::corrupt_commit_index_status_for_test;

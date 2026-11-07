@@ -3416,6 +3416,8 @@ impl SqlStore {
 
     pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {
         self.with_unlocked_writer_state(move |state| {
+            // see NGG-2262
+            state.witness.verify(&state.path)?;
             checkpoint(state.connection()?)?;
             backup_to(&state.path, &destination)
         })

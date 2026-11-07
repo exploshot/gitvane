@@ -255,6 +255,8 @@ pub enum Error {
     ModelProviderLoginFailed,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
+    #[error("owned remote data is held by a live daemon")]
+    OwnedRemoteDataBusy,
     #[error("preview draft changed since it was read")]
     PreviewDraftStale,
     #[error("preview proposal changed since it was reviewed")]

@@ -49,6 +49,9 @@ mod mcp_approvals;
 mod migration_seam;
 #[path = "../no_raw_sql.rs"]
 mod no_raw_sql;
+#[cfg(unix)]
+#[path = "../owned_remote_data.rs"]
+mod owned_remote_data;
 #[path = "../ownership_gaps_cache.rs"]
 mod ownership_gaps_cache;
 #[path = "../pinned_range_allocation.rs"]

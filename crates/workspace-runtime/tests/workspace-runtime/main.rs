@@ -42,6 +42,8 @@ mod clone_operation_poison;
 mod conflict_agent;
 #[path = "../credential_settlement.rs"]
 mod credential_settlement;
+#[path = "../dashboard.rs"]
+mod dashboard;
 #[path = "../database_compatibility.rs"]
 mod database_compatibility;
 #[path = "../dependency_boundary.rs"]

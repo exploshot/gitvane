@@ -8,6 +8,8 @@ allow = [
   "ISC",
   "Zlib",
   "Unicode-3.0",
+  "0BSD",
+  "MIT-0",
 ]
 unused-allowed-license = "allow"
 
@@ -61,3 +63,36 @@ wildcards = "allow"
 
 [[bans.deny]]
 name = "mergiraf"
+
+[[bans.deny]]
+name = "git2"
+wrappers = [
+  "ngg",
+  "git-engine",
+  "gitvane-core",
+  "review-analysis",
+  "store",
+  "workspace-runtime",
+  "agents",
+  "providers",
+  "daemon-binding",
+  "gitvane-daemon",
+  "gitvane-cli",
+]
+
+[[bans.deny]]
+name = "git-engine"
+wrappers = [
+  "ngg",
+  "gitvane-core",
+  "review-analysis",
+  "store",
+  "workspace-runtime",
+  "agents",
+  "agent-mcp",
+  "providers",
+  "providers-remote",
+  "daemon-binding",
+  "gitvane-daemon",
+  "gitvane-cli",
+]

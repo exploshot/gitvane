@@ -49,14 +49,6 @@ registry_sha256 = "8c0bea8ffa563d3a1ada533e148bb55be7fb873c178979e889a3d1204f8e1
 local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders (NGG-2274)"
 
 [[crate]]
-name = "gpui-pre-bench-metrics"
-version = "0.3.11"
-repository = "https://github.com/zed-industries/zed"
-rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
-licence = "Apache-2.0"
-registry_sha256 = "a2380f9a4c76fbbf035fe0b83e7054216e0dbacb18e2a95bb26c27bda22376e3"
-
-[[crate]]
 name = "gpui-pre-collections"
 version = "0.3.11"
 repository = "https://github.com/zed-industries/zed"
@@ -79,14 +71,6 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "a00ff0e68341f52c5903182d7e2e2d7dc247d87b0d9947ce3564e453720347a0"
-
-[[crate]]
-name = "gpui-pre-http-client-tls"
-version = "0.3.11"
-repository = "https://github.com/zed-industries/zed"
-rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
-licence = "Apache-2.0"
-registry_sha256 = "5c9dcc12b5ad064550dd84c3f514aa27ff328d9f8542646107a8756679a72765"
 
 [[crate]]
 name = "gpui-pre-linux"
@@ -127,14 +111,6 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "097375d98fecafd6e00ec13c7711709cc6d827ccad385694ce9e2c2f570c02a5"
-
-[[crate]]
-name = "gpui-pre-reqwest-client"
-version = "0.3.11"
-repository = "https://github.com/zed-industries/zed"
-rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
-licence = "Apache-2.0"
-registry_sha256 = "a426a7c0a9a594f9bb8891ebf47d85c2df0fd618e3bcb661d9218bc1e15d36fe"
 
 [[crate]]
 name = "gpui-pre-scheduler"

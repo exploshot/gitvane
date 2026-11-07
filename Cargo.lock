@@ -12732,15 +12732,3 @@ dependencies = [
  "syn 3.0.6",
  "winnow 1.0.4",
 ]
-
-[[patch.unused]]
-name = "gpui-pre-bench-metrics"
-version = "0.3.11"
-
-[[patch.unused]]
-name = "gpui-pre-http-client-tls"
-version = "0.3.11"
-
-[[patch.unused]]
-name = "gpui-pre-reqwest-client"
-version = "0.3.11"

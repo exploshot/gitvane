@@ -147,17 +147,14 @@ gpui-component-macros = { path = "vendor/gpui-component-macros" }
 gpui-kit-assets = { path = "vendor/gpui-kit-assets" }
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
-gpui-pre-bench-metrics = { path = "vendor/gpui-pre-bench-metrics" }
 gpui-pre-collections = { path = "vendor/gpui-pre-collections" }
 gpui-pre-derive-refineable = { path = "vendor/gpui-pre-derive-refineable" }
 gpui-pre-http-client = { path = "vendor/gpui-pre-http-client" }
-gpui-pre-http-client-tls = { path = "vendor/gpui-pre-http-client-tls" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 gpui-pre-macros = { path = "vendor/gpui-pre-macros" }
 gpui-pre-platform = { path = "vendor/gpui-pre-platform" }
 gpui-pre-refineable = { path = "vendor/gpui-pre-refineable" }
-gpui-pre-reqwest-client = { path = "vendor/gpui-pre-reqwest-client" }
 gpui-pre-scheduler = { path = "vendor/gpui-pre-scheduler" }
 gpui-pre-shared-string = { path = "vendor/gpui-pre-shared-string" }
 gpui-pre-sum-tree = { path = "vendor/gpui-pre-sum-tree" }

@@ -149,6 +149,11 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
+function onTriggerBlur(event: FocusEvent): void {
+  if (event.relatedTarget instanceof Node && triggerElement.value?.contains(event.relatedTarget)) return
+  close()
+}
+
 function onPopoverClose(): void {
   close()
 }
@@ -164,7 +169,7 @@ function focusTrigger(): void {
     :aria-controls="isOpen ? listboxId : undefined" :aria-activedescendant="activeOptionId" :aria-label="label" :aria-describedby="hintId"
     :aria-disabled="disabled ? 'true' : undefined" :aria-required="required ? 'true' : undefined"
     :class="{ 'gc-select-compact': size === 'compact', 'gc-select-settings': variant === 'settings', 'gc-select-surface': surface, 'gc-select-sunken': surface === 'sunken', 'gc-select-disabled': disabled }"
-    v-bind="triggerAttrs()" @click="onTriggerClick" @keydown="onKeydown" @blur="close"
+    v-bind="triggerAttrs()" @click="onTriggerClick" @keydown="onKeydown" @blur="onTriggerBlur"
   >
     <span class="gc-select-value">{{ selectedLabel() }}</span>
     <GcIcon name="chevronDown" size="tiny" class="gc-select-chevron" />

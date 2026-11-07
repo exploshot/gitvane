@@ -1,8 +1,10 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcModal from '@/components/atoms/GcModal.vue'
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcSelect from '@/components/molecules/GcSelect.vue'
@@ -369,5 +371,58 @@ describe('GcListbox scrolling', () => {
     await nextTick()
     expect(selectOptions()).toHaveLength(2)
     expect(slot.mock.calls.length).toBeLessThanOrEqual(2)
+  })
+})
+
+const LABELLED_PICK = 'cedar'
+
+function labelledSelect(chosen: string[]) {
+  return h(GcSelect, { modelValue: 'alpha', label: 'Pick', options, 'onUpdate:modelValue': (value: string) => { chosen.push(value) } })
+}
+
+async function clickThroughLabel(wrapper: VueWrapper): Promise<HTMLElement> {
+  const trigger = wrapper.get('[role="combobox"]').element as HTMLElement
+  trigger.focus()
+  trigger.click()
+  wrapper.get('select').element.focus()
+  await flushPromises()
+  return trigger
+}
+
+describe('GcSelect inside a label', () => {
+  it('stays open when label activation focuses the native select', async () => {
+    const chosen: string[] = []
+    const wrapper = mount(defineComponent({ render: () => h('label', [h('span', 'Pick'), labelledSelect(chosen)]) }), { attachTo: document.body })
+    const trigger = await clickThroughLabel(wrapper)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(trigger)
+    optionWithValue(LABELLED_PICK).click()
+    await nextTick()
+    expect(chosen).toEqual([LABELLED_PICK])
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('opens and chooses inside a form field within an open modal', async () => {
+    const chosen: string[] = []
+    const Host = defineComponent({
+      render: () => h(GcModal, { open: true, title: 'Dialog' }, { default: () => h(GcFormField, { label: 'Tool' }, { default: () => labelledSelect(chosen) }) }),
+    })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await nextTick()
+    const trigger = await clickThroughLabel(wrapper)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(selectOptions()).toHaveLength(options.length)
+    optionWithValue(LABELLED_PICK).click()
+    await nextTick()
+    expect(chosen).toEqual([LABELLED_PICK])
+  })
+
+  it('still closes when focus leaves the component', async () => {
+    const wrapper = mount(defineComponent({ render: () => h('div', [h('label', [labelledSelect([])]), h('button', { type: 'button' }, 'Elsewhere')]) }), { attachTo: document.body })
+    const trigger = await clickThroughLabel(wrapper)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    wrapper.get('button').element.focus()
+    await nextTick()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })
 })

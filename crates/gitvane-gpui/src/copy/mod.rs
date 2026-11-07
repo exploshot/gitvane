@@ -1,9 +1,13 @@
 mod attention;
+mod consent;
 mod messages;
+mod pull_requests;
 mod rows;
 
 pub use attention::*;
+pub use consent::*;
 pub use messages::*;
+pub use pull_requests::*;
 pub use rows::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";

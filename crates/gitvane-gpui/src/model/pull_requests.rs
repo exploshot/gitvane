@@ -1,0 +1,185 @@
+use gitvane_core::dashboard_pull_requests::{
+    DashboardPullRequestAccount, DashboardPullRequestFilter, DashboardPullRequestGroup,
+    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests,
+};
+use shared_types::pull_request_inbox::PrInboxBucket;
+use shared_types::pull_request_ipc::PrReviewDecision;
+
+use crate::atoms::BadgeTone;
+use crate::copy;
+
+const SECONDS_PER_MINUTE: i64 = 60;
+const SECONDS_PER_HOUR: i64 = 3_600;
+const SECONDS_PER_DAY: i64 = 86_400;
+
+pub fn updated_ago(now_seconds: i64, updated_seconds: i64) -> String {
+    let elapsed = now_seconds.saturating_sub(updated_seconds).max(0);
+    if elapsed < SECONDS_PER_MINUTE {
+        copy::AGO_NOW.to_owned()
+    } else if elapsed < SECONDS_PER_HOUR {
+        format!("{}{}", elapsed / SECONDS_PER_MINUTE, copy::AGO_MINUTES)
+    } else if elapsed < SECONDS_PER_DAY {
+        format!("{}{}", elapsed / SECONDS_PER_HOUR, copy::AGO_HOURS)
+    } else {
+        format!("{}{}", elapsed / SECONDS_PER_DAY, copy::AGO_DAYS)
+    }
+}
+
+pub fn notice_text(notice: DashboardPullRequestNotice) -> &'static str {
+    match notice {
+        DashboardPullRequestNotice::Reconnect => copy::PR_NOTICE_RECONNECT,
+        DashboardPullRequestNotice::NeverSynced => copy::PR_NOTICE_NEVER_SYNCED,
+        DashboardPullRequestNotice::Incomplete => copy::PR_NOTICE_INCOMPLETE,
+        DashboardPullRequestNotice::Truncated => copy::PR_NOTICE_TRUNCATED,
+        DashboardPullRequestNotice::TeamUnavailable => copy::PR_NOTICE_TEAM_UNAVAILABLE,
+    }
+}
+
+pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
+    match filter {
+        DashboardPullRequestFilter::All => copy::PR_FILTER_ALL,
+        DashboardPullRequestFilter::ReviewRequested => copy::PR_FILTER_REVIEW,
+        DashboardPullRequestFilter::Authored => copy::PR_FILTER_AUTHORED,
+    }
+}
+
+fn bucket_heading(bucket: PrInboxBucket) -> &'static str {
+    match bucket {
+        PrInboxBucket::ReviewRequested => copy::PR_GROUP_REVIEW,
+        PrInboxBucket::Authored => copy::PR_GROUP_AUTHORED,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PillView {
+    pub label: String,
+    pub tone: BadgeTone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestRowView {
+    pub key: String,
+    pub title: String,
+    pub repository: String,
+    pub number: u64,
+    pub pills: Vec<PillView>,
+    pub account: Option<String>,
+    pub account_unavailable: bool,
+    pub updated: Option<String>,
+    pub web_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestGroupView {
+    pub bucket: PrInboxBucket,
+    pub heading: &'static str,
+    pub rows: Vec<PullRequestRowView>,
+    pub notice: Option<&'static str>,
+    pub account_notices: Vec<String>,
+    pub shows_empty_line: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCardView {
+    pub filter: DashboardPullRequestFilter,
+    pub groups: Vec<PullRequestGroupView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestCardState {
+    Loading,
+    Hidden,
+    Unavailable,
+    Ready(PullRequestCardView),
+}
+
+fn decision_pill(decision: PrReviewDecision) -> PillView {
+    let (label, tone) = match decision {
+        PrReviewDecision::Approved => (copy::PR_APPROVED, BadgeTone::Neutral),
+        PrReviewDecision::ChangesRequested => (copy::PR_CHANGES_REQUESTED, BadgeTone::Danger),
+        PrReviewDecision::ReviewRequired => (copy::PR_REVIEW_REQUIRED, BadgeTone::Warning),
+    };
+    PillView { label: label.to_owned(), tone }
+}
+
+fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
+    let inbox = &row.inbox_row;
+    let draft = inbox
+        .is_draft
+        .then(|| PillView { label: copy::PR_DRAFT.to_owned(), tone: BadgeTone::Neutral });
+    let decision = inbox.pull_request.review_decision.map(decision_pill);
+    let ci = inbox.ci_status.clone().map(|label| PillView { label, tone: BadgeTone::Neutral });
+    [draft, decision, ci].into_iter().flatten().collect()
+}
+
+fn row_view(
+    row: &DashboardPullRequestRow,
+    shows_account_login: bool,
+    now_seconds: i64,
+) -> PullRequestRowView {
+    let (account, account_unavailable, web_url) = match &row.account {
+        DashboardPullRequestAccount::Connected { login, web_url } => {
+            (shows_account_login.then(|| login.clone()), false, Some(web_url.clone()))
+        }
+        DashboardPullRequestAccount::Unavailable => {
+            (Some(copy::PR_ACCOUNT_UNAVAILABLE.to_owned()), true, None)
+        }
+    };
+    let inbox = &row.inbox_row;
+    PullRequestRowView {
+        key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
+        title: inbox.pull_request.title.clone(),
+        repository: inbox.repository_full_path.clone(),
+        number: row.number,
+        pills: pills(row),
+        account,
+        account_unavailable,
+        updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
+        web_url,
+    }
+}
+
+fn group_view(
+    group: &DashboardPullRequestGroup,
+    shows_account_login: bool,
+    now_seconds: i64,
+) -> PullRequestGroupView {
+    PullRequestGroupView {
+        bucket: group.bucket,
+        heading: bucket_heading(group.bucket),
+        rows: group
+            .rows
+            .iter()
+            .map(|row| row_view(row, shows_account_login, now_seconds))
+            .collect(),
+        notice: group.notice.map(notice_text),
+        account_notices: group
+            .account_notices
+            .iter()
+            .map(|account| match &account.login {
+                Some(login) => format!("{login}: {}", notice_text(account.notice)),
+                None => notice_text(account.notice).to_owned(),
+            })
+            .collect(),
+        shows_empty_line: group.shows_empty_line(),
+    }
+}
+
+impl PullRequestCardState {
+    pub fn from_pull_requests(
+        pull_requests: &DashboardPullRequests,
+        filter: DashboardPullRequestFilter,
+        now_seconds: i64,
+    ) -> Self {
+        if !pull_requests.accounts_exist {
+            return Self::Hidden;
+        }
+        Self::Ready(PullRequestCardView {
+            filter,
+            groups: pull_requests
+                .groups_for(filter)
+                .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
+                .collect(),
+        })
+    }
+}

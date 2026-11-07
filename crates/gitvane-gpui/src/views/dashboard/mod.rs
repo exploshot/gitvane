@@ -1,9 +1,12 @@
 mod attention;
+mod consent;
 mod header;
+mod pull_request_panel;
 mod recents;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
@@ -20,8 +23,12 @@ use crate::element_ids::DASHBOARD_ROOT_ID;
 use crate::instrumentation::FirstFrameProbe;
 use crate::messages::MessageCentre;
 use crate::model::DashboardModel;
+use crate::remote::RemoteRuntime;
 use crate::runtime::DashboardRuntime;
 use crate::theme;
+
+pub use consent::{ConsentDialog, ConsentOutcome};
+pub use pull_request_panel::PullRequestPanel;
 
 pub struct DashboardView {
     runtime: DashboardRuntime,
@@ -31,6 +38,9 @@ pub struct DashboardView {
     reopening: HashSet<String>,
     reported_failure: Option<String>,
     last_removed: Option<RecentRepositoryEntry>,
+    pull_requests: Option<Entity<PullRequestPanel>>,
+    remote: Option<Arc<RemoteRuntime>>,
+    consent: Option<Entity<ConsentDialog>>,
 }
 
 impl DashboardView {
@@ -61,7 +71,24 @@ impl DashboardView {
             reopening: HashSet::new(),
             reported_failure: None,
             last_removed: None,
+            pull_requests: None,
+            remote: None,
+            consent: None,
         }
+    }
+
+    pub fn with_pull_requests(mut self, panel: Entity<PullRequestPanel>) -> Self {
+        self.pull_requests = Some(panel);
+        self
+    }
+
+    pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
+        self.remote = Some(remote);
+        self
+    }
+
+    pub fn consent_dialog(&self) -> Option<&Entity<ConsentDialog>> {
+        self.consent.as_ref()
     }
 
     pub fn model(&self) -> &DashboardModel {
@@ -146,17 +173,57 @@ impl DashboardView {
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = reopening.await;
-            if let Some(notice) = finish_reopen(&runtime, outcome) {
+            let consent_requested = matches!(&outcome, Ok(ReopenOutcome::ConsentRequired(_)));
+            let consent_opened = consent_requested
+                && match this.upgrade() {
+                    Some(view) => view.update(cx, |view, cx| view.open_consent(path.clone(), cx)),
+                    None => false,
+                };
+            if !consent_opened && let Some(notice) = finish_reopen(&runtime, outcome) {
                 deliver(&messages, notice, cx);
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.reopening.remove(&path);
+                    view.report_cleanup_failures(cx);
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    fn open_consent(&mut self, path: String, cx: &mut Context<Self>) -> bool {
+        let Some(remote) = self.remote.clone() else {
+            return false;
+        };
+        let messages = self.messages.clone();
+        let dialog = cx.new(|cx| ConsentDialog::new(remote, messages, path, cx));
+        cx.subscribe(&dialog, |this, _, outcome: &ConsentOutcome, cx| {
+            this.consent = None;
+            if let ConsentOutcome::Approved(path) = outcome {
+                this.reopen_remote(path.clone(), cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.consent = Some(dialog);
+        cx.notify();
+        true
+    }
+
+    fn report_cleanup_failures(&self, cx: &mut Context<Self>) {
+        let Some(remote) = &self.remote else {
+            return;
+        };
+        match remote.take_cleanup_failures() {
+            Ok(failures) => {
+                for failure in failures {
+                    self.report(copy::CONSENT_CLEANUP_FAILED, Some(failure), cx);
+                }
+            }
+            Err(error) => self.report(copy::RUNTIME_STOPPED, Some(error.to_string()), cx),
+        }
     }
 
     pub fn remove_recent(&mut self, path: String, cx: &mut Context<Self>) {
@@ -320,7 +387,9 @@ impl Render for DashboardView {
             .size_full()
             .overflow_y_scroll()
             .child(self.render_header(cx))
+            .children(self.consent.clone())
             .child(self.render_attention(cx))
+            .children(self.pull_requests.clone())
             .child(self.render_recents(cx))
     }
 }

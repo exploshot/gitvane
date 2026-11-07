@@ -1,0 +1,14 @@
+pub const CONSENT_TITLE: &str = "Deploy GitVane to the remote host?";
+pub const CONSENT_PREPARING: &str = "Preparing the deployment preview…";
+pub const CONSENT_APPROVE: &str = "Approve";
+pub const CONSENT_DECLINE: &str = "Decline";
+pub const CONSENT_HOST: &str = "Host";
+pub const CONSENT_USER: &str = "User";
+pub const CONSENT_PORT: &str = "Port";
+pub const CONSENT_ARTIFACT: &str = "Daemon";
+pub const CONSENT_RESOURCES: &str = "Resource files";
+pub const CONSENT_STAGING: &str = "Staging path";
+pub const CONSENT_PREPARE_FAILED: &str = "Could not prepare the deployment preview";
+pub const CONSENT_APPROVE_FAILED: &str = "Could not record the deployment approval";
+pub const CONSENT_DECLINE_FAILED: &str = "Could not decline the deployment";
+pub const CONSENT_CLEANUP_FAILED: &str = "A remote session did not shut down cleanly";

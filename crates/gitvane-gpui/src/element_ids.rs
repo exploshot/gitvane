@@ -1,3 +1,4 @@
+use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
 use workspace_runtime::dashboard_actions::RecentAction;
 
@@ -66,4 +67,37 @@ pub fn message_entry_selector(id: u64) -> String {
 
 pub fn toast_dismiss_id(id: u64) -> SharedString {
     SharedString::from(format!("{TOAST_DISMISS_PREFIX}{id}"))
+}
+
+pub const PR_CARD_SELECTOR: &str = "pull-request-card";
+pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
+pub const PR_SYNC_ACTION_SELECTOR: &str = "pull-request-sync";
+pub const CONSENT_DIALOG_SELECTOR: &str = "consent-dialog";
+pub const CONSENT_APPROVE_ID: &str = "consent-approve";
+pub const CONSENT_APPROVE_SELECTOR: &str = "consent-approve";
+pub const CONSENT_DECLINE_ID: &str = "consent-decline";
+pub const CONSENT_DECLINE_SELECTOR: &str = "consent-decline";
+
+const PR_FILTER_PREFIX: &str = "pull-request-filter-";
+const PR_ROW_PREFIX: &str = "pull-request-row-";
+
+pub fn pull_request_filter_selector(filter: DashboardPullRequestFilter) -> String {
+    let name = match filter {
+        DashboardPullRequestFilter::All => "all",
+        DashboardPullRequestFilter::ReviewRequested => "review",
+        DashboardPullRequestFilter::Authored => "authored",
+    };
+    format!("{PR_FILTER_PREFIX}{name}")
+}
+
+pub fn pull_request_filter_id(filter: DashboardPullRequestFilter) -> SharedString {
+    SharedString::from(pull_request_filter_selector(filter))
+}
+
+pub fn pull_request_row_selector(key: &str) -> String {
+    format!("{PR_ROW_PREFIX}{key}")
+}
+
+pub fn pull_request_row_id(key: &str) -> SharedString {
+    SharedString::from(pull_request_row_selector(key))
 }

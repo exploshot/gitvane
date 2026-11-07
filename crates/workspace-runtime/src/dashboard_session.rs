@@ -8,7 +8,7 @@ use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryP
 use crate::blocking::run_blocking;
 use crate::dashboard::{DashboardFuture, DashboardPolicy, DashboardService};
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
-use crate::dashboard_source::RuntimeDashboardSource;
+use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
 use crate::jobs::GitScheduler;
 use crate::operational_repository::{
     GrantRollback, GrantRollbackOutcome, open_repository_tracked,
@@ -75,6 +75,20 @@ impl DashboardSession {
         profile: RecentRepositoryProfile,
         reopener: Arc<dyn RemoteReopener>,
     ) -> Result<Self> {
+        Self::open_with_sessions(
+            store,
+            profile,
+            reopener,
+            Arc::new(|| Ok(RemoteSessions::process_without_sessions())),
+        )
+    }
+
+    pub fn open_with_sessions(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+        sessions: RemoteSessionsProvider,
+    ) -> Result<Self> {
         let scope = Arc::new(RepositoryScope::default());
         seed_scope(&store, &scope)?;
         let source = RuntimeDashboardSource {
@@ -85,7 +99,7 @@ impl DashboardSession {
             environment: GitEnvironmentPolicy::ScrubInherited,
             profile,
             grantee: store::DurableGrantee::Gui,
-            sessions: Arc::new(|| Ok(RemoteSessions::process_without_sessions())),
+            sessions,
         };
         let service = DashboardService::new(Arc::new(source), DashboardPolicy::STANDARD);
         let reopen = Arc::new(RemoteReopen::new(reopener, DashboardPolicy::STANDARD.retry));

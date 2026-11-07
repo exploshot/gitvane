@@ -1,0 +1,90 @@
+use gpui::prelude::*;
+use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
+use shared_types::remote_consent::RemoteDeploymentConsentRequest;
+
+use crate::atoms::{action_button, muted_text, section_title};
+use crate::copy;
+use crate::element_ids::{
+    CONSENT_APPROVE_ID, CONSENT_APPROVE_SELECTOR, CONSENT_DECLINE_ID, CONSENT_DECLINE_SELECTOR,
+    CONSENT_DIALOG_SELECTOR,
+};
+use crate::theme;
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+fn detail(label: &str, value: String) -> Div {
+    div()
+        .flex()
+        .gap_2()
+        .child(muted_text(SharedString::from(format!("{label}:"))))
+        .child(div().text_sm().child(SharedString::from(value)))
+}
+
+fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(detail(copy::CONSENT_HOST, request.host().to_owned()))
+        .children(request.user().map(|user| detail(copy::CONSENT_USER, user.to_owned())))
+        .child(detail(copy::CONSENT_PORT, request.port().to_string()))
+        .children(request.artifacts().iter().map(|artifact| {
+            detail(
+                copy::CONSENT_ARTIFACT,
+                format!(
+                    "{} {} {}",
+                    artifact.target.as_str(),
+                    artifact.binary_version,
+                    artifact.sha256
+                ),
+            )
+        }))
+        .child(detail(copy::CONSENT_RESOURCES, request.resources().len().to_string()))
+        .child(detail(copy::CONSENT_STAGING, request.remote_staging_path().to_owned()))
+}
+
+pub fn consent_dialog(
+    request: Option<&RemoteDeploymentConsentRequest>,
+    deciding: bool,
+    on_approve: ClickHandler,
+    on_decline: ClickHandler,
+) -> Div {
+    let body = match request {
+        Some(request) => request_details(request),
+        None => div().child(muted_text(copy::CONSENT_PREPARING)),
+    };
+    let decidable = request.is_some() && !deciding;
+    div()
+        .debug_selector(|| CONSENT_DIALOG_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(theme::WARNING))
+        .bg(rgb(theme::SURFACE_RAISED))
+        .child(section_title(copy::CONSENT_TITLE))
+        .child(body)
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(div().debug_selector(|| CONSENT_APPROVE_SELECTOR.to_owned()).child(
+                    action_button(
+                        CONSENT_APPROVE_ID,
+                        copy::CONSENT_APPROVE,
+                        decidable,
+                        move |event, window, cx| on_approve(event, window, cx),
+                    ),
+                ))
+                .child(div().debug_selector(|| CONSENT_DECLINE_SELECTOR.to_owned()).child(
+                    action_button(
+                        CONSENT_DECLINE_ID,
+                        copy::CONSENT_DECLINE,
+                        decidable,
+                        move |event, window, cx| on_decline(event, window, cx),
+                    ),
+                )),
+        )
+}

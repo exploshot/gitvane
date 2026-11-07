@@ -13,8 +13,8 @@ use tokio::sync::{Notify, Semaphore};
 use workspace_runtime::dashboard::{
     AccessFailure, AttentionAction, AttentionKind, BranchState, DashboardFuture, DashboardPolicy,
     DashboardRow, DashboardService, DashboardSnapshot, DashboardSource, RefreshRequest,
-    RepositoryReport, RetryPolicy, RowPhase, RowState, StaleCause, Tracking, UnavailableReason,
-    attention_groups, is_transient, summarize,
+    RepositoryReport, RetryPolicy, RowFailureSource, RowPhase, RowState, StaleCause, Tracking,
+    UnavailableReason, attention_groups, is_transient, summarize,
 };
 use workspace_runtime::dashboard_reopen::{
     ConnectFuture, ConsentRequirement, RemoteReopen, RemoteReopener, ReopenOutcome,
@@ -813,4 +813,39 @@ async fn an_aborted_reopen_releases_its_claim() {
     first.abort();
     assert!(first.await.unwrap_err().is_cancelled());
     assert!(!service.is_reopening(REMOTE).unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn row_failure_is_set_on_report_and_cleared_once() {
+    let fake = Fake::new(vec![entry(ALPHA), entry(BETA)]);
+    let (service, _snapshot) = activated(&fake).await;
+    let error = Error::RepositoryNotFound { path: PathBuf::from(ALPHA) };
+    service.report_row_failure(ALPHA, RowFailureSource::Attention, &error);
+    let snapshot = service.snapshot();
+    let failure = snapshot.row_failure(ALPHA).expect("row failure");
+    assert_eq!(failure.source, RowFailureSource::Attention);
+    assert_eq!(failure.failure.code, error.code());
+    assert!(snapshot.row_failure(BETA).is_none());
+    assert!(service.clear_row_failure(ALPHA));
+    assert!(service.snapshot().row_failure(ALPHA).is_none());
+    assert!(!service.clear_row_failure(ALPHA));
+}
+
+#[tokio::test(start_paused = true)]
+async fn row_failures_survive_refresh_only_for_listed_rows() {
+    let fake = Fake::new(vec![entry(ALPHA), entry(BETA)]);
+    let (service, _snapshot) = activated(&fake).await;
+    for path in [ALPHA, BETA] {
+        let error = Error::RepositoryNotFound { path: PathBuf::from(path) };
+        service.report_row_failure(path, RowFailureSource::Open, &error);
+    }
+    fake.edit(|script| script.recent.retain(|recent| recent.path == ALPHA));
+    service.refresh().await;
+    let snapshot = settled(&service).await;
+    assert_eq!(snapshot.rows.len(), 1);
+    assert_eq!(
+        snapshot.row_failure(ALPHA).map(|failure| failure.source),
+        Some(RowFailureSource::Open)
+    );
+    assert!(snapshot.row_failure(BETA).is_none());
 }

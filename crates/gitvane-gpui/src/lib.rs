@@ -1,5 +1,6 @@
 pub mod atoms;
 pub mod copy;
+pub mod element_ids;
 pub mod instrumentation;
 pub mod messages;
 pub mod model;

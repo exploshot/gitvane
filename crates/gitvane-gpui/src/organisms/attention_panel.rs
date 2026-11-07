@@ -3,16 +3,15 @@ use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
 
 use crate::atoms::{muted_text, section_title};
 use crate::copy;
-use crate::model::{AttentionGroupView, AttentionState};
+use crate::element_ids::ATTENTION_PANEL_SELECTOR;
+use crate::model::{AttentionGroupView, AttentionState, AttentionView};
 use crate::molecules::attention_row;
 use crate::theme;
-
-pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
 
 pub fn attention_panel(
     state: AttentionState,
     groups: &[AttentionGroupView],
-    on_item: impl Fn(&str) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    on_item: impl Fn(&AttentionView) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 ) -> Div {
     let body = match state {
         AttentionState::Empty => div().child(muted_text(copy::ATTENTION_EMPTY)),
@@ -25,7 +24,7 @@ pub fn attention_panel(
                     .flex_col()
                     .child(section_title(SharedString::from(group.heading)))
                     .children(group.items.iter().map(|item| {
-                        let handler = on_item(&item.path);
+                        let handler = on_item(item);
                         attention_row(item, move |event, window, cx| handler(event, window, cx))
                     }))
             }))

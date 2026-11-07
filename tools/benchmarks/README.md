@@ -255,3 +255,30 @@ classifications that were never captured. Available maximum timings were
 derived from the recorded cycles. Artifact sizes were matched by digest
 against staged files, and teardown percentiles were derived from the recorded
 cycles. These legacy records are incomplete acceptance evidence.
+
+## GPUI dashboard cold start (NGG-2276)
+
+`tools/benchmarks/gpui_cold_start.sh <binary> <data-dir> <runs> <csv>` launches the
+`gitvane-gpui` release binary with `GITVANE_DATA_DIR=<data-dir>`. For each run it waits
+for `gitvane::startup` `first_dashboard_frame_with_rows` in `<data-dir>/gitvane.log`,
+records `elapsed_ms` and the wall time from spawn, then kills the process.
+
+The event fires once every local recent has left Loading. Its clock starts in `main()`,
+so `elapsed_ms` excludes exec and dyld time, while `wall_ms` includes them plus up to
+20 ms of polling. The fixture must hold `release`-profile recents: with none, the event
+never fires.
+
+Result, 2026-11-07:
+
+- Binary: CI Dagger cross-build (NGG-2279) of `5e67e8efa`, aarch64-apple-darwin, release profile with `runtime-shaders`.
+- Host: Apple M1 Max, 32 GiB.
+- Fixture: a copy of a real state store holding 5 local `release` recents, the largest a 12,431-commit checkout of this repository.
+- 12 process-cold runs; the OS page cache was not purged.
+
+| Metric | Median | p95 | Min | Max |
+|---|---|---|---|---|
+| `elapsed_ms` | 348.5 | 357.7 | 339.0 | 357.7 |
+| `wall_ms` | 400.5 | 417.0 | 384.0 | 417.0 |
+
+The first launch after a new binary paid the `runtime-shaders` compile and measured 659.6 ms
+(`elapsed_ms`); it is not in the table.

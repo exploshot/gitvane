@@ -2199,6 +2199,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "subtree_trailer_malformed" => Ok(IpcErrorCode::SubtreeTrailerMalformed),
         "subtree_mutation_refused" => Ok(IpcErrorCode::SubtreeMutationRefused),
         "subtree_merge_conflict" => Ok(IpcErrorCode::Conflict),
+        "credential_publication_preserved" => Ok(IpcErrorCode::Conflict),
         "git_ref_not_found" => Ok(IpcErrorCode::GitRefNotFound),
         "submodule_removal_refused" => Ok(IpcErrorCode::SubmoduleRemovalRefused),
         "stash_mutation_refused" => Ok(IpcErrorCode::StashMutationRefused),

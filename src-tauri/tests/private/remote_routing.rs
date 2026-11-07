@@ -2504,6 +2504,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("subtree_trailer_malformed", IpcErrorCode::SubtreeTrailerMalformed),
         ("subtree_mutation_refused", IpcErrorCode::SubtreeMutationRefused),
         ("subtree_merge_conflict", IpcErrorCode::Conflict),
+        ("credential_publication_preserved", IpcErrorCode::Conflict),
         ("git_ref_not_found", IpcErrorCode::GitRefNotFound),
         ("submodule_removal_refused", IpcErrorCode::SubmoduleRemovalRefused),
         ("stash_mutation_refused", IpcErrorCode::StashMutationRefused),

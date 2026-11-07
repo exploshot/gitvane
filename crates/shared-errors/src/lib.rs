@@ -94,6 +94,16 @@ pub enum PreviewSourceUnavailableReason {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialSettlementCause {
+    #[error("its identity or bytes differ from the file GitVane created")]
+    Replaced,
+    #[error("its identity or bytes could not be verified")]
+    Unverifiable,
+    #[error("it could not be removed")]
+    Unremovable,
+}
+
 impl std::fmt::Display for PreviewSourceUnavailableReason {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
@@ -401,6 +411,8 @@ pub enum Error {
     RemoteClone { reason: RemoteCloneRefusal },
     #[error("account registry refused: {reason}")]
     AccountRegistry { reason: AccountRegistryRejection },
+    #[error("credential publication preserved {path:?} because {cause}")]
+    CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
     #[error("no gitvane daemon artifact is packaged for this build")]
     RemoteDaemonArtifactUnavailable,
     #[error("the packaged gitvane daemon artifact for {target} is incompatible with this build")]

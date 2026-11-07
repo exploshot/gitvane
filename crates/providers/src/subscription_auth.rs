@@ -69,6 +69,13 @@ fn require_published(publication: CredentialPublication) -> Result<()> {
     }
 }
 
+fn publication_error(error: Error) -> Error {
+    match error {
+        Error::CredentialPublicationPreserved { .. } => error,
+        _ => refresh_failed(),
+    }
+}
+
 fn now_seconds() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -322,7 +329,7 @@ pub fn settle_guest_codex_refresh(
         &pending.original,
         &persisted,
     )
-    .map_err(|_| refresh_failed())
+    .map_err(publication_error)
     .and_then(require_published)?;
     let mut guest_response = json!({
         "access_token": response.get("access_token").ok_or_else(refresh_failed)?,
@@ -397,7 +404,7 @@ pub async fn prepare_guest_subscription_credential(
             &bytes,
             &persisted,
         )
-        .map_err(|_| refresh_failed())
+        .map_err(publication_error)
         .and_then(require_published)?;
     }
     if expiration > now.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS) {

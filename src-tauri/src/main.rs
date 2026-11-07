@@ -365,7 +365,9 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::clone(&review_precompute));
     let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
-    let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+    let provider_environment =
+        gitvane_core::provider_environment::ProviderEnvironment::open(&app_data_dir)?;
+    let sql_store = Arc::clone(provider_environment.store());
     if let Err(error) = tauri::async_runtime::block_on(
         workspace_runtime::flow_service::reconcile_running(sql_store.as_ref()),
     ) {
@@ -492,10 +494,9 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         &tracker_service,
     ))) as Arc<dyn ngg::issue_tracker_commands::JiraCommandBackend>);
     app.manage(tracker_service);
-    let providers = Arc::new(ngg::provider_commands::ProviderService::new(
-        Arc::clone(&sql_store),
-        Arc::clone(&sql_store),
-    )?);
+    let providers = Arc::new(ngg::provider_commands::ProviderService::from_shared(Arc::clone(
+        provider_environment.provider(),
+    )));
     let registry =
         ngg::oauth_commands::sign_in_registry(Arc::clone(&providers), app.handle().clone())?;
     app.manage(providers);
@@ -686,11 +687,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         Arc::new(ngg::local_clone::LocalCloneRegistry::new()),
         LOCAL_CLONE_REGISTRY_ALREADY_MANAGED,
     )?;
-    manage_once(
-        app,
-        Arc::new(ngg::pull_request_inbox_commands::PullRequestInboxGate::default()),
-        PR_INBOX_GATE_ALREADY_MANAGED,
-    )?;
+    manage_once(app, Arc::clone(provider_environment.inbox_gate()), PR_INBOX_GATE_ALREADY_MANAGED)?;
     Ok(())
 }
 

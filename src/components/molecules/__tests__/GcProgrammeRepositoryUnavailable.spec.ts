@@ -11,6 +11,7 @@ import type { RemoteConnectionHealth } from '@/stores/remoteConnections'
 import { useShellStore } from '@/stores/shell'
 import { programmePr } from '@/tests/support/programmeFixtures'
 import type { ProgrammePr, ProgrammeRepositoryState } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 enableAutoUnmount(afterEach)
 
@@ -42,7 +43,7 @@ function prAt(localPath: string | null, state: ProgrammeRepositoryState): Progra
 function connect(path: string, health: RemoteConnectionHealth): void {
   useRemoteConnectionsStore().connections[path] = {
     endpoint: path, host: 'host-1', user: null, port: 22, path: '/work/core', label: 'host-1', sessionId: 'session-1',
-    incarnation: 'incarnation-1', daemonVersion: '1', resourceBundleStatus: 'available', health,
+    incarnation: 'incarnation-1', daemonVersion: '1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health,
   }
 }
 

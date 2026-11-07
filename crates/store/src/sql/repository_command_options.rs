@@ -4,7 +4,7 @@ use shared_types::{PullPolicy, RepositoryCommandOptions};
 
 use crate::sql::error::map_backend_error;
 use crate::sql::tables::REPOSITORY_COMMAND_OPTIONS_TABLE;
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const READ_OPERATION: &str = "get_repository_command_options";
 const WRITE_OPERATION: &str = "put_repository_command_options";
@@ -79,32 +79,35 @@ pub fn put_repository_command_options(
     options_value: RepositoryCommandOptions,
 ) -> Result<RepositoryCommandOptions> {
     let identity = repository_identity.to_owned();
-    store.write_blocking(move |connection| {
-        use crate::sql::schema::repository_command_options::dsl as options;
+    store.write_blocking(
+        payload_bytes_of(&(&identity, &options_value, &repository_identity))?,
+        move |connection| {
+            use crate::sql::schema::repository_command_options::dsl as options;
 
-        let pull_policy = pull_policy_text(options_value.pull_policy);
-        diesel::insert_into(options::repository_command_options)
-            .values((
-                options::repository_identity.eq(&identity),
-                options::fetch_remote.eq(options_value.fetch_remote.as_deref()),
-                options::fetch_prune.eq(options_value.fetch_prune),
-                options::fetch_tags.eq(options_value.fetch_tags),
-                options::pull_policy.eq(pull_policy),
-                options::push_remote.eq(options_value.push_remote.as_deref()),
-            ))
-            .on_conflict(options::repository_identity)
-            .do_update()
-            .set((
-                options::fetch_remote.eq(options_value.fetch_remote.as_deref()),
-                options::fetch_prune.eq(options_value.fetch_prune),
-                options::fetch_tags.eq(options_value.fetch_tags),
-                options::pull_policy.eq(pull_policy),
-                options::push_remote.eq(options_value.push_remote.as_deref()),
-            ))
-            .execute(connection)
-            .map_err(|error| {
-                map_backend_error(WRITE_OPERATION, REPOSITORY_COMMAND_OPTIONS_TABLE, error)
-            })?;
-        Ok(options_value)
-    })
+            let pull_policy = pull_policy_text(options_value.pull_policy);
+            diesel::insert_into(options::repository_command_options)
+                .values((
+                    options::repository_identity.eq(&identity),
+                    options::fetch_remote.eq(options_value.fetch_remote.as_deref()),
+                    options::fetch_prune.eq(options_value.fetch_prune),
+                    options::fetch_tags.eq(options_value.fetch_tags),
+                    options::pull_policy.eq(pull_policy),
+                    options::push_remote.eq(options_value.push_remote.as_deref()),
+                ))
+                .on_conflict(options::repository_identity)
+                .do_update()
+                .set((
+                    options::fetch_remote.eq(options_value.fetch_remote.as_deref()),
+                    options::fetch_prune.eq(options_value.fetch_prune),
+                    options::fetch_tags.eq(options_value.fetch_tags),
+                    options::pull_policy.eq(pull_policy),
+                    options::push_remote.eq(options_value.push_remote.as_deref()),
+                ))
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(WRITE_OPERATION, REPOSITORY_COMMAND_OPTIONS_TABLE, error)
+                })?;
+            Ok(options_value)
+        },
+    )
 }

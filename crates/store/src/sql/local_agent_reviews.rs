@@ -10,7 +10,7 @@ use crate::sql::error::{sql_err, sql_failure, write_transaction};
 use crate::sql::schema::{
     local_agent_review_reports as reports, local_agent_review_suggestions as suggestions,
 };
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const TABLE: &str = "local_agent_review_reports";
 const SAVE: &str = "save_local_agent_review";
@@ -110,48 +110,57 @@ pub async fn save_local_agent_review(
         return Err(invalid(SAVE));
     }
     store
-        .write(move |connection| {
-            write_transaction(connection, SAVE, TABLE, |connection| {
-                diesel::delete(reports::table.filter(reports::expires_at_ms.le(created_at_ms)))
-                    .execute(connection)
-                    .map_err(sql_err(SAVE, TABLE))?;
-                diesel::insert_into(reports::table)
-                    .values((
-                        reports::run_id.eq(report.run_id.to_hex()),
-                        reports::repository_identity.eq(repository_identity),
-                        reports::local_pull_request_id.eq(local_pull_request_id),
-                        reports::source_revision_oid.eq(report.source_revision_oid.as_str()),
-                        reports::dependency_audit.eq(&report.dependency_audit),
-                        reports::api_audit.eq(&report.api_audit),
-                        reports::created_at_ms.eq(created_at_ms),
-                        reports::expires_at_ms.eq(expires_at_ms),
-                    ))
-                    .execute(connection)
-                    .map_err(sql_err(SAVE, TABLE))?;
-                for item in &report.suggestions {
-                    if item.run_id != report.run_id
-                        || item.source_revision_oid != report.source_revision_oid
-                        || !matches!(&item.state, LocalAgentSuggestionState::Pending)
-                    {
-                        return Err(invalid(SAVE));
-                    }
-                    diesel::insert_into(suggestions::table)
+        .write(
+            payload_bytes_of(&(
+                &created_at_ms,
+                &expires_at_ms,
+                &local_pull_request_id,
+                &report,
+                &repository_identity,
+            ))?,
+            move |connection| {
+                write_transaction(connection, SAVE, TABLE, |connection| {
+                    diesel::delete(reports::table.filter(reports::expires_at_ms.le(created_at_ms)))
+                        .execute(connection)
+                        .map_err(sql_err(SAVE, TABLE))?;
+                    diesel::insert_into(reports::table)
                         .values((
-                            suggestions::id.eq(&item.id),
-                            suggestions::run_id.eq(report.run_id.to_hex()),
-                            suggestions::file_path.eq(&item.file_path),
-                            suggestions::side.eq(side(item.side)),
-                            suggestions::line.eq(i64::from(item.line)),
-                            suggestions::body.eq(&item.body),
-                            suggestions::replacement.eq(item.replacement.as_deref()),
-                            suggestions::state.eq(state(&item.state)),
+                            reports::run_id.eq(report.run_id.to_hex()),
+                            reports::repository_identity.eq(repository_identity),
+                            reports::local_pull_request_id.eq(local_pull_request_id),
+                            reports::source_revision_oid.eq(report.source_revision_oid.as_str()),
+                            reports::dependency_audit.eq(&report.dependency_audit),
+                            reports::api_audit.eq(&report.api_audit),
+                            reports::created_at_ms.eq(created_at_ms),
+                            reports::expires_at_ms.eq(expires_at_ms),
                         ))
                         .execute(connection)
                         .map_err(sql_err(SAVE, TABLE))?;
-                }
-                Ok(())
-            })
-        })
+                    for item in &report.suggestions {
+                        if item.run_id != report.run_id
+                            || item.source_revision_oid != report.source_revision_oid
+                            || !matches!(&item.state, LocalAgentSuggestionState::Pending)
+                        {
+                            return Err(invalid(SAVE));
+                        }
+                        diesel::insert_into(suggestions::table)
+                            .values((
+                                suggestions::id.eq(&item.id),
+                                suggestions::run_id.eq(report.run_id.to_hex()),
+                                suggestions::file_path.eq(&item.file_path),
+                                suggestions::side.eq(side(item.side)),
+                                suggestions::line.eq(i64::from(item.line)),
+                                suggestions::body.eq(&item.body),
+                                suggestions::replacement.eq(item.replacement.as_deref()),
+                                suggestions::state.eq(state(&item.state)),
+                            ))
+                            .execute(connection)
+                            .map_err(sql_err(SAVE, TABLE))?;
+                    }
+                    Ok(())
+                })
+            },
+        )
         .await
 }
 
@@ -162,47 +171,50 @@ pub async fn list_local_agent_reviews(
     now_ms: i64,
 ) -> Result<Vec<LocalAgentReviewReport>> {
     store
-        .write(move |connection| {
-            diesel::delete(reports::table.filter(reports::expires_at_ms.le(now_ms)))
-                .execute(connection)
-                .map_err(sql_err(LIST, TABLE))?;
-            let reports: Vec<ReportRow> = reports::table
-                .filter(reports::repository_identity.eq(repository_identity))
-                .filter(reports::local_pull_request_id.eq(local_pull_request_id))
-                .filter(reports::expires_at_ms.gt(now_ms))
-                .order(reports::created_at_ms.desc())
-                .limit(MAX_REPORTS)
-                .select(ReportRow::as_select())
-                .load(connection)
-                .map_err(sql_err(LIST, TABLE))?;
-            reports
-                .into_iter()
-                .map(|row| {
-                    let run_id =
-                        AgentRunId::try_from(row.run_id.clone()).map_err(|_| invalid(LIST))?;
-                    let suggestions: Vec<SuggestionRow> = suggestions::table
-                        .filter(suggestions::run_id.eq(row.run_id))
-                        .order(suggestions::id.asc())
-                        .limit(i64::try_from(MAX_SUGGESTIONS).map_err(|_| invalid(LIST))?)
-                        .select(SuggestionRow::as_select())
-                        .load(connection)
-                        .map_err(sql_err(LIST, TABLE))?;
-                    let suggestions = suggestions
-                        .into_iter()
-                        .map(|item| suggestion(item, run_id, &row.source_revision_oid))
-                        .collect::<Result<Vec<_>>>()?;
-                    Ok(LocalAgentReviewReport {
-                        run_id,
-                        source_revision_oid: LocalPullRequestRevisionOid::new(
-                            row.source_revision_oid,
-                        ),
-                        dependency_audit: row.dependency_audit,
-                        api_audit: row.api_audit,
-                        suggestions,
+        .write(
+            payload_bytes_of(&(&local_pull_request_id, &now_ms, &repository_identity))?,
+            move |connection| {
+                diesel::delete(reports::table.filter(reports::expires_at_ms.le(now_ms)))
+                    .execute(connection)
+                    .map_err(sql_err(LIST, TABLE))?;
+                let reports: Vec<ReportRow> = reports::table
+                    .filter(reports::repository_identity.eq(repository_identity))
+                    .filter(reports::local_pull_request_id.eq(local_pull_request_id))
+                    .filter(reports::expires_at_ms.gt(now_ms))
+                    .order(reports::created_at_ms.desc())
+                    .limit(MAX_REPORTS)
+                    .select(ReportRow::as_select())
+                    .load(connection)
+                    .map_err(sql_err(LIST, TABLE))?;
+                reports
+                    .into_iter()
+                    .map(|row| {
+                        let run_id =
+                            AgentRunId::try_from(row.run_id.clone()).map_err(|_| invalid(LIST))?;
+                        let suggestions: Vec<SuggestionRow> = suggestions::table
+                            .filter(suggestions::run_id.eq(row.run_id))
+                            .order(suggestions::id.asc())
+                            .limit(i64::try_from(MAX_SUGGESTIONS).map_err(|_| invalid(LIST))?)
+                            .select(SuggestionRow::as_select())
+                            .load(connection)
+                            .map_err(sql_err(LIST, TABLE))?;
+                        let suggestions = suggestions
+                            .into_iter()
+                            .map(|item| suggestion(item, run_id, &row.source_revision_oid))
+                            .collect::<Result<Vec<_>>>()?;
+                        Ok(LocalAgentReviewReport {
+                            run_id,
+                            source_revision_oid: LocalPullRequestRevisionOid::new(
+                                row.source_revision_oid,
+                            ),
+                            dependency_audit: row.dependency_audit,
+                            api_audit: row.api_audit,
+                            suggestions,
+                        })
                     })
-                })
-                .collect()
-        })
+                    .collect()
+            },
+        )
         .await
 }
 
@@ -248,7 +260,7 @@ pub async fn settle_local_agent_suggestion(
     accepted: bool,
 ) -> Result<bool> {
     store
-        .write(move |connection| {
+        .write(payload_bytes_of(&(&accepted, &suggestion_id))?, move |connection| {
             let next = if accepted { ACCEPTED } else { REJECTED };
             let changed = diesel::update(
                 suggestions::table
@@ -272,48 +284,56 @@ pub async fn settle_and_carry_local_agent_suggestion(
     stale_suggestion_ids: Vec<String>,
 ) -> Result<bool> {
     store
-        .write(move |connection| {
-            write_transaction(connection, CARRY, TABLE, |connection| {
-                let run_id = run_id.to_hex();
-                let accepted = diesel::update(
-                    suggestions::table
-                        .filter(suggestions::id.eq(suggestion_id))
-                        .filter(suggestions::run_id.eq(&run_id))
-                        .filter(suggestions::state.eq(PENDING)),
-                )
-                .set(suggestions::state.eq(ACCEPTED))
-                .execute(connection)
-                .map_err(sql_err(CARRY, TABLE))?;
-                if accepted != SETTLED_ROW_COUNT {
-                    return Ok(false);
-                }
-                for stale_id in stale_suggestion_ids {
-                    let changed = diesel::update(
+        .write(
+            payload_bytes_of(&(
+                &next_revision_oid,
+                &previous_revision_oid,
+                &stale_suggestion_ids,
+                &suggestion_id,
+            ))?,
+            move |connection| {
+                write_transaction(connection, CARRY, TABLE, |connection| {
+                    let run_id = run_id.to_hex();
+                    let accepted = diesel::update(
                         suggestions::table
-                            .filter(suggestions::id.eq(stale_id))
+                            .filter(suggestions::id.eq(suggestion_id))
                             .filter(suggestions::run_id.eq(&run_id))
                             .filter(suggestions::state.eq(PENDING)),
                     )
-                    .set(suggestions::state.eq(STALE))
+                    .set(suggestions::state.eq(ACCEPTED))
+                    .execute(connection)
+                    .map_err(sql_err(CARRY, TABLE))?;
+                    if accepted != SETTLED_ROW_COUNT {
+                        return Ok(false);
+                    }
+                    for stale_id in stale_suggestion_ids {
+                        let changed = diesel::update(
+                            suggestions::table
+                                .filter(suggestions::id.eq(stale_id))
+                                .filter(suggestions::run_id.eq(&run_id))
+                                .filter(suggestions::state.eq(PENDING)),
+                        )
+                        .set(suggestions::state.eq(STALE))
+                        .execute(connection)
+                        .map_err(sql_err(CARRY, TABLE))?;
+                        if changed != SETTLED_ROW_COUNT {
+                            return Err(invalid(CARRY));
+                        }
+                    }
+                    let changed = diesel::update(
+                        reports::table
+                            .filter(reports::run_id.eq(run_id))
+                            .filter(reports::source_revision_oid.eq(previous_revision_oid)),
+                    )
+                    .set(reports::source_revision_oid.eq(next_revision_oid))
                     .execute(connection)
                     .map_err(sql_err(CARRY, TABLE))?;
                     if changed != SETTLED_ROW_COUNT {
                         return Err(invalid(CARRY));
                     }
-                }
-                let changed = diesel::update(
-                    reports::table
-                        .filter(reports::run_id.eq(run_id))
-                        .filter(reports::source_revision_oid.eq(previous_revision_oid)),
-                )
-                .set(reports::source_revision_oid.eq(next_revision_oid))
-                .execute(connection)
-                .map_err(sql_err(CARRY, TABLE))?;
-                if changed != SETTLED_ROW_COUNT {
-                    return Err(invalid(CARRY));
-                }
-                Ok(true)
-            })
-        })
+                    Ok(true)
+                })
+            },
+        )
         .await
 }

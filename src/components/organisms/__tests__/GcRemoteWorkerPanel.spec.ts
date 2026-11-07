@@ -9,13 +9,14 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { WORKER_COPY } from '@/constants/remoteWorkers'
 import { commands } from '@/api/ipcCommands'
 import type { RemoteWorkerOutcome } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 beforeEach(() => {
   setActivePinia(createPinia())
   useRemoteConnectionsStore().connections.repo = {
     endpoint: 'repo', host: 'host', user: null, port: 22, path: '/repo', label: 'Repo',
     sessionId: 'session', incarnation: 'incarnation', daemonVersion: 'version',
-    resourceBundleStatus: 'available', health: { status: 'connected' },
+    resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
   }
 })
 it('publishes one profile load failure from the store with the panel mounted', async () => {
@@ -122,7 +123,7 @@ it.each(['missing', 'failedVerification'] as const)('labels contained tasks unav
   useRemoteConnectionsStore().connections.repo = {
     endpoint: 'repo', host: 'host', user: null, port: 22, path: '/repo', label: 'Repo',
     sessionId: 'session', incarnation: 'incarnation', daemonVersion: 'version',
-    resourceBundleStatus: status, health: { status: 'connected' },
+    resourceBundleStatus: status, stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
   }
   const workers = useRemoteWorkersStore()
   const loadProfiles = vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)

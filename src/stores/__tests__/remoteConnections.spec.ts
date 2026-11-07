@@ -5,6 +5,7 @@ import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, R
 import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_DURATION_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PHASE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
@@ -284,6 +285,25 @@ describe('useRemoteConnectionsStore connect', () => {
       useBackgroundTasksStore().cancel(row[0]!.id)
       await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
       expect(useMessagesStore().items[0]?.text).toBe('cancel refused')
+    })
+
+    it('keeps the live staging job announced by the backend for later cancels', async () => {
+      const store = await connectWith(runningProgress)
+      const live = { ...STAGING_JOB, sequence: STAGING_JOB.sequence + 1 }
+      expect(store.recordFor(ENDPOINT)?.stagingJob).toEqual(STAGING_JOB)
+      store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+        incarnation: 'incarnation_12345', event: { type: 'stagingJobRegistered', job: live } })
+      expect(store.recordFor(ENDPOINT)?.stagingJob).toEqual(live)
+    })
+
+    it('reports a staging cancel the backend no longer knows to the message centre', async () => {
+      commands.cancelJob.mockResolvedValue(JOB_NOT_REGISTERED)
+      await connectWith(runningProgress)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      expect(row).toHaveLength(1)
+      useBackgroundTasksStore().cancel(row[0]!.id)
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      expect(useMessagesStore().items[0]?.text).toBe('Job is not registered')
     })
 
     it('adds no row when the staging job is not registered', async () => {
@@ -915,7 +935,7 @@ describe('useRemoteConnectionsStore loadHostSpecs', () => {
         [SIBLING_ENDPOINT]: {
           endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/sibling', label: 'sibling', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -939,12 +959,12 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: DRAFT.path, label: 'gitvane', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
         [SIBLING_ENDPOINT]: {
           endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: SIBLING_PATH, label: 'sibling', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -966,12 +986,12 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [FOREIGN_SESSION_ENDPOINT]: {
           endpoint: FOREIGN_SESSION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/foreign', label: 'foreign', sessionId: 'foreign_session_1',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
         [FOREIGN_INCARNATION_ENDPOINT]: {
           endpoint: FOREIGN_INCARNATION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/restarted', label: 'restarted', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_99999', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_99999', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })
@@ -1013,7 +1033,7 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [AMBIGUOUS_ENDPOINT]: {
           endpoint: AMBIGUOUS_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: SIBLING_PATH, label: 'dup', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
         },
       },
     })

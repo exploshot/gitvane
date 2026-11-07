@@ -10,6 +10,7 @@ use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
     WORKSPACE_SESSION_CURRENT_SLOT,
 };
+use crate::sql::PayloadBytes;
 use crate::sql::durable_records;
 use crate::sql::tables::{DURABLE_APP_SETTINGS_TABLE, DURABLE_WORKSPACE_SESSION_TABLE};
 
@@ -113,7 +114,7 @@ fn write_record<T: Serialize>(
 ) -> Result<(), Error> {
     let encoded = encode_record(table, record)?;
     let key = key.to_owned();
-    store.sized_write_blocking(encoded.len(), move |connection| {
+    store.write_blocking(PayloadBytes::measured(encoded.len()), move |connection| {
         durable_records::put(connection, table, &key, &encoded)
     })
 }

@@ -5,7 +5,7 @@ use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, Flow
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::flows::{get_flow, synchronize_remote_flow_version_in_transaction};
 use crate::sql::schema::{flow_execution_agent_runs, flow_executions};
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const EXECUTION_TABLE: &str = "flow_executions";
 const EXECUTION_RUN_TABLE: &str = "flow_execution_agent_runs";
@@ -254,7 +254,7 @@ impl SqlStore {
         synchronize: bool,
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowExecution> {
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&execution, &synchronize))?, move |connection| {
             write_transaction(
                 connection,
                 EXECUTION_CREATE_OPERATION,
@@ -281,7 +281,10 @@ impl SqlStore {
     }
 
     pub async fn create_flow_execution(&self, execution: FlowExecution) -> Result<FlowExecution> {
-        self.write(move |connection| create_flow_execution(connection, &execution)).await
+        self.write(payload_bytes_of(&execution)?, move |connection| {
+            create_flow_execution(connection, &execution)
+        })
+        .await
     }
 
     pub async fn get_flow_execution(&self, id: String) -> Result<FlowExecution> {
@@ -316,7 +319,7 @@ impl SqlStore {
         execution: FlowExecution,
         expected_revision: u64,
     ) -> Result<FlowExecution> {
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&execution, &expected_revision))?, move |connection| {
             update_flow_execution(connection, &execution, expected_revision)
         })
         .await

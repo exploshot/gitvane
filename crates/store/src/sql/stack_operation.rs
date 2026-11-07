@@ -28,6 +28,7 @@ const COMPLETED_STACK_IMPORT_MISMATCH: &str =
 const COMPLETED_STACK_OPERATION_MISMATCH: &str =
     "the completed stack is not the restacked stack of the completing operation";
 
+#[derive(Debug)]
 pub struct StackRestackCompletion {
     pub operation_id: RecordId,
     pub repository_identity: String,

@@ -2,9 +2,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::{
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
+    ConflictBlob, StackId, StackOperationId,
+};
 use store::{
     LocalDirectoryPath, RepositoryRecord, SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT,
-    SqlStore, WorktreePresence, WorktreeRecord,
+    SqlStore, WorktreePresence, WorktreeRecord, record_conflict_agent_run,
 };
 
 use crate::sql_support::{BASE_TIMESTAMP, REPOSITORY_ID_SEED, repository, scratch, seeded_id};
@@ -34,6 +39,20 @@ const GROUP_START_SETTLE: Duration = Duration::from_millis(30);
 const OUTPUT_FRAMES: usize = 12;
 const OUTPUT_FRAMES_PER_GROUP: usize = 4;
 const OUTPUT_FRAME_FILL: u8 = 0x5a;
+const LARGE_WRITES: usize = 12;
+const LARGE_WRITES_PER_GROUP: usize = 4;
+const LARGE_INDEX_BASE: usize = 0x300;
+const CONFLICT_REPOSITORY: &str = "/fixture/conflict-repository";
+const CONFLICT_OPERATION: &str = "operation-large";
+const CONFLICT_BRANCH: &str = "feature/large";
+const CONFLICT_PATH: &str = "src/large.rs";
+const CONFLICT_STACK: &str = "stack-large";
+const CONFLICT_BLOB_OID_FILL: &str = "a";
+const CONFLICT_BLOB_OID_LENGTH: usize = 40;
+const CONFLICT_BLOB_MODE: u32 = 0o100644;
+const CONFLICT_BLOB_FILL: u8 = 0;
+const JSON_BYTES_PER_FILL_BYTE: usize = 2;
+const CONFLICT_RUN_SEED: u8 = 0x40;
 const LATENCY_SAMPLES: usize = 64;
 const LATENCY_INDEX_BASE: usize = 0x400;
 const PERCENTILE_RANK: usize = 99;
@@ -166,7 +185,7 @@ async fn concurrent_writers_commit_in_grouped_transactions() {
         tokio::spawn(async move { store.hold_interactive_lane(BATCH_HOLD).await })
     };
     tokio::time::sleep(HOLD_START_SETTLE).await;
-    let groups_before = store.grouped_writer_transactions();
+    let transactions_before = store.writer_lock_acquisitions();
     let dispatched_before = store.dispatched_round_trips();
 
     let mut writes = tokio::task::JoinSet::new();
@@ -186,13 +205,14 @@ async fn concurrent_writers_commit_in_grouped_transactions() {
         completed += 1;
     }
 
-    let grouped_commits = store.grouped_writer_transactions() - groups_before;
+    let transactions = store.writer_lock_acquisitions() - transactions_before;
     let limit = u64::try_from(SQL_WRITER_BATCH_JOB_LIMIT).expect("batch limit fits");
     assert_eq!(completed, total_writes);
-    assert!(grouped_commits >= 1);
+    let ceiling = (total_writes as u64).div_ceil(limit);
+    assert!(transactions >= 1);
     assert!(
-        grouped_commits <= (total_writes as u64).div_ceil(limit),
-        "{total_writes} writes took {grouped_commits} commits with limit {limit}"
+        transactions <= ceiling,
+        "{total_writes} writes took {transactions} transactions, ceiling {ceiling}"
     );
     let stored = store.list_repositories().await.expect("repositories listed");
     assert_eq!(stored.len(), SEEDED_ROWS + total_writes);
@@ -316,6 +336,111 @@ async fn a_group_closes_when_its_payload_byte_budget_is_reached() {
     assert_eq!(completed, OUTPUT_FRAMES);
     assert!(expected_groups > 1, "{total_bytes} bytes fit one group");
     assert_eq!(store.grouped_writer_transactions() - groups_before, expected_groups);
+}
+
+#[tokio::test]
+async fn a_group_of_large_non_durable_writes_closes_on_the_byte_budget() {
+    let directory = scratch();
+    let store = seeded_store(directory.path()).await;
+    let holder = {
+        let store = Arc::clone(&store);
+        tokio::spawn(async move { store.hold_interactive_lane(BATCH_HOLD).await })
+    };
+    tokio::time::sleep(HOLD_START_SETTLE).await;
+    let transactions_before = store.writer_lock_acquisitions();
+    let dispatched_before = store.dispatched_round_trips();
+
+    let display_name_bytes = SQL_WRITER_BATCH_BYTE_LIMIT / LARGE_WRITES_PER_GROUP;
+    let mut writes = tokio::task::JoinSet::new();
+    for index in 0..LARGE_WRITES {
+        let store = Arc::clone(&store);
+        let mut record = batch_repository(LARGE_INDEX_BASE + index);
+        record.display_name = "x".repeat(display_name_bytes);
+        writes.spawn(async move { store.upsert_repository(record).await });
+    }
+    wait_for_dispatched(&store, dispatched_before + LARGE_WRITES as u64).await;
+    holder.await.expect("holder joined").expect("hold completed");
+    let mut completed = 0;
+    while let Some(joined) = writes.join_next().await {
+        joined.expect("write joined").expect("write committed");
+        completed += 1;
+    }
+
+    let transactions = store.writer_lock_acquisitions() - transactions_before;
+    let transactions_if_job_count_closed = LARGE_WRITES.div_ceil(SQL_WRITER_BATCH_JOB_LIMIT) as u64;
+    assert_eq!(completed, LARGE_WRITES);
+    assert!(
+        transactions > transactions_if_job_count_closed,
+        "{LARGE_WRITES} writes of {display_name_bytes} bytes fit {transactions} transactions"
+    );
+    assert_eq!(transactions, LARGE_WRITES.div_ceil(LARGE_WRITES_PER_GROUP - 1) as u64);
+}
+
+fn large_conflict_bundle(content_bytes: usize) -> ConflictAgentBundle {
+    ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: StackId::new(CONFLICT_STACK.to_owned()),
+            operation_id: StackOperationId::new(CONFLICT_OPERATION.to_owned()),
+            branch_name: CONFLICT_BRANCH.to_owned(),
+        },
+        vec![ConflictAgentPath {
+            path: CONFLICT_PATH.to_owned(),
+            stages: ConflictAgentStages {
+                ancestor: None,
+                ours: Some(ConflictBlob {
+                    oid: CONFLICT_BLOB_OID_FILL.repeat(CONFLICT_BLOB_OID_LENGTH),
+                    mode: CONFLICT_BLOB_MODE,
+                    content: vec![CONFLICT_BLOB_FILL; content_bytes],
+                }),
+                theirs: None,
+            },
+        }],
+    )
+    .expect("sealed bundle")
+}
+
+#[tokio::test]
+async fn a_group_of_large_conflict_agent_drafts_closes_on_the_byte_budget() {
+    let directory = scratch();
+    let store = seeded_store(directory.path()).await;
+    let record_budget = SQL_WRITER_BATCH_BYTE_LIMIT / LARGE_WRITES_PER_GROUP;
+    let bundle = large_conflict_bundle(record_budget / JSON_BYTES_PER_FILL_BYTE);
+    let bundle_json_bytes = serde_json::to_string(&bundle).expect("bundle encoded").len();
+    assert!(bundle_json_bytes >= record_budget, "{bundle_json_bytes} bytes under {record_budget}");
+    assert!(bundle_json_bytes < SQL_WRITER_BATCH_BYTE_LIMIT, "{bundle_json_bytes} bytes");
+    let holder = {
+        let store = Arc::clone(&store);
+        tokio::spawn(async move { store.hold_interactive_lane(BATCH_HOLD).await })
+    };
+    tokio::time::sleep(HOLD_START_SETTLE).await;
+    let transactions_before = store.writer_lock_acquisitions();
+    let dispatched_before = store.dispatched_round_trips();
+
+    let mut writes = tokio::task::JoinSet::new();
+    for index in 0..LARGE_WRITES {
+        let store = Arc::clone(&store);
+        let bundle = bundle.clone();
+        let run_id = AgentRunId::from_bytes([CONFLICT_RUN_SEED + index as u8; 16]);
+        writes.spawn(async move {
+            record_conflict_agent_run(&store, CONFLICT_REPOSITORY.to_owned(), run_id, bundle).await
+        });
+    }
+    wait_for_dispatched(&store, dispatched_before + LARGE_WRITES as u64).await;
+    holder.await.expect("holder joined").expect("hold completed");
+    let mut completed = 0;
+    while let Some(joined) = writes.join_next().await {
+        joined.expect("draft joined").expect("draft committed");
+        completed += 1;
+    }
+
+    let transactions = store.writer_lock_acquisitions() - transactions_before;
+    let transactions_if_job_count_closed = LARGE_WRITES.div_ceil(SQL_WRITER_BATCH_JOB_LIMIT) as u64;
+    assert_eq!(completed, LARGE_WRITES);
+    assert!(
+        transactions > transactions_if_job_count_closed,
+        "{LARGE_WRITES} drafts of {bundle_json_bytes} bytes fit {transactions} transactions"
+    );
+    assert!(transactions >= LARGE_WRITES.div_ceil(LARGE_WRITES_PER_GROUP) as u64);
 }
 
 fn p99(mut samples: Vec<Duration>) -> Duration {

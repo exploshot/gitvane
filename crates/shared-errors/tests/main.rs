@@ -14,6 +14,8 @@ mod lease_settlement;
 mod microvm;
 #[path = "push_refusal.rs"]
 mod push_refusal;
+#[path = "remote_connect_phase.rs"]
+mod remote_connect_phase;
 #[path = "review_repository.rs"]
 mod review_repository;
 #[path = "worker.rs"]

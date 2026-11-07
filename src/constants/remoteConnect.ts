@@ -282,6 +282,7 @@ export const REMOTE_CONNECT_COPY = {
   stagingResources: 'Staging GitVane on the remote host',
   stagingUntracked: 'Could not follow the remote staging progress.',
   stagingCancelFailed: 'Could not cancel the remote staging.',
+  stagingJobMissing: 'The remote staging job is unknown, so it cannot be cancelled.',
   catalogEmpty: 'No repositories were found. Enter a repository path below and connect again.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
   // see NGG-273

@@ -25,6 +25,7 @@ import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeDraft } from '@/stores/repository'
 import type { AgentWorktreeLease, DestructiveOperation, OperationConsequence, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
@@ -1137,7 +1138,7 @@ it('keeps remote task fields disabled for every retained state and releases only
   connections.connections[endpoint] = {
     endpoint, host: 'worker-host', user: null, port: 22, path: current.path, label: 'Worker QA',
     sessionId: 'session-123456789', incarnation: 'incarnation-123456', daemonVersion: '0.9.3', resourceBundleStatus: 'available',
-    health: { status: 'connected' },
+    stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
   }
   const workers = useRemoteWorkersStore(pinia)
   vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)

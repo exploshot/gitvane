@@ -10,6 +10,7 @@ use crate::authorized_repository::DurableGrantee;
 use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;
+use crate::sql::payload_bytes_of;
 use crate::sql::tables::DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE;
 
 pub const REMOTE_DEPLOYMENT_CONSENT_ENCODING_VERSION: u8 = 1;
@@ -44,7 +45,7 @@ pub fn put_remote_deployment_consent(
     let key = grant.consent_key();
     validate_key(&key)?;
     let value = encode_grant(grant)?;
-    store.write_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&grantee, &key, &value))?, move |connection| {
         write_transaction(
             connection,
             PUT_OPERATION,
@@ -140,7 +141,7 @@ pub fn remove_remote_deployment_consent(
 ) -> Result<bool> {
     validate_key(key)?;
     let key = key.to_owned();
-    store.write_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&grantee, &key))?, move |connection| {
         durable_records::security_remove(
             connection,
             DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,

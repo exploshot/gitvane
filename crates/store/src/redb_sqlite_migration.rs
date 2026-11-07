@@ -25,6 +25,7 @@ use crate::schema::{
 };
 use crate::sql::durable_records;
 use crate::sql::error::{sql_err, sql_failure, write_transaction};
+use crate::sql::payload_bytes_of;
 use crate::sql::schema::durable_import_completion;
 use crate::sql::tables::{
     DURABLE_ACCOUNT_REGISTRY_TABLE, DURABLE_APP_SETTINGS_TABLE,
@@ -419,7 +420,7 @@ pub fn initialize_fresh_durable_state(store: &SqlStore, source_path: &Path) -> R
         durable_table_names().into_iter().map(|table| (table.to_owned(), 0)).collect();
     let counts_json =
         serde_json::to_string(&counts).map_err(|error| migration_error(&error.to_string()))?;
-    store.write_blocking(move |connection| {
+    store.write_blocking(payload_bytes_of(&(&counts_json, &source_path))?, move |connection| {
         write_transaction(
             connection,
             MIGRATION_OPERATION,

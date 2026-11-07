@@ -25,6 +25,7 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
 
 const { loadRecentRepositories, replaceRecentRepositories, listProviderAccounts, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
   registerWindow, connect, listSshConfigHosts, listRemoteDirectory, getJobProgress } = vi.hoisted(() => ({
@@ -211,7 +212,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...draft, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     recent.recordRepository(REMOTE_ENDPOINT, 1)
     await recent.flush()
@@ -321,7 +322,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
     repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
@@ -393,7 +394,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'disconnected', reason: 'transportLost', cause: null },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'disconnected', reason: 'transportLost', cause: null },
     }
     await wrapper.vm.$nextTick()
 
@@ -412,7 +413,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
     repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
@@ -434,7 +435,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
     repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
@@ -471,7 +472,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
     repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'ready',
@@ -1035,7 +1036,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
       repository.$patch({ repoPath, loadState: 'ready' })
@@ -1063,7 +1064,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
       ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     const tabId = useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
     const tab = repository.resolveTab(tabId)
@@ -1104,7 +1105,7 @@ describe('GcRecentRepositories', () => {
     useRemoteConnectionsStore(pinia).connections[REMOTE_ENDPOINT] = {
       ...draft, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      resourceBundleStatus: 'available', health: { status: 'connected' },
+      resourceBundleStatus: 'available', stagingJob: REMOTE_STAGING_JOB_FIXTURE, health: { status: 'connected' },
     }
     connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', resourceStagingJob: { queryKey: 'remote-resource-staging:fixture', sequence: 1 },

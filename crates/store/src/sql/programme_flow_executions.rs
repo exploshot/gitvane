@@ -13,7 +13,7 @@ use crate::sql::flow_executions::{
 use crate::sql::flows::synchronize_remote_flow_version_in_transaction;
 use crate::sql::programme::{status_from, status_text};
 use crate::sql::schema::{flow_executions, programme, programme_approval, programme_pr};
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const OPERATION: &str = "programme_flow_execution";
 const TABLE: &str = "programme_pr";
@@ -310,26 +310,31 @@ impl SqlStore {
         synchronize: bool,
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowExecution> {
-        self.write(move |connection| {
-            write_transaction(connection, OPERATION, TABLE, |connection| {
-                if synchronize {
-                    let version = FlowVersion {
-                        number: execution.version,
-                        definition: execution.definition.clone(),
-                    };
-                    synchronize_remote_flow_version_in_transaction(connection, &version, validate)?;
-                }
-                let saved = create_programme_execution_in_transaction(
-                    connection,
-                    execution,
-                    expected_programme_revision,
-                )?;
-                if saved.state == FlowExecutionState::Unavailable {
-                    reconcile_status(connection, &saved, ProgrammePrStatus::NotStarted)?;
-                }
-                Ok(saved)
-            })
-        })
+        self.write(
+            payload_bytes_of(&(&execution, &expected_programme_revision, &synchronize))?,
+            move |connection| {
+                write_transaction(connection, OPERATION, TABLE, |connection| {
+                    if synchronize {
+                        let version = FlowVersion {
+                            number: execution.version,
+                            definition: execution.definition.clone(),
+                        };
+                        synchronize_remote_flow_version_in_transaction(
+                            connection, &version, validate,
+                        )?;
+                    }
+                    let saved = create_programme_execution_in_transaction(
+                        connection,
+                        execution,
+                        expected_programme_revision,
+                    )?;
+                    if saved.state == FlowExecutionState::Unavailable {
+                        reconcile_status(connection, &saved, ProgrammePrStatus::NotStarted)?;
+                    }
+                    Ok(saved)
+                })
+            },
+        )
         .await
     }
 
@@ -338,15 +343,18 @@ impl SqlStore {
         execution: FlowExecution,
         expected_programme_revision: i64,
     ) -> Result<FlowExecution> {
-        self.write(move |connection| {
-            write_transaction(connection, OPERATION, TABLE, |connection| {
-                create_programme_execution_in_transaction(
-                    connection,
-                    execution,
-                    expected_programme_revision,
-                )
-            })
-        })
+        self.write(
+            payload_bytes_of(&(&execution, &expected_programme_revision))?,
+            move |connection| {
+                write_transaction(connection, OPERATION, TABLE, |connection| {
+                    create_programme_execution_in_transaction(
+                        connection,
+                        execution,
+                        expected_programme_revision,
+                    )
+                })
+            },
+        )
         .await
     }
 
@@ -356,9 +364,12 @@ impl SqlStore {
         expected_revision: u64,
         status: ProgrammePrStatus,
     ) -> Result<FlowExecution> {
-        self.write(move |connection| {
-            update_programme_execution(connection, &execution, expected_revision, None, status)
-        })
+        self.write(
+            payload_bytes_of(&(&execution, &expected_revision, &status))?,
+            move |connection| {
+                update_programme_execution(connection, &execution, expected_revision, None, status)
+            },
+        )
         .await
     }
 
@@ -368,15 +379,18 @@ impl SqlStore {
         expected_revision: u64,
         expected_programme_revision: i64,
     ) -> Result<FlowExecution> {
-        self.write(move |connection| {
-            update_programme_execution(
-                connection,
-                &execution,
-                expected_revision,
-                Some(expected_programme_revision),
-                ProgrammePrStatus::NotStarted,
-            )
-        })
+        self.write(
+            payload_bytes_of(&(&execution, &expected_programme_revision, &expected_revision))?,
+            move |connection| {
+                update_programme_execution(
+                    connection,
+                    &execution,
+                    expected_revision,
+                    Some(expected_programme_revision),
+                    ProgrammePrStatus::NotStarted,
+                )
+            },
+        )
         .await
     }
 
@@ -385,7 +399,7 @@ impl SqlStore {
         execution: FlowExecution,
         status: ProgrammePrStatus,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&execution, &status))?, move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 require_latest(connection, &execution)?;
                 let current = get_flow_execution(connection, &execution.id)?;
@@ -403,7 +417,7 @@ impl SqlStore {
         execution_id: String,
         updated_at_ms: i64,
     ) -> Result<()> {
-        self.write(move |connection| {
+        self.write(payload_bytes_of(&(&execution_id, &updated_at_ms))?, move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 set_latest_status(
                     connection,

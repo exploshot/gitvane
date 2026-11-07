@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use crate::dashboard::{DashboardRow, DashboardSnapshot, RowState, attention_item};
-use crate::recent_repositories::describe;
+use shared_types::recent_repositories::RecentRepositoryAvailability;
+
+use crate::recent_repositories::{REMOTE_SESSION_EXPIRED_NAME, describe};
 
 pub const RECENT_PREVIEW_LIMIT: usize = store::RECENT_REPOSITORY_LIMIT;
 
@@ -49,12 +51,22 @@ pub struct RecentSelection<'a> {
 }
 
 pub fn display_name(row: &DashboardRow) -> &str {
-    match (&row.entry.remote, Path::new(&row.entry.path).file_name().and_then(|name| name.to_str()))
-    {
-        (Some(remote), _) => &remote.label,
-        (None, Some(name)) => name,
-        (None, None) => &row.entry.path,
+    match (
+        &row.entry.remote,
+        row.entry.availability,
+        Path::new(&row.entry.path).file_name().and_then(|name| name.to_str()),
+    ) {
+        (Some(remote), _, _) => &remote.label,
+        (None, Some(RecentRepositoryAvailability::RemoteSessionExpired), _) => {
+            REMOTE_SESSION_EXPIRED_NAME
+        }
+        (None, _, Some(name)) => name,
+        (None, _, None) => &row.entry.path,
     }
+}
+
+pub fn count_in_scope(snapshot: &DashboardSnapshot, scope: RecentScope) -> usize {
+    snapshot.rows.iter().filter(|row| in_scope(row, scope)).count()
 }
 
 fn in_scope(row: &DashboardRow, scope: RecentScope) -> bool {

@@ -36,7 +36,6 @@ pub struct DashboardView {
     search_focus: FocusHandle,
     reopening: HashSet<String>,
     reported_failure: Option<String>,
-    last_removed: Option<RecentRepositoryEntry>,
 }
 
 impl DashboardView {
@@ -69,7 +68,6 @@ impl DashboardView {
             search_focus: cx.focus_handle(),
             reopening: HashSet::new(),
             reported_failure: None,
-            last_removed: None,
         }
     }
 
@@ -79,10 +77,6 @@ impl DashboardView {
 
     pub fn is_reopening(&self, path: &str) -> bool {
         self.reopening.contains(path)
-    }
-
-    pub fn last_removed(&self) -> Option<&RecentRepositoryEntry> {
-        self.last_removed.as_ref()
     }
 
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
@@ -213,12 +207,8 @@ impl DashboardView {
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
             Ok(entry) => match this.upgrade() {
-                Some(view) => {
-                    view.update(cx, |view, cx| {
-                        view.last_removed = Some(entry);
-                        cx.notify();
-                    });
-                    let action = undo_action(this.clone(), messages.clone());
+                Some(_) => {
+                    let action = undo_action(this.clone(), messages.clone(), entry);
                     messages.update(cx, |messages, cx| {
                         messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
                     });
@@ -230,22 +220,13 @@ impl DashboardView {
         .detach();
     }
 
-    pub fn restore_last_removed(&mut self, cx: &mut Context<Self>) {
-        let Some(entry) = self.last_removed.clone() else {
-            return;
-        };
+    pub fn restore_removed(&mut self, entry: RecentRepositoryEntry, cx: &mut Context<Self>) {
         let restoring = self.runtime.restore_recent(entry);
         let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match restoring.await {
-            Ok(()) => {
-                if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| {
-                        view.last_removed = None;
-                        cx.notify();
-                    });
-                }
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Err(error) = restoring.await {
+                deliver(&messages, Notice::failure(copy::RESTORE_FAILED, &error), cx);
             }
-            Err(error) => deliver(&messages, Notice::failure(copy::RESTORE_FAILED, &error), cx),
         })
         .detach();
     }
@@ -306,9 +287,14 @@ impl Notice {
 
 const BACKSPACE_KEY: &str = "backspace";
 
-fn undo_action(view: WeakEntity<DashboardView>, messages: Entity<MessageCentre>) -> ToastAction {
+fn undo_action(
+    view: WeakEntity<DashboardView>,
+    messages: Entity<MessageCentre>,
+    removed: RecentRepositoryEntry,
+) -> ToastAction {
     ToastAction::new(copy::UNDO_REMOVE, move |_, cx| {
-        if view.update(cx, |view, cx| view.restore_last_removed(cx)).is_err() {
+        let entry = removed.clone();
+        if view.update(cx, |view, cx| view.restore_removed(entry, cx)).is_err() {
             let messages = messages.clone();
             cx.defer(move |cx| {
                 messages.update(cx, |messages, cx| messages.push(copy::RESTORE_FAILED, None, cx))

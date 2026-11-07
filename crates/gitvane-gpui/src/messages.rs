@@ -9,7 +9,7 @@ use crate::atoms::action_button;
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, TOAST_ACTION_ID,
-    TOAST_ACTION_SELECTOR, message_entry_selector, toast_dismiss_id,
+    message_entry_selector, toast_action_selector, toast_dismiss_id,
 };
 use crate::theme;
 
@@ -67,10 +67,22 @@ impl MessageCentre {
         self.toasts.iter().map(|toast| toast.summary.clone()).collect()
     }
 
-    fn show(&mut self, toast: Toast) {
+    fn show(&mut self, toast: Toast, cx: &mut Context<Self>) {
+        let id = toast.id;
+        let lifetime = match toast.tone {
+            ToastTone::Failure => theme::TOAST_ERROR_DURATION,
+            ToastTone::Success => theme::TOAST_SUCCESS_DURATION,
+        };
         self.toasts.push(toast);
-        let overflow = self.toasts.len().saturating_sub(theme::TOAST_VISIBLE_LIMIT);
+        let overflow = self.toasts.len().saturating_sub(theme::TOAST_QUEUE_LIMIT);
         self.toasts.drain(..overflow);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(lifetime).await;
+            if let Some(centre) = this.upgrade() {
+                centre.update(cx, |centre, cx| centre.dismiss_toast(id, cx));
+            }
+        })
+        .detach();
     }
 
     fn next_toast_id(&mut self) -> u64 {
@@ -92,7 +104,7 @@ impl MessageCentre {
             summary: summary.clone(),
             detail: detail.map(SharedString::from),
         });
-        self.show(Toast { id, summary, tone: ToastTone::Failure, action: None });
+        self.show(Toast { id, summary, tone: ToastTone::Failure, action: None }, cx);
         cx.notify();
     }
 
@@ -103,19 +115,10 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let id = self.next_toast_id();
-        self.show(Toast {
-            id,
-            summary: summary.into(),
-            tone: ToastTone::Success,
-            action: Some(action),
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(theme::TOAST_SUCCESS_DURATION).await;
-            if let Some(centre) = this.upgrade() {
-                centre.update(cx, |centre, cx| centre.dismiss_toast(id, cx));
-            }
-        })
-        .detach();
+        self.show(
+            Toast { id, summary: summary.into(), tone: ToastTone::Success, action: Some(action) },
+            cx,
+        );
         cx.notify();
     }
 
@@ -132,7 +135,7 @@ impl MessageCentre {
         };
         let action = toast.action.map(|action| {
             let handler = action.handler.clone();
-            div().debug_selector(|| TOAST_ACTION_SELECTOR.to_owned()).child(action_button(
+            div().debug_selector(move || toast_action_selector(id)).child(action_button(
                 (TOAST_ACTION_ID, id as usize),
                 action.label,
                 true,
@@ -187,7 +190,8 @@ impl Default for MessageCentre {
 
 impl Render for MessageCentre {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let toasts = self.toasts.clone();
+        let hidden = self.toasts.len().saturating_sub(theme::TOAST_VISIBLE_LIMIT);
+        let toasts = self.toasts[hidden..].to_vec();
         let list = self.entries.iter().rev().map(Self::entry_row).collect::<Vec<_>>();
         let empty = list.is_empty();
         div()

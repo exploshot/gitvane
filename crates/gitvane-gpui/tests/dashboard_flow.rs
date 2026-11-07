@@ -9,15 +9,15 @@ use std::time::Duration;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     MESSAGE_TOAST_SELECTOR, PILL_ATTENTION_SELECTOR, PILL_STATUS_ISSUES_SELECTOR,
-    RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_SELECTOR, SEARCH_FIELD_SELECTOR, TOAST_ACTION_SELECTOR,
+    RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_SELECTOR, SEARCH_FIELD_SELECTOR,
     attention_action_selector, message_entry_selector, repository_action_selector,
-    repository_card_selector, unavailable_state_selector,
+    repository_card_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::RowBody;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
-use gitvane_gpui::theme::TOAST_SUCCESS_DURATION;
+use gitvane_gpui::theme::{TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, BackgroundExecutor, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, RemoteConnectError};
@@ -35,6 +35,9 @@ use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReo
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 const PRESENT: &str = "/work/present";
+const SECOND_PRESENT: &str = "/work/second-present";
+const FIRST_TOAST: u64 = 0;
+const SECOND_TOAST: u64 = 1;
 const EXTRA_MISSING: &str = "/work/extra-missing";
 const VANISHED: &str = "/work/vanished";
 const REMOTE: &str = "ssh://builder.test/srv/remote";
@@ -192,7 +195,7 @@ fn fixture(recent: Vec<RecentRepositoryEntry>) -> Fixture {
 
 fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
     let tokio = Runtime::new().expect("tokio runtime");
-    let present = HashSet::from([PRESENT.to_owned()]);
+    let present = HashSet::from([PRESENT.to_owned(), SECOND_PRESENT.to_owned()]);
     let recent_reads = Arc::new(AtomicUsize::new(0));
     let source =
         Arc::new(FakeSource { recent, present, detached, recent_reads: Arc::clone(&recent_reads) });
@@ -526,25 +529,45 @@ fn remove_then_undo_restores_the_removed_entry() {
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    assert!(mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
     mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
-    mounted.wait_until("removed entry kept for undo", |mounted| {
-        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.last_removed().is_some())
-    });
     mounted.wait_until("undo action on the toast", |mounted| {
-        mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_some()
+        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
     });
     assert_eq!(mounted.toast_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
     assert!(mounted.message_summaries().is_empty());
-    mounted.click(TOAST_ACTION_SELECTOR.to_owned());
-    mounted.wait_until("entry restored", |mounted| {
-        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.last_removed().is_none())
-    });
+    mounted.click(toast_action_selector(FIRST_TOAST));
+    mounted.wait_until("entry restored", |_| fixture.actions.restored().len() == 1);
     let restored = fixture.actions.restored();
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].path, PRESENT);
     assert!(mounted.message_summaries().is_empty());
     assert!(mounted.toast_summaries().is_empty());
+}
+
+#[test]
+fn undo_on_the_first_toast_restores_the_first_removed_entry_only() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
+    mounted.wait_until("first undo toast", |mounted| {
+        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
+    });
+    mounted.click(repository_action_selector(SECOND_PRESENT, RecentAction::Remove));
+    mounted.wait_until("second undo toast", |mounted| {
+        mounted.bounds(toast_action_selector(SECOND_TOAST)).is_some()
+    });
+    mounted.click(toast_action_selector(FIRST_TOAST));
+    mounted.wait_until("first entry restored", |_| fixture.actions.restored().len() == 1);
+    let restored = fixture.actions.restored();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].path, PRESENT);
+    mounted.redraw();
+    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
+    assert!(mounted.bounds(toast_action_selector(SECOND_TOAST)).is_some());
 }
 
 #[test]
@@ -556,7 +579,7 @@ fn removed_toast_expires_and_survives_a_later_failure_until_then() {
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     mounted.click(repository_action_selector(PRESENT, RecentAction::Remove));
     mounted.wait_until("undo action on the toast", |mounted| {
-        mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_some()
+        mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
     });
     mounted
         .messages
@@ -566,11 +589,14 @@ fn removed_toast_expires_and_survives_a_later_failure_until_then() {
         mounted.toast_summaries(),
         vec![copy::REMOVED_FROM_RECENTS.to_owned(), copy::OPEN_FAILED.to_owned()]
     );
-    assert!(mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some());
     mounted.executor.advance_clock(TOAST_SUCCESS_DURATION);
     mounted.redraw();
     assert_eq!(mounted.toast_summaries(), vec![copy::OPEN_FAILED.to_owned()]);
-    assert!(mounted.bounds(TOAST_ACTION_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
+    mounted.executor.advance_clock(TOAST_ERROR_DURATION);
+    mounted.redraw();
+    assert!(mounted.toast_summaries().is_empty());
 }
 
 #[test]

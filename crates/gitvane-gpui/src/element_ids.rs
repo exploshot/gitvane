@@ -8,7 +8,7 @@ pub const REFRESH_ACTION_SELECTOR: &str = "refresh-repositories";
 pub const OPEN_REPOSITORY_ACTION_ID: &str = "open-repository";
 pub const OPEN_REPOSITORY_ACTION_SELECTOR: &str = "open-repository";
 pub const TOAST_ACTION_ID: &str = "toast-action";
-pub const TOAST_ACTION_SELECTOR: &str = "toast-action";
+const TOAST_ACTION_SELECTOR_PREFIX: &str = "toast-action-";
 pub const SEARCH_FIELD_ID: &str = "recent-search";
 pub const SEARCH_FIELD_SELECTOR: &str = "recent-search";
 pub const PILL_STATUS_ISSUES_ID: &str = "recent-pill-status-issues";
@@ -69,6 +69,10 @@ pub fn attention_action_id(path: &str) -> SharedString {
 
 pub fn message_entry_selector(id: u64) -> String {
     format!("{MESSAGE_ENTRY_PREFIX}{id}")
+}
+
+pub fn toast_action_selector(id: u64) -> String {
+    format!("{TOAST_ACTION_SELECTOR_PREFIX}{id}")
 }
 
 pub fn toast_dismiss_id(id: u64) -> SharedString {

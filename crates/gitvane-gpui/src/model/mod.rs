@@ -5,8 +5,10 @@ pub mod times;
 use std::fmt::Display;
 
 use chrono::TimeZone;
-use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, attention_item};
-use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
+use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase};
+use workspace_runtime::dashboard_filter::{
+    EmptyReason, RecentFilter, RecentScope, count_in_scope, select_recents,
+};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
@@ -78,12 +80,8 @@ impl DashboardModel {
             rows_loaded,
             empty: selection.empty,
             total_rows: selection.total,
-            status_issue_count: snapshot.status_issues().len(),
-            attention_count: snapshot
-                .rows
-                .iter()
-                .filter(|row| attention_item(row).is_some())
-                .count(),
+            status_issue_count: count_in_scope(snapshot, RecentScope::StatusIssues),
+            attention_count: count_in_scope(snapshot, RecentScope::AttentionOnly),
         }
     }
 

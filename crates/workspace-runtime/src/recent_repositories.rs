@@ -24,6 +24,7 @@ const REMOTE_PATH_IS_LOCAL: &str = "recent repository is not a remote location";
 const SESSION_AUTHORITY_SEPARATOR: char = '-';
 const PATH_SEPARATOR: char = '/';
 const BARE_REPOSITORY_SUFFIX: &str = ".git";
+pub const REMOTE_SESSION_EXPIRED_NAME: &str = "Remote repository";
 pub const REMOTE_SESSION_EXPIRED_TEXT: &str =
     "The remote session ended. Reconnect to identify this repository.";
 

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::SystemTime;
 
 use shared_types::RepositoryStatus;
@@ -10,7 +11,9 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_filter::{
     EmptyReason, RECENT_PREVIEW_LIMIT, RecentFilter, RecentScope, select_recents,
 };
-use workspace_runtime::recent_repositories::describe;
+use workspace_runtime::recent_repositories::{
+    REMOTE_SESSION_EXPIRED_NAME, RemoteSessions, classify, describe,
+};
 
 const ROW_COUNT: usize = RECENT_PREVIEW_LIMIT + 4;
 const UNAVAILABLE_STRIDE: usize = 3;
@@ -18,6 +21,8 @@ const REMOTE_RAW_PATH: &str = "ssh://opaque-token";
 const REMOTE_HOST: &str = "builder.test";
 const REMOTE_PORT: u16 = 2222;
 const REMOTE_PATH: &str = "/srv/work";
+const EXPIRED_GRANT_LENGTH: usize = 32;
+const EXPIRED_SESSION_LENGTH: usize = 64;
 const REMOTE_LABEL: &str = "work";
 
 fn entry(index: usize) -> RecentRepositoryEntry {
@@ -180,22 +185,30 @@ fn attention_scope_reports_each_empty_reason() {
 }
 
 #[test]
-fn expired_session_matches_its_description_and_never_its_hex() {
-    let expired = RecentRepositoryEntry {
-        path: "ssh://session-0123456789abcdef/srv/work".to_owned(),
+fn expired_session_matches_its_name_and_description_and_never_its_grant() {
+    let grant = "a".repeat(EXPIRED_GRANT_LENGTH);
+    let session = "e".repeat(EXPIRED_SESSION_LENGTH);
+    let incarnation = "3".repeat(EXPIRED_SESSION_LENGTH);
+    let mut entries = vec![RecentRepositoryEntry {
+        path: format!("remote://{EXPIRED_SESSION_LENGTH}-{session}-{incarnation}/{grant}"),
         opened_at: 1,
-        availability: Some(RecentRepositoryAvailability::RemoteSessionExpired),
+        availability: None,
         remote: None,
-    };
+    }];
+    classify(&mut entries, &HashMap::new(), &RemoteSessions::process_without_sessions())
+        .expect("classify the expired session");
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::RemoteSessionExpired));
     let snapshot = DashboardSnapshot {
         generation: 1,
-        rows: vec![DashboardRow { entry: expired.clone(), state: RowState::Ready(report()) }],
+        rows: vec![DashboardRow { entry: entries[0].clone(), state: RowState::Ready(report()) }],
         ..DashboardSnapshot::default()
     };
     let select = |query: &str| {
         let filter = RecentFilter { query: query.to_owned(), ..RecentFilter::default() };
         select_recents(&snapshot, &filter).rows.len()
     };
-    assert_eq!(select(&describe(&expired)), 1);
-    assert_eq!(select("0123456789abcdef"), 0);
+    assert_eq!(select(&describe(&entries[0])), 1);
+    assert_eq!(select(&REMOTE_SESSION_EXPIRED_NAME.to_lowercase()), 1);
+    assert_eq!(select(&grant), 0);
+    assert_eq!(select(&session), 0);
 }

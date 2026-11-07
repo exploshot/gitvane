@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::Utc;
 use gitvane_gpui::model::DashboardModel;
 use shared_types::RepositoryStatus;
@@ -8,10 +10,14 @@ use workspace_runtime::dashboard::{
     BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState,
 };
 use workspace_runtime::dashboard_filter::RecentFilter;
-use workspace_runtime::recent_repositories::describe;
+use workspace_runtime::recent_repositories::{
+    REMOTE_SESSION_EXPIRED_NAME, RemoteSessions, classify, describe,
+};
 
-const REMOTE_PATH: &str = "ssh://builder.test:2222/srv/work";
-const EXPIRED_PATH: &str = "ssh://session-0123456789abcdef/srv/work";
+const REMOTE_PATH: &str = "remote://builder.test/srv/work?port=2222";
+const SESSION_HEX_LENGTH: usize = 64;
+const GRANT_LENGTH: usize = 32;
+const GRANT_ID: &str = "a";
 const LOCAL_PATH: &str = "/work/local";
 const ROW_COUNT: usize = 3;
 
@@ -37,6 +43,19 @@ fn report() -> RepositoryReport {
     )
 }
 
+fn expired_session_entry() -> RecentRepositoryEntry {
+    let session = "e".repeat(SESSION_HEX_LENGTH);
+    let incarnation = "3".repeat(SESSION_HEX_LENGTH);
+    let path = format!(
+        "remote://{SESSION_HEX_LENGTH}-{session}-{incarnation}/{}",
+        GRANT_ID.repeat(GRANT_LENGTH)
+    );
+    let mut entries = vec![entry(&path, None, None)];
+    classify(&mut entries, &HashMap::new(), &RemoteSessions::process_without_sessions())
+        .expect("classify the expired session");
+    entries.remove(0)
+}
+
 fn snapshot() -> DashboardSnapshot {
     let remote = RecentRemoteRepository {
         host: "builder.test".to_owned(),
@@ -44,11 +63,14 @@ fn snapshot() -> DashboardSnapshot {
         remote_path: "/srv/work".to_owned(),
         label: "work".to_owned(),
     };
-    let entries = [
+    snapshot_of(vec![
         entry(REMOTE_PATH, None, Some(remote)),
-        entry(EXPIRED_PATH, Some(RecentRepositoryAvailability::RemoteSessionExpired), None),
+        expired_session_entry(),
         entry(LOCAL_PATH, None, None),
-    ];
+    ])
+}
+
+fn snapshot_of(entries: Vec<RecentRepositoryEntry>) -> DashboardSnapshot {
     let rows = entries
         .into_iter()
         .map(|entry| DashboardRow { entry, state: RowState::Ready(report()) })
@@ -75,11 +97,14 @@ fn card_display_path_is_what_search_matches() {
 }
 
 #[test]
-fn expired_session_hex_is_neither_shown_nor_searchable() {
-    let snapshot = snapshot();
+fn expired_session_shows_the_remote_repository_name_and_is_not_searchable_by_grant() {
+    let expired = expired_session_entry();
+    let path = expired.path.clone();
+    let snapshot = snapshot_of(vec![expired]);
     let all = model_for(&snapshot, "");
-    let expired = all.row(EXPIRED_PATH).expect("expired row");
-    assert!(!expired.display_path.contains("0123456789abcdef"));
-    assert!(model_for(&snapshot, "0123456789abcdef").rows.is_empty());
-    assert!(model_for(&snapshot, "ssh://builder").rows.is_empty());
+    let row = all.row(&path).expect("expired row");
+    assert_eq!(row.title, REMOTE_SESSION_EXPIRED_NAME);
+    assert!(!row.display_path.contains(&GRANT_ID.repeat(GRANT_LENGTH)));
+    assert!(model_for(&snapshot, &GRANT_ID.repeat(GRANT_LENGTH)).rows.is_empty());
+    assert_eq!(model_for(&snapshot, REMOTE_SESSION_EXPIRED_NAME).rows.len(), 1);
 }

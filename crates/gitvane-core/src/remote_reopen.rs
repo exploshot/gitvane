@@ -21,6 +21,7 @@ use crate::remote_connections::{
 };
 
 pub const MAX_REMOTE_SESSIONS: usize = 16;
+pub const MAX_RETAINED_CLEANUP_FAILURES: usize = MAX_REMOTE_SESSIONS;
 const SESSION_STATE: &str = "remote reopen sessions";
 const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
@@ -110,6 +111,7 @@ struct LiveSession {
 struct ReopenState {
     sessions: HashMap<RemoteRecentLocation, LiveSession>,
     unreachable: HashSet<RemoteRecentLocation>,
+    unreported_cleanup: HashMap<RemoteRecentLocation, RemoteConnectError>,
 }
 
 enum Admission {
@@ -205,6 +207,25 @@ impl SessionRemoteReopener {
         })
     }
 
+    pub fn take_cleanup_failures(&self) -> Result<Vec<RemoteConnectError>> {
+        Ok(self.state()?.unreported_cleanup.drain().map(|(_, error)| error).collect())
+    }
+
+    fn retain_cleanup_failure(
+        &self,
+        location: RemoteRecentLocation,
+        error: RemoteConnectError,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        let mut state = self.state().map_err(RemoteConnectError::Protocol)?;
+        if !state.unreported_cleanup.contains_key(&location)
+            && state.unreported_cleanup.len() >= MAX_RETAINED_CLEANUP_FAILURES
+        {
+            return Err(RemoteConnectError::CleanupRetentionLimitReached);
+        }
+        state.unreported_cleanup.insert(location, error);
+        Ok(())
+    }
+
     pub async fn shutdown_all(&self) -> std::result::Result<(), RemoteConnectError> {
         let sessions: Vec<Arc<dyn RemoteSession>> = {
             let mut state = self.state().map_err(RemoteConnectError::Protocol)?;
@@ -274,13 +295,21 @@ impl SessionRemoteReopener {
         Ok(Admission::Adopted)
     }
 
-    fn mark_unreachable(
+    fn record_reachability(
         &self,
         location: RemoteRecentLocation,
         error: &RemoteConnectError,
     ) -> std::result::Result<(), RemoteConnectError> {
-        if matches!(error.without_diagnostics(), RemoteConnectError::HostUnreachable { .. }) {
-            self.state().map_err(RemoteConnectError::Protocol)?.unreachable.insert(location);
+        match error.without_diagnostics() {
+            RemoteConnectError::HostUnreachable { .. } => {
+                self.state().map_err(RemoteConnectError::Protocol)?.unreachable.insert(location);
+            }
+            RemoteConnectError::ConsentMissing
+            | RemoteConnectError::ConsentArtifactUnapproved
+            | RemoteConnectError::Cancelled => {
+                self.state().map_err(RemoteConnectError::Protocol)?.unreachable.remove(&location);
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -297,17 +326,19 @@ impl SessionRemoteReopener {
         let session = match self.connector.connect(reconnect_intent(&recent)?).await {
             Ok(session) => session,
             Err(error) => {
-                self.mark_unreachable(location, &error)?;
+                self.record_reachability(location, &error)?;
                 return Err(error);
             }
         };
         let Some(endpoint) = session.endpoints().into_iter().next() else {
             return Err(shutdown_after(session, RemoteConnectError::InvalidCatalog).await);
         };
-        match self.admit(location, &endpoint, &session) {
+        match self.admit(location.clone(), &endpoint, &session) {
             Ok(Admission::Adopted) => Ok(endpoint),
             Ok(Admission::Existing(existing)) => {
-                session.shutdown().await?;
+                if let Err(cleanup) = session.shutdown().await {
+                    self.retain_cleanup_failure(location, cleanup)?;
+                }
                 Ok(existing)
             }
             Ok(Admission::Full) => Err(shutdown_after(session, capacity_reached()).await),
@@ -315,14 +346,19 @@ impl SessionRemoteReopener {
         }
     }
 
-    fn evict(&self, endpoint: &str) -> Result<Option<Arc<dyn RemoteSession>>> {
+    fn evict_unreachable(&self, endpoint: &str) -> Result<Option<Arc<dyn RemoteSession>>> {
         let mut state = self.state()?;
-        let location = state
+        let Some(location) = state
             .sessions
             .iter()
             .find(|(_, live)| live.endpoint == endpoint)
-            .map(|(location, _)| location.clone());
-        Ok(location.and_then(|location| state.sessions.remove(&location)).map(|live| live.session))
+            .map(|(location, _)| location.clone())
+        else {
+            return Ok(None);
+        };
+        let closed = state.sessions.remove(&location).map(|live| live.session);
+        state.unreachable.insert(location);
+        Ok(closed)
     }
 
     async fn open_endpoint(&self, endpoint: String) -> Result<()> {
@@ -331,15 +367,14 @@ impl SessionRemoteReopener {
         match session.request(endpoint.clone(), probe).await {
             Ok(RpcResponse::Success(_)) => Ok(()),
             Ok(RpcResponse::Failure(failure)) => Err(crate::live_jobs::rpc_failure(failure)),
-            Err(Error::RemotePeerClosed) => {
-                if let Some(closed) = self.evict(&endpoint)? {
-                    closed
-                        .shutdown()
-                        .await
-                        .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
-                }
-                Err(Error::RemotePeerClosed)
-            }
+            Err(Error::RemotePeerClosed) => match self.evict_unreachable(&endpoint)? {
+                Some(closed) => match closed.shutdown().await {
+                    Ok(()) => Err(Error::RemotePeerClosed),
+                    Err(cleanup) => Err(Error::RemotePeerClosed
+                        .with_cleanup(crate::live_jobs::connection_failure(cleanup))),
+                },
+                None => Err(Error::RemotePeerClosed),
+            },
             Err(error) => Err(error),
         }
     }

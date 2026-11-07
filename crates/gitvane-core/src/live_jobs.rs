@@ -644,7 +644,7 @@ where
     failure
 }
 
-pub fn rpc_failure(response: RpcErrorResponse) -> Error {
+pub(crate) fn rpc_failure(response: RpcErrorResponse) -> Error {
     let failure = response.error;
     let (code, class) = match failure.typed {
         Some(typed) => match (typed.code(), typed.class()) {

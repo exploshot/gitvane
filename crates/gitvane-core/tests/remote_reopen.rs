@@ -1,11 +1,14 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::remote_connections::{ConsentedTransportInputs, consented_transport};
 use gitvane_core::remote_consent::{ConsentEnvironment, DeploymentConsentService};
 use gitvane_core::remote_reopen::{
     MAX_REMOTE_SESSIONS, RemoteSession, RemoteSessionConnector, RequestFuture, SessionFuture,
@@ -29,14 +32,20 @@ use workspace_runtime::dashboard_reopen::{
     ConsentRequirement, RemoteReopen, RemoteReopener, ReopenOutcome,
 };
 use workspace_runtime::reads::ReadResult;
-use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
+use workspace_runtime::recent_repositories::{
+    RemoteRecentLocation, RemoteRecentTarget, remote_recent_target,
+};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 const HOST: &str = "consent.example.test";
 const USER: &str = "operator";
 const PORT: u16 = 2222;
 const RECENT: &str = "remote://consent.example.test:2222/srv/repo.git?user=operator";
+const OTHER_RECENT: &str = "remote://consent.example.test:2222/srv/other.git?user=operator";
 const LOCAL_RECENT: &str = "/srv/local/repo";
+const STAGED_CHILD: &str = "GITVANE_REMOTE_REOPEN_STAGED_CHILD";
+const SSH_CALLS: &str = "ssh-calls";
+const STAGING_MARKER: &str = ".gitvane-stage-";
 const SESSION_ID: &str = "fixture-session-0001";
 const INCARNATION_ID: &str = "fixture-incarnation-0001";
 const GRANT_ID: &str = "fixture-grant-0001";
@@ -60,6 +69,7 @@ struct FakeSession {
     probe: Probe,
     probes: Arc<AtomicUsize>,
     shutdowns: Arc<AtomicUsize>,
+    failing_shutdown: bool,
 }
 
 fn session_endpoint(index: usize) -> String {
@@ -121,54 +131,83 @@ impl RemoteSession for FakeSession {
 
     fn shutdown(&self) -> SessionFuture<'_, ()> {
         self.shutdowns.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(()) })
+        let failing = self.failing_shutdown;
+        Box::pin(async move {
+            if failing { Err(RemoteConnectError::SupervisorStopped) } else { Ok(()) }
+        })
     }
 }
 
 struct FakeConnector {
     gate: Gate,
     probe: Probe,
-    catalog_size: usize,
+    catalog_size: fn(usize) -> usize,
+    rendezvous: Option<Arc<tokio::sync::Barrier>>,
+    failing_shutdown: bool,
     connects: AtomicUsize,
     probes: Arc<AtomicUsize>,
     shutdowns: Arc<AtomicUsize>,
     intents: Mutex<Vec<RemoteConnectIntent>>,
 }
 
+fn open_attempt() -> Result<(), RemoteConnectError> {
+    Ok(())
+}
+
+fn unreachable_attempt() -> Result<(), RemoteConnectError> {
+    Err(RemoteConnectError::HostUnreachable { phase: RemoteConnectPhase::Capability })
+}
+
 impl FakeConnector {
-    fn new(gate: Gate, probe: Probe) -> Arc<Self> {
-        Arc::new(Self {
+    fn build(gate: Gate, probe: Probe) -> Self {
+        Self {
             gate,
             probe,
-            catalog_size: 1,
+            catalog_size: |_| 1,
+            rendezvous: None,
+            failing_shutdown: false,
             connects: AtomicUsize::new(0),
             probes: Arc::new(AtomicUsize::new(0)),
             shutdowns: Arc::new(AtomicUsize::new(0)),
             intents: Mutex::new(Vec::new()),
-        })
+        }
+    }
+
+    fn new(gate: Gate, probe: Probe) -> Arc<Self> {
+        Arc::new(Self::build(gate, probe))
     }
 
     fn open(probe: Probe) -> Arc<Self> {
-        Self::new(Box::new(|_| Ok(())), probe)
+        Self::new(Box::new(|_| open_attempt()), probe)
     }
 
-    fn empty_catalog() -> Arc<Self> {
+    fn empty_catalog_after_first() -> Arc<Self> {
         Arc::new(Self {
-            gate: Box::new(|_| Ok(())),
-            probe: Probe::ChangeToken,
-            catalog_size: 0,
-            connects: AtomicUsize::new(0),
-            probes: Arc::new(AtomicUsize::new(0)),
-            shutdowns: Arc::new(AtomicUsize::new(0)),
-            intents: Mutex::new(Vec::new()),
+            catalog_size: |attempt| usize::from(attempt == 0),
+            ..Self::build(Box::new(|_| open_attempt()), Probe::ChangeToken)
+        })
+    }
+
+    fn failing_shutdown(probe: Probe, rendezvous: Option<Arc<tokio::sync::Barrier>>) -> Arc<Self> {
+        Arc::new(Self {
+            rendezvous,
+            failing_shutdown: true,
+            ..Self::build(Box::new(|_| open_attempt()), probe)
         })
     }
 
     fn consented(
         service: Arc<DeploymentConsentService>,
         request: RemoteDeploymentConsentRequest,
+        first_attempt: fn() -> Result<(), RemoteConnectError>,
     ) -> Arc<Self> {
-        Self::new(Box::new(move |_| service.evaluate(&request)), Probe::ChangeToken)
+        Self::new(
+            Box::new(move |attempt| match attempt {
+                0 => first_attempt(),
+                _ => service.evaluate(&request),
+            }),
+            Probe::ChangeToken,
+        )
     }
 
     fn connects(&self) -> usize {
@@ -185,13 +224,18 @@ impl RemoteSessionConnector for FakeConnector {
         let attempt = self.connects.fetch_add(1, Ordering::SeqCst);
         self.intents.lock().unwrap().push(intent);
         Box::pin(async move {
+            if let Some(rendezvous) = &self.rendezvous {
+                rendezvous.wait().await;
+            }
             (self.gate)(attempt)?;
-            let endpoints = (0..self.catalog_size).map(|_| session_endpoint(attempt)).collect();
+            let endpoints =
+                (0..(self.catalog_size)(attempt)).map(|_| session_endpoint(attempt)).collect();
             Ok(Arc::new(FakeSession {
                 endpoints,
                 probe: self.probe,
                 probes: Arc::clone(&self.probes),
                 shutdowns: Arc::clone(&self.shutdowns),
+                failing_shutdown: self.failing_shutdown,
             }) as Arc<dyn RemoteSession>)
         })
     }
@@ -206,11 +250,26 @@ fn reopen_over(connector: &Arc<FakeConnector>) -> (Arc<SessionRemoteReopener>, R
     (reopener, reopen)
 }
 
+fn unreachable_code() -> &'static str {
+    unreachable_attempt().unwrap_err().typed_code_class().0
+}
+
 fn failure_code(outcome: &ReopenOutcome) -> &'static str {
     match outcome {
         ReopenOutcome::Failed(failure) => failure.code,
         other => panic!("expected a failed reopen, got {other:?}"),
     }
+}
+
+fn location_of(path: &str) -> RemoteRecentLocation {
+    let RemoteRecentTarget::Reconnectable(recent) = remote_recent_target(path).unwrap() else {
+        panic!("fixture recent must be reconnectable");
+    };
+    recent.location()
+}
+
+fn endpoints(indexes: &[usize]) -> HashSet<String> {
+    indexes.iter().map(|index| session_endpoint(*index)).collect()
 }
 
 fn target() -> RemoteDeploymentTarget {
@@ -273,7 +332,8 @@ impl ConsentFixture {
         fs::write(
             &ssh_binary,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname %s\\nuser %s\\nport %s\\n' '{HOST}' '{USER}' '{PORT}'; exit 0; fi\nprintf 'GITVANE_HOST_V2\\n{}\\n{}\\n{uid}\\n/home/operator\\n{runtime_root}/gv-{uid}\\n'\n",
+                "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname %s\\nuser %s\\nport %s\\n' '{HOST}' '{USER}' '{PORT}'; exit 0; fi\nprintf '%s\\n' \"$*\" >> '{}'\nprintf 'GITVANE_HOST_V2\\n{}\\n{}\\n{uid}\\n/home/operator\\n{runtime_root}/gv-{uid}\\n'\n",
+                root.path().join(SSH_CALLS).display(),
                 target.os(),
                 target.arch(),
             ),
@@ -324,7 +384,6 @@ async fn reachable_recent_reopens_once_and_reuses_the_session() {
     let sessions = reopener.sessions().unwrap();
     assert_eq!(sessions.live_endpoints.len(), 1);
     assert!(sessions.live_endpoints.contains(&session_endpoint(0)));
-    assert!(sessions.unreachable_locations.is_empty());
     assert!(reopener.session(&session_endpoint(0)).unwrap().is_some());
     reopener.shutdown_all().await.unwrap();
     assert_eq!(connector.shutdowns(), 1);
@@ -332,17 +391,33 @@ async fn reachable_recent_reopens_once_and_reuses_the_session() {
 }
 
 #[tokio::test]
-async fn cancelled_connect_is_abandoned() {
-    let connector =
-        FakeConnector::new(Box::new(|_| Err(RemoteConnectError::Cancelled)), Probe::ChangeToken);
+async fn cancelled_connect_is_abandoned_and_clears_unreachable() {
+    let connector = FakeConnector::new(
+        Box::new(|attempt| match attempt {
+            0 => open_attempt(),
+            1 => unreachable_attempt(),
+            _ => Err(RemoteConnectError::Cancelled),
+        }),
+        Probe::ChangeToken,
+    );
     let (reopener, reopen) = reopen_over(&connector);
+    assert_eq!(
+        reopen.reopen(OTHER_RECENT).await,
+        ReopenOutcome::Reopened { endpoint: session_endpoint(0) }
+    );
+    assert_eq!(failure_code(&reopen.reopen(RECENT).await), unreachable_code());
+    let populated = reopener.sessions().unwrap();
+    assert_eq!(populated.live_endpoints, endpoints(&[0]));
+    assert_eq!(populated.unreachable_locations, HashSet::from([location_of(RECENT)]));
     let outcome = reopen.reopen(RECENT).await;
     let ReopenOutcome::Abandoned(failure) = outcome else {
         panic!("expected an abandoned reopen, got {outcome:?}");
     };
     assert_eq!(failure.code, RemoteConnectError::Cancelled.typed_code_class().0);
-    assert_eq!(connector.connects(), 1);
-    assert!(reopener.sessions().unwrap().live_endpoints.is_empty());
+    assert_eq!(connector.connects(), 3);
+    let after = reopener.sessions().unwrap();
+    assert_eq!(after.live_endpoints, populated.live_endpoints);
+    assert!(after.unreachable_locations.is_empty());
 }
 
 #[tokio::test]
@@ -355,15 +430,10 @@ async fn unreachable_host_is_a_typed_failure_and_recovers_on_reconnect() {
         Probe::ChangeToken,
     );
     let (reopener, reopen) = reopen_over(&connector);
-    let unreachable = RemoteConnectError::HostUnreachable { phase: RemoteConnectPhase::Capability };
-    assert_eq!(failure_code(&reopen.reopen(RECENT).await), unreachable.typed_code_class().0);
-    let RemoteRecentTarget::Reconnectable(recent) = remote_recent_target(RECENT).unwrap() else {
-        panic!("fixture recent must be reconnectable");
-    };
+    assert_eq!(failure_code(&reopen.reopen(RECENT).await), unreachable_code());
     let sessions = reopener.sessions().unwrap();
     assert_eq!(sessions.unreachable_locations.len(), 1);
-    assert!(sessions.unreachable_locations.contains(&recent.location()));
-    assert!(sessions.live_endpoints.is_empty());
+    assert!(sessions.unreachable_locations.contains(&location_of(RECENT)));
     assert_eq!(
         reopen.reopen(RECENT).await,
         ReopenOutcome::Reopened { endpoint: session_endpoint(1) }
@@ -397,26 +467,73 @@ async fn refused_probe_fails_with_the_remote_code() {
 }
 
 #[tokio::test]
-async fn closed_peer_evicts_and_shuts_down_the_session() {
+async fn closed_peer_evicts_shuts_down_and_marks_the_location_unreachable() {
     let connector = FakeConnector::open(Probe::PeerClosed);
     let (reopener, reopen) = reopen_over(&connector);
+    assert_eq!(reopener.connect(RECENT.to_owned()).await.unwrap(), session_endpoint(0));
+    let populated = reopener.sessions().unwrap();
+    assert_eq!(populated.live_endpoints, endpoints(&[0]));
     assert_eq!(failure_code(&reopen.reopen(RECENT).await), Error::RemotePeerClosed.code());
+    assert_eq!(connector.connects(), 1);
     assert_eq!(connector.shutdowns(), 1);
-    assert!(reopener.sessions().unwrap().live_endpoints.is_empty());
+    let closed = reopener.sessions().unwrap();
+    assert!(closed.live_endpoints.is_empty());
+    assert_eq!(closed.unreachable_locations, HashSet::from([location_of(RECENT)]));
     assert!(reopener.session(&session_endpoint(0)).unwrap().is_none());
 }
 
 #[tokio::test]
+async fn closed_peer_keeps_the_typed_primary_and_attaches_the_cleanup_failure() {
+    let connector = FakeConnector::failing_shutdown(Probe::PeerClosed, None);
+    let (reopener, _reopen) = reopen_over(&connector);
+    let endpoint = reopener.connect(RECENT.to_owned()).await.unwrap();
+    assert_eq!(reopener.sessions().unwrap().live_endpoints, endpoints(&[0]));
+    let error = reopener.open(endpoint).await.unwrap_err();
+    assert!(matches!(error.primary(), Some(Error::RemotePeerClosed)));
+    assert!(matches!(error.cleanup(), Some(Error::RemoteCall { .. })));
+    assert_eq!(error.code(), Error::RemotePeerClosed.code());
+    assert_eq!(connector.shutdowns(), 1);
+    let closed = reopener.sessions().unwrap();
+    assert!(closed.live_endpoints.is_empty());
+    assert_eq!(closed.unreachable_locations, HashSet::from([location_of(RECENT)]));
+}
+
+#[tokio::test]
+async fn duplicate_session_cleanup_failure_still_returns_the_existing_endpoint() {
+    let rendezvous = Arc::new(tokio::sync::Barrier::new(2));
+    let connector = FakeConnector::failing_shutdown(Probe::ChangeToken, Some(rendezvous));
+    let (reopener, _reopen) = reopen_over(&connector);
+    let (first, second) =
+        tokio::join!(reopener.connect(RECENT.to_owned()), reopener.connect(RECENT.to_owned()));
+    let adopted = first.unwrap();
+    assert_eq!(second.unwrap(), adopted);
+    assert!(endpoints(&[0, 1]).contains(&adopted));
+    assert_eq!(connector.connects(), 2);
+    assert_eq!(connector.shutdowns(), 1);
+    assert_eq!(reopener.sessions().unwrap().live_endpoints, HashSet::from([adopted]));
+    let failures = reopener.take_cleanup_failures().unwrap();
+    assert_eq!(failures.len(), 1);
+    assert!(matches!(failures[0], RemoteConnectError::SupervisorStopped));
+    assert!(reopener.take_cleanup_failures().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn empty_catalog_fails_and_releases_the_session() {
-    let connector = FakeConnector::empty_catalog();
+    let connector = FakeConnector::empty_catalog_after_first();
     let (reopener, reopen) = reopen_over(&connector);
+    assert_eq!(
+        reopen.reopen(OTHER_RECENT).await,
+        ReopenOutcome::Reopened { endpoint: session_endpoint(0) }
+    );
+    let populated = reopener.sessions().unwrap().live_endpoints;
+    assert_eq!(populated, endpoints(&[0]));
     assert_eq!(
         failure_code(&reopen.reopen(RECENT).await),
         RemoteConnectError::InvalidCatalog.typed_code_class().0
     );
-    assert_eq!(connector.connects(), 1);
+    assert_eq!(connector.connects(), 2);
     assert_eq!(connector.shutdowns(), 1);
-    assert!(reopener.sessions().unwrap().live_endpoints.is_empty());
+    assert_eq!(reopener.sessions().unwrap().live_endpoints, populated);
 }
 
 #[tokio::test]
@@ -454,21 +571,26 @@ async fn missing_consent_requires_consent_then_approval_reopens() {
     let fixture = ConsentFixture::new();
     let service = fixture.service(&fixture.first_artifact);
     let request = fixture.prepare(&service).await;
-    let connector = FakeConnector::consented(Arc::clone(&service), request.clone());
+    let connector =
+        FakeConnector::consented(Arc::clone(&service), request.clone(), unreachable_attempt);
     let (reopener, reopen) = reopen_over(&connector);
+    assert_eq!(failure_code(&reopen.reopen(RECENT).await), unreachable_code());
+    let unreachable = reopener.sessions().unwrap().unreachable_locations;
+    assert_eq!(unreachable, HashSet::from([location_of(RECENT)]));
     assert_eq!(
         reopen.reopen(RECENT).await,
         ReopenOutcome::ConsentRequired(ConsentRequirement::Missing)
     );
-    assert!(reopener.sessions().unwrap().live_endpoints.is_empty());
+    assert!(reopener.sessions().unwrap().unreachable_locations.is_empty());
     let grant = service.approve(request.clone()).await.unwrap();
     assert!(grant.authorizes(&request));
     assert_eq!(service.list().unwrap().grants.len(), 1);
     assert_eq!(
         reopen.reopen(RECENT).await,
-        ReopenOutcome::Reopened { endpoint: session_endpoint(1) }
+        ReopenOutcome::Reopened { endpoint: session_endpoint(2) }
     );
-    assert_eq!(connector.connects(), 2);
+    assert_eq!(connector.connects(), 3);
+    assert_eq!(reopener.sessions().unwrap().live_endpoints, endpoints(&[2]));
 }
 
 #[tokio::test]
@@ -479,30 +601,97 @@ async fn changed_artifact_requires_fresh_approval() {
     first.approve(approved).await.unwrap();
     let second = fixture.service(&fixture.second_artifact);
     let changed = fixture.prepare(&second).await;
-    let connector = FakeConnector::consented(Arc::clone(&second), changed);
-    let (_reopener, reopen) = reopen_over(&connector);
+    let connector = FakeConnector::consented(Arc::clone(&second), changed, unreachable_attempt);
+    let (reopener, reopen) = reopen_over(&connector);
+    assert_eq!(failure_code(&reopen.reopen(RECENT).await), unreachable_code());
+    let unreachable = reopener.sessions().unwrap().unreachable_locations;
+    assert_eq!(unreachable, HashSet::from([location_of(RECENT)]));
     assert_eq!(
         reopen.reopen(RECENT).await,
         ReopenOutcome::ConsentRequired(ConsentRequirement::ArtifactUnapproved)
     );
+    assert!(reopener.sessions().unwrap().unreachable_locations.is_empty());
     assert_eq!(second.list().unwrap().grants.len(), 1);
 }
 
 #[tokio::test]
 async fn declined_consent_persists_nothing_and_keeps_requiring_consent() {
     let fixture = ConsentFixture::new();
+    let other = fixture.service(&fixture.second_artifact);
+    let other_request = fixture.prepare(&other).await;
+    other.approve(other_request).await.unwrap();
     let service = fixture.service(&fixture.first_artifact);
+    assert_eq!(service.list().unwrap().grants.len(), 1);
+    assert!(service.revoke(&target()).unwrap());
     let request = fixture.prepare(&service).await;
     assert!(service.decline(&request).unwrap());
     assert!(!service.decline(&request).unwrap());
     assert!(matches!(service.approve(request.clone()).await, Err(Error::Validation { .. })));
     assert!(service.list().unwrap().grants.is_empty());
-    let connector = FakeConnector::consented(Arc::clone(&service), request);
+    let connector = FakeConnector::consented(Arc::clone(&service), request, open_attempt);
     let (reopener, reopen) = reopen_over(&connector);
+    assert_eq!(
+        reopen.reopen(OTHER_RECENT).await,
+        ReopenOutcome::Reopened { endpoint: session_endpoint(0) }
+    );
+    let populated = reopener.sessions().unwrap().live_endpoints;
+    assert_eq!(populated, endpoints(&[0]));
     assert_eq!(
         reopen.reopen(RECENT).await,
         ReopenOutcome::ConsentRequired(ConsentRequirement::Missing)
     );
-    assert_eq!(connector.connects(), 1);
-    assert!(reopener.sessions().unwrap().live_endpoints.is_empty());
+    assert_eq!(connector.connects(), 2);
+    assert_eq!(reopener.sessions().unwrap().live_endpoints, populated);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn staged_connector_without_a_grant_refuses_before_staging() {
+    if std::env::var_os(STAGED_CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "staged_connector_without_a_grant_refuses_before_staging",
+                "--nocapture",
+            ])
+            .env(STAGED_CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+
+    let fixture = ConsentFixture::new();
+    let root = fixture.ssh_binary.parent().unwrap().to_path_buf();
+    let search_path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(root.clone()).chain(std::env::split_paths(&search_path)),
+    )
+    .unwrap();
+    unsafe { std::env::set_var("PATH", path) };
+    let transport = consented_transport(ConsentedTransportInputs {
+        database: Arc::clone(&fixture.database),
+        artifacts: vec![Arc::clone(&fixture.first_artifact)],
+        rejected_artifacts: Vec::new(),
+        resource_dir: None,
+        grantee: DurableGrantee::Gui,
+        known_hosts: fixture.known_hosts.clone(),
+        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned()).unwrap(),
+    });
+    let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));
+    let reopen =
+        RemoteReopen::new(Arc::clone(&reopener) as Arc<dyn RemoteReopener>, RetryPolicy::STANDARD);
+    assert_eq!(
+        reopen.reopen(RECENT).await,
+        ReopenOutcome::ConsentRequired(ConsentRequirement::Missing)
+    );
+    let calls = fs::read_to_string(root.join(SSH_CALLS)).unwrap();
+    let invocations: Vec<&str> = calls.lines().collect();
+    assert!(!invocations.is_empty());
+    let digest = fixture.first_artifact.manifest().sha256();
+    let staged: Vec<&&str> = invocations
+        .iter()
+        .filter(|line| line.contains(STAGING_MARKER) || line.contains(digest))
+        .collect();
+    assert!(staged.is_empty(), "staging ran before consent: {staged:?}");
 }

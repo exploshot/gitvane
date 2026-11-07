@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from process_bounds import PROCESS_START_SECONDS
 
 ROOT = Path(__file__).resolve().parents[3]
 GATE_PATH = ROOT / 'tools/ci/gate.py'
@@ -20,7 +21,6 @@ MODULE_CHECK_SCRIPT = 'tools/ci/module_cache_slot.py'
 MODULE_CHECK_PATH = ROOT / MODULE_CHECK_SCRIPT
 MODULE_REFUSAL_STATUS = 1
 MAKE_FIXTURE_SCRIPTS = ('gate.py', 'read_dagger_var.py')
-MAKE_FIXTURE_TIMEOUT_SECONDS = 15
 MAKE_GATE_WRAPPER_CONDITION = 'ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)'
 FIXTURE_ENGINE = 'tcp://fixture.invalid:1234'
 CAPTURE_GOAL = 'capture-ipc-bindings-contract'
@@ -258,7 +258,7 @@ def dry_run(goal, slot, probe=''):
              f'GATE_RAW_LOG={temporary}/gate.log', f'DAGGER_ENGINE={FIXTURE_ENGINE}',
              f'DAGGER_CACHE_SLOT={slot}'),
             cwd=root, capture_output=True, text=True, check=False,
-            timeout=MAKE_FIXTURE_TIMEOUT_SECONDS)
+            timeout=PROCESS_START_SECONDS)
     if result.returncode:
         raise AssertionError(result.stderr)
     return result.stdout

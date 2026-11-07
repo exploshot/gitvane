@@ -11,6 +11,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from process_bounds import PROCESS_START_SECONDS
 
 
 GATE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -92,7 +93,7 @@ class GateExportTests(unittest.TestCase):
                                                      supervisor_silence_seconds=GROWING_SILENCE_SECONDS)
             started = time.monotonic()
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                                    timeout=10, check=False)
+                                    timeout=PROCESS_START_SECONDS, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertGreater(time.monotonic() - started, float(GROWING_SILENCE_SECONDS))
             self.assertEqual(artifact.stat().st_size, CHUNK_COUNT * CHUNK_BYTES)
@@ -109,7 +110,7 @@ class GateExportTests(unittest.TestCase):
             destination, artifact = self.published_artifact(root)
             command = self.supervised_export_command(root, destination, STALLED)
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                                    timeout=10, check=False)
+                                    timeout=PROCESS_START_SECONDS, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('gate-silence: GATE RED', result.stdout + result.stderr)
             self.assertIn('No command output or export growth', result.stdout + result.stderr)
@@ -222,7 +223,7 @@ class GateExportTests(unittest.TestCase):
             marker.parent.mkdir(parents=True)
             marker.write_text('keep')
             result = subprocess.run(self.export_command(destination, STALLED), cwd=root,
-                                    capture_output=True, text=True, timeout=10, check=False)
+                                    capture_output=True, text=True, timeout=PROCESS_START_SECONDS, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('gate-silence: GATE RED', result.stderr)
             self.assertIn('No command output or export growth', result.stderr)
@@ -239,7 +240,7 @@ class GateExportTests(unittest.TestCase):
             artifact.parent.mkdir(parents=True)
             artifact.write_bytes(b'old')
             result = subprocess.run(self.export_command(destination, STALLED), cwd=root,
-                                    capture_output=True, text=True, timeout=10, check=False)
+                                    capture_output=True, text=True, timeout=PROCESS_START_SECONDS, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('No command output or export growth', result.stderr)
             self.assertEqual(artifact.read_bytes(), b'old')
@@ -250,7 +251,7 @@ class GateExportTests(unittest.TestCase):
             root = Path(temporary)
             destination = root / 'dist'
             result = subprocess.run(self.export_command(Path('dist'), STALLED), cwd=root,
-                                    capture_output=True, text=True, timeout=10, check=False)
+                                    capture_output=True, text=True, timeout=PROCESS_START_SECONDS, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('No command output or export growth', result.stderr)
             self.assertFalse(destination.exists())
@@ -264,7 +265,7 @@ class GateExportTests(unittest.TestCase):
             artifact.parent.mkdir(parents=True)
             artifact.write_bytes(b'old')
             result = subprocess.run(self.export_command(destination, TRANSFER, str(destination)),
-                                    cwd=root, capture_output=True, text=True, timeout=10,
+                                    cwd=root, capture_output=True, text=True, timeout=PROCESS_START_SECONDS,
                                     check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(artifact.stat().st_size, CHUNK_COUNT * CHUNK_BYTES)

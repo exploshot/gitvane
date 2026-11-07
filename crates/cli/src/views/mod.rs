@@ -73,6 +73,7 @@ pub use tag::{deleted as tag_deleted, list as tags};
 pub use transport::{fetch, pull, push, push_delete};
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::recovery as merge_cleanup_recovery;
+pub use worktrees::recovery_hinting as merge_cleanup_recovery_hinting;
 pub use worktrees::render as worktrees;
 pub use worktrees::render_state as worktree_state;
 

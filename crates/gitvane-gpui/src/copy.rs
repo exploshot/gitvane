@@ -53,7 +53,6 @@ pub const REOPEN_ALREADY: &str = "This repository is already reopening";
 pub const PICKER_PROMPT: &str = "Open repository";
 pub const PICKER_FAILED: &str = "The folder picker failed";
 pub const RUNTIME_STOPPED: &str = "The repository runtime stopped responding";
-pub const NAV_DASHBOARD: &str = "Dashboard";
 pub const TAB_DASHBOARD: &str = "Dashboard";
 
 pub fn changed_files(count: usize) -> String {
@@ -78,7 +77,4 @@ pub fn behind(count: u32) -> String {
     format!("{count} behind")
 }
 
-pub fn action_in(action: &str, repository: &str) -> String {
-    format!("{action} in {repository}")
-}
 pub const UP_TO_DATE: &str = "Up to date";

@@ -97,13 +97,10 @@ impl DashboardModel {
         } else {
             AttentionState::Clear
         };
-        let settled_rows = snapshot.rows.iter().any(|row| row.state.phase() != RowPhase::Loading);
+        let mut local_rows = snapshot.rows.iter().filter(|row| !row.is_remote()).peekable();
         let rows_loaded = snapshot.generation > 0
-            && if snapshot.rows.is_empty() {
-                !snapshot.refreshing && snapshot.recent_failure.is_none()
-            } else {
-                settled_rows
-            };
+            && local_rows.peek().is_some()
+            && local_rows.all(|row| row.state.phase() != RowPhase::Loading);
         Self {
             rows,
             groups,

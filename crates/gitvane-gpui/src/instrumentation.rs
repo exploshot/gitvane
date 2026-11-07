@@ -44,12 +44,11 @@ impl FirstFrameProbe {
         Self { clock, sink, emitted: false }
     }
 
-    pub fn rows_rendered(&mut self) -> bool {
+    pub fn rows_rendered(&mut self) {
         if self.emitted {
-            return false;
+            return;
         }
         self.emitted = true;
         (self.sink)(self.clock.elapsed());
-        true
     }
 }

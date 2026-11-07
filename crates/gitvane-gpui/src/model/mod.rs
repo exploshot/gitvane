@@ -9,7 +9,7 @@ use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
-pub use rows::{ReadySummary, RowBody, RowTitle, RowView, StatusTone};
+pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {

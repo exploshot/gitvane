@@ -166,17 +166,10 @@ fn credential_prefix_resets_only_on_actual_newlines() {
 }
 
 #[test]
-fn credential_prefix_preserves_benign_and_incomplete_escapes() {
+fn credential_prefix_preserves_benign_prefixes() {
     use shared_types::agent_tooling::ToolTextCredentialPrefix;
 
-    let cases = [
-        "build failed",
-        "/worktree/src/main.rs",
-        r"\u0061lpha",
-        r"\uD83D\uDE00plain",
-        r"\uD800xplain",
-        r"\u00",
-    ];
+    let cases = ["build failed", "/worktree/src/main.rs", "alpha", "plain-text 12345"];
     let mut checked = 0;
     let mut checked_prefixes = 0;
     for text in cases {
@@ -191,7 +184,7 @@ fn credential_prefix_preserves_benign_and_incomplete_escapes() {
         checked_prefixes += checked_bytes;
         checked += 1;
     }
-    assert_eq!(checked, 6);
+    assert_eq!(checked, cases.len());
     assert!(checked_prefixes > 0);
 }
 
@@ -1030,4 +1023,21 @@ fn policy_decision_sets_reject_duplicates_and_oversized_sequences() {
 fn integration_harness_registers_agent_tooling_tests() {
     assert!(include_str!("shared-types/main.rs").contains("mod agent_tooling;"));
     assert!(!include_str!("../src/lib.rs").contains("mod agent_tooling_tests;"));
+}
+
+#[test]
+fn credential_prefix_marks_every_backslash_prefix_sensitive() {
+    use shared_types::agent_tooling::ToolTextCredentialPrefix;
+
+    let cases = [r"\u0061lpha", r"\uD800xplain", r"\u00", r#"{"msg":"\\u0074oken="#];
+    let mut checked = 0;
+    for text in cases {
+        let mut prefix = ToolTextCredentialPrefix::default();
+        prefix.observe(text.as_bytes());
+        assert!(prefix.sensitive(b"S3CR3TVALUE\"}"), "{text}");
+        prefix.observe(b"\n");
+        assert!(!prefix.sensitive(b"S3CR3TVALUE"), "reset after {text}");
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
 }

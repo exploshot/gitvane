@@ -1113,7 +1113,7 @@ fn open_peer_sql_store_with_mode(
         restrict_existing_sqlite_file(&path)?;
         let mut connection = establish(&path)?;
         restrict_sidecars(&path)?;
-        apply_peer_migrations(&mut connection)?;
+        apply_peer_migrations(&mut connection, &path)?;
         restrict_sidecars(&path)?;
         ensure_peer_durable_ready(&mut connection, &path)?;
         Ok((connection, register_peer_presence(&path)?))

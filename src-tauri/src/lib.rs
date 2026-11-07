@@ -133,11 +133,11 @@ pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             platform_commands::get_host_platform,
-            profile_writer_commands::get_profile_writer_state,
             guest_layer_commands::get_guest_layer_status,
             guest_layer_commands::fetch_guest_layer,
             guest_layer_commands::remove_guest_layer,
             guest_layer_commands::prune_guest_layers,
+            profile_writer_commands::get_profile_writer_state,
             flow_commands::list_flows,
             flow_commands::list_flow_executions,
             flow_commands::get_flow_execution,

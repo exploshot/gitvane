@@ -4,11 +4,11 @@
   "commandCount": 455,
   "commands": [
     "get_host_platform",
-    "get_profile_writer_state",
     "get_guest_layer_status",
     "fetch_guest_layer",
     "remove_guest_layer",
     "prune_guest_layers",
+    "get_profile_writer_state",
     "list_flows",
     "list_flow_executions",
     "get_flow_execution",

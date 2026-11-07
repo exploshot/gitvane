@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use providers_remote::TransportLimits;
 #[cfg(not(debug_assertions))]
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_protocol::ProtocolText;
@@ -317,30 +316,23 @@ fn register_remote_transport(
         daemon_artifacts.len(),
         daemon_artifact_base_label
     );
-    let deployment_consent = Arc::new(
-        ngg::remote_consent::DeploymentConsentService::new(
-            sql_store,
-            daemon_artifacts.clone(),
-            resource_dir.clone(),
-            store::DurableGrantee::Gui,
-        )
-        .with_rejected_artifacts(rejected_daemon_artifacts.clone()),
-    );
-    manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     // see NGG-273
-    let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
-        known_hosts: providers_remote::user_known_hosts()?,
-        artifacts: daemon_artifacts,
-        rejected_artifacts: rejected_daemon_artifacts,
-        resource_dir,
-        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
-        limits: TransportLimits::default(),
-        consent: deployment_consent,
-    };
+    let transport = gitvane_core::remote_connections::consented_transport(
+        gitvane_core::remote_connections::ConsentedTransportInputs {
+            database: sql_store,
+            artifacts: daemon_artifacts,
+            rejected_artifacts: rejected_daemon_artifacts,
+            resource_dir,
+            grantee: store::DurableGrantee::Gui,
+            known_hosts: providers_remote::user_known_hosts()?,
+            client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
+        },
+    );
+    manage_once(app, transport.consent, DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     let remote_service = ngg::remote_connections::service::RemoteConnectionService::new(
         tauri::async_runtime::handle().inner().clone(),
         Arc::new(ngg::remote_connections::RemoteConnections::default()),
-        remote_config,
+        transport.config,
     );
     manage_once(app, remote_service, REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED)?;
     manage_once(

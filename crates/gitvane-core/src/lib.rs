@@ -34,6 +34,7 @@ pub mod pull_requests;
 pub mod remote_connections;
 pub mod remote_consent;
 pub mod remote_loss;
+pub mod remote_reopen;
 pub mod remote_workers;
 pub mod repository_provider_links;
 pub mod resource_staging;

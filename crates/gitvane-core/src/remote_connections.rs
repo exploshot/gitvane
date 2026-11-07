@@ -33,6 +33,7 @@ use shared_types::remote_workers::{
 use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
+use crate::remote_consent::DeploymentConsentService;
 use crate::remote_workers::{RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile};
 
 const RESOLVE_KNOWN_HOSTS: &str = "resolve_known_hosts";
@@ -70,6 +71,43 @@ impl RemoteTransportConfig {
             consent: Arc::clone(&self.consent),
         })
     }
+}
+
+pub struct ConsentedTransportInputs {
+    pub database: Arc<store::SqlStore>,
+    pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
+    pub resource_dir: Option<PathBuf>,
+    pub grantee: store::DurableGrantee,
+    pub known_hosts: PathBuf,
+    pub client_version: ProtocolText,
+}
+
+pub struct ConsentedTransport {
+    pub consent: Arc<DeploymentConsentService>,
+    pub config: RemoteTransportConfig,
+}
+
+pub fn consented_transport(inputs: ConsentedTransportInputs) -> ConsentedTransport {
+    let consent = Arc::new(
+        DeploymentConsentService::new(
+            inputs.database,
+            inputs.artifacts.clone(),
+            inputs.resource_dir.clone(),
+            inputs.grantee,
+        )
+        .with_rejected_artifacts(inputs.rejected_artifacts.clone()),
+    );
+    let config = RemoteTransportConfig {
+        known_hosts: inputs.known_hosts,
+        artifacts: inputs.artifacts,
+        rejected_artifacts: inputs.rejected_artifacts,
+        resource_dir: inputs.resource_dir,
+        client_version: inputs.client_version,
+        limits: TransportLimits::default(),
+        consent: Arc::clone(&consent) as Arc<dyn DaemonDeploymentConsent>,
+    };
+    ConsentedTransport { consent, config }
 }
 
 pub async fn provision_remote_resources(

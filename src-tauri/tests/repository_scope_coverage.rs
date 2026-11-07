@@ -602,6 +602,8 @@ const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 4] = [
 const REMOTE_HOST_PAYLOAD_COMMAND_FLOOR: usize = 1;
 const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
 const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
+const CONSENTED_TRANSPORT_INPUTS_TYPE: &str = "ConsentedTransportInputs";
+const CONSENTED_TRANSPORT_FUNCTION: &str = "consented_transport";
 const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
 const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
 // see NGG-346 (G6): verify the dialog and registry gate bodies.
@@ -4754,50 +4756,68 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
     }
 
     let main_source = parse(BINARY_ROOT);
-    #[derive(Default)]
-    struct TransportConfigLiteral {
-        found: Vec<syn::ExprStruct>,
-    }
-    impl<'ast> Visit<'ast> for TransportConfigLiteral {
-        fn visit_expr_struct(&mut self, node: &'ast syn::ExprStruct) {
-            if node.path.segments.last().is_some_and(|s| s.ident == REMOTE_TRANSPORT_CONFIG_TYPE) {
-                self.found.push(node.clone());
-            }
-            syn::visit::visit_expr_struct(self, node);
-        }
-    }
-    let mut literal_scan = TransportConfigLiteral::default();
-    literal_scan.visit_file(&main_source);
+    let inputs = struct_literals(&main_source, CONSENTED_TRANSPORT_INPUTS_TYPE);
     assert_eq!(
-        literal_scan.found.len(),
+        inputs.len(),
         1,
-        "{BINARY_ROOT} must construct exactly one {REMOTE_TRANSPORT_CONFIG_TYPE}, the shared \
+        "{BINARY_ROOT} must construct exactly one {CONSENTED_TRANSPORT_INPUTS_TYPE}, the shared \
          wiring point for the {CONNECT_COMMAND} command's trust anchor and consent gate"
     );
-    let literal = &literal_scan.found[0];
-    let known_hosts_field = literal
+    let known_hosts_field = inputs[0]
         .fields
         .iter()
         .find(|field| {
             matches!(&field.member, syn::Member::Named(name) if name == REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD)
         })
         .unwrap_or_else(|| {
-            panic!("{REMOTE_TRANSPORT_CONFIG_TYPE} must set {REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD}")
+            panic!("{CONSENTED_TRANSPORT_INPUTS_TYPE} must set {REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD}")
         });
     assert_eq!(
         match_scrutinee_call_name(&known_hosts_field.expr).as_deref(),
         Some(REMOTE_TRUST_ANCHOR_FUNCTION),
-        "{REMOTE_TRANSPORT_CONFIG_TYPE}.{REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} must come from \
+        "{CONSENTED_TRANSPORT_INPUTS_TYPE}.{REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} must come from \
          {REMOTE_TRUST_ANCHOR_FUNCTION}, the same trust anchor {LIST_REMOTE_DIRECTORY_COMMAND} \
          checks directly, so {CONNECT_COMMAND} cannot silently skip host verification"
     );
-    assert!(
-        literal.fields.iter().any(|field| {
-            matches!(&field.member, syn::Member::Named(name) if name == REMOTE_TRANSPORT_CONSENT_FIELD)
-        }),
-        "{REMOTE_TRANSPORT_CONFIG_TYPE} must wire a deployment consent gate alongside the \
-         known-hosts trust anchor for {CONNECT_COMMAND}"
+
+    let wiring = core_functions
+        .get(CONSENTED_TRANSPORT_FUNCTION)
+        .unwrap_or_else(|| panic!("core remote wiring {CONSENTED_TRANSPORT_FUNCTION} is missing"));
+    let wiring_file =
+        File { shebang: None, attrs: Vec::new(), items: vec![syn::Item::Fn((*wiring).clone())] };
+    let configs = struct_literals(&wiring_file, REMOTE_TRANSPORT_CONFIG_TYPE);
+    assert_eq!(
+        configs.len(),
+        1,
+        "{CONSENTED_TRANSPORT_FUNCTION} must construct exactly one {REMOTE_TRANSPORT_CONFIG_TYPE}"
     );
+    for field in [REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD, REMOTE_TRANSPORT_CONSENT_FIELD] {
+        assert!(
+            configs[0].fields.iter().any(|candidate| {
+                matches!(&candidate.member, syn::Member::Named(name) if name == field)
+            }),
+            "{REMOTE_TRANSPORT_CONFIG_TYPE} in {CONSENTED_TRANSPORT_FUNCTION} must wire {field} \
+             for {CONNECT_COMMAND}"
+        );
+    }
+}
+
+fn struct_literals(file: &File, type_name: &str) -> Vec<syn::ExprStruct> {
+    struct Literals<'a> {
+        type_name: &'a str,
+        found: Vec<syn::ExprStruct>,
+    }
+    impl<'ast> Visit<'ast> for Literals<'_> {
+        fn visit_expr_struct(&mut self, node: &'ast syn::ExprStruct) {
+            if node.path.segments.last().is_some_and(|s| s.ident == self.type_name) {
+                self.found.push(node.clone());
+            }
+            syn::visit::visit_expr_struct(self, node);
+        }
+    }
+    let mut literals = Literals { type_name, found: Vec::new() };
+    literals.visit_file(file);
+    literals.found
 }
 
 #[test]

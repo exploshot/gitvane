@@ -28,7 +28,7 @@ fn live_connect_forwards_its_resource_directory() {
         .unwrap();
     let compact = connect.split_whitespace().collect::<String>();
     assert!(compact.contains("resource_dir:connection.resource_dir,"));
-    assert!(compact.contains("connect_headless_staged(&config,connection.intent)"));
+    assert!(compact.contains("connect_headless_staged(&transport.config,connection.intent)"));
 }
 
 const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);

@@ -20,6 +20,7 @@ const FORM_SPACE: char = '+';
 const DECODED_SPACE: &str = " ";
 const REMOTE_PATH_WITHOUT_STEM: &str = "remote path names no repository";
 const REMOTE_PORT_INVALID: &str = "remote port is not a valid port number";
+const REMOTE_PATH_IS_LOCAL: &str = "recent repository is not a remote location";
 const SESSION_AUTHORITY_SEPARATOR: char = '-';
 const PATH_SEPARATOR: char = '/';
 const BARE_REPOSITORY_SUFFIX: &str = ".git";
@@ -197,44 +198,63 @@ fn remote_descriptor(
     Ok(RecentRemoteRepository { host, port, remote_path, label })
 }
 
-fn classify_remote(entry: &mut RecentRepositoryEntry, sessions: &RemoteSessions) -> Result<()> {
-    let (location, query) = match entry.path.split_once(QUERY_SEPARATOR) {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReconnectableRemoteRecent {
+    pub descriptor: RecentRemoteRepository,
+    pub user: Option<String>,
+}
+
+impl ReconnectableRemoteRecent {
+    pub fn location(&self) -> RemoteRecentLocation {
+        RemoteRecentLocation {
+            host: self.descriptor.host.clone(),
+            user: self.user.clone(),
+            port: self.descriptor.port,
+            remote_path: self.descriptor.remote_path.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteRecentTarget {
+    Reconnectable(ReconnectableRemoteRecent),
+    Session,
+}
+
+pub fn remote_recent_target(path: &str) -> Result<RemoteRecentTarget> {
+    let (location, query) = match path.split_once(QUERY_SEPARATOR) {
         Some((location, query)) => (location, Some(query)),
-        None => (entry.path.as_str(), None),
+        None => (path, None),
     };
-    let (host, port, remote_path) = match parse_repository_endpoint(location) {
-        Ok(RepositoryEndpoint::Remote { host, port, path }) => (host, port, path),
-        Ok(RepositoryEndpoint::Local { .. }) => {
-            entry.availability = Some(RecentRepositoryAvailability::InvalidRepository);
-            return Ok(());
-        }
-        Err(Error::RepositoryUriInvalid { .. }) => {
-            entry.availability = Some(RecentRepositoryAvailability::InvalidRepository);
-            return Ok(());
-        }
-        Err(error) => return Err(error),
+    let RepositoryEndpoint::Remote { host, port, path: remote_path } =
+        parse_repository_endpoint(location)?
+    else {
+        return Err(Error::RepositoryUriInvalid {
+            input: path.to_owned(),
+            reason: REMOTE_PATH_IS_LOCAL,
+        });
     };
     if query.is_none() && is_session_endpoint(&host, &remote_path) {
-        entry.availability = (!sessions.live_endpoints.contains(&entry.path))
-            .then_some(RecentRepositoryAvailability::RemoteSessionExpired);
-        entry.remote = None;
-        return Ok(());
+        return Ok(RemoteRecentTarget::Session);
     }
-    let described = remote_descriptor(query, host, port, remote_path, &entry.path)
-        .and_then(|descriptor| recorded_user(query).map(|user| (descriptor, user)));
-    match described {
-        Ok((descriptor, user)) => {
-            let location = RemoteRecentLocation {
-                host: descriptor.host.clone(),
-                user,
-                port: descriptor.port,
-                remote_path: descriptor.remote_path.clone(),
-            };
+    let descriptor = remote_descriptor(query, host, port, remote_path, path)?;
+    let user = recorded_user(query)?;
+    Ok(RemoteRecentTarget::Reconnectable(ReconnectableRemoteRecent { descriptor, user }))
+}
+
+fn classify_remote(entry: &mut RecentRepositoryEntry, sessions: &RemoteSessions) -> Result<()> {
+    match remote_recent_target(&entry.path) {
+        Ok(RemoteRecentTarget::Session) => {
+            entry.availability = (!sessions.live_endpoints.contains(&entry.path))
+                .then_some(RecentRepositoryAvailability::RemoteSessionExpired);
+            entry.remote = None;
+        }
+        Ok(RemoteRecentTarget::Reconnectable(target)) => {
             entry.availability = sessions
                 .unreachable_locations
-                .contains(&location)
+                .contains(&target.location())
                 .then_some(RecentRepositoryAvailability::RemoteHostUnreachable);
-            entry.remote = Some(descriptor);
+            entry.remote = Some(target.descriptor);
         }
         Err(Error::RepositoryUriInvalid { .. }) => {
             entry.availability = Some(RecentRepositoryAvailability::InvalidRepository);

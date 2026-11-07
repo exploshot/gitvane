@@ -1,8 +1,7 @@
 use crate::remote_connections::{
-    self, HeadlessRemoteConnection, RemoteCloneFailure, RemoteTransportConfig, RemoteWorkerFailure,
+    self, ConsentedTransportInputs, HeadlessRemoteConnection, RemoteCloneFailure,
+    RemoteWorkerFailure,
 };
-use crate::remote_consent::DeploymentConsentService;
-use providers_remote::TransportLimits;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -592,26 +591,17 @@ async fn connect(
     );
     let rejected_artifacts = catalog.rejected.clone();
     let artifacts = catalog.require_artifacts()?;
-    let consent = Arc::new(
-        DeploymentConsentService::new(
-            database,
-            artifacts.clone(),
-            connection.resource_dir.clone(),
-            store::DurableGrantee::Cli,
-        )
-        .with_rejected_artifacts(rejected_artifacts.clone()),
-    );
-    let config = RemoteTransportConfig {
-        known_hosts: providers_remote::user_known_hosts()
-            .map_err(|error| Error::RemoteConnection { message: error.to_string() })?,
+    let transport = remote_connections::consented_transport(ConsentedTransportInputs {
+        database,
         artifacts,
         rejected_artifacts,
         resource_dir: connection.resource_dir,
+        grantee: store::DurableGrantee::Cli,
+        known_hosts: providers_remote::user_known_hosts()
+            .map_err(|error| Error::RemoteConnection { message: error.to_string() })?,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
-        limits: TransportLimits::default(),
-        consent,
-    };
-    remote_connections::connect_headless_staged(&config, connection.intent)
+    });
+    remote_connections::connect_headless_staged(&transport.config, connection.intent)
         .await
         .map_err(connection_failure)
 }
@@ -654,7 +644,7 @@ where
     failure
 }
 
-fn rpc_failure(response: RpcErrorResponse) -> Error {
+pub(crate) fn rpc_failure(response: RpcErrorResponse) -> Error {
     let failure = response.error;
     let (code, class) = match failure.typed {
         Some(typed) => match (typed.code(), typed.class()) {

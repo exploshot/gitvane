@@ -100,6 +100,21 @@ impl TryFrom<WireConnectIntent> for RemoteConnectIntent {
     }
 }
 impl RemoteConnectIntent {
+    pub fn new(
+        host: String,
+        user: Option<String>,
+        port: u16,
+        label: ProtocolText,
+        path: String,
+    ) -> Result<Self> {
+        Self::try_from(WireConnectIntent {
+            schema_version: REMOTE_CONNECT_SCHEMA_VERSION,
+            host,
+            user,
+            port,
+            repository: WireRepositoryIntent { label, path },
+        })
+    }
     pub fn with_destination(&self, host: String, user: String, port: u16) -> Result<Self> {
         if !valid_ssh_host(&host) {
             return Err(invalid("host"));

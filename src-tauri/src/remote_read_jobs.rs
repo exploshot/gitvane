@@ -265,6 +265,22 @@ impl ReadJobs {
         Ok(())
     }
 
+    pub(super) fn progress(
+        &mut self,
+        job: &JobId,
+        registration: ReadRegistration,
+        completed_units: u32,
+        total_units: u32,
+    ) {
+        let entry = self.jobs.get_mut(job).filter(|entry| entry.registration == registration);
+        if let Some(entry) = entry
+            && !terminal(&entry.progress.phase)
+        {
+            entry.progress.completed_units = completed_units;
+            entry.progress.total_units = Some(total_units);
+        }
+    }
+
     pub(super) fn abandon(&mut self, job: &JobId, registration: ReadRegistration) {
         let entry = self.jobs.get_mut(job).filter(|entry| entry.registration == registration);
         if let Some(entry) = entry

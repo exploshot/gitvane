@@ -1,6 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { UI_LOCALE } from '@/constants/locale'
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 
 export type BackgroundTaskKind =
   | 'refresh' | 'diff' | 'fetch' | 'pull' | 'push' | 'indexing'
@@ -21,6 +22,7 @@ export type BackgroundTaskKind =
   | 'credential-approval'
   | 'credential-busy'
   | 'issue-tracker-mutation'
+  | 'remote-resource-staging'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_JOB_POLL_MS = 40
@@ -35,7 +37,7 @@ export const BACKGROUND_TASK_CREDENTIAL_DEADLINE_MS = 120 * MILLISECONDS_PER_SEC
 export const BACKGROUND_TASK_UNBOUNDED_KINDS: readonly BackgroundTaskKind[] = [
   'fetch', 'pull', 'push', 'indexing', 'flows', 'review-analysis', 'review-analysis-page', 'preview',
   'workspace-restore', 'history-purge', 'agent-mailbox-refresh', 'clone', 'user-layer', 'guest-layer',
-  'issue-tracker-mutation',
+  'issue-tracker-mutation', 'remote-resource-staging',
 ]
 export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
 export const BACKGROUND_TASK_TERMINAL_LIMIT = 5
@@ -86,6 +88,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'repository-load': return 'Loading repository'
     case 'repository-status': return 'Scanning repository status'
     case 'component-progress': return subject ?? 'Working'
+    case 'remote-resource-staging': return subject ?? REMOTE_CONNECT_COPY.stagingResources
   }
 }
 

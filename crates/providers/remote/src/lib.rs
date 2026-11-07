@@ -51,9 +51,10 @@ pub use ssh_launcher::{
 
 mod ssh_staging;
 pub use ssh_staging::{
-    STAGING_UPLOAD_CONCURRENCY, SshHostCapabilities, SshStagingConfig, StagedDaemon, append_error,
-    decode_host_capabilities, decode_stage, deliver_staged, discover_ssh_host,
-    discover_ssh_host_for_consent, stage_daemon, stage_remote_resources,
+    ResourceStagedObserver, STAGING_UPLOAD_CONCURRENCY, SshHostCapabilities, SshStagingConfig,
+    StagedDaemon, StagedFiles, append_error, decode_host_capabilities, decode_stage,
+    deliver_staged, discover_ssh_host, discover_ssh_host_for_consent, stage_daemon,
+    stage_remote_resources,
 };
 
 mod ssh_bootstrap;

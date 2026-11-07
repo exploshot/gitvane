@@ -1,11 +1,21 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use shared_errors::RemoteConnectError;
+use providers_remote::{ResourceStagedObserver, StagedFiles};
+use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use shared_types::remote_consent::ResourceBundleStatus;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResourceStagingEvent {
+    Progress(StagedFiles),
+    Completed(ResourceBundleStatus),
+    Failed { host: String, phase: RemoteConnectPhase },
+}
+
+pub type ResourceStagingSink = Arc<dyn Fn(ResourceStagingEvent) + Send + Sync>;
 
 type Outcome = Result<ResourceBundleStatus, Arc<RemoteConnectError>>;
 
@@ -27,13 +37,31 @@ pub struct ResourceStagingJob {
 }
 
 impl ResourceStagingJob {
-    pub fn spawn<Staging>(runtime: &Handle, host: String, staging: Staging) -> Self
+    pub fn spawn<Start, Staging>(
+        runtime: &Handle,
+        host: String,
+        sink: ResourceStagingSink,
+        start: Start,
+    ) -> Self
     where
+        Start: FnOnce(ResourceStagedObserver) -> Staging,
         Staging: Future<Output = Result<ResourceBundleStatus, RemoteConnectError>> + Send + 'static,
     {
         let (publisher, outcome) = watch::channel(None);
+        let progress_sink = Arc::clone(&sink);
+        let observer: ResourceStagedObserver =
+            Arc::new(move |files| progress_sink(ResourceStagingEvent::Progress(files)));
+        let staging = start(observer);
+        let failed_host = host.clone();
         let task = runtime.spawn(async move {
-            publisher.send_replace(Some(staging.await.map_err(Arc::new)));
+            let outcome = staging.await.map_err(Arc::new);
+            sink(match &outcome {
+                Ok(status) => ResourceStagingEvent::Completed(*status),
+                Err(source) => {
+                    ResourceStagingEvent::Failed { host: failed_host, phase: source.phase() }
+                }
+            });
+            publisher.send_replace(Some(outcome));
         });
         Self { task: Arc::new(StagingTask { host, outcome, abort: task.abort_handle() }) }
     }

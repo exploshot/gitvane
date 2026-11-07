@@ -445,13 +445,13 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
     fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(RESOURCE_DIRECTORY_MODE))
         .unwrap();
     assert!(matches!(
-        provision_remote_resources(&config, &intent, &target()).await,
+        provision_remote_resources(&config, &intent, &target(), None).await,
         Err(RemoteConnectError::InvalidCatalog)
     ));
     assert!(!installed.join("guest-image/kernel").exists());
     fs::remove_file(&fixture.ssh_binary).unwrap();
     std::os::unix::fs::symlink(SSH_SHIM, &fixture.ssh_binary).unwrap();
-    let first = provision_remote_resources(&config, &intent, &target()).await;
+    let first = provision_remote_resources(&config, &intent, &target(), None).await;
     assert!(matches!(first, Err(RemoteConnectError::ConsentArtifactUnapproved)));
     assert!(!installed.join("guest-image/kernel").exists());
 
@@ -463,7 +463,7 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
     assert!(!resource_preview.resources().is_empty());
     service.grant(resource_preview).unwrap();
     assert_eq!(
-        provision_remote_resources(&config, &intent, &target()).await.unwrap(),
+        provision_remote_resources(&config, &intent, &target(), None).await.unwrap(),
         ResourceBundleStatus::Available
     );
     assert_eq!(fs::read(staged_guest.join("kernel")).unwrap(), KERNEL_BYTES);

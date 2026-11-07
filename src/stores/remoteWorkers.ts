@@ -142,6 +142,11 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       useMessagesStore().add({ key: `remote-worker:launch:${endpoint}`, severity: 'error',
         source: WORKER_COPY.heading, text: message })
     },
+    reportStagingFailure(endpoint: string, message: string): void {
+      const host = useRemoteConnectionsStore().recordFor(endpoint)?.host ?? endpoint
+      useBackgroundTasksStore().recordFailure({ kind: 'remote-resource-staging', repoPath: null,
+        subject: REMOTE_CONNECT_COPY.stagingResources, identityKey: host }, message, null)
+    },
     finishTask(endpoint: string, run: WorkerRun): void {
       const id = this.taskIds[endpoint]
       if (id === undefined) return
@@ -321,7 +326,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
               source: WORKER_COPY.heading, text: provisioned.error.message })
             return false
           }
-          this.reportLaunchFailure(endpoint, provisioned.error.message)
+          this.reportStagingFailure(endpoint, provisioned.error.message)
           return false
         }
         if (provisioned.data === 'missing') {

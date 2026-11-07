@@ -8,10 +8,11 @@ use std::sync::Arc;
 use providers_remote::{
     ClientCloneProgress, ClientWorkerOutput, DaemonDeploymentConsent, OwnedRemoteConnection,
     REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact,
-    SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_artifact_unavailability,
-    daemon_deployment_consent_request, discover_ssh_host_for_consent,
-    resolve_ssh_deployment_target, select_daemon_artifact, stage_remote_resources,
+    ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig,
+    SshStagingConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
+    daemon_artifact_unavailability, daemon_deployment_consent_request,
+    discover_ssh_host_for_consent, resolve_ssh_deployment_target, select_daemon_artifact,
+    stage_remote_resources,
 };
 use shared_errors::{
     Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
@@ -75,6 +76,7 @@ pub async fn provision_remote_resources(
     config: &RemoteTransportConfig,
     intent: &RemoteConnectIntent,
     connected_destination: &RemoteDeploymentTarget,
+    observer: Option<&ResourceStagedObserver>,
 ) -> Result<ResourceBundleStatus, RemoteConnectError> {
     let resource_dir = match &config.resource_dir {
         Some(directory) => directory.clone(),
@@ -143,7 +145,7 @@ pub async fn provision_remote_resources(
         pinned_proxy_command: connected_destination.proxy_command().map(str::to_owned),
         pinned_proxy_jump: connected_destination.proxy_jump().map(str::to_owned),
     };
-    stage_remote_resources(staging, capabilities, artifact, bundle, &consent).await?;
+    stage_remote_resources(staging, capabilities, artifact, bundle, &consent, observer).await?;
     Ok(ResourceBundleStatus::Available)
 }
 
@@ -373,7 +375,7 @@ pub async fn connect_headless_staged(
     )
     .await?;
     let staged =
-        provision_remote_resources(config, &intent, connection.connected_destination()).await;
+        provision_remote_resources(config, &intent, connection.connected_destination(), None).await;
     let (connection, status) =
         settle_staged_connection(connection, staged, HeadlessRemoteConnection::shutdown).await?;
     Ok(connection.with_resource_bundle_status(status))

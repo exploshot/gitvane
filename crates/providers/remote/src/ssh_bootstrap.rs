@@ -240,6 +240,7 @@ fn reports_launch_outcome(primary: &Error, cleanup: &Error) -> bool {
         cleanup,
         Error::AppArmorProfileUnavailable { .. }
             | Error::ResourceDirectoryUnavailable { .. }
+            | Error::Protocol(shared_errors::Error::OwnedRemoteDataBusy)
             | Error::Exited { phase: Phase::Launch, .. }
     );
     launch_outcome && primary.typed_code_class() == cleanup.typed_code_class()

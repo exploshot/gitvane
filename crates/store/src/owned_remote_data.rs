@@ -1,5 +1,6 @@
 use std::ffi::{CStr, CString};
 use std::fs::File;
+use std::os::fd::OwnedFd;
 use std::path::Path;
 
 use rustix::fs::{
@@ -19,10 +20,16 @@ const CURRENT_DIRECTORY: &[u8] = b".";
 const PARENT_DIRECTORY: &[u8] = b"..";
 const PRIVATE_DIRECTORY: Mode = Mode::RWXU;
 const PRIVATE_FILE: Mode = Mode::from_raw_mode(0o600);
+const CLAIM_ATTEMPTS: usize = 2;
 const OPERATION: &str = "owned_remote_data";
 const SUBJECT: &str = "owned_remote_data_directory";
 const NOT_PRIVATE: &str = "owned remote data directory is not private to this user";
 const REPLACED: &str = "owned remote data directory was replaced while claimed";
+
+struct Locked {
+    directory: File,
+    created: bool,
+}
 
 pub struct OwnedRemoteData {
     base: File,
@@ -37,24 +44,14 @@ impl OwnedRemoteData {
             open(runtime_base, directory_flags(), Mode::empty())
                 .map_err(store_err(OPERATION, SUBJECT))?,
         );
-        let created = match mkdirat(&base, OWNED_REMOTE_DATA_DIRECTORY, PRIVATE_DIRECTORY) {
-            Ok(()) => true,
-            Err(Errno::EXIST) => false,
-            Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
-        };
-        let directory = File::from(
-            openat(&base, OWNED_REMOTE_DATA_DIRECTORY, directory_flags(), Mode::empty())
-                .map_err(store_err(OPERATION, SUBJECT))?,
-        );
-        let identity = private_identity(&directory)?;
-        match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {}
-            Err(Errno::WOULDBLOCK) => return Err(Error::OwnedRemoteDataBusy),
-            Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
+        let mut locked = None;
+        for _ in 0..CLAIM_ATTEMPTS {
+            locked = lock(&base)?;
+            if locked.is_some() {
+                break;
+            }
         }
-        if !bound(&base, &identity)? {
-            return Err(Error::OwnedRemoteDataBusy);
-        }
+        let Locked { directory, created } = locked.ok_or(Error::OwnedRemoteDataBusy)?;
         if present(&directory, LAUNCH_PENDING_FILE)? {
             remove_daemon_entries(&directory)?;
         }
@@ -76,6 +73,10 @@ impl OwnedRemoteData {
             sync(&directory)?;
         }
         Ok(Self { base, directory, created, exclusive })
+    }
+
+    pub fn runtime_child_lock(&self) -> Result<OwnedFd> {
+        rustix::io::fcntl_dupfd_cloexec(&self.directory, 0).map_err(store_err(OPERATION, SUBJECT))
     }
 
     pub fn publish(&mut self) -> Result<()> {
@@ -111,6 +112,27 @@ impl OwnedRemoteData {
             Err(store_failure(OPERATION, SUBJECT, REPLACED))
         }
     }
+}
+
+fn lock(base: &File) -> Result<Option<Locked>> {
+    let created = match mkdirat(base, OWNED_REMOTE_DATA_DIRECTORY, PRIVATE_DIRECTORY) {
+        Ok(()) => true,
+        Err(Errno::EXIST) => false,
+        Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
+    };
+    let directory =
+        match openat(base, OWNED_REMOTE_DATA_DIRECTORY, directory_flags(), Mode::empty()) {
+            Ok(directory) => File::from(directory),
+            Err(Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
+        };
+    let identity = private_identity(&directory)?;
+    match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(Errno::WOULDBLOCK) => return Err(Error::OwnedRemoteDataBusy),
+        Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
+    }
+    if bound(base, &identity)? { Ok(Some(Locked { directory, created })) } else { Ok(None) }
 }
 
 fn directory_flags() -> OFlags {

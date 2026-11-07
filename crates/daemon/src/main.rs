@@ -17,7 +17,7 @@ use daemon_binding::{AgentRunHost, DaemonReadBinding, WorkerHost};
 use providers_remote::{
     APPARMOR_PROFILE_LABEL, APPARMOR_REFUSAL_EXIT, APPARMOR_REFUSAL_MARKER, APPARMOR_REQUIRED_ENV,
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
-    RemoteServer, TransportLimits, daemon_ready_line,
+    OWNED_DATA_BUSY_EXIT, OWNED_DATA_BUSY_MARKER, RemoteServer, TransportLimits, daemon_ready_line,
 };
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::daemon_probe::{
@@ -129,7 +129,7 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|argument| argument == OWNED_ARGUMENT)
         && let Err(error) = verify_required_profile()
     {
-        profile_refusal(error);
+        launch_refusal(APPARMOR_REFUSAL_MARKER, APPARMOR_REFUSAL_EXIT, error);
     }
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
         eprintln!("{FAILED}: {error}");
@@ -142,9 +142,24 @@ fn main() {
         }
         return;
     }
-    if let Err(error) = run() {
-        eprintln!("{FAILED}: {error}");
-        std::process::exit(1);
+    match run() {
+        Ok(()) => {}
+        Err(error) if owned_data_busy(&error) => {
+            launch_refusal(OWNED_DATA_BUSY_MARKER, OWNED_DATA_BUSY_EXIT, error)
+        }
+        Err(error) => {
+            eprintln!("{FAILED}: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+fn owned_data_busy(error: &shared_errors::DaemonBootstrapError) -> bool {
+    match error {
+        shared_errors::DaemonBootstrapError::OwnedRemoteDataBusy => true,
+        shared_errors::DaemonBootstrapError::CleanupFailed { primary, .. } => {
+            owned_data_busy(primary)
+        }
+        _ => false,
     }
 }
 fn verify_required_profile() -> std::result::Result<(), shared_errors::RemoteConnectError> {
@@ -169,7 +184,7 @@ fn verify_required_profile() -> std::result::Result<(), shared_errors::RemoteCon
     }
     Ok(())
 }
-fn profile_refusal(error: shared_errors::RemoteConnectError) -> ! {
+fn launch_refusal(marker: &str, exit: i32, error: impl std::fmt::Display) -> ! {
     match std::env::var(DAEMON_READY_NONCE_ENV) {
         Ok(nonce)
             if nonce.len() == DAEMON_READY_NONCE_HEX_BYTES
@@ -177,12 +192,12 @@ fn profile_refusal(error: shared_errors::RemoteConnectError) -> ! {
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
         {
-            eprintln!("{APPARMOR_REFUSAL_MARKER} {nonce}");
+            eprintln!("{marker} {nonce}");
         }
         Ok(_) | Err(_) => eprintln!("{FAILED}: invalid readiness nonce"),
     }
     eprintln!("{FAILED}: {error}");
-    std::process::exit(APPARMOR_REFUSAL_EXIT)
+    std::process::exit(exit)
 }
 fn run_preparation() -> std::result::Result<(), shared_errors::DaemonBootstrapError> {
     if std::env::args_os().nth(2).is_some() {
@@ -239,6 +254,7 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
     let startup = (|| -> owned_runtime::Result<_> {
         runtime.claim_data()?;
+        runtime.inherit_data_lock_into_runtime_children()?;
         let credentials = Arc::new(host_transport::prepare()?);
         let workers = worker_catalog::host()?
             .with_contained_backend(worker_backend(&runtime.config.path, owned));
@@ -567,9 +583,9 @@ async fn serve_listener(
         Err(std::env::VarError::NotPresent) => DAEMON_READY_LINE.to_vec(),
         Err(std::env::VarError::NotUnicode(_)) => return Err(owned_runtime::lifecycle(invalid())),
     };
+    runtime.published()?;
     output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
     output.flush().map_err(|error| owned_runtime::io("ready", error))?;
-    runtime.published()?;
     let outcome = loop {
         tokio::select! {
             result = stop.ended() => break result,

@@ -1,6 +1,7 @@
 #![cfg(unix)]
 use providers_remote::{
-    DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, SshDaemonLauncher, SshLauncherConfig,
+    DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, OWNED_DATA_BUSY_EXIT,
+    OWNED_DATA_BUSY_MARKER, SshDaemonLauncher, SshLauncherConfig,
 };
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::{
@@ -668,6 +669,62 @@ async fn resource_refusal_survives_stderr_tail_eviction() {
             .any(|window| window == RESOURCE_REFUSAL_MARKER.as_bytes())
     );
     assert!(matches!(launcher.shutdown().await, Err(Error::ResourceDirectoryUnavailable { .. })));
+}
+
+fn owned_data_busy_launcher(fixture: &Fixture, marker: &str, code: i32) -> SshDaemonLauncher {
+    let prepared = fixture.shell_receipt();
+    fs::write(
+        prepared.executable_path(),
+        format!("#!/bin/sh\nprintf '%s\\n' \"{marker}\" >&2\nexit {code}\n"),
+    )
+    .unwrap();
+    SshDaemonLauncher::start(fixture.config(), &prepared).unwrap()
+}
+
+#[tokio::test]
+async fn owned_data_busy_marker_returns_typed_busy_refusal() {
+    let fixture = Fixture::shell("apparmor-absent");
+    let marker = format!("{OWNED_DATA_BUSY_MARKER} ${DAEMON_READY_NONCE_ENV}");
+    let mut launcher = owned_data_busy_launcher(&fixture, &marker, OWNED_DATA_BUSY_EXIT);
+    let error =
+        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
+    let Error::Protocol(refusal) = error else { panic!("unexpected launch error: {error}") };
+    assert!(matches!(refusal, shared_errors::Error::OwnedRemoteDataBusy));
+    assert_eq!(refusal.code(), "owned_remote_data_busy");
+    assert!(matches!(
+        launcher.shutdown().await,
+        Err(Error::Protocol(shared_errors::Error::OwnedRemoteDataBusy))
+    ));
+}
+
+#[tokio::test]
+async fn owned_data_busy_refusal_requires_matching_nonce_line_and_exit() {
+    let mut checked = 0;
+    for (marker, code) in [
+        (String::new(), OWNED_DATA_BUSY_EXIT),
+        (format!("{OWNED_DATA_BUSY_MARKER} wrong-nonce"), OWNED_DATA_BUSY_EXIT),
+        (
+            format!("prefix {OWNED_DATA_BUSY_MARKER} ${DAEMON_READY_NONCE_ENV}"),
+            OWNED_DATA_BUSY_EXIT,
+        ),
+        (
+            format!("{OWNED_DATA_BUSY_MARKER} ${DAEMON_READY_NONCE_ENV} suffix"),
+            OWNED_DATA_BUSY_EXIT,
+        ),
+        (format!("{OWNED_DATA_BUSY_MARKER} ${DAEMON_READY_NONCE_ENV}"), DAEMON_FAILURE_EXIT),
+    ] {
+        let fixture = Fixture::shell("apparmor-absent");
+        let mut launcher = owned_data_busy_launcher(&fixture, &marker, code);
+        assert_eq!(
+            tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap(),
+            Some(code)
+        );
+        assert!(
+            matches!(launcher.shutdown().await, Err(Error::Exited { phase: Phase::Launch, code: Some(actual) }) if actual == code)
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 5);
 }
 
 #[tokio::test]

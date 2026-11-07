@@ -2033,7 +2033,8 @@ fn prepare_child(
     close_range: ChildCloseRange,
 ) {
     command.env_clear().env("PATH", CHILD_PATH);
-    let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
+    let mut descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
+    descriptors.extend(super::inherited_lock::runtime_child_lock().map(|lock| lock.as_raw_fd()));
     let directory_descriptor = working_directory.map(|file| file.as_raw_fd());
     let uid = unsafe { libc::geteuid() };
     let gid = unsafe { libc::getegid() };

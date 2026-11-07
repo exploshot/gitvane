@@ -2060,6 +2060,11 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             IpcErrorCode::Validation,
             FailureCode::ProtocolFailed,
         ),
+        (
+            ConnectError::Protocol(Error::OwnedRemoteDataBusy),
+            IpcErrorCode::Busy,
+            FailureCode::ProtocolFailed,
+        ),
         (ConnectError::VersionMismatch, IpcErrorCode::RemoteConnect, FailureCode::VersionMismatch),
         (ConnectError::InvalidCatalog, IpcErrorCode::RemoteConnect, FailureCode::InvalidCatalog),
         (ConnectError::InvalidEvent, IpcErrorCode::RemoteConnect, FailureCode::InvalidEvent),

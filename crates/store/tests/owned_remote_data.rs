@@ -17,6 +17,10 @@ const STAGED_GUEST: &str = "guest-image";
 const STAGED_MANIFEST: &str = "manifest.json";
 const STAGED_RESOURCE: &str = ".resource-0123456789abcdef";
 const OUTSIDE_FILE: &str = "outside-target";
+const RUNTIME_CHILD_PROGRAM: &str = "sleep";
+const RUNTIME_CHILD_SECONDS: &str = "30";
+const RACE_ITERATIONS: usize = 200;
+const RACE_THREADS: usize = 2;
 
 fn private_base() -> (tempfile::TempDir, PathBuf) {
     let temporary = tempfile::tempdir().unwrap();
@@ -135,4 +139,65 @@ fn shared_or_foreign_mode_directory_is_refused() {
     fs::remove_dir(&data).unwrap();
     symlink(&base, &data).unwrap();
     assert!(matches!(OwnedRemoteData::claim(&base), Err(Error::Store { .. })));
+}
+
+#[test]
+fn live_runtime_child_holding_the_inherited_lock_refuses_reclaim_and_deletes_nothing() {
+    let (_temporary, base) = private_base();
+    let crashed = OwnedRemoteData::claim(&base).unwrap();
+    let data = plant_failed_launch(&base);
+    let planted = names(&data);
+    assert_eq!(planted.len(), 6);
+    let lock = crashed.runtime_child_lock().unwrap();
+    rustix::io::fcntl_setfd(&lock, rustix::io::FdFlags::empty()).unwrap();
+    let mut child = std::process::Command::new(RUNTIME_CHILD_PROGRAM)
+        .arg(RUNTIME_CHILD_SECONDS)
+        .spawn()
+        .unwrap();
+    drop(lock);
+    drop(crashed);
+    let refused = OwnedRemoteData::claim(&base);
+    assert!(matches!(refused, Err(Error::OwnedRemoteDataBusy)));
+    assert_eq!(names(&data), planted);
+    assert_eq!(fs::read(data.join(NESTED_DIRECTORY).join(NESTED_FILE)).unwrap(), b"vm disk");
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let next = OwnedRemoteData::claim(&base).unwrap();
+    let reclaimed = names(&data);
+    assert_eq!(reclaimed.len(), 3);
+    assert!(!reclaimed.contains(NESTED_DIRECTORY));
+    next.release().unwrap();
+}
+
+#[test]
+fn claims_racing_a_peer_release_rmdir_are_busy_or_succeed() {
+    let (_temporary, base) = private_base();
+    let workers: Vec<_> = (0..RACE_THREADS)
+        .map(|_| {
+            let base = base.clone();
+            std::thread::spawn(move || {
+                let mut outcomes = (0, 0);
+                for _ in 0..RACE_ITERATIONS {
+                    match OwnedRemoteData::claim(&base) {
+                        Ok(claimed) => {
+                            claimed.release().unwrap();
+                            outcomes.0 += 1;
+                        }
+                        Err(Error::OwnedRemoteDataBusy) => outcomes.1 += 1,
+                        Err(error) => panic!("claim race surfaced {error}"),
+                    }
+                }
+                outcomes
+            })
+        })
+        .collect();
+    let outcomes: Vec<(usize, usize)> =
+        workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+    assert_eq!(outcomes.len(), RACE_THREADS);
+    let claimed: usize = outcomes.iter().map(|outcome| outcome.0).sum();
+    let busy: usize = outcomes.iter().map(|outcome| outcome.1).sum();
+    assert_eq!(claimed + busy, RACE_THREADS * RACE_ITERATIONS);
+    assert!(claimed > 0);
+    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
+    assert!(!data.exists() || names(&data).is_empty());
 }

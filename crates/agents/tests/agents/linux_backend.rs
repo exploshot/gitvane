@@ -61,6 +61,7 @@ const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
 const VIRTIO_PID_LOCK: &str = "virtiofs.sock.pid";
 const PROBE_EXIT_DEADLINE: Duration = Duration::from_secs(2);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const CHILD_STDIO_DESCRIPTORS: usize = 3;
 const SIGNAL_SUCCESS: i32 = 0;
 const CLOSE_RANGE_FAILURE: &str = "close_range";
 const HELD_SHARE_DIR: &str = "held-share";
@@ -914,6 +915,33 @@ fn missing_vm_child_profile_reaps_virtiofsd_and_cleans_runtime() {
     assert!(gone(virtio_pid));
     assert!(!fixture.runtime.join(session_directory_name()).exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
+fn runtime_children_inherit_the_owned_data_lock() {
+    let fixture = fixture();
+    let locked = tempfile::tempdir().expect("locked directory");
+    let lock = fs::File::open(locked.path()).expect("lock directory");
+    assert_eq!(
+        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        SIGNAL_SUCCESS
+    );
+    agents::microvm::inherited_lock::inherit_into_runtime_children(lock.into())
+        .expect("inherit lock");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    let vm = pid(fixture.root.path(), "cloud-hypervisor");
+    let target = fs::canonicalize(locked.path()).expect("canonical lock directory");
+    let descriptors: Vec<PathBuf> = fs::read_dir(format!("/proc/{vm}/fd"))
+        .expect("child descriptors")
+        .filter_map(|entry| entry.ok().and_then(|entry| fs::read_link(entry.path()).ok()))
+        .collect();
+    assert!(descriptors.len() > CHILD_STDIO_DESCRIPTORS);
+    assert_eq!(descriptors.iter().filter(|path| **path == target).count(), 1);
+    handle.stop(PROBE_EXIT_DEADLINE).expect("cleanup");
 }
 
 #[test]

@@ -63,6 +63,9 @@ const FAILED_LAUNCH_SENTINEL: &str = "failed-launch-sentinel";
 const LIVE_OWNER_SENTINEL: &str = "live-owner-sentinel";
 const GUEST_MANIFEST_FILE: &str = "manifest.json";
 const HOST_READY_PROBE_LIMIT: u32 = 1;
+const BUSY_READY_NONCE: &str = "0123456789abcdef0123456789abcdef";
+const PIPE_FILLER: u8 = b'.';
+const PIPE_FILL_CHUNK: usize = 4096;
 
 #[tokio::test]
 async fn owned_daemon_reads_started_flow_from_its_runtime_store() {
@@ -305,11 +308,7 @@ impl Fixture {
         resources: Option<&Path>,
         test_digest: Option<&str>,
     ) -> Running {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
-        if owned {
-            command.arg("--serve-owned");
-        }
-        command.arg(&self.runtime).env_clear().env("HOME", &self.root);
+        let mut command = self.command(owned);
         if let Some(home) = home {
             command.env("HOME", home);
         }
@@ -327,6 +326,14 @@ impl Fixture {
                 .spawn()
                 .unwrap(),
         )
+    }
+    fn command(&self, owned: bool) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
+        if owned {
+            command.arg("--serve-owned");
+        }
+        command.arg(&self.runtime).env_clear().env("HOME", &self.root);
+        command
     }
     async fn connect(&self, child: &mut Running) -> Client {
         let stream = tokio::time::timeout(DEADLINE, async {
@@ -799,13 +806,24 @@ async fn live_owned_data_holder_refuses_a_second_owned_launch_as_busy() {
     let data = fixture.root.join(OWNED_DATA_DIRECTORY);
     let held = store::OwnedRemoteData::claim(&fixture.root).unwrap();
     fs::write(data.join(LIVE_OWNER_SENTINEL), b"live owner data").unwrap();
-    let refused = finish(fixture.spawn(true)).await;
-    assert!(!refused.status.success());
+    let refused = finish(Running(
+        fixture
+            .command(true)
+            .env(providers_remote::DAEMON_READY_NONCE_ENV, BUSY_READY_NONCE)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ))
+    .await;
+    assert_eq!(refused.status.code(), Some(providers_remote::OWNED_DATA_BUSY_EXIT));
     assert!(refused.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&refused.stderr)
-            .contains(&shared_errors::Error::OwnedRemoteDataBusy.to_string())
-    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    let marker = format!("{} {BUSY_READY_NONCE}", providers_remote::OWNED_DATA_BUSY_MARKER);
+    let markers: Vec<&str> = stderr.lines().filter(|line| *line == marker).collect();
+    assert_eq!(markers.len(), 1, "{stderr}");
+    assert!(stderr.contains(&shared_errors::DaemonBootstrapError::OwnedRemoteDataBusy.to_string()));
     assert!(!fixture.runtime.exists());
     assert_eq!(fs::read(data.join(LIVE_OWNER_SENTINEL)).unwrap(), b"live owner data");
     drop(held);
@@ -817,6 +835,73 @@ async fn live_owned_data_holder_refuses_a_second_owned_launch_as_busy() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     fixture.preserved_artifact();
     drop(client);
+}
+
+fn fill_pipe(writer: &std::io::PipeWriter) -> usize {
+    let flags = rustix::fs::fcntl_getfl(writer).unwrap();
+    rustix::fs::fcntl_setfl(writer, flags | rustix::fs::OFlags::NONBLOCK).unwrap();
+    let chunk = [PIPE_FILLER; PIPE_FILL_CHUNK];
+    let mut filled = 0;
+    loop {
+        match rustix::io::write(writer, &chunk) {
+            Ok(written) => filled += written,
+            Err(rustix::io::Errno::AGAIN) => break,
+            Err(error) => panic!("pipe fill failed: {error}"),
+        }
+    }
+    rustix::fs::fcntl_setfl(writer, flags).unwrap();
+    filled
+}
+
+#[tokio::test]
+async fn owned_launch_publishes_its_data_before_writing_the_ready_line() {
+    let fixture = Fixture::new();
+    let data = fixture.root.join(OWNED_DATA_DIRECTORY);
+    let socket = fixture.runtime.join("gitvane.sock");
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let filled = fill_pipe(&writer);
+    assert!(filled >= PIPE_FILL_CHUNK);
+    let mut daemon = Running(
+        fixture
+            .command(true)
+            .stdin(Stdio::piped())
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    tokio::time::timeout(DEADLINE, async {
+        while !socket.exists() || data.join(LAUNCH_PENDING_FILE).exists() {
+            assert!(daemon.0.try_wait().unwrap().is_none(), "daemon exited before publishing");
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(data.is_dir());
+    assert!(daemon.0.try_wait().unwrap().is_none());
+    let drained = std::thread::spawn(move || {
+        let mut output = Vec::new();
+        reader.read_to_end(&mut output).unwrap();
+        output
+    });
+    drop(daemon.0.stdin.take().unwrap());
+    let status = tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Some(status) = daemon.0.try_wait().unwrap() {
+                break status;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(status.success());
+    let output = drained.join().unwrap();
+    assert_eq!(output.len(), filled + providers_remote::DAEMON_READY_LINE.len());
+    assert!(output.ends_with(providers_remote::DAEMON_READY_LINE));
+    assert!(!data.join(LAUNCH_PENDING_FILE).exists());
+    fixture.preserved_artifact();
 }
 
 #[tokio::test]

@@ -43,6 +43,8 @@ const APPARMOR_EXEC: &str = "/usr/bin/aa-exec";
 pub const APPARMOR_REQUIRED_ENV: &str = "GITVANE_REQUIRED_APPARMOR_PROFILE";
 pub const APPARMOR_REFUSAL_MARKER: &str = "GITVANE_APPARMOR_PROFILE_UNAVAILABLE";
 pub const APPARMOR_REFUSAL_EXIT: i32 = 93;
+pub const OWNED_DATA_BUSY_MARKER: &str = "GITVANE_OWNED_REMOTE_DATA_BUSY";
+pub const OWNED_DATA_BUSY_EXIT: i32 = 95;
 pub const DAEMON_READY_NONCE_ENV: &str = "GITVANE_READY_NONCE";
 pub const DAEMON_READY_NONCE_HEX_BYTES: usize = 32;
 const DAEMON_READY_NONCE_BYTES: usize = DAEMON_READY_NONCE_HEX_BYTES / 2;
@@ -104,7 +106,10 @@ impl SshDaemonLauncher {
             .map_err(|_| io(Phase::Launch, "ready_nonce", std::io::ErrorKind::Other.into()))?;
         let nonce: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
         let ready_line = daemon_ready_line(&nonce);
-        let mut refusals = vec![RefusalMarker::new(LaunchRefusal::Profile, &nonce)];
+        let mut refusals = vec![
+            RefusalMarker::new(LaunchRefusal::Profile, &nonce),
+            RefusalMarker::new(LaunchRefusal::OwnedDataBusy, &nonce),
+        ];
         refusals.extend(LINUX_RESOURCE_PATHS.map(|(name, path)| {
             RefusalMarker::new(LaunchRefusal::Resources { name, path }, &nonce)
         }));
@@ -205,24 +210,28 @@ enum Stream {
 #[derive(Clone, Copy)]
 pub(crate) enum LaunchRefusal {
     Profile,
+    OwnedDataBusy,
     Resources { name: &'static str, path: &'static str },
 }
 impl LaunchRefusal {
     fn exit_code(self) -> i32 {
         match self {
             Self::Profile => APPARMOR_REFUSAL_EXIT,
+            Self::OwnedDataBusy => OWNED_DATA_BUSY_EXIT,
             Self::Resources { .. } => RESOURCE_REFUSAL_EXIT,
         }
     }
     fn error(self) -> Error {
         match self {
             Self::Profile => Error::AppArmorProfileUnavailable { profile: APPARMOR_PROFILE },
+            Self::OwnedDataBusy => Error::Protocol(shared_errors::Error::OwnedRemoteDataBusy),
             Self::Resources { path, .. } => Error::ResourceDirectoryUnavailable { path },
         }
     }
     pub(crate) fn marker(self, nonce: &str) -> String {
         match self {
             Self::Profile => format!("{APPARMOR_REFUSAL_MARKER} {nonce}"),
+            Self::OwnedDataBusy => format!("{OWNED_DATA_BUSY_MARKER} {nonce}"),
             Self::Resources { name, .. } => format!("{RESOURCE_REFUSAL_MARKER} {nonce} {name}"),
         }
     }

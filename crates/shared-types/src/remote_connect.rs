@@ -551,7 +551,7 @@ impl RemoteConnectFailure {
             Error::InvalidCatalog => (Code::InvalidCatalog, Some(Phase::Catalog)),
             Error::InvalidEvent => (Code::InvalidEvent, None),
             Error::Io { phase, .. } => (Code::IoFailed, Some((*phase).into())),
-            Error::Timeout { phase } => (Code::TimedOut, Some((*phase).into())),
+            Error::Timeout { phase, .. } => (Code::TimedOut, Some((*phase).into())),
             Error::OutputTooLarge { phase } => (Code::OutputTooLarge, Some((*phase).into())),
             Error::Exited { phase, .. } => (Code::ProcessExited, Some((*phase).into())),
             Error::LauncherExited => (Code::ProcessExited, Some(Phase::Launch)),

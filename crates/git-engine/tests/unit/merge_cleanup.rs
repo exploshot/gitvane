@@ -1457,7 +1457,9 @@ fn snapshot_capture_accepts_a_tree_one_level_below_the_depth_cap() {
 fn snapshot_capture_refuses_a_tree_at_the_depth_cap_and_names_the_entry() {
     let (result, deepest, _root) = record_nested_checkout_snapshot(RECOVERY_DEPTH_CAP);
 
-    let error = result.expect_err("tree at the cap is refused");
+    let Err(error) = result else {
+        panic!("tree at the cap is refused");
+    };
 
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     let detail = error.to_string();

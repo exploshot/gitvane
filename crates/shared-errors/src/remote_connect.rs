@@ -44,7 +44,7 @@ pub enum RemoteConnectError {
     AppArmorProfileUnavailable { profile: &'static str },
     #[error("remote packaged resource {path} is missing or untrusted")]
     ResourceDirectoryUnavailable { path: &'static str },
-    #[error("resource staging on {host} failed in the {phase} phase: {source}")]
+    #[error("{}", .source.staging_failure_detail(.host))]
     ResourceStagingFailed {
         host: String,
         phase: RemoteConnectPhase,
@@ -145,6 +145,9 @@ impl RemoteConnectError {
             }
             _ => false,
         }
+    }
+    pub fn staging_failure_detail(&self, host: &str) -> String {
+        format!("resource staging on {host} failed in the {} phase: {self}", self.phase())
     }
     pub fn phase(&self) -> RemoteConnectPhase {
         match self {

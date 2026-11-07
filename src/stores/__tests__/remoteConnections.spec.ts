@@ -6,6 +6,7 @@ import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNE
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { REMOTE_STAGING_JOB_FIXTURE } from '@/tests/fixtures/remoteStagingJob'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
@@ -30,6 +31,8 @@ const useRepositoryStore = () => createRepositoryStore(testPinia)
 const useBackgroundTasksStore = () => createBackgroundTasksStore(testPinia)
 const useToastStore = () => createToastStore(testPinia)
 
+const STAGED_FILES = 3
+const STAGING_SETTLE_POLLS = 4
 const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane' }
 const SESSION = 'session_a_1234567'
 const ENDPOINT = `remote://${SESSION.length}-${SESSION}-incarnation_12345/grant_12345678901`
@@ -260,7 +263,7 @@ describe('useRemoteConnectionsStore connect', () => {
 
     it('follows the staging job named by the catalog as a Background jobs row', async () => {
       await connectWith(runningProgress)
-      const tasks = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      const tasks = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
       expect(tasks).toHaveLength(1)
       expect(tasks[0]?.job).toEqual(STAGING_JOB)
       expect(commands.getJobProgress).toHaveBeenCalledWith(STAGING_JOB)
@@ -270,7 +273,7 @@ describe('useRemoteConnectionsStore connect', () => {
     it('cancels the staging job from the Background jobs row', async () => {
       commands.cancelJob.mockResolvedValue({ status: 'ok', data: null })
       await connectWith(runningProgress)
-      const row = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
       expect(row).toHaveLength(1)
       useBackgroundTasksStore().cancel(row[0]!.id)
       await vi.waitFor(() => expect(commands.cancelJob).toHaveBeenCalledWith({ job: STAGING_JOB, reason: 'requestedByUser' }))
@@ -280,7 +283,7 @@ describe('useRemoteConnectionsStore connect', () => {
     it('reports a failed cancel to the message centre', async () => {
       commands.cancelJob.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'cancel refused' } })
       await connectWith(runningProgress)
-      const row = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
       expect(row).toHaveLength(1)
       useBackgroundTasksStore().cancel(row[0]!.id)
       await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
@@ -299,16 +302,57 @@ describe('useRemoteConnectionsStore connect', () => {
     it('reports a staging cancel the backend no longer knows to the message centre', async () => {
       commands.cancelJob.mockResolvedValue(JOB_NOT_REGISTERED)
       await connectWith(runningProgress)
-      const row = useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)
+      const row = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
       expect(row).toHaveLength(1)
       useBackgroundTasksStore().cancel(row[0]!.id)
       await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
       expect(useMessagesStore().items[0]?.text).toBe('Job is not registered')
     })
 
+    it('keys the staging row by host with the typed staging kind and settles it on completion', async () => {
+      await connectWith(runningProgress)
+      const tasks = useBackgroundTasksStore()
+      const rows = () => tasks.tasks.filter(task => task.kind === 'remote-resource-staging')
+      expect(rows()).toHaveLength(1)
+      expect(rows()[0]).toMatchObject({ identityKey: DRAFT.host, job: STAGING_JOB })
+      commands.getJobProgress.mockResolvedValue({ status: 'ok',
+        data: { job: STAGING_JOB, phase: { kind: 'succeeded' }, completedUnits: STAGED_FILES, totalUnits: STAGED_FILES } })
+      await vi.waitFor(() => expect(rows()).toHaveLength(0))
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+    it('reports a staging failure once, naming host and phase, without an agent run', async () => {
+      const detail = `resource staging on ${DRAFT.host} failed in the upload phase: transfer timed out`
+      await connectWith({ status: 'ok', data: { job: STAGING_JOB, completedUnits: 1, totalUnits: STAGED_FILES,
+        phase: { kind: 'failed', detail, code: 'remote_connect' } } })
+      const tasks = useBackgroundTasksStore()
+      await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
+      await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS * STAGING_SETTLE_POLLS))
+      expect(useMessagesStore().items).toHaveLength(1)
+      expect(useMessagesStore().items[0]).toMatchObject({ text: detail, count: 1, severity: 'error' })
+      expect(useMessagesStore().items[0]?.text).toContain(DRAFT.host)
+      expect(useMessagesStore().items[0]?.text).toContain('upload')
+      expect(tasks.tasks.filter(task => task.kind === 'remote-resource-staging')).toHaveLength(0)
+      expect(tasks.failures.filter(failure => failure.kind === 'remote-resource-staging')).toHaveLength(1)
+    })
+
+    it('keeps one row for the host when the backend announces a reconnect staging job', async () => {
+      const store = await connectWith(runningProgress)
+      const live = { ...STAGING_JOB, sequence: STAGING_JOB.sequence + 1 }
+      commands.getJobProgress.mockResolvedValue({ status: 'ok',
+        data: { job: live, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } })
+      store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+        incarnation: 'incarnation_12345', event: { type: 'stagingJobRegistered', job: live } })
+      await vi.waitFor(() => expect(commands.getJobProgress).toHaveBeenCalledWith(live))
+      const rows = useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ identityKey: DRAFT.host, job: live })
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
     it('adds no row when the staging job is not registered', async () => {
       await connectWith(JOB_NOT_REGISTERED)
-      expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)).toHaveLength(0)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')).toHaveLength(0)
       expect(useMessagesStore().items).toHaveLength(0)
     })
 
@@ -319,14 +363,14 @@ describe('useRemoteConnectionsStore connect', () => {
       await useRemoteConnectionsStore().connect(DRAFT)
       await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
       expect(useMessagesStore().items[0]?.text).toBe('progress channel closed')
-      expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)).toHaveLength(0)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')).toHaveLength(0)
     })
 
     it('publishes a typed progress lookup error other than not found', async () => {
       await connectWith({ status: 'error', error: { code: 'ipc', message: 'progress unavailable' } })
       await vi.waitFor(() => expect(useMessagesStore().items).toHaveLength(1))
       expect(useMessagesStore().items[0]?.text).toBe('progress unavailable')
-      expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === STAGING_JOB.queryKey)).toHaveLength(0)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'remote-resource-staging')).toHaveLength(0)
     })
   })
 

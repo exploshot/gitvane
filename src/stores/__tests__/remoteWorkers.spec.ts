@@ -153,6 +153,24 @@ it('fails provisioning in Background jobs when staging throws', async () => {
   expect(useMessagesStore().items.at(-1)?.text).toBe(WORKER_COPY.failed)
 })
 
+it('reports a staging failure once under the staging job message key without starting the worker', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  const detail = 'resource staging on fixture-host failed in the upload phase: transfer timed out'
+  fixture.provision.mockResolvedValue({ status: 'error', error: {
+    code: 'remote_connect', message: detail, remoteConnect: { code: 'timeout', phase: 'upload' },
+  } })
+  const messages = useMessagesStore()
+  useBackgroundTasksStore().recordFailure({ kind: 'remote-resource-staging', repoPath: null,
+    subject: REMOTE_CONNECT_COPY.stagingResources, identityKey: 'fixture-host' }, detail, null, true, 'remote_connect')
+
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(fixture.launch).not.toHaveBeenCalled()
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ text: detail, count: 1 })
+})
+
 it('retains earliest chunk and terminal before launch response without reopening completed output', async () => {
   const store = useRemoteWorkersStore()
   await store.loadProfiles(origin.endpoint)

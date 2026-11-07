@@ -3,7 +3,7 @@ use crate::remote_connections::tests::{
     isolated_arc_registry, service_connector, service_connector_with_destination, service_window,
     window,
 };
-use providers_remote::{DaemonDeploymentConsent, TransportLimits};
+use providers_remote::{DaemonDeploymentConsent, StagedFiles, TransportLimits};
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_protocol::{ProtocolText, RpcResponse};
 use std::os::unix::fs::PermissionsExt;
@@ -24,6 +24,9 @@ const NO_EXECUTE_PERMISSIONS: u32 = 0o000;
 const OWNER_EXECUTE_ONLY: u32 = 0o100;
 const FIXTURE_USER: &str = "fixture";
 const UNREGISTERED_ENDPOINT: &str = "/unregistered";
+const STAGING_HOST: &str = "fixture.example.test";
+const STAGED_FILES: u32 = 1;
+const TOTAL_FILES: u32 = 2;
 
 type SharedEmit = Arc<dyn Fn(&str) -> ConnectResult<()> + Send + Sync>;
 
@@ -367,7 +370,7 @@ async fn connect_returns_before_staging_completes_and_a_run_waits_for_it() {
     let release = Arc::new(Notify::new());
     let stager_started = Arc::clone(&started);
     let stager_release = Arc::clone(&release);
-    let stager: Stager = Arc::new(move |_, _, _| {
+    let stager: Stager = Arc::new(move |_, _, _, _| {
         let started = Arc::clone(&stager_started);
         let release = Arc::clone(&stager_release);
         Box::pin(async move {
@@ -445,7 +448,7 @@ async fn staging_is_a_background_job_visible_from_connect_to_completion() {
     let release = Arc::new(Notify::new());
     let stager_started = Arc::clone(&started);
     let stager_release = Arc::clone(&release);
-    let stager: Stager = Arc::new(move |_, _, _| {
+    let stager: Stager = Arc::new(move |_, _, _, _| {
         let started = Arc::clone(&stager_started);
         let release = Arc::clone(&stager_release);
         Box::pin(async move {
@@ -478,12 +481,57 @@ async fn staging_is_a_background_job_visible_from_connect_to_completion() {
 }
 
 #[tokio::test]
+async fn staging_progress_reaches_the_job_before_it_settles() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination()).await;
+    let reported = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let stager_reported = Arc::clone(&reported);
+    let stager_release = Arc::clone(&release);
+    let stager: Stager = Arc::new(move |_, _, _, observer| {
+        let reported = Arc::clone(&stager_reported);
+        let release = Arc::clone(&stager_release);
+        Box::pin(async move {
+            observer(StagedFiles { staged: STAGED_FILES, total: TOTAL_FILES });
+            reported.notify_one();
+            release.notified().await;
+            Ok(ResourceBundleStatus::Available)
+        })
+    });
+    let service = RemoteConnectionService::with_stager(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+        stager,
+    );
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    tokio::time::timeout(WAIT, reported.notified()).await.unwrap();
+
+    let job = staging_job(&catalog);
+    let progress = service.0.registry.poll_job(Some(&registered.0.owner), &job).unwrap().unwrap();
+    assert_eq!(progress.completed_units, STAGED_FILES);
+    assert_eq!(progress.total_units, Some(TOTAL_FILES));
+    assert!(matches!(progress.phase, shared_types::JobPhase::Running));
+    release.notify_one();
+    assert!(matches!(
+        settled_staging_phase(&service, &registered, &job).await,
+        shared_types::JobPhase::Succeeded
+    ));
+    service.shutdown().await.unwrap();
+    fixture.joined().await;
+}
+
+#[tokio::test]
 async fn staging_failure_with_no_awaiting_run_fails_the_job_and_not_the_connect() {
     let (_app_data, registry) = isolated_arc_registry();
     let (connector, fixture) =
         service_connector_with_destination(Arc::clone(&registry), destination()).await;
     let stager: Stager =
-        Arc::new(|_, _, _| Box::pin(async { Err(RemoteConnectError::ConsentMissing) }));
+        Arc::new(|_, _, _, _| Box::pin(async { Err(RemoteConnectError::ConsentMissing) }));
     let service = RemoteConnectionService::with_stager(
         Handle::current(),
         registry,
@@ -499,7 +547,10 @@ async fn staging_failure_with_no_awaiting_run_fails_the_job_and_not_the_connect(
     let job = staging_job(&catalog);
     match settled_staging_phase(&service, &registered, &job).await {
         shared_types::JobPhase::Failed { detail, code } => {
-            assert_eq!(detail, RemoteConnectError::ConsentMissing.to_string());
+            assert_eq!(
+                detail,
+                RemoteConnectError::ConsentMissing.staging_failure_detail(STAGING_HOST)
+            );
             assert_eq!(code.as_deref(), Some("remoteConnect"));
         }
         other => panic!("unexpected phase {other:?}"),
@@ -513,7 +564,8 @@ async fn a_bundle_that_cannot_be_staged_fails_the_job() {
     let (_app_data, registry) = isolated_arc_registry();
     let (connector, fixture) =
         service_connector_with_destination(Arc::clone(&registry), destination()).await;
-    let stager: Stager = Arc::new(|_, _, _| Box::pin(async { Ok(ResourceBundleStatus::Missing) }));
+    let stager: Stager =
+        Arc::new(|_, _, _, _| Box::pin(async { Ok(ResourceBundleStatus::Missing) }));
     let service = RemoteConnectionService::with_stager(
         Handle::current(),
         registry,
@@ -541,7 +593,7 @@ async fn cancelling_the_staging_job_stops_the_stager_and_fails_the_waiting_run()
         service_connector_with_destination(Arc::clone(&registry), destination()).await;
     let started = Arc::new(Notify::new());
     let stager_started = Arc::clone(&started);
-    let stager: Stager = Arc::new(move |_, _, _| {
+    let stager: Stager = Arc::new(move |_, _, _, _| {
         let started = Arc::clone(&stager_started);
         Box::pin(async move {
             started.notify_one();
@@ -596,7 +648,7 @@ async fn staging_failure_fails_the_run_naming_host_and_phase() {
     let (connector, fixture) =
         service_connector_with_destination(Arc::clone(&registry), destination()).await;
     let stager: Stager =
-        Arc::new(|_, _, _| Box::pin(async { Err(RemoteConnectError::ConsentMissing) }));
+        Arc::new(|_, _, _, _| Box::pin(async { Err(RemoteConnectError::ConsentMissing) }));
     let service = RemoteConnectionService::with_stager(
         Handle::current(),
         registry,

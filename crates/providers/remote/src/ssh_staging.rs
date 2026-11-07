@@ -138,8 +138,14 @@ impl StagedDaemon {
         stop: Cancellation,
     ) -> Result<()> {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
-        stage_resource_files(&lease.capabilities, lease.artifact.manifest().sha256(), bundle, stop)
-            .await
+        stage_resource_files(
+            &lease.capabilities,
+            lease.artifact.manifest().sha256(),
+            bundle,
+            stop,
+            None,
+        )
+        .await
     }
     pub(crate) async fn discard_prepared(&self, runtime_directory: &str) -> Result<()> {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
@@ -168,12 +174,21 @@ impl StagedDaemon {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StagedFiles {
+    pub staged: u32,
+    pub total: u32,
+}
+
+pub type ResourceStagedObserver = Arc<dyn Fn(StagedFiles) + Send + Sync>;
+
 pub async fn stage_remote_resources(
     config: SshStagingConfig,
     capabilities: SshHostCapabilities,
     artifact: Arc<VerifiedDaemonArtifact>,
     bundle: VerifiedResourceBundle,
     consent: &DeploymentConsentToken,
+    observer: Option<&ResourceStagedObserver>,
 ) -> Result<()> {
     if validate(&config)? != capabilities.trust {
         return Err(invalid("capability_destination"));
@@ -189,6 +204,7 @@ pub async fn stage_remote_resources(
         artifact.manifest().sha256(),
         bundle,
         Cancellation::default(),
+        observer,
     )
     .await
 }
@@ -223,12 +239,27 @@ async fn stage_resource_files(
     artifact_digest: &str,
     bundle: VerifiedResourceBundle,
     stop: Cancellation,
+    observer: Option<&ResourceStagedObserver>,
 ) -> Result<()> {
-    stream::iter(bundle.into_files())
+    let files = bundle.into_files();
+    let total = u32::try_from(files.len()).map_err(|_| Error::ResourceBundleUnavailable)?;
+    let mut staged = 0_u32;
+    report_staged(observer, StagedFiles { staged, total });
+    stream::iter(files)
         .map(|resource| stage_resource_file(capabilities, artifact_digest, resource, &stop))
         .buffer_unordered(STAGING_UPLOAD_CONCURRENCY)
-        .try_for_each(|_outcome| async { Ok(()) })
+        .try_for_each(|_outcome| {
+            staged = staged.saturating_add(1);
+            report_staged(observer, StagedFiles { staged, total });
+            async { Ok(()) }
+        })
         .await
+}
+
+fn report_staged(observer: Option<&ResourceStagedObserver>, files: StagedFiles) {
+    if let Some(observer) = observer {
+        observer(files);
+    }
 }
 
 async fn stage_resource_file(

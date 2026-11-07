@@ -12,7 +12,7 @@ use gitvane_core::remote_loss::{
 };
 use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, ClientWorkerOutput, OwnedRemoteDaemon,
-    RemoteClient, SshTunnel,
+    RemoteClient, SshTunnel, StagedFiles,
 };
 use shared_errors::{
     Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
@@ -1051,8 +1051,15 @@ impl StagingJob {
         self.stop.cancelled().await;
     }
 
+    pub(crate) fn report(&self, files: StagedFiles) {
+        if let Some(state) = self.state.upgrade() {
+            recover(&state).jobs.progress(&self.job, self.registration, files.staged, files.total);
+        }
+    }
+
     pub(crate) fn settle(
         &self,
+        host: &str,
         outcome: &ConnectResult<ResourceBundleStatus>,
     ) -> ConnectResult<()> {
         let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
@@ -1063,8 +1070,8 @@ impl StagingJob {
         }
         let failure = match outcome {
             Ok(ResourceBundleStatus::Available) => None,
-            Ok(status) => Some(staging_failure(&staging_status_error(*status))?),
-            Err(error) => Some(staging_failure(error)?),
+            Ok(status) => Some(staging_failure(host, &staging_status_error(*status))?),
+            Err(error) => Some(staging_failure(host, error)?),
         };
         state
             .jobs
@@ -1089,11 +1096,11 @@ fn staging_status_error(status: ResourceBundleStatus) -> ConnectError {
     }
 }
 
-fn staging_failure(error: &ConnectError) -> ConnectResult<(String, String)> {
+fn staging_failure(host: &str, error: &ConnectError) -> ConnectResult<(String, String)> {
     let code = serde_json::to_value(IpcErrorCode::RemoteConnect)
         .map_err(|_| refused(INVALID_JOB_FAILURE_CODE))?;
     let code = code.as_str().ok_or_else(|| refused(INVALID_JOB_FAILURE_CODE))?.to_owned();
-    Ok((error.to_string(), code))
+    Ok((error.staging_failure_detail(host), code))
 }
 
 pub struct LocalJobReservation {

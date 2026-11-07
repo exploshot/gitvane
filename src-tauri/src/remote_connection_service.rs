@@ -1,11 +1,13 @@
 use super::{
-    ConnectResult, Emit, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow, lock,
-    merge, recover, refused,
+    ConnectResult, Emit, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow,
+    StagingJob, lock, merge, recover, refused,
 };
 pub use gitvane_core::remote_connections::RemoteTransportConfig;
 pub(crate) use gitvane_core::remote_connections::discover_ssh_binary;
-use gitvane_core::resource_staging::ResourceStagingJob;
-use providers_remote::Cancellation;
+use gitvane_core::resource_staging::{
+    ResourceStagingEvent, ResourceStagingJob, ResourceStagingSink,
+};
+use providers_remote::{Cancellation, ResourceStagedObserver};
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
@@ -131,13 +133,21 @@ pub(super) type Connector =
     Arc<dyn Fn(RemoteWindow, RemoteConnectIntent) -> PublicationFuture + Send + Sync>;
 type StagingFuture = Pin<Box<dyn Future<Output = ConnectResult<ResourceBundleStatus>> + Send>>;
 pub(super) type Stager = Arc<
-    dyn Fn(Arc<RemoteTransportConfig>, RemoteConnectIntent, RemoteDeploymentTarget) -> StagingFuture
+    dyn Fn(
+            Arc<RemoteTransportConfig>,
+            RemoteConnectIntent,
+            RemoteDeploymentTarget,
+            ResourceStagedObserver,
+        ) -> StagingFuture
         + Send
         + Sync,
 >;
 struct PreparedStaging {
     host: String,
-    future: StagingFuture,
+    config: Arc<RemoteTransportConfig>,
+    intent: RemoteConnectIntent,
+    destination: RemoteDeploymentTarget,
+    registration: Arc<StagingJob>,
 }
 type Cleanup = JoinHandle<ConnectResult<()>>;
 
@@ -293,12 +303,13 @@ impl RemoteConnectionService {
         connector: Connector,
         config: Option<Arc<RemoteTransportConfig>>,
     ) -> Self {
-        let stager: Stager = Arc::new(|config, intent, destination| {
+        let stager: Stager = Arc::new(|config, intent, destination, observer| {
             Box::pin(async move {
                 gitvane_core::remote_connections::provision_remote_resources(
                     &config,
                     &intent,
                     &destination,
+                    Some(&observer),
                 )
                 .await
             })
@@ -695,21 +706,14 @@ impl RemoteConnectionService {
         let config = Arc::clone(
             self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?,
         );
-        let registration = self.0.registry.register_staging_job(&window.0.owner, key)?;
-        let host = intent.host().to_owned();
-        let staging = (self.0.stager)(config, intent, connected_destination);
-        let future: StagingFuture = Box::pin(async move {
-            let outcome = tokio::select! {
-                biased;
-                () = registration.interrupted() => Err(RemoteConnectError::Cancelled),
-                outcome = staging => outcome,
-            };
-            match registration.settle(&outcome) {
-                Ok(()) => outcome,
-                Err(error) => outcome.and(Err(error)),
-            }
-        });
-        Ok(PreparedStaging { host, future })
+        let registration = Arc::new(self.0.registry.register_staging_job(&window.0.owner, key)?);
+        Ok(PreparedStaging {
+            host: intent.host().to_owned(),
+            config,
+            intent,
+            destination: connected_destination,
+            registration,
+        })
     }
 
     fn start_staging(
@@ -718,7 +722,29 @@ impl RemoteConnectionService {
         key: &SessionKey,
         prepared: PreparedStaging,
     ) -> ResourceStagingJob {
-        let job = ResourceStagingJob::spawn(&self.0.runtime, prepared.host, prepared.future);
+        let PreparedStaging { host, config, intent, destination, registration } = prepared;
+        let stager = Arc::clone(&self.0.stager);
+        let progress = Arc::clone(&registration);
+        let sink: ResourceStagingSink = Arc::new(move |event| {
+            if let ResourceStagingEvent::Progress(files) = event {
+                progress.report(files);
+            }
+        });
+        let settled_host = host.clone();
+        let job = ResourceStagingJob::spawn(&self.0.runtime, host, sink, move |observer| {
+            let staging = stager(config, intent, destination, observer);
+            async move {
+                let outcome = tokio::select! {
+                    biased;
+                    () = registration.interrupted() => Err(RemoteConnectError::Cancelled),
+                    outcome = staging => outcome,
+                };
+                match registration.settle(&settled_host, &outcome) {
+                    Ok(()) => outcome,
+                    Err(error) => outcome.and(Err(error)),
+                }
+            }
+        });
         jobs.insert(key.clone(), job.clone());
         job
     }

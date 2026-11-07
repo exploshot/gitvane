@@ -29,8 +29,7 @@ import type {
   ResourceBundleStatus,
 } from '@/types/generated/bindings'
 
-async function trackResourceStaging(catalog: RemoteConnectionCatalog): Promise<void> {
-  const job = catalog.resourceStagingJob
+async function trackResourceStaging(job: JobId, host: string): Promise<void> {
   try {
     const result = await commands.getJobProgress(job)
     if (result.status === 'error') {
@@ -44,8 +43,8 @@ async function trackResourceStaging(catalog: RemoteConnectionCatalog): Promise<v
     return
   }
   const tasks = useBackgroundTasksStore()
-  const task = tasks.begin({ phase: 'running', kind: 'component-progress', job,
-    subject: REMOTE_CONNECT_COPY.stagingResources, identityKey: job.queryKey,
+  const task = tasks.begin({ phase: 'running', kind: 'remote-resource-staging', job,
+    subject: REMOTE_CONNECT_COPY.stagingResources, identityKey: host,
     cancel: () => cancelResourceStaging(job) })
   tasks.submitted(task, job, () => undefined)
 }
@@ -478,7 +477,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           }
         }
         messages.dismissKey(remoteConnectMessageKey(draft))
-        void trackResourceStaging(result.data)
+        void trackResourceStaging(result.data.resourceStagingJob, draft.host)
         return catalog
       } catch (reason: unknown) {
         this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
@@ -636,6 +635,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       }
       if (event.event.type === 'stagingJobRegistered') {
         record.stagingJob = event.event.job
+        void trackResourceStaging(event.event.job, record.host)
         return
       }
       if (event.event.type === 'reconnected') {
@@ -669,6 +669,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           stagingJob: event.event.catalog.resourceStagingJob,
           health: { status: 'connected' },
         }
+        void trackResourceStaging(event.event.catalog.resourceStagingJob, record.host)
         if (resourceBundleStatus === 'failedVerification'
           && !captureRecordFailure(this, record, REMOTE_CONSENT_COPY.containedFailedVerification)) {
           publishBundleVerificationFailure(useMessagesStore(), record.host, record.user, record.port)

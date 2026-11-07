@@ -262,6 +262,9 @@ function sameTask(left: BackgroundTask, right: BackgroundTaskStart): boolean {
   if (left.kind === 'agent-mailbox-refresh' && right.kind === 'agent-mailbox-refresh') {
     return left.identityKey === right.identityKey
   }
+  if (left.kind === 'remote-resource-staging' && right.kind === 'remote-resource-staging') {
+    return left.identityKey === (right.identityKey ?? null)
+  }
   if (left.job !== null || right.job !== undefined) {
     return left.job !== null && right.job !== undefined
       && left.job.queryKey === right.job.queryKey && left.job.sequence === right.job.sequence
@@ -371,7 +374,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         if (result.error.code === BACKGROUND_TASK_JOB_NOT_FOUND_CODE && trackedOwners.has(id)
           && current.progress === null) return
         if ((current.kind === 'diff' || current.kind === 'review-file-diff'
-          || current.kind === 'component-progress' || current.kind === 'guest-layer')
+          || current.kind === 'component-progress' || current.kind === 'guest-layer'
+          || current.kind === 'remote-resource-staging')
           && result.error.code === BACKGROUND_TASK_JOB_NOT_FOUND_CODE) return
         failJobPoll(id, sequence, job, result.error, result.error.code)
         return
@@ -915,7 +919,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           identity: sourceKey,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
-        } }, { toast, continueExact: repositoryIndexing, exhaustedTransient })
+        } }, { toast, continueExact: repositoryIndexing, exhaustedTransient,
+          stable: start.kind === 'remote-resource-staging' })
     }
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,

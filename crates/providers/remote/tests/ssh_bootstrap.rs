@@ -256,9 +256,15 @@ async fn daemon_only_grant_refuses_guest_resource_upload() {
     let commands_path = fixture.root.path().join("commands");
     let commands_before_upload = fs::read_to_string(&commands_path).unwrap();
     assert!(!commands_before_upload.is_empty());
-    let result =
-        stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &token)
-            .await;
+    let result = stage_remote_resources(
+        fixture.config.clone(),
+        capabilities,
+        artifact,
+        bundle,
+        &token,
+        None,
+    )
+    .await;
     assert!(matches!(result, Err(RemoteConnectError::ConsentArtifactUnapproved)));
     assert_eq!(fs::read_to_string(&commands_path).unwrap(), commands_before_upload);
     owner.shutdown().await.unwrap();
@@ -376,7 +382,7 @@ async fn running_daemon_receives_guest_bundle_only_after_contained_task_request(
         )
         .unwrap(),
     );
-    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent)
+    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent, None)
         .await
         .unwrap();
     assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
@@ -903,7 +909,8 @@ async fn stage_directly(fixture: &Fixture, resources: &Path) -> Result<(), Remot
         )
         .unwrap(),
     );
-    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent).await
+    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent, None)
+        .await
 }
 
 fn script_count(fixture: &Fixture, header: &str) -> usize {
@@ -956,7 +963,7 @@ async fn staging_uploads_stay_within_the_concurrency_limit() {
         .unwrap(),
     );
     fs::write(fixture.root.path().join("shim-concurrency-log"), b"").unwrap();
-    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent)
+    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent, None)
         .await
         .unwrap();
     let events = fs::read_to_string(fixture.root.path().join("concurrency")).unwrap();

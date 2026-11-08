@@ -253,6 +253,8 @@ def parse_items(items, path, feature, prefix, visited):
                 paths = [attribute[2] for attribute in attrs if attribute[:2] == ['path', '='] and len(attribute) == 3]
                 relative = ast.literal_eval(paths[0]) if paths else f'{name}.rs'
                 source = path.parent / relative
+                if not paths and not source.is_file():
+                    source = path.parent / name / 'mod.rs'
                 if not source.is_file():
                     raise ValueError(f'module source missing: {source}')
                 names.extend(source_tests(source, feature, prefix + name + '::', visited))

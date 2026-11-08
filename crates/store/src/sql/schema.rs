@@ -639,16 +639,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    durable_import_completion (singleton) {
-        singleton -> Integer,
-        migration_id -> Text,
-        source_path -> Text,
-        source_version -> Integer,
-        imported_counts -> Text,
-    }
-}
-
-diesel::table! {
     durable_provider_profiles (record_key) {
         record_key -> Text,
         payload -> Binary,
@@ -1516,7 +1506,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     durable_app_settings,
     local_task_launch_profile,
     durable_authorized_repositories,
-    durable_import_completion,
     durable_provider_profiles,
     durable_remote_deployment_consent,
     durable_repository_configuration,

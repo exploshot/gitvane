@@ -97,7 +97,6 @@ pub const REPOSITORY_CONFIGURATION_LEGACY_KEYS_TABLE: &str = "repository_configu
 pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
 pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
 pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
-pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
 pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
@@ -191,7 +190,6 @@ pub const SQL_TABLE_NAMES: [&str; 121] = [
     DURABLE_ACCOUNT_REGISTRY_TABLE,
     DURABLE_TRACKER_CONNECTIONS_TABLE,
     DURABLE_TRACKER_BINDINGS_TABLE,
-    DURABLE_IMPORT_COMPLETION_TABLE,
     REPOSITORY_TABLE,
     REPOSITORY_SETTINGS_TABLE,
     REPOSITORY_COMMAND_OPTIONS_TABLE,

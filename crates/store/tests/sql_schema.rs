@@ -8,17 +8,17 @@ use store::sql_schema::{
     bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals,
     bus_retention_cursor, bus_threads, conditional_request_validator, conflict_agent_drafts,
     dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
-    durable_app_settings, durable_authorized_repositories, durable_import_completion,
-    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
-    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, flow_definitions, flow_execution_agent_runs, flow_executions,
-    flow_simulations, flow_versions, local_agent_review_reports, local_agent_review_suggestions,
-    local_check_definitions, local_check_runs, local_pull_request_projection,
-    local_task_launch_profile, mcp_approval_boundaries, mcp_approval_policy_digests,
-    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
-    microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
-    multiplan, multiplan_approval, multiplan_build_window, multiplan_decision,
-    multiplan_dependency, multiplan_group, multiplan_pr, multiplan_question, multiplan_read_mark,
+    durable_app_settings, durable_authorized_repositories, durable_provider_profiles,
+    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
+    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
+    flow_definitions, flow_execution_agent_runs, flow_executions, flow_simulations, flow_versions,
+    local_agent_review_reports, local_agent_review_suggestions, local_check_definitions,
+    local_check_runs, local_pull_request_projection, local_task_launch_profile,
+    mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
+    mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
+    model_account_pool_state, model_pool_bindings, model_pool_capacity_samples, multiplan,
+    multiplan_approval, multiplan_build_window, multiplan_decision, multiplan_dependency,
+    multiplan_group, multiplan_pr, multiplan_question, multiplan_read_mark,
     pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
     preview_settings, preview_vm_ownership, provider_account, provider_account_team,
     provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
@@ -482,18 +482,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("durable_authorized_repositories projection");
     assert!(durable_authorized_repositories_rows.is_empty());
     covered += 1;
-    let durable_import_completion_rows = durable_import_completion::table
-        .select((
-            durable_import_completion::singleton,
-            durable_import_completion::migration_id,
-            durable_import_completion::source_path,
-            durable_import_completion::source_version,
-            durable_import_completion::imported_counts,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(i32, String, String, i32, String)>(&mut connection)
-        .expect("durable_import_completion projection");
-    assert!(durable_import_completion_rows.is_empty());
     covered += 1;
     let durable_provider_profiles_rows = durable_provider_profiles::table
         .select((durable_provider_profiles::record_key, durable_provider_profiles::payload))

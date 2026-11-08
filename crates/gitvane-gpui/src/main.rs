@@ -7,6 +7,7 @@ use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECT
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
+use gitvane_gpui::quit;
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
@@ -31,7 +32,6 @@ const STAGE_DATA_DIR: &str = "application data directory unavailable";
 const STAGE_STORE: &str = "application store failed";
 const STAGE_REMOTE: &str = "remote runtime failed";
 const STAGE_PROVIDERS: &str = "provider environment failed";
-const STAGE_SHUTDOWN: &str = "remote session shutdown failed";
 const STAGE_SETTINGS: &str = "application settings failed";
 const STAGE_SESSION: &str = "dashboard session failed";
 const STAGE_WINDOW: &str = "window creation failed";
@@ -100,18 +100,7 @@ fn main() {
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let runtime = DashboardRuntime::from_session(handle, session);
     runtime.activate();
-    let lifecycle = runtime.clone();
     application().with_assets(IconAssets).run(move |cx: &mut App| {
-        let quitting = Arc::clone(&remote);
-        cx.on_app_quit(move |_| {
-            let shutdown = quitting.shutdown();
-            async move {
-                if let Err(error) = shutdown.await {
-                    eprintln!("{WINDOW_TITLE}: {STAGE_SHUTDOWN}: {error}");
-                }
-            }
-        })
-        .detach();
         if let Err(error) = registry.bind(cx) {
             binding_failures.push(error);
         }
@@ -125,7 +114,8 @@ fn main() {
             }),
             ..Default::default()
         };
-        let opened = cx.open_window(options, |_, cx| {
+        let opened = cx.open_window(options, |window, cx| {
+            quit::route_window_close_through_drain(window, cx);
             let messages = cx.new(|_| MessageCentre::new());
             if let Some(failure) = remote.resource_dir_failure() {
                 let detail = failure.to_owned();
@@ -140,11 +130,20 @@ fn main() {
             }
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
+            let (quit_remote, quit_runtime) = (Arc::clone(&remote), runtime.clone());
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
                     .with_pull_requests(panel)
                     .with_remote(remote)
             });
+            let jobs = dashboard.read(cx).jobs().clone();
+            if let Err(failure) =
+                quit::install(quit_remote, quit_runtime, jobs, messages.clone(), cx)
+            {
+                messages.update(cx, |messages, cx| {
+                    messages.push(SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
+                });
+            }
             cx.new(|cx| {
                 let shell = AppShell::with_registry(dashboard, messages, registry, cx);
                 shell.watch_profile_writer(cx);
@@ -156,7 +155,4 @@ fn main() {
             Err(error) => fail(STAGE_WINDOW, error),
         }
     });
-    if let Err(error) = tokio_runtime.block_on(lifecycle.deactivate()) {
-        tracing::warn!(%error, "dashboard deactivation did not complete");
-    }
 }

@@ -45,6 +45,10 @@ name = "pull_request_card"
 path = "tests/pull_request_card.rs"
 
 [[test]]
+name = "quit_drain"
+path = "tests/quit_drain.rs"
+
+[[test]]
 name = "status_footer"
 path = "tests/status_footer.rs"
 
@@ -65,4 +69,5 @@ tracing = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }
 gpui = { workspace = true, features = ["test-support"] }

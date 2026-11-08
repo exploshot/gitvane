@@ -8,6 +8,7 @@ pub mod model;
 pub mod molecules;
 pub mod organisms;
 pub mod pull_requests;
+pub mod quit;
 pub mod remote;
 pub mod runtime;
 pub mod shortcuts;

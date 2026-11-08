@@ -2,6 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isTransientBusy, refChangeRecaptureDelayMs, refChangeRecaptureExhausted } from '@/utils/ipcError'
 import { isRepositoryChangeCode } from '@/utils/transientErrors'
+import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
@@ -129,7 +130,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function failProgress(message: string, code?: string, exhaustedTransient = false): void {
     const repo = progressPath
     if (repo === null) return
-    const retryOwner = {
+    const retryOwner = code === REPOSITORY_SESSION_ERROR_CODE ? null : {
       available: () => messages.canRetryIndexedHistory(repo),
       run: () => messages.retryIndexedHistory(repo),
     }
@@ -156,10 +157,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     statusError.value = failure.message
     statusIpcError.value = failure
     if (progressPath !== repo) {
-      progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, failure.message, {
-        available: () => messages.canRetryIndexedHistory(repo),
-        run: () => messages.retryIndexedHistory(repo),
-      }, true, failure.code)
+      progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, failure.message,
+        failure.code === REPOSITORY_SESSION_ERROR_CODE ? null : {
+          available: () => messages.canRetryIndexedHistory(repo),
+          run: () => messages.retryIndexedHistory(repo),
+        }, true, failure.code)
       return
     }
     failProgress(failure.message, failure.code)

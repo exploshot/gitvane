@@ -906,6 +906,9 @@ impl RepositoryScope {
                 match registered_worktree(&source_common, &entry.canonical) {
                     Ok(()) => {}
                     Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                    Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                        continue;
+                    }
                     Err(error) => return Err(error),
                 }
             }
@@ -984,7 +987,7 @@ fn preserve_repository_loss(path: &Path, error: shared_errors::Error) -> shared_
     match error {
         shared_errors::Error::RepositoryPathUnavailable { .. }
         | shared_errors::Error::RepositoryNotFound { .. } => error,
-        _ => refuse_repository(path),
+        _ => shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() },
     }
 }
 

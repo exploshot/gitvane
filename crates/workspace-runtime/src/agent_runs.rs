@@ -140,6 +140,12 @@ const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
 const TEST_DIRECT_RUNNER_ENABLED: &str = "1";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
+#[derive(Debug)]
+pub enum AgentRunCleanup {
+    Removed(AgentRun),
+    AlreadyAbsent(AgentRun),
+}
+
 struct LocalRunStartFence {
     permit: Arc<RepositoryLocalLeasePermit>,
     admission: Arc<RepositoryAdmission>,
@@ -5542,6 +5548,59 @@ impl RunServices {
             now_ms()?.max(record.run.updated_at_ms),
         )?;
         self.store.transition_agent_run(run_id, record.run.revision, next, step).await
+    }
+
+    pub async fn cleanup_terminal_run(
+        &self,
+        run_id: AgentRunId,
+        expected_revision: u64,
+    ) -> Result<AgentRunCleanup> {
+        let _dispatch = self.dispatch_lock.lock().await;
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_record(&record)?;
+        if record.run.revision != expected_revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        if self.live.lock().await.contains_key(&run_id)
+            || !matches!(
+                record.run.state,
+                RunState::Completed | RunState::Failed | RunState::Cancelled
+            )
+        {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::TerminalRunCleanupRefused));
+        }
+        if record.run.kind == RunKind::Author && record.run.state == RunState::Completed {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::TerminalRunPendingPublish));
+        }
+        if record.run.disposition == WorktreeDisposition::Removed
+            || record.run.worktree_id.is_none()
+        {
+            return Ok(AgentRunCleanup::AlreadyAbsent(record.run));
+        }
+        let admission = self.admit_source(&record)?;
+        let identity = AgentWorktreeIdentity {
+            repository_id: record.run.repository_id.clone(),
+            worktree_id: record.run.worktree_id.ok_or_else(persistence)?,
+            canonical_path: PathBuf::from(
+                record.run.worktree_path.as_deref().ok_or_else(persistence)?,
+            ),
+            admin_identity: record.worktree_admin_identity.clone().ok_or_else(persistence)?,
+        };
+        let source = admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
+        let removal = git_engine::remove_terminal_agent_worktree(source, &identity)?;
+        let (next, step) = apply_run_transition(
+            &record,
+            &RunTransition::Cleanup(WorktreeDisposition::Removed),
+            now_ms()?.max(record.run.updated_at_ms),
+        )?;
+        let run = self.store.transition_agent_run(run_id, expected_revision, next, step).await?;
+        Ok(match removal {
+            git_engine::AgentWorktreeRemoval::Removed => AgentRunCleanup::Removed(run),
+            git_engine::AgentWorktreeRemoval::AlreadyAbsent => AgentRunCleanup::AlreadyAbsent(run),
+        })
     }
 
     pub async fn abandon_author_worktrees(&self, run_ids: &[AgentRunId]) -> Result<()> {

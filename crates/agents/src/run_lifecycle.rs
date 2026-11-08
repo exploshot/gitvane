@@ -1729,15 +1729,15 @@ pub fn apply_run_transition(
         }
         RunTransition::Cleanup(disposition) => {
             let allowed = match next.run.disposition {
-                WorktreeDisposition::Active
-                | WorktreeDisposition::RetainedDirty
-                | WorktreeDisposition::RetainedUnknown => matches!(
+                WorktreeDisposition::Active => matches!(
                     disposition,
                     WorktreeDisposition::RetainedDirty
                         | WorktreeDisposition::RetainedUnknown
                         | WorktreeDisposition::CleanRemovable
                 ),
-                WorktreeDisposition::CleanRemovable => matches!(
+                WorktreeDisposition::RetainedDirty
+                | WorktreeDisposition::RetainedUnknown
+                | WorktreeDisposition::CleanRemovable => matches!(
                     disposition,
                     WorktreeDisposition::RetainedDirty
                         | WorktreeDisposition::RetainedUnknown

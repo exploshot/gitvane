@@ -183,7 +183,8 @@ fn cache_snapshot_changes_when_history_gains_a_larger_blob() {
     let repo = git2::Repository::init(directory.path()).unwrap();
     add(&repo, "first.bin", b"1234");
     commit(&repo, "first");
-    let cache = store::open_in_memory().unwrap();
+    let cache_directory = tempfile::tempdir().unwrap();
+    let cache = cache_engine(&cache_directory);
     let path = directory.path().to_str().unwrap();
     let before = ready(audit(path, &RefScope::All, Some(&cache), &|| Ok(())).unwrap());
     add(&repo, "second.bin", b"12345678");
@@ -241,7 +242,8 @@ fn audit_uses_the_same_default_and_explicit_refs_as_purge() {
     remove(&repo, "custom.bin");
 
     let path = directory.path().to_str().unwrap();
-    let cache = store::open_in_memory().unwrap();
+    let cache_directory = tempfile::tempdir().unwrap();
+    let cache = cache_engine(&cache_directory);
     let default = ready(audit(path, &RefScope::All, Some(&cache), &|| Ok(())).unwrap());
     assert_eq!(default.blobs.len(), 1);
     assert_eq!(default.blobs[0].path, "local.bin");
@@ -297,7 +299,8 @@ fn detached_linked_worktree_history_is_included_or_typed_unavailable() {
     linked.set_head_detached(detached).unwrap();
 
     let path = main_path.to_str().unwrap();
-    let cache = store::open_in_memory().unwrap();
+    let cache_directory = tempfile::tempdir().unwrap();
+    let cache = cache_engine(&cache_directory);
     let report = ready(audit(path, &RefScope::All, Some(&cache), &|| Ok(())).unwrap());
     assert!(report.blobs.len() >= 2);
     assert!(report.blobs.iter().any(|blob| blob.path == "detached.bin"));
@@ -392,4 +395,9 @@ fn untrusted_history_size_paths_cannot_escape_the_repository() {
             .validate_indexed_history(&ReadOperation::HistorySize { scope: RefScope::All })
             .is_err()
     );
+}
+
+fn cache_engine(directory: &tempfile::TempDir) -> store::engine::Engine {
+    let path = directory.path().join("cache.engine.redb");
+    store::engine::Engine::open(&path, store::engine::DEFAULT_COMMIT_LIMITS).unwrap()
 }

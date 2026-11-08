@@ -36,8 +36,8 @@ use gitvane_gpui::views::{
     AppShell, ConsentDialog, ConsentOutcome, DashboardView, PullRequestPanel,
 };
 use gpui::{
-    BackgroundExecutor, ClickEvent, Context, Entity, IntoElement, Render, TestAppContext,
-    VisualTestContext, Window, div,
+    AppContext, BackgroundExecutor, ClickEvent, Context, Entity, IntoElement, ParentElement,
+    Render, TestAppContext, VisualTestContext, Window, div,
 };
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;

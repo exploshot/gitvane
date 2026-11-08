@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::DashboardRuntime;
@@ -28,10 +26,6 @@ pub fn mount_shell<'a>(
     ShellParts { shell, dashboard, messages, cx: window_cx }
 }
 
-pub fn silent_sink() -> StartupSink {
-    Rc::new(|_| {})
-}
-
 pub fn redraw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -52,16 +46,4 @@ pub fn click(cx: &mut VisualTestContext, selector: String) {
 
 pub fn footer(cx: &VisualTestContext, shell: &Entity<AppShell>) -> Entity<StatusFooter> {
     shell.read_with(cx, |shell, _| shell.footer().clone())
-}
-
-pub fn footer_trigger_focused(cx: &mut VisualTestContext, shell: &Entity<AppShell>) -> bool {
-    let footer = footer(cx, shell);
-    let focus = footer.read_with(&*cx, |footer, _| footer.trigger_focus().clone());
-    cx.update(|window, _| focus.is_focused(window))
-}
-
-pub fn footer_shortcuts_focused(cx: &mut VisualTestContext, shell: &Entity<AppShell>) -> bool {
-    let footer = footer(cx, shell);
-    let focus = footer.read_with(&*cx, |footer, _| footer.shortcuts_focus().clone());
-    cx.update(|window, _| focus.is_focused(window))
 }

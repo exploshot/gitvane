@@ -20,13 +20,13 @@ use gitvane_gpui::element_ids::{
     repository_card_selector, repository_current_selector, repository_menu_selector,
     summary_tab_selector, toast_action_selector, unavailable_state_selector,
 };
-use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
+use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::model::RowBody;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::theme::{TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, BackgroundExecutor, Entity, TestAppContext, VisualTestContext};
+use gpui::{BackgroundExecutor, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::recent_repositories::{RecentRemoteRepository, RecentRepositoryEntry};
 use shared_types::{BranchRef, RepositoryStatus};
@@ -313,11 +313,15 @@ impl Mounted<'_> {
     }
 
     fn footer_trigger_focused(&mut self) -> bool {
-        support::footer_trigger_focused(self.cx, &self.shell)
+        let footer = support::footer(self.cx, &self.shell);
+        let focus = footer.read_with(&*self.cx, |footer, _| footer.trigger_focus().clone());
+        self.cx.update(|window, _| focus.is_focused(window))
     }
 
     fn footer_shortcuts_focused(&mut self) -> bool {
-        support::footer_shortcuts_focused(self.cx, &self.shell)
+        let footer = support::footer(self.cx, &self.shell);
+        let focus = footer.read_with(&*self.cx, |footer, _| footer.shortcuts_focus().clone());
+        self.cx.update(|window, _| focus.is_focused(window))
     }
 
     fn push(&mut self, severity: MessageSeverity) {

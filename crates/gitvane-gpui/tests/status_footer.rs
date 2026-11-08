@@ -31,6 +31,7 @@ fn footer_branch_models_head_and_divergence() {
         (summary(None, false, None, None, 0), false, ""),
         (summary(Some("main"), false, Some(0), Some(4), 1), true, "main"),
     ];
+    let expected_cases = cases.len();
     let mut checked = 0;
     for (summary, diverged, name) in cases {
         let branch = FooterBranch::from_summary(&summary);
@@ -46,7 +47,7 @@ fn footer_branch_models_head_and_divergence() {
         checked += 1;
     }
     assert!(checked > 0);
-    assert_eq!(checked, cases.len());
+    assert_eq!(checked, expected_cases);
 }
 
 fn summary(

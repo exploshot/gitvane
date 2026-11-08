@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_gpui::copy;
@@ -98,7 +99,7 @@ fn runtime(tokio: &Runtime) -> DashboardRuntime {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'a> {
-    let parts = support::mount_shell(cx, runtime, support::silent_sink());
+    let parts = support::mount_shell(cx, runtime, Rc::new(|_| {}));
     Mounted {
         dashboard: parts.dashboard,
         messages: parts.messages,
@@ -184,7 +185,7 @@ fn jobs_indicator_follows_running_queued_and_finished_jobs() {
 fn finishing_an_untracked_job_is_a_typed_error() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mounted = mount(&mut cx, runtime(&tokio));
     let jobs = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.jobs().clone());
     let outcome =
         jobs.update(&mut *mounted.cx, |jobs, cx| jobs.finish(u64::MAX, JobOutcome::Finished, cx));
@@ -347,7 +348,7 @@ fn copying_an_unknown_message_reports_a_typed_failure() {
 fn informational_notices_are_capped_while_errors_are_kept() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mounted = mount(&mut cx, runtime(&tokio));
     let pushed = theme::MESSAGE_LIMIT + 50;
     mounted.messages.update(&mut *mounted.cx, |messages, cx| {
         messages.push("failure", None, cx);

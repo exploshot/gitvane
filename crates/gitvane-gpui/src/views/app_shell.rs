@@ -76,7 +76,9 @@ impl Render for AppShell {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
-                            this.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx))
+                            this.footer
+                                .update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
+                            window.prevent_default();
                         }),
                     )
                     .child(

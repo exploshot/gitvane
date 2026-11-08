@@ -16,7 +16,7 @@ use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 
 mod support;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use shared_errors::Error;
 use shared_types::profile_writer::{ProfilePeerUnknownCause, ProfileWriterState};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -313,6 +313,36 @@ fn open_jobs_panel(mounted: &mut Mounted<'_>) {
     mounted.click(FOOTER_JOBS_SELECTOR);
     mounted.redraw();
     assert!(mounted.present(JOBS_PANEL_SELECTOR.to_owned()));
+}
+
+fn assert_modal_reopens_after_closing_with_jobs_open(close: impl FnOnce(&mut Mounted<'_>)) {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    open_jobs_panel(&mut mounted);
+    mounted.cx.dispatch_action(OpenShortcuts);
+    mounted.redraw();
+    assert!(mounted.present(SHORTCUTS_MODAL_SELECTOR.to_owned()));
+    close(&mut mounted);
+    mounted.redraw();
+    assert!(!mounted.present(SHORTCUTS_MODAL_SELECTOR.to_owned()));
+    mounted.cx.dispatch_action(OpenShortcuts);
+    mounted.redraw();
+    assert!(mounted.present(SHORTCUTS_MODAL_SELECTOR.to_owned()));
+}
+
+#[test]
+fn the_close_button_with_a_popover_open_leaves_the_chord_working() {
+    assert_modal_reopens_after_closing_with_jobs_open(|mounted| {
+        mounted.click(SHORTCUTS_CLOSE_SELECTOR);
+    });
+}
+
+#[test]
+fn a_backdrop_click_with_a_popover_open_leaves_the_chord_working() {
+    assert_modal_reopens_after_closing_with_jobs_open(|mounted| {
+        mounted.cx.simulate_click(point(px(2.), px(2.)), Modifiers::none());
+    });
 }
 
 #[test]

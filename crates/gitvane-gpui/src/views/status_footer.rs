@@ -56,10 +56,17 @@ impl Popover {
         window.focus(&self.trigger_focus, cx);
     }
 
-    fn close_on_outside(&mut self, event: &MouseDownEvent) {
+    fn close_on_outside(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
         if !self.trigger_bounds.get().contains(&event.position) {
             self.open = false;
+            if self.panel_focus.is_focused(window) {
+                window.focus(&self.trigger_focus, cx);
+            }
         }
+    }
+
+    fn rendered_focus(&self, focus: FocusHandle) -> FocusHandle {
+        if focus == self.panel_focus { self.trigger_focus.clone() } else { focus }
     }
 
     fn close_on_escape(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
@@ -173,7 +180,10 @@ impl StatusFooter {
         self.shortcuts_open = !self.shortcuts_open;
         self.shortcuts_query.clear();
         if self.shortcuts_open {
-            self.shortcuts_return_focus = window.focused(cx);
+            self.shortcuts_return_focus = window.focused(cx).map(|focus| {
+                let focus = self.messages_popover.rendered_focus(focus);
+                self.jobs_popover.rendered_focus(focus)
+            });
             window.focus(&self.shortcuts_focus, cx);
         } else {
             match self.shortcuts_return_focus.take() {
@@ -284,8 +294,8 @@ impl Render for StatusFooter {
                     this.messages_popover.close_on_escape(event, window, cx);
                     cx.notify();
                 }))
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.messages_popover.close_on_outside(event);
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.messages_popover.close_on_outside(event, window, cx);
                     cx.notify();
                 }))
                 .into_any_element()
@@ -315,8 +325,8 @@ impl Render for StatusFooter {
                     this.jobs_popover.close_on_escape(event, window, cx);
                     cx.notify();
                 }))
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.jobs_popover.close_on_outside(event);
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.jobs_popover.close_on_outside(event, window, cx);
                     cx.notify();
                 }))
                 .into_any_element()

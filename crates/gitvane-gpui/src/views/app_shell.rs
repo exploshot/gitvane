@@ -4,16 +4,23 @@ use gpui::{Context, Entity, Render, Window, div, rgb};
 use crate::messages::MessageCentre;
 use crate::organisms::{icon_rail, tab_strip};
 use crate::theme;
-use crate::views::DashboardView;
+use crate::views::{DashboardView, StatusFooter};
 
 pub struct AppShell {
     dashboard: Entity<DashboardView>,
     messages: Entity<MessageCentre>,
+    footer: Entity<StatusFooter>,
 }
 
 impl AppShell {
-    pub fn new(dashboard: Entity<DashboardView>, messages: Entity<MessageCentre>) -> Self {
-        Self { dashboard, messages }
+    pub fn new(
+        dashboard: Entity<DashboardView>,
+        messages: Entity<MessageCentre>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let footer_dashboard = dashboard.clone();
+        let footer = cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, cx));
+        Self { dashboard, messages, footer }
     }
 }
 
@@ -35,5 +42,6 @@ impl Render for AppShell {
                     .child(div().flex_1().min_w_0().child(self.dashboard.clone())),
             )
             .child(self.messages.clone())
+            .child(self.footer.clone())
     }
 }

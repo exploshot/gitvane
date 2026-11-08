@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    ATTENTION_FOOTER_SELECTOR, MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR,
-    REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR,
+    ATTENTION_FOOTER_SELECTOR, FOOTER_BADGE_SELECTOR, FOOTER_MESSAGES_SELECTOR,
+    FOOTER_SHORTCUTS_SELECTOR, MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR,
+    REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR,
     attention_action_selector, message_entry_selector, repository_action_selector,
     repository_card_selector, repository_current_selector, repository_menu_selector,
     summary_tab_selector, toast_action_selector, unavailable_state_selector,
@@ -253,7 +254,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'
     let shell_dashboard = dashboard.clone();
     let shell_messages = messages.clone();
     let (_shell, window_cx) =
-        cx.add_window_view(move |_, _| AppShell::new(shell_dashboard, shell_messages));
+        cx.add_window_view(move |_, cx| AppShell::new(shell_dashboard, shell_messages, cx));
     Mounted { dashboard, messages, cx: window_cx, startup_events, executor }
 }
 
@@ -379,6 +380,8 @@ fn open_failure_goes_to_the_message_surface_not_inline() {
     assert!(!entries.is_empty());
     assert_eq!(entries[0].summary.as_ref(), copy::OPEN_FAILED);
     assert!(mounted.bounds(MESSAGE_TOAST_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(message_entry_selector(entries[0].id)).is_none());
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
     assert!(mounted.bounds(message_entry_selector(entries[0].id)).is_some());
     let inline_failure =
         mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().recent_failure.clone());
@@ -771,4 +774,24 @@ fn attention_footer_is_hidden_while_the_snapshot_is_checking() {
     mounted.wait_until("footer back", |mounted| {
         mounted.bounds(ATTENTION_FOOTER_SELECTOR.to_owned()).is_some()
     });
+}
+
+#[test]
+fn footer_badge_tracks_unread_messages_and_clears_when_the_list_opens() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    mounted.redraw();
+    assert!(mounted.bounds(STATUS_BAR_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(FOOTER_SHORTCUTS_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(FOOTER_BADGE_SELECTOR.to_owned()).is_none());
+    mounted
+        .messages
+        .update(&mut *mounted.cx, |messages, cx| messages.push(copy::OPEN_FAILED, None, cx));
+    mounted.redraw();
+    assert_eq!(mounted.message_summaries().len(), 1);
+    assert!(mounted.bounds(FOOTER_BADGE_SELECTOR.to_owned()).is_some());
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.redraw();
+    assert!(mounted.bounds(FOOTER_BADGE_SELECTOR.to_owned()).is_none());
 }

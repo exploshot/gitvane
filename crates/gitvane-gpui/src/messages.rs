@@ -2,15 +2,13 @@ use std::rc::Rc;
 
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
-    div, px, rgb,
+    ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, px, rgb,
 };
 
 use crate::atoms::action_button;
 use crate::copy;
 use crate::element_ids::{
-    MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, TOAST_ACTION_ID,
-    message_entry_selector, toast_action_selector, toast_dismiss_id,
+    MESSAGE_TOAST_SELECTOR, TOAST_ACTION_ID, toast_action_selector, toast_dismiss_id,
 };
 use crate::theme;
 
@@ -223,21 +221,6 @@ impl MessageCentre {
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.dismiss_toast(id, cx)),
             )))
     }
-
-    fn entry_row(message: &Message) -> Div {
-        let selector = message_entry_selector(message.id);
-        let detail = message.detail.clone();
-        div()
-            .debug_selector(move || selector)
-            .flex()
-            .flex_col()
-            .py_1()
-            .child(div().child(message.summary.clone()))
-            .children(
-                detail
-                    .map(|detail| div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(detail)),
-            )
-    }
 }
 
 impl Default for MessageCentre {
@@ -250,33 +233,10 @@ impl Render for MessageCentre {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hidden = self.toasts.len().saturating_sub(theme::TOAST_VISIBLE_LIMIT);
         let toasts = self.toasts[hidden..].to_vec();
-        let list = self.entries.iter().rev().map(Self::entry_row).collect::<Vec<_>>();
-        let empty = list.is_empty();
         div()
             .flex()
             .flex_col()
             .gap_2()
             .children(toasts.into_iter().map(|toast| Self::toast_card(toast, cx)))
-            .child(
-                div()
-                    .id(MESSAGE_LIST_ID)
-                    .debug_selector(|| MESSAGE_LIST_SELECTOR.to_owned())
-                    .flex()
-                    .flex_col()
-                    .max_h(px(theme::MESSAGE_LIST_MAX_HEIGHT_PX))
-                    .overflow_y_scroll()
-                    .p_3()
-                    .border_t_1()
-                    .border_color(rgb(theme::BORDER))
-                    .bg(rgb(theme::SURFACE))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .child(copy::MESSAGES_TITLE),
-                    )
-                    .children(empty.then(|| div().child(copy::MESSAGES_EMPTY)))
-                    .children(list),
-            )
     }
 }

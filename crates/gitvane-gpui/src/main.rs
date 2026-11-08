@@ -122,7 +122,7 @@ fn main() {
                     .with_pull_requests(panel)
                     .with_remote(remote)
             });
-            cx.new(|_| AppShell::new(dashboard, messages))
+            cx.new(|cx| AppShell::new(dashboard, messages, cx))
         });
         match opened {
             Ok(_) => cx.activate(true),

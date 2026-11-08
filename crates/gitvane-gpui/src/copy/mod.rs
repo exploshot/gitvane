@@ -1,5 +1,6 @@
 mod attention;
 mod consent;
+mod footer;
 mod messages;
 mod pull_requests;
 mod rows;
@@ -7,6 +8,7 @@ mod summary;
 
 pub use attention::*;
 pub use consent::*;
+pub use footer::*;
 pub use messages::*;
 pub use pull_requests::*;
 pub use rows::*;

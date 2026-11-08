@@ -36,6 +36,10 @@ path = "tests/times.rs"
 name = "pull_request_card"
 path = "tests/pull_request_card.rs"
 
+[[test]]
+name = "status_footer"
+path = "tests/status_footer.rs"
+
 [dependencies]
 chrono = { workspace = true }
 gitvane-core = { workspace = true }

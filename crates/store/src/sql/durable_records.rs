@@ -275,38 +275,6 @@ pub(crate) fn put(
     })
 }
 
-pub(crate) fn put_if_absent_or_same(
-    connection: &mut SqliteConnection,
-    table: &'static str,
-    key: &str,
-    payload: &[u8],
-) -> Result<()> {
-    record_table!(table, "durable_put_if_absent_or_same", |row| {
-        diesel::insert_into(row::table)
-            .values((row::record_key.eq(key), row::payload.eq(payload)))
-            .on_conflict(row::record_key)
-            .do_nothing()
-            .execute(connection)
-            .map(drop)
-            .map_err(sql_err("durable_put_if_absent_or_same", table))
-    })?;
-    let existing = get(connection, table, key)?.ok_or_else(|| {
-        sql_failure(
-            "durable_put_if_absent_or_same",
-            table,
-            "durable record disappeared during migration".to_owned(),
-        )
-    })?;
-    if existing != payload {
-        return Err(sql_failure(
-            "durable_put_if_absent_or_same",
-            table,
-            "existing durable record conflicts with legacy migration".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 pub(crate) fn remove(
     connection: &mut SqliteConnection,
     table: &'static str,
@@ -458,39 +426,6 @@ pub(crate) fn security_put(
             .map(drop)
             .map_err(sql_err("durable_security_put", table))
     })
-}
-
-pub(crate) fn security_put_if_absent_or_same(
-    connection: &mut SqliteConnection,
-    table: &'static str,
-    grantee: &'static str,
-    key: &str,
-    payload: &[u8],
-) -> Result<()> {
-    security_table!(table, "durable_security_put_if_absent_or_same", |row| {
-        diesel::insert_into(row::table)
-            .values((row::grantee.eq(grantee), row::record_key.eq(key), row::payload.eq(payload)))
-            .on_conflict((row::grantee, row::record_key))
-            .do_nothing()
-            .execute(connection)
-            .map(drop)
-            .map_err(sql_err("durable_security_put_if_absent_or_same", table))
-    })?;
-    let existing = security_get(connection, table, grantee, key)?.ok_or_else(|| {
-        sql_failure(
-            "durable_security_put_if_absent_or_same",
-            table,
-            "durable security record disappeared during migration".to_owned(),
-        )
-    })?;
-    if existing != payload {
-        return Err(sql_failure(
-            "durable_security_put_if_absent_or_same",
-            table,
-            "existing durable security record conflicts with legacy migration".to_owned(),
-        ));
-    }
-    Ok(())
 }
 
 pub(crate) fn security_remove(

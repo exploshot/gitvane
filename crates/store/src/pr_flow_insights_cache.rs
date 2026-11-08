@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::{Database, TableHandle};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};

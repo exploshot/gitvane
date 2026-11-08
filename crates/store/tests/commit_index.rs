@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use shared_types::{CommitNode, Signature};
 use store::{begin_commit_index, finish_commit_index, get_commit_index_status, get_commit_range};
 

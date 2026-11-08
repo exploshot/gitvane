@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, WriteTransaction};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

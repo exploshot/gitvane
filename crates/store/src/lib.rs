@@ -74,7 +74,6 @@ pub use repository_insights::{
     COUPLING_CACHE_MAX_BYTES, CouplingSnapshotCacheWrite, get_coupling_snapshot,
     put_coupling_snapshot,
 };
-mod redb_sqlite_migration;
 mod repository_activity;
 pub use repository_activity::{
     ActivityCachedDay, ActivityCoverage, ActivityDeltaWrites, append_repository_activity,
@@ -84,9 +83,6 @@ pub use repository_activity::{
     missing_repository_activity, rebind_repository_activity_snapshot,
     replace_repository_activity_prefix, repository_activity_ready,
 };
-#[cfg(test)]
-#[path = "../tests/unit/redb_sqlite_migration.rs"]
-mod redb_sqlite_migration_tests;
 mod remote_consent;
 mod repository_configuration;
 mod schema;
@@ -179,7 +175,7 @@ pub use commit_graph::{
 pub use commit_nodes::{
     get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
 };
-pub use db::{StoreHandle, open_for_durable_migration, open_in_memory, open_or_create};
+pub use db::{StoreHandle, open_in_memory, open_or_create};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_scheduled_advisory_corpus_snapshot, get_workspace_session, put_app_settings,
@@ -193,19 +189,13 @@ pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuar
 pub use recovery::{
     CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
 };
-pub use redb_sqlite_migration::{
-    FRESH_DURABLE_MIGRATION_ID, LEGACY_DURABLE_MIGRATION_ID, LEGACY_DURABLE_TABLE_COUNT,
-    LegacyDurableMigration, has_valid_legacy_durable_completion, initialize_fresh_durable_state,
-    migrate_legacy_durable_state,
-};
 pub use schema::{
-    APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
-    CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE, CACHE_TOTAL_BYTES_TABLE,
-    CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE,
-    HISTORY_SIZE_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE, PR_FLOW_INSIGHTS_CACHE_TABLE,
-    SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
-    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key,
-    durable_table_registry, worktree_view_state_key,
+    APP_SETTINGS_CURRENT_KEY, CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE,
+    CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE,
+    COMMIT_NODE_CACHE_TABLE, HISTORY_SIZE_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE,
+    PR_FLOW_INSIGHTS_CACHE_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME,
+    WORKSPACE_SESSION_CURRENT_SLOT, WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key,
+    worktree_view_state_key,
 };
 pub use sql::{
     LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
@@ -224,7 +214,6 @@ pub use provider_profiles::{
     preflight_provider_profile, put_provider_profile, remove_provider_profile,
     validate_provider_profile,
 };
-pub use schema::PROVIDER_PROFILES_TABLE;
 
 pub use remote_consent::{
     REMOTE_DEPLOYMENT_CONSENT_ENCODING_VERSION, REMOTE_DEPLOYMENT_CONSENT_LIMIT,
@@ -232,11 +221,9 @@ pub use remote_consent::{
     get_remote_deployment_consent, list_remote_deployment_consent, put_remote_deployment_consent,
     record_remote_deployment_consent, remove_remote_deployment_consent,
 };
-pub use schema::REMOTE_DEPLOYMENT_CONSENT_TABLE;
 
-pub use schema::{REPOSITORY_CONFIGURATION_TABLE, repository_configuration_identity};
+pub use schema::repository_configuration_identity;
 
-pub use schema::ACCOUNT_REGISTRY_TABLE;
 pub use sql::AccountRegistryMutation;
 
 pub use job_sequence_ledger::{JobSequenceLedger, MAX_ADMITTED_QUERY_KEYS};
@@ -456,4 +443,3 @@ pub use issue_tracker::{
     list_tracker_connections, put_repository_tracker_binding, put_tracker_connection,
     remove_repository_tracker_binding, remove_tracker_connection, validate_tracker_connection,
 };
-pub use schema::{TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE};

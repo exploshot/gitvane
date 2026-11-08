@@ -77,7 +77,7 @@ serde_path_to_error = "=0.1.20"
 reqwest = { version = "=0.13.4", default-features = false, features = ["native-tls-no-alpn", "multipart", "query"] }
 bincode = "1"
 thiserror = "1"
-redb = "2"
+redb = "4.5"
 diesel = { version = "2.3.13", default-features = false, features = ["sqlite", "returning_clauses_for_sqlite_3_35", "64-column-tables"] }
 diesel_migrations = { version = "2.3.0", default-features = false, features = ["sqlite"] }
 rusqlite = { version = "0.37.0", features = ["bundled", "backup"] }

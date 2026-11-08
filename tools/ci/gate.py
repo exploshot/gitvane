@@ -74,7 +74,8 @@ PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE)
 CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
 CACHE_SLOT_OPTION = '--cache-slot='
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=')
-VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=')
+VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
+VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', *VERIFY_LANE_OPTIONS)
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -1390,6 +1391,9 @@ def canonical_verify_command(command, source=None, fast=False):
         raise ValueError('verify requires a Dagger run ID argument')
     remaining = remaining[1:]
     for option in ('--cargo-jobs=', '--lane-concurrency='):
+        if remaining and remaining[0].startswith(option):
+            remaining = remaining[1:]
+    for option in VERIFY_LANE_OPTIONS:
         if remaining and remaining[0].startswith(option):
             remaining = remaining[1:]
     if remaining[:1] == ['--report-all=true']:

@@ -925,10 +925,6 @@ fn recover_oversized_view_state(
     Ok(shed)
 }
 
-pub(crate) fn validate_legacy_view_state(key: &str, bytes: &[u8]) -> Result<(), Error> {
-    decode_view_state(key, bytes).map(drop)
-}
-
 fn last_persisted_nanos(bytes: &[u8]) -> Option<u64> {
     let (version, framed) = bytes.split_first()?;
     if *version != VIEW_STATE_ENCODING_VERSION {

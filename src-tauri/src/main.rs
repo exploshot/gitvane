@@ -462,7 +462,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         std::sync::Mutex::new(Some(AdvisorySchedulerTask { handle: advisory_scheduler, stop })),
         ADVISORY_SCHEDULER_ALREADY_MANAGED,
     )?;
-    let store_handle = Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
+    let store_handle = Arc::new(store::open_gui_cache_store(&app_data_dir)?);
     let tracker_service =
         Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(&sql_store)));
     app.manage(Arc::new(ngg::issue_tracker_commands::LiveJiraCommandBackend::new(Arc::clone(

@@ -1,3 +1,4 @@
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -5,6 +6,8 @@ from pathlib import Path
 import lane_population
 
 
+PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
+MINIMUM_PASSED_TESTS = 1
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 
 
@@ -41,10 +44,21 @@ def run(package, target, root_skips=()):
     skips = [argument for name in (*pinned, *root_skips)
              for argument in ('--skip', name)]
     ordinary = [*command, '--', *skips] if skips else command
-    failed = subprocess.run(ordinary, check=False).returncode != 0
-    for name in pinned:
-        failed |= subprocess.run([*command, '--', name, '--exact'], check=False).returncode != 0
+    failed = False
+    passed = 0
+    for invocation in (ordinary, *[[*command, '--', name, '--exact'] for name in pinned]):
+        completed = subprocess.run(invocation, check=False, stdout=subprocess.PIPE, text=True)
+        sys.stdout.write(completed.stdout)
+        failed |= completed.returncode != 0
+        passed += passed_count(completed.stdout)
+    if not failed and passed < MINIMUM_PASSED_TESTS:
+        print(f'package tests: {package}/{target} ran {passed} tests', file=sys.stderr)
+        return 1
     return int(failed)
+
+
+def passed_count(output):
+    return sum(int(count) for count in PASSED_RESULT.findall(output))
 
 
 if __name__ == '__main__':

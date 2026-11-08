@@ -16,9 +16,7 @@ pub use consent_dialog::consent_dialog;
 pub use icon_rail::icon_rail;
 pub use message_list::message_list;
 pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
-pub use repository_row::{
-    MouseDownHandler, RepositoryRowHandlers, repository_row,
-};
+pub use repository_row::{MouseDownHandler, RepositoryRowHandlers, repository_row};
 pub use shortcuts_modal::shortcuts_modal;
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use summary_tabs::summary_tabs;

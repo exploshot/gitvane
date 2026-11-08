@@ -8,7 +8,6 @@ use crate::model::SummaryTabView;
 use crate::molecules::summary_tab;
 use crate::theme;
 
-
 pub fn summary_tabs(
     tabs: &[SummaryTabView],
     on_select: impl Fn(ViewFilter) -> ClickHandler,

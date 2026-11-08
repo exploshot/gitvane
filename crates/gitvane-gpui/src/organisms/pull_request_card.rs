@@ -2,6 +2,7 @@ use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, rgb};
 
+use crate::atoms::ClickHandler;
 use crate::atoms::{BadgeTone, action_button, badge, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
@@ -13,7 +14,6 @@ use crate::model::{
     filter_label,
 };
 use crate::molecules::pull_request_row;
-use crate::atoms::ClickHandler;
 use crate::theme;
 
 pub struct PullRequestCardHandlers<'a> {

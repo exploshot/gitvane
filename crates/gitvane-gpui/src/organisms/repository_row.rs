@@ -1,10 +1,10 @@
 use gpui::prelude::*;
-use gpui::{
-    App, Div, MouseButton, MouseDownEvent, SharedString, Window, deferred, div, px, rgb,
-};
+use gpui::{App, Div, MouseButton, MouseDownEvent, SharedString, Window, deferred, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
-use crate::atoms::{BadgeTone, ClickHandler, IconName, action_button, badge, icon, muted_text, status_dot};
+use crate::atoms::{
+    BadgeTone, ClickHandler, IconName, action_button, badge, icon, muted_text, status_dot,
+};
 use crate::copy;
 use crate::element_ids::{
     repository_action_id, repository_action_selector, repository_card_selector,
@@ -75,12 +75,7 @@ fn primary_label(action: RecentAction, reopening: bool) -> &'static str {
     }
 }
 
-fn primary_button(
-    path: &str,
-    action: RecentAction,
-    reopening: bool,
-    handler: ClickHandler,
-) -> Div {
+fn primary_button(path: &str, action: RecentAction, reopening: bool, handler: ClickHandler) -> Div {
     let selector = repository_action_selector(path, action);
     let enabled = !(reopening && action == RecentAction::ReopenRemote);
     div().debug_selector(move || selector).child(action_button(

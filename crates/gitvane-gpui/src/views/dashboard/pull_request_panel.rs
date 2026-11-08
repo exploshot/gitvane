@@ -7,10 +7,10 @@ use gpui::{AsyncApp, ClickEvent, Context, Entity, IntoElement, Render, WeakEntit
 use shared_errors::Result;
 use tokio::sync::mpsc::unbounded_channel;
 
+use crate::atoms::ClickHandler;
 use crate::copy;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable};
-use crate::atoms::ClickHandler;
 use crate::organisms::{PullRequestCardHandlers, pull_request_card};
 use crate::pull_requests::{PullRequestRuntime, now_seconds};
 

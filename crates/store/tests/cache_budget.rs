@@ -454,17 +454,15 @@ fn repeated_index_cycles_stay_bounded_in_namespaces_and_bytes() {
 }
 
 #[test]
-fn the_gui_opener_returns_the_compaction_outcome_measured_after_the_schema_writes() {
+fn the_gui_opener_measures_the_existing_cache_after_the_schema_writes() {
     let root = tempfile::tempdir().expect("directory");
-    let (database, adopted) = store::open_gui_cache_store_report(root.path()).expect("first open");
-    let adopted_bytes = measured_file_bytes(&adopted);
-    assert!(adopted_bytes > 0, "the measured size must follow the schema writes");
+    let (database, created) = store::open_gui_cache_store_report(root.path()).expect("first open");
+    assert_eq!(created, store::CacheCompaction::NotAttempted);
     drop(database);
 
     let (database, reopened) =
-        store::open_gui_cache_store_report(root.path()).expect("reopen adopted cache");
-    let reopened_bytes = measured_file_bytes(&reopened);
-    assert!(reopened_bytes >= adopted_bytes, "{adopted_bytes} then {reopened_bytes}");
+        store::open_gui_cache_store_report(root.path()).expect("reopen created cache");
+    assert!(measured_file_bytes(&reopened) > 0, "the measured size must follow the schema writes");
     drop(database);
 }
 

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use redb::{Database, ReadableDatabase, Table};
+use redb::{Database, ReadableDatabase, ReadableTable, Table};
 use shared_errors::Error;
 
 mod protocol;

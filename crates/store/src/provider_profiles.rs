@@ -6,7 +6,9 @@ use shared_types::provider::{
 use url::Url;
 
 use crate::SqlStore;
-use crate::engine::{PROVIDER_PROFILES, RecordKey};
+use crate::engine::{
+    PROVIDER_PROFILE_GENERATION, PROVIDER_PROFILES, RecordKey, RecordVersion, Snapshot, WriteSet,
+};
 use crate::error::{store_err, store_failure};
 
 pub const PROVIDER_PROFILE_ENCODING_VERSION: u8 = 2;
@@ -278,31 +280,40 @@ fn profile_key(id: &str) -> RecordKey {
     RecordKey::new().text(id)
 }
 
-fn refuse_beyond_limit(store: &SqlStore, id: &str) -> Result<()> {
-    let key = profile_key(id);
-    let exists = store.durable().get(&PROVIDER_PROFILES, &key)?.is_some();
-    let population = store.durable().scan(&PROVIDER_PROFILES)?.len() as u64;
-    if !exists && population >= PROVIDER_PROFILE_LIMIT {
+fn admitted_version(snapshot: &Snapshot, key: &RecordKey) -> Result<RecordVersion> {
+    let version = snapshot.version(&PROVIDER_PROFILES, key)?;
+    let population = snapshot.scan_prefix(&PROVIDER_PROFILES, &RecordKey::new())?.len() as u64;
+    if version == RecordVersion::ABSENT && population >= PROVIDER_PROFILE_LIMIT {
         return Err(store_failure(
             VALIDATION_OPERATION,
             PROFILE_SUBJECT,
             "provider profile limit reached",
         ));
     }
-    Ok(())
+    Ok(version)
 }
 
 pub fn preflight_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Result<()> {
     encode_profile(profile)?;
-    refuse_beyond_limit(store, &profile.account.connection_id)
+    admitted_version(&store.durable().snapshot()?, &profile_key(&profile.account.connection_id))?;
+    Ok(())
 }
 
 pub fn put_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Result<()> {
     let encoded = encode_profile(profile)?;
     let connection_id = profile.account.connection_id.clone();
-    refuse_beyond_limit(store, &connection_id)?;
     let key = profile_key(&connection_id);
-    store.durable().put(&PROVIDER_PROFILES, &key, &StoredProviderProfile { connection_id, encoded })
+    let stored = StoredProviderProfile { connection_id, encoded };
+    store.durable().commit_optimistic(|snapshot| {
+        let version = admitted_version(snapshot, &key)?;
+        let mut writes = WriteSet::new();
+        if version == RecordVersion::ABSENT {
+            let generation = snapshot.version(&PROVIDER_PROFILE_GENERATION, &RecordKey::new())?;
+            writes.put_if(&PROVIDER_PROFILE_GENERATION, &RecordKey::new(), generation, &())?;
+        }
+        writes.put_if(&PROVIDER_PROFILES, &key, version, &stored)?;
+        Ok(writes)
+    })
 }
 
 pub fn get_provider_profile(store: &SqlStore, id: &str) -> Result<Option<ProviderProfile>> {

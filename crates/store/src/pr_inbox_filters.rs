@@ -4,7 +4,10 @@ use shared_errors::{Error, Result};
 use shared_types::{PrInboxFilter, PrQuery};
 
 use crate::SqlStore;
-use crate::engine::{PR_INBOX_LAST_USED_FILTER, RecordKey, SAVED_PR_INBOX_FILTERS, WriteSet};
+use crate::engine::{
+    PR_INBOX_LAST_USED_FILTER, RecordKey, SAVED_PR_INBOX_FILTER_GENERATION, SAVED_PR_INBOX_FILTERS,
+    WriteSet,
+};
 use crate::sql::error::bounded_value;
 use crate::sql::{
     MAX_TEXT_FIELD_BYTES, PullRequestInboxBucket, RecordId, SAVED_PR_INBOX_FILTER_LIST_LIMIT,
@@ -172,16 +175,25 @@ pub fn upsert_saved_pr_inbox_filter(
 ) -> Result<()> {
     record.validated()?;
     let stored = record.to_stored()?;
-    let renamed_owner =
-        store.durable().scan(&SAVED_PR_INBOX_FILTERS)?.into_iter().any(|(_, existing)| {
-            existing.value.name == stored.name && existing.value.id != stored.id
-        });
-    if renamed_owner {
-        return Err(Error::Validation {
-            reason: format!("{NAME_OWNED_ELSEWHERE}: {}", bounded_value(&stored.name)),
-        });
-    }
-    store.durable().put(&SAVED_PR_INBOX_FILTERS, &saved_key(&stored.id), &stored)
+    let key = saved_key(&stored.id);
+    store.durable().commit_optimistic(|snapshot| {
+        let name_owned_elsewhere = snapshot
+            .scan_prefix(&SAVED_PR_INBOX_FILTERS, &RecordKey::new())?
+            .into_iter()
+            .any(|(_, existing)| {
+                existing.value.name == stored.name && existing.value.id != stored.id
+            });
+        if name_owned_elsewhere {
+            return Err(Error::Validation {
+                reason: format!("{NAME_OWNED_ELSEWHERE}: {}", bounded_value(&stored.name)),
+            });
+        }
+        let generation = snapshot.version(&SAVED_PR_INBOX_FILTER_GENERATION, &RecordKey::new())?;
+        let mut writes = WriteSet::new();
+        writes.put_if(&SAVED_PR_INBOX_FILTER_GENERATION, &RecordKey::new(), generation, &())?;
+        writes.put(&SAVED_PR_INBOX_FILTERS, &key, &stored)?;
+        Ok(writes)
+    })
 }
 
 pub fn load_saved_pr_inbox_filters(store: &SqlStore) -> Result<SavedPrInboxFilterLoad> {

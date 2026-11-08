@@ -1,14 +1,18 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use futures_util::StreamExt;
 use git_engine::GitEnvironmentPolicy;
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use tokio::sync::watch;
 
 use crate::blocking::run_blocking;
-use crate::dashboard::{DashboardFuture, DashboardPolicy, DashboardService};
+use crate::dashboard::{DashboardFailure, DashboardFuture, DashboardPolicy, DashboardService};
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
+use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::jobs::GitScheduler;
 use crate::operational_repository::{
     GrantRollback, GrantRollbackOutcome, open_repository_tracked,
@@ -19,6 +23,7 @@ use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
 use crate::unix_millis;
 
+pub const GRANT_RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
 const SESSION_OPERATION: &str = "dashboard_session";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
@@ -52,19 +57,8 @@ pub struct DashboardSession {
     reopen: Arc<RemoteReopen>,
     recents: tokio::sync::Mutex<()>,
     restorer: GrantRestorer,
-}
-
-fn seed_scope(
-    store: &store::SqlStore,
-    scope: &RepositoryScope,
-    restorer: &GrantRestorer,
-) -> Result<()> {
-    let load = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
-    for grant in load.grants {
-        let canonical = PathBuf::from(&grant.canonical_path);
-        restorer(store, scope, &grant.identity, &canonical)?;
-    }
-    Ok(())
+    restoration: watch::Sender<GrantRestoration>,
+    restore_timeout: Duration,
 }
 
 fn utf8_path(path: &Path) -> Result<&str> {
@@ -97,6 +91,7 @@ impl DashboardSession {
             reopener,
             sessions,
             Arc::new(restore_repository_grant_with_store),
+            GRANT_RESTORE_TIMEOUT,
         )
     }
 
@@ -106,7 +101,9 @@ impl DashboardSession {
         reopener: Arc<dyn RemoteReopener>,
         sessions: RemoteSessionsProvider,
         restorer: GrantRestorer,
+        restore_timeout: Duration,
     ) -> Result<Self> {
+        let (restoration, watcher) = watch::channel(GrantRestoration::awaiting_listing());
         let scope = Arc::new(RepositoryScope::default());
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
@@ -117,6 +114,7 @@ impl DashboardSession {
             profile,
             grantee: store::DurableGrantee::Gui,
             sessions,
+            restoration: watcher,
         };
         let service = DashboardService::new(Arc::new(source), DashboardPolicy::STANDARD);
         let reopen = Arc::new(RemoteReopen::new(reopener, DashboardPolicy::STANDARD.retry));
@@ -128,16 +126,59 @@ impl DashboardSession {
             reopen,
             recents: tokio::sync::Mutex::new(()),
             restorer,
+            restoration,
+            restore_timeout,
         })
     }
 
-    pub async fn restore_grants(&self) -> Result<()> {
+    pub async fn restore_grants(&self) {
+        let store = Arc::clone(&self.store);
+        let listed = run_blocking(SESSION_OPERATION, move || {
+            store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
+        })
+        .await;
+        match listed {
+            Ok(load) => {
+                self.restoration.send_replace(GrantRestoration::pending(
+                    load.grants.iter().map(|grant| grant.canonical_path.clone()),
+                ));
+                self.service.refresh().await;
+                futures_util::stream::iter(load.grants)
+                    .for_each_concurrent(None, |grant| self.restore_entry(grant))
+                    .await;
+            }
+            Err(error) => {
+                self.restoration
+                    .send_replace(GrantRestoration::listing_failed(DashboardFailure::from(&error)));
+            }
+        }
+        self.service.refresh().await;
+    }
+
+    async fn restore_entry(&self, grant: store::AuthorizedRepositoryGrant) {
+        let state = self.restore_state(&grant).await;
+        self.restoration.send_modify(|restoration| restoration.settle(grant.canonical_path, state));
+        self.service.refresh().await;
+    }
+
+    async fn restore_state(&self, grant: &store::AuthorizedRepositoryGrant) -> EntryRestoration {
         let store = Arc::clone(&self.store);
         let scope = Arc::clone(&self.scope);
         let restorer = Arc::clone(&self.restorer);
-        run_blocking(SESSION_OPERATION, move || seed_scope(&store, &scope, &restorer)).await?;
-        self.service.refresh().await;
-        Ok(())
+        let identity = grant.identity.clone();
+        let canonical = PathBuf::from(&grant.canonical_path);
+        let restored = tokio::time::timeout(
+            self.restore_timeout,
+            run_blocking(SESSION_OPERATION, move || {
+                restorer(store.as_ref(), scope.as_ref(), &identity, &canonical)
+            }),
+        )
+        .await;
+        match restored {
+            Err(_) => EntryRestoration::TimedOut,
+            Ok(Ok(_)) | Ok(Err(Error::RepositoryNotInSession { .. })) => EntryRestoration::Settled,
+            Ok(Err(error)) => EntryRestoration::Failed(DashboardFailure::from(&error)),
+        }
     }
 
     pub fn service(&self) -> &DashboardService {

@@ -57,8 +57,6 @@ pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 pub const REVIEW_ANALYSIS_CHUNK_TABLE: &str = "review_analysis_chunk";
 pub const REVIEW_ANALYSIS_FILE_INDEX_TABLE: &str = "review_analysis_file_index";
 pub const REVIEW_ANALYSIS_SECTIONS_TABLE: &str = "review_analysis_sections";
-pub const REVIEW_MARK_TABLE: &str = "review_mark";
-pub const REVIEW_MARK_HEAD_TABLE: &str = "review_mark_head";
 pub const REVIEW_ANALYSIS_NODE_EXPANSION_TABLE: &str = "review_analysis_node_expansion";
 pub const REVIEW_ANALYSIS_SETTINGS_TABLE: &str = "review_analysis_settings";
 pub const REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE: &str = "review_analysis_configured_teammate";
@@ -123,7 +121,7 @@ pub const MULTIPLAN_APPROVAL_TABLE: &str = "multiplan_approval";
 pub const MULTIPLAN_READ_MARK_TABLE: &str = "multiplan_read_mark";
 pub const MULTIPLAN_BUILD_WINDOW_TABLE: &str = "multiplan_build_window";
 
-pub const SQL_TABLE_NAMES: [&str; 121] = [
+pub const SQL_TABLE_NAMES: [&str; 119] = [
     MULTIPLAN_TABLE,
     MULTIPLAN_GROUP_TABLE,
     MULTIPLAN_PR_TABLE,
@@ -216,8 +214,6 @@ pub const SQL_TABLE_NAMES: [&str; 121] = [
     REVIEW_ANALYSIS_CHUNK_TABLE,
     REVIEW_ANALYSIS_FILE_INDEX_TABLE,
     REVIEW_ANALYSIS_SECTIONS_TABLE,
-    REVIEW_MARK_TABLE,
-    REVIEW_MARK_HEAD_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
     REVIEW_ANALYSIS_SETTINGS_TABLE,
     REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,

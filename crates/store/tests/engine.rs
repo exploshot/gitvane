@@ -307,6 +307,31 @@ fn encoded_keys_sort_like_their_native_tuples() {
 }
 
 #[test]
+fn delete_prefix_removes_only_the_prefix_and_leaves_siblings() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let engine = open(&directory, DEFAULT_COMMIT_LIMITS);
+    let doomed = [1_i64, 2, 3];
+    for position in doomed {
+        put(&engine, &PROBE_RELAXED, &RecordKey::new().text("prune").i64(position), "doomed");
+    }
+    put(&engine, &PROBE_RELAXED, &RecordKey::new().text("pruned").i64(1), "sibling");
+    put(&engine, &PROBE_SYNCED, &RecordKey::new().text("prune").i64(1), "other keyspace");
+    let before = engine.snapshot().expect("snapshot");
+    let everything = before.scan_prefix(&PROBE_RELAXED, &RecordKey::new()).expect("scan");
+    assert_eq!(everything.len(), doomed.len() + 1);
+    let mut set = WriteSet::new();
+    set.delete_prefix(&PROBE_RELAXED, &RecordKey::new().text("prune"));
+    assert!(!set.is_empty());
+    engine.submit(set).expect("submit").wait().expect("commit");
+    let after = engine.snapshot().expect("snapshot");
+    let survivors = after.scan_prefix(&PROBE_RELAXED, &RecordKey::new()).expect("scan");
+    assert_eq!(survivors.len(), 1);
+    assert_eq!(survivors[0].0, RecordKey::new().text("pruned").i64(1));
+    let other = after.scan_prefix(&PROBE_SYNCED, &RecordKey::new().text("prune")).expect("scan");
+    assert_eq!(other.len(), 1);
+}
+
+#[test]
 fn scan_prefix_returns_only_the_prefix_in_key_order() {
     let directory = tempfile::tempdir().expect("tempdir");
     let engine = open(&directory, DEFAULT_COMMIT_LIMITS);

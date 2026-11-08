@@ -3,6 +3,7 @@ use shared_types::{RepositoryCommandOptions, RepositorySettings};
 use super::keyspace::{DurabilityClass, Keyspace, KeyspacePrefix};
 use crate::pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter};
 use crate::provider_profiles::StoredProviderProfile;
+use crate::review_marks::{StoredReviewMark, StoredReviewMarkHead};
 
 pub const COMMIT_COUNTER: Keyspace<()> =
     Keyspace::new("engine.commit_counter", &[0x00, 0x01], 1, DurabilityClass::Synced);
@@ -35,6 +36,12 @@ pub const SAVED_PR_INBOX_FILTER_GENERATION: Keyspace<()> = Keyspace::new(
     DurabilityClass::Synced,
 );
 
+pub const REVIEW_MARK_HEADS: Keyspace<StoredReviewMarkHead> =
+    Keyspace::new("durable.review_mark_heads", &[0x33, 0x01], 1, DurabilityClass::Synced);
+
+pub const REVIEW_MARKS: Keyspace<StoredReviewMark> =
+    Keyspace::new("durable.review_marks", &[0x33, 0x02], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -53,6 +60,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     SAVED_PR_INBOX_FILTERS.prefix(),
     PR_INBOX_LAST_USED_FILTER.prefix(),
     SAVED_PR_INBOX_FILTER_GENERATION.prefix(),
+    REVIEW_MARK_HEADS.prefix(),
+    REVIEW_MARKS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

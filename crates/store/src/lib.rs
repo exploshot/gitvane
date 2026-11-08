@@ -68,6 +68,7 @@ mod pr_inbox_filters;
 mod provider_profiles;
 mod repository_command_options;
 mod repository_settings;
+mod review_marks;
 pub use durable_engine::{DURABLE_ENGINE_FILE_NAME, durable_engine_path};
 pub use pr_inbox_filters::{
     PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
@@ -79,6 +80,10 @@ pub use repository_command_options::{
     get_repository_command_options, put_repository_command_options,
 };
 pub use repository_settings::{get_repository_settings, put_repository_settings};
+pub use review_marks::{
+    MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
+    StoredReviewMark, StoredReviewMarkHead,
+};
 #[cfg(unix)]
 mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
@@ -276,11 +281,6 @@ pub use sql::multiplan::{
 pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
     require_local_macos_filesystem,
-};
-pub use sql::review_marks::{
-    MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
-    clear_review_mark, list_review_marks, prune_review_marks, set_review_mark,
-    set_review_mark_for_current_scope,
 };
 pub use sql::schema as sql_schema;
 pub use sql::{

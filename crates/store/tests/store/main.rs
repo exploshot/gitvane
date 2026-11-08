@@ -74,6 +74,8 @@ mod pull_request_inbox_lock;
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]
 mod remote_deployment_consent;
+#[path = "../review_marks.rs"]
+mod review_marks;
 #[path = "../sql_agent_bus.rs"]
 mod sql_agent_bus;
 #[path = "../sql_agent_egress_host_approvals.rs"]
@@ -228,8 +230,6 @@ mod sql_review_analysis;
 mod sql_review_draft_lifecycle;
 #[path = "../sql_review_draft_recovery.rs"]
 mod sql_review_draft_recovery;
-#[path = "../sql_review_marks.rs"]
-mod sql_review_marks;
 #[path = "../sql_roundtrip.rs"]
 mod sql_roundtrip;
 #[path = "../sql_saved_pr_view_scope.rs"]

@@ -192,7 +192,7 @@ pub fn upsert_saved_pr_inbox_filter(
         let mut writes = WriteSet::new();
         writes.put_if(&SAVED_PR_INBOX_FILTER_GENERATION, &RecordKey::new(), generation, &())?;
         writes.put(&SAVED_PR_INBOX_FILTERS, &key, &stored)?;
-        Ok(writes)
+        Ok((writes, ()))
     })
 }
 

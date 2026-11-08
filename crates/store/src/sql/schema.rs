@@ -1069,29 +1069,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    review_mark (provider_account_id, provider_repository_id, pull_request_id, head_oid, node_kind, file_id, section_id) {
-        provider_account_id -> Text,
-        provider_repository_id -> Text,
-        pull_request_id -> Text,
-        head_oid -> Text,
-        node_kind -> Text,
-        file_id -> Text,
-        section_id -> Text,
-        content_anchor -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    review_mark_head (provider_account_id, provider_repository_id, pull_request_id) {
-        provider_account_id -> Text,
-        provider_repository_id -> Text,
-        pull_request_id -> Text,
-        current_head_oid -> Text,
-        previous_head_oid -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
     review_analysis_node_expansion (id) {
         id -> BigInt,
         review_analysis_id -> Text,
@@ -1315,13 +1292,6 @@ diesel::joinable!(agent_run_unread_output -> agent_runs (run_id));
 diesel::joinable!(microvm_sessions -> agent_runs (run_id));
 diesel::joinable!(agent_run_user_layers -> microvm_sessions (session_id));
 diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
-
-diesel::joinable!(review_mark -> provider_account (provider_account_id));
-diesel::joinable!(review_mark -> provider_repository (provider_repository_id));
-diesel::joinable!(review_mark -> pull_request (pull_request_id));
-diesel::joinable!(review_mark_head -> provider_account (provider_account_id));
-diesel::joinable!(review_mark_head -> provider_repository (provider_repository_id));
-diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::table! {
     multiplan (id) {
@@ -1556,8 +1526,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     review_analysis_configured_teammate,
     review_analysis_node_expansion,
     review_analysis_settings,
-    review_mark,
-    review_mark_head,
     saved_pr_inbox_filter,
     saved_pr_view,
     saved_pr_view_preset_seed,

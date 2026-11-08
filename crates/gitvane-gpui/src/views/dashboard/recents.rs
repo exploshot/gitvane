@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, div, px};
+use workspace_runtime::dashboard::RowFailureSource;
 use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
 use workspace_runtime::dashboard_view::ViewFilter;
@@ -17,19 +18,14 @@ use crate::views::DashboardView;
 
 type EmptyLine = (&'static str, Option<&'static str>);
 
-fn empty_copy(reason: EmptyReason) -> Option<EmptyLine> {
-    let line = match reason {
+fn empty_copy(reason: EmptyReason) -> EmptyLine {
+    match reason {
         EmptyReason::Loading => (copy::CHECKING, None),
         EmptyReason::NoRepositories => (copy::RECENT_EMPTY, Some(copy::RECENT_EMPTY_DETAIL)),
-        EmptyReason::AttentionChecking => return None,
         EmptyReason::StatusFilterClear => (copy::EMPTY_STATUS_CLEAR, None),
-        EmptyReason::AttentionClear => (copy::EMPTY_ATTENTION_CLEAR, None),
-        EmptyReason::AttentionPartiallyClear => (copy::EMPTY_ATTENTION_PARTIAL, None),
-        EmptyReason::AttentionUnavailable => (copy::EMPTY_ATTENTION_UNAVAILABLE, None),
         EmptyReason::ViewEmpty => (copy::RECENT_FILTER_EMPTY, None),
         EmptyReason::NoMatches => (copy::EMPTY_NO_MATCHES, None),
-    };
-    Some(line)
+    }
 }
 
 impl DashboardView {
@@ -100,10 +96,15 @@ impl DashboardView {
             (path.to_owned(), path.to_owned(), path.to_owned());
         RepositoryRowHandlers {
             primary: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.run_row_action(action, primary_path.clone(), cx)
+                this.run_row_action(action, primary_path.clone(), RowFailureSource::Open, cx)
             })),
             remove: Box::new(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                this.run_row_action(RecentAction::Remove, remove_path.clone(), cx)
+                this.run_row_action(
+                    RecentAction::Remove,
+                    remove_path.clone(),
+                    RowFailureSource::Open,
+                    cx,
+                )
             })),
             toggle_menu: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.toggle_menu(toggle_path.clone(), cx)
@@ -127,7 +128,7 @@ impl DashboardView {
         let search = (self.model.total_rows > 0)
             .then(|| padded(div()).child(self.render_search(search_focused, cx)));
         let strip = self.render_scope_strip(cx).map(padded);
-        let empty = self.model.empty.and_then(empty_copy).map(|(line, detail)| {
+        let empty = self.model.empty.map(empty_copy).map(|(line, detail)| {
             padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR))
         });
         panel()

@@ -85,6 +85,9 @@ pub fn attention_panel(
                 .px(px(theme::PANEL_PADDING_X_PX))
                 .pb_3()
                 .child(body)
-                .children((incomplete > 0).then(|| footer(incomplete, on_status))),
+                .children(
+                    (state != AttentionState::Checking && incomplete > 0)
+                        .then(|| footer(incomplete, on_status)),
+                ),
         )
 }

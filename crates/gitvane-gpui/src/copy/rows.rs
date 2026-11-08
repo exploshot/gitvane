@@ -2,6 +2,8 @@ pub const RECENT_TITLE: &str = "Recent repositories";
 pub const RECENT_EMPTY: &str = "No recent repositories";
 pub const RECENT_EMPTY_DETAIL: &str = "Open a local repository to get started.";
 pub const OPEN: &str = "Open";
+pub const RESUME: &str = "Resume";
+pub const CURRENT: &str = "Current";
 pub const REOPEN: &str = "Reopen";
 pub const REOPENING: &str = "Opening…";
 pub const REMOVE_RECENT: &str = "Remove from recents";
@@ -58,10 +60,6 @@ pub const STATUS_FILTER: &str = "Repository status";
 pub const CLEAR_STATUS_FILTER: &str = "Show all repositories";
 pub const EMPTY_NO_MATCHES: &str = "No repositories match your search.";
 pub const EMPTY_STATUS_CLEAR: &str = "No repositories to show.";
-pub const EMPTY_ATTENTION_CLEAR: &str = "No local changes or conflicts need attention.";
-pub const EMPTY_ATTENTION_PARTIAL: &str = "No changes or conflicts in the repositories we checked.";
-pub const EMPTY_ATTENTION_UNAVAILABLE: &str =
-    "Open a repository from the list to check its status.";
 pub const SEPARATOR: &str = " · ";
 pub const CHECKED_FORMAT: &str = "%-I:%M %p";
 

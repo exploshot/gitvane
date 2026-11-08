@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use shared_types::RepositoryStatus;
@@ -67,10 +68,6 @@ fn every_third_unavailable() -> DashboardSnapshot {
     snapshot_of(|index| {
         if index % UNAVAILABLE_STRIDE == 0 { unavailable() } else { RowState::Ready(report()) }
     })
-}
-
-fn attention_selection(snapshot: &DashboardSnapshot) -> Option<EmptyReason> {
-    select_recents(snapshot, &RecentFilter::scoped(RecentScope::AttentionOnly)).empty
 }
 
 #[test]
@@ -169,34 +166,6 @@ fn empty_snapshot_distinguishes_loading_from_no_repositories() {
 }
 
 #[test]
-fn attention_scope_reports_each_empty_reason() {
-    assert_eq!(attention_selection(&all_ready()), Some(EmptyReason::AttentionClear));
-    assert_eq!(
-        attention_selection(&snapshot_of(|index| {
-            if index % UNAVAILABLE_STRIDE == 0 {
-                RowState::RemoteClosed
-            } else {
-                RowState::Ready(report())
-            }
-        })),
-        Some(EmptyReason::AttentionPartiallyClear)
-    );
-    assert_eq!(
-        attention_selection(&snapshot_of(|_| RowState::RemoteClosed)),
-        Some(EmptyReason::AttentionUnavailable)
-    );
-    let unavailable_rows = every_third_unavailable();
-    let selection =
-        select_recents(&unavailable_rows, &RecentFilter::scoped(RecentScope::AttentionOnly));
-    let expected = (0..ROW_COUNT).filter(|index| index % UNAVAILABLE_STRIDE == 0).count();
-    assert!(expected > 0);
-    assert_eq!(selection.rows.len(), expected);
-    let mut checking = all_ready();
-    checking.refreshing = true;
-    assert_eq!(attention_selection(&checking), Some(EmptyReason::AttentionChecking));
-}
-
-#[test]
 fn expired_session_matches_its_name_and_description_and_never_its_grant() {
     let grant = "a".repeat(EXPIRED_GRANT_LENGTH);
     let session = "e".repeat(EXPIRED_SESSION_LENGTH);
@@ -223,4 +192,29 @@ fn expired_session_matches_its_name_and_description_and_never_its_grant() {
     assert_eq!(select(&REMOTE_SESSION_EXPIRED_NAME.to_lowercase()), 1);
     assert_eq!(select(&grant), 0);
     assert_eq!(select(&session), 0);
+}
+
+#[test]
+fn the_current_repository_sorts_first_inside_the_preview_and_every_filter() {
+    let snapshot = all_ready();
+    assert_eq!(snapshot.rows.len(), ROW_COUNT);
+    let last = snapshot.rows[ROW_COUNT - 1].path().to_owned();
+    let filter = RecentFilter { current: Some(PathBuf::from(&last)), ..RecentFilter::default() };
+    let preview = select_recents(&snapshot, &filter);
+    assert_eq!(preview.rows.len(), RECENT_PREVIEW_LIMIT);
+    assert_eq!(preview.rows[0].path(), last);
+    let rest: Vec<&str> = preview.rows[1..].iter().map(|row| row.path()).collect();
+    let original: Vec<&str> =
+        snapshot.rows[..RECENT_PREVIEW_LIMIT - 1].iter().map(|row| row.path()).collect();
+    assert!(!rest.is_empty());
+    assert_eq!(rest, original);
+    let queried = RecentFilter { query: "repo".to_owned(), ..filter.clone() };
+    let listed = select_recents(&snapshot, &queried);
+    assert_eq!(listed.rows.len(), ROW_COUNT);
+    assert_eq!(listed.rows[0].path(), last);
+    let unmatched = RecentFilter { current: Some(PathBuf::from("/work/elsewhere")), ..filter };
+    let untouched: Vec<&str> =
+        select_recents(&snapshot, &unmatched).rows.iter().map(|row| row.path()).collect();
+    assert_eq!(untouched.len(), RECENT_PREVIEW_LIMIT);
+    assert_eq!(untouched[0], snapshot.rows[0].path());
 }

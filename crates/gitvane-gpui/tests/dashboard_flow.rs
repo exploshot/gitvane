@@ -11,8 +11,8 @@ use gitvane_gpui::element_ids::{
     ATTENTION_FOOTER_SELECTOR, MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR,
     REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR,
     attention_action_selector, message_entry_selector, repository_action_selector,
-    repository_card_selector, repository_menu_selector, summary_tab_selector,
-    toast_action_selector, unavailable_state_selector,
+    repository_card_selector, repository_current_selector, repository_menu_selector,
+    summary_tab_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::messages::MessageCentre;
@@ -666,4 +666,68 @@ fn search_scope_and_tabs_narrow_the_recent_list() {
     assert!(mounted.bounds(attention_action_selector(VANISHED)).is_some());
     assert!(mounted.bounds(attention_action_selector(EXTRA_MISSING)).is_some());
     assert!(mounted.bounds(SCOPE_CLEAR_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn opened_repository_is_current_sorts_first_and_offers_resume() {
+    let fixture = fixture(vec![local_entry(SECOND_PRESENT), local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert_eq!(mounted.row_paths(), vec![SECOND_PRESENT, PRESENT]);
+    assert!(mounted.bounds(repository_current_selector(PRESENT)).is_none());
+    assert!(mounted.bounds(repository_action_selector(PRESENT, RecentAction::Resume)).is_none());
+    fixture.actions.fail_open.store(false, Ordering::SeqCst);
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
+    mounted.wait_until("current row first", |mounted| {
+        mounted.row_paths() == vec![PRESENT, SECOND_PRESENT]
+    });
+    assert!(mounted.bounds(repository_current_selector(PRESENT)).is_some());
+    assert!(mounted.bounds(repository_action_selector(PRESENT, RecentAction::Resume)).is_some());
+    assert!(mounted.bounds(repository_action_selector(PRESENT, RecentAction::Open)).is_none());
+    assert!(mounted.bounds(repository_current_selector(SECOND_PRESENT)).is_none());
+    assert!(
+        mounted.bounds(repository_action_selector(SECOND_PRESENT, RecentAction::Open)).is_some()
+    );
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Resume));
+    mounted.wait_until("resume opens", |_| fixture.actions.opened().len() == 2);
+    assert_eq!(fixture.actions.opened(), vec![PathBuf::from(PRESENT), PathBuf::from(PRESENT)]);
+}
+
+#[test]
+fn attention_footer_sets_the_scope_instead_of_toggling() {
+    let fixture =
+        fixture(vec![local_entry(PRESENT), local_entry(VANISHED), local_entry(EXTRA_MISSING)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(ATTENTION_FOOTER_SELECTOR.to_owned());
+    mounted.wait_until("status issue scope", |mounted| {
+        mounted.row_paths() == vec![VANISHED, EXTRA_MISSING]
+    });
+    mounted.click(ATTENTION_FOOTER_SELECTOR.to_owned());
+    mounted.redraw();
+    let narrowed = mounted.row_paths();
+    assert_eq!(narrowed, vec![VANISHED, EXTRA_MISSING]);
+    assert!(!narrowed.is_empty());
+    assert!(mounted.bounds(SCOPE_CLEAR_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn open_menu_is_dropped_when_its_row_is_filtered_out() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.click(repository_menu_selector(PRESENT));
+    mounted.redraw();
+    assert!(mounted.bounds(repository_action_selector(PRESENT, RecentAction::Remove)).is_some());
+    mounted.set_query("vanished");
+    assert_eq!(mounted.row_paths(), vec![VANISHED]);
+    mounted.set_query("");
+    assert_eq!(mounted.row_paths(), vec![PRESENT, VANISHED]);
+    assert!(mounted.bounds(repository_action_selector(PRESENT, RecentAction::Remove)).is_none());
 }

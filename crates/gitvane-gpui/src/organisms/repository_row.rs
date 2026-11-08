@@ -4,11 +4,12 @@ use gpui::{
 };
 use workspace_runtime::dashboard_actions::RecentAction;
 
-use crate::atoms::{IconName, action_button, icon, muted_text, status_dot};
+use crate::atoms::{BadgeTone, IconName, action_button, badge, icon, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::{
-    repository_action_id, repository_action_selector, repository_card_selector, repository_menu_id,
-    repository_menu_selector, unavailable_state_selector,
+    repository_action_id, repository_action_selector, repository_card_selector,
+    repository_current_selector, repository_menu_id, repository_menu_selector,
+    unavailable_state_selector,
 };
 use crate::model::{RowBody, RowView, StatusTone};
 use crate::molecules::row_cells;
@@ -67,6 +68,7 @@ fn checked_line(body: &RowBody) -> String {
 fn primary_label(action: RecentAction, reopening: bool) -> &'static str {
     match action {
         RecentAction::Open => copy::OPEN,
+        RecentAction::Resume => copy::RESUME,
         RecentAction::Regrant => copy::REOPEN,
         RecentAction::ReopenRemote if reopening => copy::REOPENING,
         RecentAction::ReopenRemote => copy::REOPEN,
@@ -95,6 +97,7 @@ fn menu_item(path: &str, handler: MouseDownHandler) -> Div {
     div()
         .debug_selector(move || selector)
         .w(px(theme::MENU_WIDTH_PX))
+        .occlude()
         .absolute()
         .top_full()
         .right_0()
@@ -145,6 +148,21 @@ fn overflow_menu(
         .children(menu_open.then(|| deferred(menu_item(&row.path, remove)).with_priority(1)))
 }
 
+fn title_line(row: &RowView) -> Div {
+    let selector = repository_current_selector(&row.path);
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().min_w_0().truncate().text_sm().child(SharedString::from(row.title.clone())))
+        .children(row.actions.current.then(|| {
+            div()
+                .debug_selector(move || selector)
+                .flex_none()
+                .child(badge(copy::CURRENT, BadgeTone::Accent))
+        }))
+}
+
 pub fn repository_row(
     row: &RowView,
     reopening: bool,
@@ -181,19 +199,9 @@ pub fn repository_row(
         .border_color(rgb(theme::PANEL_BORDER))
         .child(icon(IconName::Folder, theme::TEXT_SECONDARY))
         .child(status_dot(status_color(row.status)))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().text_sm().child(SharedString::from(row.title.clone())))
-                .child(
-                    div()
-                        .truncate()
-                        .child(muted_text(SharedString::from(row.display_path.clone()))),
-                ),
-        )
+        .child(div().flex().flex_col().flex_1().min_w_0().child(title_line(row)).child(
+            div().truncate().child(muted_text(SharedString::from(row.display_path.clone()))),
+        ))
         .child(cells_of(&row.body, &row.path))
         .child(action_cell)
 }

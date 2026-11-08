@@ -33,7 +33,6 @@ pub struct DashboardModel {
     pub empty: Option<EmptyReason>,
     pub total_rows: usize,
     pub status_issue_count: usize,
-    pub attention_count: usize,
 }
 
 impl DashboardModel {
@@ -52,7 +51,6 @@ impl DashboardModel {
             empty: Some(EmptyReason::Loading),
             total_rows: 0,
             status_issue_count: 0,
-            attention_count: 0,
         }
     }
 
@@ -65,8 +63,11 @@ impl DashboardModel {
         Tz::Offset: Display,
     {
         let selection = select_recents(snapshot, filter);
-        let rows: Vec<RowView> =
-            selection.rows.iter().map(|row| rows::row_view(row, snapshot, zone)).collect();
+        let rows: Vec<RowView> = selection
+            .rows
+            .iter()
+            .map(|row| rows::row_view(row, snapshot, filter.current.as_deref(), zone))
+            .collect();
         let groups: Vec<AttentionGroupView> = attention::group_views(&filter.view.rows(snapshot));
         let attention = if !groups.is_empty() {
             AttentionState::Groups
@@ -95,7 +96,6 @@ impl DashboardModel {
             empty: selection.empty,
             total_rows: selection.total,
             status_issue_count: count_in_scope(snapshot, RecentScope::StatusIssues),
-            attention_count: count_in_scope(snapshot, RecentScope::AttentionOnly),
         }
     }
 

@@ -4,7 +4,7 @@ use shared_errors::Error;
 
 use super::{
     keyspace::{Keyspace, Record, RecordKey, RecordVersion, split_record, stored_record},
-    registry::COMMIT_COUNTER,
+    registry::{COMMIT_COUNTER, FORMAT_VERSION},
 };
 use crate::error::{store_err, store_failure};
 
@@ -60,5 +60,16 @@ pub(super) fn write_commit_counter(
             stored_record(sequence, &value).as_slice(),
         )
         .map_err(store_err("insert", COMMIT_COUNTER.name()))?;
+    Ok(())
+}
+
+pub(super) fn write_format_version(table: &mut EngineTable<'_>, format: u32) -> Result<(), Error> {
+    let value = FORMAT_VERSION.encode_value(&format)?;
+    table
+        .insert(
+            FORMAT_VERSION.physical_key(&RecordKey::new()).as_slice(),
+            stored_record(RecordVersion::ABSENT, &value).as_slice(),
+        )
+        .map_err(store_err("insert", FORMAT_VERSION.name()))?;
     Ok(())
 }

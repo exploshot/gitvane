@@ -1,0 +1,259 @@
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use redb::{Database, ReadableDatabase, StorageBackend, TableDefinition, WriteTransaction};
+use shared_errors::Error;
+use store::engine::{
+    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine, MigrationStep,
+    NETWORK_FILESYSTEM_MAGICS, NETWORK_FILESYSTEM_TYPE_NAMES, PROBE_SYNCED, RecordKey,
+    RecordVersion, WriteSet, backup_path, network_filesystem_magic, network_filesystem_type_name,
+};
+
+const NEXT_FORMAT: u32 = ENGINE_FORMAT + 1;
+const MARKER_KEY: &[u8] = b"migrated";
+const MARKER_VALUE: &[u8] = b"yes";
+const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
+const EXT4_MAGIC: u64 = 0xEF53;
+const OVERSIZED_EXPORT_FORMAT: u32 = 99;
+const RECORD_COUNT: u64 = 3;
+
+fn engine_file(directory: &tempfile::TempDir) -> PathBuf {
+    directory.path().join("engine.redb")
+}
+
+fn put(engine: &Engine, key: &RecordKey, value: &str) -> RecordVersion {
+    let mut set = WriteSet::new();
+    set.put(&PROBE_SYNCED, key, &value.to_owned()).expect("stage");
+    engine.submit(set).expect("submit").wait().expect("commit")
+}
+
+fn read(engine: &Engine, key: &RecordKey) -> Option<String> {
+    engine.snapshot().expect("snapshot").get(&PROBE_SYNCED, key).expect("get").map(|r| r.value)
+}
+
+fn add_marker(transaction: &WriteTransaction) -> Result<(), Error> {
+    let mut table = transaction.open_table(RAW_RECORDS).expect("table");
+    table.insert(MARKER_KEY, MARKER_VALUE).expect("insert");
+    Ok(())
+}
+
+fn refuse_step(_transaction: &WriteTransaction) -> Result<(), Error> {
+    Err(Error::Migration { version_found: ENGINE_FORMAT, version_expected: NEXT_FORMAT })
+}
+
+fn open_at(path: &Path, format: u32, steps: &[MigrationStep]) -> Result<Engine, Error> {
+    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, steps)
+}
+
+#[test]
+fn newer_format_is_refused_without_writing() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    open_at(&path, NEXT_FORMAT, &[]).expect("create newer").close().expect("close");
+    let before = std::fs::read(&path).expect("read file");
+    let refused = Engine::open(&path, DEFAULT_COMMIT_LIMITS);
+    assert!(matches!(
+        refused,
+        Err(Error::Migration { version_found: NEXT_FORMAT, version_expected: ENGINE_FORMAT })
+    ));
+    assert_eq!(std::fs::read(&path).expect("read file"), before);
+}
+
+#[test]
+fn migration_backs_up_then_advances_the_format() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    let key = RecordKey::new().text("kept");
+    let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open");
+    put(&engine, &key, "before");
+    engine.close().expect("close");
+    let migrated = open_at(&path, NEXT_FORMAT, &[add_marker]).expect("migrate");
+    assert_eq!(read(&migrated, &key).as_deref(), Some("before"));
+    migrated.close().expect("close");
+    let backup = backup_path(&path, ENGINE_FORMAT);
+    assert!(backup.exists());
+    let restored = Engine::open(&backup, DEFAULT_COMMIT_LIMITS).expect("backup opens at v1");
+    assert_eq!(read(&restored, &key).as_deref(), Some("before"));
+    restored.close().expect("close");
+    open_at(&path, NEXT_FORMAT, &[]).expect("already migrated").close().expect("close");
+    let raw = Database::builder().open(&path).expect("raw open");
+    let table = raw.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
+    use redb::ReadableTable;
+    assert!(table.get(MARKER_KEY).expect("get").is_some());
+}
+
+#[test]
+fn failed_migration_keeps_the_old_format_and_the_backup() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
+    assert!(open_at(&path, NEXT_FORMAT, &[refuse_step]).is_err());
+    assert!(backup_path(&path, ENGINE_FORMAT).exists());
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("still v1").close().expect("close");
+}
+
+#[test]
+fn migration_refuses_while_another_handle_is_open() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    let holder = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open");
+    let refused = open_at(&path, NEXT_FORMAT, &[add_marker]);
+    assert!(matches!(refused, Err(Error::StoreBusy { .. })), "{:?}", refused.err());
+    holder.close().expect("close");
+}
+
+#[test]
+fn export_then_import_round_trips_every_record() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source = Engine::open(&engine_file(&directory), DEFAULT_COMMIT_LIMITS).expect("open");
+    let keys: Vec<_> = (0..RECORD_COUNT).map(|index| RecordKey::new().u64(index)).collect();
+    for key in &keys {
+        put(&source, key, "value");
+    }
+    let dump = directory.path().join("dump.gvstore");
+    source.export(&dump).expect("export");
+    assert!(source.export(&dump).is_err());
+    let imported_path = directory.path().join("imported.redb");
+    Engine::import(&dump, &imported_path).expect("import");
+    assert!(Engine::import(&dump, &imported_path).is_err());
+    let imported = Engine::open(&imported_path, DEFAULT_COMMIT_LIMITS).expect("open imported");
+    assert!(keys.iter().all(|key| read(&imported, key).as_deref() == Some("value")));
+    assert_eq!(
+        imported.snapshot().expect("snapshot").commit_counter().expect("counter"),
+        source.snapshot().expect("snapshot").commit_counter().expect("counter"),
+    );
+}
+
+#[test]
+fn import_rejects_foreign_and_newer_exports() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let foreign = directory.path().join("foreign");
+    std::fs::write(&foreign, b"not an export at all").expect("write");
+    let destination = directory.path().join("never.redb");
+    assert!(matches!(Engine::import(&foreign, &destination), Err(Error::Store { .. })));
+    let newer = directory.path().join("newer");
+    let header =
+        [EXPORT_MAGIC.as_slice(), &OVERSIZED_EXPORT_FORMAT.to_be_bytes(), &[0; 12]].concat();
+    std::fs::write(&newer, header).expect("write");
+    assert!(matches!(
+        Engine::import(&newer, &destination),
+        Err(Error::Migration {
+            version_found: OVERSIZED_EXPORT_FORMAT,
+            version_expected: EXPORT_FORMAT
+        })
+    ));
+    assert!(!destination.exists());
+}
+
+#[test]
+fn network_filesystem_identifiers_are_classified() {
+    assert!(NETWORK_FILESYSTEM_MAGICS.len() >= 5);
+    assert!(NETWORK_FILESYSTEM_TYPE_NAMES.len() >= 5);
+    for (magic, name) in NETWORK_FILESYSTEM_MAGICS {
+        assert_eq!(network_filesystem_magic(*magic), Some(*name));
+    }
+    for name in NETWORK_FILESYSTEM_TYPE_NAMES {
+        assert_eq!(network_filesystem_type_name(name), Some(*name));
+    }
+    assert_eq!(network_filesystem_magic(EXT4_MAGIC), None);
+    assert_eq!(network_filesystem_type_name("apfs"), None);
+}
+
+#[test]
+fn local_filesystem_is_accepted() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    Engine::open(&engine_file(&directory), DEFAULT_COMMIT_LIMITS)
+        .expect("open")
+        .close()
+        .expect("close");
+}
+
+#[derive(Debug)]
+struct FaultyBackend {
+    inner: redb::backends::InMemoryBackend,
+    kind: io::ErrorKind,
+    fail_writes: Arc<AtomicBool>,
+    fail_syncs: Arc<AtomicBool>,
+}
+
+fn injected(flag: &AtomicBool, kind: io::ErrorKind) -> io::Result<()> {
+    if flag.load(Ordering::SeqCst) { Err(io::Error::new(kind, "injected")) } else { Ok(()) }
+}
+
+impl StorageBackend for FaultyBackend {
+    fn len(&self) -> io::Result<u64> {
+        self.inner.len()
+    }
+
+    fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
+        self.inner.read(offset, out)
+    }
+
+    fn set_len(&self, len: u64) -> io::Result<()> {
+        injected(&self.fail_writes, self.kind)?;
+        self.inner.set_len(len)
+    }
+
+    fn sync_data(&self) -> io::Result<()> {
+        injected(&self.fail_syncs, self.kind)?;
+        self.inner.sync_data()
+    }
+
+    fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
+        injected(&self.fail_writes, self.kind)?;
+        self.inner.write(offset, data)
+    }
+}
+
+fn fault_keeps_acknowledged_writes(kind: io::ErrorKind, writes: bool, syncs: bool) {
+    let fail_writes = Arc::new(AtomicBool::new(false));
+    let fail_syncs = Arc::new(AtomicBool::new(false));
+    let engine = Engine::open_on_backend(
+        FaultyBackend {
+            inner: redb::backends::InMemoryBackend::new(),
+            kind,
+            fail_writes: Arc::clone(&fail_writes),
+            fail_syncs: Arc::clone(&fail_syncs),
+        },
+        DEFAULT_COMMIT_LIMITS,
+    )
+    .expect("open on backend");
+    let acknowledged = RecordKey::new().text("acknowledged");
+    let version = put(&engine, &acknowledged, "safe");
+    fail_writes.store(writes, Ordering::SeqCst);
+    fail_syncs.store(syncs, Ordering::SeqCst);
+    let mut set = WriteSet::new();
+    set.put(&PROBE_SYNCED, &RecordKey::new().text("doomed"), &"lost".to_owned()).expect("stage");
+    let outcome = engine.submit(set).expect("submit").wait();
+    assert!(matches!(outcome, Err(Error::Store { .. })), "{outcome:?}");
+    fail_writes.store(false, Ordering::SeqCst);
+    fail_syncs.store(false, Ordering::SeqCst);
+    let record = engine
+        .snapshot()
+        .expect("snapshot")
+        .get(&PROBE_SYNCED, &acknowledged)
+        .expect("get")
+        .expect("acknowledged write survives");
+    assert_eq!((record.version, record.value.as_str()), (version, "safe"));
+}
+
+#[test]
+fn disk_full_surfaces_a_typed_error_and_keeps_acknowledged_writes() {
+    fault_keeps_acknowledged_writes(io::ErrorKind::StorageFull, true, false);
+}
+
+#[test]
+fn failed_sync_surfaces_a_typed_error_and_keeps_acknowledged_writes() {
+    fault_keeps_acknowledged_writes(io::ErrorKind::Other, false, true);
+}
+
+#[test]
+fn read_only_filesystem_surfaces_a_typed_error_and_keeps_acknowledged_writes() {
+    fault_keeps_acknowledged_writes(io::ErrorKind::ReadOnlyFilesystem, true, false);
+}

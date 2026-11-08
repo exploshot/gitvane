@@ -3,6 +3,9 @@ use super::keyspace::{DurabilityClass, Keyspace, KeyspacePrefix};
 pub const COMMIT_COUNTER: Keyspace<()> =
     Keyspace::new("engine.commit_counter", &[0x00, 0x01], 1, DurabilityClass::Synced);
 
+pub const FORMAT_VERSION: Keyspace<u32> =
+    Keyspace::new("engine.format_version", &[0x00, 0x02], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -13,6 +16,7 @@ pub const PROBE_RELAXED: Keyspace<String> =
 
 pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     COMMIT_COUNTER.prefix(),
+    FORMAT_VERSION.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

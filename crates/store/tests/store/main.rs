@@ -31,6 +31,8 @@ mod durable_payload_limit;
 mod durable_workspace;
 #[path = "../engine.rs"]
 mod engine;
+#[path = "../engine_safety.rs"]
+mod engine_safety;
 #[path = "../file_inspection_cache.rs"]
 mod file_inspection_cache;
 #[path = "../graph_insights.rs"]

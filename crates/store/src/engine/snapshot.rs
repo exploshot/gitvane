@@ -1,0 +1,68 @@
+use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable};
+use serde::de::DeserializeOwned;
+use shared_errors::Error;
+
+use super::{
+    keyspace::{Keyspace, Record, RecordKey, RecordVersion},
+    table::{ENGINE_RECORDS, ENGINE_SUBJECT, commit_counter, stored_version, typed_record},
+};
+use crate::error::store_err;
+
+pub struct Snapshot {
+    transaction: ReadTransaction,
+}
+
+impl Snapshot {
+    pub(super) fn begin(database: &Database) -> Result<Self, Error> {
+        let transaction = database.begin_read().map_err(store_err("begin_read", ENGINE_SUBJECT))?;
+        Ok(Self { transaction })
+    }
+
+    fn records(&self) -> Result<ReadOnlyTable<&'static [u8], &'static [u8]>, Error> {
+        self.transaction.open_table(ENGINE_RECORDS).map_err(store_err("open_table", ENGINE_SUBJECT))
+    }
+
+    pub fn get<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        key: &RecordKey,
+    ) -> Result<Option<Record<V>>, Error> {
+        typed_record(&self.records()?, keyspace, key)
+    }
+
+    pub fn version<V>(
+        &self,
+        keyspace: &Keyspace<V>,
+        key: &RecordKey,
+    ) -> Result<RecordVersion, Error> {
+        stored_version(&self.records()?, &keyspace.physical_key(key))
+    }
+
+    pub fn scan_prefix<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+    ) -> Result<Vec<(RecordKey, Record<V>)>, Error> {
+        let start = keyspace.physical_key(prefix);
+        let mut records = Vec::new();
+        for entry in self
+            .records()?
+            .range(start.as_slice()..)
+            .map_err(store_err("range", keyspace.name()))?
+        {
+            let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
+            match key.value().strip_prefix(keyspace.prefix().bytes) {
+                Some(record_key) if record_key.starts_with(prefix.as_bytes()) => records.push((
+                    RecordKey::from_encoded(record_key),
+                    keyspace.decode_record(value.value())?,
+                )),
+                Some(_) | None => break,
+            }
+        }
+        Ok(records)
+    }
+
+    pub fn commit_counter(&self) -> Result<RecordVersion, Error> {
+        commit_counter(&self.records()?)
+    }
+}

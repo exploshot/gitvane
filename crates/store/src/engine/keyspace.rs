@@ -1,0 +1,195 @@
+use std::marker::PhantomData;
+
+use serde::{Serialize, de::DeserializeOwned};
+use shared_errors::Error;
+
+use super::table::ENGINE_SUBJECT;
+use crate::error::{store_err, store_failure};
+
+const TEXT_ESCAPE: u8 = 0x00;
+const TEXT_ESCAPED_ZERO: u8 = 0xFF;
+const TEXT_TERMINATOR: [u8; 2] = [0x00, 0x01];
+const RECORD_VERSION_BYTES: usize = size_of::<u64>();
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DurabilityClass {
+    #[default]
+    Relaxed,
+    Synced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyspacePrefix {
+    pub name: &'static str,
+    pub bytes: &'static [u8],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrefixCollision {
+    pub first: &'static str,
+    pub second: &'static str,
+}
+
+pub fn prefix_collisions(prefixes: &[KeyspacePrefix]) -> Vec<PrefixCollision> {
+    prefixes
+        .iter()
+        .enumerate()
+        .flat_map(|(index, first)| {
+            prefixes
+                .iter()
+                .skip(index + 1)
+                .filter(|second| overlaps(first, second))
+                .map(|second| PrefixCollision { first: first.name, second: second.name })
+        })
+        .collect()
+}
+
+fn overlaps(first: &KeyspacePrefix, second: &KeyspacePrefix) -> bool {
+    first.name == second.name
+        || first.bytes.starts_with(second.bytes)
+        || second.bytes.starts_with(first.bytes)
+}
+
+pub struct Keyspace<V> {
+    prefix: KeyspacePrefix,
+    value_format: u8,
+    durability: DurabilityClass,
+    value: PhantomData<fn() -> V>,
+}
+
+impl<V> Keyspace<V> {
+    pub(super) const fn new(
+        name: &'static str,
+        bytes: &'static [u8],
+        value_format: u8,
+        durability: DurabilityClass,
+    ) -> Self {
+        Self {
+            prefix: KeyspacePrefix { name, bytes },
+            value_format,
+            durability,
+            value: PhantomData,
+        }
+    }
+
+    pub const fn prefix(&self) -> KeyspacePrefix {
+        self.prefix
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.prefix.name
+    }
+
+    pub const fn durability(&self) -> DurabilityClass {
+        self.durability
+    }
+
+    pub(super) fn physical_key(&self, key: &RecordKey) -> Vec<u8> {
+        [self.prefix.bytes, key.as_bytes()].concat()
+    }
+}
+
+impl<V: Serialize> Keyspace<V> {
+    pub(super) fn encode_value(&self, value: &V) -> Result<Vec<u8>, Error> {
+        let payload = postcard::to_allocvec(value).map_err(store_err("encode", self.name()))?;
+        Ok([&[self.value_format], payload.as_slice()].concat())
+    }
+}
+
+impl<V: DeserializeOwned> Keyspace<V> {
+    pub(super) fn decode_record(&self, stored: &[u8]) -> Result<Record<V>, Error> {
+        let (version, value) = split_record(stored, self.name())?;
+        let (format, payload) = value
+            .split_first()
+            .ok_or_else(|| store_failure("decode", self.name(), "value format byte missing"))?;
+        if *format != self.value_format {
+            return Err(Error::Migration {
+                version_found: u32::from(*format),
+                version_expected: u32::from(self.value_format),
+            });
+        }
+        let value = postcard::from_bytes(payload).map_err(store_err("decode", self.name()))?;
+        Ok(Record { version, value })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RecordVersion(u64);
+
+impl RecordVersion {
+    pub const ABSENT: Self = Self(0);
+
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    pub(super) fn successor(self) -> Result<Self, Error> {
+        self.0
+            .checked_add(1)
+            .map(Self)
+            .ok_or_else(|| store_failure("commit_counter", ENGINE_SUBJECT, "counter exhausted"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record<V> {
+    pub version: RecordVersion,
+    pub value: V,
+}
+
+pub(super) fn stored_record(version: RecordVersion, value: &[u8]) -> Vec<u8> {
+    [version.0.to_be_bytes().as_slice(), value].concat()
+}
+
+pub(super) fn split_record<'a>(
+    stored: &'a [u8],
+    keyspace: &str,
+) -> Result<(RecordVersion, &'a [u8]), Error> {
+    let (version, value) = stored
+        .split_first_chunk::<RECORD_VERSION_BYTES>()
+        .ok_or_else(|| store_failure("decode", keyspace, "record version missing"))?;
+    Ok((RecordVersion(u64::from_be_bytes(*version)), value))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RecordKey(Vec<u8>);
+
+impl RecordKey {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn u32(mut self, value: u32) -> Self {
+        self.0.extend_from_slice(&value.to_be_bytes());
+        self
+    }
+
+    pub fn u64(mut self, value: u64) -> Self {
+        self.0.extend_from_slice(&value.to_be_bytes());
+        self
+    }
+
+    pub fn i64(mut self, value: i64) -> Self {
+        self.0.extend_from_slice(&(value.cast_unsigned() ^ (1 << (u64::BITS - 1))).to_be_bytes());
+        self
+    }
+
+    pub fn text(mut self, value: &str) -> Self {
+        for byte in value.bytes() {
+            match byte {
+                TEXT_ESCAPE => self.0.extend_from_slice(&[TEXT_ESCAPE, TEXT_ESCAPED_ZERO]),
+                other => self.0.push(other),
+            }
+        }
+        self.0.extend_from_slice(&TEXT_TERMINATOR);
+        self
+    }
+
+    pub(super) fn from_encoded(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}

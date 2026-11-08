@@ -45,6 +45,7 @@ mod commit_graph;
 mod commit_nodes;
 mod db;
 mod durable;
+pub mod engine;
 mod error;
 mod graph_insights;
 pub use graph_insights::{

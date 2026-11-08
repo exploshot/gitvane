@@ -1,0 +1,20 @@
+use super::keyspace::{DurabilityClass, Keyspace, KeyspacePrefix};
+
+pub const COMMIT_COUNTER: Keyspace<()> =
+    Keyspace::new("engine.commit_counter", &[0x00, 0x01], 1, DurabilityClass::Synced);
+
+#[cfg(feature = "test-support")]
+pub const PROBE_SYNCED: Keyspace<String> =
+    Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
+
+#[cfg(feature = "test-support")]
+pub const PROBE_RELAXED: Keyspace<String> =
+    Keyspace::new("engine.probe_relaxed", &[0x7F, 0x02], 1, DurabilityClass::Relaxed);
+
+pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
+    COMMIT_COUNTER.prefix(),
+    #[cfg(feature = "test-support")]
+    PROBE_SYNCED.prefix(),
+    #[cfg(feature = "test-support")]
+    PROBE_RELAXED.prefix(),
+];

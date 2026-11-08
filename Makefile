@@ -82,6 +82,9 @@ override GATE_CARGO_JOBS := $(call read-dagger-var,GATE_CARGO_JOBS)
 override GATE_LANES := $(call read-dagger-var,GATE_LANES)
 override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)
 override GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
+override LANE_PACKAGE := $(LANE_PACKAGE)
+override LANE_TESTS := $(LANE_TESTS)
+override GATE_LANE_ARGS = $(if $(or $(LANE_PACKAGE),$(LANE_TESTS)),--lane-package="$(LANE_PACKAGE)" --lane-tests="$(LANE_TESTS)",)
 override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
 ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
 $(error Invalid .env.dagger assignment)
@@ -456,9 +459,9 @@ verify-fast:
 	$(GATE_PRECOMMAND) rm -f "$(GATE_FAST_LOG)" "$(GATE_FAST_SHA)"; \
 	status=$$(python3 tools/ci/gate.py precommand --label git-status --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git status --porcelain --untracked-files=all); \
 	if [ -z "$$status" ]; then \
-		python3 tools/ci/gate.py verify --fast --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		python3 tools/ci/gate.py verify --fast --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_LANE_ARGS) "$$@"; \
 	else \
-		python3 tools/ci/gate.py run --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		python3 tools/ci/gate.py run --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_LANE_ARGS) "$$@"; \
 	fi
 
 verify:

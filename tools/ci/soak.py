@@ -76,15 +76,22 @@ def build(package):
         command.extend(['--features', SOAK_FEATURES[package]])
     command.extend(['--no-run', '--message-format=json'])
     result = subprocess.run(command, text=True, stdout=subprocess.PIPE, check=False)
-    if result.returncode:
-        raise ValueError(f'Cargo test build failed with exit status {result.returncode}')
-    binaries = {}
+    artifacts = []
     for line in result.stdout.splitlines():
-        artifact = json.loads(line)
+        try:
+            artifact = json.loads(line)
+        except json.JSONDecodeError:
+            print(line, file=sys.stderr)
+            continue
+        artifacts.append(artifact)
         if artifact.get('reason') == 'compiler-message':
             diagnostic = artifact.get('message', {}).get('rendered')
             if isinstance(diagnostic, str):
                 print(diagnostic, end='', file=sys.stderr)
+    if result.returncode:
+        raise ValueError(f'Cargo test build failed with exit status {result.returncode}')
+    binaries = {}
+    for artifact in artifacts:
         if artifact.get('reason') != 'compiler-artifact' or not artifact.get('profile', {}).get('test'):
             continue
         if artifact.get('package_id') != selected[0] or not artifact.get('executable'):

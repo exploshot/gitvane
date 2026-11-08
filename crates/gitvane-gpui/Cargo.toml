@@ -48,6 +48,10 @@ path = "tests/pull_request_card.rs"
 name = "status_footer"
 path = "tests/status_footer.rs"
 
+[[test]]
+name = "window_placement"
+path = "tests/window_placement.rs"
+
 [dependencies]
 chrono = { workspace = true }
 gitvane-core = { workspace = true }
@@ -66,3 +70,4 @@ workspace-runtime = { workspace = true }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }

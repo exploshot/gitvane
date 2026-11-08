@@ -308,3 +308,48 @@ async fn concurrent_removals_both_take_effect() {
             .collect();
     assert_eq!(remaining, vec![opened[2].clone()]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn blocked_grant_restoration_does_not_delay_the_dashboard() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let opened = session_over(root.path());
+    opened.open_repository(repository).await.expect("open");
+    drop(opened);
+
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let restored = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&restored);
+    let session = Arc::new(
+        DashboardSession::open_with_restorer(
+            Arc::new(store::open_app_sql_store(root.path()).expect("store")),
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
+            Arc::new(|| Ok(workspace_runtime::recent_repositories::RemoteSessions::process_without_sessions())),
+            Arc::new(move |store, scope, identity, canonical| {
+                gate.lock().expect("gate").recv().expect("release");
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                workspace_runtime::operational_repository::restore_repository_grant_with_store(
+                    store, scope, identity, canonical,
+                )
+            }),
+        )
+        .expect("session"),
+    );
+
+    let background = Arc::clone(&session);
+    let restoring = tokio::spawn(async move { background.restore_grants().await });
+    let snapshot = settled(&session).await;
+
+    assert_eq!(snapshot.rows.len(), OPENED_ROWS);
+    assert_eq!(restored.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(!restoring.is_finished());
+
+    release.send(()).expect("release");
+    restoring.await.expect("join").expect("restore");
+    assert_eq!(restored.load(std::sync::atomic::Ordering::SeqCst), OPENED_ROWS);
+    let after = settled(&session).await;
+    assert_eq!(after.rows[0].state.phase(), RowPhase::Ready);
+}

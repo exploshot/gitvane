@@ -16,6 +16,7 @@ use crate::operational_repository::{
 };
 use crate::recent_repositories::{self, RemoteSessions};
 use crate::repository_scope::RepositoryScope;
+use crate::repository_scope::RestoredGrant;
 use crate::unix_millis;
 
 const SESSION_OPERATION: &str = "dashboard_session";
@@ -24,6 +25,10 @@ const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
 const RECENT_NOT_LISTED: &str = "repository is not in the recent list";
 const GRANT_ROLLBACK_FAILED: &str = "repository grant rollback failed";
 const RECENT_ORDER_EXHAUSTED: &str = "recent repository order is exhausted";
+
+pub type GrantRestorer = Arc<
+    dyn Fn(&store::SqlStore, &RepositoryScope, &str, &Path) -> Result<RestoredGrant> + Send + Sync,
+>;
 
 pub struct UnsupportedRemoteReopener;
 
@@ -46,13 +51,18 @@ pub struct DashboardSession {
     service: DashboardService,
     reopen: Arc<RemoteReopen>,
     recents: tokio::sync::Mutex<()>,
+    restorer: GrantRestorer,
 }
 
-pub fn seed_scope(store: &store::SqlStore, scope: &RepositoryScope) -> Result<()> {
+fn seed_scope(
+    store: &store::SqlStore,
+    scope: &RepositoryScope,
+    restorer: &GrantRestorer,
+) -> Result<()> {
     let load = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
     for grant in load.grants {
         let canonical = PathBuf::from(&grant.canonical_path);
-        restore_repository_grant_with_store(store, scope, &grant.identity, &canonical)?;
+        restorer(store, scope, &grant.identity, &canonical)?;
     }
     Ok(())
 }
@@ -81,8 +91,23 @@ impl DashboardSession {
         reopener: Arc<dyn RemoteReopener>,
         sessions: RemoteSessionsProvider,
     ) -> Result<Self> {
+        Self::open_with_restorer(
+            store,
+            profile,
+            reopener,
+            sessions,
+            Arc::new(restore_repository_grant_with_store),
+        )
+    }
+
+    pub fn open_with_restorer(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+        sessions: RemoteSessionsProvider,
+        restorer: GrantRestorer,
+    ) -> Result<Self> {
         let scope = Arc::new(RepositoryScope::default());
-        seed_scope(&store, &scope)?;
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
             scope: Arc::clone(&scope),
@@ -95,7 +120,24 @@ impl DashboardSession {
         };
         let service = DashboardService::new(Arc::new(source), DashboardPolicy::STANDARD);
         let reopen = Arc::new(RemoteReopen::new(reopener, DashboardPolicy::STANDARD.retry));
-        Ok(Self { store, scope, profile, service, reopen, recents: tokio::sync::Mutex::new(()) })
+        Ok(Self {
+            store,
+            scope,
+            profile,
+            service,
+            reopen,
+            recents: tokio::sync::Mutex::new(()),
+            restorer,
+        })
+    }
+
+    pub async fn restore_grants(&self) -> Result<()> {
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        let restorer = Arc::clone(&self.restorer);
+        run_blocking(SESSION_OPERATION, move || seed_scope(&store, &scope, &restorer)).await?;
+        self.service.refresh().await;
+        Ok(())
     }
 
     pub fn service(&self) -> &DashboardService {

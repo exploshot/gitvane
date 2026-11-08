@@ -99,8 +99,14 @@ fn main() {
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
-    let runtime = DashboardRuntime::from_session(handle, session);
+    let restoring = Arc::clone(&session);
+    let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
+    handle.spawn(async move {
+        if let Err(error) = restoring.restore_grants().await {
+            tracing::warn!(%error, "recent repository grants were not restored");
+        }
+    });
     let lifecycle = runtime.clone();
     let gate = Rc::new(QuitGate::default());
     let lifecycle_gate = Rc::clone(&gate);

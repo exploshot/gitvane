@@ -3368,8 +3368,10 @@ async fn live_flow_plan_reads_valid_output_only_after_run_completed() {
         .expect("plan node entry")
         .state = FlowNodeState::Running;
     let flow = LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&fixture.store), None);
+    let plan_node_id = plan_node.id.clone();
     let planned = tokio::spawn(async move {
-        flow.execute(&plan_node, &mut execution, &UnpersistedFlowProgress).await
+        let result = flow.execute(&plan_node, &mut execution, &UnpersistedFlowProgress).await;
+        (result, execution)
     });
     let (sender, status) = tokio::time::timeout(TEST_OPERATION_DEADLINE, controls.recv())
         .await
@@ -3411,15 +3413,19 @@ async fn live_flow_plan_reads_valid_output_only_after_run_completed() {
         .await
         .expect("settled read deadline");
     read_gate.release.notify_one();
-    let result = tokio::time::timeout(TEST_OPERATION_DEADLINE, planned)
+    let (result, execution) = tokio::time::timeout(TEST_OPERATION_DEADLINE, planned)
         .await
         .expect("plan deadline")
-        .expect("plan task")
-        .expect("plan result");
-    assert!(!result.plan.as_ref().expect("plan").is_empty());
-    assert!(!result.agent_run_ids.is_empty());
+        .expect("plan task");
+    let result = result.expect("plan result");
     assert_eq!(result.plan, Some(vec![FLOW_PLAN_OUTPUT.trim().to_owned()]));
-    assert_eq!(result.agent_run_ids, vec![run_id.to_hex()]);
+    assert!(result.agent_run_ids.is_empty());
+    let planner = execution
+        .nodes
+        .iter()
+        .find(|entry| entry.node_id == plan_node_id)
+        .expect("plan node entry");
+    assert_eq!(planner.agent_run_ids, vec![run_id.to_hex()]);
 }
 
 #[tokio::test]
@@ -9192,14 +9198,12 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     .into_iter()
                     .filter_map(|output| output.truncation())
                     .collect();
-                assert_eq!(truncations.len(), 2);
-                for truncation in truncations {
-                    assert_eq!(
-                        truncation.dropped_bytes,
-                        GUEST_MALFORMED_DIAGNOSTIC_OUTPUT.trim_end_matches('\n').len() as u64,
-                    );
-                    assert_eq!(truncation.replaced_control_characters, 0);
-                }
+                assert_eq!(truncations.len(), 1);
+                assert_eq!(
+                    truncations[0].dropped_bytes,
+                    GUEST_MALFORMED_DIAGNOSTIC_OUTPUT.trim_end_matches('\n').len() as u64,
+                );
+                assert_eq!(truncations[0].replaced_control_characters, 0);
             }
             let restarted = RunServices::new(
                 Arc::clone(&fixture.scope),
@@ -11908,14 +11912,22 @@ async fn held_repository_lease_takes_no_pool_binding_and_backs_off_until_release
     let setup = waiting_subscription_fixture().await;
     let mut submitted = request(&setup.fixture.path);
     submitted.required_isolation = IsolationClass::MicroVm;
-    submitted.input = submitted
-        .input
-        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+    submitted.input = setup
+        .fixture
+        .services
+        .pin_run_cli(
+            submitted.kind,
+            submitted
+                .input
+                .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model")),
+        )
+        .expect("pin CLI");
     let run_id = submitted.run_id;
     let hold = hold_run_lease(&setup.fixture, run_id);
     let admitted =
         setup.fixture.services.admit_queued_for_test(submitted).await.expect("admit queued run");
     assert_eq!(admitted.state, RunState::Queued);
+    tokio::time::pause();
     let mut delays = Vec::new();
     let mut drains = 0_usize;
     let deadline = tokio::time::Instant::now() + LEASE_WAIT_DEADLINE;
@@ -11923,35 +11935,26 @@ async fn held_repository_lease_takes_no_pool_binding_and_backs_off_until_release
         assert!(tokio::time::Instant::now() < deadline, "backoff did not grow: {delays:?}");
         setup.fixture.services.drain_queued_for_test().await.expect("drain while lease is held");
         drains += 1;
+        let waiting = setup.fixture.services.get(run_id).await.expect("waiting on lease");
+        assert_eq!((waiting.state, waiting.failure), (RunState::Queued, None));
         if let Some(delay) = setup.fixture.services.dispatch_backoff_delay_for_test(run_id).await
             && delays.last() != Some(&delay)
         {
             delays.push(delay);
         }
         assert_eq!(run_binding_count(&setup, run_id).await, 0);
-        tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        tokio::time::advance(QUEUED_RETRY_WAIT).await;
     }
     assert_eq!(delays.len(), LEASE_WAIT_DISTINCT_DELAYS);
     assert!(drains > delays.len());
     assert_eq!(delays.first(), Some(&DISPATCH_BACKOFF_INITIAL));
     assert!(delays.windows(2).all(|pair| pair[1] > pair[0]));
     assert!(setup.dispatches.lock().expect("dispatch records").is_empty());
-    assert_eq!(
-        setup.fixture.services.get(run_id).await.expect("waiting on lease").state,
-        RunState::Queued
-    );
+    tokio::time::advance(*delays.last().expect("longest backoff")).await;
+    tokio::time::resume();
     hold.release().expect("release run lease");
-    let dispatched = tokio::time::timeout(LEASE_WAIT_DEADLINE, async {
-        loop {
-            setup.fixture.services.drain_queued_for_test().await.expect("drain after release");
-            if !setup.dispatches.lock().expect("dispatch records").is_empty() {
-                break;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await;
-    assert!(dispatched.is_ok(), "dispatch did not follow the lease release");
+    setup.fixture.services.drain_queued_for_test().await.expect("drain after release");
+    assert_eq!(setup.dispatches.lock().expect("dispatch records").len(), 1);
     assert!(run_binding_count(&setup, run_id).await >= 1);
     assert_eq!(setup.fixture.services.dispatch_backoff_delay_for_test(run_id).await, None);
 }

@@ -8080,6 +8080,9 @@ fn failed_output_line(
             text.clear();
         }
     }
+    if text.as_bytes() == source {
+        retained_source_len = source.len();
+    }
     Ok(FailedOutputLine {
         text,
         retained_source_len,

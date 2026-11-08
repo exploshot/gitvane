@@ -3,6 +3,7 @@ use redb::{Database, ReadableTableMetadata, TableHandle};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
+use shared_types::window_bounds::SavedWindowBounds;
 use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
 use crate::SqlStore;
@@ -25,6 +26,15 @@ const UNKNOWN_ENCODING_OPERATION: &str = "durable_unknown_encoding";
 const EMPTY_VALUE_DETAIL: &str = "durable record value is empty";
 const IDENTITY_OPERATION: &str = "durable_store_identity";
 const SCHEDULED_ADVISORY_CORPUS_KEY: &str = "scheduled_advisory_corpus";
+const WINDOW_BOUNDS_KEY: &str = "window_bounds";
+
+pub fn get_window_bounds(store: &SqlStore) -> Result<Option<SavedWindowBounds>, Error> {
+    read_record(store, DURABLE_APP_SETTINGS_TABLE, WINDOW_BOUNDS_KEY)
+}
+
+pub fn put_window_bounds(store: &SqlStore, bounds: &SavedWindowBounds) -> Result<(), Error> {
+    write_record(store, DURABLE_APP_SETTINGS_TABLE, WINDOW_BOUNDS_KEY, bounds)
+}
 
 pub fn get_scheduled_advisory_corpus_snapshot(
     store: &SqlStore,

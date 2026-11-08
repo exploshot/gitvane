@@ -48,7 +48,8 @@ pub const BLUE: u32 = 0x4c8dff;
 pub const MESSAGE_POPOVER_WIDTH_PX: f32 = 512.0;
 pub const MESSAGE_POPOVER_GAP_PX: f32 = 4.0;
 pub const STATUS_BAR_BORDER: u32 = 0x232733;
-pub const MONO_FONT_FAMILY: &str = if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
+pub const MONO_FONT_FAMILY: &str =
+    if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
 pub const JOB_HISTORY_LIMIT: usize = 5;
 pub const PROGRESS_TRACK_WIDTH_PX: f32 = 48.0;
 pub const PROGRESS_TRACK_HEIGHT_PX: f32 = 4.0;

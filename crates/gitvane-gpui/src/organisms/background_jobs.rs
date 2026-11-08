@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, SharedString, Svg, Window, div, px,
-    rgb,
+    AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, SharedString, Svg, Window, div,
+    px, rgb,
 };
 
 use crate::atoms::{IconName, icon, pressable, progress_bar, progress_bar_indeterminate};

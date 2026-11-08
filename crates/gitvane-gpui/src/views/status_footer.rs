@@ -18,8 +18,8 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{group_messages, unread_rows};
 use crate::molecules::{MessagesTrigger, messages_trigger, profile_writer_badge};
 use crate::organisms::{
-    FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list, repository_label,
-    status_bar,
+    FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list,
+    repository_label, status_bar,
 };
 use crate::runtime::run_on;
 use crate::shortcuts::ShortcutRegistry;
@@ -267,8 +267,8 @@ impl Render for StatusFooter {
         let messages_open = self.messages_popover.open;
         let watermark = if messages_open { centre.watermark() } else { self.seen_below };
         let rows = group_messages(centre.entries(), theme::MESSAGE_GROUP_WINDOW);
-        let unread =
-            MessageSeverity::ALL.map(|severity| (severity, unread_rows(&rows, watermark, severity)));
+        let unread = MessageSeverity::ALL
+            .map(|severity| (severity, unread_rows(&rows, watermark, severity)));
         let panel = messages_open.then(|| {
             message_list(&rows, &self.messages, &self.messages_popover.panel_focus)
                 .track_focus(&self.messages_popover.panel_focus)

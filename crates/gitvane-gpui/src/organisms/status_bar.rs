@@ -34,7 +34,10 @@ fn branch_location(branch: &FooterBranch) -> Div {
     let head = match &branch.head {
         FooterHead::Branch(name) => Some(branch_chip(name.clone()).into_any_element()),
         FooterHead::Detached => Some(
-            div().font_family(theme::MONO_FONT_FAMILY).child(copy::DETACHED_HEAD).into_any_element(),
+            div()
+                .font_family(theme::MONO_FONT_FAMILY)
+                .child(copy::DETACHED_HEAD)
+                .into_any_element(),
         ),
         FooterHead::Unborn => None,
     };
@@ -50,7 +53,9 @@ fn branch_location(branch: &FooterBranch) -> Div {
 pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
     let shortcuts_label = match widgets.shortcuts_label.is_empty() {
         true => SharedString::from(copy::SHORTCUTS_LABEL),
-        false => SharedString::from(format!("{} {}", widgets.shortcuts_label, copy::SHORTCUTS_LABEL)),
+        false => {
+            SharedString::from(format!("{} {}", widgets.shortcuts_label, copy::SHORTCUTS_LABEL))
+        }
     };
     let location = match state.branch {
         Some(branch) => branch_location(&branch),

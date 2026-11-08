@@ -134,11 +134,8 @@ fn unread_counts_grouped_rows_with_any_unread_member() {
 #[test]
 fn keyed_messages_do_not_group_with_unkeyed_ones() {
     let mut keyed = message(1, MessageSeverity::Error, "same", 4);
-    keyed.key = Some(MessageKey {
-        group: "group".to_owned(),
-        kind: MessageKind::SyncFailed,
-        code: None,
-    });
+    keyed.key =
+        Some(MessageKey { group: "group".to_owned(), kind: MessageKind::SyncFailed, code: None });
     let entries = [message(0, MessageSeverity::Error, "same", 5), keyed];
     let rows = group_messages(&entries, Duration::from_secs(30));
     assert_eq!(rows.len(), entries.len());

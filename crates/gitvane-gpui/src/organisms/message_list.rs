@@ -2,7 +2,9 @@ use chrono::Local;
 use gpui::prelude::*;
 use gpui::{Div, Entity, FocusHandle, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{BadgeTone, IconName, action_button, icon, pressable, text_action, text_tooltip};
+use crate::atoms::{
+    BadgeTone, IconName, action_button, icon, pressable, text_action, text_tooltip,
+};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID, MESSAGE_DISMISS_ID, MESSAGE_LIST_ID,
@@ -58,13 +60,15 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                     .child(icon(IconName::X, theme::TEXT_MUTED)),
                 ),
         )
-        .children(row.head.detail.clone().filter(|detail| *detail != row.head.summary).map(|detail| {
-            div()
-                .font_family(theme::MONO_FONT_FAMILY)
-                .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .child(detail)
-        }))
+        .children(row.head.detail.clone().filter(|detail| *detail != row.head.summary).map(
+            |detail| {
+                div()
+                    .font_family(theme::MONO_FONT_FAMILY)
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(detail)
+            },
+        ))
         .child(
             div()
                 .flex()

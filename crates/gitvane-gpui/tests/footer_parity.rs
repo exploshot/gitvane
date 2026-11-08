@@ -2,7 +2,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_gpui::copy;
-use gitvane_gpui::theme;
 use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
     JOBS_PANEL_SELECTOR, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR,
@@ -12,6 +11,7 @@ use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITORY_ID};
+use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 
 mod support;
@@ -356,9 +356,8 @@ fn informational_notices_are_capped_while_errors_are_kept() {
         }
     });
     let (info, errors) = mounted.messages.read_with(&*mounted.cx, |messages, _| {
-        let count = |severity| {
-            messages.entries().iter().filter(|entry| entry.severity == severity).count()
-        };
+        let count =
+            |severity| messages.entries().iter().filter(|entry| entry.severity == severity).count();
         (count(MessageSeverity::Info), count(MessageSeverity::Error))
     });
     assert!(pushed > theme::MESSAGE_LIMIT);

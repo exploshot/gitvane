@@ -35,6 +35,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const STOP_HOLD: Duration = Duration::from_millis(500);
 const MAX_JITTER_MS: u64 = 40;
 const COMPACTION_TIMEOUT: Duration = Duration::from_secs(60);
+const WORKER_EXIT_TIMEOUT: Duration = Duration::from_secs(120);
 const RNG_SEED: u64 = 0x2545_F491_4F6C_DD1D;
 const PERCENT_SCALE: usize = 100;
 const MEDIAN_PERCENT: usize = 50;
@@ -117,11 +118,26 @@ fn signal(worker: &Worker, signal: Signal) {
     kill_process(pid, signal).unwrap();
 }
 
-fn finish_workers(directory: &Path, workers: Vec<Worker>) {
+fn wait_for_exit(worker: &mut Worker, phase: &str) {
+    let deadline = Instant::now() + WORKER_EXIT_TIMEOUT;
+    loop {
+        if let Some(status) = worker.child.try_wait().unwrap() {
+            assert!(status.success(), "{phase}: worker {} exited with {status}", worker.id);
+            return;
+        }
+        if Instant::now() >= deadline {
+            worker.child.kill().unwrap();
+            worker.child.wait().unwrap();
+            panic!("{phase}: worker {} did not exit within {WORKER_EXIT_TIMEOUT:?}", worker.id);
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn finish_workers(directory: &Path, workers: Vec<Worker>, phase: &str) {
     fs::write(directory.join(STOP_FILE), b"").unwrap();
     for mut worker in workers {
-        let status = worker.child.wait().unwrap();
-        assert!(status.success(), "worker {} exited with {status}", worker.id);
+        wait_for_exit(&mut worker, phase);
     }
     fs::remove_file(directory.join(STOP_FILE)).unwrap();
 }
@@ -200,8 +216,7 @@ fn exact_phase() {
         .collect();
     assert_eq!(workers.len(), ids.len());
     for mut worker in workers {
-        let status = worker.child.wait().unwrap();
-        assert!(status.success(), "worker {} exited with {status}", worker.id);
+        wait_for_exit(&mut worker, "exact_phase");
     }
     let totals = verify(&database, directory.path(), &ids, Some(EXACT_PHASE_QUOTA));
     let (waits, durables) = latency_samples(directory.path(), &ids);
@@ -261,7 +276,7 @@ fn chaos_phase() {
             wait_for_shared_at_least(&database, shared_counter(&database) + PROGRESS_KEYS);
         }
     }
-    finish_workers(directory.path(), workers);
+    finish_workers(directory.path(), workers, "chaos_phase");
     drop(database);
     let reopened = open_multi_writer(&database_path(directory.path())).unwrap();
     let totals = verify(&reopened, directory.path(), &all_ids, None);
@@ -291,7 +306,7 @@ fn compaction_phase() {
     let (database, with_peer) = compact_within_timeout(database);
     emit(&format!("compaction_with_live_peer outcome={with_peer}"));
     wait_for_shared_at_least(&database, shared_counter(&database) + PROGRESS_KEYS);
-    finish_workers(directory.path(), vec![worker]);
+    finish_workers(directory.path(), vec![worker], "compaction_phase");
     let (database, alone) = compact_within_timeout(database);
     emit(&format!("compaction_alone outcome={alone}"));
     verify(&database, directory.path(), &[id], None);

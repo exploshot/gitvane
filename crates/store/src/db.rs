@@ -100,8 +100,12 @@ fn stored_schema_version(database: &Database) -> Result<StoredSchema, Error> {
 }
 
 fn table_count(database: &Database) -> Result<usize, Error> {
-    let write_txn = database.begin_write().map_err(store_err("begin_write", META_TABLE.name()))?;
-    count_tables(&write_txn)
+    let read = database.begin_read().map_err(store_err("begin_read", META_TABLE.name()))?;
+    Ok(read.list_tables().map_err(store_err(LIST_TABLES_OPERATION, META_TABLE.name()))?.count()
+        + read
+            .list_multimap_tables()
+            .map_err(store_err(LIST_TABLES_OPERATION, META_TABLE.name()))?
+            .count())
 }
 
 fn count_tables(write_txn: &WriteTransaction) -> Result<usize, Error> {

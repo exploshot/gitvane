@@ -14,8 +14,8 @@ use gitvane_gpui::element_ids::{
     FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR, FOOTER_SYNC_SELECTOR,
     FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR, MESSAGE_LIST_SELECTOR,
     MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR,
-    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, attention_action_selector, footer_badge_selector,
-    message_copy_selector, message_count_selector, message_dismiss_selector,
+    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, attention_action_selector, column_label_selector,
+    footer_badge_selector, message_copy_selector, message_count_selector, message_dismiss_selector,
     message_entry_selector, message_time_selector, repository_action_selector,
     repository_card_selector, repository_current_selector, repository_menu_selector,
     summary_tab_selector, toast_action_selector, unavailable_state_selector,
@@ -24,7 +24,9 @@ use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::model::RowBody;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
-use gitvane_gpui::theme::{TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
+use gitvane_gpui::theme::{
+    ACTION_WIDTH_PX, COLUMN_WIDTH_PX, TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION,
+};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{BackgroundExecutor, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, RemoteConnectError};
@@ -55,6 +57,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAIN: &str = "main";
 const SHA_LENGTH: usize = 40;
 const GRANT_TIME: i64 = 1;
+const NARROW_WINDOW_WIDTH: f32 = 1280.;
+const WIDE_WINDOW_WIDTH: f32 = 1920.;
+const WINDOW_HEIGHT: f32 = 800.;
+const SINGLE_LINE_MAX_HEIGHT: f32 = 24.;
+const CARD_BOUND_TOLERANCE: f32 = 0.5;
 
 struct FakeSource {
     recent: Vec<RecentRepositoryEntry>,
@@ -981,4 +988,83 @@ fn message_popover_stays_inside_a_narrow_window() {
     }
     assert!(verified > 0);
     assert_eq!(verified, widths.len());
+}
+
+const TABLE_LABELS: [&str; 5] = [
+    copy::COLUMN_REPOSITORY,
+    copy::COLUMN_BRANCH,
+    copy::COLUMN_CHANGES,
+    copy::COLUMN_SYNC,
+    copy::COLUMN_ACTION,
+];
+
+fn mount_table<'a>(cx: &'a mut TestAppContext, fixture: &Fixture, width: f32) -> Mounted<'a> {
+    let mut mounted = mount(cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(WINDOW_HEIGHT)));
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.redraw();
+    mounted
+}
+
+#[test]
+fn recents_table_keeps_headers_and_actions_inside_the_card_at_1280() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount_table(&mut cx, &fixture, NARROW_WINDOW_WIDTH);
+    let card = mounted.bounds(DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned());
+    assert!(card.is_some());
+    let Some(card) = card else { return };
+    let tolerance = gpui::px(CARD_BOUND_TOLERANCE);
+    let mut headers = 0;
+    for label in TABLE_LABELS {
+        let cell = mounted.bounds(column_label_selector(label));
+        assert!(cell.is_some(), "no header cell for {label}");
+        if let Some(cell) = cell {
+            assert!(cell.size.height <= gpui::px(SINGLE_LINE_MAX_HEIGHT), "{label} wrapped");
+            assert!(cell.left() >= card.left() && cell.right() <= card.right() + tolerance);
+            headers += 1;
+        }
+    }
+    assert_eq!(headers, TABLE_LABELS.len());
+    let mut actions = 0;
+    for selector in [
+        repository_action_selector(PRESENT, RecentAction::Open),
+        repository_menu_selector(PRESENT),
+        repository_menu_selector(VANISHED),
+    ] {
+        let action = mounted.bounds(selector.clone());
+        assert!(action.is_some(), "no element for {selector}");
+        if let Some(action) = action {
+            assert!(action.left() >= card.left(), "{selector} left of card");
+            assert!(action.right() <= card.right() + tolerance, "{selector} clips");
+            actions += 1;
+        }
+    }
+    assert_eq!(actions, 3);
+    assert!(mounted.bounds(repository_card_selector(VANISHED)).is_some());
+    assert!(mounted.bounds(unavailable_state_selector(VANISHED)).is_some());
+}
+
+#[test]
+fn recents_table_cells_keep_their_basis_width_at_1920() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount_table(&mut cx, &fixture, WIDE_WINDOW_WIDTH);
+    let mut measured = 0;
+    for label in [copy::COLUMN_BRANCH, copy::COLUMN_CHANGES, copy::COLUMN_SYNC] {
+        let cell = mounted.bounds(column_label_selector(label));
+        assert!(cell.is_some(), "no header cell for {label}");
+        if let Some(cell) = cell {
+            assert!(cell.size.width >= gpui::px(COLUMN_WIDTH_PX), "{label} narrowed");
+            measured += 1;
+        }
+    }
+    let action = mounted.bounds(column_label_selector(copy::COLUMN_ACTION));
+    assert!(action.is_some());
+    if let Some(action) = action {
+        assert!(action.size.width >= gpui::px(ACTION_WIDTH_PX));
+        measured += 1;
+    }
+    assert_eq!(measured, 4);
 }

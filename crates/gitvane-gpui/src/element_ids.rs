@@ -41,6 +41,7 @@ pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
 pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
 
+const COLUMN_LABEL_PREFIX: &str = "column-label-";
 const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
 const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
 const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
@@ -60,6 +61,10 @@ const MESSAGE_COPY_PREFIX: &str = "message-copy-";
 const MESSAGE_TIME_PREFIX: &str = "message-time-";
 const MESSAGE_COUNT_PREFIX: &str = "message-count-";
 const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
+
+pub fn column_label_selector(label: &str) -> String {
+    format!("{COLUMN_LABEL_PREFIX}{label}")
+}
 
 pub fn repository_card_selector(path: &str) -> String {
     format!("{REPOSITORY_CARD_PREFIX}{path}")

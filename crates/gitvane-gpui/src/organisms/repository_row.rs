@@ -12,7 +12,7 @@ use crate::element_ids::{
     unavailable_state_selector,
 };
 use crate::model::{RowBody, RowView, StatusTone};
-use crate::molecules::row_cells;
+use crate::molecules::{action_column, name_column, row_cells, spanning_cell};
 use crate::theme;
 
 pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -33,23 +33,21 @@ fn status_color(tone: StatusTone) -> u32 {
     }
 }
 
-fn unavailable_cells(message: &'static str, path: &str) -> Div {
+fn unavailable_cells(message: &'static str, path: &str) -> Vec<Div> {
     let selector = unavailable_state_selector(path);
-    div()
-        .debug_selector(move || selector)
-        .w(px(theme::COLUMN_WIDTH_PX * 3.0 + theme::CELL_GAP_PX * 2.0))
-        .flex_none()
-        .truncate()
-        .text_sm()
-        .text_color(rgb(theme::DANGER))
-        .child(message)
+    vec![
+        spanning_cell()
+            .debug_selector(move || selector)
+            .text_color(rgb(theme::DANGER))
+            .child(message),
+    ]
 }
 
-fn cells_of(body: &RowBody, path: &str) -> Div {
+fn cells_of(body: &RowBody, path: &str) -> Vec<Div> {
     match body {
-        RowBody::Loading => row_cells(copy::UNKNOWN, copy::UNKNOWN, copy::UNKNOWN),
+        RowBody::Loading => row_cells(copy::UNKNOWN, copy::UNKNOWN, copy::UNKNOWN).into(),
         RowBody::Ready(summary) | RowBody::Stale(summary) => {
-            row_cells(&summary.head, &summary.changes(), &summary.sync)
+            row_cells(&summary.head, &summary.changes(), &summary.sync).into()
         }
         RowBody::Unavailable(message) => unavailable_cells(message, path),
         RowBody::RemoteClosed => unavailable_cells(copy::REMOTE_CLOSED, path),
@@ -166,22 +164,22 @@ pub fn repository_row(
     let selector = repository_card_selector(&row.path);
     let RepositoryRowHandlers { primary, remove, toggle_menu, dismiss_menu } = handlers;
     let primary = primary_button(&row.path, row.actions.primary, reopening, primary);
-    let action_cell = div()
-        .w(px(theme::ACTION_WIDTH_PX))
-        .flex_none()
+    let action_cell = action_column()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_end()
         .gap_2()
+        .child(muted_text(SharedString::from(checked_line(&row.body))))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(muted_text(SharedString::from(checked_line(&row.body)))),
-        )
-        .child(primary)
-        .child(overflow_menu(row, menu_open, remove, toggle_menu, dismiss_menu));
+            div().flex().flex_none().items_center().gap_2().child(primary).child(overflow_menu(
+                row,
+                menu_open,
+                remove,
+                toggle_menu,
+                dismiss_menu,
+            )),
+        );
     div()
         .debug_selector(move || selector)
         .flex()
@@ -193,9 +191,9 @@ pub fn repository_row(
         .border_color(rgb(theme::PANEL_BORDER))
         .child(icon(IconName::Folder, theme::TEXT_SECONDARY))
         .child(status_dot(status_color(row.status)))
-        .child(div().flex().flex_col().flex_1().min_w_0().child(title_line(row)).child(
+        .child(name_column().flex().flex_col().child(title_line(row)).child(
             div().truncate().child(muted_text(SharedString::from(row.display_path.clone()))),
         ))
-        .child(cells_of(&row.body, &row.path))
+        .children(cells_of(&row.body, &row.path))
         .child(action_cell)
 }

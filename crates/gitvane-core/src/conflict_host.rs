@@ -21,6 +21,7 @@ use workspace_runtime::repository_scope::RepositoryScope;
 
 const SOCKET_NAME: &str = "conflict-agent-host.sock";
 const OWNER_MARKER_NAME: &str = "conflict-agent-host.active";
+const OWNER_MARKER_MAX_BYTES: u64 = 4096;
 const HOST_REQUIRED: &str = "persistent conflict agent run host";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
@@ -199,11 +200,13 @@ pub fn start(
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(unavailable()),
     }
-    std::fs::OpenOptions::new()
+    let identity = agents::current_process_identity_json().map_err(|_| unavailable())?;
+    let mut marker_file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&marker)
         .map_err(|_| unavailable())?;
+    std::io::Write::write_all(&mut marker_file, identity.as_bytes()).map_err(|_| unavailable())?;
     let task = runtime.spawn(async move {
         let listener = match UnixListener::from_std(listener) {
             Ok(listener) => listener,
@@ -230,6 +233,32 @@ pub fn start(
         }
     });
     Ok(HostHandle { path, marker, task })
+}
+
+fn owner_proven_dead(marker: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(marker) else {
+        return false;
+    };
+    let mut identity = String::new();
+    let mut bounded = std::io::Read::take(file, OWNER_MARKER_MAX_BYTES);
+    if std::io::Read::read_to_string(&mut bounded, &mut identity).is_err() {
+        return false;
+    }
+    matches!(agents::process_identity_live_json(&identity), Ok(false))
+}
+
+fn reclaim_dead_owner(marker: &Path, socket: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(socket) {
+        Ok(metadata)
+            if metadata.file_type().is_socket() && metadata.uid() == unsafe { libc::geteuid() } =>
+        {
+            std::fs::remove_file(socket).map_err(|_| unavailable())?
+        }
+        Ok(_) => return Err(unavailable()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(unavailable()),
+    }
+    std::fs::remove_file(marker).map_err(|_| unavailable())
 }
 
 fn private_directory(path: &Path) -> Result<()> {
@@ -372,15 +401,19 @@ impl HostClient {
             Err(_) => return Err(unavailable()),
         }
         let marker = data_dir.join(OWNER_MARKER_NAME);
+        let socket = data_dir.join(SOCKET_NAME);
         let owner_expected = match std::fs::symlink_metadata(&marker) {
             Ok(metadata) if metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } => {
+                if owner_proven_dead(&marker) {
+                    reclaim_dead_owner(&marker, &socket)?;
+                    return Ok(None);
+                }
                 true
             }
             Ok(_) => return Err(unavailable()),
             Err(error) if error.kind() == ErrorKind::NotFound => false,
             Err(_) => return Err(unavailable()),
         };
-        let socket = data_dir.join(SOCKET_NAME);
         match std::fs::symlink_metadata(&socket) {
             Ok(metadata)
                 if metadata.file_type().is_socket()

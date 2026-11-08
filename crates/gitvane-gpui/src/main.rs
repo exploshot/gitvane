@@ -103,6 +103,7 @@ fn main() {
     runtime.activate();
     let lifecycle = runtime.clone();
     let gate = Rc::new(QuitGate::default());
+    let lifecycle_gate = Rc::clone(&gate);
     application().with_assets(IconAssets).run(move |cx: &mut App| {
         // see NGG-2056
         let fallback_remote = Arc::clone(&remote);
@@ -182,7 +183,7 @@ fn main() {
             Err(error) => fail(STAGE_WINDOW, error),
         }
     });
-    if !gate.drained()
+    if !lifecycle_gate.drained()
         && let Err(error) = tokio_runtime.block_on(lifecycle.deactivate())
     {
         tracing::warn!(%error, "dashboard deactivation did not complete");

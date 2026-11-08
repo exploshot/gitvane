@@ -29,6 +29,7 @@ use shared_types::{
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{oneshot, watch};
 
+use crate::durable_engine::DurableEngine;
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_sqlite_file,
 };
@@ -406,6 +407,7 @@ thread_local! {
 
 pub struct SqlStore {
     path: PathBuf,
+    durable: DurableEngine,
     writer_lanes: Arc<WriterQueue>,
     read_lane: Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
     worker: Option<std::thread::JoinHandle<()>>,
@@ -769,6 +771,10 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
 }
 
 impl SqlStore {
+    pub(crate) fn durable(&self) -> &DurableEngine {
+        &self.durable
+    }
+
     #[cfg(all(unix, feature = "test-support"))]
     pub fn active_flow_execution_wait_threads_for_test(&self) -> usize {
         FLOW_EXECUTION_WAIT_THREADS.load(Ordering::SeqCst)
@@ -1204,8 +1210,10 @@ fn start_store(
     )?;
     let readers = spawn_readers(&read_lane, &path, &lifecycle)?;
     let profile_changes = ProfileChangeWatcher::new(path.clone());
+    let durable = DurableEngine::open(&path)?;
     Ok(SqlStore {
         path,
+        durable,
         writer_lanes,
         read_lane,
         worker: Some(worker),
@@ -1280,6 +1288,7 @@ fn spawn_readers(
 
 impl Drop for SqlStore {
     fn drop(&mut self) {
+        drop(self.durable.close());
         if let Some(watcher) = &mut self.recovery_watcher {
             watcher.stop();
             if let Some(worker) = watcher.worker.take()
@@ -3429,7 +3438,8 @@ impl SqlStore {
             watcher.stop();
         }
         let stopped = self.profile_changes.stop();
-        self.with_unlocked_writer_state(WorkerState::close).await.and(stopped)
+        let engine_closed = self.durable.close();
+        self.with_unlocked_writer_state(WorkerState::close).await.and(stopped).and(engine_closed)
     }
 
     pub fn review_draft_recovery_status(&self) -> Result<bool> {

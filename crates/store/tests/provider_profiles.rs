@@ -1,14 +1,13 @@
-use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderOAuthGrant,
     ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
 };
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_PROFILES, RecordKey, WriteSet};
 use store::{
     PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
-    PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, get_provider_profile,
-    list_provider_profiles, open_app_sql_store, put_provider_profile, remove_provider_profile,
-    validate_provider_profile,
+    PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, StoredProviderProfile,
+    durable_engine_path, get_provider_profile, list_provider_profiles, open_app_sql_store,
+    put_provider_profile, remove_provider_profile, sql_database_path, validate_provider_profile,
 };
 
 fn profile(id: u64) -> ProviderProfile {
@@ -54,19 +53,29 @@ fn assert_profiles_eq(actual: &[ProviderProfile], expected: &[ProviderProfile]) 
         assert_profile_eq(actual, expected);
     }
 }
-fn insert_raw(root: &std::path::Path, key: &str, payload: &[u8]) {
-    let mut sql = store::open_migrated(&store::sql_database_path(root)).unwrap();
-    diesel::sql_query("INSERT INTO durable_provider_profiles (record_key, payload) VALUES (?1, ?2) ON CONFLICT(record_key) DO UPDATE SET payload = excluded.payload").bind::<Text, _>(key).bind::<Binary, _>(payload).execute(&mut sql).unwrap();
+fn open_engine(root: &std::path::Path) -> Engine {
+    Engine::open(&durable_engine_path(&sql_database_path(root)), DEFAULT_COMMIT_LIMITS).unwrap()
 }
+
+fn insert_raw(root: &std::path::Path, key: &str, payload: &[u8]) {
+    let engine = open_engine(root);
+    let mut writes = WriteSet::new();
+    let stored = StoredProviderProfile { connection_id: key.to_owned(), encoded: payload.to_vec() };
+    writes.put(&PROVIDER_PROFILES, &RecordKey::new().text(key), &stored).unwrap();
+    engine.submit(writes).unwrap().wait().unwrap();
+    engine.close().unwrap();
+}
+
 fn raw(root: &std::path::Path, key: &str) -> Vec<u8> {
-    rusqlite::Connection::open(store::sql_database_path(root))
+    let engine = open_engine(root);
+    let record = engine
+        .snapshot()
         .unwrap()
-        .query_row(
-            "SELECT payload FROM durable_provider_profiles WHERE record_key = ?1",
-            [key],
-            |row| row.get(0),
-        )
+        .get(&PROVIDER_PROFILES, &RecordKey::new().text(key))
         .unwrap()
+        .unwrap();
+    engine.close().unwrap();
+    record.value.encoded
 }
 
 #[test]

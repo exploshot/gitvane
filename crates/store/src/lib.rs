@@ -45,6 +45,7 @@ mod commit_graph;
 mod commit_nodes;
 mod db;
 mod durable;
+mod durable_engine;
 pub mod engine;
 mod error;
 mod graph_insights;
@@ -64,6 +65,13 @@ mod job_sequence_ledger;
 mod ownership_gaps;
 mod pr_flow_insights_cache;
 mod provider_profiles;
+mod repository_command_options;
+mod repository_settings;
+pub use durable_engine::{DURABLE_ENGINE_FILE_NAME, durable_engine_path};
+pub use repository_command_options::{
+    get_repository_command_options, put_repository_command_options,
+};
+pub use repository_settings::{get_repository_settings, put_repository_settings};
 #[cfg(unix)]
 mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
@@ -214,9 +222,9 @@ pub use view_state::{
 pub use provider_profiles::{
     PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
     PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, PROVIDER_PROFILE_MAX_SCOPES,
-    ProviderProfileFailure, ProviderProfileLoad, get_provider_profile, list_provider_profiles,
-    preflight_provider_profile, put_provider_profile, remove_provider_profile,
-    validate_provider_profile,
+    ProviderProfileFailure, ProviderProfileLoad, StoredProviderProfile, get_provider_profile,
+    list_provider_profiles, preflight_provider_profile, put_provider_profile,
+    remove_provider_profile, validate_provider_profile,
 };
 
 pub use remote_consent::{
@@ -432,10 +440,6 @@ pub use sql::{
 pub use sql::{
     backfill_review_analysis_file_index, backfill_review_analysis_sections,
     take_review_analysis_page_decode_count,
-};
-pub use sql::{
-    get_repository_command_options, get_repository_settings, put_repository_command_options,
-    put_repository_settings,
 };
 #[cfg(feature = "test-fixtures")]
 pub use sql::{upsert_provider_repository, upsert_repository};

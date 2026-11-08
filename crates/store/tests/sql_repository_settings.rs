@@ -1,36 +1,10 @@
-use diesel_migrations::MigrationHarness;
 use shared_types::RepositorySettings;
-use store::{MIGRATIONS, get_repository_settings, put_repository_settings};
+use store::{get_repository_settings, put_repository_settings};
 
-use crate::sql_support::{open_in, scratch, user_table_names};
+use crate::sql_support::scratch;
 
-const SETTINGS_TABLE: &str = "repository_settings";
-const SETTINGS_VERSION: &str = "00000000000117";
 const REPOSITORY_A: &str = "/repo/a/.git";
 const REPOSITORY_B: &str = "/repo/b/.git";
-
-#[test]
-fn os_sandbox_setting_migration_is_additive_and_reversible() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let before = user_table_names(&mut connection);
-    assert!(!before.is_empty());
-    assert!(before.iter().any(|name| name == SETTINGS_TABLE));
-
-    crate::sql_support::revert_after(&mut connection, SETTINGS_VERSION);
-    let before_settings = user_table_names(&mut connection);
-    assert!(!before_settings.is_empty());
-    assert!(before_settings.iter().any(|name| name == SETTINGS_TABLE));
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert settings migration");
-    assert_eq!(reverted.to_string(), SETTINGS_VERSION);
-    let after = user_table_names(&mut connection);
-    assert_eq!(after, before_settings);
-
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply settings migration");
-    assert_eq!(applied.to_string(), SETTINGS_VERSION);
-    connection.run_pending_migrations(MIGRATIONS).expect("reapply later migrations");
-    assert_eq!(user_table_names(&mut connection), before);
-}
 
 #[test]
 fn repository_settings_default_and_roundtrip_are_scoped_by_identity() {
@@ -73,5 +47,20 @@ fn os_sandbox_opt_in_defaults_off_and_is_scoped_by_repository_identity() {
         !get_repository_settings(&store, REPOSITORY_B)
             .expect("other repository")
             .os_sandbox_agents_enabled
+    );
+}
+
+#[test]
+fn settings_saved_by_one_store_are_read_by_a_concurrent_peer() {
+    let directory = scratch();
+    let owner = store::open_app_sql_store(directory.path()).expect("open owner");
+    let peer = store::open_peer_sql_store(directory.path()).expect("open peer");
+    let saved =
+        RepositorySettings { structural_merge_enabled: false, os_sandbox_agents_enabled: true };
+    put_repository_settings(&owner, REPOSITORY_A, saved).expect("save");
+    assert_eq!(get_repository_settings(&peer, REPOSITORY_A).expect("peer read"), saved);
+    assert_eq!(
+        get_repository_settings(&peer, REPOSITORY_B).expect("peer other"),
+        RepositorySettings::default()
     );
 }

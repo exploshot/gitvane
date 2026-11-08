@@ -1,3 +1,5 @@
+use shared_types::repository_insights::HistorySizeReport;
+
 use super::keyspace::{DurabilityClass, Keyspace, KeyspacePrefix};
 
 pub const COMMIT_COUNTER: Keyspace<()> =
@@ -5,6 +7,9 @@ pub const COMMIT_COUNTER: Keyspace<()> =
 
 pub const FORMAT_VERSION: Keyspace<u32> =
     Keyspace::new("engine.format_version", &[0x00, 0x02], 1, DurabilityClass::Synced);
+
+pub const HISTORY_SIZE_REPORT: Keyspace<HistorySizeReport> =
+    Keyspace::new("cache.history_size_report", &[0x20, 0x01], 1, DurabilityClass::Relaxed);
 
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
@@ -17,6 +22,7 @@ pub const PROBE_RELAXED: Keyspace<String> =
 pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     COMMIT_COUNTER.prefix(),
     FORMAT_VERSION.prefix(),
+    HISTORY_SIZE_REPORT.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

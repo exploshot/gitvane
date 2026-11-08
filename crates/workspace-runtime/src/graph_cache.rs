@@ -44,6 +44,7 @@ struct CacheState {
 
 pub struct GraphCacheService {
     database: Arc<store::StoreHandle>,
+    cache_engine: Option<Arc<store::engine::Engine>>,
     state: Mutex<CacheState>,
     shutdown_lock: Mutex<()>,
     diagnostic: DiagnosticSink,
@@ -52,6 +53,15 @@ pub struct GraphCacheService {
 impl GraphCacheService {
     pub fn database(&self) -> &store::StoreHandle {
         &self.database
+    }
+
+    pub fn with_cache_engine(mut self, engine: Arc<store::engine::Engine>) -> Self {
+        self.cache_engine = Some(engine);
+        self
+    }
+
+    pub fn cache_engine(&self) -> Option<&store::engine::Engine> {
+        self.cache_engine.as_deref()
     }
     pub fn new(database: Arc<store::StoreHandle>) -> Result<Self, Error> {
         Self::with_diagnostics(database, |error| {
@@ -74,6 +84,7 @@ impl GraphCacheService {
             .map_err(|error| cache_error("cache_writer_spawn", error))?;
         Ok(Self {
             database,
+            cache_engine: None,
             shutdown_lock: Mutex::new(()),
             state: Mutex::new(CacheState {
                 sequence: 0,

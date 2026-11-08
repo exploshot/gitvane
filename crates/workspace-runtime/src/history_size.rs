@@ -11,7 +11,7 @@ use shared_types::repository_insights::{
 pub fn audit(
     repo_path: &str,
     scope: &RefScope,
-    cache: Option<&store::StoreHandle>,
+    cache: Option<&store::engine::Engine>,
     checkpoint: &impl Fn() -> Result<()>,
 ) -> Result<HistorySizeOutcome> {
     let snapshot =

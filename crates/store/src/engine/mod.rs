@@ -31,7 +31,7 @@ pub use self::{
         DurabilityClass, Keyspace, KeyspacePrefix, PrefixCollision, Record, RecordKey,
         RecordVersion, prefix_collisions,
     },
-    registry::{COMMIT_COUNTER, FORMAT_VERSION, REGISTERED_PREFIXES},
+    registry::{COMMIT_COUNTER, FORMAT_VERSION, HISTORY_SIZE_REPORT, REGISTERED_PREFIXES},
     snapshot::Snapshot,
     transfer::{EXPORT_FORMAT, EXPORT_MAGIC},
     write_set::WriteSet,

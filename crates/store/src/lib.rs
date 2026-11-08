@@ -38,6 +38,7 @@ mod branch_health_cache;
 pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
 mod bounded_record_codec;
 mod cache_compaction;
+mod cache_engine;
 mod cache_retention;
 mod cache_roles;
 mod ci_insights;
@@ -166,6 +167,7 @@ pub use authorized_repository::{
 pub use cache_compaction::{
     CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,
 };
+pub use cache_engine::{CACHE_ENGINE_FILE_NAME, cache_engine_path, open_cache_engine};
 pub use cache_roles::{
     CACHE_FILE_LOGICAL_BUDGET_BYTES, CACHE_RETENTION_POLICY, CacheCleanup, CacheCleanupResidue,
     CacheInstance, CacheRole, cache_aggregate_logical_budget_bytes, open_cache_store,
@@ -196,10 +198,9 @@ pub use recovery::{
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE,
     CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE,
-    COMMIT_NODE_CACHE_TABLE, HISTORY_SIZE_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE,
-    PR_FLOW_INSIGHTS_CACHE_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME,
-    WORKSPACE_SESSION_CURRENT_SLOT, WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key,
-    worktree_view_state_key,
+    COMMIT_NODE_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE, PR_FLOW_INSIGHTS_CACHE_TABLE,
+    SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
+    WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, worktree_view_state_key,
 };
 pub use sql::{
     LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,

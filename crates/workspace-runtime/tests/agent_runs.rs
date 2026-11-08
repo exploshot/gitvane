@@ -3360,6 +3360,13 @@ async fn live_flow_plan_reads_valid_output_only_after_run_completed() {
         1,
     )
     .expect("flow execution");
+    execution.current_node_id = plan_node.id.clone();
+    execution
+        .nodes
+        .iter_mut()
+        .find(|entry| entry.node_id == plan_node.id)
+        .expect("plan node entry")
+        .state = FlowNodeState::Running;
     let flow = LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&fixture.store), None);
     let planned = tokio::spawn(async move {
         flow.execute(&plan_node, &mut execution, &UnpersistedFlowProgress).await
@@ -3492,7 +3499,13 @@ async fn live_flow_plan_records_only_failed_event_for_oversized_serial_tail() {
     let failure_event =
         plan_events.iter().find(|event| event.state == FlowNodeState::Failed).expect("failed plan");
     let failure_outcome = failure_event.outcome.as_deref().expect("plan failure outcome");
-    assert_eq!(failure_event.refusal, None);
+    assert_eq!(
+        failure_event.refusal,
+        Some(IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })
+    );
     assert!(failure_outcome.contains("outputInvalid"));
     assert!(failure_outcome.contains("guestSerialTailTooLarge"));
     let durable =
@@ -4998,21 +5011,26 @@ async fn nonzero_local_task_guest_exit_retains_stage_code_and_output_tails() {
 async fn assert_nonzero_guest_exit_records_evidence(kind: RunKind) {
     let stderr_input = format!("{GUEST_STDERR_OUTPUT}{CLI_STDERR_SESSION_LINES}");
     let stderr_expected = format!("{GUEST_STDERR_OUTPUT}{CLI_STDERR_REDACTED_LINES}");
-    let expected_failure = Some(RunFailure::AgentCliExited {
-        code: DOORBELL_FAILURE_EXIT_CODE,
-        diagnostic: Some(
-            shared_types::agent_runtime::CliExitDiagnostic::try_from(
-                CLI_STDERR_FAILURE_DIAGNOSTIC.to_owned(),
-            )
-            .expect("sanitized exit diagnostic"),
-        ),
-        stderr_tail: Some(
-            shared_types::agent_runtime::CliStderrTail::try_from(
-                stderr_expected.trim_end().to_owned(),
-            )
-            .expect("sanitized stderr tail"),
-        ),
-        relay_reason: None,
+    let has_inbox = kind != RunKind::LocalTask;
+    let expected_failure = Some(if has_inbox {
+        RunFailure::AgentCliExited {
+            code: DOORBELL_FAILURE_EXIT_CODE,
+            diagnostic: Some(
+                shared_types::agent_runtime::CliExitDiagnostic::try_from(
+                    CLI_STDERR_FAILURE_DIAGNOSTIC.to_owned(),
+                )
+                .expect("sanitized exit diagnostic"),
+            ),
+            stderr_tail: Some(
+                shared_types::agent_runtime::CliStderrTail::try_from(
+                    stderr_expected.trim_end().to_owned(),
+                )
+                .expect("sanitized stderr tail"),
+            ),
+            relay_reason: None,
+        }
+    } else {
+        RunFailure::RunnerExitCode { code: DOORBELL_FAILURE_EXIT_CODE }
     });
     let fixture = microvm_fixture().await;
     let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
@@ -5068,18 +5086,20 @@ async fn assert_nonzero_guest_exit_records_evidence(kind: RunKind) {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
         .await
         .expect("output ingestion deadline");
-    let blocked = wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
-    assert_eq!(blocked.failure, expected_failure);
-    let pending = fixture
-        .store
-        .get_agent_run_detail(running.run_id, None, None, PAGE_LIMIT)
-        .await
-        .expect("pending failure detail");
-    assert!(!pending.steps.is_empty());
-    let mut pending_kinds: Vec<_> =
-        pending.artifacts.iter().map(|artifact| artifact.kind.as_str()).collect();
-    pending_kinds.sort_unstable();
-    assert_eq!(pending_kinds, ["cli-stderr-tail-1", "guest-serial-tail-1"]);
+    if has_inbox {
+        let blocked = wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
+        assert_eq!(blocked.failure, expected_failure);
+        let pending = fixture
+            .store
+            .get_agent_run_detail(running.run_id, None, None, PAGE_LIMIT)
+            .await
+            .expect("pending failure detail");
+        assert!(!pending.steps.is_empty());
+        let mut pending_kinds: Vec<_> =
+            pending.artifacts.iter().map(|artifact| artifact.kind.as_str()).collect();
+        pending_kinds.sort_unstable();
+        assert_eq!(pending_kinds, ["cli-stderr-tail-1", "guest-serial-tail-1"]);
+    }
     gate.release.notify_one();
     stop_gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
@@ -5105,16 +5125,27 @@ async fn assert_nonzero_guest_exit_records_evidence(kind: RunKind) {
     let failure_steps: Vec<_> = detail
         .steps
         .iter()
-        .filter(|step| step.kind == shared_types::agent_runtime::RunStepKind::Reconcile)
+        .filter(|step| {
+            matches!(
+                step.kind,
+                shared_types::agent_runtime::RunStepKind::Reconcile
+                    | shared_types::agent_runtime::RunStepKind::GuestExit
+            )
+        })
         .collect();
-    assert_eq!(failure_steps.len(), 2);
-    assert_eq!(failure_steps[0].run_state, RunState::RecoveryBlocked);
-    assert_eq!(failure_steps[1].run_state, RunState::Failed);
-    assert!(failure_steps[0].sequence < failure_steps[1].sequence);
+    let failed_step = failure_steps.last().expect("failed step");
+    assert_eq!(failed_step.run_state, RunState::Failed);
+    if has_inbox {
+        assert_eq!(failure_steps.len(), 2);
+        assert_eq!(failure_steps[0].run_state, RunState::RecoveryBlocked);
+        assert!(failure_steps[0].sequence < failed_step.sequence);
+    } else {
+        assert_eq!(failure_steps.len(), 1);
+    }
     for step in &failure_steps {
         assert_eq!(step.failure.as_ref(), failed.failure.as_ref());
     }
-    assert_eq!(stdout[0].step_sequence, Some(failure_steps[1].sequence));
+    assert_eq!(stdout[0].step_sequence, Some(failed_step.sequence));
     for artifact in stderr.iter().chain(serial.iter()) {
         assert_eq!(artifact.step_sequence, Some(failure_steps[0].sequence));
     }
@@ -5216,12 +5247,7 @@ async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
     assert_eq!(failed.state, RunState::Failed);
     assert_eq!(
         failed.failure,
-        Some(RunFailure::AgentCliExited {
-            code: DOORBELL_FAILURE_EXIT_CODE,
-            diagnostic: None,
-            stderr_tail: None,
-            relay_reason: None
-        })
+        Some(RunFailure::RunnerExitCode { code: DOORBELL_FAILURE_EXIT_CODE })
     );
     let failures: Vec<_> = execution
         .events
@@ -5232,8 +5258,7 @@ async fn failed_plan_guest_exit_surfaces_run_and_exit_code_in_flow() {
     assert_eq!(failures.len(), 1);
     let reason = failures[0].outcome.as_deref().expect("plan failure reason");
     assert!(reason.contains(&failed.run_id.to_hex()));
-    assert!(reason.contains("agentCliExited"));
-    assert!(reason.contains(&format!("\"code\":{DOORBELL_FAILURE_EXIT_CODE}")));
+    assert!(reason.contains(&format!("runnerExitCode: {DOORBELL_FAILURE_EXIT_CODE}")));
     assert!(reason.contains("failedStep=guestExit"));
     assert_eq!(
         failures[0].refusal,
@@ -16248,10 +16273,11 @@ async fn idle_author_without_result_fails_implement_and_routes_to_repair() {
             1
         );
     }
-    assert!(
-        failures.iter().all(|event| event.refusal
-            == Some(shared_types::ipc_refusal::IpcRefusal::FlowAgentRunFailed))
-    );
+    assert!(failures.iter().all(|event| event.refusal
+        == Some(IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::RunFailed,
+            micro_vm_refusal: None,
+        })));
     let repairs =
         flow.execution.events.iter().filter(|event| event.node_id == IDLE_REPAIR_NODE).count();
     assert!(repairs >= authors.len());

@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::pressable;
+use crate::atoms::{ClickHandler, pressable};
 use crate::copy;
 use crate::element_ids::{FOOTER_SHORTCUTS_ID, FOOTER_SHORTCUTS_SELECTOR, STATUS_BAR_SELECTOR};
 use crate::model::{FooterBranch, FooterHead};
@@ -20,7 +20,7 @@ pub struct FooterWidgets {
     pub jobs: Option<Div>,
     pub profile_writer: Option<Stateful<Div>>,
     pub shortcuts_label: SharedString,
-    pub open_shortcuts: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    pub open_shortcuts: ClickHandler,
 }
 
 pub fn repository_label(current: Option<&Path>) -> SharedString {

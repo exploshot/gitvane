@@ -1,12 +1,13 @@
 use gpui::{ClickEvent, Context, Div};
 use workspace_runtime::dashboard_filter::RecentScope;
 
-use crate::organisms::{CardActionHandler, attention_panel};
+use crate::atoms::ClickHandler;
+use crate::organisms::attention_panel;
 use crate::views::DashboardView;
 
 impl DashboardView {
     pub(super) fn render_attention(&self, cx: &Context<Self>) -> Div {
-        let on_status: CardActionHandler = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+        let on_status: ClickHandler = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.show_scope(RecentScope::StatusIssues, cx);
         }));
         attention_panel(

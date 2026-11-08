@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 use workspace_runtime::dashboard::AttentionKind;
 
+use crate::atoms::ClickHandler;
 use crate::atoms::{IconName, muted_text, panel, text_action};
 use crate::copy;
 use crate::element_ids::{
@@ -9,7 +10,6 @@ use crate::element_ids::{
 };
 use crate::model::{AttentionGroupView, AttentionState, AttentionView};
 use crate::molecules::{attention_row, panel_header};
-use crate::organisms::CardActionHandler;
 use crate::theme;
 
 fn glyph_of(kind: AttentionKind) -> IconName {
@@ -21,10 +21,7 @@ fn glyph_of(kind: AttentionKind) -> IconName {
     }
 }
 
-fn section(
-    group: &AttentionGroupView,
-    on_item: &impl Fn(&AttentionView) -> CardActionHandler,
-) -> Div {
+fn section(group: &AttentionGroupView, on_item: &impl Fn(&AttentionView) -> ClickHandler) -> Div {
     let urgent = group.kind == AttentionKind::Conflicts;
     div()
         .flex()
@@ -43,7 +40,7 @@ fn section(
         }))
 }
 
-fn footer(incomplete: usize, on_status: CardActionHandler) -> Div {
+fn footer(incomplete: usize, on_status: ClickHandler) -> Div {
     div()
         .flex()
         .items_center()
@@ -62,8 +59,8 @@ pub fn attention_panel(
     groups: &[AttentionGroupView],
     incomplete: usize,
     checking: bool,
-    on_status: CardActionHandler,
-    on_item: impl Fn(&AttentionView) -> CardActionHandler,
+    on_status: ClickHandler,
+    on_item: impl Fn(&AttentionView) -> ClickHandler,
 ) -> Div {
     let body = match state {
         AttentionState::Empty => div().child(muted_text(copy::ATTENTION_EMPTY)),

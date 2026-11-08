@@ -1,17 +1,17 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Window, div, rgb};
+use gpui::{Div, div, rgb};
 use workspace_runtime::dashboard_view::ViewFilter;
 
+use crate::atoms::ClickHandler;
 use crate::element_ids::SUMMARY_TABS_SELECTOR;
 use crate::model::SummaryTabView;
 use crate::molecules::summary_tab;
 use crate::theme;
 
-pub type SummaryTabHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 pub fn summary_tabs(
     tabs: &[SummaryTabView],
-    on_select: impl Fn(ViewFilter) -> SummaryTabHandler,
+    on_select: impl Fn(ViewFilter) -> ClickHandler,
 ) -> Div {
     div()
         .debug_selector(|| SUMMARY_TABS_SELECTOR.to_owned())

@@ -10,7 +10,8 @@ use tokio::sync::mpsc::unbounded_channel;
 use crate::copy;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable};
-use crate::organisms::{CardActionHandler, PullRequestCardHandlers, pull_request_card};
+use crate::atoms::ClickHandler;
+use crate::organisms::{PullRequestCardHandlers, pull_request_card};
 use crate::pull_requests::{PullRequestRuntime, now_seconds};
 
 pub struct PullRequestPanel {
@@ -226,10 +227,10 @@ impl PullRequestPanel {
 
 impl Render for PullRequestPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let on_filter = |filter: DashboardPullRequestFilter| -> CardActionHandler {
+        let on_filter = |filter: DashboardPullRequestFilter| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_filter(filter, cx)))
         };
-        let on_row = |row: &PullRequestRowView| -> CardActionHandler {
+        let on_row = |row: &PullRequestRowView| -> ClickHandler {
             let row = row.clone();
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_row(&row, cx)))
         };

@@ -3,6 +3,8 @@ use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window};
 
 use crate::theme;
 
+pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 pub fn pressable(
     element: Div,
     id: impl Into<ElementId>,

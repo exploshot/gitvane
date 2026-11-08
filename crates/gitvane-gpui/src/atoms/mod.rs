@@ -16,7 +16,7 @@ pub use button::{action_button, text_action};
 pub use icon::{IconAssets, IconName, icon};
 pub use label::{heading, muted_text, section_title};
 pub use panel::panel;
-pub use pressable::pressable;
+pub use pressable::{ClickHandler, pressable};
 pub use progress_bar::{progress_bar, progress_bar_indeterminate};
 pub use rail_item::rail_item;
 pub use search_field::{edited_query, search_field};

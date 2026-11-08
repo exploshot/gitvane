@@ -13,18 +13,18 @@ use crate::model::{
     filter_label,
 };
 use crate::molecules::pull_request_row;
-use crate::organisms::CardActionHandler;
+use crate::atoms::ClickHandler;
 use crate::theme;
 
 pub struct PullRequestCardHandlers<'a> {
-    pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> CardActionHandler,
-    pub on_sync: CardActionHandler,
-    pub on_row: &'a dyn Fn(&PullRequestRowView) -> CardActionHandler,
+    pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+    pub on_sync: ClickHandler,
+    pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
 }
 
 fn group(
     group: &PullRequestGroupView,
-    on_row: &dyn Fn(&PullRequestRowView) -> CardActionHandler,
+    on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> Div {
     div()
         .flex()
@@ -47,7 +47,7 @@ fn group(
 
 fn filter_tabs(
     active: DashboardPullRequestFilter,
-    on_filter: &dyn Fn(DashboardPullRequestFilter) -> CardActionHandler,
+    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
 ) -> Div {
     div().flex().gap_2().children(DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
         let selector = pull_request_filter_selector(filter);

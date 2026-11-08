@@ -2,13 +2,13 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, rgb};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
+use crate::atoms::ClickHandler;
 use crate::atoms::{action_button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     CONSENT_APPROVE_ID, CONSENT_APPROVE_SELECTOR, CONSENT_DECLINE_ID, CONSENT_DECLINE_SELECTOR,
     CONSENT_DIALOG_SELECTOR,
 };
-use crate::organisms::CardActionHandler;
 use crate::theme;
 
 fn detail(label: &str, value: String) -> Div {
@@ -53,8 +53,8 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
 pub fn consent_dialog(
     request: Option<&RemoteDeploymentConsentRequest>,
     deciding: bool,
-    on_approve: CardActionHandler,
-    on_decline: CardActionHandler,
+    on_approve: ClickHandler,
+    on_decline: ClickHandler,
 ) -> Div {
     let body = match request {
         Some(request) => request_details(request),

@@ -1,10 +1,10 @@
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, MouseButton, MouseDownEvent, SharedString, Window, deferred, div, px, rgb,
+    App, Div, MouseButton, MouseDownEvent, SharedString, Window, deferred, div, px, rgb,
 };
 use workspace_runtime::dashboard_actions::RecentAction;
 
-use crate::atoms::{BadgeTone, IconName, action_button, badge, icon, muted_text, status_dot};
+use crate::atoms::{BadgeTone, ClickHandler, IconName, action_button, badge, icon, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::{
     repository_action_id, repository_action_selector, repository_card_selector,
@@ -15,13 +15,12 @@ use crate::model::{RowBody, RowView, StatusTone};
 use crate::molecules::row_cells;
 use crate::theme;
 
-pub type CardActionHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 pub struct RepositoryRowHandlers {
-    pub primary: CardActionHandler,
+    pub primary: ClickHandler,
     pub remove: MouseDownHandler,
-    pub toggle_menu: CardActionHandler,
+    pub toggle_menu: ClickHandler,
     pub dismiss_menu: MouseDownHandler,
 }
 
@@ -80,7 +79,7 @@ fn primary_button(
     path: &str,
     action: RecentAction,
     reopening: bool,
-    handler: CardActionHandler,
+    handler: ClickHandler,
 ) -> Div {
     let selector = repository_action_selector(path, action);
     let enabled = !(reopening && action == RecentAction::ReopenRemote);
@@ -127,7 +126,7 @@ fn overflow_menu(
     row: &RowView,
     menu_open: bool,
     remove: MouseDownHandler,
-    toggle_menu: CardActionHandler,
+    toggle_menu: ClickHandler,
     dismiss_menu: MouseDownHandler,
 ) -> Div {
     let trigger_selector = repository_menu_selector(&row.path);

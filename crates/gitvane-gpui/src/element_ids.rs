@@ -19,6 +19,7 @@ pub const SCOPE_CLEAR_SELECTOR: &str = "scope-clear";
 pub const ATTENTION_FOOTER_ID: &str = "attention-footer";
 pub const ATTENTION_FOOTER_SELECTOR: &str = "attention-footer";
 pub const RECENTS_EMPTY_SELECTOR: &str = "recents-empty";
+pub const RECENTS_HEADER_SELECTOR: &str = "recents-header";
 pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
 pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
 pub const FOOTER_MESSAGES_ID: &str = "footer-messages";
@@ -41,6 +42,8 @@ pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
 pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
 
+const COLUMN_LABEL_PREFIX: &str = "column-label-";
+const ROW_CELL_PREFIX: &str = "row-cell-";
 const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
 const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
 const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
@@ -60,6 +63,14 @@ const MESSAGE_COPY_PREFIX: &str = "message-copy-";
 const MESSAGE_TIME_PREFIX: &str = "message-time-";
 const MESSAGE_COUNT_PREFIX: &str = "message-count-";
 const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
+
+pub fn column_label_selector(label: &str) -> String {
+    format!("{COLUMN_LABEL_PREFIX}{label}")
+}
+
+pub fn row_cell_selector(path: &str, label: &str) -> String {
+    format!("{ROW_CELL_PREFIX}{label}-{path}")
+}
 
 pub fn repository_card_selector(path: &str) -> String {
     format!("{REPOSITORY_CARD_PREFIX}{path}")

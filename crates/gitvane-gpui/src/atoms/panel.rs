@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, div, rgb};
+use gpui::{Div, div, px, rgb};
 
 use crate::theme;
 
@@ -9,7 +9,7 @@ pub fn panel() -> Div {
         .flex_col()
         .min_w_0()
         .rounded_md()
-        .border_1()
+        .border(px(theme::PANEL_BORDER_PX))
         .border_color(rgb(theme::PANEL_BORDER))
         .bg(rgb(theme::PANEL_BACKGROUND))
 }

@@ -12,7 +12,7 @@ use crate::element_ids::{
     unavailable_state_selector,
 };
 use crate::model::{RowBody, RowView, StatusTone};
-use crate::molecules::row_cells;
+use crate::molecules::{fixed_column, main_columns, name_column, row_cells};
 use crate::theme;
 
 pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -33,26 +33,24 @@ fn status_color(tone: StatusTone) -> u32 {
     }
 }
 
-fn unavailable_cells(message: &'static str, path: &str) -> Div {
+fn unavailable_cell(message: &'static str, path: &str) -> Div {
     let selector = unavailable_state_selector(path);
-    div()
-        .debug_selector(move || selector)
-        .w(px(theme::COLUMN_WIDTH_PX * 3.0 + theme::CELL_GAP_PX * 2.0))
-        .flex_none()
+    fixed_column(theme::DATA_SPAN_WIDTH_PX)
         .truncate()
         .text_sm()
+        .debug_selector(move || selector)
         .text_color(rgb(theme::DANGER))
         .child(message)
 }
 
-fn cells_of(body: &RowBody, path: &str) -> Div {
+fn data_cells(body: &RowBody, path: &str) -> Div {
     match body {
-        RowBody::Loading => row_cells(copy::UNKNOWN, copy::UNKNOWN, copy::UNKNOWN),
+        RowBody::Loading => row_cells(path, [copy::UNKNOWN; 3]),
         RowBody::Ready(summary) | RowBody::Stale(summary) => {
-            row_cells(&summary.head, &summary.changes(), &summary.sync)
+            row_cells(path, [summary.head.clone(), summary.changes(), summary.sync.clone()])
         }
-        RowBody::Unavailable(message) => unavailable_cells(message, path),
-        RowBody::RemoteClosed => unavailable_cells(copy::REMOTE_CLOSED, path),
+        RowBody::Unavailable(message) => unavailable_cell(message, path),
+        RowBody::RemoteClosed => unavailable_cell(copy::REMOTE_CLOSED, path),
     }
 }
 
@@ -166,36 +164,43 @@ pub fn repository_row(
     let selector = repository_card_selector(&row.path);
     let RepositoryRowHandlers { primary, remove, toggle_menu, dismiss_menu } = handlers;
     let primary = primary_button(&row.path, row.actions.primary, reopening, primary);
-    let action_cell = div()
-        .w(px(theme::ACTION_WIDTH_PX))
-        .flex_none()
+    let action_cell = fixed_column(theme::ACTION_WIDTH_PX)
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_end()
         .gap_2()
+        .child(muted_text(SharedString::from(checked_line(&row.body))))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(muted_text(SharedString::from(checked_line(&row.body)))),
-        )
-        .child(primary)
-        .child(overflow_menu(row, menu_open, remove, toggle_menu, dismiss_menu));
+            div().flex().flex_none().items_center().gap_2().child(primary).child(overflow_menu(
+                row,
+                menu_open,
+                remove,
+                toggle_menu,
+                dismiss_menu,
+            )),
+        );
     div()
         .debug_selector(move || selector)
         .flex()
         .items_center()
-        .gap_3()
+        .gap(px(theme::CELL_GAP_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
         .py(px(theme::ROW_PADDING_Y_PX))
         .border_t_1()
         .border_color(rgb(theme::PANEL_BORDER))
         .child(icon(IconName::Folder, theme::TEXT_SECONDARY))
         .child(status_dot(status_color(row.status)))
-        .child(div().flex().flex_col().flex_1().min_w_0().child(title_line(row)).child(
-            div().truncate().child(muted_text(SharedString::from(row.display_path.clone()))),
-        ))
-        .child(cells_of(&row.body, &row.path))
+        .child(
+            main_columns()
+                .child(
+                    name_column().flex().flex_col().child(title_line(row)).child(
+                        div()
+                            .truncate()
+                            .child(muted_text(SharedString::from(row.display_path.clone()))),
+                    ),
+                )
+                .child(data_cells(&row.body, &row.path)),
+        )
         .child(action_cell)
 }

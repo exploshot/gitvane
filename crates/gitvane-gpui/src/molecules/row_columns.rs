@@ -2,47 +2,74 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::copy;
+use crate::element_ids::{RECENTS_HEADER_SELECTOR, column_label_selector, row_cell_selector};
 use crate::theme;
 
-fn cell(text: impl Into<SharedString>) -> Div {
-    div().w(px(theme::COLUMN_WIDTH_PX)).flex_none().truncate().text_sm().child(text.into())
+const DATA_COLUMNS: [(&str, f32); 3] = [
+    (copy::COLUMN_BRANCH, theme::BRANCH_WIDTH_PX),
+    (copy::COLUMN_CHANGES, theme::STATUS_CELL_WIDTH_PX),
+    (copy::COLUMN_SYNC, theme::STATUS_CELL_WIDTH_PX),
+];
+
+pub fn fixed_column(width: f32) -> Div {
+    div().w(px(width)).max_w_full().flex_none()
 }
 
-pub fn row_cells(head: &str, changes: &str, sync: &str) -> Div {
-    div()
+pub fn name_column() -> Div {
+    div().flex_1().min_w(px(theme::NAME_MIN_WIDTH_PX))
+}
+
+pub fn main_columns() -> Div {
+    name_column().flex().flex_wrap().gap(px(theme::CELL_GAP_PX))
+}
+
+fn data_cells(selector: impl Fn(&str) -> String, values: [SharedString; 3]) -> Div {
+    let cells = DATA_COLUMNS.into_iter().zip(values).map(|((label, width), text)| {
+        let selector = selector(label);
+        fixed_column(width).truncate().debug_selector(move || selector).child(text)
+    });
+    fixed_column(theme::DATA_SPAN_WIDTH_PX)
         .flex()
-        .gap_3()
-        .child(cell(head.to_owned()))
-        .child(cell(changes.to_owned()))
-        .child(cell(sync.to_owned()))
+        .flex_wrap()
+        .gap(px(theme::CELL_GAP_PX))
+        .children(cells)
+}
+
+pub fn row_cells(path: &str, values: [impl Into<SharedString>; 3]) -> Div {
+    data_cells(|label| row_cell_selector(path, label), values.map(Into::into)).text_sm()
 }
 
 pub fn column_labels() -> Div {
+    let action_selector = column_label_selector(copy::COLUMN_ACTION);
+    let name_selector = column_label_selector(copy::COLUMN_REPOSITORY);
     div()
+        .debug_selector(|| RECENTS_HEADER_SELECTOR.to_owned())
         .flex()
-        .items_center()
-        .gap_3()
+        .gap(px(theme::CELL_GAP_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_1()
         .border_t_1()
         .border_color(rgb(theme::PANEL_BORDER))
         .text_xs()
         .text_color(rgb(theme::TEXT_MUTED))
-        .child(div().flex_1().min_w_0().child(copy::COLUMN_REPOSITORY))
+        .child(fixed_column(theme::ROW_LEADING_WIDTH_PX))
         .child(
-            div()
-                .flex()
-                .gap_3()
-                .child(cell(copy::COLUMN_BRANCH))
-                .child(cell(copy::COLUMN_CHANGES))
-                .child(cell(copy::COLUMN_SYNC)),
+            main_columns()
+                .child(
+                    name_column()
+                        .debug_selector(move || name_selector)
+                        .child(copy::COLUMN_REPOSITORY),
+                )
+                .child(data_cells(
+                    column_label_selector,
+                    DATA_COLUMNS.map(|(label, _)| label.into()),
+                )),
         )
         .child(
-            div()
-                .w(px(theme::ACTION_WIDTH_PX))
-                .flex_none()
+            fixed_column(theme::ACTION_WIDTH_PX)
                 .flex()
                 .justify_end()
+                .debug_selector(move || action_selector)
                 .child(copy::COLUMN_ACTION),
         )
 }

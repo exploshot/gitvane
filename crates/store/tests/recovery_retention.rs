@@ -182,9 +182,9 @@ impl StorageBackend for FailingBackend {
         self.inner.set_len(len)
     }
 
-    fn sync_data(&self, eventual: bool) -> io::Result<()> {
+    fn sync_data(&self) -> io::Result<()> {
         self.check_write()?;
-        self.inner.sync_data(eventual)
+        self.inner.sync_data()
     }
 
     fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {

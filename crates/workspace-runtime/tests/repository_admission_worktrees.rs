@@ -10,6 +10,11 @@ use workspace_runtime::repository_scope::{
 const EXPECTED_WORKTREES: usize = 2;
 const EXPECTED_GRANTS: usize = 2;
 const GRANT_RACE_ATTEMPTS: usize = 256;
+const SIBLING_ORDER_ATTEMPTS: usize = 32;
+const EXPECTED_SIBLING_GRANTS: usize = 2;
+const LINKED_NAME: &str = "linked";
+const FRESH_NAME: &str = "fresh";
+const CORRUPT_HEAD: &str = "corrupt";
 
 #[test]
 fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
@@ -340,8 +345,15 @@ fn a_stale_saved_checkout_has_a_specific_error_and_cannot_be_admitted() {
     ));
 }
 
+fn corrupt_registration_head(main: &Path, name: &str) -> (std::path::PathBuf, String) {
+    let head = main.join(".git").join("worktrees").join(name).join("HEAD");
+    let original = std::fs::read_to_string(&head).expect("registration HEAD");
+    std::fs::write(&head, CORRUPT_HEAD).expect("corrupt registration HEAD");
+    (head, original)
+}
+
 #[test]
-fn transient_git_failure_on_a_granted_linked_worktree_is_unavailable_not_ungranted() {
+fn transient_git_failure_on_a_granted_linked_worktree_is_typed_unavailable() {
     let (_root, main, linked) = fixture();
     let scope = RepositoryScope::default();
     grant(&scope, &main);
@@ -349,14 +361,7 @@ fn transient_git_failure_on_a_granted_linked_worktree_is_unavailable_not_ungrant
         .expect("common directory");
     scope.grant_linked_worktree(&common, &linked).expect("linked grant");
     scope.admit(&linked).expect("admitted before the transient failure");
-    let registrations = main.join(".git").join("worktrees");
-    let registration = std::fs::read_dir(&registrations)
-        .expect("worktree registrations")
-        .next()
-        .expect("one registration")
-        .expect("registration entry")
-        .path();
-    std::fs::write(registration.join("HEAD"), "corrupt").expect("corrupt linked HEAD");
+    corrupt_registration_head(&main, LINKED_NAME);
 
     let failure = scope.admit(&linked).expect_err("linked HEAD is unreadable");
 
@@ -364,10 +369,47 @@ fn transient_git_failure_on_a_granted_linked_worktree_is_unavailable_not_ungrant
         shared_errors::is_repository_unavailable_code(failure.code()),
         "transient failure must be typed unavailable, got {failure:?}"
     );
+}
+
+#[test]
+fn reopening_a_linked_worktree_after_a_transient_unavailable_state_is_admitted() {
+    let (_root, main, linked) = fixture();
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        .expect("common directory");
+    scope.grant_linked_worktree(&common, &linked).expect("linked grant");
+    let (head, original) = corrupt_registration_head(&main, LINKED_NAME);
+    let failure = scope.admit(&linked).expect_err("linked HEAD is unreadable");
+    assert!(shared_errors::is_repository_unavailable_code(failure.code()));
+    std::fs::write(&head, original).expect("restore registration HEAD");
+
+    let reopened = scope.admit(&linked);
+
     assert!(
-        scope
-            .lookup(&repository_identity_from_directory(&linked).expect("identity"))
-            .expect("lookup")
-            .is_some()
+        reopened.is_ok(),
+        "reopen after recovery must not be RepositoryNotInSession, got {:?}",
+        reopened.err()
     );
+}
+
+#[test]
+fn opening_a_registered_worktree_ignores_an_unavailable_granted_sibling() {
+    for _ in 0..SIBLING_ORDER_ATTEMPTS {
+        let (root, main, linked) = fixture();
+        let repository = git2::Repository::open(&main).expect("main repository");
+        let fresh = root.path().join(FRESH_NAME);
+        repository.worktree(FRESH_NAME, &fresh, None).expect("fresh linked checkout");
+        let scope = RepositoryScope::default();
+        grant(&scope, &main);
+        let common = git_engine::repository_identity(main.to_str().expect("main path"))
+            .expect("common directory");
+        scope.grant_linked_worktree(&common, &linked).expect("sibling grant");
+        corrupt_registration_head(&main, LINKED_NAME);
+        assert_eq!(scope.list().expect("grants").len(), EXPECTED_SIBLING_GRANTS);
+
+        let admitted = scope.admit(&fresh);
+
+        assert!(admitted.is_ok(), "fresh sibling must be admitted, got {:?}", admitted.err());
+    }
 }

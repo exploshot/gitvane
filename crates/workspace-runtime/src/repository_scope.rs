@@ -906,6 +906,9 @@ impl RepositoryScope {
                 match registered_worktree(&source_common, &entry.canonical) {
                     Ok(()) => {}
                     Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                    Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                        continue;
+                    }
                     Err(error) => return Err(error),
                 }
             }

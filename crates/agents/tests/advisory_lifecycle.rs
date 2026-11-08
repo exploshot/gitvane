@@ -284,12 +284,12 @@ struct FirstAdvisoryClock {
 }
 
 impl LeaseClock for FirstAdvisoryClock {
-    fn now(&self) -> Duration {
+    fn now(&self) -> agents::LeaseResult<Duration> {
         if self.calls.fetch_add(1, Ordering::SeqCst) + 1 == FIRST_ADVISORY_CLOCK_CALL {
             self.entered.send(()).unwrap();
             self.release.lock().unwrap().recv().unwrap();
         }
-        Duration::ZERO
+        Ok(Duration::ZERO)
     }
 }
 

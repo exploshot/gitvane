@@ -54,13 +54,13 @@ struct PublicationSwapClock {
 }
 
 impl LeaseClock for PublicationSwapClock {
-    fn now(&self) -> Duration {
+    fn now(&self) -> agents::LeaseResult<Duration> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         if call == PUBLICATION_SWAP_CLOCK_CALL || call == PUBLICATION_OBSERVATION_CLOCK_CALL {
             self.entered.send(call).unwrap();
             self.release.lock().unwrap().recv().unwrap();
         }
-        Duration::ZERO
+        Ok(Duration::ZERO)
     }
 }
 

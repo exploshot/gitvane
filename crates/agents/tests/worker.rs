@@ -30,8 +30,8 @@ fn cancellation_refusal_is_shared_with_worker_consumers() {
 #[derive(Default)]
 struct Clock(AtomicU64);
 impl LeaseClock for Clock {
-    fn now(&self) -> Duration {
-        Duration::from_secs(self.0.load(Ordering::Acquire))
+    fn now(&self) -> agents::LeaseResult<Duration> {
+        Ok(Duration::from_secs(self.0.load(Ordering::Acquire)))
     }
 }
 struct Authority {

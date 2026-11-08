@@ -412,8 +412,8 @@ struct Fixture {
 
 struct AdjustableClock(AtomicU64);
 impl LeaseClock for AdjustableClock {
-    fn now(&self) -> Duration {
-        Duration::from_secs(self.0.load(Ordering::Acquire))
+    fn now(&self) -> agents::LeaseResult<Duration> {
+        Ok(Duration::from_secs(self.0.load(Ordering::Acquire)))
     }
 }
 

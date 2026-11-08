@@ -47,6 +47,8 @@ mod history_size_cache;
 mod issue_tracker;
 #[path = "../job_sequence_ledger.rs"]
 mod job_sequence_ledger;
+#[path = "../lease_ledger.rs"]
+mod lease_ledger;
 #[path = "../mcp_approvals.rs"]
 mod mcp_approvals;
 #[path = "../migration_seam.rs"]

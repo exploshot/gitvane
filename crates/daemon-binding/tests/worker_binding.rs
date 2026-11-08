@@ -237,11 +237,11 @@ struct ExpireBeforeAdmissionClock {
 }
 
 impl LeaseClock for ExpireBeforeAdmissionClock {
-    fn now(&self) -> Duration {
+    fn now(&self) -> agents::LeaseResult<Duration> {
         if std::thread::current().name() == Some(SUPERVISOR_NAME) {
             self.expired.store(true, Ordering::Release);
         }
-        if self.expired.load(Ordering::Acquire) { TTL } else { Duration::ZERO }
+        Ok(if self.expired.load(Ordering::Acquire) { TTL } else { Duration::ZERO })
     }
 }
 

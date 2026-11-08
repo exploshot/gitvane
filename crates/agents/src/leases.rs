@@ -1,7 +1,10 @@
 use crate::lease_validation::{validate_absolute_path, validate_label};
+use crate::process::process_start_time;
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use rustix::io::Errno;
+use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
+use shared_errors::Error;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::{File, Metadata};
@@ -9,31 +12,35 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{
     Arc, Mutex, Weak,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use store::lease_ledger::{
+    LEDGER_ID_BYTES, LeaseLedger, LeaseLedgerStore, LedgerHold, LedgerLease, LedgerLeaseState,
+    LedgerProcess,
+};
 
-const ID_BYTES: usize = 16;
+const ID_BYTES: usize = LEDGER_ID_BYTES;
 const MAX_LEASE_DURATION: Duration = Duration::from_secs(3600);
+const MAX_LEDGER_ATTEMPTS: usize = 64;
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
 pub use shared_errors::{LeaseError, LeaseResult};
 
 pub trait LeaseClock: Send + Sync {
-    fn now(&self) -> Duration;
+    fn now(&self) -> LeaseResult<Duration>;
 }
-pub struct SystemLeaseClock {
-    started: Instant,
-}
-impl Default for SystemLeaseClock {
-    fn default() -> Self {
-        Self { started: Instant::now() }
-    }
-}
+#[derive(Default)]
+pub struct SystemLeaseClock;
 impl LeaseClock for SystemLeaseClock {
-    fn now(&self) -> Duration {
-        self.started.elapsed()
+    fn now(&self) -> LeaseResult<Duration> {
+        let time = clock_gettime(ClockId::Monotonic);
+        let seconds = u64::try_from(time.tv_sec).map_err(|_| LeaseError::InvalidClock)?;
+        let nanos = u64::try_from(time.tv_nsec).map_err(|_| LeaseError::InvalidClock)?;
+        Duration::from_secs(seconds)
+            .checked_add(Duration::from_nanos(nanos))
+            .ok_or(LeaseError::InvalidClock)
     }
 }
 
@@ -119,6 +126,11 @@ pub struct OwnerSession {
 impl Drop for OwnerSession {
     fn drop(&mut self) {
         self.owner.alive.store(false, Ordering::Release);
+        if let Some(core) = self.core.upgrade()
+            && let Err(error) = core.close_owner(&self.owner)
+        {
+            eprintln!("gitvane-agent-lease owner close: {error}");
+        }
     }
 }
 pub struct WorktreeHandle {
@@ -127,6 +139,7 @@ pub struct WorktreeHandle {
     common: PathBuf,
     directory: Arc<File>,
     authority: Arc<dyn WorktreeAuthority>,
+    ledger: Arc<LeaseLedgerStore>,
 }
 impl WorktreeHandle {
     pub fn canonical_path(&self) -> &Path {
@@ -145,29 +158,111 @@ impl WorktreeHandle {
     }
 }
 
-struct Entry {
-    id: LeaseId,
-    owner: Arc<Owner>,
-    task: String,
-    fence: u64,
-    deadline: Duration,
-    status: LeaseStatus,
-    common: PathBuf,
-    directory: Arc<File>,
-    _cleanup_lock: File,
-    authority: Arc<dyn WorktreeAuthority>,
-}
-struct State {
-    repository_mutations: HashMap<PathBuf, usize>,
-    entries: HashMap<PathBuf, Entry>,
-    next_fence: u64,
-    last_time: Duration,
-}
+type CachedLedger = (PathBuf, Arc<LeaseLedgerStore>);
+
 struct Core {
-    state: Mutex<State>,
     capacity: usize,
     clock: Arc<dyn LeaseClock>,
+    last: AtomicU64,
+    process: LedgerProcess,
+    ledgers: Mutex<HashMap<PathBuf, Arc<LeaseLedgerStore>>>,
+    admitted: Mutex<usize>,
+    retained: Mutex<Vec<File>>,
 }
+impl Core {
+    fn now(&self) -> LeaseResult<u64> {
+        let now = nanos(self.clock.now()?)?;
+        if self.last.fetch_max(now, Ordering::AcqRel) > now {
+            return Err(LeaseError::InvalidClock);
+        }
+        Ok(now)
+    }
+    fn ledger(&self, common: &Path) -> LeaseResult<Arc<LeaseLedgerStore>> {
+        let mut ledgers = self.ledgers.lock().map_err(|_| LeaseError::StateUnavailable)?;
+        if let Some(ledger) = ledgers.get(common) {
+            return Ok(Arc::clone(ledger));
+        }
+        let ledger = LeaseLedgerStore::open(common).map_err(unavailable)?;
+        ledgers.insert(common.to_path_buf(), Arc::clone(&ledger));
+        Ok(ledger)
+    }
+    fn cached_ledgers(&self) -> LeaseResult<Vec<CachedLedger>> {
+        let ledgers = self.ledgers.lock().map_err(|_| LeaseError::StateUnavailable)?;
+        Ok(ledgers.iter().map(|(common, ledger)| (common.clone(), Arc::clone(ledger))).collect())
+    }
+    fn holder_live(&self, holder: &LedgerProcess) -> LeaseResult<bool> {
+        if *holder == self.process {
+            return Ok(true);
+        }
+        let start = process_start_time(holder.pid).map_err(|_| LeaseError::StateUnavailable)?;
+        Ok(start == Some(holder.start_time))
+    }
+    fn retain_live<T>(
+        &self,
+        records: &mut Vec<T>,
+        holder: impl Fn(&T) -> &LedgerProcess,
+    ) -> LeaseResult<()> {
+        let mut live = Vec::with_capacity(records.len());
+        for record in records.drain(..) {
+            if self.holder_live(holder(&record))? {
+                live.push(record);
+            }
+        }
+        *records = live;
+        Ok(())
+    }
+    fn transact<T>(
+        &self,
+        store: &LeaseLedgerStore,
+        mut change: impl FnMut(&mut LeaseLedger) -> LeaseResult<T>,
+    ) -> LeaseResult<T> {
+        for _ in 0..MAX_LEDGER_ATTEMPTS {
+            let record = store.read().map_err(unavailable)?;
+            let mut ledger = record.value.clone();
+            self.retain_live(&mut ledger.leases, |lease| &lease.holder)?;
+            self.retain_live(&mut ledger.holds, |hold| &hold.holder)?;
+            let result = change(&mut ledger)?;
+            if ledger == record.value {
+                return Ok(result);
+            }
+            match store.write(record.version, &ledger) {
+                Ok(_) => return Ok(result),
+                Err(Error::StoreWriteConflict { .. }) => {}
+                Err(error) => return Err(unavailable(error)),
+            }
+        }
+        Err(LeaseError::StateUnavailable)
+    }
+    fn status(&self, lease: &LedgerLease, now: u64) -> LeaseResult<LeaseStatus> {
+        Ok(match lease.state {
+            LedgerLeaseState::Active if !self.holder_live(&lease.holder)? => {
+                LeaseStatus::OwnerClosed
+            }
+            LedgerLeaseState::Active if now >= lease.deadline_nanos => LeaseStatus::Expired,
+            LedgerLeaseState::Active => LeaseStatus::Active,
+            LedgerLeaseState::Broken => LeaseStatus::Broken,
+            LedgerLeaseState::OwnerClosed => LeaseStatus::OwnerClosed,
+            LedgerLeaseState::Draining => LeaseStatus::Draining,
+            LedgerLeaseState::Quarantined => LeaseStatus::Quarantined,
+        })
+    }
+    fn close_owner(&self, owner: &Owner) -> LeaseResult<()> {
+        for (_, ledger) in self.cached_ledgers()? {
+            self.transact(&ledger, |ledger| {
+                ledger
+                    .leases
+                    .iter_mut()
+                    .filter(|lease| {
+                        lease.owner_id == owner.id.0 && lease.state == LedgerLeaseState::Active
+                    })
+                    .for_each(|lease| lease.state = LedgerLeaseState::OwnerClosed);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+}
+
 pub struct LeaseService {
     core: Arc<Core>,
     #[cfg(feature = "test-support")]
@@ -312,7 +407,6 @@ impl LeaseService {
         }
         Ok(())
     }
-
     pub fn capacity(&self) -> usize {
         self.core.capacity
     }
@@ -321,17 +415,20 @@ impl LeaseService {
         if capacity == 0 {
             return Err(LeaseError::InvalidInput);
         }
-        let last_time = clock.now();
+        let last = nanos(clock.now()?)?;
+        let pid = std::process::id();
+        let start_time = process_start_time(pid)
+            .map_err(|_| LeaseError::StateUnavailable)?
+            .ok_or(LeaseError::StateUnavailable)?;
         Ok(Self {
             core: Arc::new(Core {
-                state: Mutex::new(State {
-                    repository_mutations: HashMap::new(),
-                    entries: HashMap::new(),
-                    next_fence: 0,
-                    last_time,
-                }),
                 capacity,
                 clock,
+                last: AtomicU64::new(last),
+                process: LedgerProcess { pid, start_time },
+                ledgers: Mutex::new(HashMap::new()),
+                admitted: Mutex::new(0),
+                retained: Mutex::new(Vec::new()),
             }),
             #[cfg(feature = "test-support")]
             advisory_attempt: Mutex::new(None),
@@ -378,12 +475,14 @@ impl LeaseService {
         if !metadata.is_dir() {
             return Err(LeaseError::AuthorityRefused);
         }
+        let ledger = self.core.ledger(common)?;
         Ok(WorktreeHandle {
             core: Arc::downgrade(&self.core),
             path: path.to_path_buf(),
             common: common.to_path_buf(),
             directory,
             authority,
+            ledger,
         })
     }
     pub fn acquire(
@@ -394,7 +493,7 @@ impl LeaseService {
         ttl: Duration,
     ) -> LeaseResult<WorkerLease> {
         validate_label(task_id)?;
-        duration(ttl)?;
+        let ttl = duration(ttl)?;
         same_core(&self.core, &owner.core)?;
         same_core(&self.core, &worktree.core)?;
         if !owner.owner.alive.load(Ordering::Acquire) {
@@ -403,23 +502,10 @@ impl LeaseService {
         validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
         let cleanup_lock = open_directory(&worktree.path)?;
         worktree.authority.validate_directory(&cleanup_lock)?;
-        let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        if state.repository_mutations.contains_key(&worktree.common) {
-            return Err(LeaseError::Occupied);
-        }
-        if let Some(entry) = state.entries.get(&worktree.path) {
-            return Err(LeaseError::OccupiedByAgent {
-                worktree: worktree.path.clone(),
-                owner: entry.owner.label.clone(),
-                task_id: entry.task.clone(),
-            });
-        }
-        if state.entries.len() >= self.core.capacity {
-            return Err(LeaseError::Capacity);
-        }
+        let mut admitted = self.core.admitted.lock().map_err(|_| LeaseError::StateUnavailable)?;
         match flock(&cleanup_lock, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
-            Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
+            Err(Errno::WOULDBLOCK) => return Err(occupant(&worktree.ledger, &worktree.path)),
             Err(_) => return Err(LeaseError::StateUnavailable),
         }
         let locked = cleanup_lock.metadata().map_err(|_| LeaseError::AuthorityRefused)?;
@@ -428,33 +514,46 @@ impl LeaseService {
         if locked.dev() != current.dev() || locked.ino() != current.ino() {
             return Err(LeaseError::AuthorityRefused);
         }
-        let now = refresh(&self.core, &mut state)?;
-        let deadline = now.checked_add(ttl).ok_or(LeaseError::InvalidClock)?;
-        let fence = state.next_fence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?;
+        let now = self.core.now()?;
+        let deadline_nanos = now.checked_add(ttl).ok_or(LeaseError::InvalidClock)?;
         let id = LeaseId::create()?;
-        state.next_fence = fence;
-        state.entries.insert(
-            worktree.path.clone(),
-            Entry {
-                id,
-                owner: Arc::clone(&owner.owner),
+        let full = *admitted >= self.core.capacity;
+        let fence = self.core.transact(&worktree.ledger, |ledger| {
+            if !ledger.holds.is_empty() {
+                return Err(LeaseError::Occupied);
+            }
+            if full {
+                return Err(LeaseError::Capacity);
+            }
+            ledger.leases.retain(|lease| lease.worktree != worktree.path);
+            let fence = ledger.fence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?;
+            ledger.fence = fence;
+            ledger.leases.push(LedgerLease {
+                id: id.0,
+                worktree: worktree.path.clone(),
+                owner_id: owner.owner.id.0,
+                owner: owner.owner.label.clone(),
                 task: task_id.to_owned(),
                 fence,
-                deadline,
-                status: LeaseStatus::Active,
-                common: worktree.common.clone(),
-                directory: Arc::clone(&worktree.directory),
-                _cleanup_lock: cleanup_lock,
-                authority: Arc::clone(&worktree.authority),
-            },
-        );
+                deadline_nanos,
+                state: LedgerLeaseState::Active,
+                holder: self.core.process,
+            });
+            Ok(fence)
+        })?;
+        *admitted = admitted.checked_add(1).ok_or(LeaseError::GenerationExhausted)?;
         Ok(WorkerLease {
             reservation: Arc::new(Reservation {
                 core: Arc::clone(&self.core),
+                ledger: Arc::clone(&worktree.ledger),
                 path: worktree.path.clone(),
+                common: worktree.common.clone(),
                 id,
                 fence,
-                owner: owner.owner.id,
+                owner: Arc::clone(&owner.owner),
+                directory: Arc::clone(&worktree.directory),
+                authority: Arc::clone(&worktree.authority),
+                cleanup_lock: Some(cleanup_lock),
                 quarantined: AtomicBool::new(false),
                 shutdown_quarantined: AtomicBool::new(false),
             }),
@@ -480,54 +579,63 @@ impl LeaseService {
     ) -> LeaseResult<RepositoryMutationPermit> {
         same_core(&self.core, &worktree.core)?;
         validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
-        let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        refresh(&self.core, &mut state)?;
-        if let Some((path, entry)) = state.entries.iter().find(|(path, entry)| {
-            entry.common == worktree.common
-                && cleanup_path.is_none_or(|cleanup_path| path.as_path() == cleanup_path)
-        }) {
-            return Err(LeaseError::OccupiedByAgent {
-                worktree: path.clone(),
-                owner: entry.owner.label.clone(),
-                task_id: entry.task.clone(),
-            });
-        }
-        let count = state.repository_mutations.entry(worktree.common.clone()).or_insert(0);
-        *count = count.checked_add(1).ok_or(LeaseError::GenerationExhausted)?;
+        self.core.now()?;
+        let id = LeaseId::create()?;
+        self.core.transact(&worktree.ledger, |ledger| {
+            if let Some(lease) = ledger.leases.iter().find(|lease| {
+                cleanup_path.is_none_or(|cleanup_path| lease.worktree == cleanup_path)
+            }) {
+                return Err(occupied_by(lease));
+            }
+            ledger.holds.push(LedgerHold { id: id.0, holder: self.core.process });
+            Ok(())
+        })?;
         Ok(RepositoryMutationPermit {
             core: Arc::clone(&self.core),
+            ledger: Arc::clone(&worktree.ledger),
+            id,
             common: worktree.common.clone(),
             path: worktree.path.clone(),
             authority: Arc::clone(&worktree.authority),
         })
     }
     pub fn snapshot(&self) -> LeaseResult<Vec<LeaseSnapshot>> {
-        let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        let now = refresh(&self.core, &mut state)?;
-        let mut result = state
-            .entries
-            .iter()
-            .map(|(path, entry)| LeaseSnapshot {
-                lease_id: entry.id,
-                worktree_path: path.clone(),
-                common: entry.common.clone(),
-                owner: entry.owner.label.clone(),
-                task_id: entry.task.clone(),
-                fence: entry.fence,
-                remaining: entry.deadline.saturating_sub(now),
-                status: entry.status,
-            })
-            .collect::<Vec<_>>();
+        let now = self.core.now()?;
+        let mut result = Vec::new();
+        for (common, ledger) in self.core.cached_ledgers()? {
+            for lease in ledger.read().map_err(unavailable)?.value.leases {
+                result.push(LeaseSnapshot {
+                    lease_id: LeaseId(lease.id),
+                    status: self.core.status(&lease, now)?,
+                    remaining: Duration::from_nanos(lease.deadline_nanos.saturating_sub(now)),
+                    worktree_path: lease.worktree,
+                    common: common.clone(),
+                    owner: lease.owner,
+                    task_id: lease.task,
+                    fence: lease.fence,
+                });
+            }
+        }
         result.sort_by(|left, right| left.worktree_path.cmp(&right.worktree_path));
         Ok(result)
     }
     pub fn break_lease(&self, id: LeaseId) -> LeaseResult<()> {
-        let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        refresh(&self.core, &mut state)?;
-        let entry =
-            state.entries.values_mut().find(|entry| entry.id == id).ok_or(LeaseError::NotFound)?;
-        entry.status = LeaseStatus::Broken;
-        Ok(())
+        self.core.now()?;
+        for (_, ledger) in self.core.cached_ledgers()? {
+            let broken = self.core.transact(&ledger, |ledger| {
+                match ledger.leases.iter_mut().find(|lease| lease.id == id.0) {
+                    Some(lease) => {
+                        lease.state = LedgerLeaseState::Broken;
+                        Ok(true)
+                    }
+                    None => Ok(false),
+                }
+            })?;
+            if broken {
+                return Ok(());
+            }
+        }
+        Err(LeaseError::NotFound)
     }
 }
 
@@ -551,86 +659,129 @@ fn open_directory(path: &Path) -> LeaseResult<File> {
     Ok(directory)
 }
 
+fn nanos(time: Duration) -> LeaseResult<u64> {
+    u64::try_from(time.as_nanos()).map_err(|_| LeaseError::InvalidClock)
+}
+fn unavailable(_: Error) -> LeaseError {
+    LeaseError::StateUnavailable
+}
+fn occupied_by(lease: &LedgerLease) -> LeaseError {
+    LeaseError::OccupiedByAgent {
+        worktree: lease.worktree.clone(),
+        owner: lease.owner.clone(),
+        task_id: lease.task.clone(),
+    }
+}
+fn occupant(ledger: &LeaseLedgerStore, path: &Path) -> LeaseError {
+    match ledger.read() {
+        Ok(record) => match record.value.leases.iter().find(|lease| lease.worktree == path) {
+            Some(lease) => occupied_by(lease),
+            None => LeaseError::Occupied,
+        },
+        Err(_) => LeaseError::StateUnavailable,
+    }
+}
+
 struct Reservation {
     core: Arc<Core>,
+    ledger: Arc<LeaseLedgerStore>,
     path: PathBuf,
+    common: PathBuf,
     id: LeaseId,
     fence: u64,
-    owner: LeaseId,
+    owner: Arc<Owner>,
+    directory: Arc<File>,
+    authority: Arc<dyn WorktreeAuthority>,
+    cleanup_lock: Option<File>,
     quarantined: AtomicBool,
     shutdown_quarantined: AtomicBool,
 }
 impl Reservation {
-    fn current<'a>(&self, state: &'a mut State) -> LeaseResult<&'a mut Entry> {
-        let entry = state.entries.get_mut(&self.path).ok_or(LeaseError::Fenced)?;
-        if entry.id != self.id || entry.fence != self.fence || entry.owner.id != self.owner {
+    fn is_current(&self, lease: &LedgerLease) -> bool {
+        lease.worktree == self.path
+            && lease.id == self.id.0
+            && lease.fence == self.fence
+            && lease.owner_id == self.owner.id.0
+    }
+    fn active(&self, lease: &LedgerLease, now: u64) -> bool {
+        lease.state == LedgerLeaseState::Active
+            && now < lease.deadline_nanos
+            && self.owner.alive.load(Ordering::Acquire)
+    }
+    fn ensure_active(&self) -> LeaseResult<()> {
+        let now = self.core.now()?;
+        let ledger = self.ledger.read().map_err(unavailable)?.value;
+        let lease =
+            ledger.leases.iter().find(|lease| self.is_current(lease)).ok_or(LeaseError::Fenced)?;
+        if !self.active(lease, now) {
             return Err(LeaseError::Fenced);
         }
-        Ok(entry)
+        Ok(())
+    }
+    fn update<T>(
+        &self,
+        mut change: impl FnMut(&mut LedgerLease) -> LeaseResult<T>,
+    ) -> LeaseResult<T> {
+        self.core.transact(&self.ledger, |ledger| {
+            let lease = ledger
+                .leases
+                .iter_mut()
+                .find(|lease| self.is_current(lease))
+                .ok_or(LeaseError::Fenced)?;
+            change(lease)
+        })
     }
     fn validate(&self) -> LeaseResult<()> {
-        self.validate_with(|authority, path, common, _directory| {
-            validate_authority(authority, path, common)
-        })
+        self.validate_with(|| validate_authority(&self.authority, &self.path, &self.common))
     }
     fn validated_directory(&self) -> LeaseResult<Arc<File>> {
-        self.validate_with(|authority, path, common, directory| {
-            validate_authority(authority, path, common)?;
-            authority.validate_directory(directory)?;
-            Ok(Arc::clone(directory))
+        self.validate_with(|| {
+            validate_authority(&self.authority, &self.path, &self.common)?;
+            self.authority.validate_directory(&self.directory)?;
+            Ok(Arc::clone(&self.directory))
         })
     }
-    fn validate_with<T>(
-        &self,
-        validate: impl FnOnce(&Arc<dyn WorktreeAuthority>, &Path, &Path, &Arc<File>) -> LeaseResult<T>,
-    ) -> LeaseResult<T> {
-        let (authority, common, directory) = {
-            let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-            refresh(&self.core, &mut state)?;
-            let entry = self.current(&mut state)?;
-            if entry.status != LeaseStatus::Active {
-                return Err(LeaseError::Fenced);
-            }
-            (Arc::clone(&entry.authority), entry.common.clone(), Arc::clone(&entry.directory))
-        };
-        let result = validate(&authority, &self.path, &common, &directory)?;
-        let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        refresh(&self.core, &mut state)?;
-        if self.current(&mut state)?.status != LeaseStatus::Active {
-            return Err(LeaseError::Fenced);
-        }
+    fn validate_with<T>(&self, validate: impl FnOnce() -> LeaseResult<T>) -> LeaseResult<T> {
+        self.ensure_active()?;
+        let result = validate()?;
+        self.ensure_active()?;
         Ok(result)
     }
-    fn cleanup(&self) -> LeaseResult<ReservationCleanup> {
-        let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        match self.current(&mut state) {
-            Ok(_)
-                if self.quarantined.load(Ordering::Acquire)
-                    || self.shutdown_quarantined.load(Ordering::Acquire) =>
-            {
-                Ok(ReservationCleanup::Quarantined)
-            }
-            Ok(_) => {
-                state.entries.remove(&self.path);
-                Ok(ReservationCleanup::Released)
-            }
-            Err(LeaseError::Fenced) => Ok(ReservationCleanup::Fenced),
-            Err(error) => Err(error),
-        }
+    fn quarantine(&self, flag: &AtomicBool) -> LeaseResult<()> {
+        self.update(|lease| {
+            lease.state = LedgerLeaseState::Quarantined;
+            Ok(())
+        })?;
+        flag.store(true, Ordering::Release);
+        Ok(())
     }
-}
-enum ReservationCleanup {
-    Released,
-    Fenced,
-    Quarantined,
+    fn retain(&self, lock: Option<File>) -> LeaseResult<()> {
+        let mut retained = self.core.retained.lock().map_err(|_| LeaseError::StateUnavailable)?;
+        retained.extend(lock);
+        Ok(())
+    }
+    fn release(&self) -> LeaseResult<()> {
+        self.core.transact(&self.ledger, |ledger| {
+            ledger.leases.retain(|lease| !self.is_current(lease));
+            Ok(())
+        })?;
+        let mut admitted = self.core.admitted.lock().map_err(|_| LeaseError::StateUnavailable)?;
+        *admitted = admitted.checked_sub(1).ok_or(LeaseError::StateUnavailable)?;
+        Ok(())
+    }
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
-        match self.cleanup() {
-            Ok(ReservationCleanup::Released)
-            | Ok(ReservationCleanup::Fenced)
-            | Ok(ReservationCleanup::Quarantined) => {}
-            Err(error) => eprintln!("gitvane-agent-lease cleanup: {error}"),
+        let outcome = if self.quarantined.load(Ordering::Acquire)
+            || self.shutdown_quarantined.load(Ordering::Acquire)
+        {
+            let lock = self.cleanup_lock.take();
+            self.retain(lock)
+        } else {
+            self.release()
+        };
+        if let Err(error) = outcome {
+            eprintln!("gitvane-agent-lease cleanup: {error}");
         }
     }
 }
@@ -640,18 +791,10 @@ pub struct WorkerLease {
 }
 impl WorkerLease {
     pub(crate) fn quarantine(&self) -> LeaseResult<()> {
-        let mut state =
-            self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        self.reservation.current(&mut state)?.status = LeaseStatus::Quarantined;
-        self.reservation.quarantined.store(true, Ordering::Release);
-        Ok(())
+        self.reservation.quarantine(&self.reservation.quarantined)
     }
     pub(crate) fn quarantine_for_shutdown(&self) -> LeaseResult<()> {
-        let mut state =
-            self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        self.reservation.current(&mut state)?.status = LeaseStatus::Quarantined;
-        self.reservation.shutdown_quarantined.store(true, Ordering::Release);
-        Ok(())
+        self.reservation.quarantine(&self.reservation.shutdown_quarantined)
     }
     pub(crate) fn finish_shutdown_quarantine(&self) {
         self.reservation.shutdown_quarantined.store(false, Ordering::Release);
@@ -667,17 +810,17 @@ impl WorkerLease {
         self.reservation.fence
     }
     pub fn heartbeat(&self, ttl: Duration) -> LeaseResult<()> {
-        duration(ttl)?;
+        let ttl = duration(ttl)?;
         self.reservation.validate()?;
-        let mut state =
-            self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        refresh(&self.reservation.core, &mut state)?;
-        if self.reservation.current(&mut state)?.status != LeaseStatus::Active {
-            return Err(LeaseError::Fenced);
-        }
-        let deadline = state.last_time.checked_add(ttl).ok_or(LeaseError::InvalidClock)?;
-        self.reservation.current(&mut state)?.deadline = deadline;
-        Ok(())
+        let now = self.reservation.core.now()?;
+        let deadline = now.checked_add(ttl).ok_or(LeaseError::InvalidClock)?;
+        self.reservation.update(|lease| {
+            if !self.reservation.active(lease, now) {
+                return Err(LeaseError::Fenced);
+            }
+            lease.deadline_nanos = deadline;
+            Ok(())
+        })
     }
     pub fn checkpoint(&self) -> LeaseResult<()> {
         self.reservation.validate()
@@ -691,26 +834,21 @@ impl WorkerLease {
     }
     pub fn begin_mutation(&self) -> LeaseResult<MutationPermit> {
         self.reservation.validate()?;
-        let mut state =
-            self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        refresh(&self.reservation.core, &mut state)?;
-        if self.reservation.current(&mut state)?.status != LeaseStatus::Active {
-            return Err(LeaseError::Fenced);
-        }
+        self.reservation.ensure_active()?;
         Ok(MutationPermit { reservation: Arc::clone(&self.reservation) })
     }
 }
 impl Drop for WorkerLease {
     fn drop(&mut self) {
-        let mut state = match self.reservation.core.state.lock() {
-            Ok(state) => state,
-            Err(_) => return,
-        };
-        match self.reservation.current(&mut state) {
-            Ok(entry) if entry.status == LeaseStatus::Active => {
-                entry.status = LeaseStatus::Draining;
+        let observed = self.reservation.core.last.load(Ordering::Acquire);
+        let outcome = self.reservation.update(|lease| {
+            if lease.state == LedgerLeaseState::Active && lease.deadline_nanos > observed {
+                lease.state = LedgerLeaseState::Draining;
             }
-            Ok(_) | Err(LeaseError::Fenced) => {}
+            Ok(())
+        });
+        match outcome {
+            Ok(()) | Err(LeaseError::Fenced) => {}
             Err(error) => eprintln!("gitvane-agent-lease drop: {error}"),
         }
     }
@@ -730,23 +868,6 @@ impl MutationPermit {
     }
 }
 
-fn refresh(core: &Core, state: &mut State) -> LeaseResult<Duration> {
-    let now = core.clock.now();
-    if now < state.last_time {
-        return Err(LeaseError::InvalidClock);
-    }
-    state.last_time = now;
-    for entry in state.entries.values_mut() {
-        if entry.status == LeaseStatus::Active {
-            if !entry.owner.alive.load(Ordering::Acquire) {
-                entry.status = LeaseStatus::OwnerClosed;
-            } else if now >= entry.deadline {
-                entry.status = LeaseStatus::Expired;
-            }
-        }
-    }
-    Ok(now)
-}
 fn validate_authority(
     authority: &Arc<dyn WorktreeAuthority>,
     path: &Path,
@@ -764,15 +885,17 @@ fn same_core(core: &Arc<Core>, candidate: &Weak<Core>) -> LeaseResult<()> {
         _ => Err(LeaseError::ForeignOwner),
     }
 }
-fn duration(ttl: Duration) -> LeaseResult<()> {
+fn duration(ttl: Duration) -> LeaseResult<u64> {
     if ttl.is_zero() || ttl > MAX_LEASE_DURATION {
         return Err(LeaseError::InvalidInput);
     }
-    Ok(())
+    nanos(ttl)
 }
 
 pub struct RepositoryMutationPermit {
     core: Arc<Core>,
+    ledger: Arc<LeaseLedgerStore>,
+    id: LeaseId,
     common: PathBuf,
     path: PathBuf,
     authority: Arc<dyn WorktreeAuthority>,
@@ -799,23 +922,15 @@ impl RepositoryMutationPermit {
 }
 impl Drop for RepositoryMutationPermit {
     fn drop(&mut self) {
-        let mut state = match self.core.state.lock() {
-            Ok(state) => state,
-            Err(_) => return,
-        };
-        match state.repository_mutations.get_mut(&self.common) {
-            Some(count) if *count > 1 => *count -= 1,
-            Some(_) => {
-                state.repository_mutations.remove(&self.common);
-            }
-            None => eprintln!("gitvane-repository-permit cleanup: missing reservation"),
+        let outcome = self.core.transact(&self.ledger, |ledger| {
+            ledger.holds.retain(|hold| hold.id != self.id.0);
+            Ok(())
+        });
+        if let Err(error) = outcome {
+            eprintln!("gitvane-repository-permit cleanup: {error}");
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/private/leases.rs"]
-mod tests;
 
 #[cfg(test)]
 #[path = "../tests/private/lease_id.rs"]

@@ -1,10 +1,17 @@
 use agents::{LeaseClock, LeaseError, LeaseService, LeaseStatus, WorktreeAuthority};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
+    Arc, Barrier,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::Duration;
+use store::lease_ledger::{
+    LEDGER_ID_BYTES, LeaseLedger, LeaseLedgerStore, LedgerLease, LedgerLeaseState, LedgerProcess,
+};
+
+const CONTENDERS: usize = 4;
+const FENCE_CYCLES: usize = 5;
+const STALE_FENCE: u64 = 7;
 
 #[derive(Default)]
 struct Clock(AtomicU64);
@@ -14,8 +21,8 @@ impl Clock {
     }
 }
 impl LeaseClock for Clock {
-    fn now(&self) -> Duration {
-        Duration::from_secs(self.0.load(Ordering::SeqCst))
+    fn now(&self) -> agents::LeaseResult<Duration> {
+        Ok(Duration::from_secs(self.0.load(Ordering::SeqCst)))
     }
 }
 struct Authority {
@@ -183,14 +190,14 @@ fn independent_lease_services_cannot_acquire_the_same_worktree() {
 
     assert!(matches!(
         second.acquire(&second_owner, &second_worktree, "racing", ttl()),
-        Err(LeaseError::Occupied)
+        Err(LeaseError::OccupiedByAgent { owner, task_id, .. }) if owner == "first" && task_id == "held"
     ));
     drop(held);
 
     let replacement = second.acquire(&second_owner, &second_worktree, "racing", ttl()).unwrap();
     assert!(matches!(
         first.acquire(&first_owner, &first_worktree, "late", ttl()),
-        Err(LeaseError::Occupied)
+        Err(LeaseError::OccupiedByAgent { owner, task_id, .. }) if owner == "second" && task_id == "racing"
     ));
     drop(replacement);
     assert!(first.acquire(&first_owner, &first_worktree, "late", ttl()).is_ok());
@@ -244,4 +251,124 @@ fn panicking_authority_does_not_poison_state_or_prevent_drop_cleanup() {
     drop(worker);
     assert!(service.snapshot().unwrap().is_empty());
     assert_eq!(Arc::strong_count(&authority), baseline);
+}
+
+#[test]
+fn contending_services_on_one_worktree_admit_exactly_one_holder() {
+    let root = tempfile::tempdir().unwrap();
+    let attempt = Arc::new(Barrier::new(CONTENDERS));
+    let attempted = Arc::new(Barrier::new(CONTENDERS));
+    let contenders: Vec<_> = (0..CONTENDERS)
+        .map(|index| {
+            let path = root.path().to_path_buf();
+            let attempt = Arc::clone(&attempt);
+            let attempted = Arc::clone(&attempted);
+            std::thread::spawn(move || {
+                let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+                let owner = service.open_session("agent").unwrap();
+                let worktree = service.register_worktree(authority(&path)).unwrap();
+                attempt.wait();
+                let outcome = service.acquire(&owner, &worktree, &format!("task-{index}"), ttl());
+                let verdict = match &outcome {
+                    Ok(_) => Ok(true),
+                    Err(LeaseError::Occupied | LeaseError::OccupiedByAgent { .. }) => Ok(false),
+                    Err(error) => Err(error.to_string()),
+                };
+                attempted.wait();
+                drop(outcome);
+                verdict
+            })
+        })
+        .collect();
+    let verdicts: Vec<bool> =
+        contenders.into_iter().map(|contender| contender.join().unwrap().unwrap()).collect();
+    assert_eq!(verdicts.len(), CONTENDERS);
+    assert_eq!(verdicts.iter().filter(|won| **won).count(), 1, "{verdicts:?}");
+}
+
+#[test]
+fn fences_strictly_increase_across_release_and_reacquire() {
+    let root = tempfile::tempdir().unwrap();
+    let services = [
+        LeaseService::new(1, Arc::new(Clock::default())).unwrap(),
+        LeaseService::new(1, Arc::new(Clock::default())).unwrap(),
+    ];
+    let owners: Vec<_> =
+        services.iter().map(|service| service.open_session("agent").unwrap()).collect();
+    let worktrees: Vec<_> = services
+        .iter()
+        .map(|service| service.register_worktree(authority(root.path())).unwrap())
+        .collect();
+    let fences: Vec<u64> = (0..FENCE_CYCLES)
+        .map(|cycle| {
+            let side = cycle % services.len();
+            services[side].acquire(&owners[side], &worktrees[side], "cycle", ttl()).unwrap().fence()
+        })
+        .collect();
+    assert_eq!(fences.len(), FENCE_CYCLES);
+    assert!(fences.windows(2).all(|pair| pair[0] < pair[1]), "{fences:?}");
+}
+
+#[test]
+fn expired_lease_of_a_vanished_holder_is_reclaimed() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    let owner = service.open_session("agent").unwrap();
+    let worktree = service.register_worktree(authority(root.path())).unwrap();
+    let mut vanished = std::process::Command::new("true").spawn().unwrap();
+    let pid = vanished.id();
+    vanished.wait().unwrap();
+    let stale = LeaseLedger {
+        fence: STALE_FENCE,
+        leases: vec![LedgerLease {
+            id: [7; LEDGER_ID_BYTES],
+            worktree: path.clone(),
+            owner_id: [9; LEDGER_ID_BYTES],
+            owner: "vanished".to_owned(),
+            task: "stale".to_owned(),
+            fence: STALE_FENCE,
+            deadline_nanos: 0,
+            state: LedgerLeaseState::Active,
+            holder: LedgerProcess { pid, start_time: 1 },
+        }],
+        holds: Vec::new(),
+    };
+    let ledger = LeaseLedgerStore::open(&path).unwrap();
+    let version = ledger.read().unwrap().version;
+    ledger.write(version, &stale).unwrap();
+    let before = service.snapshot().unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].status, LeaseStatus::OwnerClosed);
+    drop(service.reserve_repository(&worktree).unwrap());
+    let fresh = service.acquire(&owner, &worktree, "fresh", ttl()).unwrap();
+    assert_eq!(fresh.fence(), STALE_FENCE + 1);
+    let after = service.snapshot().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].task_id, "fresh");
+    assert_eq!(after[0].status, LeaseStatus::Active);
+}
+
+#[test]
+fn a_stale_fence_is_refused_for_a_mutation() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    let owner = service.open_session("agent").unwrap();
+    let worktree = service.register_worktree(authority(root.path())).unwrap();
+    let worker = service.acquire(&owner, &worktree, "task", ttl()).unwrap();
+    let permit = worker.begin_mutation().unwrap();
+    permit.checkpoint().unwrap();
+    let ledger = LeaseLedgerStore::open(&path).unwrap();
+    let record = ledger.read().unwrap();
+    let mut usurped = record.value.clone();
+    assert_eq!(usurped.leases.len(), 1);
+    let fence = usurped.fence + 1;
+    usurped.fence = fence;
+    usurped.leases[0].fence = fence;
+    usurped.leases[0].id = [3; LEDGER_ID_BYTES];
+    ledger.write(record.version, &usurped).unwrap();
+    assert!(matches!(permit.checkpoint(), Err(LeaseError::Fenced)));
+    assert!(matches!(worker.begin_mutation(), Err(LeaseError::Fenced)));
+    assert!(matches!(worker.heartbeat(ttl()), Err(LeaseError::Fenced)));
 }

@@ -76,8 +76,8 @@ impl TestLeaseClock {
 }
 
 impl LeaseClock for TestLeaseClock {
-    fn now(&self) -> Duration {
-        Duration::from_secs(self.0.load(Ordering::SeqCst))
+    fn now(&self) -> agents::LeaseResult<Duration> {
+        Ok(Duration::from_secs(self.0.load(Ordering::SeqCst)))
     }
 }
 

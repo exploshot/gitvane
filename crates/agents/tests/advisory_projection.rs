@@ -22,8 +22,8 @@ impl Clock {
     }
 }
 impl LeaseClock for Clock {
-    fn now(&self) -> Duration {
-        Duration::from_nanos(self.0.load(Ordering::SeqCst))
+    fn now(&self) -> agents::LeaseResult<Duration> {
+        Ok(Duration::from_nanos(self.0.load(Ordering::SeqCst)))
     }
 }
 struct Authority(PathBuf);

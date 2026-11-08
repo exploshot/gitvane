@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::future::Future;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Entity, KeyBinding, Window, actions};

@@ -168,10 +168,7 @@ impl WindowBoundsSaver {
             let mut failed = failed.lock().await;
             let retry = failed.take();
             let Some(bounds) = unwritten.or(retry) else { return Ok(()) };
-            put_window_bounds(&store, &bounds).map_err(|error| {
-                *failed = Some(bounds);
-                error
-            })
+            put_window_bounds(&store, &bounds).inspect_err(|_| *failed = Some(bounds))
         })
     }
 

@@ -253,6 +253,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'recent_display', 2),
     ('gitvane-gpui', 'times', 1),
     ('gitvane-gpui', 'summary_model', 5),
+    ('gitvane-gpui', 'pull_request_card', 11),
 )
 TOOLS_CI_TEST_COUNT = 896
 TOOLS_CI_TEST_DIGEST = '8b313033b599198333826391aff1c641b7d338946539922b05a1a1b2eb824943'
@@ -305,6 +306,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/dashboard_flow': 'aa646d7ef3c5824163db1ca26eb1eefd6b493f5d312d449a73e90032a2c8de80',
     'gitvane-gpui/recent_display': '0b3a3a1aefb23e9770994a19b2c9909e5f1dfb00bd19e20607a71fcde49d3ced',
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
+    'gitvane-gpui/pull_request_card': 'd3fea61b364939c9fef974132b834cb12c4291a3f86793152c17f424e1209a46',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': 'f07d1c3c1bd5982df3a4382323f7c11aef546b60b943951bdcf4d3d8f272aa52',

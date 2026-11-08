@@ -255,11 +255,6 @@ const REMOTE_LIVE_PACKAGE = 'providers-remote'
 const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
 const MICROVM_MEASUREMENT_TEST = 'agents_integration'
-const SOAK_STORE_PACKAGE = 'store'
-const SOAK_STORE_FEATURE = 'multiwriter-soak'
-const SOAK_STORE_TEST = 'multiwriter_soak'
-const SOAK_STORE_WORKER = 'multiwriter_soak_worker'
-const MACHO_ARM64_PATTERN = 'Mach-O 64-bit (arm64|aarch64) executable'
 const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
 const E2E_FIXTURE_PACKAGE = 'git-engine'
 const E2E_FIXTURE_BINARY = 'e2e_fixtures'
@@ -280,7 +275,7 @@ function laneTiming(name: string, started: number): string {
   return `ci_lane_time lane=${name} elapsed_s=${((Date.now() - started) / MILLISECONDS_PER_SECOND).toFixed(LANE_TIMING_DECIMAL_PLACES)}`
 }
 
-function remoteLiveTestExecutablePath(buildLog: string, testName: string, artifactKind: string = 'test'): string {
+function remoteLiveTestExecutablePath(buildLog: string, testName: string): string {
   for (const line of buildLog.split('\n')) {
     const trimmed = line.trim()
     if (trimmed.length === 0) continue
@@ -289,14 +284,14 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string, artifa
     if (
       message.reason === REMOTE_LIVE_COMPILER_ARTIFACT &&
       Array.isArray(kind) &&
-      kind.includes(artifactKind) &&
+      kind.includes('test') &&
       message.target?.name === testName &&
       typeof message.executable === 'string'
     ) {
       return message.executable
     }
   }
-  throw new Error(`${testName}: no compiler-artifact ${artifactKind} executable in cargo output`)
+  throw new Error(`${testName}: no compiler-artifact test executable in cargo output`)
 }
 
 @object()
@@ -643,9 +638,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.microvmMeasurementMacosTestBinBody(source, macosSdk)
   }
 
-  private async macosCrossContainer(source: Directory, macosSdk: Directory): Promise<Container> {
+  private async microvmMeasurementMacosTestBinBody(source: Directory, macosSdk: Directory): Promise<File> {
     const cargoJobs = await this.probedCargoJobs(source)
-    return dag.container().from(RUST_IMAGE)
+    const builder = dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
@@ -669,38 +664,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-  }
-
-  private async microvmMeasurementMacosTestBinBody(source: Directory, macosSdk: Directory): Promise<File> {
-    const builder = (await this.macosCrossContainer(source, macosSdk))
       .withExec(['cargo', 'zigbuild', '--locked', '-p', MICROVM_MEASUREMENT_PACKAGE, '--test', MICROVM_MEASUREMENT_TEST, '--target', CLI_MACOS_TARGET, '--message-format=json'])
     const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), MICROVM_MEASUREMENT_TEST)
     const bundlePath = `/bundle/${MICROVM_MEASUREMENT_TEST}`
     const bundle = builder
-      .withExec(['sh', '-ec', `file '${executablePath}' | grep -E '${MACHO_ARM64_PATTERN}'`])
+      .withExec(['sh', '-ec', `file '${executablePath}' | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['install', '-D', executablePath, bundlePath])
     await bundle.sync()
     return bundle.file(bundlePath)
-  }
-
-  @func()
-  async soakMacosTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<Directory> {
-    await this.fetchCargoRegistry(source)
-    return this.soakMacosTestBinBody(source, macosSdk)
-  }
-
-  private async soakMacosTestBinBody(source: Directory, macosSdk: Directory): Promise<Directory> {
-    const builder = (await this.macosCrossContainer(source, macosSdk))
-      .withExec(['cargo', 'zigbuild', '--locked', '-p', SOAK_STORE_PACKAGE, '--features', SOAK_STORE_FEATURE, '--test', SOAK_STORE_TEST, '--bin', SOAK_STORE_WORKER, '--target', CLI_MACOS_TARGET, '--message-format=json'])
-    const buildLog = await builder.stdout()
-    const testPath = remoteLiveTestExecutablePath(buildLog, SOAK_STORE_TEST)
-    const workerPath = remoteLiveTestExecutablePath(buildLog, SOAK_STORE_WORKER, 'bin')
-    const bundle = builder
-      .withExec(['sh', '-ec', `file '${testPath}' '${workerPath}' | grep -cE '${MACHO_ARM64_PATTERN}' | grep -qx 2`])
-      .withExec(['install', '-D', testPath, `/bundle/${SOAK_STORE_TEST}`])
-      .withExec(['install', '-D', workerPath, `/bundle/${SOAK_STORE_WORKER}`])
-    await bundle.sync()
-    return bundle.directory('/bundle')
   }
 
   @func()

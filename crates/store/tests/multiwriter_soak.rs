@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -18,8 +18,7 @@ use protocol::{
     ack_path, blind_value, database_path, open_multi_writer, stats_path, worker_counter_key,
 };
 
-const BUILT_WORKER_BINARY: &str = env!("CARGO_BIN_EXE_multiwriter_soak_worker");
-const WORKER_BINARY_NAME: &str = "multiwriter_soak_worker";
+const WORKER_BINARY: &str = env!("CARGO_BIN_EXE_multiwriter_soak_worker");
 const REPORT_PREFIX: &str = "soak-report: ";
 const GUI_BATCH: u64 = 16;
 const CLI_BATCH: u64 = 1;
@@ -68,16 +67,9 @@ fn emit(line: &str) {
     stderr.write_all(format!("{REPORT_PREFIX}{line}\n").as_bytes()).unwrap();
 }
 
-fn worker_binary() -> PathBuf {
-    let beside_test = std::env::current_exe().unwrap().with_file_name(WORKER_BINARY_NAME);
-    let path = if beside_test.is_file() { beside_test } else { PathBuf::from(BUILT_WORKER_BINARY) };
-    assert!(path.is_file(), "soak worker binary missing at {}", path.display());
-    path
-}
-
 fn spawn_worker(directory: &Path, id: u32, batch: u64, quota: u64) -> Worker {
     assert!(id < MAX_WORKER_ID);
-    let child = Command::new(worker_binary())
+    let child = Command::new(WORKER_BINARY)
         .arg(directory)
         .arg(id.to_string())
         .arg(batch.to_string())

@@ -61,6 +61,7 @@ path = "tests/store/main.rs"
 [[bin]]
 name = "multiwriter_soak_worker"
 path = "tests/multiwriter_soak/worker.rs"
+test = false
 required-features = ["multiwriter-soak"]
 
 [[test]]

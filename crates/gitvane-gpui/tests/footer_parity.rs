@@ -346,6 +346,24 @@ fn a_backdrop_click_with_a_popover_open_leaves_the_chord_working() {
 }
 
 #[test]
+fn the_shortcuts_chord_closes_an_open_popover_and_escape_leaves_the_chord_working() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    open_jobs_panel(&mut mounted);
+    mounted.cx.dispatch_action(OpenShortcuts);
+    mounted.redraw();
+    assert!(!mounted.present(JOBS_PANEL_SELECTOR.to_owned()));
+    assert!(mounted.present(SHORTCUTS_MODAL_SELECTOR.to_owned()));
+    mounted.cx.simulate_keystrokes("escape");
+    mounted.redraw();
+    assert!(!mounted.present(SHORTCUTS_MODAL_SELECTOR.to_owned()));
+    mounted.cx.dispatch_action(OpenShortcuts);
+    mounted.redraw();
+    assert!(mounted.present(SHORTCUTS_MODAL_SELECTOR.to_owned()));
+}
+
+#[test]
 fn escape_closes_the_jobs_popover_and_restores_trigger_focus() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();

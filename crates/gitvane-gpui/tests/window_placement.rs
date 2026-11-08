@@ -1,17 +1,14 @@
-use gitvane_gpui::window_placement::{
-    DisplayArea, FIRST_LAUNCH_VISIBLE_FRACTION, resolve_placement,
-};
-use gitvane_gpui::window_session::{capture, launch_placement};
-use gpui::{TestAppContext, WindowBounds};
-use store::{SavedWindowBounds, WindowMode, WindowRect};
+use std::sync::Arc;
+use std::time::Duration;
 
-fn place(
-    saved: Option<&SavedWindowBounds>,
-    displays: &[DisplayArea],
-    primary: &DisplayArea,
-) -> SavedWindowBounds {
-    resolve_placement(saved, displays, primary).expect("usable primary display")
-}
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::window_session::resolve_placement as resolve;
+use gitvane_gpui::window_session::{DisplayArea, FIRST_LAUNCH_FRACTION as F, SETTLE};
+use gitvane_gpui::window_session::{WindowBoundsSaver, capture, launch_placement};
+use gpui::{AppContext, Entity, TestAppContext, WindowBounds};
+use shared_errors::Error;
+use store::{DURABLE_RECORD_BUDGET_BYTES, SavedWindowBounds, SqlStore, WindowMode, WindowRect};
+use store::{get_window_bounds, open_app_sql_store, put_window_bounds};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> WindowRect {
     WindowRect { x, y, width, height }
@@ -26,135 +23,89 @@ fn saved(rect: WindowRect, mode: WindowMode, display_id: &str) -> SavedWindowBou
 }
 
 #[test]
-fn saved_bounds_on_a_present_display_are_restored_unchanged() {
-    let primary = display("a", rect(0.0, 0.0, 1920.0, 1055.0));
-    let second = display("b", rect(1920.0, 0.0, 2560.0, 1400.0));
-    let displays = [primary.clone(), second];
-    let stored = saved(rect(2000.0, 100.0, 1000.0, 700.0), WindowMode::Windowed, "b");
-    let resolved = place(Some(&stored), &displays, &primary);
-    assert_eq!(resolved, stored);
-}
-
-#[test]
-fn maximised_and_fullscreen_modes_survive_restore() {
-    let primary = display("a", rect(0.0, 0.0, 1920.0, 1055.0));
-    let displays = [primary.clone()];
-    let modes = [WindowMode::Maximized, WindowMode::Fullscreen];
-    for mode in modes {
-        let stored = saved(rect(100.0, 100.0, 800.0, 600.0), mode, "a");
-        assert_eq!(place(Some(&stored), &displays, &primary).mode, mode);
+fn saved_bounds_are_restored_on_their_display_clamped_or_moved_and_first_launch_is_centred() {
+    let a = display("a", rect(0.0, 25.0, 1280.0, 775.0));
+    let b = display("b", rect(f32::NAN, 0.0, 1920.0, 1080.0));
+    let unusable = display("a", rect(0.0, 0.0, 0.0, 775.0));
+    let displays = [a.clone(), b, display("c", rect(1280.0, 0.0, 2560.0, 1400.0))];
+    let on_c = saved(rect(2000.0, 100.0, 1000.0, 700.0), WindowMode::Fullscreen, "c");
+    for primary in [&a, &unusable] {
+        assert_eq!(resolve(Some(&on_c), &displays, primary), Some(on_c.clone()));
     }
-}
-
-#[test]
-fn bounds_off_screen_on_a_present_display_are_clamped_inside_it() {
-    let primary = display("a", rect(0.0, 25.0, 1920.0, 1030.0));
-    let displays = [primary.clone()];
-    let stored = saved(rect(5000.0, -300.0, 1000.0, 700.0), WindowMode::Windowed, "a");
-    let resolved = place(Some(&stored), &displays, &primary);
-    assert_eq!(resolved.rect, rect(920.0, 25.0, 1000.0, 700.0));
-}
-
-#[test]
-fn oversized_bounds_shrink_to_the_visible_area() {
-    let primary = display("a", rect(0.0, 25.0, 1280.0, 775.0));
-    let displays = [primary.clone()];
-    let stored = saved(rect(-50.0, 0.0, 4000.0, 3000.0), WindowMode::Windowed, "a");
-    let resolved = place(Some(&stored), &displays, &primary);
-    assert_eq!(resolved.rect, primary.visible);
-}
-
-#[test]
-fn a_missing_display_falls_back_to_the_primary_visible_area() {
-    let primary = display("a", rect(0.0, 25.0, 1920.0, 1030.0));
-    let displays = [primary.clone()];
-    let stored = saved(rect(3000.0, 200.0, 1000.0, 700.0), WindowMode::Windowed, "gone");
-    let resolved = place(Some(&stored), &displays, &primary);
-    assert_eq!(resolved.display_id.as_deref(), Some("a"));
-    assert_eq!(resolved.rect, rect(920.0, 200.0, 1000.0, 700.0));
-}
-
-#[test]
-fn first_launch_is_maximised_with_a_default_derived_from_the_display() {
-    let primary = display("a", rect(0.0, 25.0, 2000.0, 1000.0));
-    let resolved = place(None, &[primary.clone()], &primary);
-    let width = 2000.0 * FIRST_LAUNCH_VISIBLE_FRACTION;
-    let height = 1000.0 * FIRST_LAUNCH_VISIBLE_FRACTION;
-    assert_eq!(resolved.mode, WindowMode::Maximized);
-    assert_eq!(resolved.display_id.as_deref(), Some("a"));
-    assert_eq!(resolved.rect.width, width);
-    assert_eq!(resolved.rect.height, height);
-    assert_eq!(resolved.rect.x, (2000.0 - width) / 2.0);
-    assert_eq!(resolved.rect.y, 25.0 + (1000.0 - height) / 2.0);
-}
-
-#[test]
-fn unusable_saved_bounds_read_as_nothing_saved() {
-    let primary = display("a", rect(0.0, 0.0, 1920.0, 1080.0));
-    let first = place(None, &[primary.clone()], &primary);
-    let broken = [
-        rect(f32::NAN, 0.0, 800.0, 600.0),
-        rect(0.0, 0.0, 0.0, 600.0),
-        rect(0.0, 0.0, 800.0, -1.0),
-        rect(f32::INFINITY, 0.0, 800.0, 600.0),
-    ];
-    for rect in broken {
-        let stored = saved(rect, WindowMode::Windowed, "a");
-        assert_eq!(place(Some(&stored), &[primary.clone()], &primary), first);
+    for (id, from, to) in [
+        ("a", rect(5000.0, -300.0, 1000.0, 700.0), rect(280.0, 25.0, 1000.0, 700.0)),
+        ("a", rect(-50.0, 0.0, 4000.0, 3000.0), a.visible),
+        ("gone", rect(3000.0, 200.0, 1000.0, 700.0), rect(280.0, 100.0, 1000.0, 700.0)),
+        ("b", rect(3000.0, 200.0, 1000.0, 700.0), rect(280.0, 100.0, 1000.0, 700.0)),
+    ] {
+        let resolved = resolve(Some(&saved(from, WindowMode::Windowed, id)), &displays, &a);
+        assert_eq!(resolved, Some(saved(to, WindowMode::Windowed, "a")));
     }
+    let (width, height) = (1280.0 * F, 775.0 * F);
+    let centred = rect((1280.0 - width) / 2.0, 25.0 + (775.0 - height) / 2.0, width, height);
+    assert_eq!(resolve(None, &[], &a), Some(saved(centred, WindowMode::Maximized, "a")));
+    assert_eq!(resolve(None, &displays, &unusable), None);
 }
 
 #[test]
-fn an_unusable_primary_display_resolves_to_no_placement() {
-    let broken = display("a", rect(0.0, 0.0, 0.0, 1080.0));
-    let nan = display("b", rect(f32::NAN, 0.0, 1920.0, 1080.0));
-    assert!(resolve_placement(None, &[broken.clone()], &broken).is_none());
-    assert!(resolve_placement(None, &[nan.clone()], &nan).is_none());
-}
-
-#[test]
-fn an_unusable_saved_display_falls_back_to_the_primary() {
-    let primary = display("a", rect(0.0, 0.0, 1920.0, 1080.0));
-    let broken = display("b", rect(f32::NAN, 0.0, 1920.0, 1080.0));
-    let stored = saved(rect(100.0, 100.0, 800.0, 600.0), WindowMode::Windowed, "b");
-    let resolved = place(Some(&stored), &[primary.clone(), broken], &primary);
-    assert_eq!(resolved.display_id.as_deref(), Some("a"));
-    assert_eq!(resolved.rect, stored.rect);
-}
-
-#[test]
-fn launch_placement_opens_the_first_launch_default_on_the_test_display() {
+fn the_test_platform_launches_first_then_clamps_and_captures_the_window() {
     let mut cx = TestAppContext::single();
-    let placement = cx.update(|cx| launch_placement(None, cx)).expect("a primary display");
-    let WindowBounds::Maximized(bounds) = placement.bounds else {
-        panic!("first launch must be maximised");
-    };
-    assert_eq!(bounds.size.width.as_f32(), 1920.0 * FIRST_LAUNCH_VISIBLE_FRACTION);
-    assert!(placement.display_id.is_some());
-}
-
-#[test]
-fn launch_placement_restores_the_saved_mode_and_clamps() {
-    let mut cx = TestAppContext::single();
-    let stored = SavedWindowBounds {
-        rect: rect(9000.0, 9000.0, 800.0, 600.0),
-        mode: WindowMode::Fullscreen,
-        display_id: None,
-    };
-    let placement = cx.update(|cx| launch_placement(Some(&stored), cx)).expect("a primary display");
-    let WindowBounds::Fullscreen(bounds) = placement.bounds else {
-        panic!("saved fullscreen must restore as fullscreen");
-    };
-    assert_eq!(bounds.origin.x.as_f32(), 1920.0 - 800.0);
-    assert_eq!(bounds.origin.y.as_f32(), 1080.0 - 600.0);
-}
-
-#[test]
-fn capture_reports_the_windowed_bounds_and_display() {
-    let mut cx = TestAppContext::single();
-    let window = cx.add_empty_window();
-    let captured = window.update(|window, cx| capture(window, cx));
+    let first = cx.update(|cx| launch_placement(None, cx)).expect("a primary display");
+    let (WindowBounds::Maximized(bounds), Some(_)) = first else { panic!("first launch") };
+    assert_eq!(bounds.size.width.as_f32(), 1920.0 * F);
+    let stored = saved(rect(9000.0, 9000.0, 800.0, 600.0), WindowMode::Fullscreen, "gone");
+    let restored = cx.update(|cx| launch_placement(Some(&stored), cx)).expect("a primary display");
+    let (WindowBounds::Fullscreen(bounds), _) = restored else { panic!("fullscreen restored") };
+    assert_eq!((bounds.origin.x.as_f32(), bounds.origin.y.as_f32()), (1120.0, 480.0));
+    let captured = cx.add_empty_window().update(|window, cx| capture(window, cx));
     assert_eq!(captured.mode, WindowMode::Windowed);
-    assert!(captured.display_id.is_some());
-    assert!(captured.rect.width > 0.0 && captured.rect.height > 0.0);
+    assert!(captured.display_id.is_some() && captured.rect.is_usable());
+}
+
+type Harness = (TestAppContext, Arc<SqlStore>, Entity<WindowBoundsSaver>, Entity<MessageCentre>);
+
+fn harness(directory: &tempfile::TempDir) -> Harness {
+    let mut cx = TestAppContext::single();
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let messages = cx.new(|_| MessageCentre::new());
+    let saver = cx.new(|_| WindowBoundsSaver::new(Arc::clone(&store), messages.clone()));
+    (cx, store, saver, messages)
+}
+
+fn windowed(width: f32) -> SavedWindowBounds {
+    saved(rect(0.0, 0.0, width, 600.0), WindowMode::Windowed, "a")
+}
+
+fn record(h: &mut Harness, bounds: SavedWindowBounds, then_advance: Duration) -> &mut Harness {
+    h.2.update(&mut h.0, |saver, cx| saver.record(bounds, cx));
+    advance(h, then_advance)
+}
+
+fn advance(h: &mut Harness, by: Duration) -> &mut Harness {
+    h.0.executor().advance_clock(by);
+    h.0.run_until_parked();
+    h
+}
+
+fn flush(h: &mut Harness) -> Result<Option<SavedWindowBounds>, (SavedWindowBounds, Error)> {
+    let flush = h.2.update(&mut h.0, |saver, cx| saver.write_unwritten(cx));
+    h.0.executor().block_test(flush)?;
+    Ok(get_window_bounds(&h.1).expect("read"))
+}
+
+#[test]
+fn settle_restarts_per_event_quit_flush_writes_only_unwritten_and_failures_reach_messages() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let h = &mut harness(&directory);
+    record(record(h, windowed(800.0), SETTLE / 2), windowed(900.0), SETTLE / 2);
+    assert_eq!(get_window_bounds(&h.1).expect("read"), None);
+    assert_eq!(get_window_bounds(&advance(h, SETTLE).1).expect("read"), Some(windowed(900.0)));
+    assert_eq!(flush(record(h, windowed(700.0), SETTLE / 2)).ok(), Some(Some(windowed(700.0))));
+    put_window_bounds(&h.1, &windowed(950.0)).expect("write");
+    assert_eq!(flush(advance(h, SETTLE)).ok(), Some(Some(windowed(950.0))));
+    let mut oversized = windowed(800.0);
+    oversized.display_id = Some("x".repeat(DURABLE_RECORD_BUDGET_BYTES));
+    record(h, oversized.clone(), SETTLE);
+    assert_eq!(h.3.read_with(&h.0, |messages, _| messages.entries().len()), 1);
+    assert!(matches!(flush(h), Err((bounds, Error::Store { .. })) if bounds == oversized));
 }

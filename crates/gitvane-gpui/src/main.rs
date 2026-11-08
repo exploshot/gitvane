@@ -3,10 +3,8 @@ use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
-use gitvane_gpui::copy::{
-    REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_BOUNDS_RESTORE_FAILED,
-    WINDOW_TITLE,
-};
+use gitvane_gpui::copy::WINDOW_BOUNDS_RESTORE_FAILED;
+use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
@@ -15,7 +13,7 @@ use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::window_session::{attach as attach_window_bounds, launch_placement};
+use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement};
 use gpui::{App, AppContext, TitlebarOptions, WindowOptions, point, px};
 use gpui_platform::application;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -71,10 +69,7 @@ fn main() {
         Ok(settings) => settings,
         Err(error) => fail(STAGE_SETTINGS, error),
     };
-    let (saved_window, restore_failure) = match store::get_window_bounds(&store) {
-        Ok(saved) => (saved, None),
-        Err(error) => (None, Some(error.to_string())),
-    };
+    let restored_window = store::get_window_bounds(&store);
     let window_store = Arc::clone(&store);
     let mut binding_failures = Vec::new();
     let registry = match ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard) {
@@ -120,11 +115,11 @@ fn main() {
         if let Err(error) = registry.bind(cx) {
             binding_failures.push(error);
         }
-        let placement = launch_placement(saved_window.as_ref(), cx);
-        let display_id = placement.as_ref().and_then(|placement| placement.display_id);
+        let (window_bounds, display_id) =
+            launch_placement(restored_window.as_ref().ok().and_then(Option::as_ref), cx).unzip();
         let options = WindowOptions {
-            window_bounds: placement.map(|placement| placement.bounds),
-            display_id,
+            window_bounds,
+            display_id: display_id.flatten(),
             titlebar: Some(TitlebarOptions {
                 title: Some(WINDOW_TITLE.into()),
                 appears_transparent: true,
@@ -134,10 +129,11 @@ fn main() {
         };
         let opened = cx.open_window(options, |window, cx| {
             let messages = cx.new(|_| MessageCentre::new());
-            attach_window_bounds(window_store, window, cx);
-            if let Some(detail) = restore_failure {
+            WindowBoundsSaver::new(window_store, messages.clone()).attach(window, cx);
+            if let Err(error) = restored_window {
+                let detail = Some(error.to_string());
                 messages.update(cx, |messages, cx| {
-                    messages.push(WINDOW_BOUNDS_RESTORE_FAILED, Some(detail), cx)
+                    messages.push(WINDOW_BOUNDS_RESTORE_FAILED, detail, cx)
                 });
             }
             if let Some(failure) = remote.resource_dir_failure() {

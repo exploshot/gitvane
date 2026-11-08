@@ -8,6 +8,13 @@ pub struct WindowRect {
     pub height: f32,
 }
 
+impl WindowRect {
+    pub fn is_usable(&self) -> bool {
+        self.width.min(self.height) > 0.0
+            && (self.x + self.y + self.width + self.height).is_finite()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowMode {
     Windowed,

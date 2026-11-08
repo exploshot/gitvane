@@ -13,5 +13,4 @@ pub mod runtime;
 pub mod shortcuts;
 pub mod theme;
 pub mod views;
-pub mod window_placement;
 pub mod window_session;

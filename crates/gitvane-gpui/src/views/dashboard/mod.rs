@@ -365,11 +365,13 @@ impl DashboardView {
                 self.open_row(path, source, cx)
             }
             RecentAction::ReopenRemote => self.reopen_remote(path, cx),
-            RecentAction::Remove => {
-                self.menu_open = None;
-                self.remove_recent(path, cx)
-            }
+            RecentAction::Remove => self.remove_from_menu(path, cx),
         }
+    }
+
+    pub(super) fn remove_from_menu(&mut self, path: String, cx: &mut Context<Self>) {
+        self.menu_open = None;
+        self.remove_recent(path, cx)
     }
 
     fn run_attention_action(
@@ -386,10 +388,11 @@ impl DashboardView {
                 self.open_row(path, RowFailureSource::Attention, cx)
             }
             AttentionActionKind::Reopen => {
-                let action = self
-                    .snapshot
-                    .row(&path)
-                    .map_or(RecentAction::Open, |row| recent_actions(row, None).primary);
+                let Some(row) = self.snapshot.row(&path) else {
+                    self.report(copy::ATTENTION_ROW_MISSING, Some(path), cx);
+                    return;
+                };
+                let action = recent_actions(row, None).primary;
                 self.run_row_action(action, path, RowFailureSource::Attention, cx)
             }
         }

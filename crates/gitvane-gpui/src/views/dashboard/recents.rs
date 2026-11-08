@@ -99,12 +99,7 @@ impl DashboardView {
                 this.run_row_action(action, primary_path.clone(), RowFailureSource::Open, cx)
             })),
             remove: Box::new(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                this.run_row_action(
-                    RecentAction::Remove,
-                    remove_path.clone(),
-                    RowFailureSource::Open,
-                    cx,
-                )
+                this.remove_from_menu(remove_path.clone(), cx)
             })),
             toggle_menu: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.toggle_menu(toggle_path.clone(), cx)

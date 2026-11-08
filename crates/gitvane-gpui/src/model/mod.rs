@@ -28,6 +28,7 @@ pub struct DashboardModel {
     pub groups: Vec<AttentionGroupView>,
     pub attention: AttentionState,
     pub refreshing: bool,
+    pub checking: bool,
     pub recent_failure: Option<String>,
     pub rows_loaded: bool,
     pub empty: Option<EmptyReason>,
@@ -46,6 +47,7 @@ impl DashboardModel {
             groups: Vec::new(),
             attention: AttentionState::Empty,
             refreshing: false,
+            checking: false,
             recent_failure: None,
             rows_loaded: false,
             empty: Some(EmptyReason::Loading),
@@ -88,6 +90,7 @@ impl DashboardModel {
             groups,
             attention,
             refreshing: snapshot.refreshing,
+            checking: snapshot.checking(),
             recent_failure: snapshot
                 .recent_failure
                 .as_ref()

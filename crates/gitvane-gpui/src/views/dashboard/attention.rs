@@ -13,6 +13,7 @@ impl DashboardView {
             self.model.attention,
             &self.model.groups,
             self.model.status_issue_count,
+            self.model.checking,
             on_status,
             |item| {
                 let path = item.path.clone();

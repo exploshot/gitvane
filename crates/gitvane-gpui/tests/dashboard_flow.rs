@@ -55,6 +55,7 @@ struct FakeSource {
     present: HashSet<String>,
     detached: bool,
     recent_reads: Arc<AtomicUsize>,
+    hold_recent: Arc<AtomicBool>,
 }
 
 fn local_entry(path: &str) -> RecentRepositoryEntry {
@@ -79,7 +80,13 @@ impl DashboardSource for FakeSource {
     fn recent(&self) -> DashboardFuture<'_, Vec<RecentRepositoryEntry>> {
         self.recent_reads.fetch_add(1, Ordering::SeqCst);
         let recent = self.recent.clone();
-        Box::pin(async move { Ok(recent) })
+        let hold = Arc::clone(&self.hold_recent);
+        Box::pin(async move {
+            while hold.load(Ordering::SeqCst) {
+                tokio::time::sleep(POLL_INTERVAL).await;
+            }
+            Ok(recent)
+        })
     }
 
     fn grants(&self) -> DashboardFuture<'_, RepositoryGrantList> {
@@ -188,6 +195,7 @@ struct Fixture {
     reopener: Arc<HeldReopener>,
     actions: Arc<FakeActions>,
     recent_reads: Arc<AtomicUsize>,
+    hold_recent: Arc<AtomicBool>,
     runtime: DashboardRuntime,
 }
 
@@ -199,8 +207,14 @@ fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
     let tokio = Runtime::new().expect("tokio runtime");
     let present = HashSet::from([PRESENT.to_owned(), SECOND_PRESENT.to_owned()]);
     let recent_reads = Arc::new(AtomicUsize::new(0));
-    let source =
-        Arc::new(FakeSource { recent, present, detached, recent_reads: Arc::clone(&recent_reads) });
+    let hold_recent = Arc::new(AtomicBool::new(false));
+    let source = Arc::new(FakeSource {
+        recent,
+        present,
+        detached,
+        recent_reads: Arc::clone(&recent_reads),
+        hold_recent: Arc::clone(&hold_recent),
+    });
     let service = DashboardService::new(source, DashboardPolicy::STANDARD);
     let reopener =
         Arc::new(HeldReopener { gate: Semaphore::new(0), connects: AtomicUsize::new(0) });
@@ -216,7 +230,7 @@ fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
         reopen,
         Arc::new(SharedActions(Arc::clone(&actions))),
     );
-    Fixture { _tokio: tokio, reopener, actions, recent_reads, runtime }
+    Fixture { _tokio: tokio, reopener, actions, recent_reads, hold_recent, runtime }
 }
 
 struct Mounted<'a> {
@@ -730,4 +744,31 @@ fn open_menu_is_dropped_when_its_row_is_filtered_out() {
     mounted.set_query("");
     assert_eq!(mounted.row_paths(), vec![PRESENT, VANISHED]);
     assert!(mounted.bounds(repository_action_selector(PRESENT, RecentAction::Remove)).is_none());
+}
+
+#[test]
+fn attention_footer_is_hidden_while_the_snapshot_is_checking() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("refresh settled", |mounted| {
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| !view.model().refreshing)
+    });
+    assert!(mounted.bounds(ATTENTION_FOOTER_SELECTOR.to_owned()).is_some());
+    fixture.hold_recent.store(true, Ordering::SeqCst);
+    mounted.click(REFRESH_ACTION_SELECTOR.to_owned());
+    mounted.wait_until("refreshing", |mounted| {
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().refreshing)
+    });
+    let unavailable_groups = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
+        view.model().groups.iter().map(|group| group.items.len()).sum::<usize>()
+    });
+    assert!(unavailable_groups > 0);
+    assert!(mounted.bounds(ATTENTION_FOOTER_SELECTOR.to_owned()).is_none());
+    fixture.hold_recent.store(false, Ordering::SeqCst);
+    mounted.wait_until("footer back", |mounted| {
+        mounted.bounds(ATTENTION_FOOTER_SELECTOR.to_owned()).is_some()
+    });
 }

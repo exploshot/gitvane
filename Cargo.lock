@@ -3370,6 +3370,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "tempfile",
  "tokio",
  "tracing",
  "workspace-runtime",

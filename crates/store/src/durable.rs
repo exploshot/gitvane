@@ -6,7 +6,7 @@ use shared_errors::Error;
 use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
 use crate::SqlStore;
-use crate::error::store_err;
+use crate::error::{store_err, store_failure};
 use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
     WORKSPACE_SESSION_CURRENT_SLOT,
@@ -14,6 +14,7 @@ use crate::schema::{
 use crate::sql::PayloadBytes;
 use crate::sql::durable_records;
 use crate::sql::tables::{DURABLE_APP_SETTINGS_TABLE, DURABLE_WORKSPACE_SESSION_TABLE};
+use crate::window_bounds::SavedWindowBounds;
 
 pub const DURABLE_RECORD_ENCODING_VERSION: u8 = 1;
 pub const DURABLE_RECORD_BUDGET_BYTES: usize = 256 * 1024;
@@ -25,6 +26,22 @@ const UNKNOWN_ENCODING_OPERATION: &str = "durable_unknown_encoding";
 const EMPTY_VALUE_DETAIL: &str = "durable record value is empty";
 const IDENTITY_OPERATION: &str = "durable_store_identity";
 const SCHEDULED_ADVISORY_CORPUS_KEY: &str = "scheduled_advisory_corpus";
+const WINDOW_BOUNDS_KEY: &str = "window_bounds";
+const WINDOW_BOUNDS_OPERATION: &str = "window_bounds_validate";
+const WINDOW_BOUNDS_UNUSABLE: &str = "saved window size is not positive and finite";
+
+pub fn get_window_bounds(store: &SqlStore) -> Result<Option<SavedWindowBounds>, Error> {
+    let table = DURABLE_APP_SETTINGS_TABLE;
+    let saved: Option<SavedWindowBounds> = read_record(store, table, WINDOW_BOUNDS_KEY)?;
+    if saved.as_ref().is_some_and(|saved| !saved.rect.is_usable()) {
+        return Err(store_failure(WINDOW_BOUNDS_OPERATION, table, WINDOW_BOUNDS_UNUSABLE));
+    }
+    Ok(saved)
+}
+
+pub fn put_window_bounds(store: &SqlStore, bounds: &SavedWindowBounds) -> Result<(), Error> {
+    write_record(store, DURABLE_APP_SETTINGS_TABLE, WINDOW_BOUNDS_KEY, bounds)
+}
 
 pub fn get_scheduled_advisory_corpus_snapshot(
     store: &SqlStore,

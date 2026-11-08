@@ -21,6 +21,8 @@ pub use shortcuts::*;
 pub use summary::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";
+pub const WINDOW_BOUNDS_SAVE_FAILED: &str = "Could not save the window position";
+pub const WINDOW_BOUNDS_RESTORE_FAILED: &str = "Could not restore the window position";
 pub const WORKSPACE_TITLE: &str = "Workspace";
 pub const TAB_DASHBOARD: &str = "Dashboard";
 pub const OPEN_REPOSITORY: &str = "Open repository";

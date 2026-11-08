@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_RATE_LIMIT_COPY, PR_INBOX_SYNC_ERROR_TOAST_KEY, rateLimitFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { CREDENTIAL_CAUSE_KINDS, CREDENTIAL_CAUSES } from '@/utils/credentialCauses'
-import { DASHBOARD_PR_EVENT_ERROR_KEY, DASHBOARD_PR_LOAD_ERROR_KEY } from '@/constants/dashboardPullRequests'
 import { prInboxAccountFailureMessageKey, prInboxAccountRateLimitMessageKey } from '@/constants/pullRequestInboxMessages'
 import { isPrInboxPage } from '@/api/pullRequestInbox'
 import { prInboxDraftFromFilter, prInboxFilterFromDraft, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -184,90 +183,13 @@ describe('pull request inbox store', () => {
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
   })
 
-  it('retries the initial inbox sweep after it fails for the same account', async () => {
-    const incomplete = [inboxAccountStatus()]
-    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
-      ok(inboxPage(request.bucket, [], incomplete)))
-    mockCommands.sweepPullRequestInbox.mockRejectedValueOnce(new Error('offline'))
-    const store = usePullRequestInboxStore()
-
-    await store.initializeDashboard('account-1')
-
-    expect(store.dashboardInitialRefreshKey).toBeNull()
-    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
-    await store.initializeDashboard('account-1')
-
-    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(2)
-    expect(store.dashboardInitialRefreshKey).toBe('account-1')
-  })
-
-  it('refreshes both dashboard buckets through the inbox owner', async () => {
-    const store = usePullRequestInboxStore()
-    await store.loadDashboard()
-    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))
-
-    await store.refreshDashboard()
-
-    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
-    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
-    expect(store.dashboardPages.authored?.bucket).toBe('authored')
-    expect(store.dashboardPages.reviewRequested?.bucket).toBe('reviewRequested')
-  })
-
-  it('drops stale dashboard page responses', async () => {
-    const store = usePullRequestInboxStore()
-    let releaseFirst!: (value: unknown) => void
-    mockCommands.listPullRequestInbox.mockImplementationOnce(() => new Promise(resolve => { releaseFirst = resolve }))
-    const staleLoad = store.loadDashboard()
-    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
-      ok(inboxPage(request.bucket, [inboxRow(request.bucket === 'authored' ? 2 : 3)])))
-
-    await store.loadDashboard()
-    releaseFirst(ok(inboxPage('reviewRequested', [inboxRow(1)])))
-    await staleLoad
-
-    expect(store.dashboardPages.reviewRequested?.items[0]?.pullRequest.number).toBe(3)
-    expect(store.dashboardPages.authored?.items[0]?.pullRequest.number).toBe(2)
-  })
-
-  it('publishes a dashboard load failure once in the message centre', async () => {
-    mockCommands.listPullRequestInbox.mockRejectedValue(new Error('offline'))
-    const store = usePullRequestInboxStore()
-
-    await store.loadDashboard()
-
-    const messages = useMessagesStore().items
-    expect(messages.length).toBeGreaterThan(0)
-    expect(messages.filter(item => item.key === DASHBOARD_PR_LOAD_ERROR_KEY)).toHaveLength(1)
-    expect(store.dashboardError).not.toBeNull()
-  })
-
-  it('dismisses only the recovered dashboard load failure after a successful reload', async () => {
-    const store = usePullRequestInboxStore()
-    mockCommands.listPullRequestInbox.mockRejectedValueOnce(new Error('offline'))
-    await store.loadDashboard()
-    store.reportDashboardEventError('event offline')
-    const messages = useMessagesStore()
-    const toasts = useToastStore()
-    expect(messages.items).toHaveLength(2)
-    expect(toasts.items).toHaveLength(2)
-
-    await store.loadDashboard()
-
-    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
-    expect(store.dashboardError).toBeNull()
-    expect(messages.items.map(item => item.key)).toEqual([DASHBOARD_PR_EVENT_ERROR_KEY])
-    expect(toasts.items.map(item => item.key)).toEqual([DASHBOARD_PR_EVENT_ERROR_KEY])
-    expect(messages.items.some(item => item.key === DASHBOARD_PR_LOAD_ERROR_KEY)).toBe(false)
-  })
-
   it('publishes each failed account bucket as its own unit', async () => {
     const failed = inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], [{ ...failed, bucket: request.bucket }])))
     const store = usePullRequestInboxStore()
 
-    await store.loadDashboard()
+    await store.load()
 
     const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
     expect(messages.length).toBeGreaterThan(0)
@@ -282,7 +204,7 @@ describe('pull request inbox store', () => {
       ok(inboxPage(request.bucket, [], [request.bucket === 'authored' ? complete : failed])))
     const store = usePullRequestInboxStore()
 
-    await store.loadDashboard()
+    await store.load()
 
     const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
     expect(messages.length).toBeGreaterThan(0)
@@ -296,7 +218,7 @@ describe('pull request inbox store', () => {
       ok(inboxPage(request.bucket, [], [request.bucket === 'authored' ? failed : complete])))
     const store = usePullRequestInboxStore()
 
-    await store.loadDashboard()
+    await store.load()
 
     const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
@@ -318,12 +240,12 @@ describe('pull request inbox store', () => {
       ])))
     const store = usePullRequestInboxStore()
 
-    await store.loadDashboard()
+    await store.load()
     expect(useMessagesStore().items.filter(item => failureKeys.includes(item.key))).toHaveLength(2)
     expect(useMessagesStore().items.filter(item => otherFailureKeys.includes(item.key))).toHaveLength(2)
     expect(useToastStore().items.filter(item => failureKeys.includes(item.key))).toHaveLength(2)
     complete = true
-    await store.loadDashboard()
+    await store.load()
 
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
     expect(useMessagesStore().items.filter(item => failureKeys.includes(item.key))).toHaveLength(0)
@@ -340,9 +262,9 @@ describe('pull request inbox store', () => {
         : [])))
     const store = usePullRequestInboxStore()
 
-    await store.loadDashboard()
+    await store.load()
     failedBucket = 'reviewRequested'
-    await store.loadDashboard()
+    await store.load()
 
     const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
     expect(messages.length).toBeGreaterThan(0)
@@ -359,7 +281,7 @@ describe('pull request inbox store', () => {
       ok(inboxPage(request.bucket, [], request.bucket === 'authored'
         ? [inboxAccountStatus({ bucket: 'authored', state: { kind: 'failed', reason } })] : [])))
     const store = usePullRequestInboxStore()
-    await store.loadDashboard()
+    await store.load()
     const messages = useMessagesStore()
     const toasts = useToastStore()
     expect(messages.items).toHaveLength(1)
@@ -367,7 +289,7 @@ describe('pull request inbox store', () => {
     const messageId = messages.items[0]!.id
     const toastId = toasts.items[0]!.id
     reason = { rateLimited: { resetAt: null } }
-    await store.loadDashboard()
+    await store.load()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
     expect(messages.items).toMatchObject([
       { id: messageId, count: 1 },
@@ -391,7 +313,7 @@ describe('pull request inbox store', () => {
     const toasts = useToastStore()
     for (let refresh = 0; refresh < REFRESH_COUNT; refresh += 1) {
       if (refresh === REFRESH_COUNT - 1) resetAt = LATER_RESET_SECONDS
-      await store.loadDashboard()
+      await store.load()
     }
     expect(mockCommands.listPullRequestInbox.mock.calls.length).toBeGreaterThanOrEqual(REFRESH_COUNT)
     expect(messages.items).toHaveLength(1)
@@ -410,8 +332,8 @@ describe('pull request inbox store', () => {
     const store = usePullRequestInboxStore()
     const messages = useMessagesStore()
     const toasts = useToastStore()
-    await store.loadDashboard()
-    await store.loadDashboard()
+    await store.load()
+    await store.load()
     const bucketsReported = new Set(mockCommands.listPullRequestInbox.mock.calls
       .map(([request]) => request.bucket))
     expect(bucketsReported.size).toBe(PR_INBOX_BUCKETS.length)
@@ -451,7 +373,7 @@ describe('pull request inbox store', () => {
     const messages = useMessagesStore()
     const toasts = useToastStore()
     const rateLimitKey = prInboxAccountRateLimitMessageKey(connectionId)
-    await store.loadDashboard()
+    await store.load()
     expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(1)
     expect(toasts.items).toHaveLength(1)
     const toastId = toasts.items[0]!.id
@@ -464,7 +386,7 @@ describe('pull request inbox store', () => {
     expect(toasts.items[0]?.id).toBe(toastId)
 
     limitedBucket = null
-    await store.loadDashboard()
+    await store.load()
 
     expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(0)
   })
@@ -486,13 +408,13 @@ describe('pull request inbox store', () => {
         state: credentialsPending ? { kind: 'credentialPending' } : { kind: 'failed', reason: 'authentication' } })])))
     const store = usePullRequestInboxStore()
 
-    await store.loadDashboard()
+    await store.load()
     useToastStore().show({ key: failureKey, kind: 'error', message: PR_INBOX_COPY.failed('authentication'), journaled: true })
     expect(useMessagesStore().items.some(message => message.key === failureKey)).toBe(true)
     expect(useToastStore().items.some(toast => toast.key === failureKey)).toBe(true)
     credentialsPending = true
 
-    await store.loadDashboard()
+    await store.load()
 
     expect(useMessagesStore().items.some(message => message.key === failureKey)).toBe(true)
     expect(useToastStore().items.some(toast => toast.key === failureKey)).toBe(true)
@@ -787,9 +709,6 @@ describe('pull request inbox store', () => {
     expect(store.page?.reviewRequestedCount).toBe(1)
     expect(store.rows).toHaveLength(1)
     expect(store.counts.reviewRequested).toBe(1)
-    await store.loadDashboard()
-    expect(store.dashboardPages.reviewRequested?.reviewRequestedCount).toBe(1)
-    expect(store.dashboardPages.reviewRequested?.items).toHaveLength(1)
     await store.applyFilter(textFilter('different', '', true))
     expect(store.counts.reviewRequested).toBe(0)
     expect(store.hiddenCount).toBe(1)
@@ -976,28 +895,6 @@ describe('pull request inbox store', () => {
     expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledWith(expect.objectContaining({ bucket: 'reviewRequested', updatedAt: PR_INBOX_SERVER_STAMPED_AT }))
   })
 
-  it('clears filtered pages and shows the mapped toast when dashboard navigation cannot load the unfiltered inbox', async () => {
-    const store = usePullRequestInboxStore()
-    await store.selectBucket('reviewRequested')
-    const filtered = textFilter('', 'next-git-gui', true)
-    await store.applyFilter(filtered)
-    expect(store.rows).toHaveLength(2)
-
-    mockCommands.listPullRequestInbox.mockResolvedValue({
-      status: 'error', error: { code: 'provider', message: 'Unfiltered page failed' },
-    })
-    await store.selectDashboardBucket('reviewRequested')
-
-    expect(store.filter).toEqual({ query: null, includeDrafts: true })
-    expect(store.page).toBeNull()
-    expect(store.rows).toHaveLength(0)
-    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
-    expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
-      .toBe(PR_INBOX_COPY.operationFailed)
-    expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
-      .not.toContain('Unfiltered page failed')
-  })
-
   it('drops a duplicate row reported by two accounts for the same repository and number', async () => {
     const duplicate = inboxRow(1, { connectionId: 'github|account-2', providerAccountId: 'provider_account:2' })
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1), duplicate, inboxRow(3)])))
@@ -1020,7 +917,7 @@ describe('pull request inbox store', () => {
       })
     })
     const store = usePullRequestInboxStore()
-    await store.selectDashboardBucket(null)
+    await store.load()
     await store.applyFilter(textFilter('absent', '', true))
 
     expect(store.rows).toHaveLength(0)
@@ -1041,7 +938,7 @@ describe('pull request inbox store', () => {
     })
     const store = usePullRequestInboxStore()
 
-    await store.selectDashboardBucket(null)
+    await store.load()
     await store.applyFilter(filter)
 
     expect(store.hiddenCount).toBe(1_201)
@@ -1064,24 +961,6 @@ describe('pull request inbox store', () => {
     expect(store.rows.map(row => row.connectionId)).toEqual([
       github.connectionId, gitlab.connectionId, otherHost.connectionId,
     ])
-  })
-
-  it('opens both buckets when the dashboard shows all pull requests', async () => {
-    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
-      ok({ ...inboxPage(request.bucket, [inboxRow(1), inboxRow(2)]), authoredCount: 2, reviewRequestedCount: 2 }))
-    const store = usePullRequestInboxStore()
-    await store.selectBucket('reviewRequested')
-    const before = mockCommands.listPullRequestInbox.mock.calls.length
-    await store.selectDashboardBucket(null)
-    expect(store.bucket).toBeNull()
-    expect(mockCommands.listPullRequestInbox.mock.calls.slice(before).map(([request]) => request.bucket))
-      .toEqual(['authored', 'reviewRequested'])
-    expect(store.rows).toHaveLength(2)
-    expect(store.counts).toEqual({ authored: 2, reviewRequested: 2 })
-    expect(store.restored).toBe(true)
-    await store.initialize()
-    expect(store.bucket).toBeNull()
-    expect(mockCommands.getPrInboxLastUsedFilter).toHaveBeenCalledTimes(0)
   })
 
   it('reports one reconnect row per restored but disconnected account', async () => {
@@ -1125,7 +1004,7 @@ describe('pull request inbox store', () => {
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], [inboxAccountStatus({ connectionId, bucket: request.bucket,
         state: { kind: 'failed', reason: 'authentication' } })])))
-    await usePullRequestInboxStore().loadDashboard()
+    await usePullRequestInboxStore().load()
     expect(useMessagesStore().items.filter(item => item.key === failureKey)).toHaveLength(1)
 
     useProvidersStore().transitionAccount(connectionId, { kind: 'credentialPending', account: {

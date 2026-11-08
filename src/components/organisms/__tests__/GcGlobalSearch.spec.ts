@@ -226,7 +226,7 @@ describe('GcGlobalSearch', () => {
       loadState: 'error', error: { code: 'repository_path_unavailable', message: 'Path missing' },
     })
     await flushPromises()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
 
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
@@ -246,7 +246,7 @@ describe('GcGlobalSearch', () => {
       refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' },
     })
     await flushPromises()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
 
     await wrapper.get('[data-ui="global-search.result"]').trigger('click')
@@ -569,7 +569,7 @@ describe('GcGlobalSearch', () => {
     expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
   })
 
-  it.each(['settings', 'home', 'review'] as const)(
+  it.each(['settings', 'pullRequests', 'review'] as const)(
     'returns to the owning repository history from %s before selecting a ref', async (view) => {
       const workspace = useWorkspaceStore()
       const owner = workspace.openRepositoryTab('/repo')

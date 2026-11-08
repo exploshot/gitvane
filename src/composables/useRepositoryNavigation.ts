@@ -345,7 +345,7 @@ export function useRepositoryNavigation() {
     forgetSelection(repository, tabId)
     const closingActiveTab = workspace.activeTabId === tabId
     const successor = workspace.closeTab(tabId)
-    if (successor === null) shell.navigate({ view: 'home', surface: shell.repositorySurface })
+    if (successor === null) shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface })
     else if (workspace.activeTabId === successor && (shell.activeView === 'repository' || shell.activeView === 'review')) {
       shell.navigate({ view: workspace.tabFor(successor)?.kind === 'review' ? 'review' : 'repository', surface: shell.repositorySurface })
       if (closingActiveTab) hydrateRestoredTab(successor)

@@ -180,7 +180,7 @@ describe('useShellStore', () => {
 
   it('starts at home', () => {
     const shell = useShellStore()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
   })
 
   it('derives repositoryOpen from the repository store', () => {

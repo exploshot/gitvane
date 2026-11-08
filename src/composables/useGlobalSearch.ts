@@ -59,7 +59,7 @@ export function useGlobalSearch() {
 
   function commandUnavailable(id: GlobalSearchCommandId): boolean {
     if (id === 'density') return !settings.loaded || settings.busy
-    if (id === 'settings' || id === 'shortcuts' || id === 'home' || id === 'pullRequests' || id === 'agents') return false
+    if (id === 'settings' || id === 'shortcuts' || id === 'pullRequests' || id === 'agents') return false
     if (id === 'repository') return repoPath.value === null
     return repositoryActionUnavailability(shell, id) !== null
   }
@@ -68,7 +68,7 @@ export function useGlobalSearch() {
     if (commandUnavailable(id)) return false
     if (id === 'settings') { shell.openSettings(); return true }
     if (id === 'shortcuts') { shell.shortcutsModalOpen = true; return true }
-    if (id === 'home' || id === 'pullRequests' || id === 'agents' || id === 'repository') {
+    if (id === 'pullRequests' || id === 'agents' || id === 'repository') {
       shell.navigate({ view: id, surface: shell.repositorySurface })
       return true
     }

@@ -15,21 +15,17 @@ import { useWorkspaceTabDrag } from '@/composables/useWorkspaceTabDrag'
 import { workspaceTabDisplayLabel } from '@/composables/workspaceTabPresentation'
 import { CLOSE_TAB_SHORTCUT, matchesKeyboardShortcut, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
 import {
-  DASHBOARD_TAB_ICON,
   NEW_TAB_ICON,
   NO_TAB_INDEX,
   PREVIOUS_TAB_OFFSET,
   WORKSPACE_TABS_LAYOUT_CLASSES,
   WORKSPACE_TAB_STRIP_CLASSES,
   WORKSPACE_TAB_COPY,
-  WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { TabId, WorkspaceTab } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
-
-const DASHBOARD_MEMBER_ID = 'dashboard'
 
 const shell = useShellStore()
 const workspace = useWorkspaceStore()
@@ -40,7 +36,6 @@ const navigation = useRepositoryNavigation()
 const { openRepository, opening } = useOpenRepositoryStore().createSession()
 const drag = useWorkspaceTabDrag()
 
-const dashboardRef = ref<InstanceType<typeof GcButton> | null>(null)
 const stripRef = ref<HTMLDivElement | null>(null)
 const tabRefs = new Map<TabId, InstanceType<typeof GcWorkspaceTab>>()
 
@@ -55,16 +50,8 @@ function setTabRef(tabId: TabId, instance: Element | ComponentPublicInstance | n
   tabRefs.set(tabId, instance as InstanceType<typeof GcWorkspaceTab>)
 }
 
-function isDashboardCurrent(): boolean {
-  return activeView.value === 'home'
-}
-
 function isTabCurrent(tabId: TabId): boolean {
   return activeTabId.value === tabId && activeView.value === (workspace.tabFor(tabId)?.kind === 'review' ? 'review' : 'repository')
-}
-
-function selectDashboard(): void {
-  shell.navigate({ view: 'home', surface: shell.repositorySurface })
 }
 
 function selectTab(tabId: TabId): void {
@@ -75,20 +62,13 @@ function tabDisplayLabel(tab: WorkspaceTab): string {
   return workspaceTabDisplayLabel(tab, connections.recordFor(tab.repoPath))
 }
 
-function focusDashboard(): void {
-  dashboardRef.value?.focus()
-}
-
 function focusTab(tabId: TabId): void {
   tabRefs.get(tabId)?.focus()
 }
 
 function focusSuccessorAfterClose(closedIndex: number): void {
   const successor = tabs.value[closedIndex] ?? tabs.value[closedIndex - PREVIOUS_TAB_OFFSET] ?? null
-  if (successor === null) {
-    focusDashboard()
-    return
-  }
+  if (successor === null) return
   focusTab(successor.id)
 }
 
@@ -182,7 +162,7 @@ function onTabShortcut(event: KeyboardEvent): void {
   }
   if (!matchesKeyboardShortcut(event, CLOSE_TAB_SHORTCUT)) return
   event.preventDefault()
-  if (activeTabId.value !== null && !isDashboardCurrent() && activeView.value !== 'settings') closeTab(activeTabId.value)
+  if (activeTabId.value !== null && activeView.value !== 'settings') closeTab(activeTabId.value)
 }
 
 onMounted(() => window.addEventListener('keydown', onTabShortcut))
@@ -204,19 +184,6 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     @pointerdown.capture="suppressPointerClick = false"
     @click.capture="onClickCapture"
   >
-    <GcButton unstyled
-      ref="dashboardRef"
-      type="button"
-      data-ui="workspace-tab-dashboard"
-      :data-member-id="DASHBOARD_MEMBER_ID"
-      :aria-current="isDashboardCurrent() ? 'true' : undefined"
-      :class="isDashboardCurrent() ? WORKSPACE_TAB_SURFACE_CLASSES.current : WORKSPACE_TAB_SURFACE_CLASSES.inactive"
-      class="flex h-full shrink-0 items-center gap-[var(--gc-shell-tab-gap)] border px-[var(--gc-shell-tab-padding-x)] text-gc-12 font-medium focus-visible:outline focus-visible:outline-ac"
-      @click="selectDashboard"
-    >
-      <GcIcon :name="DASHBOARD_TAB_ICON" size="branch" />
-      {{ WORKSPACE_TAB_COPY.dashboardLabel }}
-    </GcButton>
     <GcMenuButton
       v-if="tabs.length > 0"
       data-ui="workspace-tab-menu"

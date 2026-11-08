@@ -11,7 +11,7 @@ const migratedSources = {
   ...import.meta.glob<string>('/src/stores/reviewRepositoryGrantRecoveries.ts', { query: '?raw', import: 'default', eager: true }),
 }
 const ticketFiles = new Set([
-  'GcCiInsights.vue', 'GcCouplingWarnings.vue', 'GcDashboardConnections.vue',
+  'GcCiInsights.vue', 'GcCouplingWarnings.vue',
   'GcDependencyDiffInsights.vue', 'GcIssueHoverWorkspace.vue', 'GcJiraIssueActions.vue',
   'GcLocalReview.vue', 'GcPrFinishReviewModal.vue', 'GcPreviewComparisonPanel.vue',
   'GcPreviewPanel.vue', 'GcPullRequestList.vue', 'GcRepositoryPullRequestsPanel.vue',

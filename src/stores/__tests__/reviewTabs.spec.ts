@@ -489,7 +489,7 @@ describe('independent provider review tabs', () => {
     expect(workspace.activeTabId).toBe(repo)
     expect(shell.activeView).toBe('repository')
     navigation.closeTab(repo)
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
   })
   it('retains provider errors owned by a review tab when that tab closes', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore(), toasts = useToastStore()

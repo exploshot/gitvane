@@ -95,11 +95,6 @@ export const CLOSE_TAB_SHORTCUT: KeyboardShortcut = {
   modifiers: ['Mod'], keys: ['w'],
 }
 
-export const SHOW_HOME_SHORTCUT: KeyboardShortcut = {
-  id: 'navigation-show-home', group: 'Navigation', label: 'Go to Home',
-  modifiers: ['Alt'], keys: ['1'], code: 'Digit1',
-}
-
 export const SHOW_REPOSITORY_SHORTCUT: KeyboardShortcut = {
   id: 'navigation-show-repository', group: 'Navigation', label: 'Go to the repository',
   modifiers: ['Alt'], keys: ['2'], code: 'Digit2',
@@ -207,7 +202,6 @@ export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
   OPEN_COMMAND_PALETTE_SHORTCUT,
   NEW_TAB_SHORTCUT,
   CLOSE_TAB_SHORTCUT,
-  SHOW_HOME_SHORTCUT,
   SHOW_REPOSITORY_SHORTCUT,
   SHOW_PULL_REQUESTS_SHORTCUT,
   SHOW_AGENTS_SHORTCUT,
@@ -339,7 +333,6 @@ export interface ViewShortcut {
 }
 
 export const VIEW_SHORTCUTS: readonly ViewShortcut[] = [
-  { shortcut: SHOW_HOME_SHORTCUT, view: 'home' },
   { shortcut: SHOW_REPOSITORY_SHORTCUT, view: 'repository' },
   { shortcut: SHOW_PULL_REQUESTS_SHORTCUT, view: 'pullRequests' },
   { shortcut: SHOW_AGENTS_SHORTCUT, view: 'agents' },

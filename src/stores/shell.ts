@@ -78,7 +78,7 @@ function applyTabState(target: ShellTabState, source: ShellTabState): void {
 export const useShellStore = defineStore('shell', {
   state: (): ShellStoreState => ({
     settingsSection: DEFAULT_SETTINGS_SECTION,
-    activeView: 'home',
+    activeView: 'pullRequests',
     agentRunTarget: null,
     navigationRevision: 0,
     repositoryPickerOpen: false,
@@ -202,7 +202,7 @@ export const useShellStore = defineStore('shell', {
         this.goBack()
         return
       }
-      this.navigate({ view: this.repositoryOpen ? 'repository' : 'home', surface: this.repositorySurface })
+      this.navigate({ view: this.repositoryOpen ? 'repository' : 'pullRequests', surface: this.repositorySurface })
     },
     goBack(): void {
       if (!this.canGoBack) return

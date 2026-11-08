@@ -132,7 +132,7 @@ describe('useRepositoryNavigation', () => {
 
     if (action === 'switch') navigation.activateTab(other)
     else navigation.closeTab(restored)
-    shell.navigate({ view: 'home', surface: shell.repositorySurface })
+    shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface })
     complete()
     await pending
 
@@ -140,7 +140,7 @@ describe('useRepositoryNavigation', () => {
     expect(load).toHaveBeenCalledWith(SLOW_REPO, restored)
     expect(workspace.activeTabId).toBe(other)
     expect(repository.repoPath).toBe(SECOND_REPO)
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     if (action === 'close') expect(workspace.tabFor(restored)).toBeNull()
   })
 
@@ -1149,10 +1149,10 @@ describe('useRepositoryNavigation', () => {
     }))
     const pending = useRepositoryNavigation().openPath('/repo')
     const shell = useShellStore()
-    shell.activeView = 'home'
+    shell.activeView = 'pullRequests'
     complete()
     await pending
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
   })
 
   it('opens one tab per path and re-activates an open tab instead of reloading it', async () => {
@@ -1235,7 +1235,7 @@ describe('useRepositoryNavigation', () => {
     const firstTab = workspace.activeTabId
     await navigation.openPath('/second')
     if (firstTab === null) throw new Error('The first tab must be registered')
-    shell.activeView = 'home'
+    shell.activeView = 'pullRequests'
 
     expect(navigation.activateTab(firstTab)).toBe(true)
 
@@ -1265,7 +1265,7 @@ describe('useRepositoryNavigation', () => {
     expect(workspace.tabCount).toBe(0)
     expect(shell.repositorySurface).toBe('graph')
     expect(shell.managingWorktrees).toBe(false)
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
   })
 })
 

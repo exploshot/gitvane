@@ -55,7 +55,7 @@ function mountApp() {
     GcAppShell: { template: '<div><slot /><slot name="rail" /><slot name="topbar" /><slot name="statusbar" /></div>' },
     GcIssueHoverWorkspace: { template: '<div><slot /></div>' },
     GcNavigationRail: true, GcTopBar: true, GcStatusBar: true, GcToastHost: true,
-    GcHistoryPurgeWizard: true, GcKeyboardShortcutsModal: true, GcDashboardView: true,
+    GcHistoryPurgeWizard: true, GcKeyboardShortcutsModal: true,
     GcRepositoryView: true, GcPullRequestsView: true, GcReviewWorkspaceView: true,
     GcAgentsView: true, GcSettingsView: true,
   } } })

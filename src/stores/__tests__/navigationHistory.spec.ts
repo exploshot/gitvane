@@ -39,7 +39,7 @@ function parkedHistory(tabId: TabId): ParkedHistory {
 
 function navigateToDashboard(): void {
   const shell = useShellStore()
-  shell.navigate({ view: 'home', surface: shell.repositorySurface })
+  shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface })
 }
 
 function deferred<T>() {
@@ -87,14 +87,14 @@ describe('navigation history', () => {
     const tabId = workspace.openRepositoryTab(FIRST_REPO)
     shell.navigate(GRAPH)
     navigateToDashboard()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(navigation.activateTab(tabId)).toBe(true)
     expect(shell.activeView).toBe('repository')
     const pastAfterReselect = shell.past.length
     expect(pastAfterReselect).toBeGreaterThan(0)
     expect(shell.canGoBack).toBe(true)
     shell.goBack()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(shell.past.length).toBe(pastAfterReselect - 1)
     expect(shell.canGoForward).toBe(true)
     shell.goForward()
@@ -124,7 +124,7 @@ describe('navigation history', () => {
     expect(shell.past.length).toBe(parkedA.past + 1)
     expect(parkedHistory(tabB).past).toBe(parkedBPast)
     shell.goBack()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(shell.repositorySurface).toBe('rebase')
   })
 
@@ -144,7 +144,7 @@ describe('navigation history', () => {
     expect(shell.past.length).toBe(1)
     expect(shell.future.length).toBe(0)
     shell.goBack()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(shell.past.length).toBe(0)
   })
 
@@ -179,7 +179,7 @@ describe('navigation history', () => {
     expect(navigation.closeTab(only)).toBeNull()
 
     expect(shell.activeTabId).toBeNull()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(shell.past.length).toBe(0)
     expect(shell.future.length).toBe(0)
     expect(shell.canGoBack).toBe(false)

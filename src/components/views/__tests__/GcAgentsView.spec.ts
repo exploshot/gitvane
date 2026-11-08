@@ -178,7 +178,7 @@ describe('GcAgentsView', () => {
     expect(chip.classes()).toContain('border')
     expect(wrapper.get('[data-ui="agent-workspace.search"]').attributes('placeholder')).toBe(AGENT_WORKBENCH_COPY.searchRuns)
     await chip.trigger('click')
-    expect(useShellStore(pinia).activeView).toBe('home')
+    expect(useShellStore(pinia).activeView).toBe('pullRequests')
   })
   it('shows coalesced denial counts and overflow from run history', async () => {
     mocks.getAgentRunDetail.mockResolvedValue({
@@ -1965,7 +1965,7 @@ describe('GcAgentsView', () => {
     expect(shell.repositorySurface).toBe(returnSurface)
   })
 
-  it.each(['home', 'review'] as const)('returns to the saved repository surface from %s', async origin => {
+  it.each(['pullRequests', 'review'] as const)('returns to the saved repository surface from %s', async origin => {
     const pinia = createPinia()
     useWorkspaceStore(pinia).openRepositoryTab(AGENT_TEST_REPOSITORY)
     useRepositoryStore(pinia).repoPath = AGENT_TEST_REPOSITORY
@@ -2055,9 +2055,9 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-workspace.return-unavailable"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="agent-workspace"]').text()).not.toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable(AGENT_TEST_REPOSITORY))
     expect(useMessagesStore(pinia).items.some(item => item.text === AGENT_WORKSPACE_COPY.repositoryUnavailable(AGENT_TEST_REPOSITORY))).toBe(true)
-    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToPullRequests)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(workspace.activeTabId).toBe(reviewTabId)
   })
 
@@ -2092,9 +2092,9 @@ describe('GcAgentsView', () => {
     expect(originState.repoPath).toBe(AGENT_TEST_REPOSITORY)
     expect(wrapper.find('[data-ui="agent-workspace.return-unavailable"]').exists()).toBe(false)
     expect(useMessagesStore(pinia).items.some(item => item.text === AGENT_WORKSPACE_COPY.repositoryUnavailable(AGENT_TEST_REPOSITORY))).toBe(true)
-    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToPullRequests)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
     expect(workspace.activeTabId).toBe(reviewTabId)
   })
 
@@ -2160,9 +2160,9 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain('Flow library')
     expect(wrapper.find('[data-ui="agent-workspace.return-unavailable"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToPullRequests)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
   })
 
   it('escapes bidi controls in a mapped repository worktree path', async () => {

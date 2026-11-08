@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import App from '@/App.vue'
-import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
@@ -44,7 +43,7 @@ const RAIL_WIDTH_CLASS_PREFIX = 'w-gc-'
 const TRAFFIC_LIGHT_BUTTON_SIZE_PX = 14
 const TRAFFIC_LIGHT_BUTTON_PITCH_PX = 20
 const TRAFFIC_LIGHT_BUTTON_COUNT = 3
-const SHIPPED_RAIL_VIEWS = ['home', 'repository', 'pullRequests', 'agents'] as const
+const SHIPPED_RAIL_VIEWS = ['repository', 'pullRequests', 'agents'] as const
 
 type WindowConfig = { label: string; trafficLightPosition?: { x: number; y: number } }
 type TauriConfig = { app: { windows: WindowConfig[] } }
@@ -100,7 +99,7 @@ describe('GcNavigationRail', () => {
     expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
     for (const [index, destination] of destinations.entries()) {
       const view = RAIL_DESTINATIONS[index]!.view
-      expect(destination.get('button').element.disabled).toBe(view !== 'home' && view !== 'pullRequests')
+      expect(destination.get('button').element.disabled).toBe(view !== 'pullRequests')
       expect(destination.get('button').attributes('aria-label')).toBe(destination.props('label'))
       expect(destination.get('button').text()).toBe(destination.props('label'))
       expect(destination.get('button').attributes('aria-current')).toBe(view === shell.activeView ? 'page' : undefined)
@@ -178,7 +177,7 @@ describe('GcNavigationRail', () => {
     expect(accountMenu.attributes('aria-label')).toBe(PROVIDER_COPY.accountMenu)
   })
 
-  it('navigates the mounted shell regions and returns to the Dashboard', async () => {
+  it('navigates the mounted shell regions and returns to pull requests', async () => {
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
     repository.repoPath = '/repository'
@@ -188,7 +187,7 @@ describe('GcNavigationRail', () => {
         stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
       },
     })
-    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
+    const views = { repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
     const header = wrapper.getComponent(GcTopBar).element
     const footer = wrapper.getComponent(GcStatusBar).element
     const rail = wrapper.getComponent(GcNavigationRail).element
@@ -220,10 +219,10 @@ describe('GcNavigationRail', () => {
       expect(inactiveViews.length).toBeGreaterThan(0)
       for (const [, component] of inactiveViews) expect(wrapper.findComponent(component).exists()).toBe(false)
     }
-    const home = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY.home)
+    const home = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY.pullRequests)
     expect(home).toBeDefined()
     await home!.get('button').trigger('click')
-    expect(wrapper.get('main').findComponent(GcDashboardView).exists()).toBe(true)
+    expect(wrapper.get('main').findComponent(GcPullRequestsView).exists()).toBe(true)
     expect(wrapper.get('main').findComponent(GcRepositoryView).exists()).toBe(false)
   })
 

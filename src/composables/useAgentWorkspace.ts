@@ -451,7 +451,7 @@ function returnFromWorkspace(): void {
     shell.navigate({ view: 'repository', surface: originSurface })
     return
   }
-  shell.navigate({ view: 'home', surface: shell.repositorySurface })
+  shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface })
 }
 
 function act(runId: AgentRunId, action: AgentRunAction): void {

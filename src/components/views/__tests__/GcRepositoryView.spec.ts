@@ -255,7 +255,7 @@ it('starts history with a compact search and a resizable persisted-width inspect
   expect(inspectorResize!.props('max')).toBe(REPO_LAYOUT.maxInspector)
 })
 
-function mountAppWithRepository(origin: 'home' | 'settings', unavailable = false) {
+function mountAppWithRepository(origin: 'pullRequests' | 'settings', unavailable = false) {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   repository.$patch({ repoPath: '/repo', loadState: 'ready', branches: [{ ...makeBranch('main', rootCommit.sha), isHead: true }],
@@ -264,7 +264,7 @@ function mountAppWithRepository(origin: 'home' | 'settings', unavailable = false
   const shell = useShellStore(pinia)
   if (origin === 'settings') shell.openSettings()
   const wrapper = mount(App, { attachTo: document.body, global: { plugins: [pinia], stubs: {
-    teleport: true, GcCommitGraphList: true, GcDashboardView: true, GcSettingsView: true,
+    teleport: true, GcCommitGraphList: true, GcSettingsView: true,
     GcPullRequestsView: true, GcReviewWorkspaceView: true, GcAgentsView: true,
     GcHistoryPurgeWizard: true, GcToastHost: true, GcKeyboardShortcutsModal: true,
     GcIssueHoverWorkspace: { template: '<div><slot /></div>' }, GcNavigationRail: true, GcStatusBar: true,
@@ -276,9 +276,9 @@ function mountAppWithRepository(origin: 'home' | 'settings', unavailable = false
 
 describe('App repository palette transition', () => {
   it.each([
-    ['home', 'stash', null], ['settings', 'stash', null],
-    ['home', 'fetch', REPOSITORY_COMMAND_COPY.fetch], ['settings', 'fetch', REPOSITORY_COMMAND_COPY.fetch],
-    ['home', 'new branch', REPOSITORY_COMMAND_COPY.branch], ['settings', 'new branch', REPOSITORY_COMMAND_COPY.branch],
+    ['pullRequests', 'stash', null], ['settings', 'stash', null],
+    ['pullRequests', 'fetch', REPOSITORY_COMMAND_COPY.fetch], ['settings', 'fetch', REPOSITORY_COMMAND_COPY.fetch],
+    ['pullRequests', 'new branch', REPOSITORY_COMMAND_COPY.branch], ['settings', 'new branch', REPOSITORY_COMMAND_COPY.branch],
   ] as const)('opens %s palette action %s after the repository view mounts', async (origin, query, panelLabel) => {
     const { wrapper, shell } = mountAppWithRepository(origin)
     await flushPromises()
@@ -298,9 +298,9 @@ describe('App repository palette transition', () => {
   })
 
   it.each([
-    ['home', 'stash'], ['settings', 'stash'],
-    ['home', 'fetch'], ['settings', 'fetch'],
-    ['home', 'new branch'], ['settings', 'new branch'],
+    ['pullRequests', 'stash'], ['settings', 'stash'],
+    ['pullRequests', 'fetch'], ['settings', 'fetch'],
+    ['pullRequests', 'new branch'], ['settings', 'new branch'],
   ] as const)('keeps an unavailable repository closed for %s palette action %s', async (origin, query) => {
     const { wrapper, shell } = mountAppWithRepository(origin, true)
     await flushPromises()
@@ -1932,7 +1932,7 @@ describe('GcRepositoryView', () => {
     await nextTick()
     expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
 
-    shell.navigate({ view: 'home', surface: 'graph' })
+    shell.navigate({ view: 'pullRequests', surface: 'graph' })
     shell.navigate({ view: 'repository', surface: 'graph' })
     await nextTick()
     expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)

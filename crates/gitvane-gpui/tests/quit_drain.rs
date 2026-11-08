@@ -2,7 +2,7 @@ use std::future::pending;
 use std::time::Duration;
 
 use gitvane_gpui::copy;
-use gitvane_gpui::quit::{QUIT_DRAIN_BUDGET, QuitGate, bounded};
+use gitvane_gpui::quit::{QUIT_DRAIN_BUDGET, QuitGate, QuitStep, bounded};
 use shared_errors::Error;
 
 const SHORT_BUDGET: Duration = Duration::from_millis(20);
@@ -46,10 +46,26 @@ fn the_drain_budget_is_bounded() {
 }
 
 #[test]
-fn gate_admits_one_drain_until_it_ends() {
+fn gate_admits_one_drain_until_it_settles() {
     let gate = QuitGate::default();
-    let attempts = [gate.begin(), gate.begin()];
-    assert_eq!(attempts, [true, false]);
-    gate.end();
-    assert!(gate.begin());
+    assert_eq!([gate.request(), gate.request()], [QuitStep::Drain, QuitStep::Wait]);
+    assert!(!gate.drained());
+}
+
+#[test]
+fn request_after_a_failed_drain_forces_the_quit() {
+    let gate = QuitGate::default();
+    assert_eq!(gate.request(), QuitStep::Drain);
+    gate.settle(false);
+    assert!(!gate.drained());
+    assert_eq!([gate.request(), gate.request()], [QuitStep::Force, QuitStep::Force]);
+}
+
+#[test]
+fn a_completed_drain_marks_the_fallback_unnecessary() {
+    let gate = QuitGate::default();
+    assert!(!gate.drained());
+    assert_eq!(gate.request(), QuitStep::Drain);
+    gate.settle(true);
+    assert!(gate.drained());
 }

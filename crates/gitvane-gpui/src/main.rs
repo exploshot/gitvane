@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -7,7 +8,7 @@ use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECT
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
-use gitvane_gpui::quit;
+use gitvane_gpui::quit::{self, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
@@ -100,7 +101,23 @@ fn main() {
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let runtime = DashboardRuntime::from_session(handle, session);
     runtime.activate();
+    let lifecycle = runtime.clone();
+    let gate = Rc::new(QuitGate::default());
     application().with_assets(IconAssets).run(move |cx: &mut App| {
+        // see NGG-2056
+        let fallback_remote = Arc::clone(&remote);
+        let fallback_gate = Rc::clone(&gate);
+        cx.on_app_quit(move |_| {
+            let shutdown = (!fallback_gate.drained()).then(|| fallback_remote.shutdown());
+            async move {
+                if let Some(shutdown) = shutdown
+                    && let Err(error) = shutdown.await
+                {
+                    tracing::warn!(%error, "remote session shutdown did not complete");
+                }
+            }
+        })
+        .detach();
         if let Err(error) = registry.bind(cx) {
             binding_failures.push(error);
         }
@@ -131,6 +148,7 @@ fn main() {
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
             let (quit_remote, quit_runtime) = (Arc::clone(&remote), runtime.clone());
+            let quit_gate = Rc::clone(&gate);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
                     .with_pull_requests(panel)
@@ -138,7 +156,7 @@ fn main() {
             });
             let jobs = dashboard.read(cx).jobs().clone();
             if let Err(failure) =
-                quit::install(quit_remote, quit_runtime, jobs, messages.clone(), cx)
+                quit::install(quit_remote, quit_runtime, jobs, messages.clone(), quit_gate, cx)
             {
                 messages.update(cx, |messages, cx| {
                     messages.push(SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
@@ -155,4 +173,9 @@ fn main() {
             Err(error) => fail(STAGE_WINDOW, error),
         }
     });
+    if !gate.drained()
+        && let Err(error) = tokio_runtime.block_on(lifecycle.deactivate())
+    {
+        tracing::warn!(%error, "dashboard deactivation did not complete");
+    }
 }

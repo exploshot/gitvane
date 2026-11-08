@@ -26,18 +26,49 @@ pub async fn bounded<T>(budget: Duration, work: impl Future<Output = Result<T>>)
         .map_err(|_| Error::Ipc { detail: copy::QUIT_DRAIN_TIMED_OUT.to_owned() })?
 }
 
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitStage {
+    Idle,
+    Draining,
+    Failed,
+    Drained,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitStep {
+    Drain,
+    Wait,
+    Force,
+}
+
 pub struct QuitGate {
-    draining: Cell<bool>,
+    stage: Cell<QuitStage>,
+}
+
+impl Default for QuitGate {
+    fn default() -> Self {
+        Self { stage: Cell::new(QuitStage::Idle) }
+    }
 }
 
 impl QuitGate {
-    pub fn begin(&self) -> bool {
-        !self.draining.replace(true)
+    pub fn request(&self) -> QuitStep {
+        match self.stage.get() {
+            QuitStage::Idle | QuitStage::Drained => {
+                self.stage.set(QuitStage::Draining);
+                QuitStep::Drain
+            }
+            QuitStage::Draining => QuitStep::Wait,
+            QuitStage::Failed => QuitStep::Force,
+        }
     }
 
-    pub fn end(&self) {
-        self.draining.set(false);
+    pub fn settle(&self, drained: bool) {
+        self.stage.set(if drained { QuitStage::Drained } else { QuitStage::Failed });
+    }
+
+    pub fn drained(&self) -> bool {
+        self.stage.get() == QuitStage::Drained
     }
 }
 
@@ -79,22 +110,24 @@ pub fn install(
     runtime: DashboardRuntime,
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
+    gate: Rc<QuitGate>,
     cx: &mut App,
 ) -> Result<()> {
     let binding =
         KeyBinding::load(quit_keystroke(), Box::new(QuitApplication), None, false, None, cx)
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
     cx.bind_keys([binding]);
-    let gate = Rc::new(QuitGate::default());
     cx.on_action(move |_: &QuitApplication, cx: &mut App| {
-        if !gate.begin() {
-            return;
+        match gate.request() {
+            QuitStep::Wait => return,
+            QuitStep::Force => return cx.quit(),
+            QuitStep::Drain => {}
         }
         let work = drain(&remote, &runtime, QUIT_DRAIN_BUDGET);
         let (gate, jobs, messages) = (Rc::clone(&gate), jobs.clone(), messages.clone());
         cx.spawn(async move |cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_QUIT_DRAIN, work, cx).await;
-            gate.end();
+            gate.settle(outcome.is_ok());
             match outcome {
                 Ok(()) => cx.update(|cx| cx.quit()),
                 Err(error) => messages.update(cx, |messages, cx| {

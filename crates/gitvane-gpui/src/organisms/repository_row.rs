@@ -12,7 +12,7 @@ use crate::element_ids::{
     unavailable_state_selector,
 };
 use crate::model::{RowBody, RowView, StatusTone};
-use crate::molecules::{action_column, name_column, row_cells, spanning_cell};
+use crate::molecules::{action_column, data_span, main_columns, name_column, row_cells};
 use crate::theme;
 
 pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -35,17 +35,21 @@ fn status_color(tone: StatusTone) -> u32 {
 
 fn unavailable_cell(message: &'static str, path: &str) -> Div {
     let selector = unavailable_state_selector(path);
-    spanning_cell().debug_selector(move || selector).text_color(rgb(theme::DANGER)).child(message)
+    data_span()
+        .text_sm()
+        .debug_selector(move || selector)
+        .text_color(rgb(theme::DANGER))
+        .child(message)
 }
 
-fn cells_of(body: &RowBody, path: &str) -> Vec<Div> {
+fn data_cells(body: &RowBody, path: &str) -> Div {
     match body {
-        RowBody::Loading => row_cells(path, copy::UNKNOWN, copy::UNKNOWN, copy::UNKNOWN).into(),
+        RowBody::Loading => row_cells(path, copy::UNKNOWN, copy::UNKNOWN, copy::UNKNOWN),
         RowBody::Ready(summary) | RowBody::Stale(summary) => {
-            row_cells(path, &summary.head, &summary.changes(), &summary.sync).into()
+            row_cells(path, &summary.head, &summary.changes(), &summary.sync)
         }
-        RowBody::Unavailable(message) => vec![unavailable_cell(message, path)],
-        RowBody::RemoteClosed => vec![unavailable_cell(copy::REMOTE_CLOSED, path)],
+        RowBody::Unavailable(message) => unavailable_cell(message, path),
+        RowBody::RemoteClosed => unavailable_cell(copy::REMOTE_CLOSED, path),
     }
 }
 
@@ -186,9 +190,16 @@ pub fn repository_row(
         .border_color(rgb(theme::PANEL_BORDER))
         .child(icon(IconName::Folder, theme::TEXT_SECONDARY))
         .child(status_dot(status_color(row.status)))
-        .child(name_column().flex().flex_col().child(title_line(row)).child(
-            div().truncate().child(muted_text(SharedString::from(row.display_path.clone()))),
-        ))
-        .children(cells_of(&row.body, &row.path))
+        .child(
+            main_columns()
+                .child(
+                    name_column().flex().flex_col().child(title_line(row)).child(
+                        div()
+                            .truncate()
+                            .child(muted_text(SharedString::from(row.display_path.clone()))),
+                    ),
+                )
+                .child(data_cells(&row.body, &row.path)),
+        )
         .child(action_cell)
 }

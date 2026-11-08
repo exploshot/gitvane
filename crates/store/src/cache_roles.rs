@@ -177,7 +177,7 @@ fn open_cache_database(
         CacheFileStatus::Active => {
             return Err(store_failure("open_cache", CACHE_OPERATION, "cache is open elsewhere"));
         }
-        CacheFileStatus::Invalid => {
+        CacheFileStatus::Invalid | CacheFileStatus::Outdated => {
             return Ok((
                 rebuild_cache(directory, instance, identity)?,
                 CacheCompaction::NotAttempted,
@@ -313,8 +313,9 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
         let identity = file_identity_from_file(&file)?;
         let database = match crate::db::try_open_file(file)? {
             CacheFileStatus::Open(database) if validate_identity(&database, &candidate).is_ok() => {
-                database
+                Some(database)
             }
+            CacheFileStatus::Outdated => None,
             CacheFileStatus::Open(_) | CacheFileStatus::Invalid => {
                 retained_invalid += 1;
                 residues.push(CacheCleanupResidue::Invalid { location: name });
@@ -422,18 +423,22 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
         return Ok(QuarantineCleanup::Invalid);
     }
     let file = open_existing_cache_file(&quarantine, &name)?;
-    match crate::db::try_open_file(file)? {
+    let database = match crate::db::try_open_file(file)? {
         CacheFileStatus::Open(database) if validate_identity(&database, &candidate).is_ok() => {
-            unlinkat(&quarantine, &name, AtFlags::empty())
-                .map_err(store_err("remove_inactive", CACHE_PATH_SUBJECT))?;
-            drop(database);
-            unlinkat(directory, quarantine_name, AtFlags::REMOVEDIR)
-                .map_err(store_err("remove_quarantine", CACHE_PATH_SUBJECT))?;
-            Ok(QuarantineCleanup::Removed)
+            Some(database)
         }
-        CacheFileStatus::Active => Ok(QuarantineCleanup::Active),
-        CacheFileStatus::Open(_) | CacheFileStatus::Invalid => Ok(QuarantineCleanup::Invalid),
-    }
+        CacheFileStatus::Outdated => None,
+        CacheFileStatus::Active => return Ok(QuarantineCleanup::Active),
+        CacheFileStatus::Open(_) | CacheFileStatus::Invalid => {
+            return Ok(QuarantineCleanup::Invalid);
+        }
+    };
+    unlinkat(&quarantine, &name, AtFlags::empty())
+        .map_err(store_err("remove_inactive", CACHE_PATH_SUBJECT))?;
+    drop(database);
+    unlinkat(directory, quarantine_name, AtFlags::REMOVEDIR)
+        .map_err(store_err("remove_quarantine", CACHE_PATH_SUBJECT))?;
+    Ok(QuarantineCleanup::Removed)
 }
 
 #[cfg(not(unix))]

@@ -1,5 +1,5 @@
 use redb::ReadableDatabase;
-use redb::{Database, ReadTransaction, ReadableTable, ReadableTableMetadata, WriteTransaction};
+use redb::{Database, ReadTransaction, ReadableTable, ReadableTableMetadata};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, GraphLayoutRow};
@@ -11,8 +11,7 @@ use crate::schema::{
     COMMIT_INDEX_NODES as NODES, COMMIT_INDEX_PIN_COVERAGE as PIN_COVERAGE,
     COMMIT_INDEX_PIN_LAYOUT as PIN_LAYOUT, COMMIT_INDEX_POSITIONS as POSITIONS,
     COMMIT_INDEX_ROW_ORDER as ROW_ORDER, COMMIT_INDEX_ROW_ORIGIN as ROW_ORIGIN,
-    COMMIT_INDEX_ROWS as ROWS, COMMIT_INDEX_TIPS as TIPS, OLD_COMMIT_INDEX_META,
-    OLD_COMMIT_INDEX_ROWS,
+    COMMIT_INDEX_ROWS as ROWS, COMMIT_INDEX_TIPS as TIPS,
 };
 pub const COMMIT_INDEX_MAX_BYTES: u64 = 512 * 1024 * 1024;
 pub const COMMIT_INDEX_MAX_NAMESPACES: u64 = 8;
@@ -44,7 +43,6 @@ const POSITION_RANGE_END: &str = "\u{10ffff}";
 const POSITION_COVERAGE_SENTINEL: u64 = 1;
 const INDEX_KEY_ACCOUNTING_BYTES: u64 = 40;
 const ROW_ORIGIN_CENTER: u64 = u64::MAX / 2;
-const LEGACY_ROW_ORIGIN: u64 = 0;
 const MAX_ROW_ORDER_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -328,62 +326,6 @@ fn row_order(read: &ReadTransaction, repository_key: &[u8; 32]) -> Result<RowOrd
     decode(value.value(), MAX_ROW_ORDER_BYTES)
 }
 
-pub(crate) fn migrate_commit_index_row_order(write: &WriteTransaction) -> Result<(), Error> {
-    let metadata = write.open_table(META).map_err(failure)?;
-    let origins = write.open_table(ROW_ORIGIN).map_err(failure)?;
-    let rows = write.open_table(ROWS).map_err(failure)?;
-    let mut orders = Vec::new();
-    for record in metadata.iter().map_err(failure)? {
-        let (repository, value) = record.map_err(failure)?;
-        let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
-        let stored_origin = origins.get(repository.value()).map_err(failure)?;
-        let origin = if let Some(stored_origin) = stored_origin {
-            stored_origin.value()
-        } else if status.indexed_count == 0 {
-            ROW_ORIGIN_CENTER
-        } else {
-            for ordinal in 0..status.indexed_count {
-                let value = rows
-                    .get((repository.value(), ordinal))
-                    .map_err(failure)?
-                    .ok_or_else(|| failure("legacy commit row is missing"))?;
-                row_oid(value.value())?;
-            }
-            LEGACY_ROW_ORIGIN
-        };
-        let mut next = physical_row(origin, status.indexed_count)?;
-        for row in
-            rows.range((repository.value(), 0)..=(repository.value(), u64::MAX)).map_err(failure)?
-        {
-            let (row, _) = row.map_err(failure)?;
-            next = next.max(
-                row.value()
-                    .1
-                    .checked_add(1)
-                    .ok_or_else(|| failure("commit row allocation exhausted"))?,
-            );
-        }
-        let spans = if status.indexed_count == 0 {
-            Vec::new()
-        } else {
-            vec![RowSpan { first: origin, len: status.indexed_count }]
-        };
-        orders.push((repository.value().to_vec(), origin, RowOrder { spans, next }));
-    }
-    drop(rows);
-    drop(origins);
-    drop(metadata);
-    let mut origins = write.open_table(ROW_ORIGIN).map_err(failure)?;
-    let mut table = write.open_table(ROW_ORDER).map_err(failure)?;
-    for (repository, origin, order) in orders {
-        origins.insert(repository.as_slice(), origin).map_err(failure)?;
-        table
-            .insert(repository.as_slice(), encode(&order, MAX_ROW_ORDER_BYTES)?.as_slice())
-            .map_err(failure)?;
-    }
-    Ok(())
-}
-
 fn physical_row(origin: u64, ordinal: u64) -> Result<u64, Error> {
     origin.checked_add(ordinal).ok_or_else(|| failure("commit row ordinal overflow"))
 }
@@ -463,8 +405,6 @@ where
     let write = db.begin_write().map_err(failure)?;
     let mut resumed = None;
     {
-        write.delete_table(OLD_COMMIT_INDEX_ROWS).map_err(failure)?;
-        write.delete_table(OLD_COMMIT_INDEX_META).map_err(failure)?;
         write.open_table(ROWS).map_err(failure)?;
         let mut origins = write.open_table(ROW_ORIGIN).map_err(failure)?;
         let mut order = write.open_table(ROW_ORDER).map_err(failure)?;

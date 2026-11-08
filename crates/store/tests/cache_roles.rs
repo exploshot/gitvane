@@ -450,3 +450,127 @@ fn gui_open_rebuilds_a_cache_the_format_rejects_and_removes_the_retired_state_fi
     assert!(std::fs::read(&cache).unwrap() != vec![0xFF_u8; FOREIGN_HEADER_BYTES]);
     drop(store::open_gui_cache_store(root.path()).unwrap());
 }
+
+const REDB2_FIXTURE: &[u8] = include_bytes!("fixtures/redb2-cache.redb");
+const REDB2_FILE_FORMAT_BYTE_OFFSET: usize = 64;
+const REDB2_FILE_FORMAT: u8 = 2;
+const OUTDATED_SCHEMA_VERSION: u32 = 24;
+
+fn stored_schema_version(cache: &std::path::Path) -> Option<u32> {
+    use redb::ReadableDatabase;
+    let database = redb::Database::open(cache).unwrap();
+    let read = database.begin_read().unwrap();
+    let table = read.open_table(store::META_TABLE).unwrap();
+    table.get(store::SCHEMA_VERSION_KEY).unwrap().map(|guard| guard.value())
+}
+
+fn set_stored_schema_version(cache: &std::path::Path, version: Option<u32>) {
+    let database = redb::Database::open(cache).unwrap();
+    let write = database.begin_write().unwrap();
+    {
+        let mut table = write.open_table(store::META_TABLE).unwrap();
+        match version {
+            Some(version) => {
+                table.insert(store::SCHEMA_VERSION_KEY, version).unwrap();
+            }
+            None => {
+                table.remove(store::SCHEMA_VERSION_KEY).unwrap();
+            }
+        }
+    }
+    write.commit().unwrap();
+}
+
+#[test]
+fn gui_open_rebuilds_a_real_redb2_cache() {
+    assert_eq!(REDB2_FIXTURE[REDB2_FILE_FORMAT_BYTE_OFFSET], REDB2_FILE_FORMAT);
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    std::fs::write(&cache, REDB2_FIXTURE).unwrap();
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    assert!(std::fs::read(&cache).unwrap() != REDB2_FIXTURE);
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+}
+
+#[test]
+fn gui_open_rebuilds_a_cache_stored_with_an_older_schema_version() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    {
+        let database = redb::Database::open(&cache).unwrap();
+        let write = database.begin_write().unwrap();
+        write
+            .open_table(store::META_TABLE)
+            .unwrap()
+            .insert(store::SCHEMA_VERSION_KEY, OUTDATED_SCHEMA_VERSION)
+            .unwrap();
+        write.commit().unwrap();
+    }
+    assert_eq!(stored_schema_version(&cache), Some(OUTDATED_SCHEMA_VERSION));
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
+}
+
+#[test]
+fn gui_open_rebuilds_a_cache_stored_with_a_newer_schema_version() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    set_stored_schema_version(&cache, Some(store::SCHEMA_VERSION + 1));
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION + 1));
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
+}
+
+#[test]
+fn gui_open_rebuilds_a_cache_with_tables_and_no_schema_version() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    set_stored_schema_version(&cache, None);
+    assert_eq!(stored_schema_version(&cache), None);
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_removes_inactive_cache_whose_meta_table_has_the_wrong_type() {
+    let root = tempfile::tempdir().unwrap();
+    let name = format!("cache-cli-{}.redb", "c".repeat(32));
+    let wrong_type: redb::MultimapTableDefinition<&str, u32> =
+        redb::MultimapTableDefinition::new("meta");
+    {
+        let database = redb::Database::create(root.path().join(&name)).unwrap();
+        let write = database.begin_write().unwrap();
+        write.open_multimap_table(wrong_type).unwrap();
+        write.commit().unwrap();
+    }
+    let instance = store::CacheInstance::cli().unwrap();
+    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
+    assert_eq!(cleanup.removed_inactive + cleanup.retained_invalid, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_removes_inactive_redb2_caches_of_every_role() {
+    let root = tempfile::tempdir().unwrap();
+    let names = [
+        format!("cache-cli-{}.redb", "a".repeat(32)),
+        format!("cache-daemon-{}.redb", "b".repeat(32)),
+    ];
+    for name in &names {
+        std::fs::write(root.path().join(name), REDB2_FIXTURE).unwrap();
+    }
+    assert_eq!(cache_files(root.path()).len(), names.len());
+    let instance = store::CacheInstance::cli().unwrap();
+    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
+    assert_eq!(cleanup.removed_inactive, names.len());
+    assert_eq!(cleanup.retained_invalid, 0);
+    assert!(cleanup.residues.is_empty());
+    for name in &names {
+        assert!(!root.path().join(name).exists());
+    }
+}

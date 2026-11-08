@@ -14,7 +14,7 @@ const LEASE_CAPACITY: usize = 2;
 
 fn gate(scope: Arc<RepositoryScope>) -> Result<Arc<dyn MutationAdmission>, Error> {
     let leases = Arc::new(
-        LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock))
             .map_err(|reason| Error::Validation { reason: reason.to_string() })?,
     );
     Ok(Arc::new(LeaseMutationAdmission::new(scope, leases)))

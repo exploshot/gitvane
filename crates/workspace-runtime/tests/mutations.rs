@@ -91,9 +91,8 @@ async fn separate_default_repository_mutations_both_complete_after_queueing() {
     let (_root, path, scope, scheduler) = fixture();
     let admission = Arc::new(scope.admit(&path).unwrap());
     let common = admission.common().to_path_buf();
-    let leases = Arc::new(
-        LeaseService::new(QUEUED_SUBMISSION_COUNT, Arc::new(SystemLeaseClock::default())).unwrap(),
-    );
+    let leases =
+        Arc::new(LeaseService::new(QUEUED_SUBMISSION_COUNT, Arc::new(SystemLeaseClock)).unwrap());
     let gate: Arc<dyn MutationAdmission> =
         Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
     let (entered, started) = tokio::sync::oneshot::channel();
@@ -200,7 +199,7 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
             )
             .unwrap();
         let admission = Arc::new(scope.admit(&destination_path).unwrap());
-        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
         let gate: Arc<dyn MutationAdmission> =
             Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
         let operation = if pull {
@@ -1076,7 +1075,7 @@ async fn active_run_lease_allows_other_worktree_creation_stage_and_commit() {
 
     let (root, path, scope, scheduler) = fixture();
     let admission = Arc::new(scope.admit(&path).unwrap());
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
     let run_id = shared_types::agent_runtime::AgentRunId::generate().unwrap();
     let run_path = git_engine::agent_worktree_path(path.to_str().unwrap(), run_id).unwrap();

@@ -54,9 +54,8 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
             workspace_runtime::repository_scope::GrantSource::HostConfiguration,
         )
         .unwrap();
-    let leases = Arc::new(
-        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap(),
-    );
+    let leases =
+        Arc::new(LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).unwrap());
     let session = leases.open_session(OWNER).unwrap();
     let admission = Arc::new(scope.admit(&fixture.path).unwrap());
     let worktree = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&leases))

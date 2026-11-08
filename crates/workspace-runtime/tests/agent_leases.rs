@@ -61,7 +61,7 @@ async fn break_lease_refuses_a_valid_id_scoped_to_a_different_repository() {
         None => panic!("fixture repository b path is not UTF-8"),
     };
 
-    let leases = match LeaseService::new(2, Arc::new(SystemLeaseClock::default())) {
+    let leases = match LeaseService::new(2, Arc::new(SystemLeaseClock)) {
         Ok(leases) => leases,
         Err(error) => panic!("failed to construct lease service: {error}"),
     };

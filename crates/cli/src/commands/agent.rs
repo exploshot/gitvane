@@ -671,11 +671,9 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         _ => None,
     };
     let registry = store.load_configured_account_registry()?;
-    let leases = agents::LeaseService::new(
-        DEFAULT_RUN_CAPACITY,
-        Arc::new(agents::SystemLeaseClock::default()),
-    )
-    .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let leases =
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
     let services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(

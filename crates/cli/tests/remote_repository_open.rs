@@ -62,11 +62,8 @@ async fn remote_open_registers_a_grant_that_later_commands_target() {
         .unwrap();
     let admission = Arc::new(scope.admit(&fixture.path).unwrap());
     let leases = Arc::new(
-        agents::LeaseService::new(
-            DEFAULT_RUN_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )
-        .unwrap(),
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .unwrap(),
     );
     let binding = DaemonReadBinding::with_repositories(
         scope,

@@ -876,7 +876,7 @@ async fn list_retirement_and_restart_reconciliation_are_idempotent() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                 .expect("restart lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
@@ -976,7 +976,7 @@ async fn restart_reconciliation_retires_linked_idle_without_prior_read() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                 .expect("restart lease service"),
         ),
         DEFAULT_RUN_CAPACITY,

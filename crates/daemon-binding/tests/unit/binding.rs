@@ -342,7 +342,7 @@ fn nested_repository_loss_keeps_its_typed_error_during_worker_release() {
 }
 
 fn leases() -> Arc<agents::LeaseService> {
-    Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
+    Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock)).unwrap())
 }
 
 #[tokio::test]

@@ -1305,8 +1305,7 @@ fn clean_contained_report() -> TeardownReport {
 }
 
 fn contained_service(fixture: &Fixture) -> (Arc<LeaseService>, agents::WorktreeHandle) {
-    let service =
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("service"));
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("service"));
     let authority: Arc<dyn WorktreeAuthority> = Arc::new(ContainedAuthority {
         path: fixture.worktree.canonical_path.clone(),
         common: fixture._root.path().join("checkout"),

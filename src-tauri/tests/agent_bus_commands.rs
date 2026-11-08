@@ -186,8 +186,7 @@ async fn held_run_delivery_can_be_listed_and_released_after_accept() {
 
 fn run_services(scope: Arc<RepositoryScope>, store: Arc<store::SqlStore>) -> Arc<RunServices> {
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     Arc::new(
         RunServices::new(

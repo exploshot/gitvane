@@ -335,9 +335,7 @@ async fn fixture_with_argument(argument: &str) -> Fixture {
         )
         .expect("grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let leases = Arc::new(
-        LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
-    );
+    let leases = Arc::new(LeaseService::new(WORKERS, Arc::new(SystemLeaseClock)).expect("leases"));
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task");
     launch

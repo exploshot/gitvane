@@ -265,8 +265,7 @@ async fn zero_account_startup(runner: Arc<dyn AgentRunner>) -> ZeroAccountStartu
         scope,
         GitScheduler::new(Default::default()).expect("scheduler"),
         Arc::new(
-            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("leases"),
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("leases"),
         ),
         RunServiceIntegrations {
             mcp_host: Arc::new(TestMcpHost),

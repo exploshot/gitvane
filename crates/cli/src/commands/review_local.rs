@@ -217,11 +217,9 @@ pub(crate) fn services(
         Arc::clone(&store),
         None,
     ));
-    let leases = agents::LeaseService::new(
-        DEFAULT_RUN_CAPACITY,
-        Arc::new(agents::SystemLeaseClock::default()),
-    )
-    .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let leases =
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         store,
         &root,

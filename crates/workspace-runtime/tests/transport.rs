@@ -44,9 +44,8 @@ async fn interactive_mutation_does_not_wait_for_running_fetches() {
         ..Default::default()
     })
     .unwrap();
-    let leases = Arc::new(
-        LeaseService::new(BACKGROUND_FETCH_COUNT, Arc::new(SystemLeaseClock::default())).unwrap(),
-    );
+    let leases =
+        Arc::new(LeaseService::new(BACKGROUND_FETCH_COUNT, Arc::new(SystemLeaseClock)).unwrap());
     let gate: Arc<dyn workspace_runtime::mutations::MutationAdmission> =
         Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
     let credentials: Arc<dyn CredentialSource> = Arc::new(Credentials::default());
@@ -184,9 +183,8 @@ async fn separate_transport_mutations_both_complete_after_queueing() {
     let admission = Arc::new(scope.admit(&path).unwrap());
     let common = admission.common().to_path_buf();
     let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let leases = Arc::new(
-        LeaseService::new(QUEUED_SUBMISSION_COUNT, Arc::new(SystemLeaseClock::default())).unwrap(),
-    );
+    let leases =
+        Arc::new(LeaseService::new(QUEUED_SUBMISSION_COUNT, Arc::new(SystemLeaseClock)).unwrap());
     let gate: Arc<dyn workspace_runtime::mutations::MutationAdmission> =
         Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
     let credentials: Arc<dyn CredentialSource> = Arc::new(Credentials::default());

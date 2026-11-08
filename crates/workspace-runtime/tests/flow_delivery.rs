@@ -202,10 +202,7 @@ async fn deliver_with_authors(
         Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
         Arc::clone(&store),
         workspace_runtime::jobs::GitScheduler::new(Default::default())?,
-        Arc::new(agents::LeaseService::new(
-            WORKERS,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )?),
+        Arc::new(agents::LeaseService::new(WORKERS, Arc::new(agents::SystemLeaseClock))?),
         DEFAULT_RUN_CAPACITY,
         workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
     )?;

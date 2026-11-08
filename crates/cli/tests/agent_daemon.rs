@@ -273,9 +273,8 @@ async fn fixture_with_options(
         .unwrap();
     let admission = Arc::new(scope.admit(&repository.path).unwrap());
     let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let leases = Arc::new(
-        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap(),
-    );
+    let leases =
+        Arc::new(LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).unwrap());
     let runner: Arc<dyn AgentRunner> = if micro_vm {
         Arc::new(FakeMicroVmRunner)
     } else {
@@ -1311,9 +1310,8 @@ async fn daemon_refuses_to_control_gui_owned_run() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let leases = Arc::new(
-        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap(),
-    );
+    let leases =
+        Arc::new(LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).unwrap());
     let gui = RunServices::new(
         scope,
         Arc::clone(&fixture.store),

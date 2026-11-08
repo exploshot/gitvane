@@ -125,8 +125,7 @@ async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repos
         .expect("repository grant");
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
     let leases = Arc::new(
-        LeaseService::new(FLOW_TEST_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(FLOW_TEST_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let services = Arc::new(
         RunServices::new(

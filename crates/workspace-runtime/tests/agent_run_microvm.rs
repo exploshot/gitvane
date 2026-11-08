@@ -1211,7 +1211,7 @@ async fn base_only_bundle_selects_micro_vm_before_and_after_cli_layer_install() 
         .expect("base-only runner");
     let launch = workspace_runtime::agent_run_launch::RunLaunchConfig::default();
     let leases = Arc::new(
-        agents::LeaseService::new(STATUS_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
+        agents::LeaseService::new(STATUS_WORKERS, Arc::new(agents::SystemLeaseClock))
             .expect("leases"),
     );
     let services = workspace_runtime::agent_runs::RunServices::new(
@@ -1274,7 +1274,7 @@ fn services_awaiting_guest_image(
         workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("scheduler");
     let launch = workspace_runtime::agent_run_launch::RunLaunchConfig::default();
     let leases = Arc::new(
-        agents::LeaseService::new(STATUS_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
+        agents::LeaseService::new(STATUS_WORKERS, Arc::new(agents::SystemLeaseClock))
             .expect("leases"),
     );
     let detector_resource = resource.to_path_buf();

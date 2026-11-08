@@ -631,11 +631,8 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
     let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
     let scope = local.scope();
     let leases = Arc::new(
-        agents::LeaseService::new(
-            DEFAULT_RUN_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )
-        .unwrap(),
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .unwrap(),
     );
     let services = Arc::new(
         RunServices::new_isolated_no_accounts(
@@ -740,11 +737,8 @@ async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
         record = next;
     }
     let leases = Arc::new(
-        agents::LeaseService::new(
-            DEFAULT_RUN_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )
-        .unwrap(),
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .unwrap(),
     );
     let services = Arc::new(
         RunServices::new_isolated_no_accounts(
@@ -856,11 +850,8 @@ async fn assert_suspended_settlement(state: RunState, seed: u8, failure: Option<
     let run_id = record.run.run_id;
     store.insert_agent_run(record.clone()).await.unwrap();
     let leases = Arc::new(
-        agents::LeaseService::new(
-            DEFAULT_RUN_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )
-        .unwrap(),
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .unwrap(),
     );
     let services = RunServices::new_isolated_no_accounts(
         local.scope(),

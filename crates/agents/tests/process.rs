@@ -421,7 +421,7 @@ impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let authority = Arc::new(Authority(root.path().canonicalize().unwrap(), None));
-        let clock = Arc::new(SystemLeaseClock::default());
+        let clock = Arc::new(SystemLeaseClock);
         let service = Arc::new(LeaseService::new(1, clock).unwrap());
         Self { root, authority, service }
     }
@@ -512,9 +512,8 @@ async fn cancellation_after_begin_mutation_before_process_spawn_never_starts_chi
         entered,
         release: Mutex::new(held),
     });
-    let service = Arc::new(
-        LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("lease service"),
-    );
+    let service =
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("lease service"));
     let worktree = service.register_worktree(authority).expect("worktree");
     let (process, _output) = start_owned_process(
         Arc::clone(&service),
@@ -984,7 +983,7 @@ async fn persistent_reap_error_quarantines_and_completes_after_bounded_probes() 
         entered: entered_sender,
         release: Mutex::new(release),
     });
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let worktree = service.register_worktree(authority.clone()).unwrap();
     let (process, mut output) = start_owned_process(
         service.clone(),
@@ -1109,7 +1108,7 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
 
     let root = tempfile::tempdir().unwrap();
     let authority = Arc::new(PanickingAuthority(root.path().canonicalize().unwrap()));
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let worktree = service.register_worktree(authority).unwrap();
     let script = format!(
         "echo $$; while [ ! -e {PANIC_RELEASE} ]; do sleep {PANIC_POLL_SECONDS}; done; \
@@ -1168,7 +1167,7 @@ async fn monitor_panic_does_not_wait_forever_after_process_group_kill_fails() {
 
     let root = tempfile::tempdir().unwrap();
     let authority = Arc::new(PanickingAuthority(root.path().canonicalize().unwrap()));
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let worktree = service.register_worktree(authority).unwrap();
     let script = format!(
         "exec perl -MPOSIX -e 'pipe($reader, $writer) or die; \
@@ -1249,7 +1248,7 @@ async fn pinned_working_directory_survives_same_path_replacement() {
         entered: entered_sender,
         release: Mutex::new(release_receiver),
     });
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service.register_worktree(authority).unwrap();
     let pinned = Arc::new(File::open(&worktree).unwrap());
     let profile = shell(&format!("pwd -P; : > {LAUNCH_MARKER}")).with_working_directory(pinned);
@@ -1287,7 +1286,7 @@ async fn active_checkout_swapped_at_pin_and_after_validation_uses_pinned_directo
     fs::create_dir(&active_checkout).unwrap();
     let pinned = fs::metadata(&worktree).unwrap();
     let gate = swap_back_gate(worktree.canonicalize().unwrap());
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service.register_worktree(gate.authority.clone()).unwrap();
     fs::rename(&worktree, &moved).unwrap();
     fs::rename(&active_checkout, &worktree).unwrap();
@@ -1332,7 +1331,7 @@ fn registration_refuses_directory_swapped_during_fd_validation() {
     fs::create_dir(&worktree).unwrap();
     fs::create_dir(&active_checkout).unwrap();
     let gate = swap_back_gate_with_registration(worktree.canonicalize().unwrap(), true);
-    let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+    let service = LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap();
     fs::rename(&worktree, &moved).unwrap();
     fs::rename(&active_checkout, &worktree).unwrap();
     let authority = gate.authority.clone();
@@ -1357,7 +1356,7 @@ async fn registration_keeps_validated_directory_identity_after_path_swap() {
     let pinned = fs::metadata(&worktree).unwrap();
     let gate = swap_back_gate_with_registration(worktree.canonicalize().unwrap(), true);
     gate.authority.armed.store(false, Ordering::Release);
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let registration_service = Arc::clone(&service);
     let authority = gate.authority.clone();
     let registration =
@@ -1420,7 +1419,7 @@ async fn worktree_directory_is_pinned_before_monitor_validation() {
     let worktree = root.path().join("worktree");
     fs::create_dir(&worktree).unwrap();
     let authority = Arc::new(DescriptorAuthority(worktree.canonicalize().unwrap()));
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service.register_worktree(authority).unwrap();
     let (process, mut output) = start_owned_process(
         service.clone(),
@@ -1466,7 +1465,7 @@ async fn swapped_worktree_launch_uses_pinned_directory(replacement: Replacement)
         entered: entered_sender,
         release: Mutex::new(release),
     });
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service.register_worktree(authority).unwrap();
     let (process, mut output) = start_owned_process(
         service.clone(),
@@ -1514,7 +1513,7 @@ async fn worktree_symlink_swap_before_registration_is_refused() {
     fs::remove_dir(&worktree).unwrap();
     symlink(&target, &worktree).unwrap();
     let authority = Arc::new(Authority(worktree.clone(), None));
-    let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+    let service = LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap();
     assert!(matches!(service.register_worktree(authority), Err(LeaseError::AuthorityRefused)));
 }
 
@@ -1892,7 +1891,7 @@ async fn prestart_cancel_or_revocation_delivers_launch_failed_after_release() {
     let mut observed = 0;
     for gate in gates {
         let root = tempfile::tempdir().unwrap();
-        let clock = Arc::new(SystemLeaseClock::default());
+        let clock = Arc::new(SystemLeaseClock);
         let service = Arc::new(LeaseService::new(1, clock).unwrap());
         let refusing = matches!(gate, Gate::Refuse);
         let path = root.path().canonicalize().unwrap();

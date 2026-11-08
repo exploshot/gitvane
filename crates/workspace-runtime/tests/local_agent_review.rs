@@ -605,7 +605,7 @@ fn reviewer_capability_propagates_durable_pool_failure() {
     let directory = tempfile::tempdir().expect("data directory");
     let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
     let leases = Arc::new(
-        agents::LeaseService::new(RUN_CAPACITY, Arc::new(agents::SystemLeaseClock::default()))
+        agents::LeaseService::new(RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
             .expect("leases"),
     );
     let services = RunServices::new_isolated_no_accounts(

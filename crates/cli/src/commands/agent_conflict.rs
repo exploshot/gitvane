@@ -456,11 +456,8 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
     let scope = local.scope();
     let scheduler = GitScheduler::new(Default::default())?;
     let leases = Arc::new(
-        agents::LeaseService::new(
-            DEFAULT_RUN_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )
-        .map_err(|_| host_unavailable())?,
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .map_err(|_| host_unavailable())?,
     );
     let bus = BusService::new(store.bus()?);
     let tooling = tooling_service(Arc::clone(&scope), Arc::clone(&store));
@@ -521,11 +518,9 @@ fn admit(local: &Local) -> Result<ConflictAgentAdmission, Failure> {
 }
 
 fn isolated_services(local: &Local, store: Arc<SqlStore>) -> Result<RunServices, Failure> {
-    let leases = agents::LeaseService::new(
-        DEFAULT_RUN_CAPACITY,
-        Arc::new(agents::SystemLeaseClock::default()),
-    )
-    .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let leases =
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
     Ok(RunServices::new_isolated_no_accounts(
         local.scope(),

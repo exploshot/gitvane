@@ -137,9 +137,7 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
         )
         .expect("repository grant");
     let admission = Arc::new(scope.admit(&path).expect("repository admission"));
-    let leases = Arc::new(
-        LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
-    );
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
     let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
     let agent_root = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
     let first_path = agent_root.join(INCUMBENT_LEASE_ID);
@@ -280,9 +278,7 @@ fn occupied_repository_lease_reports_linked_holder_worktree() {
     let holder = Arc::new(scope.admit(&holder_path).expect("holder admission"));
     let held = hold_repository_lease(Arc::clone(&scope), holder, INCUMBENT_OWNER, INCUMBENT_TASK)
         .expect("holder lease");
-    let leases = Arc::new(
-        LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
-    );
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
     let gate = LeaseMutationAdmission::new(scope, leases);
     let run_path =
         requester.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
@@ -351,10 +347,8 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
             )
             .unwrap();
     }
-    let cleanup_leases =
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
-    let worker_leases =
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let cleanup_leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
+    let worker_leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let cleanup_gate = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&cleanup_leases));
     let worker_gate = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&worker_leases));
     let main_admission = Arc::new(scope.admit(&main).unwrap());
@@ -464,11 +458,11 @@ fn runtime_mutation_record_on_another_worktree_gives_neutral_cleanup_refusal() {
     }
     let cleanup_gate = LeaseMutationAdmission::new(
         Arc::clone(&scope),
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap()),
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap()),
     );
     let mutating_gate = LeaseMutationAdmission::new(
         Arc::clone(&scope),
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap()),
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap()),
     );
     let main_admission = Arc::new(scope.admit(&main).unwrap());
     let busy_admission = Arc::new(scope.admit(&busy_path).unwrap());
@@ -551,7 +545,7 @@ fn agent_lease_elsewhere()
     .unwrap();
     let gate = LeaseMutationAdmission::new(
         Arc::clone(&scope),
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap()),
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap()),
     );
     (
         AgentLeaseElsewhere { _root: root, scope, main, tip: tip.to_string(), gate, leased_path },
@@ -644,9 +638,7 @@ fn created_run_worktree_unlocks_retained_checkout_coordination() {
         )
         .expect("repository grant");
     let admission = Arc::new(scope.admit(&path).expect("repository admission"));
-    let leases = Arc::new(
-        LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
-    );
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
     let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
     let run_path =
         admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
@@ -713,9 +705,8 @@ fn handoff_numeric_values_propagate_parse_failures_as_typed_refusals() {
             )
             .expect("repository grant");
         let admission = Arc::new(scope.admit(&path).expect("repository admission"));
-        let leases = Arc::new(
-            LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
-        );
+        let leases =
+            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
         let gate = LeaseMutationAdmission::new(scope, leases);
         assert!(matches!(gate.acquire(admission), Err(Error::RepositoryLeaseHandoffRefused)));
         println!("{HANDOFF_PARSE_TEST_MARKER}");
@@ -763,7 +754,7 @@ fn occupied_mutation_refusal_names_incumbent_repository_lease_owner() {
     )
     .unwrap();
     let _incumbent_permit = incumbent_backend.try_acquire(request).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope, leases);
     let error = match gate.acquire(admission) {
         Ok(_) => panic!("occupied repository lease was acquired"),
@@ -804,7 +795,7 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
     )
     .unwrap();
     let _permit = backend.try_acquire(lease_request).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases));
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let request = PurgeRequest {
@@ -847,7 +838,7 @@ fn non_utf8_mutation_path_settles_acquired_guard() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases);
     let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
     let invalid = PathBuf::from(std::ffi::OsString::from_vec(vec![INVALID_UTF8_BYTE]));
@@ -903,7 +894,7 @@ fn first_acquisition_contention_reports_repository_lease_busy() {
     let first_gate = Arc::new(
         LeaseMutationAdmission::new(
             scope.clone(),
-            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
         )
         .with_test_hook(Arc::new(PauseAcquisition {
             phase: ControlBoundWritten,
@@ -913,7 +904,7 @@ fn first_acquisition_contention_reports_repository_lease_busy() {
     );
     let contender_gate = LeaseMutationAdmission::new(
         scope.clone(),
-        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
     );
     let admission = Arc::new(scope.admit(&path).unwrap());
     let acquiring = std::thread::spawn(move || first_gate.acquire(admission));
@@ -964,7 +955,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             )
             .unwrap();
     }
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
     let worktree = gate.admit_worktree(Arc::new(scope.admit(&target).unwrap())).unwrap();
     let owner = leases.open_session("worker").unwrap();
@@ -1042,7 +1033,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
             vec![identity.as_str().to_owned()]
         );
     }
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
     assert!(matches!(
         gate.admit_worktree(Arc::new(foreign.admit(&path).unwrap())),
@@ -1154,7 +1145,7 @@ fn publication_unwind_releases_and_revoked_release_stays_close_only() {
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases);
     let admission = Arc::new(scope.admit(&path).unwrap());
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1236,7 +1227,7 @@ fn publication_unlock_failure_is_returned_to_the_mutation_caller() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases)
         .with_test_hook(Arc::new(PublicationUnlockFailure));
     let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
@@ -1255,7 +1246,7 @@ fn release_failure_preserves_callback_error_and_panic_payload() {
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases).with_test_hook(Arc::new(
         ReleaseFailure(
             workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseUnlock,
@@ -1291,7 +1282,7 @@ fn release_failure_settles_success_and_checkpoint_refusal() {
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases).with_test_hook(Arc::new(
         ReleaseFailure(
             workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseUnlock,
@@ -1324,7 +1315,7 @@ fn preframe_release_failure_allows_higher_fence_reacquisition() {
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let failing =
         LeaseMutationAdmission::new(scope.clone(), leases.clone())
             .with_test_hook(Arc::new(ReleaseFailure(
@@ -1380,7 +1371,7 @@ fn release_preserves_repository_lease_error_codes() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let cases = [
         (LeaseError::StateUnavailable, "repository_lease_state_unavailable"),
         (
@@ -1444,7 +1435,7 @@ async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
         .unwrap();
     let idle_gate = Arc::new(LeaseMutationAdmission::new(
         scope.clone(),
-        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
     ));
     let _idle_worktree = idle_gate.admit_worktree(Arc::new(scope.admit(&path).unwrap())).unwrap();
     let _idle_backend =
@@ -1452,7 +1443,7 @@ async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
             .unwrap();
     let second_gate = Arc::new(LeaseMutationAdmission::new(
         scope.clone(),
-        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
     ));
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     for (gate, file) in [(second_gate, IGNORED_SECOND), (idle_gate, IGNORED_THIRD)] {

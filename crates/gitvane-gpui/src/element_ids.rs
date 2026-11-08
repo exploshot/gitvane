@@ -42,6 +42,7 @@ pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
 
 const COLUMN_LABEL_PREFIX: &str = "column-label-";
+const ROW_CELL_PREFIX: &str = "row-cell-";
 const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
 const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
 const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
@@ -64,6 +65,10 @@ const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
 
 pub fn column_label_selector(label: &str) -> String {
     format!("{COLUMN_LABEL_PREFIX}{label}")
+}
+
+pub fn row_cell_selector(path: &str, label: &str) -> String {
+    format!("{ROW_CELL_PREFIX}{label}-{path}")
 }
 
 pub fn repository_card_selector(path: &str) -> String {

@@ -33,24 +33,19 @@ fn status_color(tone: StatusTone) -> u32 {
     }
 }
 
-fn unavailable_cells(message: &'static str, path: &str) -> Vec<Div> {
+fn unavailable_cell(message: &'static str, path: &str) -> Div {
     let selector = unavailable_state_selector(path);
-    vec![
-        spanning_cell()
-            .debug_selector(move || selector)
-            .text_color(rgb(theme::DANGER))
-            .child(message),
-    ]
+    spanning_cell().debug_selector(move || selector).text_color(rgb(theme::DANGER)).child(message)
 }
 
 fn cells_of(body: &RowBody, path: &str) -> Vec<Div> {
     match body {
-        RowBody::Loading => row_cells(copy::UNKNOWN, copy::UNKNOWN, copy::UNKNOWN).into(),
+        RowBody::Loading => row_cells(path, copy::UNKNOWN, copy::UNKNOWN, copy::UNKNOWN).into(),
         RowBody::Ready(summary) | RowBody::Stale(summary) => {
-            row_cells(&summary.head, &summary.changes(), &summary.sync).into()
+            row_cells(path, &summary.head, &summary.changes(), &summary.sync).into()
         }
-        RowBody::Unavailable(message) => unavailable_cells(message, path),
-        RowBody::RemoteClosed => unavailable_cells(copy::REMOTE_CLOSED, path),
+        RowBody::Unavailable(message) => vec![unavailable_cell(message, path)],
+        RowBody::RemoteClosed => vec![unavailable_cell(copy::REMOTE_CLOSED, path)],
     }
 }
 
@@ -184,7 +179,7 @@ pub fn repository_row(
         .debug_selector(move || selector)
         .flex()
         .items_center()
-        .gap_3()
+        .gap(px(theme::CELL_GAP_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
         .py(px(theme::ROW_PADDING_Y_PX))
         .border_t_1()

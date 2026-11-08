@@ -21,6 +21,7 @@ pub const DASHBOARD_PADDING_PX: f32 = 16.0;
 pub const DASHBOARD_GAP_PX: f32 = 16.0;
 pub const GRID_GAP_PX: f32 = 20.0;
 pub const PANEL_PADDING_X_PX: f32 = 16.0;
+pub const STATUS_DOT_PX: f32 = 8.0;
 pub const ROW_PADDING_Y_PX: f32 = 12.0;
 pub const MENU_WIDTH_PX: f32 = 200.0;
 pub const TOAST_WIDTH_PX: f32 = 360.0;
@@ -33,15 +34,24 @@ pub const MESSAGE_LIMIT: usize = 100;
 pub const MESSAGE_LIST_MAX_HEIGHT_PX: f32 = 240.0;
 pub const DISABLED_OPACITY: f32 = 0.4;
 pub const COLUMN_MIN_WIDTH_PX: f32 = 392.0;
-pub const STATUS_DOT_PX: f32 = 8.0;
-pub const COLUMN_WIDTH_PX: f32 = 120.0;
-pub const COLUMN_MIN_CELL_WIDTH_PX: f32 = 60.0;
-pub const ACTION_WIDTH_PX: f32 = 200.0;
-pub const ACTION_MIN_WIDTH_PX: f32 = 148.0;
-pub const NAME_WIDTH_PX: f32 = 240.0;
-pub const NAME_MIN_WIDTH_PX: f32 = 110.0;
-pub const ROW_LEADING_WIDTH_PX: f32 = 34.0;
+pub const ICON_SIZE_PX: f32 = 14.0;
 pub const CELL_GAP_PX: f32 = 12.0;
+pub const BRANCH_WIDTH_PX: f32 = 120.0;
+pub const CHANGES_WIDTH_PX: f32 = 220.0;
+pub const SYNC_WIDTH_PX: f32 = 220.0;
+pub const ACTION_WIDTH_PX: f32 = 200.0;
+pub const NAME_MIN_WIDTH_PX: f32 = 110.0;
+pub const ROW_LEADING_WIDTH_PX: f32 = ICON_SIZE_PX + CELL_GAP_PX + STATUS_DOT_PX;
+pub const DATA_SPAN_WIDTH_PX: f32 =
+    BRANCH_WIDTH_PX + CHANGES_WIDTH_PX + SYNC_WIDTH_PX + 2.0 * CELL_GAP_PX;
+pub const PANEL_BORDER_PX: f32 = 2.0;
+pub const RECENTS_MIN_WIDTH_PX: f32 = PANEL_BORDER_PX
+    + 2.0 * PANEL_PADDING_X_PX
+    + ROW_LEADING_WIDTH_PX
+    + NAME_MIN_WIDTH_PX
+    + DATA_SPAN_WIDTH_PX
+    + ACTION_WIDTH_PX
+    + 5.0 * CELL_GAP_PX;
 pub const STATUS_BAR_HEIGHT_PX: f32 = 28.0;
 pub const STATUS_BAR_GAP_PX: f32 = 14.0;
 pub const STATUS_BAR_PADDING_X_PX: f32 = 14.0;

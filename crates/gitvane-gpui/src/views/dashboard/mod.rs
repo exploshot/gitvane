@@ -537,7 +537,7 @@ impl Render for DashboardView {
             .gap(px(theme::DASHBOARD_GAP_PX))
             .p(px(theme::DASHBOARD_PADDING_PX))
             .size_full()
-            .overflow_y_scroll()
+            .overflow_scroll()
             .child(self.render_header(cx))
             .children(self.consent.clone())
             .child(
@@ -550,7 +550,7 @@ impl Render for DashboardView {
                         div()
                             .debug_selector(|| DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned())
                             .flex_1()
-                            .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
+                            .min_w(px(theme::RECENTS_MIN_WIDTH_PX))
                             .child(self.render_recents(search_focused, cx)),
                     )
                     .child(

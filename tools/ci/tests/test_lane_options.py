@@ -2,7 +2,10 @@ import argparse
 import importlib.util
 from pathlib import Path
 import re
+import subprocess
+import sys
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 GATE_PATH = ROOT / 'tools/ci/gate.py'
@@ -18,6 +21,9 @@ REFUSALS = (
     'LANE_TESTS entry is not a test target',
     'LANE_TESTS entry needs the root-only runner',
 )
+
+sys.path.insert(0, str(ROOT / 'tools/ci'))
+import package_test
 
 spec = importlib.util.spec_from_file_location('gate_lane_options', GATE_PATH)
 gate = importlib.util.module_from_spec(spec)
@@ -60,7 +66,7 @@ class LaneOptionTests(unittest.TestCase):
     def test_lane_gate_names_every_refusal_before_it_returns_a_lane(self):
         body = lane_gate_body()
         positions = [body.index(message) for message in REFUSALS]
-        self.assertGreaterEqual(len(positions), len(REFUSALS))
+        self.assertEqual(len(positions), body.count('throw new Error('))
         self.assertEqual(positions, sorted(positions))
         self.assertLess(positions[-1], body.index('return { packageName, testTargets }'))
 
@@ -78,6 +84,25 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('--lane-package="$(LANE_PACKAGE)"', forwarded)
         self.assertIn('--lane-tests="$(LANE_TESTS)"', forwarded)
         self.assertGreaterEqual(makefile.count('$(GATE_LANE_ARGS)'), 2)
+
+
+class ZeroTestRefusalTests(unittest.TestCase):
+    def run_package(self, outputs):
+        completed = [subprocess.CompletedProcess([], 0, stdout=output) for output in outputs]
+        with mock.patch.object(package_test.subprocess, 'run', side_effect=completed):
+            return package_test.run('store', 'cache_roles')
+
+    def test_a_target_that_ran_no_tests_is_refused(self):
+        self.assertEqual(self.run_package(['test result: ok. 0 passed; 0 failed\n']), 1)
+
+    def test_a_target_that_passed_tests_is_accepted(self):
+        output = 'test result: ok. 3 passed; 0 failed\n'
+        self.assertEqual(package_passed(output), 3)
+        self.assertEqual(self.run_package([output]), 0)
+
+
+def package_passed(output):
+    return package_test.passed_count(output)
 
 
 if __name__ == '__main__':

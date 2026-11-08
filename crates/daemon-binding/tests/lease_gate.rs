@@ -43,7 +43,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             )
             .unwrap();
     }
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
     let worktree = gate.admit_worktree(Arc::new(scope.admit(&target).unwrap())).unwrap();
     let owner = leases.open_session("worker").unwrap();

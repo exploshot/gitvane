@@ -366,9 +366,7 @@ fn permit(repository_id: &Path, worktree_path: &Path, fence: u64) -> TestPermit 
 }
 
 fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
-    let leases = Arc::new(
-        LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("lease service"),
-    );
+    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("lease service"));
     RunLifecycle::new(Arc::clone(&store), Arc::new(DirectProcessRunner::new(leases, store)))
 }
 
@@ -606,8 +604,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
             .set_str(FILTER_SMUDGE_CONFIG, FILTER_SMUDGE_COMMAND)
             .expect("filter config");
         let service = Arc::new(
-            LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
         );
         let worktree_handle = service
             .register_worktree(Arc::new(TestWorktreeAuthority {

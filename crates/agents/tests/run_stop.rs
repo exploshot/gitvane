@@ -242,8 +242,7 @@ async fn lost_process_handle_without_exit_evidence_stays_blocked() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let current = prepared(&store, false).await;
-    let leases =
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("leases"));
+    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
     let lifecycle = RunLifecycle::new(
         Arc::clone(&store),
         Arc::new(DirectProcessRunner::new(leases, Arc::clone(&store))),
@@ -269,8 +268,7 @@ async fn fresh_direct_runner_reconciles_a_durable_exit_proof() {
         .expect("persist exit observation");
     drop(store);
     let reopened = Arc::new(open_peer_sql_store(scratch.path()).expect("reopened store"));
-    let leases =
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("leases"));
+    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
     let lifecycle = RunLifecycle::new(
         Arc::clone(&reopened),
         Arc::new(DirectProcessRunner::new(leases, Arc::clone(&reopened))),

@@ -96,7 +96,7 @@ fn build_binding(target_root: &Path) -> Result<DaemonReadBinding, Box<dyn std::e
         Arc::clone(&scope),
         scheduler,
         ReadServices::default(),
-        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default()))?),
+        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock))?),
         vec![(ProtocolText::try_from("Fixture".to_owned())?, Arc::new(scope.admit(target_root)?))],
     )?;
     Ok(binding.with_transport_credentials(Arc::new(HostSshAgent::disabled())))

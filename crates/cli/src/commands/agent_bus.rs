@@ -188,11 +188,9 @@ pub async fn run_scoped(
     let store = Arc::new(store::open_cli_bus_sql_store(root)?);
     let service = BusService::new(store.bus()?);
     service.register_gui_human().await?;
-    let leases = agents::LeaseService::new(
-        DEFAULT_RUN_CAPACITY,
-        Arc::new(agents::SystemLeaseClock::default()),
-    )
-    .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let leases =
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
     let runs = RunServices::new_isolated_no_accounts(
         local.scope(),

@@ -370,7 +370,7 @@ fn copied_checkout_record_repairs_before_run_lease_acquisition() {
         )
         .unwrap();
     let admission = Arc::new(scope.admit(&copy).unwrap());
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
     let run_path = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(LEASE_ID);
     let run = gate.acquire_run_lease(admission, "agent", "task", &run_path).unwrap();

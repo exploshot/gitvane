@@ -1796,8 +1796,7 @@ async fn execute_in_worktree(
 ) -> (Result<LocalCheckResult, Error>, bool) {
     let prepared = (|| -> Result<_, Error> {
         let service = Arc::new(
-            LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .map_err(worker_error)?,
+            LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock)).map_err(worker_error)?,
         );
         let authority = Arc::new(CheckAuthority {
             path: worktree.path().canonicalize().map_err(|error| match error.kind() {

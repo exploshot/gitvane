@@ -1118,7 +1118,7 @@ impl Local {
         scope.grant_repository_identity(identity, &canonical, GrantSource::HostConfiguration)?;
         let job_admission = scope.admit(&canonical)?;
         let common_directory = job_admission.common().to_path_buf();
-        let leases = LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
+        let leases = LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock))
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
         let admission = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases));
         let gate = Arc::new(match lease {

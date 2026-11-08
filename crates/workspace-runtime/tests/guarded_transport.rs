@@ -84,7 +84,7 @@ impl Fixture {
                 GrantSource::UserDialog,
             )
             .unwrap();
-        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
         let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
         Self {
             _root: root,
@@ -810,7 +810,7 @@ async fn blocked_credential_phase_does_not_hold_the_lease_against_an_independent
     let independent_scheduler = GitScheduler::new(Default::default()).unwrap();
     let independent_gate = Arc::new(LeaseMutationAdmission::new(
         independent_scope.clone(),
-        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
     ));
     let began = std::time::Instant::now();
     execute_guarded_mutation(

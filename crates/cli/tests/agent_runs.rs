@@ -194,11 +194,8 @@ async fn run_fixture() -> RunFixture {
     let root = repository.temp.path().join("app-data");
     let store = Arc::new(open_app_sql_store(&root).unwrap());
     let leases = Arc::new(
-        agents::LeaseService::new(
-            DEFAULT_RUN_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )
-        .unwrap(),
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .unwrap(),
     );
     let runner = Arc::new(FakeRunner {
         direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)),
@@ -1985,11 +1982,8 @@ async fn headless_cancel_maps_foreign_claim_conflicts_to_host_unavailable() {
         Arc::clone(&fixture.store),
         GitScheduler::new(Default::default()).unwrap(),
         Arc::new(
-            agents::LeaseService::new(
-                DEFAULT_RUN_CAPACITY,
-                Arc::new(agents::SystemLeaseClock::default()),
-            )
-            .unwrap(),
+            agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+                .unwrap(),
         ),
         DEFAULT_RUN_CAPACITY,
         RunLaunchConfig::from_host_environment(),

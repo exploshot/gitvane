@@ -2007,11 +2007,8 @@ async fn failing_flow_gate(
         Arc::clone(&store),
         workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("gate scheduler"),
         Arc::new(
-            agents::LeaseService::new(
-                FLOW_GATE_WORKERS,
-                Arc::new(agents::SystemLeaseClock::default()),
-            )
-            .expect("gate leases"),
+            agents::LeaseService::new(FLOW_GATE_WORKERS, Arc::new(agents::SystemLeaseClock))
+                .expect("gate leases"),
         ),
         workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
         workspace_runtime::agent_run_launch::RunLaunchConfig::default(),

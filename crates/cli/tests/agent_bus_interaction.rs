@@ -711,8 +711,7 @@ async fn gv_process_mailbox_mode_and_send_wake_live_gui_run_services_recipient()
         )
         .expect("repository grant");
     let leases = Arc::new(
-        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-            .expect("run leases"),
+        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("run leases"),
     );
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(CROSS_PROCESS_TASK.to_owned()).expect("task reference");

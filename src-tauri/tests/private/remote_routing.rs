@@ -813,8 +813,7 @@ async fn desktop_flow_start_uses_saved_builtin_version_two_and_preserves_endpoin
         .unwrap();
     assert_eq!(saved.number, FLOW_SECOND_VERSION);
     let leases = Arc::new(
-        agents::LeaseService::new(FLOW_TEST_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
-            .unwrap(),
+        agents::LeaseService::new(FLOW_TEST_WORKERS, Arc::new(agents::SystemLeaseClock)).unwrap(),
     );
     let services = Arc::new(
         workspace_runtime::agent_runs::RunServices::new(

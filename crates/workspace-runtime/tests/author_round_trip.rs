@@ -972,9 +972,8 @@ async fn reviewed_round_trip() -> RoundTrip {
         )
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
-    let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
-    );
+    let leases =
+        Arc::new(LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("leases"));
     let mut launch = RunLaunchConfig::default();
     launch
         .insert(
@@ -2941,8 +2940,7 @@ async fn retry_review_feedback_and_deliver() {
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("flow store"));
     let leases = Arc::new(
-        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("flow leases"),
+        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("flow leases"),
     );
     let mut launch = RunLaunchConfig::default();
     launch
@@ -3160,8 +3158,7 @@ async fn failed_plan_run_fails_the_plan_node_inner() {
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("plan store"));
     let leases = Arc::new(
-        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("plan leases"),
+        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("plan leases"),
     );
     let mut launch = RunLaunchConfig::default();
     launch
@@ -3397,8 +3394,7 @@ async fn failed_author_cancels_concurrent_authors_inner(
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("flow store"));
     let leases = Arc::new(
-        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("flow leases"),
+        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("flow leases"),
     );
     let mut launch = RunLaunchConfig::default();
     launch
@@ -3619,8 +3615,7 @@ async fn deliver_three_independent_author_pull_requests() {
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("flow store"));
     let leases = Arc::new(
-        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("flow leases"),
+        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("flow leases"),
     );
     let mut launch = RunLaunchConfig::default();
     launch

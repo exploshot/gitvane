@@ -74,8 +74,7 @@ fn a_held_lease_is_visible_and_refuses_contenders_until_released() {
         Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
             if owner == HOLD_OWNER && task_id == HOLD_TASK
     ));
-    let leases =
-        Arc::new(LeaseService::new(LEASE_WORKERS, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(LEASE_WORKERS, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases.clone());
     assert!(matches!(
         gate.acquire(admission.clone()),

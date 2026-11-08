@@ -517,8 +517,7 @@ fn subscription_dispatch_uses_model_provider_profile_root() {
         Arc::new(RepositoryScope::default()),
         GitScheduler::new(Default::default()).expect("scheduler"),
         Arc::new(
-            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("leases"),
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("leases"),
         ),
         RunServiceIntegrations {
             mcp_host: Arc::new(TestMcpHost),
@@ -623,8 +622,7 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
     std::fs::create_dir(&resources).expect("resource directory");
     let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
     let leases = Arc::new(
-        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-            .expect("leases"),
+        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("leases"),
     );
     let (services, runner) = initialize_run_services(
         Arc::clone(&store),
@@ -715,7 +713,7 @@ fn fresh_run_services_resolve_default_local_task_profile_without_override() {
                 Arc::new(RepositoryScope::default()),
                 GitScheduler::new(Default::default()).expect("scheduler"),
                 Arc::new(
-                    LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                    LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock))
                         .expect("leases"),
                 ),
                 RunServiceIntegrations {
@@ -836,8 +834,7 @@ fn refusing_run_services(
         Arc::new(RepositoryScope::default()),
         GitScheduler::new(Default::default()).expect("scheduler"),
         Arc::new(
-            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("leases"),
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("leases"),
         ),
         RunServiceIntegrations {
             mcp_host: Arc::new(TestMcpHost),
@@ -926,8 +923,7 @@ async fn desktop_setup_wires_empty_account_lanes_and_refuses_without_vm() {
     let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
     let bus = BusService::new(store.bus().expect("bus store"));
     let leases = Arc::new(
-        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-            .expect("leases"),
+        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("leases"),
     );
     let missing_resources = directory.path().join("missing-resources");
     let (services, runner) = initialize_run_services(
@@ -1009,8 +1005,7 @@ async fn unusable_packaged_resources_do_not_advertise_worker() {
         let store = Arc::new(open_app_sql_store(data.path()).expect("sql store"));
         let bus = BusService::new(store.bus().expect("bus store"));
         let leases = Arc::new(
-            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("leases"),
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("leases"),
         );
         let (services, runner) = initialize_run_services(
             store,

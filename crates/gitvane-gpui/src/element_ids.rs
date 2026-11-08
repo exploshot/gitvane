@@ -55,6 +55,10 @@ const ATTENTION_ACTION_PREFIX: &str = "attention-action-";
 const SUMMARY_TAB_PREFIX: &str = "summary-tab-";
 const FOOTER_BADGE_PREFIX: &str = "footer-badge-";
 const MESSAGE_ENTRY_PREFIX: &str = "message-entry-";
+const MESSAGE_DISMISS_PREFIX: &str = "message-dismiss-";
+const MESSAGE_COPY_PREFIX: &str = "message-copy-";
+const MESSAGE_TIME_PREFIX: &str = "message-time-";
+const MESSAGE_COUNT_PREFIX: &str = "message-count-";
 const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
 
 pub fn repository_card_selector(path: &str) -> String {
@@ -113,19 +117,19 @@ pub fn message_entry_selector(id: u64) -> String {
 }
 
 pub fn message_dismiss_selector(id: u64) -> String {
-    format!("message-dismiss-{id}")
+    format!("{MESSAGE_DISMISS_PREFIX}{id}")
 }
 
 pub fn message_copy_selector(id: u64) -> String {
-    format!("message-copy-{id}")
+    format!("{MESSAGE_COPY_PREFIX}{id}")
 }
 
 pub fn message_time_selector(id: u64) -> String {
-    format!("message-time-{id}")
+    format!("{MESSAGE_TIME_PREFIX}{id}")
 }
 
 pub fn message_count_selector(id: u64) -> String {
-    format!("message-count-{id}")
+    format!("{MESSAGE_COUNT_PREFIX}{id}")
 }
 
 pub fn toast_action_selector(id: u64) -> String {

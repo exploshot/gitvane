@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent,
+    App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent,
     Pixels, Render, WeakEntity, Window, div,
 };
 use shared_errors::Result;
@@ -11,13 +11,13 @@ use shared_types::profile_writer::ProfileWriterState;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 
 use crate::copy;
-use crate::element_ids::KEY_ESCAPE;
+use crate::element_ids::{JOBS_PANEL_SELECTOR, KEY_ESCAPE};
 use crate::jobs::BackgroundJobs;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
-use crate::model::group_messages;
+use crate::model::{group_messages, unread_rows};
 use crate::molecules::{MessagesTrigger, messages_trigger, profile_writer_badge};
 use crate::organisms::{
-    FooterWidgets, StatusBarState, jobs_panel, jobs_trigger, message_list, repository_label,
+    FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list, repository_label,
     status_bar,
 };
 use crate::runtime::run_on;
@@ -25,7 +25,56 @@ use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 use crate::views::DashboardView;
 
-const PROFILE_WRITER_GROUP: &str = "profile-writer";
+const PROFILE_WRITER_STATE_GROUP: &str = "profile-writer-state";
+const PROFILE_WRITER_REFRESH_GROUP: &str = "profile-writer-refresh";
+
+struct Popover {
+    open: bool,
+    trigger_focus: FocusHandle,
+    panel_focus: FocusHandle,
+    trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl Popover {
+    fn new(cx: &mut App) -> Self {
+        Self {
+            open: false,
+            trigger_focus: cx.focus_handle(),
+            panel_focus: cx.focus_handle(),
+            trigger_bounds: Rc::new(Cell::new(Bounds::default())),
+        }
+    }
+
+    fn open(&mut self, window: &mut Window, cx: &mut App) {
+        self.open = true;
+        window.focus(&self.panel_focus, cx);
+    }
+
+    fn close_restoring_focus(&mut self, window: &mut Window, cx: &mut App) {
+        self.open = false;
+        window.focus(&self.trigger_focus, cx);
+    }
+
+    fn close_on_outside(&mut self, event: &MouseDownEvent) {
+        if !self.trigger_bounds.get().contains(&event.position) {
+            self.open = false;
+        }
+    }
+
+    fn close_on_escape(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+        if event.keystroke.key == KEY_ESCAPE {
+            self.close_restoring_focus(window, cx);
+        }
+    }
+
+    fn toggle(&mut self, window: &mut Window, cx: &mut App) {
+        if self.open {
+            self.close_restoring_focus(window, cx);
+        } else {
+            self.open(window, cx);
+        }
+    }
+}
 
 pub struct StatusFooter {
     messages: Entity<MessageCentre>,
@@ -33,14 +82,11 @@ pub struct StatusFooter {
     jobs: Entity<BackgroundJobs>,
     registry: ShortcutRegistry,
     profile_writer: Option<ProfileWriterState>,
-    messages_open: bool,
-    jobs_open: bool,
+    messages_popover: Popover,
+    jobs_popover: Popover,
     shortcuts_open: bool,
     seen_below: u64,
-    trigger_focus: FocusHandle,
-    panel_focus: FocusHandle,
     shortcuts_focus: FocusHandle,
-    trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl StatusFooter {
@@ -60,19 +106,20 @@ impl StatusFooter {
             jobs,
             registry,
             profile_writer: None,
-            messages_open: false,
-            jobs_open: false,
+            messages_popover: Popover::new(cx),
+            jobs_popover: Popover::new(cx),
             shortcuts_open: false,
             seen_below: 0,
-            trigger_focus: cx.focus_handle(),
-            panel_focus: cx.focus_handle(),
             shortcuts_focus: cx.focus_handle(),
-            trigger_bounds: Rc::new(Cell::new(Bounds::default())),
         }
     }
 
     pub fn trigger_focus(&self) -> &FocusHandle {
-        &self.trigger_focus
+        &self.messages_popover.trigger_focus
+    }
+
+    pub fn jobs_trigger_focus(&self) -> &FocusHandle {
+        &self.jobs_popover.trigger_focus
     }
 
     pub fn shortcuts_focus(&self) -> &FocusHandle {
@@ -80,11 +127,11 @@ impl StatusFooter {
     }
 
     pub fn messages_open(&self) -> bool {
-        self.messages_open
+        self.messages_popover.open
     }
 
     pub fn jobs_open(&self) -> bool {
-        self.jobs_open
+        self.jobs_popover.open
     }
 
     pub fn shortcuts_open(&self) -> bool {
@@ -100,45 +147,16 @@ impl StatusFooter {
     }
 
     pub fn toggle_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.messages_open {
-            self.close_messages(window, cx);
-        } else {
-            self.open_messages(window, cx);
+        let opening = !self.messages_popover.open;
+        self.messages_popover.toggle(window, cx);
+        if opening {
+            self.seen_below = self.messages.read(cx).watermark();
         }
-    }
-
-    fn open_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.messages_open = true;
-        self.seen_below = self.messages.read(cx).watermark();
-        window.focus(&self.panel_focus, cx);
         cx.notify();
     }
 
-    fn close_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.messages_open = false;
-        window.focus(&self.trigger_focus, cx);
-        cx.notify();
-    }
-
-    fn dismiss_outside(
-        &mut self,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.trigger_bounds.get().contains(&event.position) {
-            self.close_messages(window, cx);
-        }
-    }
-
-    fn panel_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == KEY_ESCAPE {
-            self.close_messages(window, cx);
-        }
-    }
-
-    pub fn toggle_jobs(&mut self, cx: &mut Context<Self>) {
-        self.jobs_open = !self.jobs_open;
+    pub fn toggle_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.jobs_popover.toggle(window, cx);
         cx.notify();
     }
 
@@ -169,20 +187,36 @@ impl StatusFooter {
         match refreshed {
             Ok(state) => {
                 let changed = self.profile_writer != Some(state);
+                let announce = match self.profile_writer {
+                    None => state != ProfileWriterState::Alone,
+                    Some(_) => changed,
+                };
                 self.messages.update(cx, |messages, cx| {
-                    messages.dismiss_group(PROFILE_WRITER_GROUP, cx);
-                    match state {
-                        ProfileWriterState::Unknown { cause } if changed => {
-                            messages.push(copy::profile_writer_unknown(cause), None, cx);
-                        }
-                        _ => {}
+                    messages.dismiss_group(PROFILE_WRITER_REFRESH_GROUP, cx);
+                    if announce {
+                        messages.dismiss_group(PROFILE_WRITER_STATE_GROUP, cx);
+                        let severity = match state {
+                            ProfileWriterState::Unknown { .. } => MessageSeverity::Warning,
+                            _ => MessageSeverity::Info,
+                        };
+                        messages.push_keyed_severity(
+                            MessageKey {
+                                group: PROFILE_WRITER_STATE_GROUP.to_owned(),
+                                kind: MessageKind::ProfileWriterTransition,
+                                code: None,
+                            },
+                            severity,
+                            copy::profile_writer_transition(state),
+                            None,
+                            cx,
+                        );
                     }
                 });
                 self.profile_writer = Some(state);
             }
             Err(error) => {
                 let key = MessageKey {
-                    group: PROFILE_WRITER_GROUP.to_owned(),
+                    group: PROFILE_WRITER_REFRESH_GROUP.to_owned(),
                     kind: MessageKind::ProfileWriterRefreshFailed,
                     code: None,
                 };
@@ -219,27 +253,28 @@ impl StatusFooter {
 impl Render for StatusFooter {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let centre = self.messages.read(cx);
-        let watermark = if self.messages_open { centre.watermark() } else { self.seen_below };
+        let messages_open = self.messages_popover.open;
+        let watermark = if messages_open { centre.watermark() } else { self.seen_below };
+        let rows = group_messages(centre.entries(), theme::MESSAGE_GROUP_WINDOW);
         let unread =
-            MessageSeverity::ALL.map(|severity| (severity, centre.unread(watermark, severity)));
-        let panel = self.messages_open.then(|| {
-            message_list(
-                &group_messages(centre.entries(), theme::MESSAGE_GROUP_WINDOW),
-                &self.messages,
-            )
-            .track_focus(&self.panel_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.panel_key(event, window, cx)
-            }))
-            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                this.dismiss_outside(event, window, cx)
-            }))
-            .into_any_element()
+            MessageSeverity::ALL.map(|severity| (severity, unread_rows(&rows, watermark, severity)));
+        let panel = messages_open.then(|| {
+            message_list(&rows, &self.messages, &self.messages_popover.panel_focus)
+                .track_focus(&self.messages_popover.panel_focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    this.messages_popover.close_on_escape(event, window, cx);
+                    cx.notify();
+                }))
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.messages_popover.close_on_outside(event);
+                    cx.notify();
+                }))
+                .into_any_element()
         });
         let trigger = MessagesTrigger {
             unread,
-            focus: self.trigger_focus.clone(),
-            bounds: Rc::clone(&self.trigger_bounds),
+            focus: self.messages_popover.trigger_focus.clone(),
+            bounds: Rc::clone(&self.messages_popover.trigger_bounds),
             panel,
         };
         let dashboard = self.dashboard.read(cx);
@@ -253,12 +288,30 @@ impl Render for StatusFooter {
             .into_any_element(),
         };
         let jobs = self.jobs.read(cx);
-        let jobs_list = self.jobs_open.then(|| jobs_panel(jobs));
+        let jobs_panel_element = self.jobs_popover.open.then(|| {
+            jobs_panel(jobs)
+                .id(JOBS_PANEL_SELECTOR)
+                .track_focus(&self.jobs_popover.panel_focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    this.jobs_popover.close_on_escape(event, window, cx);
+                    cx.notify();
+                }))
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.jobs_popover.close_on_outside(event);
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
         let widgets = FooterWidgets {
             jobs: jobs_trigger(
                 jobs,
-                self.jobs_open,
-                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_jobs(cx)),
+                JobsTrigger {
+                    open: self.jobs_popover.open,
+                    focus: self.jobs_popover.trigger_focus.clone(),
+                    bounds: Rc::clone(&self.jobs_popover.trigger_bounds),
+                    panel: jobs_panel_element,
+                },
+                cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_jobs(window, cx)),
             ),
             profile_writer: self.profile_writer.map(profile_writer_badge),
             shortcuts_label: self.registry.open_shortcuts_label(),
@@ -266,6 +319,6 @@ impl Render for StatusFooter {
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_shortcuts(window, cx)),
             ),
         };
-        div().flex().flex_col().flex_none().children(jobs_list).child(status_bar(state, widgets))
+        div().flex().flex_col().flex_none().child(status_bar(state, widgets))
     }
 }

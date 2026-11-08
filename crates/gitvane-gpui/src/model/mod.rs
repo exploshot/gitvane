@@ -17,7 +17,7 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use footer::{FooterBranch, FooterHead};
-pub use message_rows::{MessageRow, group_messages};
+pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,

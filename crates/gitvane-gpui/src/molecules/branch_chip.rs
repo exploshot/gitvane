@@ -1,12 +1,14 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{SharedString, Stateful, div, rgb};
 
-use crate::atoms::{IconName, icon};
+use crate::atoms::{IconName, icon, text_tooltip};
 use crate::element_ids::FOOTER_BRANCH_SELECTOR;
 use crate::theme;
 
-pub fn branch_chip(name: impl Into<SharedString>) -> Div {
+pub fn branch_chip(name: impl Into<SharedString>) -> Stateful<gpui::Div> {
+    let name = name.into();
     div()
+        .id(FOOTER_BRANCH_SELECTOR)
         .debug_selector(|| FOOTER_BRANCH_SELECTOR.to_owned())
         .flex()
         .items_center()
@@ -14,6 +16,7 @@ pub fn branch_chip(name: impl Into<SharedString>) -> Div {
         .gap_1()
         .font_family(theme::MONO_FONT_FAMILY)
         .text_color(rgb(theme::TEAL))
+        .tooltip(text_tooltip(name.clone()))
         .child(icon(IconName::GitBranch, theme::TEAL))
-        .child(div().truncate().child(name.into()))
+        .child(div().truncate().child(name))
 }

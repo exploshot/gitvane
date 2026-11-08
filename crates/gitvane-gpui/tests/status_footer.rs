@@ -3,8 +3,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use gitvane_gpui::copy;
-use gitvane_gpui::messages::{Message, MessageSeverity};
-use gitvane_gpui::model::{FooterBranch, FooterHead, group_messages};
+use gitvane_gpui::messages::{Message, MessageKey, MessageKind, MessageSeverity};
+use gitvane_gpui::model::{FooterBranch, FooterHead, group_messages, unread_rows};
 use gitvane_gpui::organisms::repository_label;
 use workspace_runtime::dashboard::{RepositorySummary, Tracking};
 
@@ -31,7 +31,7 @@ fn footer_branch_models_head_and_divergence() {
         (summary(None, false, None, None, 0), false, ""),
         (summary(Some("main"), false, Some(0), Some(4), 1), true, "main"),
     ];
-    assert_eq!(cases.len(), 5);
+    let mut checked = 0;
     for (summary, diverged, name) in cases {
         let branch = FooterBranch::from_summary(&summary);
         assert_eq!(branch.diverged(), diverged);
@@ -43,7 +43,10 @@ fn footer_branch_models_head_and_divergence() {
             (FooterHead::Detached, false, true) | (FooterHead::Unborn, false, false) => {}
             other => panic!("unexpected head {other:?}"),
         }
+        checked += 1;
     }
+    assert!(checked > 0);
+    assert_eq!(checked, cases.len());
 }
 
 fn summary(
@@ -69,10 +72,13 @@ fn summary(
 #[test]
 fn change_count_copy_pluralises_and_keeps_zero() {
     let cases = [(0, "0 changes"), (1, "1 change"), (2, "2 changes"), (12, "12 changes")];
-    assert_eq!(cases.len(), 4);
+    let mut checked = 0;
     for (count, expected) in cases {
         assert_eq!(copy::change_count(count), expected);
+        checked += 1;
     }
+    assert!(checked > 0);
+    assert_eq!(checked, cases.len());
 }
 
 fn message(id: u64, severity: MessageSeverity, summary: &str, age_seconds: u64) -> Message {
@@ -105,4 +111,35 @@ fn messages_group_within_the_window_newest_first() {
     assert_eq!(rows[3].count(), 1);
     let members: usize = rows.iter().map(|row| row.count()).sum();
     assert_eq!(members, entries.len());
+}
+
+#[test]
+fn unread_counts_grouped_rows_with_any_unread_member() {
+    let entries = [
+        message(0, MessageSeverity::Error, "same", 5),
+        message(1, MessageSeverity::Error, "same", 4),
+        message(2, MessageSeverity::Error, "same", 3),
+        message(3, MessageSeverity::Warning, "other", 2),
+    ];
+    let rows = group_messages(&entries, Duration::from_secs(30));
+    let raw_errors = entries.iter().filter(|m| m.severity == MessageSeverity::Error).count();
+    assert_eq!(raw_errors, 3);
+    assert_eq!(unread_rows(&rows, 0, MessageSeverity::Error), 1);
+    assert_eq!(unread_rows(&rows, 2, MessageSeverity::Error), 1);
+    assert_eq!(unread_rows(&rows, 3, MessageSeverity::Error), 0);
+    assert_eq!(unread_rows(&rows, 0, MessageSeverity::Warning), 1);
+    assert_eq!(unread_rows(&rows, 0, MessageSeverity::Info), 0);
+}
+
+#[test]
+fn keyed_messages_do_not_group_with_unkeyed_ones() {
+    let mut keyed = message(1, MessageSeverity::Error, "same", 4);
+    keyed.key = Some(MessageKey {
+        group: "group".to_owned(),
+        kind: MessageKind::SyncFailed,
+        code: None,
+    });
+    let entries = [message(0, MessageSeverity::Error, "same", 5), keyed];
+    let rows = group_messages(&entries, Duration::from_secs(30));
+    assert_eq!(rows.len(), entries.len());
 }

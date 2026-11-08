@@ -2,10 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    Anchor, AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, Window, anchored,
-    canvas, deferred, div, point, px,
-};
+use gpui::{AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, Window, div};
 
 use crate::atoms::{BadgeTone, IconName, badge, icon, pressable};
 use crate::copy;
@@ -14,7 +11,18 @@ use crate::element_ids::{
     footer_badge_selector,
 };
 use crate::messages::MessageSeverity;
+use crate::molecules::popover_host;
 use crate::theme;
+
+impl From<MessageSeverity> for BadgeTone {
+    fn from(severity: MessageSeverity) -> Self {
+        match severity {
+            MessageSeverity::Error => Self::Danger,
+            MessageSeverity::Warning => Self::Warning,
+            MessageSeverity::Info => Self::Accent,
+        }
+    }
+}
 
 pub struct MessagesTrigger {
     pub unread: [(MessageSeverity, usize); 3],
@@ -45,20 +53,5 @@ pub fn messages_trigger(
                         .child(badge(count.to_string(), BadgeTone::from(severity)))
                 },
             ));
-    let popover = props.panel.map(|panel| {
-        deferred(
-            anchored()
-                .anchor(Anchor::BottomLeft)
-                .offset(point(px(0.), px(-theme::MESSAGE_POPOVER_GAP_PX)))
-                .snap_to_window()
-                .child(div().w(px(theme::MESSAGE_POPOVER_WIDTH_PX)).child(panel)),
-        )
-        .with_priority(1)
-    });
-    div()
-        .relative()
-        .flex_none()
-        .child(canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {}).absolute().size_full())
-        .child(trigger)
-        .children(popover)
+    popover_host(trigger, props.panel, bounds, theme::MESSAGE_POPOVER_WIDTH_PX)
 }

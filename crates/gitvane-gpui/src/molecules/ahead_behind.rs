@@ -30,4 +30,5 @@ pub fn ahead_behind(branch: &FooterBranch) -> Div {
     }
     base.children(branch.ahead.map(|count| counter(copy::AHEAD_PREFIX, count, theme::SUCCESS)))
         .children(branch.behind.map(|count| counter(copy::BEHIND_PREFIX, count, theme::BLUE)))
+        .children((branch.changes > 0).then(|| working_tree(branch.changes)))
 }

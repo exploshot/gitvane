@@ -1,7 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, rgb};
 
-use crate::messages::MessageSeverity;
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

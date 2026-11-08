@@ -13,6 +13,8 @@ use crate::element_ids::{
 };
 use crate::theme;
 
+const CLIPBOARD_GROUP: &str = "clipboard";
+
 pub fn deliver_from_task(
     messages: &Entity<MessageCentre>,
     summary: impl Into<SharedString>,
@@ -27,6 +29,8 @@ pub enum MessageKind {
     SyncFailed,
     TargetListingFailed,
     ProfileWriterRefreshFailed,
+    ProfileWriterTransition,
+    CopyUnavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,13 +123,6 @@ impl MessageCentre {
         self.next_id
     }
 
-    pub fn unread(&self, watermark: u64, severity: MessageSeverity) -> usize {
-        self.entries
-            .iter()
-            .filter(|message| message.id >= watermark && message.severity == severity)
-            .count()
-    }
-
     pub fn toast_summaries(&self) -> Vec<SharedString> {
         self.toasts.iter().map(|toast| toast.summary.clone()).collect()
     }
@@ -197,12 +194,23 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.push_keyed_severity(key, MessageSeverity::Error, summary, detail, cx);
+    }
+
+    pub fn push_keyed_severity(
+        &mut self,
+        key: MessageKey,
+        severity: MessageSeverity,
+        summary: impl Into<SharedString>,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.entries.iter().any(|message| message.key.as_ref() == Some(&key)) {
             return;
         }
         let summary = summary.into();
-        let id = self.insert(MessageSeverity::Error, summary.clone(), detail, Some(key));
-        self.show(Toast { id, summary, tone: ToastTone::Failure, action: None }, cx);
+        let id = self.insert(severity, summary.clone(), detail, Some(key));
+        self.show(Toast { id, summary, tone: severity.toast_tone(), action: None }, cx);
         cx.notify();
     }
 
@@ -234,7 +242,22 @@ impl MessageCentre {
             detail: detail.map(SharedString::from),
             key,
         });
+        self.evict_notices();
         id
+    }
+
+    fn evict_notices(&mut self) {
+        let is_notice =
+            |message: &Message| message.severity != MessageSeverity::Error && message.key.is_none();
+        let excess = self.entries.iter().filter(|message| is_notice(message)).count();
+        let mut remaining = excess.saturating_sub(theme::MESSAGE_LIMIT);
+        self.entries.retain(|message| {
+            let evict = remaining > 0 && is_notice(message);
+            if evict {
+                remaining -= 1;
+            }
+            !evict
+        });
     }
 
     pub fn dismiss_entries(&mut self, ids: &[u64], cx: &mut Context<Self>) {
@@ -249,7 +272,12 @@ impl MessageCentre {
         cx.notify();
     }
 
-    pub fn copy_detail(&self, id: u64, cx: &mut Context<Self>) {
+    pub fn copy_detail(&mut self, id: u64, cx: &mut Context<Self>) {
+        let key = MessageKey {
+            group: CLIPBOARD_GROUP.to_owned(),
+            kind: MessageKind::CopyUnavailable,
+            code: None,
+        };
         let text =
             self.entries.iter().find(|message| message.id == id).map(|message| {
                 match &message.detail {
@@ -257,8 +285,12 @@ impl MessageCentre {
                     None => message.summary.clone(),
                 }
             });
-        if let Some(text) = text {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        match text {
+            Some(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                self.dismiss_group(CLIPBOARD_GROUP, cx);
+            }
+            None => self.push_keyed(key, copy::COPY_UNAVAILABLE, None, cx),
         }
     }
 

@@ -4,25 +4,26 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_gpui::copy;
+use gitvane_gpui::theme;
 use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
     JOBS_PANEL_SELECTOR, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_MODAL_SELECTOR, job_row_selector,
     shortcut_row_selector,
 };
-use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::jobs::JobOutcome;
-use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::shortcuts::{
     Chord, OPEN_SHORTCUTS_ID, OpenShortcuts, Platform, ShortcutRegistry,
 };
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+
+mod support;
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use shared_errors::Error;
 use shared_types::profile_writer::{ProfilePeerUnknownCause, ProfileWriterState};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{BranchRef, RepositoryStatus};
-use std::rc::Rc;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard::{
     DashboardFuture, DashboardPolicy, DashboardService, DashboardSource, RetryPolicy,
@@ -101,34 +102,26 @@ fn runtime(tokio: &Runtime) -> DashboardRuntime {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'a> {
-    let sink: StartupSink = Rc::new(|_| {});
-    let messages = cx.new(|_| MessageCentre::new());
-    let probe = FirstFrameProbe::new(StartupClock::start(), sink);
-    let dashboard = cx.new(|cx| DashboardView::new(runtime, messages.clone(), probe, cx));
-    let shell_dashboard = dashboard.clone();
-    let shell_messages = messages.clone();
-    let (shell, window_cx) =
-        cx.add_window_view(move |_, cx| AppShell::new(shell_dashboard, shell_messages, cx));
-    Mounted { dashboard, messages, shell, cx: window_cx }
+    let parts = support::mount_shell(cx, runtime, support::silent_sink());
+    Mounted {
+        dashboard: parts.dashboard,
+        messages: parts.messages,
+        shell: parts.shell,
+        cx: parts.cx,
+    }
 }
 
 impl Mounted<'_> {
     fn redraw(&mut self) {
-        self.cx.run_until_parked();
-        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        support::redraw(self.cx);
     }
 
     fn present(&mut self, selector: String) -> bool {
-        let leaked: &'static str = Box::leak(selector.into_boxed_str());
-        self.cx.debug_bounds(leaked).is_some()
+        support::bounds(self.cx, selector).is_some()
     }
 
     fn click(&mut self, selector: &'static str) {
-        let bounds = self.cx.debug_bounds(selector);
-        assert!(bounds.is_some(), "no element for {selector}");
-        if let Some(bounds) = bounds {
-            self.cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-        }
+        support::click(self.cx, selector.to_owned());
     }
 
     fn footer_update<T>(
@@ -140,6 +133,12 @@ impl Mounted<'_> {
     ) -> T {
         let footer = self.shell.read_with(&*self.cx, |shell, _| shell.footer().clone());
         footer.update(&mut *self.cx, update)
+    }
+
+    fn severities(&mut self) -> Vec<MessageSeverity> {
+        self.messages.read_with(&*self.cx, |messages, _| {
+            messages.entries().iter().map(|entry| entry.severity).collect()
+        })
     }
 
     fn message_count(&mut self) -> usize {
@@ -215,11 +214,15 @@ fn profile_writer_badge_reflects_the_derived_state() {
         mounted.footer_update(|footer, _| footer.profile_writer()),
         Some(ProfileWriterState::DaemonPeer)
     );
-    assert_eq!(mounted.message_count(), 0);
+    assert_eq!(mounted.severities(), vec![MessageSeverity::Info]);
     let unknown = ProfileWriterState::Unknown { cause: ProfilePeerUnknownCause::ProbeTimedOut };
     mounted.footer_update(|footer, cx| footer.apply_profile_writer(Ok(unknown), cx));
+    assert_eq!(mounted.severities(), vec![MessageSeverity::Warning]);
     mounted.footer_update(|footer, cx| footer.apply_profile_writer(Ok(unknown), cx));
-    assert_eq!(mounted.message_count(), 1);
+    assert_eq!(mounted.severities(), vec![MessageSeverity::Warning]);
+    mounted
+        .footer_update(|footer, cx| footer.apply_profile_writer(Ok(ProfileWriterState::Alone), cx));
+    assert_eq!(mounted.severities(), vec![MessageSeverity::Info]);
 }
 
 #[test]
@@ -303,4 +306,77 @@ fn overrides_replace_the_default_chord_and_invalid_ones_fail() {
     }
     let invalid = BTreeMap::from([(OPEN_SHORTCUTS_ID.to_owned(), "Hyper+KeyK".to_owned())]);
     assert!(ShortcutRegistry::with_overrides(Platform::Other, &invalid).is_err());
+}
+
+fn open_jobs_panel(mounted: &mut Mounted<'_>) {
+    let jobs = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.jobs().clone());
+    jobs.update(&mut *mounted.cx, |jobs, cx| {
+        jobs.start("Fetching", cx);
+        jobs.enqueue("Indexing", cx);
+    });
+    mounted.redraw();
+    mounted.click(FOOTER_JOBS_SELECTOR);
+    mounted.redraw();
+    assert!(mounted.present(JOBS_PANEL_SELECTOR.to_owned()));
+}
+
+#[test]
+fn escape_closes_the_jobs_popover_and_restores_trigger_focus() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    open_jobs_panel(&mut mounted);
+    mounted.cx.simulate_keystrokes("escape");
+    mounted.redraw();
+    assert!(!mounted.present(JOBS_PANEL_SELECTOR.to_owned()));
+    let footer = support::footer(mounted.cx, &mounted.shell);
+    let focus = footer.read_with(&*mounted.cx, |footer, _| footer.jobs_trigger_focus().clone());
+    assert!(mounted.cx.update(|window, _| focus.is_focused(window)));
+}
+
+#[test]
+fn an_outside_click_closes_the_jobs_popover() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    open_jobs_panel(&mut mounted);
+    mounted.click(FOOTER_SHORTCUTS_SELECTOR);
+    mounted.redraw();
+    assert!(!mounted.present(JOBS_PANEL_SELECTOR.to_owned()));
+}
+
+#[test]
+fn copying_an_unknown_message_reports_a_typed_failure() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    assert_eq!(mounted.message_count(), 0);
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| messages.copy_detail(u64::MAX, cx));
+    let summaries = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.to_string()).collect::<Vec<_>>()
+    });
+    assert_eq!(summaries, vec![copy::COPY_UNAVAILABLE.to_owned()]);
+}
+
+#[test]
+fn informational_notices_are_capped_while_errors_are_kept() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let pushed = theme::MESSAGE_LIMIT + 50;
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| {
+        messages.push("failure", None, cx);
+        for index in 0..pushed {
+            messages.push_severity(MessageSeverity::Info, format!("notice {index}"), None, cx);
+        }
+    });
+    let (info, errors) = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        let count = |severity| {
+            messages.entries().iter().filter(|entry| entry.severity == severity).count()
+        };
+        (count(MessageSeverity::Info), count(MessageSeverity::Error))
+    });
+    assert!(pushed > theme::MESSAGE_LIMIT);
+    assert_eq!(info, theme::MESSAGE_LIMIT);
+    assert_eq!(errors, 1);
 }

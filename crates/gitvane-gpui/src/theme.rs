@@ -29,6 +29,7 @@ pub const TOAST_ERROR_DURATION: std::time::Duration = std::time::Duration::from_
 pub const TOAST_QUEUE_LIMIT: usize = 20;
 pub const TOAST_VISIBLE_LIMIT: usize = 3;
 pub const MESSAGE_GROUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+pub const MESSAGE_LIMIT: usize = 100;
 pub const MESSAGE_LIST_MAX_HEIGHT_PX: f32 = 240.0;
 pub const DISABLED_OPACITY: f32 = 0.4;
 pub const COLUMN_MIN_WIDTH_PX: f32 = 392.0;
@@ -47,7 +48,7 @@ pub const BLUE: u32 = 0x4c8dff;
 pub const MESSAGE_POPOVER_WIDTH_PX: f32 = 512.0;
 pub const MESSAGE_POPOVER_GAP_PX: f32 = 4.0;
 pub const STATUS_BAR_BORDER: u32 = 0x232733;
-pub const MONO_FONT_FAMILY: &str = "Menlo";
+pub const MONO_FONT_FAMILY: &str = if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
 pub const JOB_HISTORY_LIMIT: usize = 5;
 pub const PROGRESS_TRACK_WIDTH_PX: f32 = 48.0;
 pub const PROGRESS_TRACK_HEIGHT_PX: f32 = 4.0;

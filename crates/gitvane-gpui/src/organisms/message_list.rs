@@ -1,8 +1,8 @@
 use chrono::Local;
 use gpui::prelude::*;
-use gpui::{Div, Entity, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, Entity, FocusHandle, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{BadgeTone, IconName, action_button, icon, text_action};
+use crate::atoms::{BadgeTone, IconName, action_button, icon, pressable, text_action, text_tooltip};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID, MESSAGE_DISMISS_ID, MESSAGE_LIST_ID,
@@ -45,16 +45,20 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                         .text_color(rgb(theme::TEXT_MUTED))
                         .child(SharedString::from(format!("{count}{}", copy::REPEAT_SUFFIX)))
                 }))
-                .child(div().debug_selector(move || dismiss_selector).child(text_action(
-                    (MESSAGE_DISMISS_ID, id as usize),
-                    copy::DISMISS_MESSAGE,
-                    true,
-                    move |_, _, cx| {
-                        dismiss.update(cx, |centre, cx| centre.dismiss_entries(&members, cx))
-                    },
-                ))),
+                .child(
+                    pressable(
+                        div().debug_selector(move || dismiss_selector),
+                        (MESSAGE_DISMISS_ID, id as usize),
+                        true,
+                        move |_, _, cx| {
+                            dismiss.update(cx, |centre, cx| centre.dismiss_entries(&members, cx))
+                        },
+                    )
+                    .tooltip(text_tooltip(copy::DISMISS_MESSAGE))
+                    .child(icon(IconName::X, theme::TEXT_MUTED)),
+                ),
         )
-        .children(row.head.detail.clone().map(|detail| {
+        .children(row.head.detail.clone().filter(|detail| *detail != row.head.summary).map(|detail| {
             div()
                 .font_family(theme::MONO_FONT_FAMILY)
                 .text_xs()
@@ -82,8 +86,13 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
         )
 }
 
-pub fn message_list(rows: &[MessageRow], centre: &Entity<MessageCentre>) -> Stateful<Div> {
+pub fn message_list(
+    rows: &[MessageRow],
+    centre: &Entity<MessageCentre>,
+    panel_focus: &FocusHandle,
+) -> Stateful<Div> {
     let clear = centre.clone();
+    let refocus = panel_focus.clone();
     div()
         .id(MESSAGE_LIST_ID)
         .debug_selector(|| MESSAGE_LIST_SELECTOR.to_owned())
@@ -109,7 +118,10 @@ pub fn message_list(rows: &[MessageRow], centre: &Entity<MessageCentre>) -> Stat
                         MESSAGE_CLEAR_ID,
                         copy::CLEAR_ALL,
                         true,
-                        move |_, _, cx| clear.update(cx, |centre, cx| centre.clear(cx)),
+                        move |_, window, cx| {
+                            clear.update(cx, |centre, cx| centre.clear(cx));
+                            window.focus(&refocus, cx);
+                        },
                     ))
                 })),
         )

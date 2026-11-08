@@ -1,18 +1,33 @@
-use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+use std::cell::Cell;
+use std::rc::Rc;
 
-use crate::atoms::{pressable, progress_bar};
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, SharedString, Svg, Window, div, px,
+    rgb,
+};
+
+use crate::atoms::{IconName, icon, pressable, progress_bar, progress_bar_indeterminate};
 use crate::copy;
 use crate::element_ids::{
     FOOTER_JOBS_ID, FOOTER_JOBS_SELECTOR, JOBS_PANEL_SELECTOR, job_row_selector,
 };
 use crate::jobs::{ActiveJob, BackgroundJobs, FinishedJob, JobOutcome, JobStage};
+use crate::molecules::popover_host;
 use crate::theme;
 
-fn stage_mark(stage: JobStage) -> &'static str {
+fn stage_icon(stage: JobStage) -> IconName {
     match stage {
-        JobStage::Queued => copy::JOB_QUEUED_MARK,
-        JobStage::Running => copy::JOB_RUNNING_MARK,
+        JobStage::Queued => IconName::Ellipsis,
+        JobStage::Running => IconName::LoaderCircle,
+    }
+}
+
+fn outcome_icon(outcome: JobOutcome) -> (IconName, u32) {
+    match outcome {
+        JobOutcome::Finished => (IconName::CircleCheck, theme::SUCCESS),
+        JobOutcome::Failed => (IconName::CircleX, theme::DANGER),
+        JobOutcome::Cancelled => (IconName::X, theme::TEXT_MUTED),
     }
 }
 
@@ -24,12 +39,26 @@ fn outcome_text(outcome: JobOutcome) -> &'static str {
     }
 }
 
+fn job_bar(job: &ActiveJob) -> Div {
+    match job.percent() {
+        Some(percent) => progress_bar(percent),
+        None => progress_bar_indeterminate(),
+    }
+}
+
+pub struct JobsTrigger {
+    pub open: bool,
+    pub focus: FocusHandle,
+    pub bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub panel: Option<AnyElement>,
+}
+
 pub fn jobs_trigger(
     jobs: &BackgroundJobs,
-    open: bool,
+    props: JobsTrigger,
     toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Option<Stateful<Div>> {
-    if !jobs.visible() && !open {
+) -> Option<Div> {
+    if !jobs.visible() && !props.open {
         return None;
     }
     let content = match jobs.current() {
@@ -37,43 +66,72 @@ pub fn jobs_trigger(
             .flex()
             .items_center()
             .gap_1()
-            .child(stage_mark(job.stage))
+            .child(icon(stage_icon(job.stage), theme::TEXT_MUTED))
             .child(div().truncate().child(job.label.clone()))
-            .children(job.percent().map(progress_bar))
+            .child(job_bar(job))
             .children((jobs.others() > 0).then(|| div().child(copy::more_jobs(jobs.others())))),
-        None => div().child(copy::JOBS_DONE_MARK),
+        None => div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(icon(IconName::Check, theme::SUCCESS))
+            .child(copy::JOBS_DONE_MARK),
     };
+    let trigger = pressable(
+        div().debug_selector(|| FOOTER_JOBS_SELECTOR.to_owned()).min_w_0().flex_shrink_1(),
+        FOOTER_JOBS_ID,
+        true,
+        toggle,
+    )
+    .track_focus(&props.focus)
+    .child(content);
     Some(
-        pressable(
-            div().debug_selector(|| FOOTER_JOBS_SELECTOR.to_owned()).min_w_0().flex_shrink(),
-            FOOTER_JOBS_ID,
-            true,
-            toggle,
-        )
-        .child(content),
+        popover_host(trigger, props.panel, props.bounds, theme::JOBS_PANEL_WIDTH_PX)
+            .min_w_0()
+            .flex_shrink_1(),
     )
 }
 
-fn job_row(id: u64, label: SharedString, status: Option<SharedString>) -> Div {
+fn job_row(
+    id: u64,
+    mark: Svg,
+    label: SharedString,
+    bar: Option<Div>,
+    status: Option<SharedString>,
+) -> Div {
     let selector = job_row_selector(id);
     div()
         .debug_selector(move || selector)
         .flex()
         .items_center()
-        .justify_between()
         .gap_2()
         .py_1()
-        .child(div().truncate().child(label))
+        .child(mark)
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .children(bar)
         .children(status.map(|status| div().text_color(rgb(theme::TEXT_MUTED)).child(status)))
 }
 
 fn active_row(job: &ActiveJob) -> Div {
     let status = job.percent().map(copy::percent_label).map(SharedString::from);
-    job_row(job.id, job.label.clone(), status)
+    job_row(
+        job.id,
+        icon(stage_icon(job.stage), theme::TEXT_MUTED),
+        job.label.clone(),
+        Some(job_bar(job)),
+        status,
+    )
 }
 
 fn finished_row(job: &FinishedJob) -> Div {
-    job_row(job.id, job.label.clone(), Some(SharedString::from(outcome_text(job.outcome))))
+    let (mark, color) = outcome_icon(job.outcome);
+    job_row(
+        job.id,
+        icon(mark, color),
+        job.label.clone(),
+        None,
+        Some(SharedString::from(outcome_text(job.outcome))),
+    )
 }
 
 fn section(title: &'static str) -> Div {
@@ -88,7 +146,6 @@ pub fn jobs_panel(jobs: &BackgroundJobs) -> Div {
         .debug_selector(|| JOBS_PANEL_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .w(px(theme::JOBS_PANEL_WIDTH_PX))
         .p_3()
         .rounded_md()
         .border_1()

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::messages::Message;
+use crate::messages::{Message, MessageSeverity};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageRow {
@@ -17,6 +17,7 @@ impl MessageRow {
         self.head.severity == message.severity
             && self.head.summary == message.summary
             && self.head.detail == message.detail
+            && self.head.key == message.key
             && self.head.at.duration_since(message.at).is_ok_and(|age| age < window)
     }
 }
@@ -30,4 +31,12 @@ pub fn group_messages(entries: &[Message], window: Duration) -> Vec<MessageRow> 
         }
     }
     rows
+}
+
+pub fn unread_rows(rows: &[MessageRow], watermark: u64, severity: MessageSeverity) -> usize {
+    rows.iter()
+        .filter(|row| {
+            row.head.severity == severity && row.members.iter().any(|id| *id >= watermark)
+        })
+        .count()
 }

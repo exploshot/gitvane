@@ -11,7 +11,7 @@ mod summary_tabs;
 mod tab_strip;
 
 pub use attention_panel::attention_panel;
-pub use background_jobs::{jobs_panel, jobs_trigger};
+pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use consent_dialog::consent_dialog;
 pub use icon_rail::icon_rail;
 pub use message_list::message_list;

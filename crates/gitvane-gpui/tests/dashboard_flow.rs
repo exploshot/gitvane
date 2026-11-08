@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod support;
+
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     ATTENTION_FOOTER_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, FOOTER_BRANCH_SELECTOR,
@@ -252,20 +254,20 @@ fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'
     let startup_events = Rc::new(RefCell::new(Vec::new()));
     let sink_events = Rc::clone(&startup_events);
     let sink: StartupSink = Rc::new(move |elapsed| sink_events.borrow_mut().push(elapsed));
-    let messages = cx.new(|_| MessageCentre::new());
-    let probe = FirstFrameProbe::new(StartupClock::start(), sink);
-    let dashboard = cx.new(|cx| DashboardView::new(runtime, messages.clone(), probe, cx));
-    let shell_dashboard = dashboard.clone();
-    let shell_messages = messages.clone();
-    let (shell, window_cx) =
-        cx.add_window_view(move |_, cx| AppShell::new(shell_dashboard, shell_messages, cx));
-    Mounted { shell, dashboard, messages, cx: window_cx, startup_events, executor }
+    let parts = support::mount_shell(cx, runtime, sink);
+    Mounted {
+        shell: parts.shell,
+        dashboard: parts.dashboard,
+        messages: parts.messages,
+        cx: parts.cx,
+        startup_events,
+        executor,
+    }
 }
 
 impl Mounted<'_> {
     fn redraw(&mut self) {
-        self.cx.run_until_parked();
-        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        support::redraw(self.cx);
     }
 
     fn wait_until(&mut self, description: &str, ready: impl Fn(&mut Self) -> bool) {
@@ -303,22 +305,19 @@ impl Mounted<'_> {
     }
 
     fn bounds(&mut self, selector: String) -> Option<gpui::Bounds<gpui::Pixels>> {
-        let leaked: &'static str = Box::leak(selector.into_boxed_str());
-        self.cx.debug_bounds(leaked)
+        support::bounds(self.cx, selector)
     }
 
     fn click(&mut self, selector: String) {
-        let bounds = self.bounds(selector.clone());
-        assert!(bounds.is_some(), "no element for {selector}");
-        if let Some(bounds) = bounds {
-            self.cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-        }
+        support::click(self.cx, selector);
     }
 
     fn footer_trigger_focused(&mut self) -> bool {
-        let footer = self.shell.read_with(&*self.cx, |shell, _| shell.footer().clone());
-        let focus = footer.read_with(&*self.cx, |footer, _| footer.trigger_focus().clone());
-        self.cx.update(|window, _| focus.is_focused(window))
+        support::footer_trigger_focused(self.cx, &self.shell)
+    }
+
+    fn footer_shortcuts_focused(&mut self) -> bool {
+        support::footer_shortcuts_focused(self.cx, &self.shell)
     }
 
     fn push(&mut self, severity: MessageSeverity) {
@@ -850,18 +849,23 @@ fn footer_badges_split_unread_by_severity() {
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     mounted.redraw();
     assert!(mounted.bounds(FOOTER_WARNING_ICON_SELECTOR.to_owned()).is_some());
-    assert_eq!(MessageSeverity::ALL.len(), 3);
-    for severity in MessageSeverity::ALL {
-        assert!(mounted.bounds(footer_badge_selector(severity)).is_none());
-    }
+    let hidden = MessageSeverity::ALL
+        .iter()
+        .filter(|severity| mounted.bounds(footer_badge_selector(**severity)).is_none())
+        .count();
+    assert!(hidden > 0);
+    assert_eq!(hidden, MessageSeverity::ALL.len());
     mounted.push(MessageSeverity::Warning);
     assert!(mounted.bounds(footer_badge_selector(MessageSeverity::Warning)).is_some());
     assert!(mounted.bounds(footer_badge_selector(MessageSeverity::Error)).is_none());
     mounted.push(MessageSeverity::Info);
     mounted.push(MessageSeverity::Error);
-    for severity in MessageSeverity::ALL {
-        assert!(mounted.bounds(footer_badge_selector(severity)).is_some());
-    }
+    let shown = MessageSeverity::ALL
+        .iter()
+        .filter(|severity| mounted.bounds(footer_badge_selector(**severity)).is_some())
+        .count();
+    assert!(shown > 0);
+    assert_eq!(shown, MessageSeverity::ALL.len());
     mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
     mounted.redraw();
     for severity in MessageSeverity::ALL {
@@ -895,7 +899,8 @@ fn message_popover_floats_closes_on_escape_and_outside_click_and_returns_focus()
     mounted.click(FOOTER_SHORTCUTS_SELECTOR.to_owned());
     mounted.redraw();
     assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_none());
-    assert!(mounted.footer_trigger_focused());
+    assert!(mounted.footer_shortcuts_focused());
+    assert!(!mounted.footer_trigger_focused());
     mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
     mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
     mounted.redraw();
@@ -949,7 +954,7 @@ fn message_popover_stays_inside_a_narrow_window() {
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     mounted.push(MessageSeverity::Error);
     let widths = [gpui::px(560.), gpui::px(700.), gpui::px(1000.)];
-    assert_eq!(widths.len(), 3);
+    let mut verified = 0;
     for width in widths {
         mounted.cx.simulate_resize(gpui::size(width, gpui::px(600.)));
         mounted.redraw();
@@ -964,6 +969,9 @@ fn message_popover_stays_inside_a_narrow_window() {
             assert!(panel.right() <= width);
             assert!(panel.top() >= gpui::px(0.));
             assert!(panel.bottom() <= gpui::px(600.));
+            verified += 1;
         }
     }
+    assert!(verified > 0);
+    assert_eq!(verified, widths.len());
 }

@@ -17,8 +17,8 @@ pub struct StatusBarState {
 }
 
 pub struct FooterWidgets {
-    pub jobs: Option<Stateful<Div>>,
-    pub profile_writer: Option<Div>,
+    pub jobs: Option<Div>,
+    pub profile_writer: Option<Stateful<Div>>,
     pub shortcuts_label: SharedString,
     pub open_shortcuts: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
@@ -32,10 +32,10 @@ pub fn repository_label(current: Option<&Path>) -> SharedString {
 
 fn branch_location(branch: &FooterBranch) -> Div {
     let head = match &branch.head {
-        FooterHead::Branch(name) => Some(branch_chip(name.clone())),
-        FooterHead::Detached => {
-            Some(div().font_family(theme::MONO_FONT_FAMILY).child(copy::DETACHED_HEAD))
-        }
+        FooterHead::Branch(name) => Some(branch_chip(name.clone()).into_any_element()),
+        FooterHead::Detached => Some(
+            div().font_family(theme::MONO_FONT_FAMILY).child(copy::DETACHED_HEAD).into_any_element(),
+        ),
         FooterHead::Unborn => None,
     };
     div()
@@ -48,8 +48,10 @@ fn branch_location(branch: &FooterBranch) -> Div {
 }
 
 pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
-    let shortcuts_label =
-        SharedString::from(format!("{} {}", widgets.shortcuts_label, copy::SHORTCUTS_LABEL));
+    let shortcuts_label = match widgets.shortcuts_label.is_empty() {
+        true => SharedString::from(copy::SHORTCUTS_LABEL),
+        false => SharedString::from(format!("{} {}", widgets.shortcuts_label, copy::SHORTCUTS_LABEL)),
+    };
     let location = match state.branch {
         Some(branch) => branch_location(&branch),
         None => div().truncate().font_family(theme::MONO_FONT_FAMILY).child(state.repository),
@@ -79,8 +81,8 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .text_size(px(theme::STATUS_BAR_TEXT_PX))
         .text_color(rgb(theme::TEXT_MUTED))
         .child(location)
-        .child(state.messages)
         .children(widgets.jobs)
+        .child(state.messages)
         .child(div().min_w_0().flex_1())
         .children(widgets.profile_writer)
         .child(div().font_family(theme::MONO_FONT_FAMILY).child(copy::ENCODING))

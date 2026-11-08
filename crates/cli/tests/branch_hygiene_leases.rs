@@ -239,8 +239,9 @@ fn missing_gui_socket_with_owner_marker_fails_closed() {
 }
 
 fn marker_for_dead_process() -> String {
-    let mut child = Command::new("true").spawn().unwrap();
+    let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let identity = agents::process_identity_json_for_test(child.id()).unwrap();
+    child.kill().unwrap();
     child.wait().unwrap();
     identity
 }
@@ -279,6 +280,20 @@ fn assert_reclaimed(owner_marker: &str) {
 #[test]
 fn dead_owner_pid_marker_is_reclaimed_and_cleanup_proceeds() {
     assert_reclaimed(&marker_for_dead_process());
+}
+
+#[test]
+fn dead_owner_marker_without_socket_is_reclaimed() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "gui-data", PRIVATE_MODE);
+    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), marker_for_dead_process()).unwrap();
+    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
+
+    assert_eq!(exit, 0, "{reply}");
+    assert!(!data_dir.join(OWNER_MARKER_BASENAME).exists());
+    assert_eq!(removed_branches(&reply).len(), landed.worktrees.len(), "{reply}");
 }
 
 #[test]

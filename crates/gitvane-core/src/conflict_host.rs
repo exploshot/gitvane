@@ -6,7 +6,8 @@ use shared_types::AgentWorktreeLease;
 use shared_types::HistoryIndexStatus;
 use shared_types::agent_runtime::AgentRun;
 use std::io::ErrorKind;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +22,8 @@ use workspace_runtime::repository_scope::RepositoryScope;
 
 const SOCKET_NAME: &str = "conflict-agent-host.sock";
 const OWNER_MARKER_NAME: &str = "conflict-agent-host.active";
-const OWNER_MARKER_MAX_BYTES: u64 = 4096;
+const HOST_LOCK_NAME: &str = "conflict-agent-host.lock";
+const HOST_LOCK_MODE: u32 = 0o600;
 const HOST_REQUIRED: &str = "persistent conflict agent run host";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
@@ -169,6 +171,7 @@ pub fn start(
 ) -> Result<HostHandle> {
     let host = Arc::new(host);
     private_directory(data_dir)?;
+    let _lock = HostLock::acquire(data_dir)?;
     let path = data_dir.join(SOCKET_NAME);
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_socket() => {
@@ -189,8 +192,6 @@ pub fn start(
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(unavailable()),
     }
-    let listener = std::os::unix::net::UnixListener::bind(&path).map_err(|_| unavailable())?;
-    listener.set_nonblocking(true).map_err(|_| unavailable())?;
     let marker = data_dir.join(OWNER_MARKER_NAME);
     match std::fs::symlink_metadata(&marker) {
         Ok(metadata) if metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } => {
@@ -207,6 +208,14 @@ pub fn start(
         .open(&marker)
         .map_err(|_| unavailable())?;
     std::io::Write::write_all(&mut marker_file, identity.as_bytes()).map_err(|_| unavailable())?;
+    let listener = match std::os::unix::net::UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(_) => {
+            std::fs::remove_file(&marker).map_err(|_| unavailable())?;
+            return Err(unavailable());
+        }
+    };
+    listener.set_nonblocking(true).map_err(|_| unavailable())?;
     let task = runtime.spawn(async move {
         let listener = match UnixListener::from_std(listener) {
             Ok(listener) => listener,
@@ -235,16 +244,39 @@ pub fn start(
     Ok(HostHandle { path, marker, task })
 }
 
-fn owner_proven_dead(marker: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(marker) else {
-        return false;
-    };
-    let mut identity = String::new();
-    let mut bounded = std::io::Read::take(file, OWNER_MARKER_MAX_BYTES);
-    if std::io::Read::read_to_string(&mut bounded, &mut identity).is_err() {
-        return false;
+struct HostLock(std::fs::File);
+
+impl HostLock {
+    fn acquire(data_dir: &Path) -> Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(HOST_LOCK_MODE)
+            .open(data_dir.join(HOST_LOCK_NAME))
+            .map_err(|_| unavailable())?;
+        loop {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                return Ok(Self(file));
+            }
+            if std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
+                return Err(unavailable());
+            }
+        }
     }
-    matches!(agents::process_identity_live_json(&identity), Ok(false))
+}
+
+fn owner_proven_dead(marker: &Path) -> Result<bool> {
+    let file = std::fs::File::open(marker).map_err(|_| unavailable())?;
+    let mut identity = String::new();
+    let limit =
+        u64::try_from(agents::PROCESS_IDENTITY_JSON_MAX_BYTES).map_err(|_| unavailable())?;
+    std::io::Read::read_to_string(&mut std::io::Read::take(file, limit + 1), &mut identity)
+        .map_err(|_| unavailable())?;
+    agents::process_identity_live_json(&identity)
+        .map(|live| !live)
+        .map_err(|_| Error::AgentLeaseOwnerStale)
 }
 
 fn reclaim_dead_owner(marker: &Path, socket: &Path) -> Result<()> {
@@ -400,11 +432,12 @@ impl HostClient {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(unavailable()),
         }
+        let lock = HostLock::acquire(&data_dir)?;
         let marker = data_dir.join(OWNER_MARKER_NAME);
         let socket = data_dir.join(SOCKET_NAME);
         let owner_expected = match std::fs::symlink_metadata(&marker) {
             Ok(metadata) if metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } => {
-                if owner_proven_dead(&marker) {
+                if owner_proven_dead(&marker)? {
                     reclaim_dead_owner(&marker, &socket)?;
                     return Ok(None);
                 }
@@ -425,6 +458,7 @@ impl HostClient {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(unavailable()),
         }
+        drop(lock);
         let client = Self { data_dir };
         let mut stream = match tokio::time::timeout(IO_TIMEOUT, UnixStream::connect(socket)).await {
             Ok(Ok(stream)) => stream,

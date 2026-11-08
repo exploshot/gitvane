@@ -37,7 +37,7 @@ function parkedHistory(tabId: TabId): ParkedHistory {
   return { past: parked.past.length, future: parked.future.length }
 }
 
-function navigateToDashboard(): void {
+function navigateToPullRequests(): void {
   const shell = useShellStore()
   shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface })
 }
@@ -80,13 +80,13 @@ describe('navigation history', () => {
     expect(shell.future.length).toBe(0)
   })
 
-  it('moves the destination on back and forward after re-selecting the already active tab from the dashboard', () => {
+  it('moves the destination on back and forward after re-selecting the already active tab from the pull requests view', () => {
     const workspace = useWorkspaceStore()
     const shell = useShellStore()
     const navigation = useRepositoryNavigation()
     const tabId = workspace.openRepositoryTab(FIRST_REPO)
     shell.navigate(GRAPH)
-    navigateToDashboard()
+    navigateToPullRequests()
     expect(shell.activeView).toBe('pullRequests')
     expect(navigation.activateTab(tabId)).toBe(true)
     expect(shell.activeView).toBe('repository')
@@ -111,7 +111,7 @@ describe('navigation history', () => {
     shell.navigate(REBASE)
     const tabB = workspace.openRepositoryTab(SECOND_REPO)
     shell.navigate(CONFLICTS)
-    navigateToDashboard()
+    navigateToPullRequests()
     const parkedA = parkedHistory(tabA)
     expect(parkedA.past).toBeGreaterThan(0)
     const parkedBPast = shell.past.length
@@ -168,7 +168,7 @@ describe('navigation history', () => {
     expect(shell.future.length).toBe(0)
   })
 
-  it('returns the shell home through the history when the last tab closes, recording nothing', () => {
+  it('returns the shell to pull requests through the history when the last tab closes, recording nothing', () => {
     const workspace = useWorkspaceStore()
     const shell = useShellStore()
     const navigation = useRepositoryNavigation()

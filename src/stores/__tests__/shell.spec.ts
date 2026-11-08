@@ -178,7 +178,7 @@ describe('useShellStore', () => {
     expect(shell.activeView).toBe('repository')
   })
 
-  it('starts at home', () => {
+  it('starts on the pull requests view', () => {
     const shell = useShellStore()
     expect(shell.activeView).toBe('pullRequests')
   })

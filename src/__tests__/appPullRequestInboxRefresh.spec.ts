@@ -178,7 +178,7 @@ it('offers a resize retry through the message centre and clears it on success', 
   }
 })
 
-it('renders recent repositories and starts session restoration while account approval is unresolved', async () => {
+it('loads recent repositories and starts session restoration while account approval is unresolved', async () => {
   const pinia = createPinia()
   const recent = useRecentRepositories(pinia)
   const settings = useSettingsStore(pinia)

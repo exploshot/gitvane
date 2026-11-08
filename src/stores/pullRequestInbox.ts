@@ -71,24 +71,15 @@ export function isRateLimitedStatus(status: PrInboxAccountStatus): boolean {
     && 'rateLimited' in status.state.reason
 }
 
-type PrInboxPages = Record<PrInboxBucket, PrInboxPage | null>
 
-function knownBucketAccounts(sources: readonly PrInboxPages[]): PrInboxAccountStatus[] | null {
-  const known = PR_INBOX_BUCKETS.map(bucket => sources.map(source => source[bucket]).find(page => page !== null)?.accounts)
-  return known.every(accounts => accounts !== undefined) ? known.flat() : null
-}
-
-function publishAccountFailures(pages: readonly PrInboxPage[], knowledge: readonly PrInboxPages[]): void {
+function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   const messages = useMessagesStore()
   const providers = useProvidersStore()
   const seenFailures = new Set<string>()
   const statuses = pages.flatMap(page => page.accounts)
-  const knownAccounts = knownBucketAccounts(knowledge)
-  const rateLimitedConnections = new Set((knownAccounts ?? []).filter(isRateLimitedStatus).map(status => status.connectionId))
-  if (knownAccounts !== null) {
-    for (const connectionId of new Set(statuses.map(status => status.connectionId))) {
-      if (!rateLimitedConnections.has(connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(connectionId))
-    }
+  const rateLimitedConnections = new Set(statuses.filter(isRateLimitedStatus).map(status => status.connectionId))
+  for (const connectionId of new Set(statuses.map(status => status.connectionId))) {
+    if (!rateLimitedConnections.has(connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(connectionId))
   }
   for (const status of statuses) {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
@@ -224,7 +215,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
   state: (): PullRequestInboxState => ({
     bucket: PR_INBOX_DEFAULT_BUCKET,
     pages: { authored: null, reviewRequested: null },
-                    loading: false,
+    loading: false,
     syncing: false,
     polling: false,
     nextPollAt: PR_INBOX_POLL.immediateAt,
@@ -410,7 +401,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (generation !== this.generation) return
         for (const page of pages) this.pages[page.bucket] = page
         this.rememberRepositories(pages)
-        publishAccountFailures(pages, [this.pages])
+        publishAccountFailures(pages)
         for (const page of pages) {
           if (page.truncated) useMessagesStore().add({
             key: `pr-inbox-truncated:${page.bucket}`,
@@ -600,7 +591,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (!activeFailureSubjects.has(failureSubject)) messages.dismissKey(failureSubject)
         if (!activeConnections.has(status.connectionId)) messages.dismissKey(prInboxAccountRateLimitMessageKey(status.connectionId))
       }
-      if (publishAccountStates) publishAccountFailures(succeeded, [this.pages])
+      if (publishAccountStates) publishAccountFailures(succeeded)
       const currentFailureKeys = new Set([statusRefreshMessageKey({ providerAccountId: null, connectionId: null }),
         ...activeStatusScopes, ...failedScopes.keys()])
       this.statusRefreshError = messages.items.find(item => item.identity.kind === 'pr-inbox-status-refresh'

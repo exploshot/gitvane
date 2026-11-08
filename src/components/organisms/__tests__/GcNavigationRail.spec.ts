@@ -219,9 +219,9 @@ describe('GcNavigationRail', () => {
       expect(inactiveViews.length).toBeGreaterThan(0)
       for (const [, component] of inactiveViews) expect(wrapper.findComponent(component).exists()).toBe(false)
     }
-    const home = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY.pullRequests)
-    expect(home).toBeDefined()
-    await home!.get('button').trigger('click')
+    const pullRequestsItem = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY.pullRequests)
+    expect(pullRequestsItem).toBeDefined()
+    await pullRequestsItem!.get('button').trigger('click')
     expect(wrapper.get('main').findComponent(GcPullRequestsView).exists()).toBe(true)
     expect(wrapper.get('main').findComponent(GcRepositoryView).exists()).toBe(false)
   })

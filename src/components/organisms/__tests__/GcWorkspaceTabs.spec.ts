@@ -130,16 +130,6 @@ function tokenPixels(token: string): number {
   return Number.parseFloat(value)
 }
 
-function variableSizeToken(variable: string, density: (typeof DENSITY_OPTIONS)[number]['value']): string {
-  const base = declaration(ROOT_SELECTOR, variable)
-  if (base === undefined) throw new Error(`Missing ${variable} at ${ROOT_SELECTOR} in ${TOKENS_PATH}`)
-  const override = density === 'comfortable' ? undefined : declaration(`[data-gc-density='${density}']`, variable)
-  const value = override ?? base
-  const match = /^var\(--gc-size-([\d_]+)\)$/.exec(value)
-  if (match === null || match[1] === undefined) throw new Error(`Missing size token for ${variable} at ${density} in ${TOKENS_PATH}`)
-  return match[1]
-}
-
 function classToken(classes: string[], prefix: string): string {
   const matches = classes.filter((candidate) => candidate.startsWith(prefix))
   const token = matches[0]
@@ -180,12 +170,12 @@ describe('GcWorkspaceTabs', () => {
     expect(tailwindConfig).toContain(`'gc-${navigationWidthToken}': 'var(--gc-size-${navigationWidthToken})'`)
     expect(DENSITY_OPTIONS.length).toBeGreaterThan(0)
     expect(DENSITY_OPTIONS.map((option) => option.value)).toContain('spacious')
-    for (const { value: density } of DENSITY_OPTIONS) {
+    {
       const controlsMinimum = tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
         + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
         + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
         + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
-      expect(tokenPixels(navigationWidthToken), density).toBeGreaterThanOrEqual(controlsMinimum)
+      expect(tokenPixels(navigationWidthToken)).toBeGreaterThanOrEqual(controlsMinimum)
     }
   })
 
@@ -366,6 +356,18 @@ describe('GcWorkspaceTabs', () => {
     await flushPromises()
     expect(workspace.activeTabId).toBe(predictedSuccessor.id)
     expect(wrapper.get(`[data-member-id="${predictedSuccessor.id}"]`).element).toBe(document.activeElement)
+  })
+
+  it('closing the last remaining tab moves focus to the new-tab button', async () => {
+    const { wrapper, workspace } = setup()
+    for (const tab of [...workspace.tabs.slice(1)]) workspace.closeTab(tab.id)
+    await nextTick()
+    const [only] = workspace.tabs
+    if (only === undefined) throw new Error('Fixture requires one tab')
+    await closeButton(wrapper, only.id).trigger('click')
+    await flushPromises()
+    expect(workspace.tabs).toHaveLength(0)
+    expect(wrapper.get(NEW_TAB_SELECTOR).element).toBe(document.activeElement)
   })
 
   it('closing a middle tab activates the tab after it and moves focus there', async () => {

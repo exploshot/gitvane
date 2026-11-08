@@ -188,6 +188,7 @@ describe('pull request inbox store', () => {
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], [{ ...failed, bucket: request.bucket }])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
 
     await store.load()
 
@@ -203,6 +204,7 @@ describe('pull request inbox store', () => {
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], [request.bucket === 'authored' ? complete : failed])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
 
     await store.load()
 
@@ -217,6 +219,7 @@ describe('pull request inbox store', () => {
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], [request.bucket === 'authored' ? failed : complete])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
 
     await store.load()
 
@@ -239,6 +242,7 @@ describe('pull request inbox store', () => {
           state: { kind: 'failed', reason: 'authentication' } }),
       ])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
 
     await store.load()
     expect(useMessagesStore().items.filter(item => failureKeys.includes(item.key))).toHaveLength(2)
@@ -261,6 +265,7 @@ describe('pull request inbox store', () => {
         ? [inboxAccountStatus({ connectionId, bucket: request.bucket, state: { kind: 'failed', reason: 'authentication' } })]
         : [])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
 
     await store.load()
     failedBucket = 'reviewRequested'
@@ -281,6 +286,7 @@ describe('pull request inbox store', () => {
       ok(inboxPage(request.bucket, [], request.bucket === 'authored'
         ? [inboxAccountStatus({ bucket: 'authored', state: { kind: 'failed', reason } })] : [])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
     await store.load()
     const messages = useMessagesStore()
     const toasts = useToastStore()
@@ -309,6 +315,7 @@ describe('pull request inbox store', () => {
       ok(inboxPage(request.bucket, [], request.bucket === 'authored'
         ? [inboxAccountStatus({ bucket: 'authored', state: { kind: 'failed', reason: { rateLimited: { resetAt } } } })] : [])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
     const messages = useMessagesStore()
     const toasts = useToastStore()
     for (let refresh = 0; refresh < REFRESH_COUNT; refresh += 1) {
@@ -330,6 +337,7 @@ describe('pull request inbox store', () => {
       ok(inboxPage(request.bucket, [], [inboxAccountStatus({ bucket: request.bucket,
         state: { kind: 'failed', reason: { rateLimited: { resetAt: RESET_SECONDS } } } })])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
     const messages = useMessagesStore()
     const toasts = useToastStore()
     await store.load()
@@ -373,12 +381,12 @@ describe('pull request inbox store', () => {
     const messages = useMessagesStore()
     const toasts = useToastStore()
     const rateLimitKey = prInboxAccountRateLimitMessageKey(connectionId)
+    store.bucket = null
     await store.load()
     expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(1)
     expect(toasts.items).toHaveLength(1)
     const toastId = toasts.items[0]!.id
 
-    store.bucket = 'reviewRequested'
     await store.load()
 
     expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(1)
@@ -388,6 +396,27 @@ describe('pull request inbox store', () => {
     limitedBucket = null
     await store.load()
 
+    expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(0)
+  })
+
+  it('dismisses a lifted rate-limit message when a single-bucket load covers the account', async () => {
+    const RESET_SECONDS = 1_700_000_000
+    const connectionId = 'github|account-1'
+    let limited = true
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [inboxAccountStatus({ connectionId, bucket: request.bucket,
+        state: limited ? { kind: 'failed', reason: { rateLimited: { resetAt: RESET_SECONDS } } } : { kind: 'complete' } })])))
+    const store = usePullRequestInboxStore()
+    const messages = useMessagesStore()
+    const rateLimitKey = prInboxAccountRateLimitMessageKey(connectionId)
+    store.bucket = 'authored'
+    await store.load()
+    expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(1)
+
+    limited = false
+    await store.load()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(messages.items.filter(item => item.key === rateLimitKey)).toHaveLength(0)
   })
 
@@ -407,6 +436,7 @@ describe('pull request inbox store', () => {
       ok(inboxPage(request.bucket, [], [inboxAccountStatus({ connectionId, bucket: request.bucket,
         state: credentialsPending ? { kind: 'credentialPending' } : { kind: 'failed', reason: 'authentication' } })])))
     const store = usePullRequestInboxStore()
+    store.bucket = null
 
     await store.load()
     useToastStore().show({ key: failureKey, kind: 'error', message: PR_INBOX_COPY.failed('authentication'), journaled: true })
@@ -917,6 +947,7 @@ describe('pull request inbox store', () => {
       })
     })
     const store = usePullRequestInboxStore()
+    store.bucket = null
     await store.load()
     await store.applyFilter(textFilter('absent', '', true))
 
@@ -937,6 +968,7 @@ describe('pull request inbox store', () => {
       })
     })
     const store = usePullRequestInboxStore()
+    store.bucket = null
 
     await store.load()
     await store.applyFilter(filter)

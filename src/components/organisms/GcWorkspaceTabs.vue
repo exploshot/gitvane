@@ -62,14 +62,16 @@ function tabDisplayLabel(tab: WorkspaceTab): string {
   return workspaceTabDisplayLabel(tab, connections.recordFor(tab.repoPath))
 }
 
+const newTabButton = ref<InstanceType<typeof GcButton> | null>(null)
+
 function focusTab(tabId: TabId): void {
   tabRefs.get(tabId)?.focus()
 }
 
 function focusSuccessorAfterClose(closedIndex: number): void {
   const successor = tabs.value[closedIndex] ?? tabs.value[closedIndex - PREVIOUS_TAB_OFFSET] ?? null
-  if (successor === null) return
-  focusTab(successor.id)
+  if (successor === null) newTabButton.value?.$el.focus()
+  else focusTab(successor.id)
 }
 
 function closeTab(tabId: TabId): void {
@@ -224,7 +226,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
        />
       </template>
     </div>
-    <GcButton size="icon" variant="icon"
+    <GcButton ref="newTabButton" size="icon" variant="icon"
       type="button"
       data-ui="workspace-tab-new"
       :title="WORKSPACE_TAB_COPY.newTabLabel"

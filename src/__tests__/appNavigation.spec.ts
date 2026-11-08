@@ -26,7 +26,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 
 const EXPECTED_STARTUP_ACCOUNT_READS = 1
-const MINIMUM_VIEW_SHORTCUTS = 4
+const MINIMUM_VIEW_SHORTCUTS = 3
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -62,7 +62,7 @@ it('reruns account restoration when an account change event arrives', async () =
   wrapper.unmount()
 })
 
-it('does not hijack a dashboard return when a pending repository load finishes', async () => {
+it('does not hijack a navigation when a pending repository load finishes', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)

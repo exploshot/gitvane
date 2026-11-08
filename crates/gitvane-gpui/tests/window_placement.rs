@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,7 +91,11 @@ fn advance(h: &mut Harness, by: Duration) -> &mut Harness {
 
 fn flush(h: &mut Harness) -> Result<Option<SavedWindowBounds>, Box<(SavedWindowBounds, Error)>> {
     let flush = h.2.update(&mut h.0, |saver, cx| saver.write_unwritten(cx));
-    h.0.executor().block_test(flush)?;
+    let outcome = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&outcome);
+    h.0.spawn(async move |_| *sink.borrow_mut() = Some(flush.await)).detach();
+    h.0.run_until_parked();
+    outcome.take().expect("write_unwritten task did not settle")?;
     Ok(get_window_bounds(&h.1).expect("read"))
 }
 

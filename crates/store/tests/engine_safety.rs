@@ -84,7 +84,6 @@ fn migration_backs_up_then_advances_the_format() {
     open_at(&path, NEXT_FORMAT, &[]).expect("already migrated").close().expect("close");
     let raw = Database::builder().open(&path).expect("raw open");
     let table = raw.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
-    use redb::ReadableTable;
     assert!(table.get(MARKER_KEY).expect("get").is_some());
 }
 

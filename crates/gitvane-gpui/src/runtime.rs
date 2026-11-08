@@ -72,6 +72,10 @@ impl DashboardRuntime {
         Self { handle, service, reopen, actions }
     }
 
+    pub fn handle(&self) -> &Handle {
+        &self.handle
+    }
+
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
         Self::new(
             handle,

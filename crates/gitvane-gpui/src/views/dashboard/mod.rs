@@ -17,6 +17,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use tokio::runtime::Handle;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_actions::{
     AttentionActionKind, RecentAction, is_current, recent_actions,
@@ -30,6 +31,7 @@ use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
 };
 use crate::instrumentation::FirstFrameProbe;
+use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
 use crate::model::{DashboardModel, FooterBranch};
 use crate::remote::RemoteRuntime;
@@ -42,6 +44,7 @@ pub use pull_request_panel::PullRequestPanel;
 pub struct DashboardView {
     runtime: DashboardRuntime,
     messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
     probe: FirstFrameProbe,
     snapshot: DashboardSnapshot,
     filter: RecentFilter,
@@ -76,9 +79,11 @@ impl DashboardView {
             }
         })
         .detach();
+        let jobs = cx.new(|_| BackgroundJobs::new());
         Self {
             runtime,
             messages,
+            jobs,
             probe,
             snapshot: DashboardSnapshot::default(),
             filter: RecentFilter::default(),
@@ -102,6 +107,14 @@ impl DashboardView {
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
         self.remote = Some(remote);
         self
+    }
+
+    pub fn jobs(&self) -> &Entity<BackgroundJobs> {
+        &self.jobs
+    }
+
+    pub fn runtime_handle(&self) -> Handle {
+        self.runtime.handle().clone()
     }
 
     pub fn model(&self) -> &DashboardModel {
@@ -224,8 +237,9 @@ impl DashboardView {
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            open_and_report(&this, &runtime, &messages, path, cx).await;
+            open_and_report(&this, &runtime, &messages, &jobs, path, cx).await;
         })
         .detach();
     }
@@ -239,10 +253,11 @@ impl DashboardView {
         });
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match picked.await {
             Ok(Ok(Some(paths))) => {
                 for path in paths {
-                    open_and_report(&this, &runtime, &messages, path, cx).await;
+                    open_and_report(&this, &runtime, &messages, &jobs, path, cx).await;
                 }
             }
             Ok(Ok(None)) => {}
@@ -256,8 +271,9 @@ impl DashboardView {
         let opening = self.runtime.open_repository(PathBuf::from(&path));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = opening.await;
+            let outcome = track(&jobs, &messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
             let opened = outcome.as_ref().ok().cloned();
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
                 notice.deliver(&messages, cx);
@@ -460,10 +476,12 @@ async fn open_and_report(
     view: &WeakEntity<DashboardView>,
     runtime: &DashboardRuntime,
     messages: &Entity<MessageCentre>,
+    jobs: &Entity<BackgroundJobs>,
     path: PathBuf,
     cx: &mut AsyncApp,
 ) {
-    match runtime.open_repository(path).await {
+    let opening = runtime.open_repository(path);
+    match track(jobs, messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await {
         Ok(opened) => {
             runtime.refresh();
             if let Some(view) = view.upgrade() {

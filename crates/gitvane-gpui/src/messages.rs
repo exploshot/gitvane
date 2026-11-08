@@ -26,6 +26,7 @@ pub fn deliver_from_task(
 pub enum MessageKind {
     SyncFailed,
     TargetListingFailed,
+    ProfileWriterRefreshFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

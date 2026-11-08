@@ -182,3 +182,21 @@ pub fn pull_request_row_selector(key: &str) -> String {
 pub fn pull_request_row_id(key: &str) -> SharedString {
     SharedString::from(pull_request_row_selector(key))
 }
+
+pub const FOOTER_JOBS_ID: &str = "footer-jobs";
+pub const FOOTER_JOBS_SELECTOR: &str = "footer-jobs";
+pub const JOBS_PANEL_SELECTOR: &str = "jobs-panel";
+pub const FOOTER_PROFILE_WRITER_SELECTOR: &str = "footer-profile-writer";
+pub const SHORTCUTS_MODAL_SELECTOR: &str = "shortcuts-modal";
+pub const SHORTCUTS_CLOSE_ID: &str = "shortcuts-close";
+pub const SHORTCUTS_CLOSE_SELECTOR: &str = "shortcuts-close";
+const JOB_ROW_PREFIX: &str = "job-row-";
+const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
+
+pub fn job_row_selector(id: u64) -> String {
+    format!("{JOB_ROW_PREFIX}{id}")
+}
+
+pub fn shortcut_row_selector(id: &str) -> String {
+    format!("{SHORTCUT_ROW_PREFIX}{id}")
+}

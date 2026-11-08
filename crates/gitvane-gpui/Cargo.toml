@@ -29,6 +29,10 @@ name = "recent_display"
 path = "tests/recent_display.rs"
 
 [[test]]
+name = "footer_parity"
+path = "tests/footer_parity.rs"
+
+[[test]]
 name = "times"
 path = "tests/times.rs"
 

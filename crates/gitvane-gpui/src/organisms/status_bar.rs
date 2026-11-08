@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::pressable;
 use crate::copy;
@@ -14,6 +14,13 @@ pub struct StatusBarState {
     pub repository: SharedString,
     pub branch: Option<FooterBranch>,
     pub messages: AnyElement,
+}
+
+pub struct FooterWidgets {
+    pub jobs: Option<Stateful<Div>>,
+    pub profile_writer: Option<Div>,
+    pub shortcuts_label: SharedString,
+    pub open_shortcuts: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
 
 pub fn repository_label(current: Option<&Path>) -> SharedString {
@@ -40,9 +47,9 @@ fn branch_location(branch: &FooterBranch) -> Div {
         .child(ahead_behind(branch))
 }
 
-pub fn status_bar(state: StatusBarState) -> Div {
+pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
     let shortcuts_label =
-        SharedString::from(format!("{} {}", copy::SHORTCUTS_CHORD, copy::SHORTCUTS_LABEL));
+        SharedString::from(format!("{} {}", widgets.shortcuts_label, copy::SHORTCUTS_LABEL));
     let location = match state.branch {
         Some(branch) => branch_location(&branch),
         None => div().truncate().font_family(theme::MONO_FONT_FAMILY).child(state.repository),
@@ -51,8 +58,8 @@ pub fn status_bar(state: StatusBarState) -> Div {
     let shortcuts = pressable(
         div().debug_selector(|| FOOTER_SHORTCUTS_SELECTOR.to_owned()).flex_none(),
         FOOTER_SHORTCUTS_ID,
-        false,
-        |_, _, _| {},
+        true,
+        widgets.open_shortcuts,
     )
     .font_family(theme::MONO_FONT_FAMILY)
     .child(shortcuts_label);
@@ -73,7 +80,9 @@ pub fn status_bar(state: StatusBarState) -> Div {
         .text_color(rgb(theme::TEXT_MUTED))
         .child(location)
         .child(state.messages)
+        .children(widgets.jobs)
         .child(div().min_w_0().flex_1())
+        .children(widgets.profile_writer)
         .child(div().font_family(theme::MONO_FONT_FAMILY).child(copy::ENCODING))
         .child(shortcuts)
 }

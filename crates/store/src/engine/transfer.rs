@@ -1,6 +1,6 @@
 use std::{
     fs::{File, remove_file},
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufRead, BufReader, BufWriter, Read, Write},
     path::Path,
 };
 
@@ -78,7 +78,7 @@ fn read_header(reader: &mut impl Read) -> Result<u64, Error> {
     Ok(u64::from_be_bytes(read_array(reader)?))
 }
 
-fn insert_records(mut reader: impl Read, count: u64, destination: &Path) -> Result<(), Error> {
+fn insert_records(mut reader: impl BufRead, count: u64, destination: &Path) -> Result<(), Error> {
     let database = open_database(destination, ConcurrencyMode::ExclusiveWriter)?;
     let transaction = database.begin_write().map_err(store_err("begin_write", ENGINE_SUBJECT))?;
     {
@@ -93,7 +93,7 @@ fn insert_records(mut reader: impl Read, count: u64, destination: &Path) -> Resu
                 .map_err(store_err("insert", ENGINE_SUBJECT))?;
         }
     }
-    if reader.bytes().next().is_some() {
+    if !reader.fill_buf().map_err(store_err("import", ENGINE_SUBJECT))?.is_empty() {
         return Err(store_failure("import", ENGINE_SUBJECT, "trailing bytes after records"));
     }
     transaction.commit().map_err(store_err("commit", ENGINE_SUBJECT))

@@ -173,6 +173,8 @@ SERIAL_BUDGET_TESTS = {
         'measures_reconciliation_scale_budgets',
     ),
     'store/store_integration': (
+        'engine::synced_writes_commit_without_lingering',
+        'engine::relaxed_writes_coalesce_and_a_synced_write_flushes_them',
         'sql_writer_actor::a_read_is_served_while_a_maintenance_job_runs',
         'sql_writer_actor::a_read_is_served_while_the_interactive_lane_is_held',
         'worktree_view_state::large_ref_filter_recovers_within_a_bounded_time',

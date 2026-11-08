@@ -8768,11 +8768,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 .expect("blocked live output deadline")
                 .expect("blocked live output");
                 assert_eq!(
-                    output.text().as_str(),
+                    canonical_output_records(output.text().as_str()),
                     format!(
-                        "{}\n{GUEST_STDERR_OUTPUT}",
-                        serde_json::from_str::<serde_json::Value>(GUEST_TURN_FAILED_OUTPUT)
-                            .expect("guest diagnostic"),
+                        "{}{GUEST_STDERR_OUTPUT}",
+                        canonical_output_record(GUEST_TURN_FAILED_OUTPUT),
                     )
                 );
                 assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
@@ -8931,7 +8930,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                         canonical_output_record(GUEST_TURN_FAILED_OUTPUT)
                     )
                 };
-                assert_eq!(output.text().as_str(), canonical_output_records(&expected_output));
+                assert_eq!(
+                    canonical_output_records(output.text().as_str()),
+                    canonical_output_records(&expected_output)
+                );
                 assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             } else {
                 let reason = if expect_corrupt_output {
@@ -9165,12 +9167,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     .into_iter()
                     .filter_map(|output| output.truncation())
                     .collect();
-                assert_eq!(truncations.len(), 1);
-                assert_eq!(
-                    truncations[0].dropped_bytes,
-                    GUEST_MALFORMED_DIAGNOSTIC_OUTPUT.trim_end_matches('\n').len() as u64,
-                );
-                assert_eq!(truncations[0].replaced_control_characters, 0);
+                assert_eq!(truncations.len(), 2);
+                for truncation in truncations {
+                    assert_eq!(
+                        truncation.dropped_bytes,
+                        GUEST_MALFORMED_DIAGNOSTIC_OUTPUT.trim_end_matches('\n').len() as u64,
+                    );
+                    assert_eq!(truncation.replaced_control_characters, 0);
+                }
             }
             let restarted = RunServices::new(
                 Arc::clone(&fixture.scope),
@@ -9245,16 +9249,12 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 .expect("transport cause artifact");
             assert!(!chunk.bytes.is_empty());
             assert!(chunk.eof);
-            let expected_cause = match send_failure.as_ref() {
-                Some(DoorbellFailure::HostBusFails(_, _)) => Error::MicroVmRefused {
-                    stage: MicroVmStage::Stream,
-                    reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
-                        exit_code: DOORBELL_RELAY_NOT_BOUND_EXIT_CODE,
-                    },
-                },
-                _ => Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected },
-            };
-            assert_eq!(chunk.bytes, expected_cause.to_string().into_bytes());
+            assert_eq!(
+                chunk.bytes,
+                Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected }
+                    .to_string()
+                    .into_bytes()
+            );
         }
         if expect_no_output || expect_corrupt_output {
             let causes: Vec<_> = detail

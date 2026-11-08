@@ -16,3 +16,8 @@ pub const PICKER_FAILED: &str = "The folder picker failed";
 pub const RUNTIME_STOPPED: &str = "The repository runtime stopped responding";
 pub const REMOVED_WITHOUT_UNDO: &str =
     "Removed from recents; undo is unavailable because the dashboard closed";
+pub const CLEAR_ALL: &str = "Clear all";
+pub const DISMISS_MESSAGE: &str = "Dismiss message";
+pub const COPY_DETAIL: &str = "Copy detail";
+pub const MESSAGE_TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+pub const REPEAT_SUFFIX: &str = "×";

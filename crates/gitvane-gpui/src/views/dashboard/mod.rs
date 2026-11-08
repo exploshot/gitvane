@@ -18,7 +18,9 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource};
-use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction, recent_actions};
+use workspace_runtime::dashboard_actions::{
+    AttentionActionKind, RecentAction, is_current, recent_actions,
+};
 use workspace_runtime::dashboard_filter::{RecentFilter, RecentScope};
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 use workspace_runtime::dashboard_view::ViewFilter;
@@ -29,7 +31,7 @@ use crate::element_ids::{
 };
 use crate::instrumentation::FirstFrameProbe;
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
-use crate::model::DashboardModel;
+use crate::model::{DashboardModel, FooterBranch};
 use crate::remote::RemoteRuntime;
 use crate::runtime::DashboardRuntime;
 use crate::theme;
@@ -104,6 +106,12 @@ impl DashboardView {
 
     pub fn model(&self) -> &DashboardModel {
         &self.model
+    }
+
+    pub fn footer_branch(&self) -> Option<FooterBranch> {
+        let current = self.filter.current.as_deref();
+        let row = self.snapshot.rows.iter().find(|row| is_current(row, current))?;
+        row.summary().map(FooterBranch::from_summary)
     }
 
     pub fn is_reopening(&self, path: &str) -> bool {

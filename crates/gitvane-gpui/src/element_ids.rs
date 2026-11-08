@@ -1,3 +1,4 @@
+use crate::messages::MessageSeverity;
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
 use workspace_runtime::dashboard_actions::RecentAction;
@@ -24,10 +25,17 @@ pub const FOOTER_MESSAGES_ID: &str = "footer-messages";
 pub const FOOTER_MESSAGES_SELECTOR: &str = "footer-messages";
 pub const FOOTER_SHORTCUTS_ID: &str = "footer-shortcuts";
 pub const FOOTER_SHORTCUTS_SELECTOR: &str = "footer-shortcuts";
-pub const FOOTER_BADGE_SELECTOR: &str = "footer-badge";
+pub const KEY_ESCAPE: &str = "escape";
+pub const FOOTER_BRANCH_SELECTOR: &str = "footer-branch";
+pub const FOOTER_SYNC_SELECTOR: &str = "footer-sync";
+pub const FOOTER_WARNING_ICON_SELECTOR: &str = "footer-warning-icon";
 pub const STATUS_BAR_SELECTOR: &str = "status-bar";
 pub const MESSAGE_LIST_ID: &str = "message-list";
 pub const MESSAGE_LIST_SELECTOR: &str = "message-list";
+pub const MESSAGE_CLEAR_ID: &str = "message-clear";
+pub const MESSAGE_CLEAR_SELECTOR: &str = "message-clear";
+pub const MESSAGE_DISMISS_ID: &str = "message-dismiss";
+pub const MESSAGE_COPY_ID: &str = "message-copy";
 pub const SUMMARY_TABS_SELECTOR: &str = "summary-tabs";
 pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
 pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
@@ -45,6 +53,7 @@ const REPOSITORY_REMOVE_PREFIX: &str = "repository-remove-";
 const ATTENTION_ROW_PREFIX: &str = "attention-row-";
 const ATTENTION_ACTION_PREFIX: &str = "attention-action-";
 const SUMMARY_TAB_PREFIX: &str = "summary-tab-";
+const FOOTER_BADGE_PREFIX: &str = "footer-badge-";
 const MESSAGE_ENTRY_PREFIX: &str = "message-entry-";
 const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
 
@@ -95,8 +104,28 @@ pub fn attention_action_id(path: &str) -> SharedString {
     SharedString::from(attention_action_selector(path))
 }
 
+pub fn footer_badge_selector(severity: MessageSeverity) -> String {
+    format!("{FOOTER_BADGE_PREFIX}{}", severity.slug())
+}
+
 pub fn message_entry_selector(id: u64) -> String {
     format!("{MESSAGE_ENTRY_PREFIX}{id}")
+}
+
+pub fn message_dismiss_selector(id: u64) -> String {
+    format!("message-dismiss-{id}")
+}
+
+pub fn message_copy_selector(id: u64) -> String {
+    format!("message-copy-{id}")
+}
+
+pub fn message_time_selector(id: u64) -> String {
+    format!("message-time-{id}")
+}
+
+pub fn message_count_selector(id: u64) -> String {
+    format!("message-count-{id}")
 }
 
 pub fn toast_action_selector(id: u64) -> String {

@@ -1,8 +1,9 @@
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, px, rgb,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, px, rgb,
 };
 
 use crate::atoms::action_button;
@@ -34,9 +35,37 @@ pub struct MessageKey {
     pub code: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
+impl MessageSeverity {
+    pub const ALL: [Self; 3] = [Self::Error, Self::Warning, Self::Info];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Info => "info",
+        }
+    }
+
+    fn toast_tone(self) -> ToastTone {
+        match self {
+            Self::Error | Self::Warning => ToastTone::Failure,
+            Self::Info => ToastTone::Success,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub id: u64,
+    pub severity: MessageSeverity,
+    pub at: SystemTime,
     pub summary: SharedString,
     pub detail: Option<SharedString>,
     pub key: Option<MessageKey>,
@@ -85,6 +114,17 @@ impl MessageCentre {
         &self.entries
     }
 
+    pub fn watermark(&self) -> u64 {
+        self.next_id
+    }
+
+    pub fn unread(&self, watermark: u64, severity: MessageSeverity) -> usize {
+        self.entries
+            .iter()
+            .filter(|message| message.id >= watermark && message.severity == severity)
+            .count()
+    }
+
     pub fn toast_summaries(&self) -> Vec<SharedString> {
         self.toasts.iter().map(|toast| toast.summary.clone()).collect()
     }
@@ -119,9 +159,19 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.push_severity(MessageSeverity::Error, summary, detail, cx);
+    }
+
+    pub fn push_severity(
+        &mut self,
+        severity: MessageSeverity,
+        summary: impl Into<SharedString>,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let summary = summary.into();
-        let id = self.insert(summary.clone(), detail, None);
-        self.show(Toast { id, summary, tone: ToastTone::Failure, action: None }, cx);
+        let id = self.insert(severity, summary.clone(), detail, None);
+        self.show(Toast { id, summary, tone: severity.toast_tone(), action: None }, cx);
         cx.notify();
     }
 
@@ -150,7 +200,7 @@ impl MessageCentre {
             return;
         }
         let summary = summary.into();
-        let id = self.insert(summary.clone(), detail, Some(key));
+        let id = self.insert(MessageSeverity::Error, summary.clone(), detail, Some(key));
         self.show(Toast { id, summary, tone: ToastTone::Failure, action: None }, cx);
         cx.notify();
     }
@@ -169,13 +219,46 @@ impl MessageCentre {
 
     fn insert(
         &mut self,
+        severity: MessageSeverity,
         summary: SharedString,
         detail: Option<String>,
         key: Option<MessageKey>,
     ) -> u64 {
         let id = self.next_toast_id();
-        self.entries.push(Message { id, summary, detail: detail.map(SharedString::from), key });
+        self.entries.push(Message {
+            id,
+            severity,
+            at: SystemTime::now(),
+            summary,
+            detail: detail.map(SharedString::from),
+            key,
+        });
         id
+    }
+
+    pub fn dismiss_entries(&mut self, ids: &[u64], cx: &mut Context<Self>) {
+        self.entries.retain(|message| !ids.contains(&message.id));
+        self.toasts.retain(|toast| !ids.contains(&toast.id));
+        cx.notify();
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.entries.clear();
+        self.toasts.clear();
+        cx.notify();
+    }
+
+    pub fn copy_detail(&self, id: u64, cx: &mut Context<Self>) {
+        let text =
+            self.entries.iter().find(|message| message.id == id).map(|message| {
+                match &message.detail {
+                    Some(detail) => detail.clone(),
+                    None => message.summary.clone(),
+                }
+            });
+        if let Some(text) = text {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        }
     }
 
     pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {

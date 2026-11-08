@@ -8,15 +8,18 @@ use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    ATTENTION_FOOTER_SELECTOR, FOOTER_BADGE_SELECTOR, FOOTER_MESSAGES_SELECTOR,
-    FOOTER_SHORTCUTS_SELECTOR, MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR,
-    REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR,
-    attention_action_selector, message_entry_selector, repository_action_selector,
+    ATTENTION_FOOTER_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, FOOTER_BRANCH_SELECTOR,
+    FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR, FOOTER_SYNC_SELECTOR,
+    FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR, MESSAGE_LIST_SELECTOR,
+    MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR,
+    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, attention_action_selector, footer_badge_selector,
+    message_copy_selector, message_count_selector, message_dismiss_selector,
+    message_entry_selector, message_time_selector, repository_action_selector,
     repository_card_selector, repository_current_selector, repository_menu_selector,
     summary_tab_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
-use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::model::RowBody;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::theme::{TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
@@ -235,6 +238,7 @@ fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
 }
 
 struct Mounted<'a> {
+    shell: Entity<AppShell>,
     dashboard: Entity<DashboardView>,
     messages: Entity<MessageCentre>,
     cx: &'a mut VisualTestContext,
@@ -253,9 +257,9 @@ fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'
     let dashboard = cx.new(|cx| DashboardView::new(runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
     let shell_messages = messages.clone();
-    let (_shell, window_cx) =
+    let (shell, window_cx) =
         cx.add_window_view(move |_, cx| AppShell::new(shell_dashboard, shell_messages, cx));
-    Mounted { dashboard, messages, cx: window_cx, startup_events, executor }
+    Mounted { shell, dashboard, messages, cx: window_cx, startup_events, executor }
 }
 
 impl Mounted<'_> {
@@ -309,6 +313,32 @@ impl Mounted<'_> {
         if let Some(bounds) = bounds {
             self.cx.simulate_click(bounds.center(), gpui::Modifiers::none());
         }
+    }
+
+    fn footer_trigger_focused(&mut self) -> bool {
+        let footer = self.shell.read_with(&*self.cx, |shell, _| shell.footer().clone());
+        let focus = footer.read_with(&*self.cx, |footer, _| footer.trigger_focus().clone());
+        self.cx.update(|window, _| focus.is_focused(window))
+    }
+
+    fn push(&mut self, severity: MessageSeverity) {
+        self.messages.update(&mut *self.cx, |messages, cx| {
+            messages.push_severity(severity, copy::OPEN_FAILED, None, cx)
+        });
+        self.redraw();
+    }
+
+    fn push_message(&mut self, severity: MessageSeverity, summary: &str, detail: &str) {
+        self.messages.update(&mut *self.cx, |messages, cx| {
+            messages.push_severity(severity, summary.to_owned(), Some(detail.to_owned()), cx)
+        });
+        self.redraw();
+    }
+
+    fn message_ids(&mut self) -> Vec<u64> {
+        self.messages.read_with(&*self.cx, |messages, _| {
+            messages.entries().iter().map(|entry| entry.id).collect()
+        })
     }
 
     fn row_failure(&mut self, path: &str) -> Option<RowFailureSource> {
@@ -784,14 +814,156 @@ fn footer_badge_tracks_unread_messages_and_clears_when_the_list_opens() {
     mounted.redraw();
     assert!(mounted.bounds(STATUS_BAR_SELECTOR.to_owned()).is_some());
     assert!(mounted.bounds(FOOTER_SHORTCUTS_SELECTOR.to_owned()).is_some());
-    assert!(mounted.bounds(FOOTER_BADGE_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(footer_badge_selector(MessageSeverity::Error)).is_none());
     mounted
         .messages
         .update(&mut *mounted.cx, |messages, cx| messages.push(copy::OPEN_FAILED, None, cx));
     mounted.redraw();
     assert_eq!(mounted.message_summaries().len(), 1);
-    assert!(mounted.bounds(FOOTER_BADGE_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(footer_badge_selector(MessageSeverity::Error)).is_some());
     mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
     mounted.redraw();
-    assert!(mounted.bounds(FOOTER_BADGE_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(footer_badge_selector(MessageSeverity::Error)).is_none());
+}
+
+#[test]
+fn footer_branch_chip_is_hidden_until_a_repository_is_open() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert_eq!(mounted.row_paths().len(), 1);
+    assert!(mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_none());
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
+    mounted.wait_until("branch chip", |mounted| {
+        mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_some()
+    });
+    assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn footer_badges_split_unread_by_severity() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    mounted.redraw();
+    assert!(mounted.bounds(FOOTER_WARNING_ICON_SELECTOR.to_owned()).is_some());
+    assert_eq!(MessageSeverity::ALL.len(), 3);
+    for severity in MessageSeverity::ALL {
+        assert!(mounted.bounds(footer_badge_selector(severity)).is_none());
+    }
+    mounted.push(MessageSeverity::Warning);
+    assert!(mounted.bounds(footer_badge_selector(MessageSeverity::Warning)).is_some());
+    assert!(mounted.bounds(footer_badge_selector(MessageSeverity::Error)).is_none());
+    mounted.push(MessageSeverity::Info);
+    mounted.push(MessageSeverity::Error);
+    for severity in MessageSeverity::ALL {
+        assert!(mounted.bounds(footer_badge_selector(severity)).is_some());
+    }
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.redraw();
+    for severity in MessageSeverity::ALL {
+        assert!(mounted.bounds(footer_badge_selector(severity)).is_none());
+    }
+    mounted.push(MessageSeverity::Info);
+    assert!(mounted.bounds(footer_badge_selector(MessageSeverity::Info)).is_none());
+}
+
+#[test]
+fn message_popover_floats_closes_on_escape_and_outside_click_and_returns_focus() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.push(MessageSeverity::Error);
+    let content = mounted.bounds(DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned());
+    assert!(content.is_some());
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.redraw();
+    assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_some());
+    assert_eq!(mounted.bounds(DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned()), content);
+    mounted.cx.simulate_keystrokes("escape");
+    mounted.redraw();
+    assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_none());
+    assert!(mounted.footer_trigger_focused());
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.redraw();
+    assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_some());
+    mounted.click(FOOTER_SHORTCUTS_SELECTOR.to_owned());
+    mounted.redraw();
+    assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_none());
+    assert!(mounted.footer_trigger_focused());
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.redraw();
+    assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_none());
+}
+
+#[test]
+fn message_list_groups_dismisses_copies_and_clears() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.push_message(MessageSeverity::Error, copy::OPEN_FAILED, "first detail");
+    mounted.push_message(MessageSeverity::Error, copy::OPEN_FAILED, "first detail");
+    mounted.push_message(MessageSeverity::Warning, copy::RECENT_FAILED, "second detail");
+    let ids = mounted.message_ids();
+    assert_eq!(ids.len(), 3);
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.redraw();
+    let (grouped_head, grouped_member, single) = (ids[1], ids[0], ids[2]);
+    assert!(mounted.bounds(message_entry_selector(grouped_head)).is_some());
+    assert!(mounted.bounds(message_entry_selector(single)).is_some());
+    assert!(mounted.bounds(message_entry_selector(grouped_member)).is_none());
+    assert!(mounted.bounds(message_count_selector(grouped_head)).is_some());
+    assert!(mounted.bounds(message_count_selector(single)).is_none());
+    assert!(mounted.bounds(message_time_selector(grouped_head)).is_some());
+    assert!(mounted.bounds(MESSAGE_CLEAR_SELECTOR.to_owned()).is_some());
+    mounted.click(message_copy_selector(grouped_head));
+    let copied = mounted.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("first detail"));
+    mounted.click(message_dismiss_selector(grouped_head));
+    mounted.redraw();
+    assert_eq!(mounted.message_ids(), [single]);
+    assert!(mounted.bounds(message_entry_selector(grouped_head)).is_none());
+    assert!(mounted.bounds(message_entry_selector(single)).is_some());
+    mounted.click(MESSAGE_CLEAR_SELECTOR.to_owned());
+    mounted.redraw();
+    assert!(mounted.message_ids().is_empty());
+    assert!(mounted.bounds(message_entry_selector(single)).is_none());
+    assert!(mounted.bounds(MESSAGE_CLEAR_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn message_popover_stays_inside_a_narrow_window() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.push(MessageSeverity::Error);
+    let widths = [gpui::px(560.), gpui::px(700.), gpui::px(1000.)];
+    assert_eq!(widths.len(), 3);
+    for width in widths {
+        mounted.cx.simulate_resize(gpui::size(width, gpui::px(600.)));
+        mounted.redraw();
+        if mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_none() {
+            mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+            mounted.redraw();
+        }
+        let panel = mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned());
+        assert!(panel.is_some());
+        if let Some(panel) = panel {
+            assert!(panel.left() >= gpui::px(0.));
+            assert!(panel.right() <= width);
+            assert!(panel.top() >= gpui::px(0.));
+            assert!(panel.bottom() <= gpui::px(600.));
+        }
+    }
 }

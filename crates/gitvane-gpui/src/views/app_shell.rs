@@ -22,6 +22,10 @@ impl AppShell {
         let footer = cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, cx));
         Self { dashboard, messages, footer }
     }
+
+    pub fn footer(&self) -> &Entity<StatusFooter> {
+        &self.footer
+    }
 }
 
 impl Render for AppShell {

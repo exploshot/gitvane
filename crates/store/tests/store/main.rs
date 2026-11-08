@@ -29,6 +29,8 @@ mod commit_node_cache;
 mod durable_payload_limit;
 #[path = "../durable_workspace.rs"]
 mod durable_workspace;
+#[path = "../engine.rs"]
+mod engine;
 #[path = "../file_inspection_cache.rs"]
 mod file_inspection_cache;
 #[path = "../graph_insights.rs"]

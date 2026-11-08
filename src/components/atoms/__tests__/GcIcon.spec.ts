@@ -5,7 +5,6 @@ import { ICON_SIZES } from '@/constants/shell'
 import type { IconName } from '@/constants/shell'
 
 const ICON_NAMES: readonly IconName[] = [
-  'home',
   'repository',
   'pullRequests',
   'agents',

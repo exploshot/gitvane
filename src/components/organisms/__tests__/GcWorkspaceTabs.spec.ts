@@ -11,7 +11,6 @@ import { setTestHostPlatform } from '@/tests/support/hostPlatform'
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { CLOSE_TAB_SHORTCUT, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
-import { DENSITY_OPTIONS } from '@/constants/settings'
 import {
   CLASS_SEPARATOR,
   CLOSED_TAB_COUNT_DELTA,
@@ -41,14 +40,12 @@ const REMOTE_LABEL = 'Worker QA'
 const RENAMED_REMOTE_LABEL = 'Worker QA Renamed'
 
 const DECORATIVE_ICONS_PER_MEMBER = 1
-const DASHBOARD_MEMBER_COUNT = 1
 const NEW_TAB_CONTROL_COUNT = 1
 const TAB_SURFACE_CLASS = 'border'
 const CURRENT_TAB_SURFACE_CLASSES = WORKSPACE_TAB_SURFACE_CLASSES.current.split(CLASS_SEPARATOR)
 const SURFACE_SELECTOR = '[data-ui="workspace-tab"]'
 const MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
 const CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
-const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
 const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
 const TAB_MENU_TRIGGER_SELECTOR = '[data-ui="workspace-tab-menu"] [data-ui="menu-button.trigger"]'
 const PICKER_ERROR_SELECTOR = '[data-ui="workspace-tab-error"]'
@@ -69,10 +66,7 @@ const WIDTH_CLASS_PREFIX = 'w-gc-'
 const MIN_WIDTH_CLASS_PREFIX = 'min-w-gc-'
 const GAP_CLASS_PREFIX = 'gap-gc-'
 const MINIMUM_HIT_TARGET_PX = 24
-const MINIMUM_DASHBOARD_LABEL_WIDTH_PX = 48
-const DASHBOARD_BORDER_COUNT = 2
-const DASHBOARD_PADDING_SIDE_COUNT = 2
-const NAVIGATION_GAP_COUNT = 3
+const NAVIGATION_GAP_COUNT = 2
 const MIN_OVERFLOW_TAB_COUNT = 6
 const VISIBLE_TAB_COUNT = 2
 const TOKENS_STYLESHEET = parseCss(readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8'))
@@ -135,16 +129,6 @@ function tokenPixels(token: string): number {
   return Number.parseFloat(value)
 }
 
-function variableSizeToken(variable: string, density: (typeof DENSITY_OPTIONS)[number]['value']): string {
-  const base = declaration(ROOT_SELECTOR, variable)
-  if (base === undefined) throw new Error(`Missing ${variable} at ${ROOT_SELECTOR} in ${TOKENS_PATH}`)
-  const override = density === 'comfortable' ? undefined : declaration(`[data-gc-density='${density}']`, variable)
-  const value = override ?? base
-  const match = /^var\(--gc-size-([\d_]+)\)$/.exec(value)
-  if (match === null || match[1] === undefined) throw new Error(`Missing size token for ${variable} at ${density} in ${TOKENS_PATH}`)
-  return match[1]
-}
-
 function classToken(classes: string[], prefix: string): string {
   const matches = classes.filter((candidate) => candidate.startsWith(prefix))
   const token = matches[0]
@@ -173,33 +157,21 @@ describe('GcWorkspaceTabs', () => {
     expect(wrapper.classes()).not.toContain('min-w-0')
   })
 
-  it('reserves enough tab navigation width at every density for the dashboard, menu, scroll strip, new tab, and gaps', () => {
+  it('reserves enough tab navigation width for the menu, scroll strip, new tab, and gaps', () => {
     const { wrapper } = setup()
-    const dashboard = wrapper.get(DASHBOARD_SELECTOR)
     const menu = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
     const strip = wrapper.get('.workspace-tab-strip')
     const newTab = wrapper.get(NEW_TAB_SELECTOR)
     expect(wrapper.element.children.length).toBeGreaterThan(0)
     expect(wrapper.element.children).toHaveLength(NAVIGATION_GAP_COUNT + 1)
-    expect(dashboard.text()).toBe(WORKSPACE_TAB_COPY.dashboardLabel)
     const navigationWidthToken = classToken(wrapper.classes(), MIN_WIDTH_CLASS_PREFIX)
     const tailwindConfig = readFileSync(resolve(process.cwd(), TAILWIND_CONFIG_PATH), 'utf8')
     expect(tailwindConfig).toContain(`'gc-${navigationWidthToken}': 'var(--gc-size-${navigationWidthToken})'`)
-    expect(DENSITY_OPTIONS.length).toBeGreaterThan(0)
-    expect(DENSITY_OPTIONS.map((option) => option.value)).toContain('spacious')
-    for (const { value: density } of DENSITY_OPTIONS) {
-      const dashboardMinimum = MINIMUM_DASHBOARD_LABEL_WIDTH_PX
-        + tokenPixels(classToken(dashboard.get('svg').classes(), WIDTH_CLASS_PREFIX))
-        + tokenPixels(variableSizeToken('--gc-shell-tab-gap', density))
-        + DASHBOARD_PADDING_SIDE_COUNT * tokenPixels(variableSizeToken('--gc-shell-tab-padding-x', density))
-        + DASHBOARD_BORDER_COUNT * tokenPixels('1')
-      const controlsMinimum = dashboardMinimum
-        + tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
-        + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
-        + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
-        + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
-      expect(tokenPixels(navigationWidthToken), density).toBeGreaterThanOrEqual(controlsMinimum)
-    }
+    const controlsMinimum = tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
+      + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
+      + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
+      + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
+    expect(tokenPixels(navigationWidthToken)).toBeGreaterThanOrEqual(controlsMinimum)
   })
 
   it('lists every open tab by full name in a menu and activates a hidden tab', async () => {
@@ -225,7 +197,7 @@ describe('GcWorkspaceTabs', () => {
     expect(strip.classes()).toContain('scrollbar-hidden')
     expect(strip.classes()).toContain('overflow-x-auto')
     for (const tab of hiddenTabs) expect(tab.classes()).toContain('h-full')
-    shell.activeView = 'home'
+    shell.activeView = 'pullRequests'
     const trigger = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
     expect(trigger.attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.tabMenuLabel)
     await trigger.trigger('click')
@@ -266,7 +238,7 @@ describe('GcWorkspaceTabs', () => {
     const localTab = workspace.tabs[0]
     if (localTab === undefined) throw new Error('Missing local tab fixture')
     workspace.activateTab(localTab.id)
-    shell.activeView = 'home'
+    shell.activeView = 'pullRequests'
     await nextTick()
     const member = wrapper.get(`[data-ui="workspace-tab"][data-tab-id="${remoteTabId}"] [data-ui="workspace-tab-member"]`)
     expect(member.text()).toBe(REMOTE_LABEL)
@@ -312,13 +284,12 @@ describe('GcWorkspaceTabs', () => {
     expect(workspace.activeTabId).toBe(target.id)
   })
 
-  it('renders one member per open tab plus the Dashboard member, in tabs order', () => {
+  it('renders one member per open tab, in tabs order', () => {
     const { wrapper, workspace } = setup()
     expect(workspace.tabCount).toBeGreaterThan(1)
     const rows = members(wrapper)
-    expect(rows).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
-    expect(rows[0]?.attributes('data-member-id')).toBe('dashboard')
-    expect(rows.slice(1).map((row) => row.attributes('data-member-id'))).toEqual(workspace.tabs.map((tab) => tab.id))
+    expect(rows).toHaveLength(workspace.tabCount)
+    expect(rows.map((row) => row.attributes('data-member-id'))).toEqual(workspace.tabs.map((tab) => tab.id))
   })
 
   it('marks exactly the active repository tab current when activeView is repository', async () => {
@@ -333,46 +304,24 @@ describe('GcWorkspaceTabs', () => {
     expect(current[0]?.attributes('data-member-id')).toBe(target.id)
   })
 
-  it('marks only the Dashboard member current when activeView is home', async () => {
-    const { wrapper, shell, workspace } = setup()
-    const target = workspace.tabs[0]
-    if (target === undefined) throw new Error('Missing fixture tab')
-    workspace.activateTab(target.id)
-    shell.activeView = 'home'
-    await nextTick()
-    const current = wrapper.findAll('[aria-current="true"]')
-    expect(current).toHaveLength(1)
-    expect(current[0]?.attributes('data-member-id')).toBe('dashboard')
-  })
-
   it('marks no member current when activeView is agents, while still rendering every member', async () => {
     const { wrapper, shell, workspace } = setup()
     expect(workspace.tabCount).toBeGreaterThan(1)
     shell.activeView = 'agents'
     await nextTick()
     expect(wrapper.findAll('[aria-current="true"]')).toHaveLength(0)
-    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount)
   })
 
   it('activates an inactive repository member through the composable on click', async () => {
     const { wrapper, shell, workspace } = setup()
-    shell.activeView = 'home'
+    shell.activeView = 'pullRequests'
     const target = workspace.tabs.at(1)
     if (target === undefined) throw new Error('Missing fixture tab')
     expect(workspace.activeTabId).not.toBe(target.id)
     await wrapper.get(`[data-member-id="${target.id}"]`).trigger('click')
     expect(workspace.activeTabId).toBe(target.id)
     expect(shell.activeView).toBe('repository')
-  })
-
-  it('selecting the Dashboard member switches to home without disturbing the active tab', async () => {
-    const { wrapper, shell, workspace } = setup()
-    shell.activeView = 'repository'
-    const activeBefore = workspace.activeTabId
-    expect(activeBefore).not.toBeNull()
-    await wrapper.get('[data-member-id="dashboard"]').trigger('click')
-    expect(shell.activeView).toBe('home')
-    expect(workspace.activeTabId).toBe(activeBefore)
   })
 
   it('closing an inactive member drops exactly one member without touching the active tab', async () => {
@@ -404,6 +353,18 @@ describe('GcWorkspaceTabs', () => {
     expect(wrapper.get(`[data-member-id="${predictedSuccessor.id}"]`).element).toBe(document.activeElement)
   })
 
+  it('closing the last remaining tab moves focus to the new-tab button', async () => {
+    const { wrapper, workspace } = setup()
+    for (const tab of [...workspace.tabs.slice(1)]) workspace.closeTab(tab.id)
+    await nextTick()
+    const [only] = workspace.tabs
+    if (only === undefined) throw new Error('Fixture requires one tab')
+    await closeButton(wrapper, only.id).trigger('click')
+    await flushPromises()
+    expect(workspace.tabs).toHaveLength(0)
+    expect(wrapper.get(NEW_TAB_SELECTOR).element).toBe(document.activeElement)
+  })
+
   it('closing a middle tab activates the tab after it and moves focus there', async () => {
     const { wrapper, workspace } = setup()
     const middleIndex = Math.trunc(workspace.tabCount / 2)
@@ -433,7 +394,7 @@ describe('GcWorkspaceTabs', () => {
     await flushPromises()
     expect(workspace.tabCount).toBe(0)
     expect(wrapper.findAll('[data-ui="workspace-tab-member"]')).toHaveLength(0)
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
   })
 
   it('keeps unavailable tabs selectable for recovery and closable', async () => {
@@ -479,7 +440,6 @@ describe('GcWorkspaceTabs', () => {
     shell.activeView = 'repository'
     await nextTick()
 
-    expect(wrapper.get(DASHBOARD_SELECTOR).findAll('svg')).toHaveLength(DECORATIVE_ICONS_PER_MEMBER)
     expect(CURRENT_TAB_SURFACE_CLASSES.length).toBeGreaterThan(0)
     for (const tab of workspace.tabs) {
       const surface = wrapper.get(`[data-tab-id="${tab.id}"]`)
@@ -530,7 +490,7 @@ describe('GcWorkspaceTabs', () => {
     expect(control.attributes('data-tab-id')).toBeUndefined()
     expect(control.attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.newTabLabel)
     expect(control.attributes('title')).toBe(WORKSPACE_TAB_COPY.newTabLabel)
-    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount)
     expect(wrapper.findAll(MEMBER_SELECTOR)).toHaveLength(workspace.tabCount)
 
     const strip = Array.from(wrapper.element.querySelectorAll(`${SURFACE_SELECTOR}, ${NEW_TAB_SELECTOR}`))
@@ -584,7 +544,7 @@ describe('GcWorkspaceTabs', () => {
     expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
     expect(useMessagesStore().items.at(-1)?.text).toBe(failure.message)
     expect(context(shell, workspace)).toEqual(before)
-    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount)
     expect(wrapper.get(NEW_TAB_SELECTOR).attributes('disabled')).toBeUndefined()
   })
 
@@ -785,7 +745,7 @@ describe('GcWorkspaceTabs reorder', () => {
     expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
   })
 
-  it('closes the active tab with the close-tab shortcut and ignores it on the dashboard', async () => {
+  it('closes the active tab with the close-tab shortcut', async () => {
     setTestHostPlatform('macos')
     const { workspace, shell } = setup()
     shell.activeView = 'repository'
@@ -796,10 +756,6 @@ describe('GcWorkspaceTabs reorder', () => {
     await flushPromises()
     expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
     expect(workspace.tabFor(closing!)).toBeNull()
-    shell.activeView = 'home'
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: CLOSE_TAB_SHORTCUT.keys[0], metaKey: true, cancelable: true }))
-    await flushPromises()
-    expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
   })
 
   it('opens the repository picker with the new-tab shortcut', async () => {

@@ -40,7 +40,6 @@ export const WORKSPACE_TAB_ICONS: Record<typeof REPOSITORY_TAB_KIND | typeof REV
   [REVIEW_TAB_KIND]: 'pullRequests',
 }
 
-export const DASHBOARD_TAB_ICON: IconName = 'home'
 export const NEW_TAB_ICON: IconName = 'plus'
 
 export const CLASS_SEPARATOR = ' '
@@ -63,7 +62,6 @@ export const WORKSPACE_TAB_CLOSE_VISIBLE_CLASSES = 'group-hover:opacity-100 focu
 export const WORKSPACE_TAB_COPY = {
   unnamedRepository: 'Repository',
   openWorkspacesLabel: 'Open workspaces',
-  dashboardLabel: 'Dashboard',
   tabMenuLabel: 'Open workspace tabs',
   unavailableLabel: 'Unavailable',
   newTabLabel: 'Open a repository in a new tab',

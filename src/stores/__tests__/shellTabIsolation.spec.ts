@@ -99,7 +99,7 @@ describe('shell tab isolation', () => {
     expect(shell.repositorySurface).toBe('graph')
     expect(shell.managingWorktrees).toBe(false)
     expect(shell.activeTabId).toBeNull()
-    expect(shell.activeView).toBe('home')
+    expect(shell.activeView).toBe('pullRequests')
   })
 
   it('restores a reopened tab\'s parked surface and pane state instead of resetting them', () => {

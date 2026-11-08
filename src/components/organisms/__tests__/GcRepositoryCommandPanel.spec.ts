@@ -214,7 +214,7 @@ describe('repository command panels', () => {
     emitRepositoryPalette(shell, 'branch')
     await flushPromises()
     expect(wrapper.find('.command-panel').exists()).toBe(true)
-    shell.navigate({ view: 'home', surface: shell.repositorySurface })
+    shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface })
     shell.navigate({ view: 'repository', surface: shell.repositorySurface })
     await flushPromises()
     expect(wrapper.find('.command-panel').exists()).toBe(false)

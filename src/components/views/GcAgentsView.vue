@@ -90,7 +90,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
             data-ui="agent-workspace.return"
             @click="returnFromWorkspace"
           >
-            {{ returnAvailable ? AGENT_WORKSPACE_COPY.returnToRepository : AGENT_WORKSPACE_COPY.returnToHome }}
+            {{ returnAvailable ? AGENT_WORKSPACE_COPY.returnToRepository : AGENT_WORKSPACE_COPY.returnToPullRequests }}
           </GcButton>
           <GcButton
             variant="primary"

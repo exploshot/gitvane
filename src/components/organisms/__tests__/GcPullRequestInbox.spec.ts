@@ -513,14 +513,14 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
   })
 
-  it('shows a mapped error state with retry after dashboard navigation fails', async () => {
+  it('shows a mapped error state with retry after bucket navigation fails', async () => {
     const wrapper = await mountInbox()
     mockCommands.listPullRequestInbox.mockResolvedValue({
       status: 'error', error: { code: 'provider', message: 'Provider outage details' },
     })
 
     const { usePullRequestInboxStore } = await import('@/stores/pullRequestInbox')
-    await usePullRequestInboxStore().selectDashboardBucket('reviewRequested')
+    await usePullRequestInboxStore().selectBucket('reviewRequested')
     await flushPromises()
 
     expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(false)

@@ -26,7 +26,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 
 const EXPECTED_STARTUP_ACCOUNT_READS = 1
-const MINIMUM_VIEW_SHORTCUTS = 4
+const MINIMUM_VIEW_SHORTCUTS = 3
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -42,7 +42,7 @@ it('loads provider accounts once on shell mount and not on navigation', async ()
   expect(commands.listProviderAccounts).toHaveBeenCalledTimes(EXPECTED_STARTUP_ACCOUNT_READS)
   shell.activeView = 'settings'
   await nextTick()
-  shell.activeView = 'home'
+  shell.activeView = 'pullRequests'
   await flushPromises()
 
   expect(commands.listProviderAccounts).toHaveBeenCalledTimes(EXPECTED_STARTUP_ACCOUNT_READS)
@@ -62,17 +62,17 @@ it('reruns account restoration when an account change event arrives', async () =
   wrapper.unmount()
 })
 
-it('does not hijack a dashboard return when a pending repository load finishes', async () => {
+it('does not hijack a navigation when a pending repository load finishes', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)
   repository.$patch({ repoPath: '/repo', loadState: 'loading' })
   shell.activeView = 'repository'
   const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
-  shell.activeView = 'home'
+  shell.activeView = 'pullRequests'
   repository.loadState = 'ready'
   await nextTick()
-  expect(shell.activeView).toBe('home')
+  expect(shell.activeView).toBe('pullRequests')
   wrapper.unmount()
 })
 it('switches views with the registered view shortcuts and refuses the repository view with no repository open', async () => {
@@ -87,11 +87,11 @@ it('switches views with the registered view shortcuts and refuses the repository
     await nextTick()
     expect(shell.activeView).toBe(entry.view)
   }
-  shell.activeView = 'home'
+  shell.activeView = 'pullRequests'
   const repositoryShortcut = VIEW_SHORTCUTS.find(candidate => candidate.view === 'repository')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: repositoryShortcut!.shortcut.keys[0], code: repositoryShortcut!.shortcut.code, altKey: true, cancelable: true }))
   await nextTick()
-  expect(shell.activeView).toBe('home')
+  expect(shell.activeView).toBe('pullRequests')
   wrapper.unmount()
 })
 

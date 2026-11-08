@@ -1,6 +1,6 @@
 import {
   FETCH_SHORTCUT, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT, PULL_SHORTCUT,
-  PUSH_SHORTCUT, SHOW_AGENTS_SHORTCUT, SHOW_HOME_SHORTCUT, SHOW_PULL_REQUESTS_SHORTCUT,
+  PUSH_SHORTCUT, SHOW_AGENTS_SHORTCUT, SHOW_PULL_REQUESTS_SHORTCUT,
   SHOW_REPOSITORY_SHORTCUT,
 } from '@/constants/keyboardShortcuts'
 import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
@@ -23,7 +23,6 @@ export const GLOBAL_SEARCH_COPY = {
     branch: REPOSITORY_HEADER_COPY.newBranch,
     stash: STASH_COPY.stashChanges,
     density: 'Toggle density',
-    home: 'Go to Home',
     repository: 'Go to the repository',
     pullRequests: 'Go to Pull requests',
     agents: 'Go to Agents',
@@ -50,7 +49,6 @@ export const GLOBAL_SEARCH_COMMANDS: readonly { id: GlobalSearchCommandId; short
   { id: 'branch' },
   { id: 'stash' },
   { id: 'density' },
-  { id: 'home', shortcut: SHOW_HOME_SHORTCUT },
   { id: 'repository', shortcut: SHOW_REPOSITORY_SHORTCUT },
   { id: 'pullRequests', shortcut: SHOW_PULL_REQUESTS_SHORTCUT },
   { id: 'agents', shortcut: SHOW_AGENTS_SHORTCUT },

@@ -1,10 +1,8 @@
-import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 
 import App from '@/App.vue'
-import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
-import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
 import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT } from '@/constants/dependencyInsights'
 import { PR_INBOX_CHANGED_EVENT, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
@@ -12,8 +10,6 @@ import { PROVIDER_ACCOUNTS_RESTORED_EVENT } from '@/constants/providers'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import { restoreSession } from '@/composables/useSessionPersistence'
 import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
-import { WORKSPACE_COPY } from '@/constants/dashboard'
-import { DASHBOARD_COPY } from '@/constants/copy'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
@@ -182,7 +178,7 @@ it('offers a resize retry through the message centre and clears it on success', 
   }
 })
 
-it('renders recent repositories and starts session restoration while account approval is unresolved', async () => {
+it('loads recent repositories and starts session restoration while account approval is unresolved', async () => {
   const pinia = createPinia()
   const recent = useRecentRepositories(pinia)
   const settings = useSettingsStore(pinia)
@@ -206,13 +202,10 @@ it('renders recent repositories and starts session restoration while account app
   vi.mocked(bootstrapProviderAccounts).mockClear().mockImplementationOnce(() => new Promise<void>(() => {}))
   event.listen.mockReset().mockResolvedValue(event.unlisten)
   const app = shallowMount(App, { global: { plugins: [pinia] } })
-  const list = mount(GcRecentRepositories, { global: { plugins: [pinia] } })
   try {
     await flushPromises()
     expect(bootstrapProviderAccounts).toHaveBeenCalledWith(true)
     expect(load).toHaveBeenCalledOnce()
-    expect(list.get('[role="status"]').text()).toContain(WORKSPACE_COPY.checking)
-    expect(list.text()).not.toContain(DASHBOARD_COPY.noRecent)
     if (completeRead === undefined) throw new Error('App did not start the recent repository read')
     completeRead()
     await flushPromises()
@@ -220,9 +213,7 @@ it('renders recent repositories and starts session restoration while account app
     expect(restore).toHaveBeenCalledOnce()
     expect(providers.accountsLoading).toBe(true)
     expect(recent.repositories).toHaveLength(population)
-    expect(list.findAllComponents(GcRepoCard)).toHaveLength(population)
   } finally {
-    list.unmount()
     app.unmount()
     vi.restoreAllMocks()
   }

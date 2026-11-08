@@ -881,7 +881,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
     return this.rustToolchainContainer(source, cargoJobs, CARGO_GENERATED_TYPES_VOLUME)
-      .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'generate-types', '--bin', 'generate_types'])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'generate-types', '--bin', 'generate_types'])
+      .withExec([`${CARGO_TARGET_PATH}/debug/generate_types`])
       .withExec(['python3', 'tools/ci/ipc_bindings_freshness.py', 'stamp'])
   }
 

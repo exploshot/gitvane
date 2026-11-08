@@ -70,7 +70,6 @@ export const SHELL_COPY = {
   settings: 'Settings',
   brand: 'GitVane',
   navigation: 'Main navigation',
-  home: 'Home',
   repository: 'Repository',
   pullRequests: 'Pull requests',
   review: 'Pull requests',
@@ -84,7 +83,6 @@ export const SHELL_COPY = {
   repositorySourceMenu: 'More ways to add a repository',
   clone: 'Clone',
   noRepository: 'No repository open',
-  workspaceOverview: 'Workspace overview',
   encoding: 'UTF-8',
   clean: 'clean',
   detached: 'Detached HEAD',
@@ -100,22 +98,4 @@ export const SHELL_COPY = {
   watchActive: 'Live updates',
   watchStarting: 'Connecting updates…',
   watchPolling: 'Periodic updates',
-} as const
-
-export const DASHBOARD_COPY = {
-  morning: 'Good morning',
-  afternoon: 'Good afternoon',
-  evening: 'Good evening',
-  recent: 'Jump back in',
-  allRepositories: 'All repositories →',
-  noRecent: 'No recent repositories',
-  noRecentDetail: 'Open a local repository to get started.',
-  waiting: 'Waiting on you',
-  acrossRepositories: 'across all repos',
-  reviewEmpty: 'Pull request review arrives with the provider integration',
-  activity: 'Agent activity',
-  activityEmpty: 'Agent activity arrives with the orchestrator',
-  dispatch: 'Dispatch an agent',
-  dispatchDescription: 'Describe a task in natural language — it branches into a worktree and opens a local PR when done.',
-  storageUnavailable: 'Recent repositories could not be saved on this device.',
 } as const

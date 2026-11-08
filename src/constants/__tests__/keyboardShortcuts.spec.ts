@@ -237,7 +237,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     const ids = KEYBOARD_SHORTCUTS.map(shortcut => shortcut.id)
     const required = [
       'repo-commit', 'repo-fetch', 'repo-pull', 'repo-push', 'repo-refresh',
-      'navigation-new-tab', 'navigation-close-tab', 'navigation-show-home', 'navigation-show-repository',
+      'navigation-new-tab', 'navigation-close-tab', 'navigation-show-repository',
       'navigation-show-pull-requests', 'navigation-show-agents', 'graph-commit-details',
       'review-mode-files', 'review-mode-comments', 'review-mode-constellation',
       'issues-start-work', 'issues-open-in-provider',
@@ -247,7 +247,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   })
 
   it('maps each view shortcut to a distinct view and a registered shortcut', () => {
-    expect(VIEW_SHORTCUTS.length).toBeGreaterThanOrEqual(4)
+    expect(VIEW_SHORTCUTS.length).toBeGreaterThanOrEqual(3)
     expect(new Set(VIEW_SHORTCUTS.map(entry => entry.view)).size).toBe(VIEW_SHORTCUTS.length)
     for (const entry of VIEW_SHORTCUTS) expect(KEYBOARD_SHORTCUTS).toContain(entry.shortcut)
   })

@@ -47,7 +47,6 @@ const SPACER_LAYOUT_CLASSES = TOPBAR_DRAG_REGION_CLASSES.split(CLASS_SEPARATOR)
 const TABS_LAYOUT_CLASSES = WORKSPACE_TABS_LAYOUT_CLASSES.split(CLASS_SEPARATOR)
 
 const NAVIGATION_HISTORY_SELECTOR = '[data-ui^="navigation-history."]'
-const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
 const TAB_MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
 const TAB_CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
 const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
@@ -56,7 +55,6 @@ const GLOBAL_SEARCH_SELECTOR = '[data-ui="global-search.trigger"]'
 const WINDOW_CONTROL_SELECTOR = '.window-controls button'
 
 const NAVIGATION_HISTORY_CONTROLS = 2
-const DASHBOARD_CONTROLS = 1
 // see NGG-244: repo-source.open + the source menu trigger are the only
 // always-rendered action controls - the dropdown's own contents (the
 // remote-connect trigger, Clone) only mount once the menu is opened.
@@ -182,7 +180,6 @@ function controlPopulation(wrapper: VueWrapper, tabCount: number, expectedWindow
   const globalSearchControls = wrapper.findAll(GLOBAL_SEARCH_SELECTOR)
   expect(globalSearchControls).toHaveLength(1)
   expect(wrapper.findAll(NAVIGATION_HISTORY_SELECTOR)).toHaveLength(NAVIGATION_HISTORY_CONTROLS)
-  expect(wrapper.findAll(DASHBOARD_SELECTOR)).toHaveLength(DASHBOARD_CONTROLS)
   expect(wrapper.findAll(TAB_MEMBER_SELECTOR)).toHaveLength(tabCount)
   expect(wrapper.findAll(TAB_CLOSE_SELECTOR)).toHaveLength(tabCount)
   expect(wrapper.findAll(NEW_TAB_SELECTOR)).toHaveLength(NEW_TAB_CONTROLS)
@@ -192,7 +189,7 @@ function controlPopulation(wrapper: VueWrapper, tabCount: number, expectedWindow
   const windowControls = wrapper.findAll(WINDOW_CONTROL_SELECTOR)
   expect(windowControls).toHaveLength(expectedWindowControls)
   expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
-  return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + TAB_MENU_CONTROLS + CONTROLS_PER_TAB * tabCount + globalSearchControls.length + expectedWindowControls
+  return NAVIGATION_HISTORY_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + TAB_MENU_CONTROLS + CONTROLS_PER_TAB * tabCount + globalSearchControls.length + expectedWindowControls
 }
 
 function mainWindow(): WindowConfig {
@@ -221,7 +218,7 @@ describe('GcTopBar drag region', () => {
     const spacer = spacerOf(wrapper)
     expect(SPACER_LAYOUT_CLASSES.length).toBeGreaterThan(0)
     for (const layoutClass of SPACER_LAYOUT_CLASSES) expect(spacer.classList.contains(layoutClass)).toBe(true)
-    const tabs = wrapper.get(DASHBOARD_SELECTOR).element.parentElement
+    const tabs = wrapper.get('[data-ui="workspace-tab-menu"]').element.parentElement
     if (tabs === null) throw new Error('Missing workspace tabs container')
     expect(TABS_LAYOUT_CLASSES.length).toBeGreaterThan(0)
     for (const layoutClass of TABS_LAYOUT_CLASSES) expect(tabs.classList.contains(layoutClass)).toBe(true)

@@ -14,7 +14,6 @@ import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import GcAppShell from '@/components/templates/GcAppShell.vue'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
-import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
@@ -67,7 +66,6 @@ const recentRepositories = useRecentRepositories()
 const { activeView, shortcutsModalOpen } = storeToRefs(shell)
 const busPrincipalId = ref<BusPrincipalId | null>(null)
 const views = {
-  home: GcDashboardView,
   repository: GcRepositoryView,
   pullRequests: GcPullRequestsView,
   review: GcReviewWorkspaceView,

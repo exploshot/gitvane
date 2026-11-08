@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
 import {
-  House,
   FolderGit2,
   GitPullRequest,
   Bot,
@@ -76,7 +75,6 @@ import type { IconName } from '@/constants/shell'
 withDefaults(defineProps<{ name: IconName; size?: keyof typeof ICON_SIZES }>(), { size: 'default' })
 
 const ICONS: Record<IconName, Component> = {
-  home: House,
   repository: FolderGit2,
   pullRequests: GitPullRequest,
   agents: Bot,

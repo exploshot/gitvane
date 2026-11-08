@@ -45,7 +45,7 @@ function navigate(view: ShellView): void {
     navigation.activateTab(repository.activeTabId)
     return
   }
-  if (view === 'home' || view === 'pullRequests' || repositoryOpen.value) shell.navigate({ view, surface: shell.repositorySurface })
+  if (view === 'pullRequests' || repositoryOpen.value) shell.navigate({ view, surface: shell.repositorySurface })
 }
 </script>
 
@@ -62,7 +62,7 @@ function navigate(view: ShellView): void {
           :icon="destination.icon"
           :label="SHELL_COPY[destination.view]"
           :active="activeView === destination.view || (activeView === 'review' && destination.view === 'pullRequests')"
-          :dimmed="destination.view !== 'home' && destination.view !== 'pullRequests' && !repositoryOpen"
+          :dimmed="destination.view !== 'pullRequests' && !repositoryOpen"
           @select="navigate(destination.view)"
        />
       </div>

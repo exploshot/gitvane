@@ -47,8 +47,7 @@ const reviewLabel = computed(() => {
 
 <template>
   <footer class="flex h-full items-center gap-[var(--gc-shell-statusbar-gap)] overflow-hidden whitespace-nowrap border-t border-bd bg-panel px-[var(--gc-shell-statusbar-padding-x)] text-gc-11_5 text-tx3">
-    <span v-if="shell.activeView === 'home'" class="truncate">{{ SHELL_COPY.workspaceOverview }}</span>
-    <span v-else-if="reviewLabel" class="truncate">{{ reviewLabel }}</span>
+    <span v-if="reviewLabel" class="truncate">{{ reviewLabel }}</span>
     <span v-else-if="branchUnavailable" class="truncate" />
     <template v-else-if="loadState === 'ready' && status !== null">
       <GcBranchChip v-if="status.head !== null" :name="status.head" />

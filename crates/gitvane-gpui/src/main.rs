@@ -15,7 +15,7 @@ use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement};
+use gitvane_gpui::window_session::{attach as attach_window_bounds, launch_placement};
 use gpui::{App, AppContext, TitlebarOptions, WindowOptions, point, px};
 use gpui_platform::application;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -134,7 +134,7 @@ fn main() {
         };
         let opened = cx.open_window(options, |window, cx| {
             let messages = cx.new(|_| MessageCentre::new());
-            WindowBoundsSaver::attach(window_store, messages.clone(), window, cx);
+            attach_window_bounds(window_store, window, cx);
             if let Some(detail) = restore_failure {
                 messages.update(cx, |messages, cx| {
                     messages.push(WINDOW_BOUNDS_RESTORE_FAILED, Some(detail), cx)

@@ -261,7 +261,7 @@ mod sql_writer_actor;
 mod sql_writer_lock;
 #[path = "../store_busy_retry.rs"]
 mod store_busy_retry;
-#[path = "../worktree_view_state.rs"]
-mod worktree_view_state;
 #[path = "../window_bounds.rs"]
 mod window_bounds;
+#[path = "../worktree_view_state.rs"]
+mod worktree_view_state;

@@ -1,7 +1,7 @@
-use shared_types::window_bounds::{SavedWindowBounds, WindowMode, WindowRect};
+use store::{SavedWindowBounds, WindowMode, WindowRect};
 
 pub const FIRST_LAUNCH_VISIBLE_FRACTION: f32 = 0.85;
-const HALF: f32 = 2.0;
+const CENTRE_MARGIN_FACTOR: f32 = 0.5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplayArea {
@@ -9,22 +9,35 @@ pub struct DisplayArea {
     pub visible: WindowRect,
 }
 
-impl WindowRect {
-    fn is_usable(&self) -> bool {
-        [self.x, self.y, self.width, self.height].iter().all(|value| value.is_finite())
-            && self.width > 0.0
-            && self.height > 0.0
-    }
+enum SavedDisplay<'a> {
+    Present(&'a DisplayArea),
+    Missing,
+}
 
-    fn clamped_into(&self, area: &WindowRect) -> WindowRect {
-        let width = self.width.min(area.width);
-        let height = self.height.min(area.height);
-        WindowRect {
-            x: self.x.clamp(area.x, area.x + (area.width - width)),
-            y: self.y.clamp(area.y, area.y + (area.height - height)),
-            width,
-            height,
-        }
+fn is_usable(rect: &WindowRect) -> bool {
+    [rect.x, rect.y, rect.width, rect.height].iter().all(|value| value.is_finite())
+        && rect.width > 0.0
+        && rect.height > 0.0
+}
+
+fn clamped_into(rect: &WindowRect, area: &WindowRect) -> WindowRect {
+    let width = rect.width.min(area.width);
+    let height = rect.height.min(area.height);
+    WindowRect {
+        x: rect.x.clamp(area.x, area.x + (area.width - width)),
+        y: rect.y.clamp(area.y, area.y + (area.height - height)),
+        width,
+        height,
+    }
+}
+
+fn find_saved_display<'a>(
+    saved: &SavedWindowBounds,
+    displays: &'a [DisplayArea],
+) -> SavedDisplay<'a> {
+    match displays.iter().find(|display| display.id.is_some() && display.id == saved.display_id) {
+        Some(display) => SavedDisplay::Present(display),
+        None => SavedDisplay::Missing,
     }
 }
 
@@ -32,26 +45,25 @@ pub fn resolve_placement(
     saved: Option<&SavedWindowBounds>,
     displays: &[DisplayArea],
     primary: &DisplayArea,
-) -> SavedWindowBounds {
-    match saved.filter(|saved| saved.rect.is_usable()) {
-        Some(saved) => restored(saved, displays, primary),
-        None => first_launch(primary),
+) -> Option<SavedWindowBounds> {
+    if !is_usable(&primary.visible) {
+        return None;
     }
-}
-
-fn restored(
-    saved: &SavedWindowBounds,
-    displays: &[DisplayArea],
-    primary: &DisplayArea,
-) -> SavedWindowBounds {
-    let display = displays
-        .iter()
-        .find(|display| display.id.is_some() && display.id == saved.display_id)
-        .map_or(primary, |display| display);
-    SavedWindowBounds {
-        rect: saved.rect.clamped_into(&display.visible),
-        mode: saved.mode,
-        display_id: display.id.clone(),
+    let usable: Vec<DisplayArea> =
+        displays.iter().filter(|display| is_usable(&display.visible)).cloned().collect();
+    match saved.filter(|saved| is_usable(&saved.rect)) {
+        Some(saved) => {
+            let display = match find_saved_display(saved, &usable) {
+                SavedDisplay::Present(display) => display,
+                SavedDisplay::Missing => primary,
+            };
+            Some(SavedWindowBounds {
+                rect: clamped_into(&saved.rect, &display.visible),
+                mode: saved.mode,
+                display_id: display.id.clone(),
+            })
+        }
+        None => Some(first_launch(primary)),
     }
 }
 
@@ -61,8 +73,8 @@ fn first_launch(primary: &DisplayArea) -> SavedWindowBounds {
     let height = visible.height * FIRST_LAUNCH_VISIBLE_FRACTION;
     SavedWindowBounds {
         rect: WindowRect {
-            x: visible.x + (visible.width - width) / HALF,
-            y: visible.y + (visible.height - height) / HALF,
+            x: visible.x + (visible.width - width) * CENTRE_MARGIN_FACTOR,
+            y: visible.y + (visible.height - height) * CENTRE_MARGIN_FACTOR,
             width,
             height,
         },

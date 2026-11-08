@@ -3,7 +3,6 @@ use redb::{Database, ReadableTableMetadata, TableHandle};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
-use shared_types::window_bounds::SavedWindowBounds;
 use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
 use crate::SqlStore;
@@ -15,6 +14,7 @@ use crate::schema::{
 use crate::sql::PayloadBytes;
 use crate::sql::durable_records;
 use crate::sql::tables::{DURABLE_APP_SETTINGS_TABLE, DURABLE_WORKSPACE_SESSION_TABLE};
+use crate::window_bounds::SavedWindowBounds;
 
 pub const DURABLE_RECORD_ENCODING_VERSION: u8 = 1;
 pub const DURABLE_RECORD_BUDGET_BYTES: usize = 256 * 1024;

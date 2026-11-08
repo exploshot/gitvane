@@ -1,18 +1,11 @@
 use std::sync::Arc;
-use std::time::Duration;
 
-use gpui::{
-    App, AppContext, AsyncApp, Bounds, Context, DisplayId, Entity, Pixels, Task, WeakEntity,
-    Window, WindowBounds, point, px, size,
-};
-use shared_types::window_bounds::{SavedWindowBounds, WindowMode, WindowRect};
-use store::SqlStore;
+use gpui::{App, AppContext, Bounds, Context, DisplayId, Entity, Pixels, Window, WindowBounds};
+use gpui::{point, px, size};
+use store::{SavedWindowBounds, SqlStore, WindowMode, WindowRect};
 
-use crate::copy::WINDOW_BOUNDS_SAVE_FAILED;
-use crate::messages::MessageCentre;
+use crate::copy::{WINDOW_BOUNDS_SAVE_FAILED, WINDOW_TITLE};
 use crate::window_placement::{DisplayArea, resolve_placement};
-
-const SETTLE: Duration = Duration::from_millis(400);
 
 pub struct LaunchPlacement {
     pub bounds: WindowBounds,
@@ -40,25 +33,27 @@ fn display_area(display: &dyn gpui::PlatformDisplay) -> DisplayArea {
 }
 
 pub fn launch_placement(saved: Option<&SavedWindowBounds>, cx: &App) -> Option<LaunchPlacement> {
-    let primary = cx.primary_display()?;
+    let primary = display_area(cx.primary_display()?.as_ref());
     let displays = cx.displays();
     let areas: Vec<DisplayArea> = displays.iter().map(|d| display_area(d.as_ref())).collect();
-    let resolved = resolve_placement(saved, &areas, &display_area(primary.as_ref()));
+    let resolved = resolve_placement(saved, &areas, &primary)?;
     let rect = to_bounds(resolved.rect);
     let bounds = match resolved.mode {
         WindowMode::Windowed => WindowBounds::Windowed(rect),
         WindowMode::Maximized => WindowBounds::Maximized(rect),
         WindowMode::Fullscreen => WindowBounds::Fullscreen(rect),
     };
-    let display_id = displays
+    let display_id = areas
         .iter()
-        .find(|display| display_area(display.as_ref()).id == resolved.display_id)
-        .map(|display| display.id());
+        .zip(&displays)
+        .find(|(area, _)| area.id.is_some() && area.id == resolved.display_id)
+        .map(|(_, display)| display.id());
     Some(LaunchPlacement { bounds, display_id })
 }
 
 pub fn capture(window: &Window, cx: &App) -> SavedWindowBounds {
     let (mode, bounds) = match window.window_bounds() {
+        WindowBounds::Windowed(bounds) if window.is_maximized() => (WindowMode::Maximized, bounds),
         WindowBounds::Windowed(bounds) => (WindowMode::Windowed, bounds),
         WindowBounds::Maximized(bounds) => (WindowMode::Maximized, bounds),
         WindowBounds::Fullscreen(bounds) => (WindowMode::Fullscreen, bounds),
@@ -70,56 +65,30 @@ pub fn capture(window: &Window, cx: &App) -> SavedWindowBounds {
     }
 }
 
-pub struct WindowBoundsSaver {
-    store: Arc<SqlStore>,
-    messages: Entity<MessageCentre>,
-    pending: Option<Task<()>>,
-}
+struct LatestBounds(Option<SavedWindowBounds>);
 
-impl WindowBoundsSaver {
-    pub fn attach(
-        store: Arc<SqlStore>,
-        messages: Entity<MessageCentre>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let saver = cx.new(|cx: &mut Context<Self>| {
-            cx.observe_window_bounds(window, |saver, window, cx| {
-                saver.schedule(capture(window, cx), cx)
-            })
-            .detach();
-            Self { store, messages, pending: None }
-        });
-        window.on_window_should_close(cx, move |window, cx| {
-            let bounds = capture(window, cx);
-            saver.update(cx, |saver, cx| saver.persist_now(&bounds, cx));
-            true
-        });
-    }
-
-    fn schedule(&mut self, bounds: SavedWindowBounds, cx: &mut Context<Self>) {
-        let store = Arc::clone(&self.store);
-        self.pending = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(SETTLE).await;
-            let saved = cx
-                .background_executor()
-                .spawn(async move { store::put_window_bounds(&store, &bounds) })
-                .await;
-            if let (Err(error), Some(saver)) = (saved, this.upgrade()) {
-                saver.update(cx, |saver, cx| saver.report(error.to_string(), cx));
+pub fn attach(store: Arc<SqlStore>, window: &mut Window, cx: &mut App) {
+    let latest: Entity<LatestBounds> = cx.new(|cx: &mut Context<LatestBounds>| {
+        cx.observe_window_bounds(window, |latest, window, cx| {
+            latest.0 = Some(capture(window, cx));
+        })
+        .detach();
+        LatestBounds(None)
+    });
+    cx.on_app_quit(move |cx| {
+        let pending = latest.update(cx, |latest, _| latest.0.take());
+        let store = Arc::clone(&store);
+        let write = cx.background_executor().spawn(async move {
+            match pending {
+                Some(bounds) => store::put_window_bounds(&store, &bounds),
+                None => Ok(()),
             }
-        }));
-    }
-
-    fn persist_now(&mut self, bounds: &SavedWindowBounds, cx: &mut Context<Self>) {
-        self.pending = None;
-        if let Err(error) = store::put_window_bounds(&self.store, bounds) {
-            self.report(error.to_string(), cx);
+        });
+        async move {
+            if let Err(error) = write.await {
+                eprintln!("{WINDOW_TITLE}: {WINDOW_BOUNDS_SAVE_FAILED}: {error}");
+            }
         }
-    }
-
-    fn report(&self, detail: String, cx: &mut Context<Self>) {
-        self.messages
-            .update(cx, |messages, cx| messages.push(WINDOW_BOUNDS_SAVE_FAILED, Some(detail), cx));
-    }
+    })
+    .detach();
 }

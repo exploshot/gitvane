@@ -88,6 +88,8 @@ mod repository_configuration;
 mod schema;
 mod secure_fs;
 mod store_busy;
+mod window_bounds;
+pub use window_bounds::{SavedWindowBounds, WindowMode, WindowRect};
 mod tracker_preview_version;
 pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
 pub use tracker_preview_version::{

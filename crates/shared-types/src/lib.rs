@@ -100,7 +100,6 @@ pub mod local_merge;
 pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
-pub mod window_bounds;
 pub mod repository_insights;
 pub mod repository_unavailable;
 pub use repository_insights::{

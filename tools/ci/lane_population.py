@@ -306,7 +306,7 @@ EXPECTED_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': '6a8ef4ada262079e7ea56329eb47939195947b5a8a65a7772697e78b7434416c',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
     'agents/conflict_delivery': '3ff798f3579c3ab55eb297edce6cb5e6ae7e221c50e67a6bc7086310b75925c8',
-    'gitvane-gpui/dashboard_flow': 'ad83b3dd890f9c8f96f074de4f17b5c96ca08aaf3a4d7f45a2b36af959dd9e0e',
+    'gitvane-gpui/dashboard_flow': '64f6e275676cbe8f378dd5d0a081a3957e6d9593c8a4557aa79546807d2f818e',
     'gitvane-gpui/footer_parity': 'cb03ac6f8a3833af22b06fcb6db4df68a18a90815b532dac3f90b29e4e04aae3',
     'gitvane-gpui/shortcuts': 'a86c066fcce03dcb7ada57bbf97fcd72874756f7e1aaf47d8cda7a8298c42c42',
     'gitvane-gpui/status_footer': '0a8d4fa05a18194d669943cff6633682c9d86af8ed0c23a8c59a185f034627c2',

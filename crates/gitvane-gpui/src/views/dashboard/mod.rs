@@ -549,7 +549,8 @@ impl Render for DashboardView {
                     .child(
                         div()
                             .debug_selector(|| DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned())
-                            .flex_1()
+                            .flex_grow_1()
+                            .flex_basis(px(theme::RECENTS_TABLE_WIDTH_PX))
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
                             .child(self.render_recents(search_focused, cx)),
                     )
@@ -558,7 +559,8 @@ impl Render for DashboardView {
                             .debug_selector(|| DASHBOARD_ASIDE_COLUMN_SELECTOR.to_owned())
                             .flex()
                             .flex_col()
-                            .flex_1()
+                            .flex_grow_1()
+                            .flex_basis(px(theme::COLUMN_MIN_WIDTH_PX))
                             .gap(px(theme::GRID_GAP_PX))
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
                             .child(self.render_attention(cx))

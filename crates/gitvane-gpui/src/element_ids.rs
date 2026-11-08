@@ -19,6 +19,7 @@ pub const SCOPE_CLEAR_SELECTOR: &str = "scope-clear";
 pub const ATTENTION_FOOTER_ID: &str = "attention-footer";
 pub const ATTENTION_FOOTER_SELECTOR: &str = "attention-footer";
 pub const RECENTS_EMPTY_SELECTOR: &str = "recents-empty";
+pub const RECENTS_HEADER_SELECTOR: &str = "recents-header";
 pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
 pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
 pub const FOOTER_MESSAGES_ID: &str = "footer-messages";

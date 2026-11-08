@@ -24,6 +24,8 @@ const SOCKET_NAME: &str = "conflict-agent-host.sock";
 const OWNER_MARKER_NAME: &str = "conflict-agent-host.active";
 const HOST_LOCK_NAME: &str = "conflict-agent-host.lock";
 const HOST_LOCK_MODE: u32 = 0o600;
+const HOST_LOCK_WAIT: Duration = Duration::from_secs(10);
+const HOST_LOCK_POLL: Duration = Duration::from_millis(5);
 const HOST_REQUIRED: &str = "persistent conflict agent run host";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
@@ -256,12 +258,17 @@ impl HostLock {
             .mode(HOST_LOCK_MODE)
             .open(data_dir.join(HOST_LOCK_NAME))
             .map_err(|_| unavailable())?;
+        let deadline = std::time::Instant::now() + HOST_LOCK_WAIT;
         loop {
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
                 return Ok(Self(file));
             }
-            if std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
-                return Err(unavailable());
+            match std::io::Error::last_os_error().kind() {
+                ErrorKind::Interrupted => {}
+                ErrorKind::WouldBlock if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(HOST_LOCK_POLL);
+                }
+                _ => return Err(unavailable()),
             }
         }
     }

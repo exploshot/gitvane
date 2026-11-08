@@ -15,7 +15,7 @@ use shared_types::remote_protocol::{
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -239,11 +239,17 @@ fn missing_gui_socket_with_owner_marker_fails_closed() {
 }
 
 fn marker_for_dead_process() -> String {
-    let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
-    let identity = agents::process_identity_json_for_test(child.id()).unwrap();
+    let mut child = Command::new("/bin/sleep")
+        .arg("60")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let identity = agents::process_identity_json_for_test(child.id());
     child.kill().unwrap();
     child.wait().unwrap();
-    identity
+    identity.unwrap()
 }
 
 fn marker_with_reused_pid() -> String {

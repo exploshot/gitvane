@@ -14,7 +14,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderRepository, RepositoryTrackerBinding, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
+import type { ProviderRepository, RepositoryTrackerBinding, TrackerIssueOutcome } from '@/types/generated/bindings'
 import { ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 
 const isText = (value: unknown): value is string => typeof value === 'string'

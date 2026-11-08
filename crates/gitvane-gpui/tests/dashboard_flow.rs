@@ -1225,6 +1225,7 @@ fn pull_request_tabs_are_disabled_and_clicking_them_keeps_the_selected_filter() 
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("refresh settled", |mounted| mounted.recent_reads_settled());
     let enabled: Vec<ViewFilter> = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
         view.model().tabs.iter().filter(|tab| tab.enabled).map(|tab| tab.filter).collect()
     });

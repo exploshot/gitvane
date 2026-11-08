@@ -15,7 +15,7 @@ use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmSessionId};
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId};
 use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
@@ -573,13 +573,26 @@ async fn remote_microvm_author_and_session_reads_succeed() {
     std::fs::create_dir(&scratch_path).unwrap();
     std::fs::set_permissions(&scratch_path, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
         .unwrap();
-    let layer = ScratchLayer::create(
+    let layer = match ScratchLayer::create(
         &description.session_id,
-        &ScratchRoot::new(scratch_path).unwrap(),
+        &ScratchRoot::new(scratch_path.clone()).unwrap(),
         &BaseImage::new(base_path, Sha256::digest(MICROVM_BASE_BYTES).into()),
         ScratchQuota::new(MICROVM_SCRATCH_BYTES).unwrap(),
-    )
-    .unwrap();
+    ) {
+        Ok(layer) => layer,
+        Err(error) => {
+            assert!(
+                matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::DiskLimit, .. }),
+                "{error:?}"
+            );
+            let space = rustix::fs::statvfs(&scratch_path).unwrap();
+            assert!(space.f_bavail.saturating_mul(space.f_frsize) < MICROVM_SCRATCH_BYTES);
+            let current = fixture.services.get(run_id).await.unwrap();
+            fixture.services.cancel(run_id, current.revision).await.unwrap();
+            fixture.server.abort();
+            return;
+        }
+    };
     let record = fixture.store.get_agent_run(run_id).await.unwrap();
     fixture
         .store

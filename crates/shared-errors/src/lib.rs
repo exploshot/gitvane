@@ -547,6 +547,9 @@ pub enum Error {
     #[error("store operation '{operation}' on table '{table}' is busy")]
     StoreBusy { operation: &'static str, table: String },
 
+    #[error("store write to keyspace '{keyspace}' expected version {expected}, found {found}")]
+    StoreWriteConflict { keyspace: &'static str, expected: u64, found: u64 },
+
     #[error("{detail}")]
     RecordNotFound { table: &'static str, detail: String },
 

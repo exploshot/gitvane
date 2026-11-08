@@ -2405,6 +2405,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("worktree_locked_by_agent", IpcErrorCode::WorktreeLockedByAgent),
         ("store", IpcErrorCode::Store),
         ("store_busy", IpcErrorCode::StoreBusy),
+        ("store_write_conflict", IpcErrorCode::Conflict),
         ("record_not_found", IpcErrorCode::NotFound),
         ("migration", IpcErrorCode::Migration),
         ("peer_database_newer", IpcErrorCode::Migration),

@@ -33,6 +33,10 @@ name = "footer_parity"
 path = "tests/footer_parity.rs"
 
 [[test]]
+name = "shortcuts"
+path = "tests/shortcuts.rs"
+
+[[test]]
 name = "times"
 path = "tests/times.rs"
 

@@ -18,6 +18,6 @@ pub use panel::panel;
 pub use pressable::pressable;
 pub use progress_bar::progress_bar;
 pub use rail_item::rail_item;
-pub use search_field::search_field;
+pub use search_field::{edited_query, search_field};
 pub use status_dot::status_dot;
 pub use tab_pill::tab_pill;

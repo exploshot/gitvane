@@ -5,7 +5,7 @@ use gpui::{
 
 use crate::messages::MessageCentre;
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
-use crate::shortcuts::{OpenShortcuts, Platform, ShortcutRegistry};
+use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
 use crate::theme;
 use crate::views::{DashboardView, StatusFooter};
 
@@ -60,14 +60,13 @@ impl Render for AppShell {
                 div()
                     .absolute()
                     .size_full()
+                    .occlude()
                     .flex()
                     .items_center()
                     .justify_center()
                     .track_focus(footer.shortcuts_focus())
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        this.footer.update(cx, |footer, cx| {
-                            footer.close_shortcuts_on_escape(event, window, cx)
-                        })
+                        this.footer.update(cx, |footer, cx| footer.shortcuts_key(event, window, cx))
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -80,6 +79,7 @@ impl Render for AppShell {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(shortcuts_modal(
                                 footer.registry(),
+                                footer.shortcuts_query(),
                                 move |_: &ClickEvent, window, cx| {
                                     footer_entity.update(cx, |footer, cx| {
                                         footer.toggle_shortcuts(window, cx)
@@ -94,6 +94,11 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &OpenShortcuts, window, cx| {
                 this.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx))
             }))
+            .on_action(
+                cx.listener(|this, _: &RefreshRepositories, _, cx| {
+                    this.dashboard.read(cx).refresh()
+                }),
+            )
             .flex()
             .flex_col()
             .size_full()

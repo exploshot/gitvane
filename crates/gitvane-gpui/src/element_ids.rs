@@ -190,8 +190,12 @@ pub const FOOTER_PROFILE_WRITER_SELECTOR: &str = "footer-profile-writer";
 pub const SHORTCUTS_MODAL_SELECTOR: &str = "shortcuts-modal";
 pub const SHORTCUTS_CLOSE_ID: &str = "shortcuts-close";
 pub const SHORTCUTS_CLOSE_SELECTOR: &str = "shortcuts-close";
+pub const SHORTCUTS_FILTER_ID: &str = "shortcuts-filter";
+pub const SHORTCUTS_FILTER_SELECTOR: &str = "shortcuts-filter";
+pub const SHORTCUTS_EMPTY_SELECTOR: &str = "shortcuts-empty";
 const JOB_ROW_PREFIX: &str = "job-row-";
 const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
+const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
 
 pub fn job_row_selector(id: u64) -> String {
     format!("{JOB_ROW_PREFIX}{id}")
@@ -199,4 +203,8 @@ pub fn job_row_selector(id: u64) -> String {
 
 pub fn shortcut_row_selector(id: &str) -> String {
     format!("{SHORTCUT_ROW_PREFIX}{id}")
+}
+
+pub fn shortcut_group_selector(group: &str) -> String {
+    format!("{SHORTCUT_GROUP_PREFIX}{group}")
 }

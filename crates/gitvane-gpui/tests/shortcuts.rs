@@ -1,0 +1,134 @@
+use gitvane_gpui::shortcuts::{
+    Chord, OPEN_SHORTCUTS_ID, Platform, REFRESH_REPOSITORY_ID, ShortcutRegistry,
+};
+use shared_types::durable::KeyboardSettings;
+
+fn settings(bindings: &[(&str, &str)]) -> KeyboardSettings {
+    KeyboardSettings {
+        bindings: bindings
+            .iter()
+            .map(|(id, chord)| ((*id).to_owned(), (*chord).to_owned()))
+            .collect(),
+    }
+}
+
+fn chord(text: &str) -> Chord {
+    let parsed = Chord::parse(text);
+    assert!(parsed.is_ok(), "{text} should parse");
+    parsed.expect("parsed above")
+}
+
+#[test]
+fn footer_label_joins_the_tokens_without_a_separator() {
+    let defaults = ShortcutRegistry::defaults(Platform::Mac);
+    assert_eq!(defaults.open_shortcuts_label().as_ref(), "⌘/");
+    let other = ShortcutRegistry::defaults(Platform::Other);
+    assert_eq!(other.open_shortcuts_label().as_ref(), "Ctrl/");
+}
+
+#[test]
+fn mac_labels_follow_the_modifier_order_of_the_chord() {
+    let fetch = chord("Mod+Shift+KeyF");
+    assert_eq!(fetch.label(Platform::Mac).as_ref(), "⌘⇧F");
+    assert_eq!(fetch.label(Platform::Other).as_ref(), "CtrlShiftF");
+    let push = chord("Mod+Alt+KeyP");
+    assert_eq!(push.label(Platform::Mac).as_ref(), "⌘⌥P");
+    assert_eq!(fetch.keystroke(Platform::Mac), "cmd-shift-f");
+    assert_eq!(fetch.keystroke(Platform::Other), "ctrl-shift-f");
+}
+
+#[test]
+fn key_caps_use_arrow_glyphs_and_capitalised_names() {
+    let arrows = [("ArrowUp", "↑"), ("ArrowDown", "↓"), ("ArrowLeft", "←"), ("ArrowRight", "→")];
+    for (code, glyph) in arrows {
+        let tokens = chord(&format!("Alt+{code}")).tokens(Platform::Other);
+        let texts = tokens.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(texts, ["Alt", glyph]);
+    }
+    let enter = chord("Mod+Enter").tokens(Platform::Mac);
+    assert_eq!(enter.last().map(ToString::to_string).as_deref(), Some("Enter"));
+}
+
+#[test]
+fn every_key_the_backend_accepts_parses() {
+    let accepted = [
+        "Mod+Add",
+        "Mod+Subtract",
+        "Mod+F5",
+        "Mod+F12",
+        "Mod+Digit3",
+        "Mod+KeyA",
+        "Alt+BracketLeft",
+        "Shift+Delete",
+    ];
+    let parsed = accepted.iter().filter(|text| Chord::parse(text).is_ok()).count();
+    assert_eq!(parsed, accepted.len());
+    assert_eq!(chord("Mod+Add").key.as_ref(), "+");
+}
+
+#[test]
+fn chords_the_backend_rejects_do_not_parse() {
+    let rejected = ["", "Hyper+KeyK", "Shift+Mod+KeyK", "Mod+KeyK+", "Mod+F13", "Mod+Keyk", "Mod"];
+    let failed = rejected.iter().filter(|text| Chord::parse(text).is_err()).count();
+    assert_eq!(failed, rejected.len());
+}
+
+#[test]
+fn an_override_replaces_the_default_chord() {
+    let saved = settings(&[(OPEN_SHORTCUTS_ID, "Mod+KeyK")]);
+    let registry = ShortcutRegistry::with_overrides(Platform::Other, &saved);
+    assert!(registry.is_ok());
+    if let Ok(registry) = registry {
+        assert_eq!(registry.open_shortcuts_label().as_ref(), "CtrlK");
+        assert!(registry.entries().iter().all(|entry| entry.chord.is_some()));
+    }
+}
+
+#[test]
+fn invalid_unknown_duplicate_and_reserved_bindings_fail() {
+    let cases = [
+        settings(&[(OPEN_SHORTCUTS_ID, "Hyper+KeyK")]),
+        settings(&[("not-a-shortcut", "Mod+KeyK")]),
+        settings(&[(OPEN_SHORTCUTS_ID, "Mod+KeyK"), (REFRESH_REPOSITORY_ID, "Mod+KeyK")]),
+    ];
+    let failed = cases
+        .iter()
+        .filter(|saved| ShortcutRegistry::with_overrides(Platform::Other, saved).is_err())
+        .count();
+    assert_eq!(failed, cases.len());
+}
+
+#[test]
+fn a_saved_chord_unbinds_the_default_it_collides_with() {
+    let saved = settings(&[(OPEN_SHORTCUTS_ID, "Mod+KeyR")]);
+    let registry = ShortcutRegistry::with_overrides(Platform::Other, &saved);
+    assert!(registry.is_ok());
+    if let Ok(registry) = registry {
+        let refresh = registry.entries().iter().find(|entry| entry.id == REFRESH_REPOSITORY_ID);
+        assert!(refresh.is_some_and(|entry| entry.chord.is_none()));
+        assert_eq!(registry.open_shortcuts_label().as_ref(), "CtrlR");
+    }
+    let foreign = settings(&[("workspace-zoom-in", "Mod+Slash")]);
+    let registry = ShortcutRegistry::with_overrides(Platform::Other, &foreign);
+    assert!(registry.is_ok());
+    if let Ok(registry) = registry {
+        assert_eq!(registry.open_shortcuts_label().as_ref(), "");
+    }
+}
+
+#[test]
+fn sections_group_filter_and_drop_empty_groups() {
+    let registry = ShortcutRegistry::defaults(Platform::Other);
+    let everything = registry.sections("");
+    let rows = everything.iter().map(|(_, rows)| rows.len()).sum::<usize>();
+    assert_eq!(rows, registry.entries().len());
+    assert!(everything.len() >= 2);
+    let by_label = registry.sections("  REFRESH ");
+    assert_eq!(by_label.len(), 1);
+    assert!(
+        by_label.iter().all(|(_, rows)| rows.iter().all(|row| row.id == REFRESH_REPOSITORY_ID))
+    );
+    let by_group = registry.sections("workspace");
+    assert!(by_group.iter().any(|(_, rows)| rows.iter().any(|row| row.id == OPEN_SHORTCUTS_ID)));
+    assert!(registry.sections("no such shortcut").is_empty());
+}

@@ -1,39 +1,29 @@
-use std::collections::BTreeMap;
-
-use gpui::{App, KeyBinding, SharedString, actions};
+use gpui::{Action, App, KeyBinding, SharedString, actions};
 use shared_errors::{Error, Result};
+use shared_types::durable::{
+    KEYBOARD_CHORD_SEPARATOR, KEYBOARD_MODIFIER_ALT, KEYBOARD_MODIFIER_PRIMARY,
+    KEYBOARD_MODIFIER_SHIFT, KeyboardSettings, keyboard_key_name, valid_keyboard_chord,
+};
 
 use crate::copy;
 
-actions!(gitvane, [OpenShortcuts]);
+actions!(gitvane, [OpenShortcuts, RefreshRepositories]);
 
 pub const OPEN_SHORTCUTS_ID: &str = "workspace-open-shortcuts";
+pub const REFRESH_REPOSITORY_ID: &str = "repo-refresh";
 
-const PRIMARY: &str = "Mod";
-const ALT: &str = "Alt";
-const SHIFT: &str = "Shift";
-const CHORD_SEPARATOR: char = '+';
-const KEY_PREFIX: &str = "Key";
-const DIGIT_PREFIX: &str = "Digit";
-const FUNCTION_PREFIX: &str = "F";
-const NAMED_KEYS: &[(&str, &str)] = &[
-    ("Slash", "/"),
-    ("Comma", ","),
-    ("Equal", "="),
-    ("Minus", "-"),
-    ("BracketLeft", "["),
-    ("BracketRight", "]"),
-    ("ArrowUp", "up"),
-    ("ArrowDown", "down"),
-    ("ArrowLeft", "left"),
-    ("ArrowRight", "right"),
-    ("Enter", "enter"),
-    ("Escape", "escape"),
-    ("Tab", "tab"),
-    ("Space", "space"),
-    ("Backspace", "backspace"),
-    ("Delete", "delete"),
-];
+const MAC_PRIMARY_KEYSTROKE: &str = "cmd-";
+const OTHER_PRIMARY_KEYSTROKE: &str = "ctrl-";
+const ALT_KEYSTROKE: &str = "alt-";
+const SHIFT_KEYSTROKE: &str = "shift-";
+const MAC_PRIMARY_GLYPH: &str = "⌘";
+const MAC_ALT_GLYPH: &str = "⌥";
+const MAC_SHIFT_GLYPH: &str = "⇧";
+const OTHER_PRIMARY_LABEL: &str = "Ctrl";
+const OTHER_ALT_LABEL: &str = "Alt";
+const OTHER_SHIFT_LABEL: &str = "Shift";
+const KEY_DISPLAY_OVERRIDES: &[(&str, &str)] =
+    &[("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→")];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
@@ -59,141 +49,213 @@ fn invalid_chord() -> Error {
     Error::Validation { reason: copy::SHORTCUTS_INVALID_CHORD.to_owned() }
 }
 
-fn key_name(code: &str) -> Option<String> {
-    if let Some((_, name)) = NAMED_KEYS.iter().find(|(named, _)| *named == code) {
-        return Some((*name).to_owned());
+fn display_key(key: &str) -> SharedString {
+    if let Some((_, glyph)) = KEY_DISPLAY_OVERRIDES.iter().find(|(named, _)| *named == key) {
+        return SharedString::new_static(glyph);
     }
-    if let Some(letter) = code.strip_prefix(KEY_PREFIX) {
-        return (letter.len() == 1 && letter.chars().all(|c| c.is_ascii_uppercase()))
-            .then(|| letter.to_ascii_lowercase());
-    }
-    if let Some(digit) = code.strip_prefix(DIGIT_PREFIX) {
-        return (digit.len() == 1 && digit.chars().all(|c| c.is_ascii_digit()))
-            .then(|| digit.to_owned());
-    }
-    let number = code.strip_prefix(FUNCTION_PREFIX)?;
-    (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
-        .then(|| code.to_ascii_lowercase())
-}
-
-fn display_key(key: &str) -> String {
-    let mut characters = key.chars();
-    match characters.next() {
-        Some(first) if key.chars().count() == 1 => first.to_uppercase().collect(),
-        Some(first) => first.to_uppercase().chain(characters).collect(),
-        None => String::new(),
-    }
+    key.chars()
+        .take(1)
+        .flat_map(char::to_uppercase)
+        .chain(key.chars().skip(1))
+        .collect::<String>()
+        .into()
 }
 
 impl Chord {
+    const fn fixed(primary: bool, alt: bool, shift: bool, key: &'static str) -> Self {
+        Self { primary, alt, shift, key: SharedString::new_static(key) }
+    }
+
     pub fn parse(text: &str) -> Result<Self> {
-        let mut parts = text.split(CHORD_SEPARATOR).collect::<Vec<_>>();
-        let code = parts.pop().ok_or_else(invalid_chord)?;
-        let key = key_name(code).ok_or_else(invalid_chord)?;
-        let mut chord = Self { primary: false, alt: false, shift: false, key: key.into() };
-        for modifier in parts {
-            let flag = match modifier {
-                PRIMARY => &mut chord.primary,
-                ALT => &mut chord.alt,
-                SHIFT => &mut chord.shift,
-                _ => return Err(invalid_chord()),
-            };
-            *flag = true;
+        if !valid_keyboard_chord(text) {
+            return Err(invalid_chord());
         }
-        Ok(chord)
+        let mut parts = text.split(KEYBOARD_CHORD_SEPARATOR).collect::<Vec<_>>();
+        let code = parts.pop().ok_or_else(invalid_chord)?;
+        let key = keyboard_key_name(code).ok_or_else(invalid_chord)?;
+        Ok(Self {
+            primary: parts.contains(&KEYBOARD_MODIFIER_PRIMARY),
+            alt: parts.contains(&KEYBOARD_MODIFIER_ALT),
+            shift: parts.contains(&KEYBOARD_MODIFIER_SHIFT),
+            key: key.into(),
+        })
     }
 
     pub fn keystroke(&self, platform: Platform) -> String {
-        let primary = if platform == Platform::Mac { "cmd-" } else { "ctrl-" };
-        format!(
-            "{}{}{}{}",
-            if self.primary { primary } else { "" },
-            if self.alt { "alt-" } else { "" },
-            if self.shift { "shift-" } else { "" },
-            self.key
-        )
+        let primary = match platform {
+            Platform::Mac => MAC_PRIMARY_KEYSTROKE,
+            Platform::Other => OTHER_PRIMARY_KEYSTROKE,
+        };
+        [
+            self.primary.then_some(primary),
+            self.alt.then_some(ALT_KEYSTROKE),
+            self.shift.then_some(SHIFT_KEYSTROKE),
+            Some(&*self.key),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    pub fn tokens(&self, platform: Platform) -> Vec<SharedString> {
+        let (primary, alt, shift) = match platform {
+            Platform::Mac => (MAC_PRIMARY_GLYPH, MAC_ALT_GLYPH, MAC_SHIFT_GLYPH),
+            Platform::Other => (OTHER_PRIMARY_LABEL, OTHER_ALT_LABEL, OTHER_SHIFT_LABEL),
+        };
+        [
+            self.primary.then(|| SharedString::new_static(primary)),
+            self.alt.then(|| SharedString::new_static(alt)),
+            self.shift.then(|| SharedString::new_static(shift)),
+            Some(display_key(&self.key)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     pub fn label(&self, platform: Platform) -> SharedString {
-        let key = display_key(&self.key);
-        let text = match platform {
-            Platform::Mac => format!(
-                "{}{}{}{}",
-                if self.alt { "⌥" } else { "" },
-                if self.shift { "⇧" } else { "" },
-                if self.primary { "⌘" } else { "" },
-                key
-            ),
-            Platform::Other => [
-                self.primary.then_some("Ctrl"),
-                self.alt.then_some("Alt"),
-                self.shift.then_some("Shift"),
-                Some(key.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("+"),
-        };
-        text.into()
+        self.tokens(platform).iter().map(ToString::to_string).collect::<String>().into()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShortcutSpec {
+    id: &'static str,
+    group: &'static str,
+    label: &'static str,
+    default: Chord,
+    action: fn() -> Box<dyn Action>,
+}
+
+fn open_shortcuts_action() -> Box<dyn Action> {
+    Box::new(OpenShortcuts)
+}
+
+fn refresh_repositories_action() -> Box<dyn Action> {
+    Box::new(RefreshRepositories)
+}
+
+static SPECS: [ShortcutSpec; 2] = [
+    ShortcutSpec {
+        id: OPEN_SHORTCUTS_ID,
+        group: copy::SHORTCUT_GROUP_WORKSPACE,
+        label: copy::SHORTCUT_OPEN_LABEL,
+        default: Chord::fixed(true, false, false, "/"),
+        action: open_shortcuts_action,
+    },
+    ShortcutSpec {
+        id: REFRESH_REPOSITORY_ID,
+        group: copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        label: copy::SHORTCUT_REFRESH_LABEL,
+        default: Chord::fixed(true, false, false, "r"),
+        action: refresh_repositories_action,
+    },
+];
+
+#[derive(Debug, Clone)]
 pub struct ShortcutEntry {
     pub id: &'static str,
     pub group: &'static str,
     pub label: &'static str,
-    pub chord: Chord,
+    pub chord: Option<Chord>,
+    action: fn() -> Box<dyn Action>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl ShortcutEntry {
+    fn from_spec(spec: &ShortcutSpec, chord: Option<Chord>) -> Self {
+        Self { id: spec.id, group: spec.group, label: spec.label, chord, action: spec.action }
+    }
+
+    pub fn tokens(&self, platform: Platform) -> Vec<SharedString> {
+        self.chord.iter().flat_map(|chord| chord.tokens(platform)).collect()
+    }
+
+    fn matches(&self, term: &str) -> bool {
+        term.is_empty()
+            || self.label.to_lowercase().contains(term)
+            || self.group.to_lowercase().contains(term)
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ShortcutRegistry {
     platform: Platform,
-    open_shortcuts: ShortcutEntry,
+    entries: Vec<ShortcutEntry>,
 }
 
 impl ShortcutRegistry {
     pub fn defaults(platform: Platform) -> Self {
-        let chord =
-            Chord { primary: true, alt: false, shift: false, key: SharedString::new_static("/") };
-        Self { platform, open_shortcuts: Self::open_entry(chord) }
+        let entries = SPECS
+            .iter()
+            .map(|spec| ShortcutEntry::from_spec(spec, Some(spec.default.clone())))
+            .collect();
+        Self { platform, entries }
     }
 
-    pub fn with_overrides(
-        platform: Platform,
-        overrides: &BTreeMap<String, String>,
-    ) -> Result<Self> {
-        let mut registry = Self::defaults(platform);
-        if let Some(text) = overrides.get(OPEN_SHORTCUTS_ID) {
-            registry.open_shortcuts = Self::open_entry(Chord::parse(text)?);
-        }
-        Ok(registry)
-    }
-
-    fn open_entry(chord: Chord) -> ShortcutEntry {
-        ShortcutEntry {
-            id: OPEN_SHORTCUTS_ID,
-            group: copy::SHORTCUT_GROUP_WORKSPACE,
-            label: copy::SHORTCUT_OPEN_LABEL,
-            chord,
-        }
+    pub fn with_overrides(platform: Platform, settings: &KeyboardSettings) -> Result<Self> {
+        settings.validate()?;
+        let saved = settings
+            .bindings
+            .iter()
+            .map(|(id, text)| Chord::parse(text).map(|chord| (id.as_str(), chord)))
+            .collect::<Result<Vec<_>>>()?;
+        let entries = SPECS
+            .iter()
+            .map(|spec| {
+                let own = saved.iter().find(|(id, _)| *id == spec.id).map(|(_, chord)| chord);
+                let collides = saved.iter().any(|(_, chord)| *chord == spec.default);
+                let chord = match own {
+                    Some(chord) => Some(chord.clone()),
+                    None if collides => None,
+                    None => Some(spec.default.clone()),
+                };
+                ShortcutEntry::from_spec(spec, chord)
+            })
+            .collect();
+        Ok(Self { platform, entries })
     }
 
     pub fn platform(&self) -> Platform {
         self.platform
     }
 
-    pub fn entries(&self) -> Vec<&ShortcutEntry> {
-        vec![&self.open_shortcuts]
+    pub fn entries(&self) -> &[ShortcutEntry] {
+        &self.entries
+    }
+
+    pub fn sections(&self, query: &str) -> Vec<(&'static str, Vec<&ShortcutEntry>)> {
+        let term = query.trim().to_lowercase();
+        copy::SHORTCUT_GROUP_ORDER
+            .iter()
+            .map(|group| {
+                let rows = self
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.group == *group && entry.matches(&term))
+                    .collect::<Vec<_>>();
+                (*group, rows)
+            })
+            .filter(|(_, rows)| !rows.is_empty())
+            .collect()
     }
 
     pub fn open_shortcuts_label(&self) -> SharedString {
-        self.open_shortcuts.chord.label(self.platform)
+        self.entries
+            .iter()
+            .filter(|entry| entry.id == OPEN_SHORTCUTS_ID)
+            .filter_map(|entry| entry.chord.as_ref())
+            .map(|chord| chord.label(self.platform))
+            .collect::<String>()
+            .into()
     }
 
-    pub fn bind(&self, cx: &mut App) {
-        let keystroke = self.open_shortcuts.chord.keystroke(self.platform);
-        cx.bind_keys([KeyBinding::new(&keystroke, OpenShortcuts, None)]);
+    pub fn bind(&self, cx: &mut App) -> Result<()> {
+        for entry in &self.entries {
+            let Some(chord) = &entry.chord else { continue };
+            let keystroke = chord.keystroke(self.platform);
+            let binding = KeyBinding::load(&keystroke, (entry.action)(), None, false, None, cx)
+                .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            cx.bind_keys([binding]);
+        }
+        Ok(())
     }
 }

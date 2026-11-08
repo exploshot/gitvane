@@ -10,6 +10,7 @@ use shared_errors::Result;
 use shared_types::profile_writer::ProfileWriterState;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 
+use crate::atoms::edited_query;
 use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::BackgroundJobs;
@@ -36,6 +37,7 @@ pub struct StatusFooter {
     messages_open: bool,
     jobs_open: bool,
     shortcuts_open: bool,
+    shortcuts_query: String,
     seen_below: u64,
     trigger_focus: FocusHandle,
     panel_focus: FocusHandle,
@@ -63,6 +65,7 @@ impl StatusFooter {
             messages_open: false,
             jobs_open: false,
             shortcuts_open: false,
+            shortcuts_query: String::new(),
             seen_below: 0,
             trigger_focus: cx.focus_handle(),
             panel_focus: cx.focus_handle(),
@@ -89,6 +92,10 @@ impl StatusFooter {
 
     pub fn shortcuts_open(&self) -> bool {
         self.shortcuts_open
+    }
+
+    pub fn shortcuts_query(&self) -> &str {
+        &self.shortcuts_query
     }
 
     pub fn registry(&self) -> &ShortcutRegistry {
@@ -144,13 +151,14 @@ impl StatusFooter {
 
     pub fn toggle_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shortcuts_open = !self.shortcuts_open;
+        self.shortcuts_query.clear();
         if self.shortcuts_open {
             window.focus(&self.shortcuts_focus, cx);
         }
         cx.notify();
     }
 
-    pub fn close_shortcuts_on_escape(
+    pub fn shortcuts_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -158,6 +166,9 @@ impl StatusFooter {
     ) {
         if event.keystroke.key == KEY_ESCAPE {
             self.toggle_shortcuts(window, cx);
+        } else if let Some(query) = edited_query(&self.shortcuts_query, &event.keystroke) {
+            self.shortcuts_query = query;
+            cx.notify();
         }
     }
 

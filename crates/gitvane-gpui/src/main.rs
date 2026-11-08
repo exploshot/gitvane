@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
-use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, WINDOW_TITLE};
+use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
@@ -71,11 +71,14 @@ fn main() {
         Ok(settings) => settings,
         Err(error) => fail(STAGE_SETTINGS, error),
     };
-    let registry =
-        match ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard.bindings) {
-            Ok(registry) => registry,
-            Err(error) => fail(STAGE_SETTINGS, error),
-        };
+    let mut binding_failures = Vec::new();
+    let registry = match ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard) {
+        Ok(registry) => registry,
+        Err(error) => {
+            binding_failures.push(error);
+            ShortcutRegistry::defaults(Platform::current())
+        }
+    };
     let handle = tokio_runtime.handle().clone();
     let remote = match RemoteRuntime::build(handle.clone(), Arc::clone(&store)) {
         Ok(remote) => Arc::new(remote),
@@ -109,7 +112,9 @@ fn main() {
             }
         })
         .detach();
-        registry.bind(cx);
+        if let Err(error) = registry.bind(cx) {
+            binding_failures.push(error);
+        }
         let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -126,6 +131,11 @@ fn main() {
                 let detail = failure.to_owned();
                 messages.update(cx, |messages, cx| {
                     messages.push(REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx)
+                });
+            }
+            for failure in binding_failures {
+                messages.update(cx, |messages, cx| {
+                    messages.push(SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
                 });
             }
             let probe = FirstFrameProbe::new(clock, tracing_sink());

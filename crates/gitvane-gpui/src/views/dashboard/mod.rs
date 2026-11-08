@@ -26,6 +26,7 @@ use workspace_runtime::dashboard_filter::{RecentFilter, RecentScope};
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 use workspace_runtime::dashboard_view::ViewFilter;
 
+use crate::atoms::edited_query;
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
@@ -216,22 +217,13 @@ impl DashboardView {
     }
 
     fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        let modifiers = keystroke.modifiers;
-        if modifiers.control || modifiers.platform {
-            return;
+        if let Some(query) = edited_query(&self.filter.query, &event.keystroke) {
+            self.set_query(query, cx);
         }
-        let mut query = self.filter.query.clone();
-        match (keystroke.key.as_str(), &keystroke.key_char) {
-            (BACKSPACE_KEY, _) => {
-                query.pop();
-            }
-            (_, Some(text)) if text.chars().all(|character| !character.is_control()) => {
-                query.push_str(text);
-            }
-            _ => return,
-        }
-        self.set_query(query, cx);
+    }
+
+    pub fn refresh(&self) {
+        self.runtime.refresh();
     }
 
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -453,8 +445,6 @@ impl Notice {
         deliver_from_task(messages, self.summary, self.detail, cx);
     }
 }
-
-const BACKSPACE_KEY: &str = "backspace";
 
 fn undo_action(
     view: WeakEntity<DashboardView>,

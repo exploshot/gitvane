@@ -1,21 +1,17 @@
-use std::collections::BTreeMap;
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
-    JOBS_PANEL_SELECTOR, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_MODAL_SELECTOR, job_row_selector,
-    shortcut_row_selector,
+    JOBS_PANEL_SELECTOR, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR,
+    SHORTCUTS_MODAL_SELECTOR, job_row_selector, shortcut_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
-use gitvane_gpui::shortcuts::{
-    Chord, OPEN_SHORTCUTS_ID, OpenShortcuts, Platform, ShortcutRegistry,
-};
+use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITORY_ID};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::Error;
@@ -276,31 +272,20 @@ fn the_open_shortcuts_action_toggles_the_modal() {
 }
 
 #[test]
-fn chord_labels_resolve_per_platform() {
-    let registry = ShortcutRegistry::defaults(Platform::Mac);
-    assert_eq!(registry.open_shortcuts_label().as_ref(), "⌘/");
-    let other = ShortcutRegistry::defaults(Platform::Other);
-    assert_eq!(other.open_shortcuts_label().as_ref(), "Ctrl+/");
-    let chord = Chord::parse("Mod+Shift+KeyF");
-    assert!(chord.is_ok());
-    if let Ok(chord) = chord {
-        assert_eq!(chord.keystroke(Platform::Mac), "cmd-shift-f");
-        assert_eq!(chord.keystroke(Platform::Other), "ctrl-shift-f");
-        assert_eq!(chord.label(Platform::Mac).as_ref(), "⇧⌘F");
-        assert_eq!(chord.label(Platform::Other).as_ref(), "Ctrl+Shift+F");
-    }
-}
-
-#[test]
-fn overrides_replace_the_default_chord_and_invalid_ones_fail() {
-    let overrides = BTreeMap::from([(OPEN_SHORTCUTS_ID.to_owned(), "Mod+KeyK".to_owned())]);
-    let registry = ShortcutRegistry::with_overrides(Platform::Other, &overrides);
-    assert!(registry.is_ok());
-    if let Ok(registry) = registry {
-        assert_eq!(registry.open_shortcuts_label().as_ref(), "Ctrl+K");
-        let identifiers = registry.entries().iter().map(|entry| entry.id).collect::<HashSet<_>>();
-        assert!(identifiers.contains(OPEN_SHORTCUTS_ID));
-    }
-    let invalid = BTreeMap::from([(OPEN_SHORTCUTS_ID.to_owned(), "Hyper+KeyK".to_owned())]);
-    assert!(ShortcutRegistry::with_overrides(Platform::Other, &invalid).is_err());
+fn typing_in_the_modal_filters_the_sections_and_shows_the_empty_state() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    mounted.redraw();
+    mounted.click(FOOTER_SHORTCUTS_SELECTOR);
+    mounted.redraw();
+    mounted.cx.simulate_input("refresh");
+    mounted.redraw();
+    assert!(mounted.present(shortcut_row_selector(REFRESH_REPOSITORY_ID)));
+    assert!(!mounted.present(shortcut_row_selector(OPEN_SHORTCUTS_ID)));
+    assert!(!mounted.present(SHORTCUTS_EMPTY_SELECTOR.to_owned()));
+    mounted.cx.simulate_input("zzz");
+    mounted.redraw();
+    assert!(mounted.present(SHORTCUTS_EMPTY_SELECTOR.to_owned()));
+    assert!(!mounted.present(shortcut_row_selector(REFRESH_REPOSITORY_ID)));
 }

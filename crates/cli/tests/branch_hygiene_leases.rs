@@ -15,7 +15,7 @@ use shared_types::remote_protocol::{
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -238,16 +238,131 @@ fn missing_gui_socket_with_owner_marker_fails_closed() {
     assert_all_present(&landed.worktrees);
 }
 
+const ACCEPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+const ACCEPT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+fn accept_within_deadline(
+    listener: &std::os::unix::net::UnixListener,
+) -> std::os::unix::net::UnixStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = std::time::Instant::now() + ACCEPT_DEADLINE;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(std::time::Instant::now() < deadline, "host was never contacted");
+                std::thread::sleep(ACCEPT_POLL);
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+fn marker_for_dead_process() -> String {
+    let mut child = Command::new("/bin/sleep")
+        .arg("60")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let identity = agents::process_identity_json_for_test(child.id());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    identity.unwrap()
+}
+
+fn marker_with_reused_pid() -> String {
+    let mut identity: Value =
+        serde_json::from_str(&agents::process_identity_json_for_test(std::process::id()).unwrap())
+            .unwrap();
+    let start = identity["start_time"].as_u64().unwrap();
+    identity["start_time"] = Value::from(start + 1);
+    identity.to_string()
+}
+
+fn reclaim_run(owner_marker: &[u8]) -> (Landed, PathBuf, Value, i32) {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "gui-data", PRIVATE_MODE);
+    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), owner_marker).unwrap();
+    let socket = data_dir.join(SOCKET_BASENAME);
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    assert!(socket.exists());
+    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
+    (landed, data_dir, reply, exit)
+}
+
+fn assert_reclaimed(owner_marker: &str) {
+    let (landed, data_dir, reply, exit) = reclaim_run(owner_marker.as_bytes());
+    assert_eq!(exit, 0, "{reply}");
+    assert!(!data_dir.join(OWNER_MARKER_BASENAME).exists());
+    assert!(!data_dir.join(SOCKET_BASENAME).exists());
+    let removed = removed_branches(&reply);
+    assert!(removed.len() >= MINIMUM_BRANCH_POPULATION, "{reply}");
+    assert_eq!(removed.len(), landed.worktrees.len(), "{reply}");
+}
+
+#[test]
+fn dead_owner_pid_marker_is_reclaimed_and_cleanup_proceeds() {
+    assert_reclaimed(&marker_for_dead_process());
+}
+
+#[test]
+fn dead_owner_marker_without_socket_is_reclaimed() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "gui-data", PRIVATE_MODE);
+    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), marker_for_dead_process()).unwrap();
+    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
+
+    assert_eq!(exit, 0, "{reply}");
+    assert!(!data_dir.join(OWNER_MARKER_BASENAME).exists());
+    assert_eq!(removed_branches(&reply).len(), landed.worktrees.len(), "{reply}");
+}
+
+#[test]
+fn reused_owner_pid_with_different_start_time_is_reclaimed() {
+    assert_reclaimed(&marker_with_reused_pid());
+}
+
+#[test]
+fn live_owner_with_refused_connection_fails_closed() {
+    let live = agents::current_process_identity_json().unwrap();
+    let (landed, data_dir, reply, exit) = reclaim_run(live.as_bytes());
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
+    assert!(data_dir.join(OWNER_MARKER_BASENAME).is_file());
+    assert_all_present(&landed.worktrees);
+}
+
+#[test]
+fn empty_legacy_owner_marker_with_refused_connection_fails_closed() {
+    let (landed, data_dir, reply, exit) = reclaim_run(b"");
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
+    assert!(data_dir.join(OWNER_MARKER_BASENAME).is_file());
+    assert_all_present(&landed.worktrees);
+}
+
 #[test]
 fn gui_host_disappearing_after_discovery_is_stale() {
     let landed = landed();
     let data_dir = directory(landed.fixture.temp.path(), "vanishing-gui-host", PRIVATE_MODE);
-    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), b"").unwrap();
+    std::fs::write(
+        data_dir.join(OWNER_MARKER_BASENAME),
+        agents::process_identity_json_for_test(std::process::id()).unwrap(),
+    )
+    .unwrap();
     let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
     let socket = data_dir.join(SOCKET_BASENAME);
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let serving = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept_within_deadline(&listener);
         drop(listener);
         let mut request = Vec::new();
         stream.read_to_end(&mut request).unwrap();
@@ -309,7 +424,7 @@ fn malformed_gui_ping_fails_closed_without_removing_anything() {
     let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
     let listener = std::os::unix::net::UnixListener::bind(data_dir.join(SOCKET_BASENAME)).unwrap();
     let serving = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept_within_deadline(&listener);
         let mut request = Vec::new();
         stream.read_to_end(&mut request).unwrap();
         assert!(!request.is_empty());

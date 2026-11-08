@@ -241,7 +241,15 @@ fn merge_cleanup_refuses_another_worktree_operation_before_removal() {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let busy_repo = Repository::open(&busy).unwrap();
-    std::fs::write(busy_repo.path().join("MERGE_HEAD"), format!("{}\n", fixture.head)).unwrap();
+    let theirs_tip = fixture
+        .repo
+        .find_branch(THEIRS, git2::BranchType::Local)
+        .unwrap()
+        .get()
+        .peel_to_commit()
+        .unwrap()
+        .id();
+    std::fs::write(busy_repo.path().join("MERGE_HEAD"), format!("{theirs_tip}\n")).unwrap();
     assert_eq!(busy_repo.state(), RepositoryState::Merge);
     let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
     assert_ne!(exit, 0, "{reply}");

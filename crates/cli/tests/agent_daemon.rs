@@ -15,7 +15,7 @@ use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmSessionId};
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId};
 use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
@@ -573,13 +573,25 @@ async fn remote_microvm_author_and_session_reads_succeed() {
     std::fs::create_dir(&scratch_path).unwrap();
     std::fs::set_permissions(&scratch_path, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
         .unwrap();
-    let layer = ScratchLayer::create(
+    let layer = match ScratchLayer::create(
         &description.session_id,
-        &ScratchRoot::new(scratch_path).unwrap(),
+        &ScratchRoot::new(scratch_path.clone()).unwrap(),
         &BaseImage::new(base_path, Sha256::digest(MICROVM_BASE_BYTES).into()),
         ScratchQuota::new(MICROVM_SCRATCH_BYTES).unwrap(),
-    )
-    .unwrap();
+    ) {
+        Ok(layer) => layer,
+        Err(error) => {
+            assert!(
+                matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::DiskLimit, .. }),
+                "{error:?}"
+            );
+            assert!(filesystem_cannot_reserve(&scratch_path, MICROVM_SCRATCH_BYTES));
+            let current = fixture.services.get(run_id).await.unwrap();
+            fixture.services.cancel(run_id, current.revision).await.unwrap();
+            fixture.server.abort();
+            return;
+        }
+    };
     let record = fixture.store.get_agent_run(run_id).await.unwrap();
     fixture
         .store
@@ -1380,4 +1392,35 @@ async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
         })
     ));
     fixture.server.abort();
+}
+
+const STAT_BLOCK_BYTES: u64 = 512;
+
+fn filesystem_cannot_reserve(directory: &std::path::Path, bytes: u64) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let probe_path = directory.join("reservation-probe");
+    let probe = std::fs::File::create(&probe_path).unwrap();
+    let reserved = reserve_probe(&probe, bytes);
+    let short = reserved && {
+        probe.sync_all().unwrap();
+        probe.set_len(bytes).unwrap();
+        probe.metadata().unwrap().blocks() * STAT_BLOCK_BYTES < bytes
+    };
+    std::fs::remove_file(&probe_path).unwrap();
+    !reserved || short
+}
+
+#[cfg(target_os = "macos")]
+fn reserve_probe(file: &std::fs::File, bytes: u64) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut allocation: libc::fstore_t = unsafe { std::mem::zeroed() };
+    allocation.fst_flags = libc::F_ALLOCATEALL;
+    allocation.fst_posmode = libc::F_PEOFPOSMODE;
+    allocation.fst_length = libc::off_t::try_from(bytes).unwrap();
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut allocation) == 0 }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reserve_probe(file: &std::fs::File, bytes: u64) -> bool {
+    rustix::fs::fallocate(file, rustix::fs::FallocateFlags::empty(), 0, bytes).is_ok()
 }

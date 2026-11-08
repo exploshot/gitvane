@@ -3,6 +3,7 @@ use crate::reply::Failure;
 use crate::target::PathDisplay;
 use shared_types::profile_writer::{ProfilePeerUnknownCause, ProfileWriterState};
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+use store::engine::MetricsSnapshot;
 
 const TITLE: &str = "Changes";
 const HEADERS: [&str; 3] = ["INDEX", "WORKTREE", "PATH"];
@@ -18,6 +19,8 @@ const SOURCE_UNKNOWN: &str = "unknown source";
 const TARGET_UNKNOWN: &str = "unknown target";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
+const ENGINE_METRICS_LABEL: &str = "Store engine:";
+const BASIS_POINTS_PER_PERCENT: u64 = 100;
 const PROFILE_WRITERS: &str = "Profile writers:";
 const PROFILE_DAEMON_PEER: &str = "shared with a live daemon";
 const PROFILE_UNKNOWN: &str = "peer state unknown";
@@ -26,6 +29,20 @@ const CAUSE_DISCOVERY_OVERFLOW: &str = "too many daemon runtime directories";
 const CAUSE_RUNTIME_UNREADABLE: &str = "daemon runtime directory is unreadable";
 const CAUSE_SOCKET_UNREADABLE: &str = "daemon socket is unreadable";
 const CAUSE_PROBE_TIMED_OUT: &str = "daemon socket probe timed out";
+
+pub fn engine_metrics(metrics: &MetricsSnapshot) -> String {
+    let conflicts = metrics.conflict_rate_basis_points();
+    format!(
+        "{ENGINE_METRICS_LABEL} queue {}, lock wait p50 {}us p99 {}us, durable p50 {}us p99 {}us, conflicts {}.{:02}%\n",
+        metrics.queue_depth,
+        metrics.lock_wait.p50_micros,
+        metrics.lock_wait.p99_micros,
+        metrics.enqueue_to_durable.p50_micros,
+        metrics.enqueue_to_durable.p99_micros,
+        conflicts / BASIS_POINTS_PER_PERCENT,
+        conflicts % BASIS_POINTS_PER_PERCENT,
+    )
+}
 
 pub fn profile_writer(state: ProfileWriterState) -> Option<String> {
     match state {

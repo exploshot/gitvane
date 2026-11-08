@@ -18,7 +18,7 @@ impl Snapshot {
         Ok(Self { transaction })
     }
 
-    fn records(&self) -> Result<ReadOnlyTable<&'static [u8], &'static [u8]>, Error> {
+    pub(super) fn records(&self) -> Result<ReadOnlyTable<&'static [u8], &'static [u8]>, Error> {
         self.transaction.open_table(ENGINE_RECORDS).map_err(store_err("open_table", ENGINE_SUBJECT))
     }
 

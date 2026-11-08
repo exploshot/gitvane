@@ -168,7 +168,10 @@ pub use authorized_repository::{
 pub use cache_compaction::{
     CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,
 };
-pub use cache_engine::{CACHE_ENGINE_FILE_NAME, cache_engine_path, open_cache_engine};
+pub use cache_engine::{
+    CACHE_ENGINE_FILE_NAME, cache_engine_path, cache_engine_peer_metrics, compact_cache_engine,
+    inspect_cache_engine, open_cache_engine, verify_cache_engine,
+};
 pub use cache_roles::{
     CACHE_FILE_LOGICAL_BUDGET_BYTES, CACHE_RETENTION_POLICY, CacheCleanup, CacheCleanupResidue,
     CacheInstance, CacheRole, cache_aggregate_logical_budget_bytes, open_cache_store,

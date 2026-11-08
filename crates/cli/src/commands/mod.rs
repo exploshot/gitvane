@@ -48,6 +48,7 @@ pub mod stack;
 pub mod stage;
 pub mod stash;
 pub mod status;
+pub mod storage;
 pub mod submodule;
 pub mod subtree;
 pub mod tag;
@@ -65,6 +66,7 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
+const STORE_ABOUT: &str = "Inspect, verify and compact the storage engine";
 const SETTINGS_ABOUT: &str = "Inspect and change application settings";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
@@ -204,6 +206,11 @@ pub enum Command {
     Issue {
         #[command(subcommand)]
         command: issue::IssueCommand,
+    },
+    #[command(about = STORE_ABOUT)]
+    Store {
+        #[command(subcommand)]
+        command: storage::StoreCommand,
     },
     #[command(about = FEEDBACK_ABOUT)]
     Feedback {
@@ -684,6 +691,7 @@ where
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
+        Command::Store { command } => return storage::run(command),
         Command::Insights { command: insights::InsightsCommand::Prs } => {
             return insights::prs(global).await;
         }
@@ -855,6 +863,7 @@ async fn dispatch(
         Command::Account { command } => account::run(command).await,
         Command::Issue { command } => issue::run(command, global).await,
         Command::Feedback { command } => feedback::run(command).await,
+        Command::Store { command } => storage::run(command),
         Command::Mcp { .. } => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }

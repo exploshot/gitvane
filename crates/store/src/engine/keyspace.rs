@@ -1,4 +1,4 @@
-use std::marker::PhantomData;
+use std::{fmt::Debug, marker::PhantomData};
 
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::Error;
@@ -11,7 +11,7 @@ const TEXT_ESCAPED_ZERO: u8 = 0xFF;
 const TEXT_TERMINATOR: [u8; 2] = [0x00, 0x01];
 const RECORD_VERSION_BYTES: usize = size_of::<u64>();
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum DurabilityClass {
     #[default]
     Relaxed,
@@ -50,6 +50,35 @@ fn overlaps(first: &KeyspacePrefix, second: &KeyspacePrefix) -> bool {
         || second.bytes.starts_with(first.bytes)
 }
 
+#[derive(Clone, Copy)]
+pub struct KeyspaceDescriptor {
+    pub prefix: KeyspacePrefix,
+    pub value_format: u8,
+    pub durability: DurabilityClass,
+    render_payload: fn(&[u8]) -> Result<String, Error>,
+}
+
+impl KeyspaceDescriptor {
+    pub(super) fn render(&self, stored: &[u8]) -> Result<String, Error> {
+        let (_, value) = split_record(stored, self.prefix.name)?;
+        let (format, payload) = value.split_first().ok_or_else(|| {
+            store_failure("decode", self.prefix.name, "value format byte missing")
+        })?;
+        if *format != self.value_format {
+            return Err(Error::Migration {
+                version_found: u32::from(*format),
+                version_expected: u32::from(self.value_format),
+            });
+        }
+        (self.render_payload)(payload)
+    }
+}
+
+fn render_payload<V: DeserializeOwned + Debug>(payload: &[u8]) -> Result<String, Error> {
+    let value: V = postcard::from_bytes(payload).map_err(store_err("decode", ENGINE_SUBJECT))?;
+    Ok(format!("{value:?}"))
+}
+
 pub struct Keyspace<V> {
     prefix: KeyspacePrefix,
     value_format: u8,
@@ -86,6 +115,17 @@ impl<V> Keyspace<V> {
 
     pub(super) fn physical_key(&self, key: &RecordKey) -> Vec<u8> {
         [self.prefix.bytes, key.as_bytes()].concat()
+    }
+}
+
+impl<V: DeserializeOwned + Debug> Keyspace<V> {
+    pub fn descriptor(&self) -> KeyspaceDescriptor {
+        KeyspaceDescriptor {
+            prefix: self.prefix,
+            value_format: self.value_format,
+            durability: self.durability,
+            render_payload: render_payload::<V>,
+        }
     }
 }
 

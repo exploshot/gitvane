@@ -1,8 +1,12 @@
 mod committer;
+mod compaction;
 mod filesystem;
 mod format;
+mod inspect;
 mod keyspace;
+mod metrics;
 mod registry;
+mod retention;
 mod snapshot;
 mod table;
 mod transfer;
@@ -12,6 +16,7 @@ use std::{
     path::Path,
     sync::{Arc, mpsc},
     thread::JoinHandle,
+    time::Instant,
 };
 
 use redb::{ConcurrencyMode, Database, ReadableTableMetadata, StorageBackend};
@@ -19,21 +24,26 @@ use shared_errors::Error;
 use tokio::sync::watch;
 
 #[cfg(feature = "test-support")]
-pub use self::registry::{PROBE_RELAXED, PROBE_SYNCED};
+pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE_SYNCED};
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
+    compaction::{EngineCompaction, compact_exclusive},
     filesystem::{
         NETWORK_FILESYSTEM_MAGICS, NETWORK_FILESYSTEM_TYPE_NAMES, network_filesystem_magic,
         network_filesystem_type_name,
     },
     format::{ENGINE_FORMAT, MIGRATION_STEPS, MigrationStep, backup_path},
+    inspect::{EngineInspection, KeyspaceReport, RecordSample, VerifyFinding},
     keyspace::{
-        DurabilityClass, Keyspace, KeyspacePrefix, PrefixCollision, Record, RecordKey,
-        RecordVersion, prefix_collisions,
+        DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix, PrefixCollision, Record,
+        RecordKey, RecordVersion, prefix_collisions,
     },
+    metrics::{LatencyPercentiles, METRIC_SAMPLE_WINDOW, MetricsSnapshot, PeerMetrics},
     registry::{
-        COMMIT_COUNTER, FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER, REGISTERED_PREFIXES,
+        AGENT_LOG, COMMIT_COUNTER, ENGINE_METRICS, FORMAT_VERSION, HISTORY_SIZE_REPORT,
+        LEASE_LEDGER, REGISTERED_PREFIXES,
     },
+    retention::{AGENT_LOG_MAX_BYTES, AGENT_LOG_MAX_RECORDS, AgentLogTrim},
     snapshot::Snapshot,
     transfer::{EXPORT_FORMAT, EXPORT_MAGIC},
     write_set::WriteSet,
@@ -42,6 +52,7 @@ use self::{
     committer::{QueuedWrite, begin_immediate},
     filesystem::refuse_network_filesystem,
     format::{guard_format, migrate, open_database, stored_format},
+    metrics::EngineMetrics,
     table::{
         ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_commit_counter, write_format_version,
     },
@@ -53,6 +64,7 @@ pub struct Engine {
     queue: mpsc::Sender<QueuedWrite>,
     committer: JoinHandle<()>,
     published: watch::Receiver<RecordVersion>,
+    metrics: Arc<EngineMetrics>,
 }
 
 impl Engine {
@@ -100,16 +112,60 @@ impl Engine {
         let counter = initialise(&database, format)?;
         let (published_sender, published) = watch::channel(counter);
         let (queue, inbox) = mpsc::channel();
-        let committer = committer::spawn(Arc::clone(&database), inbox, published_sender, limits)?;
-        Ok(Self { database, queue, committer, published })
+        let metrics = Arc::new(EngineMetrics::new());
+        let committer = committer::spawn(
+            Arc::clone(&database),
+            inbox,
+            published_sender,
+            limits,
+            Arc::clone(&metrics),
+        )?;
+        Ok(Self { database, queue, committer, published, metrics })
     }
 
     pub fn submit(&self, set: WriteSet) -> Result<PendingCommit, Error> {
         let (completion, receipt) = mpsc::sync_channel(1);
-        self.queue
-            .send(QueuedWrite { set, completion })
-            .map_err(store_err("submit", ENGINE_SUBJECT))?;
+        self.metrics.enqueued();
+        self.queue.send(QueuedWrite { set, completion, enqueued: Instant::now() }).map_err(
+            |error| {
+                self.metrics.dequeued();
+                store_err("submit", ENGINE_SUBJECT)(error)
+            },
+        )?;
         Ok(PendingCommit::new(receipt))
+    }
+
+    pub fn metrics(&self) -> MetricsSnapshot {
+        self.metrics.snapshot()
+    }
+
+    pub fn peer_metrics(&self) -> Result<Vec<PeerMetrics>, Error> {
+        self.snapshot()?
+            .scan_prefix(&ENGINE_METRICS, &RecordKey::new())?
+            .into_iter()
+            .map(|(key, record)| {
+                let process_id = <[u8; size_of::<u32>()]>::try_from(key.as_bytes())
+                    .map(u32::from_be_bytes)
+                    .map_err(store_err("decode_metrics_key", ENGINE_METRICS.name()))?;
+                Ok(PeerMetrics { process_id, metrics: record.value })
+            })
+            .collect()
+    }
+
+    pub fn inspect(
+        &self,
+        only: Option<&str>,
+        sample_limit: usize,
+    ) -> Result<EngineInspection, Error> {
+        inspect::inspect(&self.snapshot()?, only, sample_limit)
+    }
+
+    pub fn verify(&self) -> Result<Vec<VerifyFinding>, Error> {
+        inspect::verify(&self.snapshot()?)
+    }
+
+    pub fn trim_agent_log(&self) -> Result<AgentLogTrim, Error> {
+        retention::trim_agent_log(self)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot, Error> {

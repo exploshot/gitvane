@@ -4,7 +4,8 @@ use shared_errors::Error;
 
 use super::{
     keyspace::{Keyspace, Record, RecordKey, RecordVersion, split_record, stored_record},
-    registry::{COMMIT_COUNTER, FORMAT_VERSION},
+    metrics::MetricsSnapshot,
+    registry::{COMMIT_COUNTER, ENGINE_METRICS, FORMAT_VERSION},
 };
 use crate::error::{store_err, store_failure};
 
@@ -71,5 +72,31 @@ pub(super) fn write_format_version(table: &mut EngineTable<'_>, format: u32) -> 
             stored_record(RecordVersion::ABSENT, &value).as_slice(),
         )
         .map_err(store_err("insert", FORMAT_VERSION.name()))?;
+    Ok(())
+}
+
+pub(super) fn metrics_key() -> RecordKey {
+    RecordKey::new().u32(std::process::id())
+}
+
+pub(super) fn write_metrics(
+    table: &mut EngineTable<'_>,
+    snapshot: &MetricsSnapshot,
+    version: RecordVersion,
+) -> Result<(), Error> {
+    let value = ENGINE_METRICS.encode_value(snapshot)?;
+    table
+        .insert(
+            ENGINE_METRICS.physical_key(&metrics_key()).as_slice(),
+            stored_record(version, &value).as_slice(),
+        )
+        .map_err(store_err("insert", ENGINE_METRICS.name()))?;
+    Ok(())
+}
+
+pub(super) fn remove_metrics(table: &mut EngineTable<'_>) -> Result<(), Error> {
+    table
+        .remove(ENGINE_METRICS.physical_key(&metrics_key()).as_slice())
+        .map_err(store_err("remove", ENGINE_METRICS.name()))?;
     Ok(())
 }

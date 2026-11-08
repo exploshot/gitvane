@@ -27,5 +27,5 @@ pub fn popover_host(
         .flex_none()
         .child(canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {}).absolute().size_full())
         .child(trigger)
-        .children(popover)
+        .children(popover.map(|popover| div().absolute().top_0().left_0().child(popover)))
 }

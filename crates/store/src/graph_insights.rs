@@ -1,4 +1,5 @@
 use bincode::Options;
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;

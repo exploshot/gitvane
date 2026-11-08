@@ -241,6 +241,16 @@ const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'
 const CARGO_REAL_ACCEPTANCE_JOBS = '1'
 const SOAK_SCRIPT = 'tools/ci/soak.py'
 const MAX_SOAK_RUNS = 2_147_483_647
+const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+const LANE_TEST_TARGET_PATTERN = /^[A-Za-z0-9_]+$/
+const LANE_GATE_BUDGET_MINUTES = 15
+const LANE_GATE_BUDGET_MS = LANE_GATE_BUDGET_MINUTES * 60_000
+const LANE_GATE_BUDGET_EXCEEDED = `lane gate exceeded the ${LANE_GATE_BUDGET_MINUTES} minute wall clock budget`
+
+interface LaneGate {
+  packageName: string
+  testTargets: string[]
+}
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
 const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
@@ -1038,6 +1048,19 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     testTarget: string,
     filter: string = '',
   ): Promise<string> {
+    const invocation = this.packageTestInvocation(packageName, testTarget, filter)
+    let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_SHARDED_TEST_VOLUME))
+    if (invocation.rootTests.length > 0) {
+      container = container
+        .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(invocation.rootTests)])
+        .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
+    }
+    return this.withStructuralHelper(this.rustTestContainer(container))
+      .withExec(invocation.command)
+      .stdout()
+  }
+
+  private packageTestInvocation(packageName: string, testTarget: string, filter: string = '') {
     const rootTests = ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)
     const rootOnlyTarget = rootTests.length > 0
     const rootSkips = rootTests.map(test => test.name)
@@ -1046,20 +1069,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ? ['--', ...(filter.length === 0 ? [] : [filter]), ...rootSkips.flatMap(name => ['--skip', name])]
       : resourceBootstrapTest ? ['--', ...(filter.length === 0 ? [] : [filter]), '--test-threads=1']
       : filter.length === 0 ? [] : ['--', filter]
-    const packageTestCommand = filter.length === 0 && !resourceBootstrapTest
+    const command = filter.length === 0 && !resourceBootstrapTest
       ? ['python3', PACKAGE_TEST_RUNNER, packageName, testTarget, ...rootSkips]
       : [...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs]
-    let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-    if (rootOnlyTarget) {
-      container = container
-        .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(rootTests)])
-        .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
-    }
-    return this.rustTestContainer(container)
+    return { command, rootTests }
+  }
+
+  private withStructuralHelper(container: Container): Container {
+    return container
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
       .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
-      .withExec(packageTestCommand)
-      .stdout()
   }
 
   @func()
@@ -1070,17 +1089,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     runs: number = 0,
     runId: string = '',
   ): Promise<string> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(packageName)) throw new Error('SOAK_PACKAGE must be a package name')
+    if (!PACKAGE_NAME_PATTERN.test(packageName)) throw new Error('SOAK_PACKAGE must be a package name')
     if (!Number.isSafeInteger(runs) || runs < 1 || runs > MAX_SOAK_RUNS) throw new Error('SOAK_RUNS must be a positive 32-bit integer')
     if (filter.startsWith('-') || /[\u0000-\u001f\u007f]/.test(filter)) throw new Error('SOAK_FILTER must be a test name substring')
     if (runId.length === 0) throw new Error('soak run ID is required')
     await this.fetchCargoRegistry(source)
     const container = this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
       .withEnvVariable(LANE_RUN_ID_VARIABLE, runId)
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
-      .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
+    return this.withStructuralHelper(container)
       .withExec(['python3', SOAK_SCRIPT, 'build', packageName])
-    return container
       .withExec(['python3', SOAK_SCRIPT, 'run', packageName, String(runs), filter, JSON.stringify(ROOT_ONLY_TESTS)])
       .stdout()
   }
@@ -1544,12 +1561,49 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk)
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lanePackage: string = '', laneTests: string = ''): Promise<string> {
+    const lane = this.laneGate(tests, lanePackage, laneTests)
+    const gate = async (): Promise<string> => {
+      await this.fetchCargoRegistry(source)
+      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, lane)
+    }
+    return lane === undefined ? gate() : this.withinLaneBudget(gate())
   }
 
-  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory): Promise<string> {
+  private laneGate(tests: boolean, packageName: string, laneTests: string): LaneGate | undefined {
+    if (packageName.length === 0 && laneTests.length === 0) return undefined
+    if (tests) throw new Error('lane gate runs with --tests=false')
+    const testTargets = laneTests.split(/[\s,]+/).filter(target => target.length > 0)
+    if (testTargets.length === 0) throw new Error('lane gate needs LANE_TESTS')
+    if (!PACKAGE_NAME_PATTERN.test(packageName)) throw new Error('LANE_PACKAGE must be a package name')
+    for (const target of testTargets) {
+      if (!LANE_TEST_TARGET_PATTERN.test(target)) throw new Error(`LANE_TESTS entry is not a test target: ${target}`)
+      if (ROOT_ONLY_TESTS.some(test => test.package === packageName && test.target === target)) throw new Error(`LANE_TESTS entry needs the root-only runner: ${target}`)
+    }
+    return { packageName, testTargets }
+  }
+
+  private async withinLaneBudget(gate: Promise<string>): Promise<string> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(LANE_GATE_BUDGET_EXCEEDED)), LANE_GATE_BUDGET_MS)
+    })
+    try {
+      return await Promise.race([gate, expired])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private laneGateSteps(clippied: Container, lane: LaneGate): Container {
+    let steps = this.withStructuralHelper(this.rustTestContainer(clippied))
+    for (const target of lane.testTargets) {
+      steps = steps.withExec(this.packageTestInvocation(lane.packageName, target).command)
+    }
+    return steps
+  }
+
+  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
@@ -1588,7 +1642,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
-      : rust
+      : lane === undefined ? rust : this.laneGateSteps(rust, lane)
     const runRust = async (): Promise<string> => {
       const preparedShards = rustTestShards
       const acceptance = acceptanceBase

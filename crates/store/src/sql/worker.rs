@@ -29,7 +29,6 @@ use shared_types::{
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{oneshot, watch};
 
-use crate::schema::STORE_FILE_NAME;
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_sqlite_file,
 };
@@ -96,9 +95,7 @@ use crate::sql::stack_records::{
 };
 use crate::sql::stack_resolution;
 use crate::sql::store;
-use crate::sql::tables::{
-    DURABLE_IMPORT_COMPLETION_TABLE, DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT,
-};
+use crate::sql::tables::{DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT};
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
@@ -263,7 +260,6 @@ impl From<diesel::result::Error> for ReadTransactionFailure {
 struct ReaderState {
     connection: Option<SqliteConnection>,
     path: PathBuf,
-    peer: bool,
     slot_poisoned: bool,
     lifecycle: Arc<PoolLifecycle>,
 }
@@ -308,12 +304,7 @@ impl ReaderState {
             self.connection = Some(self.open_connection()?);
         }
         match self.connection.as_mut() {
-            Some(connection) => {
-                if self.peer {
-                    ensure_peer_durable_ready(connection, &self.path)?;
-                }
-                Ok(connection)
-            }
+            Some(connection) => Ok(connection),
             None => Err(sql_failure(
                 DISPATCH_OPERATION,
                 SQL_DATABASE_SUBJECT,
@@ -365,12 +356,7 @@ impl WorkerState {
             ));
         }
         match self.connection.as_mut() {
-            Some(connection) => {
-                if self.gui_owner_lock.is_none() {
-                    ensure_peer_durable_ready(connection, &self.path)?;
-                }
-                Ok(connection)
-            }
+            Some(connection) => Ok(connection),
             None => Err(sql_failure(
                 DISPATCH_OPERATION,
                 SQL_DATABASE_SUBJECT,
@@ -1142,35 +1128,9 @@ fn open_peer_sql_store_with_mode(
         restrict_sidecars(&path)?;
         apply_peer_migrations(&mut connection, &path, &witness)?;
         restrict_sidecars(&path)?;
-        ensure_peer_durable_ready(&mut connection, &path)?;
         Ok((connection, witness, register_peer_presence(&path)?))
     })?;
     start_store(connection, witness, path, None, Some(peer_presence))
-}
-
-fn ensure_peer_durable_ready(connection: &mut SqliteConnection, path: &Path) -> Result<()> {
-    let source = path.with_file_name(STORE_FILE_NAME);
-    match std::fs::symlink_metadata(&source) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(sql_err(PEER_MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE)(error));
-        }
-    }
-    let source_path = source.to_str().ok_or_else(|| {
-        sql_failure(
-            PEER_MIGRATION_OPERATION,
-            DURABLE_IMPORT_COMPLETION_TABLE,
-            "legacy source path is not UTF-8".to_owned(),
-        )
-    })?;
-    if !crate::redb_sqlite_migration::has_completion_connection(connection, source_path)? {
-        return Err(Error::StoreBusy {
-            operation: PEER_MIGRATION_OPERATION,
-            table: DURABLE_IMPORT_COMPLETION_TABLE.to_owned(),
-        });
-    }
-    Ok(())
 }
 
 pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
@@ -1229,7 +1189,6 @@ fn start_store(
     let lifecycle = Arc::new(PoolLifecycle::new());
     let (bus_receipt_changes, _) = watch::channel(0);
     let bus_enabled = gui_owner_lock.is_some();
-    let peer = gui_owner_lock.is_none();
     let worker = spawn_worker(
         Arc::clone(&writer_lanes),
         WorkerState {
@@ -1243,7 +1202,7 @@ fn start_store(
             witness,
         },
     )?;
-    let readers = spawn_readers(&read_lane, &path, peer, &lifecycle)?;
+    let readers = spawn_readers(&read_lane, &path, &lifecycle)?;
     let profile_changes = ProfileChangeWatcher::new(path.clone());
     Ok(SqlStore {
         path,
@@ -1282,7 +1241,6 @@ fn spawn_worker(
 fn spawn_readers(
     read_lane: &Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
     path: &Path,
-    peer: bool,
     lifecycle: &Arc<PoolLifecycle>,
 ) -> Result<Vec<std::thread::JoinHandle<()>>> {
     lifecycle
@@ -1294,7 +1252,6 @@ fn spawn_readers(
             let mut state = ReaderState {
                 connection: None,
                 path: path.to_path_buf(),
-                peer,
                 slot_poisoned: false,
                 lifecycle: Arc::clone(lifecycle),
             };

@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTableMetadata, TableHandle};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -157,15 +158,6 @@ fn decode_record<T: DeserializeOwned>(table: &'static str, bytes: &[u8]) -> Resu
         });
     }
     serde_json::from_slice(body).map_err(store_err(DECODE_OPERATION, table))
-}
-
-pub(crate) fn validate_legacy_app_settings(bytes: &[u8]) -> Result<(), Error> {
-    decode_record::<AppSettings>(DURABLE_APP_SETTINGS_TABLE, bytes).map(drop)
-}
-
-pub(crate) fn validate_legacy_workspace_session(bytes: &[u8]) -> Result<(), Error> {
-    let session = decode_record::<WorkspaceSession>(DURABLE_WORKSPACE_SESSION_TABLE, bytes)?;
-    validate_workspace_session(&session)
 }
 
 fn count_records(store: &SqlStore, table: &'static str) -> Result<u64, Error> {

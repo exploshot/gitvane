@@ -16,6 +16,8 @@ SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 PACKAGE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*\Z')
 POSITIVE_INTEGER = re.compile(r'[1-9][0-9]*\Z')
 MAX_SOAK_RUNS = 2_147_483_647
+SOAK_FEATURES = {'store': 'multiwriter-soak'}
+REPORT_PREFIX = 'soak-report: '
 CONTROL_CHARACTER = re.compile(r'[\x00-\x1f\x7f]')
 TEST_NAME = re.compile(r'^(.+): test$', re.MULTILINE)
 BENCHMARK_NAME = re.compile(r'^(.+): benchmark$', re.MULTILINE)
@@ -69,18 +71,27 @@ def build(package):
                 if item['name'] == package and item['id'] in workspace_ids]
     if len(selected) != 1:
         raise ValueError(f'Cargo metadata must identify one workspace package: {package}')
-    command = [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package,
-               '--no-run', '--message-format=json']
+    command = [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package]
+    if package in SOAK_FEATURES:
+        command.extend(['--features', SOAK_FEATURES[package]])
+    command.extend(['--no-run', '--message-format=json'])
     result = subprocess.run(command, text=True, stdout=subprocess.PIPE, check=False)
-    if result.returncode:
-        raise ValueError(f'Cargo test build failed with exit status {result.returncode}')
-    binaries = {}
+    artifacts = []
     for line in result.stdout.splitlines():
-        artifact = json.loads(line)
+        try:
+            artifact = json.loads(line)
+        except json.JSONDecodeError:
+            print(line, file=sys.stderr)
+            continue
+        artifacts.append(artifact)
         if artifact.get('reason') == 'compiler-message':
             diagnostic = artifact.get('message', {}).get('rendered')
             if isinstance(diagnostic, str):
                 print(diagnostic, end='', file=sys.stderr)
+    if result.returncode:
+        raise ValueError(f'Cargo test build failed with exit status {result.returncode}')
+    binaries = {}
+    for artifact in artifacts:
         if artifact.get('reason') != 'compiler-artifact' or not artifact.get('profile', {}).get('test'):
             continue
         if artifact.get('package_id') != selected[0] or not artifact.get('executable'):
@@ -211,6 +222,9 @@ def run(package, runs, filter_text, root_only_tests):
                           f'target: {binary["target"]}\n{result.stdout}', file=sys.stderr)
                     return 1
                 executed += passed + measured
+                for line in result.stdout.splitlines():
+                    if line.startswith(REPORT_PREFIX):
+                        print(line, flush=True)
         if executed != selected_count:
             print(f'soak run {index}/{run_count} failed: executed {executed}/{selected_count} '
                   'selected tests', file=sys.stderr)

@@ -3,6 +3,7 @@ use daemon_binding::{RepositoryOperation, RepositoryResult};
 use gitvane_cli::commands::branch::{self, BranchCommand, HygieneCommand};
 use gitvane_cli::{GlobalArgs, Target};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
+use redb::ReadableDatabase;
 use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmRefusal, MicroVmStage};
 use shared_types::AgentWorktreeLease;

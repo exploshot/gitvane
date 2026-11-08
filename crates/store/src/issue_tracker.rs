@@ -136,14 +136,6 @@ fn decode_binding(key: &str, bytes: &[u8]) -> Result<BindingRecord> {
     Ok(value)
 }
 
-pub(crate) fn validate_legacy_tracker_connection(key: &str, bytes: &[u8]) -> Result<()> {
-    decode_connection(key, bytes).map(drop)
-}
-
-pub(crate) fn validate_legacy_tracker_binding(key: &str, bytes: &[u8]) -> Result<()> {
-    decode_binding(key, bytes).map(drop)
-}
-
 pub fn get_tracker_connection(store: &SqlStore, id: &str) -> Result<Option<TrackerConnection>> {
     validate_id(id)?;
     let id = id.to_owned();

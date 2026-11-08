@@ -57,11 +57,6 @@ pub const CACHE_TOTAL_BYTES_TABLE: TableDefinition<&[u8], u64> =
 pub const WORKTREE_VIEW_STATE_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("worktree_view_state");
 
-pub const APP_SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("app_settings");
-
-pub const WORKSPACE_SESSION_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("workspace_session");
-
 pub const APP_SETTINGS_CURRENT_KEY: &str = "current";
 
 pub const WORKSPACE_SESSION_CURRENT_SLOT: &str = "current";
@@ -85,7 +80,7 @@ pub fn repository_configuration_identity(
     directory_identity(
         repository_path,
         REPOSITORY_CONFIGURATION_KEY_OPERATION,
-        REPOSITORY_CONFIGURATION_TABLE.name(),
+        crate::sql::tables::DURABLE_REPOSITORY_CONFIGURATION_TABLE,
     )
 }
 
@@ -182,46 +177,6 @@ pub(crate) fn cache_repository_prefix(key: &[u8]) -> Result<&[u8], shared_errors
     Ok(&key[..separator])
 }
 
-pub const PROVIDER_PROFILES_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("provider_profiles_v1");
-
-pub const AUTHORIZED_REPOSITORY_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("authorized_repositories_v1");
-
-pub const REMOTE_DEPLOYMENT_CONSENT_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("remote_deployment_consent_v1");
-
-pub const REPOSITORY_CONFIGURATION_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("repository_configuration_v1");
-
-pub const ACCOUNT_REGISTRY_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("account_registry_v1");
-
-// NGG-277
-pub fn durable_table_registry() -> [&'static str; 19] {
-    [
-        META_TABLE.name(),
-        COMMIT_GRAPH_CACHE_TABLE.name(),
-        WORKTREE_VIEW_STATE_TABLE.name(),
-        APP_SETTINGS_TABLE.name(),
-        WORKSPACE_SESSION_TABLE.name(),
-        COMMIT_NODE_CACHE_TABLE.name(),
-        HISTORY_SIZE_CACHE_TABLE.name(),
-        COUPLING_CACHE_TABLE.name(),
-        GRAPH_DATE_CACHE_TABLE.name(),
-        GRAPH_HEAT_CACHE_TABLE.name(),
-        CACHE_ENTRY_BYTES_TABLE.name(),
-        CACHE_TOTAL_BYTES_TABLE.name(),
-        PROVIDER_PROFILES_TABLE.name(),
-        AUTHORIZED_REPOSITORY_TABLE.name(),
-        REMOTE_DEPLOYMENT_CONSENT_TABLE.name(),
-        REPOSITORY_CONFIGURATION_TABLE.name(),
-        ACCOUNT_REGISTRY_TABLE.name(),
-        TRACKER_CONNECTIONS_TABLE.name(),
-        TRACKER_BINDINGS_TABLE.name(),
-    ]
-}
-
 pub const COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("commit_index_v3");
 pub const COMMIT_INDEX_ROW_ORIGIN: TableDefinition<&[u8], u64> =
@@ -236,34 +191,16 @@ pub const COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("commit_repo_index_meta_v3");
 pub const COMMIT_INDEX_BYTES: TableDefinition<&[u8], u64> =
     TableDefinition::new("commit_index_bytes_v3");
-pub const PREVIOUS_COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
-    TableDefinition::new("commit_index_v2");
-pub const PREVIOUS_COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
-    TableDefinition::new("commit_repo_index_meta_v2");
-pub const PREVIOUS_COMMIT_INDEX_BYTES: TableDefinition<&[u8], u64> =
-    TableDefinition::new("commit_index_bytes_v2");
-pub const OLD_COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
-    TableDefinition::new("commit_index_v1");
-pub const OLD_COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
-    TableDefinition::new("commit_repo_index_meta_v1");
 
 pub const COMMIT_INDEX_POSITIONS: TableDefinition<(&[u8], &str), u64> =
     TableDefinition::new("commit_index_positions_v3");
-pub const PREVIOUS_COMMIT_INDEX_POSITIONS: TableDefinition<(&[u8], &str), u64> =
-    TableDefinition::new("commit_index_positions_v2");
 
 pub const COMMIT_INDEX_LAYOUT: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("commit_index_layout_v2");
-pub const PREVIOUS_COMMIT_INDEX_LAYOUT: TableDefinition<(&[u8], u64), &[u8]> =
-    TableDefinition::new("commit_index_layout_v1");
 pub const COMMIT_INDEX_PIN_LAYOUT: TableDefinition<(&[u8], &[u8]), &[u8]> =
     TableDefinition::new("commit_index_pin_layout_v2");
-pub const PREVIOUS_COMMIT_INDEX_PIN_LAYOUT: TableDefinition<(&[u8], &[u8]), &[u8]> =
-    TableDefinition::new("commit_index_pin_layout_v1");
 pub const COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
     TableDefinition::new("commit_index_pin_coverage_v2");
-pub const PREVIOUS_COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
-    TableDefinition::new("commit_index_pin_coverage_v1");
 
 pub const REPOSITORY_ACTIVITY_META: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_meta_v1");
@@ -277,8 +214,3 @@ pub const REPOSITORY_ACTIVITY_COMMITS: TableDefinition<(&[u8], &[u8]), &[u8]> =
     TableDefinition::new("repository_activity_commits_v1");
 pub const REPOSITORY_ACTIVITY_RANK: TableDefinition<(&[u8], &[u8]), &[u8]> =
     TableDefinition::new("repository_activity_rank_v1");
-
-pub const TRACKER_CONNECTIONS_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("tracker_connections_v1");
-pub const TRACKER_BINDINGS_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("tracker_bindings_v1");

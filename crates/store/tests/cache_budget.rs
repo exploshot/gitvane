@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::{ReadableTable, ReadableTableMetadata, TableDefinition};
 use sha2::{Digest, Sha256};
 use shared_types::{CommitNode, Signature};
@@ -88,9 +89,6 @@ const BULK_CHUNKS: usize = 5;
 const BULK_CHUNK_NODES: usize = 10_000;
 const REPLACEMENT_SNAPSHOT: &str = "replacement";
 const SNAPSHOT: &str = "snapshot";
-const DURABLE_VIEW_KEY: &str = "durable-worktree";
-const DURABLE_VIEW_PAYLOAD: &[u8] = b"worktree view state must outlive cache eviction";
-const DURABLE_SETTINGS_PAYLOAD: &[u8] = b"app settings must outlive cache eviction";
 const CACHE_FILE_PREFIX: &str = "cache-";
 const CACHE_FILE_SUFFIX: &str = ".redb";
 
@@ -137,45 +135,6 @@ fn namespace_count(database: &redb::Database) -> u64 {
     read.open_table(INDEX_META_TABLE).expect("namespace table").len().expect("namespace count")
 }
 
-fn write_durable_rows(database: &redb::Database) {
-    let write = database.begin_write().expect("write");
-    {
-        write
-            .open_table(store::APP_SETTINGS_TABLE)
-            .expect("app settings table")
-            .insert(store::APP_SETTINGS_CURRENT_KEY, DURABLE_SETTINGS_PAYLOAD)
-            .expect("insert app settings");
-        write
-            .open_table(store::WORKTREE_VIEW_STATE_TABLE)
-            .expect("view state table")
-            .insert(DURABLE_VIEW_KEY, DURABLE_VIEW_PAYLOAD)
-            .expect("insert view state");
-    }
-    write.commit().expect("commit durable fixture");
-}
-
-fn assert_durable_rows_intact(database: &redb::Database) {
-    let read = database.begin_read().expect("read");
-    assert_eq!(
-        read.open_table(store::APP_SETTINGS_TABLE)
-            .expect("app settings table")
-            .get(store::APP_SETTINGS_CURRENT_KEY)
-            .expect("read app settings")
-            .expect("durable app settings survive cache eviction")
-            .value(),
-        DURABLE_SETTINGS_PAYLOAD
-    );
-    assert_eq!(
-        read.open_table(store::WORKTREE_VIEW_STATE_TABLE)
-            .expect("view state table")
-            .get(DURABLE_VIEW_KEY)
-            .expect("read view state")
-            .expect("durable view state survives cache eviction")
-            .value(),
-        DURABLE_VIEW_PAYLOAD
-    );
-}
-
 fn measured_file_bytes(outcome: &store::CacheCompaction) -> u64 {
     match outcome {
         store::CacheCompaction::NotAttempted => {
@@ -210,7 +169,6 @@ fn cache_file_path(directory: &std::path::Path) -> std::path::PathBuf {
 fn aggregate_pressure_evicts_finished_indexes_first_and_holds_the_byte_budget() {
     let directory = tempfile::tempdir().expect("directory");
     let database = redb::Database::create(directory.path().join("cache.redb")).expect("database");
-    write_durable_rows(&database);
 
     for repo in FINISHED_REPOSITORIES {
         begin_commit_index(&database, repo, SNAPSHOT).expect("begin finished namespace");
@@ -255,14 +213,12 @@ fn aggregate_pressure_evicts_finished_indexes_first_and_holds_the_byte_budget() 
             <= store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES,
         "eviction must leave room for the incoming namespace to reach its working size"
     );
-    assert_durable_rows_intact(&database);
 }
 
 #[test]
 fn eight_small_namespaces_rotate_without_eviction_while_under_the_aggregate_budget() {
     let directory = tempfile::tempdir().expect("directory");
     let database = redb::Database::create(directory.path().join("cache.redb")).expect("database");
-    write_durable_rows(&database);
 
     let repositories: Vec<String> =
         (0..SMALL_NAMESPACE_COUNT).map(|index| format!("small-{index}")).collect();
@@ -310,14 +266,12 @@ fn eight_small_namespaces_rotate_without_eviction_while_under_the_aggregate_budg
     }
     assert_eq!(retained, opened);
     assert_eq!(total_index_bytes(&database), seeded_total);
-    assert_durable_rows_intact(&database);
 }
 
 #[test]
 fn an_append_past_the_working_set_evicts_neighbours_instead_of_refusing() {
     let directory = tempfile::tempdir().expect("directory");
     let database = redb::Database::create(directory.path().join("cache.redb")).expect("database");
-    write_durable_rows(&database);
 
     let neighbours: Vec<String> =
         (0..NEIGHBOUR_NAMESPACE_COUNT).map(|index| format!("neighbour-{index}")).collect();
@@ -368,14 +322,12 @@ fn an_append_past_the_working_set_evicts_neighbours_instead_of_refusing() {
         settled <= store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES,
         "the aggregate must hold after the append, saw {settled}"
     );
-    assert_durable_rows_intact(&database);
 }
 
 #[test]
 fn beginning_over_the_namespace_cap_reclaims_the_namespace_instead_of_wedging_it() {
     let directory = tempfile::tempdir().expect("directory");
     let database = redb::Database::create(directory.path().join("cache.redb")).expect("database");
-    write_durable_rows(&database);
 
     begin_commit_index(&database, OVER_CAP_REPOSITORY, SNAPSHOT).expect("begin over-cap");
     let mut charged_rows = 0_u64;
@@ -412,14 +364,12 @@ fn beginning_over_the_namespace_cap_reclaims_the_namespace_instead_of_wedging_it
             .indexed_count;
     assert_eq!(recovered, 1);
     assert!(total_index_bytes(&database) > 0, "the recovered namespace must charge its rows");
-    assert_durable_rows_intact(&database);
 }
 
 #[test]
 fn repeated_index_cycles_stay_bounded_in_namespaces_and_bytes() {
     let directory = tempfile::tempdir().expect("directory");
     let database = redb::Database::create(directory.path().join("cache.redb")).expect("database");
-    write_durable_rows(&database);
 
     let mut namespaces_created = 0_u64;
     let mut nodes_indexed = 0_u64;
@@ -449,37 +399,27 @@ fn repeated_index_cycles_stay_bounded_in_namespaces_and_bytes() {
     );
     assert!(nodes_indexed > namespaces_created, "each cycle must have indexed real rows");
     assert_eq!(namespace_count(&database), store::COMMIT_INDEX_MAX_NAMESPACES);
-    assert_durable_rows_intact(&database);
 }
 
 #[test]
-fn the_gui_opener_returns_the_compaction_outcome_measured_after_the_schema_writes() {
+fn the_gui_opener_measures_the_existing_cache_after_the_schema_writes() {
     let root = tempfile::tempdir().expect("directory");
-    let source = root.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(root.path()).expect("sql store");
-    store::initialize_fresh_durable_state(&sql, &source).expect("fresh durable state");
-    drop(store::open_or_create(&source).expect("legacy cache file"));
-
-    let (database, adopted) =
-        store::open_gui_cache_store_report(root.path(), &sql).expect("adopt legacy cache");
-    let adopted_bytes = measured_file_bytes(&adopted);
-    assert!(adopted_bytes > 0, "the measured size must follow the schema writes");
+    let (database, created) = store::open_gui_cache_store_report(root.path()).expect("first open");
+    assert_eq!(created, store::CacheCompaction::NotAttempted);
     drop(database);
 
     let (database, reopened) =
-        store::open_gui_cache_store_report(root.path(), &sql).expect("reopen adopted cache");
-    let reopened_bytes = measured_file_bytes(&reopened);
-    assert!(reopened_bytes >= adopted_bytes, "{adopted_bytes} then {reopened_bytes}");
+        store::open_gui_cache_store_report(root.path()).expect("reopen created cache");
+    assert!(measured_file_bytes(&reopened) > 0, "the measured size must follow the schema writes");
     drop(database);
 }
 
 #[test]
-fn reopening_a_drained_cache_compacts_the_file_and_leaves_durable_rows_alone() {
+fn reopening_a_drained_cache_compacts_the_file() {
     let root = tempfile::tempdir().expect("directory");
     let instance = store::CacheInstance::daemon().expect("instance");
     let (database, first) = store::open_cache_store(root.path(), &instance).expect("open");
     assert_eq!(first.compaction, store::CacheCompaction::NotAttempted);
-    write_durable_rows(&database);
 
     begin_commit_index(&database, BULK_REPOSITORY, SNAPSHOT).expect("begin bulk");
     let mut indexed = 0_u64;
@@ -520,7 +460,6 @@ fn reopening_a_drained_cache_compacts_the_file_and_leaves_durable_rows_alone() {
         "a drained cache must be compacted on open, saw {:?}",
         second.compaction
     );
-    assert_durable_rows_intact(&database);
     let read = database.begin_read().expect("read");
     assert_eq!(
         read.open_table(store::META_TABLE)

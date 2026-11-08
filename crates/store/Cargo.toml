@@ -13,6 +13,7 @@ path = "src/lib.rs"
 default = []
 test-support = []
 test-fixtures = []
+multiwriter-soak = []
 
 [dependencies]
 git-engine = { workspace = true }
@@ -56,3 +57,14 @@ harness = false
 [[test]]
 name = "store_integration"
 path = "tests/store/main.rs"
+
+[[bin]]
+name = "multiwriter_soak_worker"
+path = "tests/multiwriter_soak/worker.rs"
+test = false
+required-features = ["multiwriter-soak"]
+
+[[test]]
+name = "multiwriter_soak"
+path = "tests/multiwriter_soak.rs"
+required-features = ["multiwriter-soak"]

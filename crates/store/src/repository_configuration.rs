@@ -101,30 +101,6 @@ pub(crate) fn decode(
     Ok(configuration)
 }
 
-pub(crate) fn upgrade_payload(key: &str, value: &[u8]) -> Result<Vec<u8>> {
-    let repository_identity =
-        key.split_once(SCOPE_KEY_SEPARATOR).map(|(identity, _)| identity).ok_or_else(|| {
-            store_failure(
-                VALIDATION_OPERATION,
-                DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-                KEY_MISMATCH,
-            )
-        })?;
-    let configuration = decode(repository_identity, key, value)?;
-    let mut encoded = vec![REPOSITORY_CONFIGURATION_ENCODING_VERSION];
-    encoded.extend(serde_json::to_vec(&configuration).map_err(|_| {
-        store_failure(VALIDATION_OPERATION, DURABLE_REPOSITORY_CONFIGURATION_TABLE, CORRUPT_RECORD)
-    })?);
-    if encoded.len() > REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-            UNSUPPORTED_ENCODING,
-        ));
-    }
-    Ok(encoded)
-}
-
 fn refusal(reason: Rejection) -> Error {
     Error::RepositoryConfiguration { reason }
 }

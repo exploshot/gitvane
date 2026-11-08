@@ -839,6 +839,7 @@ fn footer_branch_chip_is_hidden_until_a_repository_is_open() {
     assert_eq!(mounted.row_paths().len(), 1);
     assert!(mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_none());
     assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_none());
+    fixture.actions.fail_open.store(false, Ordering::SeqCst);
     mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
     mounted.wait_until("branch chip", |mounted| {
         mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_some()
@@ -905,6 +906,8 @@ fn message_popover_floats_closes_on_escape_and_outside_click_and_returns_focus()
     assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_none());
     assert!(mounted.footer_shortcuts_focused());
     assert!(!mounted.footer_trigger_focused());
+    mounted.cx.simulate_keystrokes("escape");
+    mounted.redraw();
     mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
     mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
     mounted.redraw();

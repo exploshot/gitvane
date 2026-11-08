@@ -482,6 +482,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Transport,
         ),
         (
+            Error::OperationTimedOut { operation: "quit_drain", budget: std::time::Duration::from_millis(1) },
+            "operation_timed_out",
+            ErrorClass::Transport,
+        ),
+        (
             Error::TagCountLimitExceeded { operation: "list_tags", limit: 1 },
             "tag_count_limit_exceeded",
             ErrorClass::Refused,

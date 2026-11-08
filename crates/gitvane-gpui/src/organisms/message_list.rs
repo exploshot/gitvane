@@ -7,8 +7,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID, MESSAGE_DISMISS_ID, MESSAGE_LIST_ID,
-    MESSAGE_LIST_SELECTOR, message_copy_selector, message_count_selector, message_dismiss_selector,
+    MESSAGE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID,
+    MESSAGE_DISMISS_ID, MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR, message_action_selector,
+    message_copy_selector, message_count_selector, message_dismiss_selector,
     message_entry_selector, message_time_selector,
 };
 use crate::messages::MessageCentre;
@@ -81,12 +82,30 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                         .debug_selector(move || time_selector)
                         .child(message_label(row.head.at, &Local)),
                 )
-                .child(div().debug_selector(move || copy_selector).child(text_action(
-                    (MESSAGE_COPY_ID, id as usize),
-                    copy::COPY_DETAIL,
-                    true,
-                    move |_, _, cx| copy_source.update(cx, |centre, cx| centre.copy_detail(id, cx)),
-                ))),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(row.head.action.clone().map(|action| {
+                            div().debug_selector(move || message_action_selector(id)).child(
+                                action_button(
+                                    (MESSAGE_ACTION_ID, id as usize),
+                                    action.label(),
+                                    true,
+                                    move |_, window, cx| action.run(window, cx),
+                                ),
+                            )
+                        }))
+                        .child(div().debug_selector(move || copy_selector).child(text_action(
+                            (MESSAGE_COPY_ID, id as usize),
+                            copy::COPY_DETAIL,
+                            true,
+                            move |_, _, cx| {
+                                copy_source.update(cx, |centre, cx| centre.copy_detail(id, cx))
+                            },
+                        ))),
+                ),
         )
 }
 

@@ -66,11 +66,11 @@ fn the_test_platform_launches_first_then_clamps_and_captures_the_window() {
 
 type Harness = (TestAppContext, Arc<SqlStore>, Entity<WindowBoundsSaver>, Entity<MessageCentre>);
 
-fn harness(directory: &tempfile::TempDir) -> Harness {
+fn harness(directory: &tempfile::TempDir, restore: Option<WindowRect>) -> Harness {
     let mut cx = TestAppContext::single();
     let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
     let messages = cx.new(|_| MessageCentre::new());
-    let saver = cx.new(|_| WindowBoundsSaver::new(Arc::clone(&store), messages.clone()));
+    let saver = cx.new(|_| WindowBoundsSaver::new(Arc::clone(&store), messages.clone(), restore));
     (cx, store, saver, messages)
 }
 
@@ -89,7 +89,7 @@ fn advance(h: &mut Harness, by: Duration) -> &mut Harness {
     h
 }
 
-fn flush(h: &mut Harness) -> Result<Option<SavedWindowBounds>, Box<(SavedWindowBounds, Error)>> {
+fn flush(h: &mut Harness) -> Result<Option<SavedWindowBounds>, Error> {
     let flush = h.2.update(&mut h.0, |saver, cx| saver.write_unwritten(cx));
     let outcome = Rc::new(RefCell::new(None));
     let sink = Rc::clone(&outcome);
@@ -102,7 +102,7 @@ fn flush(h: &mut Harness) -> Result<Option<SavedWindowBounds>, Box<(SavedWindowB
 #[test]
 fn settle_restarts_per_event_quit_flush_writes_only_unwritten_and_failures_reach_messages() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let h = &mut harness(&directory);
+    let h = &mut harness(&directory, None);
     record(record(h, windowed(800.0), SETTLE / 2), windowed(900.0), SETTLE / 2);
     assert_eq!(get_window_bounds(&h.1).expect("read"), None);
     assert_eq!(get_window_bounds(&advance(h, SETTLE).1).expect("read"), Some(windowed(900.0)));
@@ -113,7 +113,36 @@ fn settle_restarts_per_event_quit_flush_writes_only_unwritten_and_failures_reach
     oversized.display_id = Some("x".repeat(DURABLE_RECORD_BUDGET_BYTES));
     record(h, oversized.clone(), SETTLE);
     assert_eq!(h.3.read_with(&h.0, |messages, _| messages.entries().len()), 1);
-    assert!(
-        matches!(flush(h).map_err(|failed| *failed), Err((bounds, Error::Store { .. })) if bounds == oversized)
-    );
+    assert!(matches!(flush(h), Err(Error::Store { .. })));
+    record(h, windowed(300.0), SETTLE);
+    assert_eq!(flush(h).ok(), Some(Some(windowed(300.0))));
+}
+
+#[test]
+fn repeated_save_failures_share_one_keyed_message() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let h = &mut harness(&directory, None);
+    let mut oversized = windowed(800.0);
+    oversized.display_id = Some("x".repeat(DURABLE_RECORD_BUDGET_BYTES));
+    for _ in 0..3 {
+        record(h, oversized.clone(), SETTLE);
+    }
+    assert_eq!(h.3.read_with(&h.0, |messages, _| messages.entries().len()), 1);
+}
+
+#[test]
+fn maximized_windows_persist_the_restore_rect_not_the_zoomed_frame() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let zoomed = rect(0.0, 25.0, 1920.0, 1055.0);
+    let h = &mut harness(&directory, None);
+    record(h, windowed(800.0), SETTLE);
+    record(h, saved(zoomed, WindowMode::Maximized, "a"), SETTLE);
+    let expected = saved(windowed(800.0).rect, WindowMode::Maximized, "a");
+    assert_eq!(get_window_bounds(&h.1).expect("read"), Some(expected));
+    let seeded = rect(40.0, 60.0, 900.0, 650.0);
+    let relaunch = tempfile::tempdir().expect("tempdir");
+    let h = &mut harness(&relaunch, Some(seeded));
+    record(h, saved(zoomed, WindowMode::Maximized, "a"), SETTLE);
+    let expected = saved(seeded, WindowMode::Maximized, "a");
+    assert_eq!(get_window_bounds(&h.1).expect("read"), Some(expected));
 }

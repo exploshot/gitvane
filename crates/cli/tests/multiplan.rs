@@ -404,7 +404,10 @@ fn multiplan_cli_json_routes_saved_unavailable_prs_and_rejects_stale_writes() {
     let shown = multiplan_json(directory.path(), &["show", &id]);
     assert_eq!(shown["status"], "success", "{shown}");
     assert_eq!(shown["result"]["snapshot"]["prs"].as_array().expect("PRs").len(), 1);
-    assert_eq!(shown["result"]["snapshot"]["prs"][0]["repositoryState"]["kind"], "unavailable");
+    assert_eq!(
+        shown["result"]["snapshot"]["prs"][0]["repositoryState"]["kind"],
+        "notOpenedLocally"
+    );
     let ranked = multiplan_json(directory.path(), &["next", &id, "--limit", "1"]);
     assert_eq!(ranked["status"], "success", "{ranked}");
     assert_eq!(ranked["result"].as_array().expect("ranked").len(), 1);

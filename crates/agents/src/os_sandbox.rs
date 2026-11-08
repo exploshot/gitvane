@@ -13,6 +13,8 @@ mod linux;
 const SANDBOX_PROGRAM: &str = "/usr/bin/sandbox-exec";
 #[cfg(target_os = "linux")]
 const SANDBOX_PROGRAM: &str = "/usr/bin/bwrap";
+#[cfg(target_os = "linux")]
+const SANDBOX_PROBE_ARGUMENTS: &[&str] = &["--unshare-all", "--ro-bind", "/", "/", "--", "true"];
 #[cfg(target_os = "macos")]
 const MACOS_READ_ROOTS: &[&str] =
     &["/System", "/Library", "/usr", "/bin", "/sbin", "/dev", "/private/etc", "/nix/store"];
@@ -38,6 +40,26 @@ pub fn available() -> bool {
         return true;
     }
     std::fs::metadata(SANDBOX_PROGRAM).is_ok_and(|metadata| metadata.is_file())
+        && program_functional()
+}
+
+#[cfg(target_os = "linux")]
+fn program_functional() -> bool {
+    static FUNCTIONAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FUNCTIONAL.get_or_init(|| {
+        Command::new(SANDBOX_PROGRAM)
+            .args(SANDBOX_PROBE_ARGUMENTS)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn program_functional() -> bool {
+    true
 }
 
 pub fn profile_lock_sidecars(database_path: &Path) -> Vec<PathBuf> {

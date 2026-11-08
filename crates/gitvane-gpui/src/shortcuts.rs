@@ -243,7 +243,7 @@ impl ShortcutRegistry {
             .iter()
             .filter(|entry| entry.id == OPEN_SHORTCUTS_ID)
             .filter_map(|entry| entry.chord.as_ref())
-            .map(|chord| chord.label(self.platform))
+            .map(|chord| chord.label(self.platform).to_string())
             .collect::<String>()
             .into()
     }

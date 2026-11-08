@@ -134,7 +134,6 @@ fn unavailable_rows_are_counted_and_listed_for_reopen() {
     assert_eq!(unavailable[0].heading, copy::ATTENTION_UNAVAILABLE);
     let attention = model.tabs.iter().find(|tab| tab.filter == ViewFilter::Attention);
     assert_eq!(attention.map(|tab| tab.count.as_str()), Some("2"));
-    assert_eq!(model.attention_count, 2);
     let narrowed = model_for(&snapshot, ViewFilter::Attention);
     let paths: Vec<&str> = narrowed.rows.iter().map(|row| row.path.as_str()).collect();
     assert_eq!(paths, vec![DIRTY, GONE]);

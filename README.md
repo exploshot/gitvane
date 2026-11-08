@@ -103,3 +103,4 @@ make verify
 - [`docs/plans/phase4-implementation.md`](docs/plans/phase4-implementation.md) — Phase 4 status and plan
 - [`docs/plans/phase4/`](docs/plans/phase4/) — Phase 4 design notes and specifications
 - [`docs/plans/phase4.5-native-ui.md`](docs/plans/phase4.5-native-ui.md) — Phase 4.5 plan: native GPUI frontend replacing Tauri
+- [`docs/plans/storage-engine.md`](docs/plans/storage-engine.md) — storage engine plan: one GitVane store on redb 4.5 `MultiWriter`, replacing SQLite

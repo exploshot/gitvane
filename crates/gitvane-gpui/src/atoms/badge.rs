@@ -6,6 +6,7 @@ use crate::theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BadgeTone {
     Neutral,
+    Accent,
     Warning,
     Danger,
 }
@@ -13,6 +14,7 @@ pub enum BadgeTone {
 fn tone_color(tone: BadgeTone) -> u32 {
     match tone {
         BadgeTone::Neutral => theme::TEXT_MUTED,
+        BadgeTone::Accent => theme::ACCENT,
         BadgeTone::Warning => theme::WARNING,
         BadgeTone::Danger => theme::DANGER,
     }

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::SystemTime;
 
 use shared_types::RepositoryStatus;
@@ -8,7 +9,7 @@ use workspace_runtime::dashboard::{
     UnavailableReason,
 };
 use workspace_runtime::dashboard_actions::{
-    AttentionActionKind, RecentAction, attention_action_kind, recent_actions,
+    AttentionActionKind, RecentAction, attention_action_kind, is_current, recent_actions,
 };
 
 const LOCAL: &str = "/work/local";
@@ -133,8 +134,9 @@ fn every_row_state_maps_to_the_shared_action_rule_and_stays_removable() {
         for remote in REMOTES {
             let row = DashboardRow { entry: entry(remote), state: state_for(phase) };
             assert_eq!(row.state.phase(), phase);
-            let actions = recent_actions(&row);
+            let actions = recent_actions(&row, None);
             assert_eq!(actions.primary, expected_primary(remote, phase), "{phase:?} {remote}");
+            assert!(!actions.current);
             assert_eq!(actions.secondary, [RecentAction::Remove]);
             let all: Vec<RecentAction> = actions.all().collect();
             assert_eq!(all, vec![actions.primary, RecentAction::Remove]);
@@ -154,11 +156,54 @@ fn every_unavailable_reason_offers_regrant_locally_and_reopen_remotely() {
             let state = RowState::Unavailable(reason.clone());
             let row = DashboardRow { entry: entry(remote), state };
             let expected = expected_primary(remote, RowPhase::Unavailable);
-            assert_eq!(recent_actions(&row).primary, expected, "{reason:?} {remote}");
+            assert_eq!(recent_actions(&row, None).primary, expected, "{reason:?} {remote}");
             checked += 1;
         }
     }
     assert_eq!(checked, reasons.len() * REMOTES.len());
+}
+
+#[test]
+fn only_the_active_local_available_repository_is_current_and_resumes() {
+    let phases = chain(next_phase);
+    assert!(!phases.is_empty());
+    let mut current = 0;
+    let mut checked = 0;
+    for &phase in &phases {
+        for remote in REMOTES {
+            let row = DashboardRow { entry: entry(remote), state: state_for(phase) };
+            let active = Some(Path::new(row.path()));
+            let actions = recent_actions(&row, active);
+            let expected = !remote && phase != RowPhase::Unavailable;
+            assert_eq!(is_current(&row, active), expected, "{phase:?} {remote}");
+            assert_eq!(actions.current, expected, "{phase:?} {remote}");
+            let primary =
+                if expected { RecentAction::Resume } else { expected_primary(remote, phase) };
+            assert_eq!(actions.primary, primary, "{phase:?} {remote}");
+            assert_eq!(actions.secondary, [RecentAction::Remove]);
+            current += usize::from(expected);
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, phases.len() * REMOTES.len());
+    assert!(current > 0 && current < checked);
+}
+
+#[test]
+fn another_or_no_active_repository_leaves_every_row_not_current() {
+    let phases = chain(next_phase);
+    assert!(!phases.is_empty());
+    for &phase in &phases {
+        for remote in REMOTES {
+            let row = DashboardRow { entry: entry(remote), state: state_for(phase) };
+            for active in [None, Some(Path::new("/work/elsewhere"))] {
+                let actions = recent_actions(&row, active);
+                assert!(!is_current(&row, active));
+                assert!(!actions.current);
+                assert_eq!(actions.primary, expected_primary(remote, phase));
+            }
+        }
+    }
 }
 
 fn action_for(kind: AttentionKind) -> AttentionAction {

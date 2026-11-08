@@ -18,7 +18,7 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource};
-use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
+use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction, recent_actions};
 use workspace_runtime::dashboard_filter::{RecentFilter, RecentScope};
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 use workspace_runtime::dashboard_view::ViewFilter;
@@ -141,12 +141,22 @@ impl DashboardView {
             self.reported_failure = model.recent_failure.clone();
         }
         self.model = model;
+        self.drop_stale_menu();
         cx.notify();
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.model = DashboardModel::from_snapshot(&self.snapshot, &self.filter, &Local);
+        self.drop_stale_menu();
         cx.notify();
+    }
+
+    fn drop_stale_menu(&mut self) {
+        if let Some(open) = &self.menu_open
+            && self.model.row(open).is_none()
+        {
+            self.menu_open = None;
+        }
     }
 
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
@@ -155,7 +165,17 @@ impl DashboardView {
     }
 
     pub fn toggle_scope(&mut self, scope: RecentScope, cx: &mut Context<Self>) {
-        self.filter.scope = if self.filter.scope == scope { RecentScope::All } else { scope };
+        let target = if self.filter.scope == scope { RecentScope::All } else { scope };
+        self.show_scope(target, cx);
+    }
+
+    pub fn show_scope(&mut self, scope: RecentScope, cx: &mut Context<Self>) {
+        self.filter.scope = scope;
+        self.rebuild(cx);
+    }
+
+    fn set_current(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.filter.current = Some(path);
         self.rebuild(cx);
     }
 
@@ -196,8 +216,8 @@ impl DashboardView {
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
-        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            open_and_report(&runtime, &messages, path, cx).await;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            open_and_report(&this, &runtime, &messages, path, cx).await;
         })
         .detach();
     }
@@ -211,10 +231,10 @@ impl DashboardView {
         });
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
-        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| match picked.await {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match picked.await {
             Ok(Ok(Some(paths))) => {
                 for path in paths {
-                    open_and_report(&runtime, &messages, path, cx).await;
+                    open_and_report(&this, &runtime, &messages, path, cx).await;
                 }
             }
             Ok(Ok(None)) => {}
@@ -228,10 +248,14 @@ impl DashboardView {
         let opening = self.runtime.open_repository(PathBuf::from(&path));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
-        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = opening.await;
+            let opened = outcome.as_ref().ok().cloned();
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
                 notice.deliver(&messages, cx);
+            }
+            if let (Some(opened), Some(view)) = (opened, this.upgrade()) {
+                view.update(cx, |view, cx| view.set_current(opened, cx));
             }
         })
         .detach();
@@ -329,21 +353,25 @@ impl DashboardView {
         .detach();
     }
 
-    fn run_row_action(&mut self, action: RecentAction, path: String, cx: &mut Context<Self>) {
+    fn run_row_action(
+        &mut self,
+        action: RecentAction,
+        path: String,
+        source: RowFailureSource,
+        cx: &mut Context<Self>,
+    ) {
         match action {
-            RecentAction::Open | RecentAction::Regrant => {
-                self.open_row(path, RowFailureSource::Open, cx)
+            RecentAction::Open | RecentAction::Resume | RecentAction::Regrant => {
+                self.open_row(path, source, cx)
             }
             RecentAction::ReopenRemote => self.reopen_remote(path, cx),
-            RecentAction::Remove => {
-                self.menu_open = None;
-                self.remove_recent(path, cx)
-            }
+            RecentAction::Remove => self.remove_from_menu(path, cx),
         }
     }
 
-    fn snapshot_row_is_remote(&self, path: &str) -> bool {
-        self.snapshot.rows.iter().any(|row| row.path() == path && row.is_remote())
+    pub(super) fn remove_from_menu(&mut self, path: String, cx: &mut Context<Self>) {
+        self.menu_open = None;
+        self.remove_recent(path, cx)
     }
 
     fn run_attention_action(
@@ -359,10 +387,14 @@ impl DashboardView {
             | AttentionActionKind::ReopenStale => {
                 self.open_row(path, RowFailureSource::Attention, cx)
             }
-            AttentionActionKind::Reopen if self.snapshot_row_is_remote(&path) => {
-                self.reopen_remote(path, cx)
+            AttentionActionKind::Reopen => {
+                let Some(row) = self.snapshot.row(&path) else {
+                    self.report(copy::ATTENTION_ROW_MISSING, Some(path), cx);
+                    return;
+                };
+                let action = recent_actions(row, None).primary;
+                self.run_row_action(action, path, RowFailureSource::Attention, cx)
             }
-            AttentionActionKind::Reopen => self.open_row(path, RowFailureSource::Attention, cx),
         }
     }
 }
@@ -417,13 +449,19 @@ fn undo_action(
 }
 
 async fn open_and_report(
+    view: &WeakEntity<DashboardView>,
     runtime: &DashboardRuntime,
     messages: &Entity<MessageCentre>,
     path: PathBuf,
     cx: &mut AsyncApp,
 ) {
     match runtime.open_repository(path).await {
-        Ok(_) => runtime.refresh(),
+        Ok(opened) => {
+            runtime.refresh();
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.set_current(opened, cx));
+            }
+        }
         Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
     }
 }

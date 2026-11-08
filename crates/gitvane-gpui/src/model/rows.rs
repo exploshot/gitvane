@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::path::Path;
 
 use chrono::TimeZone;
 use workspace_runtime::dashboard::{
@@ -144,6 +145,7 @@ where
 pub(crate) fn row_view<Tz: TimeZone>(
     row: &DashboardRow,
     snapshot: &DashboardSnapshot,
+    current: Option<&Path>,
     zone: &Tz,
 ) -> RowView
 where
@@ -157,7 +159,7 @@ where
         display_path: describe(&row.entry),
         status,
         body,
-        actions: recent_actions(row),
+        actions: recent_actions(row, current),
         failure: snapshot.row_failure(row.path()).map(|failure| failure.source),
     }
 }

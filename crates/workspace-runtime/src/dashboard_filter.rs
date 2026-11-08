@@ -1,6 +1,7 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::dashboard::{DashboardRow, DashboardSnapshot, RowState, attention_item};
+use crate::dashboard::{DashboardRow, DashboardSnapshot, RowState};
+use crate::dashboard_actions::is_current;
 use shared_types::recent_repositories::RecentRepositoryAvailability;
 
 use crate::dashboard_view::ViewFilter;
@@ -13,7 +14,6 @@ pub enum RecentScope {
     #[default]
     All,
     StatusIssues,
-    AttentionOnly,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,6 +21,7 @@ pub struct RecentFilter {
     pub query: String,
     pub scope: RecentScope,
     pub view: ViewFilter,
+    pub current: Option<PathBuf>,
 }
 
 impl RecentFilter {
@@ -37,11 +38,7 @@ impl RecentFilter {
 pub enum EmptyReason {
     Loading,
     NoRepositories,
-    AttentionChecking,
     StatusFilterClear,
-    AttentionClear,
-    AttentionPartiallyClear,
-    AttentionUnavailable,
     ViewEmpty,
     NoMatches,
 }
@@ -76,7 +73,6 @@ fn in_scope(row: &DashboardRow, scope: RecentScope) -> bool {
     match scope {
         RecentScope::All => true,
         RecentScope::StatusIssues => matches!(row.state, RowState::Unavailable(_)),
-        RecentScope::AttentionOnly => attention_item(row).is_some(),
     }
 }
 
@@ -106,20 +102,9 @@ fn empty_reason(
     if view_total == 0 {
         return Some(EmptyReason::ViewEmpty);
     }
-    let has_status = snapshot.rows.iter().any(|row| row.summary().is_some());
     Some(match scope {
-        RecentScope::AttentionOnly if snapshot.checking() => EmptyReason::AttentionChecking,
         RecentScope::StatusIssues if scope_total == 0 => EmptyReason::StatusFilterClear,
-        RecentScope::AttentionOnly if scope_total == 0 && snapshot.valid() => {
-            EmptyReason::AttentionClear
-        }
-        RecentScope::AttentionOnly if scope_total == 0 && has_status => {
-            EmptyReason::AttentionPartiallyClear
-        }
-        RecentScope::AttentionOnly if scope_total == 0 => EmptyReason::AttentionUnavailable,
-        RecentScope::All | RecentScope::StatusIssues | RecentScope::AttentionOnly => {
-            EmptyReason::NoMatches
-        }
+        RecentScope::All | RecentScope::StatusIssues => EmptyReason::NoMatches,
     })
 }
 
@@ -131,8 +116,9 @@ pub fn select_recents<'a>(
     let scoped: Vec<&DashboardRow> =
         viewed.iter().copied().filter(|row| in_scope(row, filter.scope)).collect();
     let needle = filter.query.trim().to_lowercase();
-    let matching: Vec<&DashboardRow> =
+    let mut matching: Vec<&DashboardRow> =
         scoped.iter().copied().filter(|row| matches_query(row, &needle)).collect();
+    matching.sort_by_key(|row| !is_current(row, filter.current.as_deref()));
     let limit = if filter.lists_every_match() { matching.len() } else { RECENT_PREVIEW_LIMIT };
     let rows: Vec<&DashboardRow> = matching.iter().copied().take(limit).collect();
     let empty = empty_reason(snapshot, filter.scope, viewed.len(), scoped.len(), rows.is_empty());

@@ -61,6 +61,7 @@ pub fn attention_panel(
     state: AttentionState,
     groups: &[AttentionGroupView],
     incomplete: usize,
+    checking: bool,
     on_status: CardActionHandler,
     on_item: impl Fn(&AttentionView) -> CardActionHandler,
 ) -> Div {
@@ -85,6 +86,6 @@ pub fn attention_panel(
                 .px(px(theme::PANEL_PADDING_X_PX))
                 .pb_3()
                 .child(body)
-                .children((incomplete > 0).then(|| footer(incomplete, on_status))),
+                .children((!checking && incomplete > 0).then(|| footer(incomplete, on_status))),
         )
 }

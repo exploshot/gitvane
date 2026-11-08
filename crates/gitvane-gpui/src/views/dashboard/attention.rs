@@ -7,12 +7,13 @@ use crate::views::DashboardView;
 impl DashboardView {
     pub(super) fn render_attention(&self, cx: &Context<Self>) -> Div {
         let on_status: CardActionHandler = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.toggle_scope(RecentScope::StatusIssues, cx);
+            this.show_scope(RecentScope::StatusIssues, cx);
         }));
         attention_panel(
             self.model.attention,
             &self.model.groups,
             self.model.status_issue_count,
+            self.model.checking,
             on_status,
             |item| {
                 let path = item.path.clone();

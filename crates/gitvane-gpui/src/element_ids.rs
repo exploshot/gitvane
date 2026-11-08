@@ -30,6 +30,8 @@ pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
 const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
 const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
 const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
+const REPOSITORY_RESUME_PREFIX: &str = "repository-resume-";
+const REPOSITORY_CURRENT_PREFIX: &str = "repository-current-";
 const REPOSITORY_REGRANT_PREFIX: &str = "repository-regrant-";
 const REPOSITORY_REOPEN_PREFIX: &str = "repository-reopen-";
 const REPOSITORY_MENU_PREFIX: &str = "repository-menu-";
@@ -48,9 +50,14 @@ pub fn unavailable_state_selector(path: &str) -> String {
     format!("{UNAVAILABLE_STATE_PREFIX}{path}")
 }
 
+pub fn repository_current_selector(path: &str) -> String {
+    format!("{REPOSITORY_CURRENT_PREFIX}{path}")
+}
+
 pub fn repository_action_selector(path: &str, action: RecentAction) -> String {
     let prefix = match action {
         RecentAction::Open => REPOSITORY_OPEN_PREFIX,
+        RecentAction::Resume => REPOSITORY_RESUME_PREFIX,
         RecentAction::Regrant => REPOSITORY_REGRANT_PREFIX,
         RecentAction::ReopenRemote => REPOSITORY_REOPEN_PREFIX,
         RecentAction::Remove => REPOSITORY_REMOVE_PREFIX,

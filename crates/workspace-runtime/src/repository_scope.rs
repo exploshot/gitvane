@@ -984,7 +984,7 @@ fn preserve_repository_loss(path: &Path, error: shared_errors::Error) -> shared_
     match error {
         shared_errors::Error::RepositoryPathUnavailable { .. }
         | shared_errors::Error::RepositoryNotFound { .. } => error,
-        _ => refuse_repository(path),
+        _ => shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() },
     }
 }
 

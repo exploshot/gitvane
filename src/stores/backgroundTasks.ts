@@ -9,6 +9,7 @@ import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BAC
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
+import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { IPC_JOB_QUEUE_DEADLINE_ERROR_CODE, IPC_JOB_RUN_DEADLINE_ERROR_CODE } from '@/constants/ipcContract'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
@@ -921,7 +922,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null,
     }))
-    const ownedRetry = retry ?? (repositoryIndexing ? existing?.retry ?? null : null)
+    const inheritsRetry = repositoryIndexing && code !== REPOSITORY_SESSION_ERROR_CODE
+    const ownedRetry = retry ?? (inheritsRetry ? existing?.retry ?? null : null)
     if (publishMessage) {
       messages.add({ key: sourceKey,
         identity: { kind: start.kind,

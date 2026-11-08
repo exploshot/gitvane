@@ -339,3 +339,35 @@ fn a_stale_saved_checkout_has_a_specific_error_and_cannot_be_admitted() {
         Err(Error::RepositoryNotInSession { .. })
     ));
 }
+
+#[test]
+fn transient_git_failure_on_a_granted_linked_worktree_is_unavailable_not_ungranted() {
+    let (_root, main, linked) = fixture();
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        .expect("common directory");
+    scope.grant_linked_worktree(&common, &linked).expect("linked grant");
+    scope.admit(&linked).expect("admitted before the transient failure");
+    let registrations = main.join(".git").join("worktrees");
+    let registration = std::fs::read_dir(&registrations)
+        .expect("worktree registrations")
+        .next()
+        .expect("one registration")
+        .expect("registration entry")
+        .path();
+    std::fs::write(registration.join("HEAD"), "corrupt").expect("corrupt linked HEAD");
+
+    let failure = scope.admit(&linked).expect_err("linked HEAD is unreadable");
+
+    assert!(
+        shared_errors::is_repository_unavailable_code(failure.code()),
+        "transient failure must be typed unavailable, got {failure:?}"
+    );
+    assert!(
+        scope
+            .lookup(&repository_identity_from_directory(&linked).expect("identity"))
+            .expect("lookup")
+            .is_some()
+    );
+}

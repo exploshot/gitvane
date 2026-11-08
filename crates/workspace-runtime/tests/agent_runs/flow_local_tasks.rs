@@ -1017,7 +1017,7 @@ async fn live_parent_and_unrelated_idle_task_remain_unchanged() {
 #[tokio::test]
 async fn paused_linked_task_and_unlinked_flow_shaped_task_remain_unchanged() {
     let mut launch = RunLaunchConfig::default();
-    let spoofed_ref = "flow-plan:unlinked-flow";
+    let spoofed_ref = "flow-plan-unlinked-flow";
     launch.register_local_task_ref(spoofed_ref.to_owned()).expect("spoofed task profile");
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("task profile");
     let fixture = fixture_with_launch(launch).await;

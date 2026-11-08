@@ -1,7 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, rgb};
 
-use crate::messages::MessageSeverity;
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,16 +18,6 @@ impl BadgeTone {
             Self::Accent => theme::ACCENT,
             Self::Warning => theme::WARNING,
             Self::Danger => theme::DANGER,
-        }
-    }
-}
-
-impl From<MessageSeverity> for BadgeTone {
-    fn from(severity: MessageSeverity) -> Self {
-        match severity {
-            MessageSeverity::Error => Self::Danger,
-            MessageSeverity::Warning => Self::Warning,
-            MessageSeverity::Info => Self::Accent,
         }
     }
 }

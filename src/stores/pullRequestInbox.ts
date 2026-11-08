@@ -71,7 +71,6 @@ export function isRateLimitedStatus(status: PrInboxAccountStatus): boolean {
     && 'rateLimited' in status.state.reason
 }
 
-
 function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   const messages = useMessagesStore()
   const providers = useProvidersStore()

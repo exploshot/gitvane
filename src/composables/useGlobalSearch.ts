@@ -118,7 +118,7 @@ export function useGlobalSearch() {
       id: `repository:${entry.path}`,
       label: entry.displayName,
       detail: entry.displayPath,
-      activate: () => { void dashboard.openRecentRepository(entry.path, { regrantUnavailable: false }) },
+      activate: () => { void dashboard.openRecentRepository(entry.path) },
     })))
 
   const refResults = computed<GlobalSearchResult[]>(() => {

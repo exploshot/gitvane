@@ -11,7 +11,6 @@ import { setTestHostPlatform } from '@/tests/support/hostPlatform'
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { CLOSE_TAB_SHORTCUT, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
-import { DENSITY_OPTIONS } from '@/constants/settings'
 import {
   CLASS_SEPARATOR,
   CLOSED_TAB_COUNT_DELTA,
@@ -158,7 +157,7 @@ describe('GcWorkspaceTabs', () => {
     expect(wrapper.classes()).not.toContain('min-w-0')
   })
 
-  it('reserves enough tab navigation width at every density for the menu, scroll strip, new tab, and gaps', () => {
+  it('reserves enough tab navigation width for the menu, scroll strip, new tab, and gaps', () => {
     const { wrapper } = setup()
     const menu = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
     const strip = wrapper.get('.workspace-tab-strip')
@@ -168,15 +167,11 @@ describe('GcWorkspaceTabs', () => {
     const navigationWidthToken = classToken(wrapper.classes(), MIN_WIDTH_CLASS_PREFIX)
     const tailwindConfig = readFileSync(resolve(process.cwd(), TAILWIND_CONFIG_PATH), 'utf8')
     expect(tailwindConfig).toContain(`'gc-${navigationWidthToken}': 'var(--gc-size-${navigationWidthToken})'`)
-    expect(DENSITY_OPTIONS.length).toBeGreaterThan(0)
-    expect(DENSITY_OPTIONS.map((option) => option.value)).toContain('spacious')
-    {
-      const controlsMinimum = tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
-        + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
-        + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
-        + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
-      expect(tokenPixels(navigationWidthToken)).toBeGreaterThanOrEqual(controlsMinimum)
-    }
+    const controlsMinimum = tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
+      + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
+      + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
+      + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
+    expect(tokenPixels(navigationWidthToken)).toBeGreaterThanOrEqual(controlsMinimum)
   })
 
   it('lists every open tab by full name in a menu and activates a hidden tab', async () => {

@@ -6,7 +6,6 @@ import { isOpaqueRemoteRepositoryUri, parseRemoteRecentRepositoryUri, remoteRece
 import { buildRemoteDeploymentTarget, REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
-import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useRecentRepositories } from '@/stores/recentRepositories'
@@ -33,7 +32,6 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   const messages = useMessagesStore()
   const backgroundTasks = useBackgroundTasksStore()
   const { openPath } = useRepositoryNavigation()
-  const { openRepository } = useOpenRepositoryStore().createSession()
   const reopeningPaths = new Set<string>()
   const remoteConnectRequest = ref<{ path: string; label: string } | null>(null)
   const remoteConsentRequest = ref<{ target: RemoteDeploymentTarget; code: ConsentFailureCode } | null>(null)
@@ -70,16 +68,6 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (tab === null) return null
     const state = repository.resolveTab(tab.id)?.state
     return state !== undefined && state.repoPath === endpoint ? state : null
-  }
-
-  function needsRegrant(path: string): boolean {
-    const state = openState(path)
-    if (state === null) return true
-    const issue = state.error ?? state.stagingError ?? state.refreshError
-    if (issue !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(issue.code)) return true
-    const availability = recent.repositories.find((entry) => entry.path === path)?.availability
-    if (availability !== undefined && availability !== 'available') return true
-    return state.loadState !== 'loading' && state.status === null
   }
 
   const rows = computed(() => recent.displayRepositories.map((entry) => ({ ...entry,
@@ -227,13 +215,10 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   }
 
   async function openRecentRepository(path: string,
-    options: { regrantUnavailable?: boolean; remoteDraft?: RemoteConnectDraft;
+    options: { remoteDraft?: RemoteConnectDraft;
       recoveringEndpoint?: string } = {}): Promise<string | null> {
     if (!isRemoteRepository(path)) {
-      if (options.regrantUnavailable !== false && needsRegrant(path)
-        && !(path === repository.repoPath && repository.loadState === 'ready')) {
-        await openRepository(path)
-      } else await openPath(path)
+      await openPath(path)
       return null
     }
     if (connections.connecting || reopeningPaths.has(path)) return null

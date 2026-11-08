@@ -94,7 +94,7 @@ function move(event: KeyboardEvent): void {
 }
 async function openPath(path: string): Promise<void> {
   if (repositoryBusy.value) return
-  await dashboard.openRecentRepository(path, { regrantUnavailable: false })
+  await dashboard.openRecentRepository(path)
   if (repository.loadState === 'ready') close(true)
 }
 async function openFolder(): Promise<void> {

@@ -70,7 +70,7 @@ function focusTab(tabId: TabId): void {
 
 function focusSuccessorAfterClose(closedIndex: number): void {
   const successor = tabs.value[closedIndex] ?? tabs.value[closedIndex - PREVIOUS_TAB_OFFSET] ?? null
-  if (successor === null) newTabButton.value?.$el.focus()
+  if (successor === null) newTabButton.value?.focus()
   else focusTab(successor.id)
 }
 

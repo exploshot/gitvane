@@ -115,7 +115,8 @@ impl WindowBoundsSaver {
         self.settle = Some(cx.spawn(async move |_, cx: &mut AsyncApp| {
             cx.background_executor().timer(SETTLE).await;
             let write = saver.update(cx, |saver, cx| saver.write_unwritten(cx));
-            if let Err((bounds, error)) = write.await {
+            if let Err(failed) = write.await {
+                let (bounds, error) = *failed;
                 saver.update(cx, |saver, cx| saver.save_failed(bounds, error, cx));
             }
         }));
@@ -127,12 +128,16 @@ impl WindowBoundsSaver {
         self.messages.update(cx, |centre, cx| centre.push(WINDOW_BOUNDS_SAVE_FAILED, detail, cx));
     }
 
-    pub fn write_unwritten(&mut self, cx: &App) -> Task<Result<(), (SavedWindowBounds, Error)>> {
+    pub fn write_unwritten(
+        &mut self,
+        cx: &App,
+    ) -> Task<Result<(), Box<(SavedWindowBounds, Error)>>> {
         let store = Arc::clone(&self.store);
         let unwritten = self.unwritten.take();
         cx.background_executor().spawn(async move {
-            let write = unwritten
-                .map(|bounds| put_window_bounds(&store, &bounds).map_err(|error| (bounds, error)));
+            let write = unwritten.map(|bounds| {
+                put_window_bounds(&store, &bounds).map_err(|error| Box::new((bounds, error)))
+            });
             write.transpose().map(drop)
         })
     }
@@ -148,7 +153,8 @@ impl WindowBoundsSaver {
         cx.on_app_quit(move |cx| {
             let write = saver.update(cx, |saver, cx| saver.write_unwritten(cx));
             async move {
-                if let Err((_, error)) = write.await {
+                if let Err(failed) = write.await {
+                    let error = failed.1;
                     // see NGG-2331
                     tracing::warn!(%error, "{WINDOW_BOUNDS_SAVE_FAILED}");
                 }

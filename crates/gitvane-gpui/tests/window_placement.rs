@@ -87,7 +87,7 @@ fn advance(h: &mut Harness, by: Duration) -> &mut Harness {
     h
 }
 
-fn flush(h: &mut Harness) -> Result<Option<SavedWindowBounds>, (SavedWindowBounds, Error)> {
+fn flush(h: &mut Harness) -> Result<Option<SavedWindowBounds>, Box<(SavedWindowBounds, Error)>> {
     let flush = h.2.update(&mut h.0, |saver, cx| saver.write_unwritten(cx));
     h.0.executor().block_test(flush)?;
     Ok(get_window_bounds(&h.1).expect("read"))
@@ -107,5 +107,7 @@ fn settle_restarts_per_event_quit_flush_writes_only_unwritten_and_failures_reach
     oversized.display_id = Some("x".repeat(DURABLE_RECORD_BUDGET_BYTES));
     record(h, oversized.clone(), SETTLE);
     assert_eq!(h.3.read_with(&h.0, |messages, _| messages.entries().len()), 1);
-    assert!(matches!(flush(h), Err((bounds, Error::Store { .. })) if bounds == oversized));
+    assert!(
+        matches!(flush(h).map_err(|failed| *failed), Err((bounds, Error::Store { .. })) if bounds == oversized)
+    );
 }

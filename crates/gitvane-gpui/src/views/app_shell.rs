@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Entity, KeyDownEvent, MouseButton, Render, Window, deferred, div, rgb,
+    ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render, Window, deferred,
+    div, rgb,
 };
 
 use crate::messages::MessageCentre;
@@ -13,6 +14,7 @@ pub struct AppShell {
     dashboard: Entity<DashboardView>,
     messages: Entity<MessageCentre>,
     footer: Entity<StatusFooter>,
+    root_focus: FocusHandle,
 }
 
 impl AppShell {
@@ -39,7 +41,7 @@ impl AppShell {
         let footer =
             cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, registry, cx));
         cx.observe(&footer, |_, _, cx| cx.notify()).detach();
-        Self { dashboard, messages, footer }
+        Self { dashboard, messages, footer, root_focus: cx.focus_handle() }
     }
 
     pub fn watch_profile_writer(&self, cx: &mut Context<Self>) {
@@ -52,7 +54,10 @@ impl AppShell {
 }
 
 impl Render for AppShell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if window.focused(cx).is_none() {
+            window.focus(&self.root_focus, cx);
+        }
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_open().then(|| {
             let footer_entity = self.footer.clone();
@@ -91,6 +96,7 @@ impl Render for AppShell {
         });
         div()
             .relative()
+            .track_focus(&self.root_focus)
             .on_action(cx.listener(|this, _: &OpenShortcuts, window, cx| {
                 this.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx))
             }))

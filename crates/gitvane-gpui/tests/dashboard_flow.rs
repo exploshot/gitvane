@@ -10,21 +10,22 @@ mod support;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    ATTENTION_FOOTER_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, FOOTER_BRANCH_SELECTOR,
-    FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR, FOOTER_SYNC_SELECTOR,
-    FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR, MESSAGE_LIST_SELECTOR,
-    MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR,
-    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, attention_action_selector, footer_badge_selector,
-    message_copy_selector, message_count_selector, message_dismiss_selector,
-    message_entry_selector, message_time_selector, repository_action_selector,
-    repository_card_selector, repository_current_selector, repository_menu_selector,
-    summary_tab_selector, toast_action_selector, unavailable_state_selector,
+    ATTENTION_FOOTER_SELECTOR, DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR,
+    FOOTER_BRANCH_SELECTOR, FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
+    FOOTER_SYNC_SELECTOR, FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR,
+    MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR,
+    REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR,
+    attention_action_selector, column_label_selector, footer_badge_selector, message_copy_selector,
+    message_count_selector, message_dismiss_selector, message_entry_selector,
+    message_time_selector, repository_action_selector, repository_card_selector,
+    repository_current_selector, repository_menu_selector, row_cell_selector, summary_tab_selector,
+    toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::model::RowBody;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
-use gitvane_gpui::theme::{TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
+use gitvane_gpui::theme::{self, TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{BackgroundExecutor, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, RemoteConnectError};
@@ -52,9 +53,16 @@ const REMOTE: &str = "ssh://builder.test/srv/remote";
 const REMOTE_LABEL: &str = "remote";
 const POLL_ATTEMPTS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-const MAIN: &str = "main";
+const LONG_BRANCH: &str = "feature/a-very-long-branch-name-that-cannot-fit-the-branch-column";
 const SHA_LENGTH: usize = 40;
 const GRANT_TIME: i64 = 1;
+const TABLE_WINDOW_WIDTHS: [f32; 4] = [900., 1100., 1280., 1920.];
+const WINDOW_HEIGHT: f32 = 800.;
+const ONE_LINE_FROM_WIDTH: f32 = 1280.;
+const TEXT_SM_REMS: f32 = 0.875;
+const SYNC_AHEAD: u32 = 154;
+const SYNC_BEHIND: u32 = 344;
+const CARD_BOUND_TOLERANCE: f32 = 0.5;
 
 struct FakeSource {
     recent: Vec<RecentRepositoryEntry>,
@@ -119,7 +127,7 @@ impl DashboardSource for FakeSource {
         let detached = self.detached;
         Box::pin(async move {
             Ok(RepositoryStatus {
-                head: Some(MAIN.to_owned()),
+                head: Some(LONG_BRANCH.to_owned()),
                 head_sha: Some("a".repeat(SHA_LENGTH)),
                 detached,
                 merge_state: None,
@@ -981,4 +989,78 @@ fn message_popover_stays_inside_a_narrow_window() {
     }
     assert!(verified > 0);
     assert_eq!(verified, widths.len());
+}
+
+const DATA_LABELS: [&str; 3] = [copy::COLUMN_BRANCH, copy::COLUMN_CHANGES, copy::COLUMN_SYNC];
+
+fn located(mounted: &mut Mounted<'_>, width: f32, selector: String) -> gpui::Bounds<gpui::Pixels> {
+    let Some(found) = mounted.bounds(selector.clone()) else {
+        panic!("{width}: no element for {selector}")
+    };
+    found
+}
+
+fn text_sm_width(mounted: &mut Mounted<'_>, text: &str) -> gpui::Pixels {
+    mounted.cx.update(|window, _| {
+        let font_size = gpui::rems(TEXT_SM_REMS).to_pixels(window.rem_size());
+        let runs = [window.text_style().to_run(text.len())];
+        window.text_system().layout_line(text, font_size, &runs, None).width
+    })
+}
+
+fn assert_one_line(mounted: &mut Mounted<'_>, width: f32, label_line: gpui::Pixels) {
+    let header = located(mounted, width, RECENTS_HEADER_SELECTOR.to_owned());
+    assert!(header.size.height < label_line * 2., "{width}: header wraps");
+    let cells = DATA_LABELS.map(|label| located(mounted, width, row_cell_selector(PRESENT, label)));
+    assert!(cells.iter().all(|cell| cell.top() == cells[0].top()), "{width}: cells wrap");
+    let padding = 2. * theme::ROW_PADDING_Y_PX + theme::PANEL_BORDER_PX + CARD_BOUND_TOLERANCE;
+    let row_bound = cells[0].size.height * 2. + gpui::px(padding);
+    for path in [PRESENT, VANISHED] {
+        let row = located(mounted, width, repository_card_selector(path));
+        assert!(row.size.height <= row_bound, "{width}: {path} row wraps");
+    }
+    let sync = format!("{} · {}", copy::ahead(SYNC_AHEAD), copy::behind(SYNC_BEHIND));
+    for (cell, text) in cells[1..].iter().zip([copy::CLEAN, sync.as_str()]) {
+        assert!(cell.size.width >= text_sm_width(mounted, text), "{width}: {text} truncated");
+    }
+}
+
+fn assert_table_fits(mounted: &mut Mounted<'_>, width: f32) {
+    let card = located(mounted, width, DASHBOARD_RECENTS_COLUMN_SELECTOR.to_owned());
+    let aside = located(mounted, width, DASHBOARD_ASIDE_COLUMN_SELECTOR.to_owned());
+    let apart = aside.left() >= card.right() || aside.top() >= card.bottom();
+    assert!(apart, "{width}: aside overlaps recents");
+    let labels = [copy::COLUMN_REPOSITORY, copy::COLUMN_ACTION].into_iter().chain(DATA_LABELS);
+    let actions = [
+        repository_action_selector(PRESENT, RecentAction::Open),
+        repository_menu_selector(PRESENT),
+        repository_menu_selector(VANISHED),
+    ];
+    for selector in labels.map(column_label_selector).chain(actions) {
+        let found = located(mounted, width, selector.clone());
+        let inside_card = found.left() >= card.left()
+            && found.right() <= card.right() + gpui::px(CARD_BOUND_TOLERANCE);
+        assert!(inside_card, "{width}: {selector} outside card");
+        assert!(found.right() <= gpui::px(width), "{width}: {selector} past window");
+    }
+    let branch = located(mounted, width, column_label_selector(copy::COLUMN_BRANCH));
+    let unavailable = located(mounted, width, unavailable_state_selector(VANISHED));
+    assert_eq!(unavailable.left(), branch.left(), "{width}: unavailable off the Branch column");
+    if width >= ONE_LINE_FROM_WIDTH {
+        assert_one_line(mounted, width, branch.size.height);
+    }
+}
+
+#[test]
+fn recents_table_is_one_line_from_1280_and_inside_the_window_from_900() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    for width in TABLE_WINDOW_WIDTHS {
+        mounted.cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(WINDOW_HEIGHT)));
+        mounted.redraw();
+        assert_table_fits(&mut mounted, width);
+    }
 }

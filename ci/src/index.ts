@@ -110,6 +110,7 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
+const CARGO_GENERATED_TYPES_VOLUME = `${CARGO_CACHE_PREFIX}-generated-types`
 const CARGO_TAURI_MCP_VOLUME = `${CARGO_CACHE_PREFIX}-tauri-mcp`
 const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
@@ -869,7 +870,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
-    return this.rustToolchainContainer(source, cargoJobs)
+    return this.rustToolchainContainer(source, cargoJobs, CARGO_GENERATED_TYPES_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'generate-types', '--bin', 'generate_types'])
       .withExec([`${CARGO_TARGET_PATH}/debug/generate_types`])
       .withExec(['python3', 'tools/ci/ipc_bindings_freshness.py', 'stamp'])

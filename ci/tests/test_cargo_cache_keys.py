@@ -21,6 +21,7 @@ class CargoCacheKeyTests(unittest.TestCase):
         expected = {
             'CARGO_TARGET_VOLUME': 'default',
             'CARGO_SHARDED_TEST_VOLUME': 'sharded-tests-snapshot-v1',
+            'CARGO_GENERATED_TYPES_VOLUME': 'generated-types',
             'CARGO_TAURI_MCP_VOLUME': 'tauri-mcp',
         }
         actual = dict(re.findall(
@@ -75,6 +76,7 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
         self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME))', source)
         self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)))', source)
+        self.assertIn('CARGO_GENERATED_TYPES_VOLUME)', source)
         self.assertIn('`${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_TEST_CACHE}`', source)
         self.assertIn('`${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`', source)
 

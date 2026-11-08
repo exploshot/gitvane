@@ -267,6 +267,12 @@ impl HostLock {
     }
 }
 
+impl Drop for HostLock {
+    fn drop(&mut self) {
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 fn owner_proven_dead(marker: &Path) -> Result<bool> {
     let file = std::fs::File::open(marker).map_err(|_| unavailable())?;
     let mut identity = String::new();

@@ -89,6 +89,7 @@ pub struct StatusFooter {
     shortcuts_query: String,
     seen_below: u64,
     shortcuts_focus: FocusHandle,
+    shortcuts_return_focus: Option<FocusHandle>,
 }
 
 impl StatusFooter {
@@ -114,6 +115,7 @@ impl StatusFooter {
             shortcuts_query: String::new(),
             seen_below: 0,
             shortcuts_focus: cx.focus_handle(),
+            shortcuts_return_focus: None,
         }
     }
 
@@ -171,7 +173,13 @@ impl StatusFooter {
         self.shortcuts_open = !self.shortcuts_open;
         self.shortcuts_query.clear();
         if self.shortcuts_open {
+            self.shortcuts_return_focus = window.focused(cx);
             window.focus(&self.shortcuts_focus, cx);
+        } else {
+            match self.shortcuts_return_focus.take() {
+                Some(previous) => window.focus(&previous, cx),
+                None => window.blur(cx),
+            }
         }
         cx.notify();
     }

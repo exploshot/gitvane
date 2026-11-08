@@ -270,6 +270,15 @@ fn the_open_shortcuts_action_toggles_the_modal() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, runtime(&tokio));
     mounted.redraw();
+    let previous = mounted.footer_update(|footer, _| footer.trigger_focus().clone());
+    mounted.cx.update(|window, cx| window.focus(&previous, cx));
+    mounted.cx.dispatch_action(OpenShortcuts);
+    mounted.redraw();
+    assert!(mounted.footer_update(|footer, _| footer.shortcuts_open()));
+    mounted.cx.simulate_keystrokes("escape");
+    mounted.redraw();
+    assert!(!mounted.footer_update(|footer, _| footer.shortcuts_open()));
+    assert!(mounted.cx.update(|window, _| previous.is_focused(window)));
     mounted.cx.dispatch_action(OpenShortcuts);
     mounted.redraw();
     assert!(mounted.footer_update(|footer, _| footer.shortcuts_open()));

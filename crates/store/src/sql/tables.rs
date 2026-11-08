@@ -122,7 +122,7 @@ pub const MULTIPLAN_APPROVAL_TABLE: &str = "multiplan_approval";
 pub const MULTIPLAN_READ_MARK_TABLE: &str = "multiplan_read_mark";
 pub const MULTIPLAN_BUILD_WINDOW_TABLE: &str = "multiplan_build_window";
 
-pub const SQL_TABLE_NAMES: [&str; 121] = [
+pub const SQL_TABLE_NAMES: [&str; 120] = [
     MULTIPLAN_TABLE,
     MULTIPLAN_GROUP_TABLE,
     MULTIPLAN_PR_TABLE,

@@ -60,7 +60,7 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertIn("'cargo', 'zigbuild'", method)
         self.assertIn("'--test', MICROVM_MEASUREMENT_TEST", method)
         self.assertIn("'--target', CLI_MACOS_TARGET", method)
-        self.assertIn("'Mach-O 64-bit (arm64|aarch64) executable'", method)
+        self.assertIn("MACHO_ARM64_PATTERN", method)
         self.assertIn("return bundle.file(bundlePath)", method)
 
     def test_build_selects_host_target_and_exports_types(self):

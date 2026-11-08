@@ -1,17 +1,23 @@
 mod attention;
 mod consent;
 mod footer;
+mod jobs;
 mod messages;
+mod profile_writer;
 mod pull_requests;
 mod rows;
+mod shortcuts;
 mod summary;
 
 pub use attention::*;
 pub use consent::*;
 pub use footer::*;
+pub use jobs::*;
 pub use messages::*;
+pub use profile_writer::*;
 pub use pull_requests::*;
 pub use rows::*;
+pub use shortcuts::*;
 pub use summary::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";

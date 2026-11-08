@@ -9,6 +9,7 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::DashboardRuntime;
+use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gpui::{
@@ -19,6 +20,7 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::operational_settings::app_settings;
 
 const WINDOW_WIDTH_PX: f32 = 1280.0;
 const WINDOW_HEIGHT_PX: f32 = 800.0;
@@ -30,6 +32,7 @@ const STAGE_STORE: &str = "application store failed";
 const STAGE_REMOTE: &str = "remote runtime failed";
 const STAGE_PROVIDERS: &str = "provider environment failed";
 const STAGE_SHUTDOWN: &str = "remote session shutdown failed";
+const STAGE_SETTINGS: &str = "application settings failed";
 const STAGE_SESSION: &str = "dashboard session failed";
 const STAGE_WINDOW: &str = "window creation failed";
 
@@ -64,6 +67,15 @@ fn main() {
         Ok(store) => Arc::new(store),
         Err(error) => fail(STAGE_STORE, error),
     };
+    let settings = match app_settings(&store) {
+        Ok(settings) => settings,
+        Err(error) => fail(STAGE_SETTINGS, error),
+    };
+    let registry =
+        match ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard.bindings) {
+            Ok(registry) => registry,
+            Err(error) => fail(STAGE_SETTINGS, error),
+        };
     let handle = tokio_runtime.handle().clone();
     let remote = match RemoteRuntime::build(handle.clone(), Arc::clone(&store)) {
         Ok(remote) => Arc::new(remote),
@@ -97,6 +109,7 @@ fn main() {
             }
         })
         .detach();
+        registry.bind(cx);
         let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -122,7 +135,11 @@ fn main() {
                     .with_pull_requests(panel)
                     .with_remote(remote)
             });
-            cx.new(|cx| AppShell::new(dashboard, messages, cx))
+            cx.new(|cx| {
+                let shell = AppShell::with_registry(dashboard, messages, registry, cx);
+                shell.watch_profile_writer(cx);
+                shell
+            })
         });
         match opened {
             Ok(_) => cx.activate(true),

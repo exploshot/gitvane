@@ -1,8 +1,9 @@
 use gpui::prelude::*;
-use gpui::{Context, Entity, Render, Window, div, rgb};
+use gpui::{ClickEvent, Context, Entity, Render, Window, deferred, div, rgb};
 
 use crate::messages::MessageCentre;
-use crate::organisms::{icon_rail, tab_strip};
+use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
+use crate::shortcuts::{OpenShortcuts, Platform, ShortcutRegistry};
 use crate::theme;
 use crate::views::{DashboardView, StatusFooter};
 
@@ -18,15 +19,52 @@ impl AppShell {
         messages: Entity<MessageCentre>,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::with_registry(
+            dashboard,
+            messages,
+            ShortcutRegistry::defaults(Platform::current()),
+            cx,
+        )
+    }
+
+    pub fn with_registry(
+        dashboard: Entity<DashboardView>,
+        messages: Entity<MessageCentre>,
+        registry: ShortcutRegistry,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let footer_dashboard = dashboard.clone();
-        let footer = cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, cx));
+        let footer =
+            cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, registry, cx));
+        cx.observe(&footer, |_, _, cx| cx.notify()).detach();
         Self { dashboard, messages, footer }
+    }
+
+    pub fn watch_profile_writer(&self, cx: &mut Context<Self>) {
+        self.footer.update(cx, |footer, cx| footer.watch_profile_writer(cx));
+    }
+
+    pub fn footer(&self) -> &Entity<StatusFooter> {
+        &self.footer
     }
 }
 
 impl Render for AppShell {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let footer = self.footer.read(cx);
+        let modal = footer.shortcuts_open().then(|| {
+            let footer_entity = self.footer.clone();
+            deferred(div().absolute().size_full().flex().items_center().justify_center().child(
+                shortcuts_modal(footer.registry(), move |_: &ClickEvent, _, cx| {
+                    footer_entity.update(cx, |footer, cx| footer.toggle_shortcuts(cx))
+                }),
+            ))
+        });
         div()
+            .relative()
+            .on_action(cx.listener(|this, _: &OpenShortcuts, _, cx| {
+                this.footer.update(cx, |footer, cx| footer.toggle_shortcuts(cx))
+            }))
             .flex()
             .flex_col()
             .size_full()
@@ -43,5 +81,6 @@ impl Render for AppShell {
             )
             .child(self.messages.clone())
             .child(self.footer.clone())
+            .children(modal)
     }
 }

@@ -1,0 +1,21 @@
+pub const JOB_OPENING_REPOSITORY: &str = "Opening repository";
+pub const JOB_UNTRACKED: &str = "A background job finished without being tracked";
+pub const JOBS_HEADING: &str = "Background jobs";
+pub const JOBS_IDLE: &str = "No background jobs.";
+pub const JOBS_DONE_MARK: &str = "Jobs done";
+pub const JOBS_RUNNING: &str = "Running";
+pub const JOBS_QUEUED: &str = "Queued";
+pub const JOBS_RECENT: &str = "Recent";
+pub const JOB_RUNNING_MARK: &str = "…";
+pub const JOB_QUEUED_MARK: &str = "Queued";
+pub const JOB_FINISHED: &str = "Finished";
+pub const JOB_FAILED: &str = "Failed";
+pub const JOB_CANCELLED: &str = "Cancelled";
+
+pub fn more_jobs(others: usize) -> String {
+    format!("+{others}")
+}
+
+pub fn percent_label(percent: u8) -> String {
+    format!("{percent}%")
+}

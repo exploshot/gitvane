@@ -1,0 +1,187 @@
+use std::future::Future;
+
+use gpui::{AsyncApp, Context, Entity, SharedString};
+use shared_errors::{Error, Result};
+use shared_types::{JobPhase, JobProgress};
+
+use crate::copy;
+use crate::messages::{MessageCentre, deliver_from_task};
+use crate::theme;
+
+const PERCENT_SCALE: u64 = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobStage {
+    Queued,
+    Running,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobOutcome {
+    Finished,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveJob {
+    pub id: u64,
+    pub label: SharedString,
+    pub stage: JobStage,
+    pub completed: u32,
+    pub total: Option<u32>,
+}
+
+impl ActiveJob {
+    pub fn percent(&self) -> Option<u8> {
+        let total = self.total.filter(|total| *total > 0)?;
+        let scaled = u64::from(self.completed) * PERCENT_SCALE / u64::from(total);
+        u8::try_from(scaled.min(PERCENT_SCALE)).ok()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedJob {
+    pub id: u64,
+    pub label: SharedString,
+    pub outcome: JobOutcome,
+}
+
+pub struct BackgroundJobs {
+    active: Vec<ActiveJob>,
+    finished: Vec<FinishedJob>,
+    next_id: u64,
+}
+
+impl BackgroundJobs {
+    pub fn new() -> Self {
+        Self { active: Vec::new(), finished: Vec::new(), next_id: 0 }
+    }
+
+    pub fn running(&self) -> impl Iterator<Item = &ActiveJob> {
+        self.active.iter().filter(|job| job.stage == JobStage::Running)
+    }
+
+    pub fn queued(&self) -> impl Iterator<Item = &ActiveJob> {
+        self.active.iter().filter(|job| job.stage == JobStage::Queued)
+    }
+
+    pub fn finished(&self) -> &[FinishedJob] {
+        &self.finished
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
+    pub fn current(&self) -> Option<&ActiveJob> {
+        self.running().next().or_else(|| self.queued().next())
+    }
+
+    pub fn others(&self) -> usize {
+        self.active.len().saturating_sub(1)
+    }
+
+    pub fn visible(&self) -> bool {
+        !self.active.is_empty() || !self.finished.is_empty()
+    }
+
+    pub fn start(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
+        self.admit(label.into(), JobStage::Running, cx)
+    }
+
+    pub fn enqueue(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
+        self.admit(label.into(), JobStage::Queued, cx)
+    }
+
+    fn admit(&mut self, label: SharedString, stage: JobStage, cx: &mut Context<Self>) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.active.push(ActiveJob { id, label, stage, completed: 0, total: None });
+        cx.notify();
+        id
+    }
+
+    fn untracked() -> Error {
+        Error::Validation { reason: copy::JOB_UNTRACKED.to_owned() }
+    }
+
+    fn job_mut(&mut self, id: u64) -> Result<&mut ActiveJob> {
+        self.active.iter_mut().find(|job| job.id == id).ok_or_else(Self::untracked)
+    }
+
+    pub fn report(
+        &mut self,
+        id: u64,
+        completed: u32,
+        total: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let job = self.job_mut(id)?;
+        job.stage = JobStage::Running;
+        job.completed = completed;
+        job.total = total;
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn apply_progress(
+        &mut self,
+        id: u64,
+        progress: &JobProgress,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let outcome = match &progress.phase {
+            JobPhase::Queued => {
+                self.job_mut(id)?.stage = JobStage::Queued;
+                None
+            }
+            JobPhase::Running => {
+                self.report(id, progress.completed_units, progress.total_units, cx)?;
+                None
+            }
+            JobPhase::Succeeded => Some(JobOutcome::Finished),
+            JobPhase::Cancelled { .. } => Some(JobOutcome::Cancelled),
+            JobPhase::Failed { .. } => Some(JobOutcome::Failed),
+        };
+        match outcome {
+            Some(outcome) => self.finish(id, outcome, cx),
+            None => {
+                cx.notify();
+                Ok(())
+            }
+        }
+    }
+
+    pub fn finish(&mut self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) -> Result<()> {
+        let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
+        let job = self.active.remove(index);
+        self.finished.push(FinishedJob { id: job.id, label: job.label, outcome });
+        let overflow = self.finished.len().saturating_sub(theme::JOB_HISTORY_LIMIT);
+        self.finished.drain(..overflow);
+        cx.notify();
+        Ok(())
+    }
+}
+
+impl Default for BackgroundJobs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub async fn track<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let id = jobs.update(cx, |jobs, cx| jobs.start(label, cx));
+    let result = work.await;
+    let outcome = if result.is_ok() { JobOutcome::Finished } else { JobOutcome::Failed };
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
+        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+    }
+    result
+}

@@ -6,7 +6,9 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::Result;
 
-use crate::engine::{DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, WriteSet};
+use crate::engine::{
+    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, Snapshot, WriteSet,
+};
 use crate::error::store_failure;
 
 pub const DURABLE_ENGINE_FILE_NAME: &str = "durable.engine.redb";
@@ -44,6 +46,10 @@ impl DurableEngine {
             .map_err(|_| store_failure("handle", DURABLE_ENGINE_SUBJECT, "engine lock poisoned"))?
             .clone()
             .ok_or_else(|| store_failure("handle", DURABLE_ENGINE_SUBJECT, "engine is closed"))
+    }
+
+    pub(crate) fn snapshot(&self) -> Result<Snapshot> {
+        self.handle()?.snapshot()
     }
 
     pub(crate) fn get<V: DeserializeOwned>(
@@ -87,7 +93,7 @@ impl DurableEngine {
         Ok(true)
     }
 
-    fn commit(&self, writes: WriteSet) -> Result<()> {
+    pub(crate) fn commit(&self, writes: WriteSet) -> Result<()> {
         self.handle()?.submit(writes)?.wait().map(drop)
     }
 }

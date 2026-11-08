@@ -1,6 +1,7 @@
 use shared_types::{RepositoryCommandOptions, RepositorySettings};
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspacePrefix};
+use crate::pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter};
 use crate::provider_profiles::StoredProviderProfile;
 
 pub const COMMIT_COUNTER: Keyspace<()> =
@@ -18,6 +19,12 @@ pub const REPOSITORY_COMMAND_OPTIONS: Keyspace<RepositoryCommandOptions> =
 pub const PROVIDER_PROFILES: Keyspace<StoredProviderProfile> =
     Keyspace::new("durable.provider_profiles", &[0x30, 0x03], 1, DurabilityClass::Synced);
 
+pub const SAVED_PR_INBOX_FILTERS: Keyspace<StoredSavedPrInboxFilter> =
+    Keyspace::new("durable.saved_pr_inbox_filters", &[0x31, 0x01], 1, DurabilityClass::Synced);
+
+pub const PR_INBOX_LAST_USED_FILTER: Keyspace<StoredPrInboxLastUsedFilter> =
+    Keyspace::new("durable.pr_inbox_last_used_filter", &[0x31, 0x02], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -32,6 +39,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     REPOSITORY_SETTINGS.prefix(),
     REPOSITORY_COMMAND_OPTIONS.prefix(),
     PROVIDER_PROFILES.prefix(),
+    SAVED_PR_INBOX_FILTERS.prefix(),
+    PR_INBOX_LAST_USED_FILTER.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

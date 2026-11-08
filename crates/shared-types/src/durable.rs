@@ -255,50 +255,71 @@ fn reserved_keyboard_chord(chord: &str) -> bool {
     }
 }
 
-fn valid_keyboard_chord(chord: &str) -> bool {
-    let mut parts = chord.split('+').collect::<Vec<_>>();
+pub const KEYBOARD_CHORD_SEPARATOR: char = '+';
+pub const KEYBOARD_MODIFIER_PRIMARY: &str = "Mod";
+pub const KEYBOARD_MODIFIER_ALT: &str = "Alt";
+pub const KEYBOARD_MODIFIER_SHIFT: &str = "Shift";
+const KEYBOARD_LETTER_PREFIX: &str = "Key";
+const KEYBOARD_DIGIT_PREFIX: &str = "Digit";
+const KEYBOARD_FUNCTION_PREFIX: char = 'F';
+const NAMED_KEYBOARD_KEYS: &[(&str, &str)] = &[
+    ("ArrowUp", "up"),
+    ("ArrowDown", "down"),
+    ("ArrowLeft", "left"),
+    ("ArrowRight", "right"),
+    ("Enter", "enter"),
+    ("Escape", "escape"),
+    ("Tab", "tab"),
+    ("Space", "space"),
+    ("Backspace", "backspace"),
+    ("Delete", "delete"),
+    ("Comma", ","),
+    ("Slash", "/"),
+    ("Equal", "="),
+    ("Minus", "-"),
+    ("BracketLeft", "["),
+    ("BracketRight", "]"),
+    ("Add", "+"),
+    ("Subtract", "-"),
+];
+
+fn single_ascii(text: &str, accepts: fn(&char) -> bool) -> Option<char> {
+    let mut characters = text.chars();
+    let first = characters.next()?;
+    (characters.next().is_none() && accepts(&first)).then_some(first)
+}
+
+pub fn keyboard_key_name(code: &str) -> Option<String> {
+    if let Some((_, name)) = NAMED_KEYBOARD_KEYS.iter().find(|(named, _)| *named == code) {
+        return Some((*name).to_owned());
+    }
+    if let Some(letter) = code.strip_prefix(KEYBOARD_LETTER_PREFIX) {
+        return single_ascii(letter, char::is_ascii_uppercase)
+            .map(|letter| letter.to_ascii_lowercase().to_string());
+    }
+    if let Some(digit) = code.strip_prefix(KEYBOARD_DIGIT_PREFIX) {
+        return single_ascii(digit, char::is_ascii_digit).map(|digit| digit.to_string());
+    }
+    let number = code.strip_prefix(KEYBOARD_FUNCTION_PREFIX)?;
+    let in_range = number.bytes().all(|byte| byte.is_ascii_digit())
+        && number
+            .parse::<u8>()
+            .is_ok_and(|value| (MIN_FUNCTION_KEY..=MAX_FUNCTION_KEY).contains(&value));
+    in_range.then(|| code.to_ascii_lowercase())
+}
+
+pub fn valid_keyboard_chord(chord: &str) -> bool {
+    let mut parts = chord.split(KEYBOARD_CHORD_SEPARATOR).collect::<Vec<_>>();
     let Some(key) = parts.pop() else { return false };
-    let key_bytes = key.as_bytes();
-    let valid_key = match key_bytes {
-        [b'K', b'e', b'y', letter] => letter.is_ascii_uppercase(),
-        [b'D', b'i', b'g', b'i', b't', digit] => digit.is_ascii_digit(),
-        _ => {
-            matches!(
-                key,
-                "ArrowUp"
-                    | "ArrowDown"
-                    | "ArrowLeft"
-                    | "ArrowRight"
-                    | "Enter"
-                    | "Escape"
-                    | "Tab"
-                    | "Space"
-                    | "Backspace"
-                    | "Delete"
-                    | "Comma"
-                    | "Slash"
-                    | "Equal"
-                    | "Minus"
-                    | "BracketLeft"
-                    | "BracketRight"
-                    | "Add"
-                    | "Subtract"
-            ) || key.strip_prefix('F').is_some_and(|number| {
-                number
-                    .parse::<u8>()
-                    .is_ok_and(|value| (MIN_FUNCTION_KEY..=MAX_FUNCTION_KEY).contains(&value))
-            })
-        }
-    };
-    if !valid_key {
+    if keyboard_key_name(key).is_none() {
         return false;
     }
     let mut previous = 0;
     for part in parts {
         let rank = match part {
-            "Mod" => 1,
-            "Alt" => 2,
-            "Shift" => 3,
+            KEYBOARD_MODIFIER_PRIMARY => 1,
+            KEYBOARD_MODIFIER_ALT => 2,
+            KEYBOARD_MODIFIER_SHIFT => 3,
             _ => return false,
         };
         if rank <= previous {

@@ -1,8 +1,27 @@
 use gpui::prelude::*;
-use gpui::{ElementId, SharedString, Stateful, div, rgb};
+use gpui::{ElementId, Keystroke, SharedString, Stateful, div, rgb};
 
 use crate::atoms::{IconName, icon};
 use crate::theme;
+
+const BACKSPACE_KEY: &str = "backspace";
+
+pub fn edited_query(query: &str, keystroke: &Keystroke) -> Option<String> {
+    if keystroke.modifiers.control || keystroke.modifiers.platform {
+        return None;
+    }
+    let mut edited = query.to_owned();
+    match (keystroke.key.as_str(), &keystroke.key_char) {
+        (BACKSPACE_KEY, _) => {
+            edited.pop();
+        }
+        (_, Some(text)) if text.chars().all(|character| !character.is_control()) => {
+            edited.push_str(text);
+        }
+        _ => return None,
+    }
+    Some(edited)
+}
 
 pub fn search_field(
     id: impl Into<ElementId>,

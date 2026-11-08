@@ -238,6 +238,29 @@ fn missing_gui_socket_with_owner_marker_fails_closed() {
     assert_all_present(&landed.worktrees);
 }
 
+const ACCEPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+const ACCEPT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+fn accept_within_deadline(
+    listener: &std::os::unix::net::UnixListener,
+) -> std::os::unix::net::UnixStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = std::time::Instant::now() + ACCEPT_DEADLINE;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(std::time::Instant::now() < deadline, "host was never contacted");
+                std::thread::sleep(ACCEPT_POLL);
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
 fn marker_for_dead_process() -> String {
     let mut child = Command::new("/bin/sleep")
         .arg("60")
@@ -330,12 +353,16 @@ fn empty_legacy_owner_marker_with_refused_connection_fails_closed() {
 fn gui_host_disappearing_after_discovery_is_stale() {
     let landed = landed();
     let data_dir = directory(landed.fixture.temp.path(), "vanishing-gui-host", PRIVATE_MODE);
-    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), b"").unwrap();
+    std::fs::write(
+        data_dir.join(OWNER_MARKER_BASENAME),
+        agents::process_identity_json_for_test(std::process::id()).unwrap(),
+    )
+    .unwrap();
     let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
     let socket = data_dir.join(SOCKET_BASENAME);
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let serving = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept_within_deadline(&listener);
         drop(listener);
         let mut request = Vec::new();
         stream.read_to_end(&mut request).unwrap();
@@ -397,7 +424,7 @@ fn malformed_gui_ping_fails_closed_without_removing_anything() {
     let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
     let listener = std::os::unix::net::UnixListener::bind(data_dir.join(SOCKET_BASENAME)).unwrap();
     let serving = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept_within_deadline(&listener);
         let mut request = Vec::new();
         stream.read_to_end(&mut request).unwrap();
         assert!(!request.is_empty());

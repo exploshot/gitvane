@@ -8,8 +8,8 @@ import { LIST_ROW_DENSITIES, LIST_ROW_LAYOUTS } from '@/constants/shell'
 const consumerSources = import.meta.glob<string>('/src/components/**/*.vue', {
   query: '?raw', import: 'default', eager: true,
 })
-const EXPECTED_CONSUMER_FILES = 30
-const EXPECTED_ROW_INSTANCES = 37
+const EXPECTED_CONSUMER_FILES = 28
+const EXPECTED_ROW_INSTANCES = 35
 
 function listRowBindings(node: unknown): boolean[] {
   if (typeof node !== 'object' || node === null) return []

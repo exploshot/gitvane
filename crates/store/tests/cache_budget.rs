@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::{ReadableTable, ReadableTableMetadata, TableDefinition};
 use sha2::{Digest, Sha256};
 use shared_types::{CommitNode, Signature};
@@ -455,19 +456,13 @@ fn repeated_index_cycles_stay_bounded_in_namespaces_and_bytes() {
 #[test]
 fn the_gui_opener_returns_the_compaction_outcome_measured_after_the_schema_writes() {
     let root = tempfile::tempdir().expect("directory");
-    let source = root.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(root.path()).expect("sql store");
-    store::initialize_fresh_durable_state(&sql, &source).expect("fresh durable state");
-    drop(store::open_or_create(&source).expect("legacy cache file"));
-
-    let (database, adopted) =
-        store::open_gui_cache_store_report(root.path(), &sql).expect("adopt legacy cache");
+    let (database, adopted) = store::open_gui_cache_store_report(root.path()).expect("first open");
     let adopted_bytes = measured_file_bytes(&adopted);
     assert!(adopted_bytes > 0, "the measured size must follow the schema writes");
     drop(database);
 
     let (database, reopened) =
-        store::open_gui_cache_store_report(root.path(), &sql).expect("reopen adopted cache");
+        store::open_gui_cache_store_report(root.path()).expect("reopen adopted cache");
     let reopened_bytes = measured_file_bytes(&reopened);
     assert!(reopened_bytes >= adopted_bytes, "{adopted_bytes} then {reopened_bytes}");
     drop(database);

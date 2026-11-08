@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::{Database, ReadTransaction, ReadableTable, ReadableTableMetadata, WriteTransaction};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;

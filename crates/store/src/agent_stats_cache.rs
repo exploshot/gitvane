@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::TableHandle;
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::validate_repository_id;

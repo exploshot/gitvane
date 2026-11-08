@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
@@ -712,8 +713,7 @@ fn schema_version(db: &Database) -> u32 {
 #[test]
 fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     let root = tempfile::tempdir().expect("root");
-    let sql = store::open_app_sql_store(root.path()).expect("sql");
-    drop(store::open_gui_cache_store(root.path(), &sql).expect("first launch"));
+    drop(store::open_gui_cache_store(root.path()).expect("first launch"));
     let path = root.path().join(GUI_CACHE_FILE);
     let db = Database::open(&path).expect("cache");
     let write = db.begin_write().expect("write");
@@ -732,7 +732,7 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     assert_eq!(schema_version(&db), V13);
     drop(db);
 
-    let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
+    let db = store::open_gui_cache_store(root.path()).expect("reopen");
     assert_eq!(schema_version(&db), CURRENT_SCHEMA_VERSION);
     assert_eq!(affected_tables(&db), 0);
 }

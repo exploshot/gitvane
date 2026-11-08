@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, ReadableTableMetadata};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};

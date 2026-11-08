@@ -1,4 +1,5 @@
 use bincode::Options;
+use redb::ReadableDatabase;
 use redb::{Database, TableHandle};
 use shared_errors::Error;
 use shared_types::CommitNode;

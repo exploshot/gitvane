@@ -2,22 +2,22 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, TableHandle};
 #[cfg(unix)]
 use rustix::fs::{
-    AtFlags, Dir, FileType, Mode, OFlags, linkat, mkdirat, openat, renameat, statat, unlinkat,
+    AtFlags, Dir, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat,
 };
 use shared_errors::Result;
 
+use crate::StoreHandle;
 use crate::cache_compaction::{
     CacheCompaction, compact_if_fragmented, report as report_compaction,
 };
-#[cfg(unix)]
 use crate::db::CacheFileStatus;
 use crate::error::{store_err, store_failure};
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
 use crate::secure_fs::open_private_directory;
-use crate::{SqlStore, StoreHandle};
 
 const CACHE_ROLE_KEY: &str = "role";
 const CACHE_INSTANCE_KEY: &str = "instance";
@@ -154,6 +154,7 @@ pub fn open_cache_store_report(
         .map_err(store_err("create_directory", CACHE_PATH_SUBJECT))?;
     let parent = canonical_parent(app_data_dir)?;
     let directory = open_private_directory(&parent)?;
+    remove_retired_state_file(&directory)?;
     let mut cleanup = cleanup_inactive(&directory, instance)?;
     let (database, compaction) = open_cache_database(&directory, instance)?;
     cleanup.compaction = compaction;
@@ -166,18 +167,75 @@ fn open_cache_database(
 ) -> Result<(StoreHandle, CacheCompaction)> {
     let name = instance.file_name();
     if let Some(file) = try_create_cache_file(directory, &name)? {
-        let database = crate::db::open_cache_file(file)?;
-        write_or_validate_identity(&database, instance)?;
-        return Ok((database, CacheCompaction::NotAttempted));
+        return Ok((initialize_new_cache(file, instance)?, CacheCompaction::NotAttempted));
     }
     let file = open_existing_cache_file(directory, &name)?;
+    let identity = file_identity_from_file(&file)?;
     let measured = duplicate_for_measurement(&file)?;
-    let mut database = crate::db::open_file(file)?;
+    let mut database = match crate::db::try_open_file(file)? {
+        CacheFileStatus::Open(database) => database,
+        CacheFileStatus::Active => {
+            return Err(store_failure("open_cache", CACHE_OPERATION, "cache is open elsewhere"));
+        }
+        CacheFileStatus::Invalid => {
+            return Ok((
+                rebuild_cache(directory, instance, identity)?,
+                CacheCompaction::NotAttempted,
+            ));
+        }
+    };
     validate_identity(&database, instance)?;
     crate::db::ensure_cache_schema(&database)?;
     let file_bytes = file_length(&measured)?;
     let compaction = compact_if_fragmented(&mut database, file_bytes)?;
     Ok((database, compaction))
+}
+
+fn initialize_new_cache(file: File, instance: &CacheInstance) -> Result<StoreHandle> {
+    let database = crate::db::open_cache_file(file)?;
+    write_or_validate_identity(&database, instance)?;
+    Ok(database)
+}
+
+fn rebuild_cache(
+    directory: &File,
+    instance: &CacheInstance,
+    identity: (u64, u64),
+) -> Result<StoreHandle> {
+    let name = instance.file_name();
+    remove_cache_file(directory, &name, identity)?;
+    let file = try_create_cache_file(directory, &name)?
+        .ok_or_else(|| store_failure("rebuild_cache", CACHE_OPERATION, "cache was recreated"))?;
+    initialize_new_cache(file, instance)
+}
+
+#[cfg(unix)]
+fn remove_cache_file(directory: &File, name: &str, identity: (u64, u64)) -> Result<()> {
+    let current = open_existing_cache_file(directory, name)?;
+    if file_identity_from_file(&current)? != identity {
+        return Err(store_failure("remove_cache", CACHE_OPERATION, "cache file was replaced"));
+    }
+    unlinkat(directory, name, AtFlags::empty())
+        .map_err(store_err("remove_cache", CACHE_PATH_SUBJECT))
+}
+
+#[cfg(not(unix))]
+fn remove_cache_file(_directory: &File, _name: &str, _identity: (u64, u64)) -> Result<()> {
+    Err(store_failure("remove_cache", CACHE_OPERATION, "cache ownership requires unix"))
+}
+
+#[cfg(unix)]
+fn remove_retired_state_file(directory: &File) -> Result<()> {
+    match unlinkat(directory, STORE_FILE_NAME, AtFlags::empty()) {
+        Ok(()) => Ok(()),
+        Err(error) if error == rustix::io::Errno::NOENT => Ok(()),
+        Err(error) => Err(store_err("remove_retired_state", CACHE_PATH_SUBJECT)(error)),
+    }
+}
+
+#[cfg(not(unix))]
+fn remove_retired_state_file(_directory: &File) -> Result<()> {
+    Err(store_failure("remove_retired_state", CACHE_OPERATION, "cache ownership requires unix"))
 }
 
 fn duplicate_for_measurement(file: &File) -> Result<File> {
@@ -192,70 +250,14 @@ fn file_length(file: &File) -> Result<u64> {
     Ok(metadata.len())
 }
 
-pub fn open_gui_cache_store(app_data_dir: &Path, sql_store: &SqlStore) -> Result<StoreHandle> {
-    let (database, compaction) = open_gui_cache_store_report(app_data_dir, sql_store)?;
+pub fn open_gui_cache_store(app_data_dir: &Path) -> Result<StoreHandle> {
+    let (database, compaction) = open_gui_cache_store_report(app_data_dir)?;
     report_compaction(&compaction)?;
     Ok(database)
 }
 
-pub fn open_gui_cache_store_report(
-    app_data_dir: &Path,
-    sql_store: &SqlStore,
-) -> Result<(StoreHandle, CacheCompaction)> {
-    let source = app_data_dir.join(STORE_FILE_NAME);
-    let destination_instance = CacheInstance::gui();
-    let original_directory = open_private_directory(app_data_dir)?;
-    if let Some(source_file) = try_open_existing_cache_file(&original_directory, STORE_FILE_NAME)? {
-        let source_identity = file_identity_from_file(&source_file)?;
-        let measured = duplicate_for_measurement(&source_file)?;
-        let mut database = crate::db::open_file(source_file)?;
-        crate::migrate_legacy_durable_state(&database, sql_store, &source)?;
-        let parent = canonical_parent(app_data_dir)?;
-        let destination_directory = open_private_directory(&parent)?;
-        crate::db::ensure_cache_schema(&database)?;
-        write_or_validate_identity(&database, &destination_instance)?;
-        publish_adoption(
-            &original_directory,
-            STORE_FILE_NAME,
-            &destination_directory,
-            &destination_instance.file_name(),
-            source_identity,
-        )?;
-        let file_bytes = file_length(&measured)?;
-        let compaction = compact_if_fragmented(&mut database, file_bytes)?;
-        return Ok((database, compaction));
-    }
-
-    let durable_completion = crate::has_valid_legacy_durable_completion(sql_store, &source)?;
-    let parent = canonical_parent(app_data_dir)?;
-    let directory = open_private_directory(&parent)?;
-    let destination_name = destination_instance.file_name();
-    if durable_completion {
-        if let Some(destination_file) = try_open_existing_cache_file(&directory, &destination_name)?
-        {
-            let measured = duplicate_for_measurement(&destination_file)?;
-            let mut database = crate::db::open_file(destination_file)?;
-            validate_identity(&database, &destination_instance)?;
-            crate::db::ensure_cache_schema(&database)?;
-            let file_bytes = file_length(&measured)?;
-            let compaction = compact_if_fragmented(&mut database, file_bytes)?;
-            return Ok((database, compaction));
-        }
-        return Err(store_failure(
-            "adoption_recovery",
-            CACHE_OPERATION,
-            "durable completion has no cache file",
-        ));
-    }
-    if try_open_existing_cache_file(&directory, &destination_name)?.is_some() {
-        return Err(store_failure(
-            "adoption_conflict",
-            CACHE_OPERATION,
-            "cache exists without durable completion",
-        ));
-    }
-    crate::initialize_fresh_durable_state(sql_store, &source)?;
-    let (database, cleanup) = open_cache_store_report(&parent, &destination_instance)?;
+pub fn open_gui_cache_store_report(app_data_dir: &Path) -> Result<(StoreHandle, CacheCompaction)> {
+    let (database, cleanup) = open_cache_store_report(app_data_dir, &CacheInstance::gui())?;
     Ok((database, cleanup.compaction))
 }
 
@@ -452,65 +454,6 @@ fn quarantine_name() -> Result<String> {
     Err(store_failure("quarantine", CACHE_OPERATION, "cache cleanup requires unix"))
 }
 
-#[cfg(unix)]
-fn publish_adoption(
-    source_directory: &File,
-    source_name: &str,
-    destination_directory: &File,
-    destination_name: &str,
-    source_identity: (u64, u64),
-) -> Result<()> {
-    match linkat(
-        source_directory,
-        source_name,
-        destination_directory,
-        destination_name,
-        AtFlags::empty(),
-    ) {
-        Ok(()) => {}
-        Err(error) if error == rustix::io::Errno::EXIST => {
-            let destination = open_existing_cache_file(destination_directory, destination_name)?;
-            if file_identity_from_file(&destination)? != source_identity {
-                return Err(store_failure(
-                    "adoption_conflict",
-                    CACHE_OPERATION,
-                    "destination already exists",
-                ));
-            }
-        }
-        Err(error) => return Err(store_err("publish_adoption", CACHE_PATH_SUBJECT)(error)),
-    }
-    let destination = open_existing_cache_file(destination_directory, destination_name)?;
-    if file_identity_from_file(&destination)? != source_identity {
-        return Err(store_failure(
-            "adoption_conflict",
-            CACHE_OPERATION,
-            "published cache does not match source",
-        ));
-    }
-    let source = open_existing_cache_file(source_directory, source_name)?;
-    if file_identity_from_file(&source)? != source_identity {
-        return Err(store_failure(
-            "adoption_conflict",
-            CACHE_OPERATION,
-            "source changed before finalization",
-        ));
-    }
-    unlinkat(source_directory, source_name, AtFlags::empty())
-        .map_err(store_err("finalize_adoption", CACHE_PATH_SUBJECT))
-}
-
-#[cfg(not(unix))]
-fn publish_adoption(
-    _source_directory: &File,
-    _source_name: &str,
-    _destination_directory: &File,
-    _destination_name: &str,
-    _source_identity: (u64, u64),
-) -> Result<()> {
-    Err(store_failure("publish_adoption", CACHE_OPERATION, "cache adoption requires unix"))
-}
-
 fn write_or_validate_identity(database: &Database, instance: &CacheInstance) -> Result<()> {
     let write =
         database.begin_write().map_err(store_err("begin_write", CACHE_IDENTITY_TABLE.name()))?;
@@ -672,25 +615,6 @@ fn open_existing_cache_file(directory: &File, name: &str) -> Result<File> {
     Err(store_failure("open_cache", CACHE_OPERATION, "cache is not a regular file"))
 }
 
-#[cfg(unix)]
-fn try_open_existing_cache_file(directory: &File, name: &str) -> Result<Option<File>> {
-    let file = match openat(
-        directory,
-        name,
-        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-    ) {
-        Ok(file) => File::from(file),
-        Err(error) if error == rustix::io::Errno::NOENT => return Ok(None),
-        Err(error) => return Err(store_err("open_cache", CACHE_PATH_SUBJECT)(error)),
-    };
-    let metadata = file.metadata().map_err(store_err("metadata", CACHE_PATH_SUBJECT))?;
-    if metadata.is_file() {
-        return Ok(Some(file));
-    }
-    Err(store_failure("open_cache", CACHE_OPERATION, "cache is not a regular file"))
-}
-
 #[cfg(not(unix))]
 fn try_create_cache_file(_directory: &File, _name: &str) -> Result<Option<File>> {
     Err(store_failure("create_cache", CACHE_OPERATION, "cache ownership requires unix"))
@@ -698,11 +622,6 @@ fn try_create_cache_file(_directory: &File, _name: &str) -> Result<Option<File>>
 
 #[cfg(not(unix))]
 fn open_existing_cache_file(_directory: &File, _name: &str) -> Result<File> {
-    Err(store_failure("open_cache", CACHE_OPERATION, "cache ownership requires unix"))
-}
-
-#[cfg(not(unix))]
-fn try_open_existing_cache_file(_directory: &File, _name: &str) -> Result<Option<File>> {
     Err(store_failure("open_cache", CACHE_OPERATION, "cache ownership requires unix"))
 }
 

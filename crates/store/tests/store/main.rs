@@ -66,8 +66,6 @@ mod provider_refresh_lock;
 mod pull_request_inbox_lock;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
-#[path = "../redb_sqlite_durable_migration.rs"]
-mod redb_sqlite_durable_migration;
 #[path = "../remote_deployment_consent.rs"]
 mod remote_deployment_consent;
 #[path = "../sql_agent_bus.rs"]

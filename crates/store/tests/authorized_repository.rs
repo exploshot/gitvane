@@ -4,8 +4,7 @@ use store::{
     AUTHORIZED_REPOSITORY_ENCODING_VERSION, AUTHORIZED_REPOSITORY_LIST_LIMIT,
     AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
     AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES, AuthorizedRepositoryGrant,
-    DURABLE_RECORD_BUDGET_BYTES, DurableGrantee, initialize_fresh_durable_state,
-    load_authorized_repositories, open_app_sql_store, open_peer_sql_store,
+    DURABLE_RECORD_BUDGET_BYTES, DurableGrantee, load_authorized_repositories, open_app_sql_store,
     record_authorized_repository, rekey_authorized_repository, remove_authorized_repository,
     sql_database_path,
 };
@@ -24,33 +23,6 @@ fn insert_grant(connection: &rusqlite::Connection, identity: &str) {
             params!["gui", identity, payload],
         )
         .unwrap();
-}
-
-#[test]
-fn peers_refuse_partial_legacy_grants_until_completion() {
-    let root = tempfile::tempdir().unwrap();
-    let gui = open_app_sql_store(root.path()).unwrap();
-    let peer = open_peer_sql_store(root.path()).unwrap();
-    let source = root.path().join("state.redb");
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    insert_grant(&connection, "directory:1:2");
-    std::fs::write(&source, []).unwrap();
-
-    assert!(matches!(open_peer_sql_store(root.path()), Err(Error::StoreBusy { .. })));
-    assert!(matches!(
-        load_authorized_repositories(&peer, DurableGrantee::Gui),
-        Err(Error::StoreBusy { .. })
-    ));
-
-    initialize_fresh_durable_state(&gui, &source).unwrap();
-    let grants = load_authorized_repositories(&peer, DurableGrantee::Gui).unwrap().grants;
-    assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].identity, "directory:1:2");
-    let reopened = open_peer_sql_store(root.path()).unwrap();
-    assert_eq!(
-        load_authorized_repositories(&reopened, DurableGrantee::Gui).unwrap().grants.len(),
-        1
-    );
 }
 
 #[tokio::test]

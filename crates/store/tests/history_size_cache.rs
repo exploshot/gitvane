@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTableMetadata};
 use shared_types::repository_insights::{
     HistorySizeReport, LargeHistoryBlob, SIZE_INSIGHT_SCHEMA_VERSION,

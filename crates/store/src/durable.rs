@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTableMetadata, TableHandle};
 use serde::Serialize;
 use serde::de::DeserializeOwned;

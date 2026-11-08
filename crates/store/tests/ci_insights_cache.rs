@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::ReadableTableMetadata;
 use shared_types::CiCheckAttempt;
 

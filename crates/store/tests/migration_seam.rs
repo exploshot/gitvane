@@ -1,4 +1,5 @@
 use redb::Database;
+use redb::ReadableDatabase;
 use std::path::PathBuf;
 
 fn scratch_path(name: &str) -> PathBuf {
@@ -62,12 +63,6 @@ fn open_or_create_migrates_v1_commit_graph_cache() {
     }
     write_txn.commit().unwrap();
     drop(database);
-
-    let durable = store::open_for_durable_migration(&path).unwrap();
-    let sql = store::open_app_sql_store(path.parent().unwrap()).unwrap();
-    store::migrate_legacy_durable_state(&durable, &sql, &path).unwrap();
-    drop(sql);
-    drop(durable);
 
     let migrated = store::open_or_create(&path).unwrap();
     let read_txn = migrated.begin_read().unwrap();

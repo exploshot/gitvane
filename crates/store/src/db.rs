@@ -56,9 +56,6 @@ const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
     "nonempty store has no schema version; recovery requires review";
-const LEGACY_DURABLE_MIGRATION_OPERATION: &str = "legacy_durable_migration";
-const LEGACY_DURABLE_MIGRATION_DETAIL: &str =
-    "legacy durable state must be imported into SQLite before cache schema upgrade";
 
 pub fn open_in_memory() -> Result<StoreHandle, Error> {
     let database = Database::builder()
@@ -75,11 +72,16 @@ pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
 }
 
 pub(crate) fn open_file(file: File) -> Result<StoreHandle, Error> {
-    Database::builder().create_file(file).map_err(store_err("open", META_TABLE.name()))
+    create_from_file(file).map_err(store_err("open", META_TABLE.name()))
+}
+
+fn create_from_file(file: File) -> Result<Database, redb::DatabaseError> {
+    let backend = redb::backends::FileBackend::new(file)?;
+    Database::builder().create_with_backend(backend)
 }
 
 pub(crate) fn try_open_file(file: File) -> Result<CacheFileStatus, Error> {
-    match Database::builder().create_file(file) {
+    match create_from_file(file) {
         Ok(database) => Ok(CacheFileStatus::Open(database)),
         Err(redb::DatabaseError::DatabaseAlreadyOpen) => Ok(CacheFileStatus::Active),
         Err(redb::DatabaseError::Storage(redb::StorageError::Corrupted(_))) => {
@@ -107,10 +109,6 @@ pub(crate) fn open_cache_file(file: File) -> Result<StoreHandle, Error> {
 
 pub(crate) fn ensure_cache_schema(database: &Database) -> Result<(), Error> {
     ensure_schema_version(database)
-}
-
-pub fn open_for_durable_migration(path: &Path) -> Result<StoreHandle, Error> {
-    Database::create(path).map_err(store_err("create", META_TABLE.name()))
 }
 
 fn ensure_schema_version(database: &Database) -> Result<(), Error> {
@@ -144,13 +142,6 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
             });
         }
         Some(found) if found == SCHEMA_VERSION => {}
-        Some(found) if found <= SCHEMA_VERSION_ISSUE_TRACKERS => {
-            return Err(Error::Store {
-                operation: LEGACY_DURABLE_MIGRATION_OPERATION,
-                table: META_TABLE.name().to_string(),
-                detail: LEGACY_DURABLE_MIGRATION_DETAIL.to_string(),
-            });
-        }
         Some(found) => migrate(&write_txn, found, SCHEMA_VERSION)?,
     }
 
@@ -403,29 +394,6 @@ fn drop_previous_commit_index(write_txn: &WriteTransaction) -> Result<(), Error>
     write_txn
         .delete_table(PREVIOUS_COMMIT_INDEX_PIN_COVERAGE)
         .map_err(store_err("delete_table", PREVIOUS_COMMIT_INDEX_PIN_COVERAGE.name()))?;
-    Ok(())
-}
-
-pub(crate) fn prepare_legacy_durable_schema(
-    write_txn: &WriteTransaction,
-    from: u32,
-) -> Result<(), Error> {
-    if from > SCHEMA_VERSION_ISSUE_TRACKERS {
-        return Err(Error::Migration { version_found: from, version_expected: SCHEMA_VERSION });
-    }
-    if from < SCHEMA_VERSION_ISSUE_TRACKERS {
-        migrate(write_txn, from, SCHEMA_VERSION_ISSUE_TRACKERS)?;
-    }
-    write_txn
-        .open_table(COMMIT_GRAPH_CACHE_TABLE)
-        .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
-    write_txn
-        .open_table(COMMIT_NODE_CACHE_TABLE)
-        .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
-    write_txn
-        .open_table(CI_INSIGHTS_CACHE_TABLE)
-        .map_err(store_err("open_table", CI_INSIGHTS_CACHE_TABLE.name()))?;
-    crate::cache_retention::initialize(write_txn)?;
     Ok(())
 }
 

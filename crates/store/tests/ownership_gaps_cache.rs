@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use redb::TableDefinition;
 use shared_types::repository_insights::{OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps};
 
@@ -40,7 +41,7 @@ fn ownership_gap_cache_round_trips_a_repository_scoped_result() {
 fn schema_fifteen_upgrades_to_ownership_gaps_and_preserves_branch_health() {
     let directory = tempfile::tempdir().expect("temporary cache directory");
     let path = directory.path().join("cache.redb");
-    let database = store::open_for_durable_migration(&path).expect("legacy cache opened");
+    let database = redb::Database::create(&path).expect("legacy cache opened");
     let transaction = database.begin_write().expect("write transaction");
     transaction
         .open_table(store::META_TABLE)

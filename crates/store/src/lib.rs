@@ -74,7 +74,6 @@ pub use repository_insights::{
     COUPLING_CACHE_MAX_BYTES, CouplingSnapshotCacheWrite, get_coupling_snapshot,
     put_coupling_snapshot,
 };
-mod redb_sqlite_migration;
 mod repository_activity;
 pub use repository_activity::{
     ActivityCachedDay, ActivityCoverage, ActivityDeltaWrites, append_repository_activity,
@@ -84,9 +83,6 @@ pub use repository_activity::{
     missing_repository_activity, rebind_repository_activity_snapshot,
     replace_repository_activity_prefix, repository_activity_ready,
 };
-#[cfg(test)]
-#[path = "../tests/unit/redb_sqlite_migration.rs"]
-mod redb_sqlite_migration_tests;
 mod remote_consent;
 mod repository_configuration;
 mod schema;
@@ -179,7 +175,7 @@ pub use commit_graph::{
 pub use commit_nodes::{
     get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
 };
-pub use db::{StoreHandle, open_for_durable_migration, open_in_memory, open_or_create};
+pub use db::{StoreHandle, open_in_memory, open_or_create};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_scheduled_advisory_corpus_snapshot, get_workspace_session, put_app_settings,
@@ -192,11 +188,6 @@ pub use provider_refresh_lock::ProviderRefreshLock;
 pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
 pub use recovery::{
     CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
-};
-pub use redb_sqlite_migration::{
-    FRESH_DURABLE_MIGRATION_ID, LEGACY_DURABLE_MIGRATION_ID, LEGACY_DURABLE_TABLE_COUNT,
-    LegacyDurableMigration, has_valid_legacy_durable_completion, initialize_fresh_durable_state,
-    migrate_legacy_durable_state,
 };
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,

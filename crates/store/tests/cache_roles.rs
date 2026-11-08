@@ -7,6 +7,7 @@ use shared_types::{CommitNode, Signature};
 const CHILD_ROOT: &str = "NGG473_CACHE_CHILD_ROOT";
 const CHILD_ROLE: &str = "NGG473_CACHE_CHILD_ROLE";
 const CHILD_OPERATION: &str = "NGG473_CACHE_CHILD_OPERATION";
+const FOREIGN_HEADER_BYTES: usize = 4_096;
 const UNRELATED_CACHE_DIRECTORY_ENTRY_COUNT: usize = 4_096;
 const MIN_UNRELATED_CACHE_DIRECTORY_ENTRY_COUNT: usize = 1_024;
 
@@ -436,97 +437,16 @@ fn cleanup_removes_closed_cache_left_in_quarantine_after_an_interrupted_claim() 
 }
 
 #[test]
-fn gui_adoption_recovers_same_inode_and_keeps_foreign_destination_created_before_publication() {
-    let source_only = tempfile::tempdir().unwrap();
-    let source = source_only.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(source_only.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    drop(store::open_or_create(&source).unwrap());
-    let database = store::open_gui_cache_store(source_only.path(), &sql).unwrap();
-    assert!(!source.exists());
-    assert!(source_only.path().join("cache-gui.redb").is_file());
-    assert_eq!(store::store_identity(&database, &sql).unwrap().file_name, "cache-gui.redb");
-    drop(database);
-
-    let recovered = tempfile::tempdir().unwrap();
-    let source = recovered.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(recovered.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    drop(store::open_or_create(&source).unwrap());
-    std::fs::hard_link(&source, recovered.path().join("cache-gui.redb")).unwrap();
-    let database = store::open_gui_cache_store(recovered.path(), &sql).unwrap();
-    assert!(!source.exists());
-    assert!(recovered.path().join("cache-gui.redb").is_file());
-    drop(database);
-    drop(store::open_gui_cache_store(recovered.path(), &sql).unwrap());
-
-    let missing = tempfile::tempdir().unwrap();
-    let missing_source = missing.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(missing.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &missing_source).unwrap();
-    assert!(store::open_gui_cache_store(missing.path(), &sql).is_err());
-
-    let foreign = tempfile::tempdir().unwrap();
-    let foreign_source = foreign.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(foreign.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &foreign_source).unwrap();
-    drop(store::open_or_create(&foreign_source).unwrap());
-    let foreign_destination = foreign.path().join("cache-gui.redb");
-    drop(store::open_or_create(&foreign_destination).unwrap());
-    let before = std::fs::read(&foreign_destination).unwrap();
-    assert!(store::open_gui_cache_store(foreign.path(), &sql).is_err());
-    assert!(foreign_source.exists());
-    assert_eq!(std::fs::read(foreign_destination).unwrap(), before);
-
-    let wrong_marker = tempfile::tempdir().unwrap();
-    let source = wrong_marker.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(wrong_marker.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &wrong_marker.path().join("other.redb")).unwrap();
-    drop(store::open_or_create(&source).unwrap());
-    assert!(store::open_gui_cache_store(wrong_marker.path(), &sql).is_err());
-    assert!(source.exists());
-}
-
-#[test]
-fn gui_first_launch_and_marker_crash_seams_are_explicit() {
-    let fresh = tempfile::tempdir().unwrap();
-    let source = fresh.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(fresh.path()).unwrap();
-    let database = store::open_gui_cache_store(fresh.path(), &sql).unwrap();
-    assert!(!source.exists());
-    assert!(store::has_valid_legacy_durable_completion(&sql, &source).unwrap());
-    assert_eq!(store::store_identity(&database, &sql).unwrap().file_name, "cache-gui.redb");
-    drop(database);
-    drop(store::open_gui_cache_store(fresh.path(), &sql).unwrap());
-
-    let incomplete = tempfile::tempdir().unwrap();
-    let source = incomplete.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(incomplete.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    drop(store::open_or_create(&incomplete.path().join("cache-gui.redb")).unwrap());
-    let error = store::open_gui_cache_store(incomplete.path(), &sql).unwrap_err();
-    assert!(matches!(error, shared_errors::Error::Store { operation: "cache_identity", .. }));
-    assert!(!source.exists());
-    assert!(store::has_valid_legacy_durable_completion(&sql, &source).unwrap());
-}
-
-#[cfg(unix)]
-#[test]
-fn gui_adoption_rejects_symlinked_candidates() {
+fn gui_open_rebuilds_a_cache_the_format_rejects_and_removes_the_retired_state_file() {
     let root = tempfile::tempdir().unwrap();
-    let target = tempfile::tempdir().unwrap();
-    let source = root.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(root.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    std::os::unix::fs::symlink(target.path(), &source).unwrap();
-    assert!(store::open_gui_cache_store(root.path(), &sql).is_err());
-
-    let root = tempfile::tempdir().unwrap();
-    let source = root.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(root.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    drop(store::open_or_create(&source).unwrap());
-    std::os::unix::fs::symlink(target.path(), root.path().join("cache-gui.redb")).unwrap();
-    assert!(store::open_gui_cache_store(root.path(), &sql).is_err());
-    assert!(source.exists());
+    let retired = root.path().join(store::STORE_FILE_NAME);
+    let cache = root.path().join("cache-gui.redb");
+    std::fs::write(&retired, b"retired").unwrap();
+    std::fs::write(&cache, vec![0xFF_u8; FOREIGN_HEADER_BYTES]).unwrap();
+    let database = store::open_gui_cache_store(root.path()).unwrap();
+    assert!(!retired.exists());
+    assert!(cache.is_file());
+    drop(database);
+    assert!(std::fs::read(&cache).unwrap() != vec![0xFF_u8; FOREIGN_HEADER_BYTES]);
+    drop(store::open_gui_cache_store(root.path()).unwrap());
 }

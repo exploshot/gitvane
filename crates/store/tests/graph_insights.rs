@@ -1,3 +1,4 @@
+use redb::ReadableDatabase;
 use shared_types::{CommitNode, GraphLayoutRow, Signature};
 
 fn node(position: usize, timestamp: i64) -> CommitNode {

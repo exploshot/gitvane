@@ -1,4 +1,4 @@
-use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable};
+use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableDatabase};
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 

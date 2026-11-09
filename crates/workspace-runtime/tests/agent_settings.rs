@@ -9,7 +9,6 @@ use shared_types::durable::{
 use workspace_runtime::agent_run_microvm::limits_for_app_settings;
 use workspace_runtime::operational_settings::cli_for_role;
 use workspace_runtime::operational_settings::model_for_cli;
-use workspace_runtime::operational_settings::validate_agent_settings;
 
 #[test]
 fn each_run_role_uses_its_configured_cli() {
@@ -44,21 +43,21 @@ fn each_cli_uses_its_configured_model() {
 fn agent_settings_reject_values_above_runtime_limits() {
     let mut settings = AppSettings::default();
     settings.agents.max_concurrent_agents = MAX_CONCURRENT_AGENTS + 1;
-    assert!(validate_agent_settings(&settings).is_err());
+    assert!(settings.validated().is_err());
     settings.agents.max_concurrent_agents = MAX_CONCURRENT_AGENTS;
     settings.sandboxing.cpu_count = MAX_AGENT_VCPUS + 1;
-    assert!(validate_agent_settings(&settings).is_err());
+    assert!(settings.validated().is_err());
     settings.sandboxing.cpu_count = MAX_AGENT_VCPUS;
     settings.sandboxing.memory_bytes = MAX_AGENT_MEMORY_BYTES + 1;
-    assert!(validate_agent_settings(&settings).is_err());
+    assert!(settings.validated().is_err());
     settings.sandboxing.memory_bytes = MAX_AGENT_MEMORY_BYTES;
     settings.sandboxing.runtime_seconds = MAX_AGENT_RUNTIME_SECONDS + 1;
-    assert!(validate_agent_settings(&settings).is_err());
+    assert!(settings.validated().is_err());
     settings.sandboxing.runtime_seconds = MAX_AGENT_RUNTIME_SECONDS;
     settings.sandboxing.output_bytes = MAX_AGENT_OUTPUT_BYTES + 1;
-    assert!(validate_agent_settings(&settings).is_err());
+    assert!(settings.validated().is_err());
     settings.sandboxing.output_bytes = MAX_AGENT_OUTPUT_BYTES;
-    assert!(validate_agent_settings(&settings).is_ok());
+    assert!(settings.validated().is_ok());
 }
 
 #[test]

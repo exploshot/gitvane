@@ -86,6 +86,8 @@ mod pull_request_inbox_lock;
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]
 mod remote_deployment_consent;
+#[path = "../repository_settings_migration.rs"]
+mod repository_settings_migration;
 #[path = "../review_marks.rs"]
 mod review_marks;
 #[path = "../sql_agent_bus.rs"]

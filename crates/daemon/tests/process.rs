@@ -180,7 +180,7 @@ async fn repository_settings_operations_persist_in_the_daemon_store() {
     let RepositoryResult::Settings(settings) = set.result else {
         panic!("wrong settings set result")
     };
-    assert!(!settings.structural_merge_enabled);
+    assert!(!settings.structural_merge());
     let show = client
         .request(grant, RepositoryOperation::Settings(RepositorySettingsOperation::Show))
         .await
@@ -189,7 +189,7 @@ async fn repository_settings_operations_persist_in_the_daemon_store() {
     let RepositoryResult::Settings(settings) = show.result else {
         panic!("wrong settings show result")
     };
-    assert!(!settings.structural_merge_enabled);
+    assert!(!settings.structural_merge());
 }
 
 #[tokio::test]

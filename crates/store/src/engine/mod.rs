@@ -8,6 +8,7 @@ mod metrics;
 mod peer_metrics;
 mod published;
 mod registry;
+mod repository_settings_migration;
 mod retention;
 mod snapshot;
 mod table;

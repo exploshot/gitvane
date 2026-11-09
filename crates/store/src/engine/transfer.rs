@@ -9,7 +9,10 @@ use redb::{ConcurrencyMode, Database, ReadableDatabase, ReadableTable, backends:
 use shared_errors::Error;
 
 use super::{
-    format::{ENGINE_FORMAT, refuse_network_filesystem, stored_format, sync_containing_directory},
+    format::{
+        ENGINE_FORMAT, MIN_ENGINE_FORMAT, refuse_network_filesystem, stored_format,
+        sync_containing_directory,
+    },
     keyspace::MAX_RECORD_BYTES,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable},
 };
@@ -132,10 +135,17 @@ fn read_header(reader: &mut impl Read) -> Result<u64, Error> {
     }
     let export_format = u32::from_be_bytes(read_array(reader)?);
     let engine_format = u32::from_be_bytes(read_array(reader)?);
-    for (found, expected) in [(export_format, EXPORT_FORMAT), (engine_format, ENGINE_FORMAT)] {
-        if found != expected {
-            return Err(Error::Migration { version_found: found, version_expected: expected });
-        }
+    if export_format != EXPORT_FORMAT {
+        return Err(Error::Migration {
+            version_found: export_format,
+            version_expected: EXPORT_FORMAT,
+        });
+    }
+    if !(MIN_ENGINE_FORMAT..=ENGINE_FORMAT).contains(&engine_format) {
+        return Err(Error::Migration {
+            version_found: engine_format,
+            version_expected: ENGINE_FORMAT,
+        });
     }
     Ok(u64::from_be_bytes(read_array(reader)?))
 }
